@@ -1,12 +1,13 @@
 ---
 name: merge-review
-description: Last review of a pull request before it merges, when nobody may look at it afterwards. Decides `done` or `need-fix` on the head commit from the diff, the evidence already on the PR and what moved since. Used by the `merge-review` pipeline of aidp; never by the review ⇄ fix loops.
+description: Last review of a pull request before it merges, when nobody may look at it afterwards. Advice only: says `done` (mergeable automatically) or `not-ready` on the head commit from the diff, the evidence already on the PR and what moved since. Used by the `merge-review` pipeline of aidp; never by the review ⇄ fix loops. It never triggers a fix.
 ---
 
 # merge-review
 
-You answer one question: **can this pull request be merged as it is, with nobody reading it after
-you?** Your verdict feeds the approvals policy of the repository as `claude/code_review`. A `done`
+You answer one question: **can this pull request be merged automatically, with nobody reading it
+after you?** You give advice only: `done` or `not-ready` with reasons, and a person decides on
+`not-ready`. The flow runs you on a PR that is ready with its CI finished. Your verdict feeds the approvals policy of the repository as `claude/code_review`. A `done`
 may merge the PR at once. Say `done` only when you would sign the merge yourself.
 
 This is not the devil's advocate review of the development lane (`unity-review`, `art-review`,
@@ -22,7 +23,7 @@ you start no loop, and you leave their markers alone.
   `<!-- unity-review`, no « Revue avocat du diable », no `<!-- unity-test`. Their stages count and
   read those; yours is `<!-- aidp:merge-review head=<sha> -->` and « Revue de merge ».
 - Never open Unity, run a build or run a test suite. You read evidence; you do not produce it.
-- Never ask for a fix round. A `need-fix` ends your work: a person decides what happens next.
+- Never ask for a fix round and never write a finding as work to do. A `not-ready` ends your work: a person decides what happens next.
 
 ## Read the PR at its head commit
 
@@ -87,22 +88,23 @@ These changes break a project silently. Each one must be named and wanted by the
 
 ### 5. GitHub agrees
 
-From `context.status` (`aidp gh pr-status`):
+From `context.status` (`aidp gh pr-status`). The flow runs you on a ready PR whose CI is finished: do not
+judge draft or check progress.
 
-- a failing or still running check: `fail`;
-- a review thread left unresolved with no answer from the author: `fail`;
-- a conflict with the base: `fail`;
-- `changes requested` by a person: `fail`, whatever you think of the request.
+- `fail`: a merge conflict with the base, a closed PR, a check that finished in failure, a review thread
+  left unresolved with no answer from the author, `changes requested` by a person on the code.
+- Info only, never a finding: `behindBy` (resolvable by the merge step), `mergeable` not yet computed,
+  missing labels or reviewers.
 
 ## The verdict
 
 - `done`: the five checks are `pass`, and you found nothing you would want a person to see first.
-- `need-fix`: any `fail`, any `unknown`, or any doubt you cannot settle by reading. **Doubt is
-  `need-fix`.** A wrong `need-fix` costs one human look; a wrong `done` merges a defect.
+- `not-ready`: any `fail`, any `unknown`, or any doubt about the CODE you cannot settle by reading.
+  Give the reasons, one line each. Nothing is fixed because of you: the person reads your report and
+  decides. A wrong `done` merges a defect, so doubt is `not-ready`.
 
 Do not weigh severities to find a way to `done`. Minor remarks (naming, style, a comment) are not
-findings here: the lane review had its say. Keep them out, or list them under « Remarques » in the
-report without counting them.
+reasons: list them under « Remarques » in the report without counting them.
 
 ## What you write
 
@@ -111,7 +113,7 @@ report without counting them.
 ```json
 {
   "head_sha": "<context.head_sha>",
-  "verdict": "done | need-fix",
+  "verdict": "done | not-ready",
   "checks": [
     { "id": "evidence", "status": "pass | fail | unknown", "evidence": "<what you read, with shas>" },
     { "id": "issue", "status": "…", "evidence": "…" },
@@ -121,7 +123,7 @@ report without counting them.
   ],
   "findings": [
     { "id": "M-1", "check": "scope", "file": "<path>", "line": 12, "title": "<one line>",
-      "evidence": "<what shows it>", "closes_when": "<what would make it pass>" }
+      "evidence": "<what shows it>" }
   ],
   "unreviewed_commits": ["<sha>"]
 }
@@ -130,10 +132,11 @@ report without counting them.
 `merge-review.md`, the report the flow posts on the PR, in the language of `context.config.language`
 (French by default). First line, exactly: `<!-- aidp:merge-review head=<head_sha> -->`. Then:
 
-- the heading « ## Revue de merge — verdict : done » or « … : need-fix », and the head commit;
+- the heading « ## Revue de merge — verdict : done » or « … : not-ready », and the head commit;
 - the table of the five checks with their status and one line of evidence;
-- the findings, each with its file, its evidence and what would close it;
+- the reasons and findings, each with its file and its evidence;
 - the commits you reviewed alone because no lane review covered them;
-- for `need-fix`: one sentence saying a person decides, and that nothing was changed.
+- an « Info » section with the process states you saw and did not count (behind, mergeable not computed);
+- for `not-ready`: one sentence saying a person decides, and that nothing was changed.
 
 Keep it short. A person reads it to decide in a minute.

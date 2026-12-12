@@ -328,6 +328,23 @@ A probe is polled in-process and returns `ProbeOutcome { satisfied, outputs, sta
 |---|---|---|---|
 | `pr.reviews` | actionable threads remain after 10 quiet minutes, or the PR is approved with a green merge gate and no actionable threads | `new_threads`, `approved` | tracks thread and latest-comment identities; handled threads leave the pending batch |
 | `pr.threads` | a fresh GraphQL thread snapshot is readable | `threads`, `clean` | excludes resolved and author-answered threads; outdated feedback remains actionable; unreadable snapshots remain pending |
+| `pr.checks` | every check and status of the PR head finished (none queued, in progress, pending or expected) and at least one exists | `passed`, `failing`, `head_sha`, `pending` | reads a fresh status; `passed` is true when every check is success, neutral or skipped; `failing` lists the names of the others; `pending` is 0 once satisfied. A PR with no check is satisfied 2 minutes after the wait starts, with `passed: true`. `with: { head_sha }` ignores any status whose head is another commit. No agent runs; the wait timeout is the one every probe has |
+
+Waiting for the checks of the pushed head, then reacting to a red run:
+
+```yaml
+- id: await_checks
+  kind: wait
+  use: pr.checks
+  with: { head_sha: "{{ steps.push.outputs.sha }}" }
+- id: report_red
+  kind: action
+  use: gh.pr_comment
+  when: steps.await_checks.outputs.passed == false
+  with: { body: "Failing: {{ steps.await_checks.outputs.failing }}" }
+```
+
+The action requires nothing new; a skill that uses `pr.checks` raises its `min_aidp_version` to the version that introduced it (8.2.0).
 
 ## Repository settings
 
@@ -467,6 +484,7 @@ The host returns the outputs listed in the built-in tables, because later steps 
 | `git.push` | `branch`, `sha`, `changed` |
 | `pr.threads` (probe) | `threads` (actionable count), `clean` (`threads == 0`) |
 | `pr.reviews` (probe) | `new_threads`, `approved`; answer `pending` with a `state` while the quiet period runs |
+| `pr.checks` (probe) | `passed`, `failing` (names), `head_sha`, `pending` (0 once satisfied) |
 
 `business_error` escalates the step, as exit codes 3, 4 and 6 do for a built-in action. A `waiting_external` action stays listed until the host answers with another outcome.
 

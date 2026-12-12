@@ -1,7 +1,7 @@
 ---
 name: ai-dev-pipeline-v7
 description: Workflow-native pipeline orchestrator (Unity dev, review and fix, pixel art, aidp and aidp-studio development, knowledge base) whose output lands in an Obsidian vault instead of the repo's .aidp folder. The Rust binary `aidp` compiles the pipeline into a deterministic Claude Code **Workflow** script; you run it with the `Workflow` tool. Sub-agents return schema-validated output (no reply parsing), independent stages run in parallel, executors can use git-worktree isolation, and gates pause/resume natively. Every artefact is written to `<vault>/Pipelines/<repo>/<feature>/<run_id>/` with generated index notes (frontmatter properties + wikilinks) linking runs, stages, features and repos. Triggers on /run-pipeline-v7, "lance la pipeline v7", "run pipeline v7", "ai-dev-pipeline-v7", and on questions about the AIDP vault.
-min_aidp_version: 8.1.0
+min_aidp_version: 8.2.0
 ---
 
 # ai-dev-pipeline v7 — Workflow-native engine, Obsidian-native output
@@ -225,6 +225,134 @@ Read `docs/driver/recovery.md` BEFORE acting on any exit 127.
 
    Approved gates are persisted and baked into `__approved` on re-emit, so you only pass the **latest**
    gate in `args.approved_gates`; prior approvals stay open automatically.
+
+### merge-review verdict stage (executor)
+
+When you are the executor of a `verdict` stage of the `merge-review` pipeline, write only inside
+`<run_dir>/verdict` — a relative `Pipelines/...` path is a vault leak and exits 2. The merge-review
+is advice only: `done` (mergeable automatically) or `not-ready` (a person decides). Never
+`need-fix`, never a fix.
+
+1. Read `<run_dir>/review/findings.json` and `<run_dir>/prepare/context.json`. The findings are the
+   review's verdict: copy them, never re-judge them.
+2. Write `<run_dir>/verdict/result.json` as a flat object with exactly these keys: `verdict` (the
+   findings verdict: `done|not-ready`), `head_sha` (the findings `head_sha`, character for
+   character), `reasons` (one line per check whose `status` is not `pass`), `findings` (the
+   findings array, verbatim), `pr` (the PR number).
+3. Copy the review's verdict and reasons. The only override is mechanical: `not-ready` when a check
+   status is not `pass`, when the five ids `evidence`, `issue`, `scope`, `fragile`, `github` are not
+   all in `checks`, or when the findings `head_sha` differs from `context.head_sha`.
+4. Write `memory-proposals.json` and `knowledge-proposals.json` with `{"proposals": []}` when
+   nothing qualifies; otherwise the schemas in `templates/recipes/memory.md` and
+   `templates/recipes/knowledge.md` (max 5 each, durable non-obvious lessons only). Empty is
+   valid; never pad. Read both templates BEFORE writing: they are exact schemas, not suggestions —
+   memory `refs` are `{type, id}` objects and `scope.route` is only `code|art|map|doc|tooling`,
+   while a knowledge note uses `action/domain/slug/body/importance/evidence`. A memory-shaped
+   object with URL refs or a non-code route is invalid and rejected at ingest.
+5. Write `reply.md` last, as one JSON object: `status`, `summary`, `outputs` (absolute paths,
+   string values only), `signals.verdict` mirroring the result verdict, `assumptions`,
+   `follow_ups`, and `ask_user_questions` / `scope_violations` empty unless a real blocker or
+   violation exists. No arrays or objects inside `outputs` values.
+6. Verify before finishing: parse both JSON files, `result.json` `head_sha` equals findings and
+   context character for character, `findings` deep-equals the findings array, and every
+   `outputs` path exists. No GitHub write, commit or push.
+
+Pitfalls:
+
+- The report posted on the PR is the `merge-review.md` produced by the review stage; the verdict
+  writes only `result.json`, the two proposals and `reply.md` in its own directory.
+- A finding about PR process state (draft, pending checks, behind, mergeable unknown) is not a
+  reason: drop it from `findings`, keep it as info in the report.
+- Validate `result.json` by parsing it and deep-comparing against `findings.json` / `context.json`,
+  not by eye: confirm the sha in all three files before claiming the contract holds.
+
+### merge-review prepare stage (executor)
+
+Runs before the review, on the same PR, which the flow guarantees is ready with its CI finished.
+Collect, never judge: copy what the PR carries with its commit shas and let the review stage
+decide. Write only in the stage directory.
+
+1. Resolve the PR — explicit `pr` → else the PR linked to `issue`
+   (`rtk gh pr list --search "<n> in:body" --state open --json number`) → else the open PR of the
+   current branch. None found, or the PR is closed or merged → `blocked`.
+2. Base branch — the input `base_branch` when it is non-empty (a bug ticket starts from its
+   parent's branch), else the repo default (`rtk gh repo view --json defaultBranchRef`). Never
+   fall back to the default when `base_branch` is set.
+3. PR facts — `rtk gh pr view <pr> --json number,title,body,headRefOid,headRefName,baseRefName,isDraft,files,commits`.
+   `head_sha` = `headRefOid`; `files` = `[{path, additions, deletions}]`; `commits` oldest first.
+4. Issue — `rtk gh issue view <n>`; list every `CA-n` (and what its text implies) with its text.
+5. Live status — `rtk proxy aidp gh pr-status <pr> --repo <repo>`, saved whole as `pr-status.json`.
+   On failure write `{"error": "<message>"}` instead. `--repo` matters, see pitfalls.
+6. Evidence already on the PR, each with the commit it was made on:
+   - reviews (`repos/<repo>/pulls/<pr>/reviews --paginate`): a body containing
+     `unity-review-summary` → `{kind:"unity-review", sha: commit_id, verdict: <done|need-fix read
+     from the body>, url}`. The review `state` is not the verdict — a `COMMENTED` review carries
+     `done` in its body.
+   - issue comments (`repos/<repo>/issues/<pr>/comments --paginate`): headed « Revue avocat du
+     diable » → `{kind:"lane-review", verdict, url, created_at}`; containing `<!-- unity-test` or
+     headed by a test report → `{kind:"test", passed, url, created_at}`; containing
+     `<!-- aidp:merge-review` → `{kind:"merge-review", sha: its head, verdict, url}`.
+   - A comment carries no commit: give it the sha of the newest PR commit dated before its
+     `created_at`. Without it the review stage reads the evidence as stale.
+7. Config — `rtk gh api "repos/<repo>/contents/.claude/unity-workflow.json?ref=<head_sha>"
+   -H "Accept: application/vnd.github.raw"`; keep `language`, `contextDocs`, `scriptsRoot`,
+   `testsRoot`. Absent → `language: "fr"`, `contextDocs: ["CLAUDE.md", "AGENTS.md"]`.
+
+Write `context.json` with `repo, pr, issue, title, head_sha, branch, baseBranch, draft, files,
+commits, criteria [{id,text}], evidence [...], status` (the whole `pr-status.json` object, not a
+summary) and `config`, plus `pr-status.json` as saved.
+
+Pitfalls:
+
+- `gh pr view <n>` from a cwd that is not the repo fails with GraphQL "Could not resolve to a
+  PullRequest" — pass `-R <owner>/<repo>` (and `--repo` to `pr-status`), or the run loses the PR.
+- `rtk` condenses output; for machine-readable JSON use `rtk proxy <cmd>` and do not pipe through a filter you did not ask for.
+- A PR's comment bodies are large — one test report runs 10–50 KB and the tool capture window truncates them: fetch `--paginate` to a file, then print a projection (`id`, `created_at`, marker line, `head=`/`verdict=`) with a small script. The verdict is in the tail; reading the bodies loses it.
+- Keep the stage directory to its declared outputs: fetch into a scratch path outside it and delete the raw fetches, so the stage dir holds only `context.json`, `pr-status.json` and `reply.md`.
+- Never write a `_`-prefixed file in the stage directory: `aidp` regenerates `_*.md` index notes.
+- Use the absolute stage path; a relative `Pipelines/...` path is a vault leak (exit 2).
+- `blocked` is only for a missing, closed or merged PR; never decide on draft or check state here.
+- `reply.md` uses the same envelope as the other executor stages (`status`, `summary`, `outputs` as absolute paths, string values only, `signals`, `assumptions`, `follow_ups`, `ask_user_questions`). Record every choice you took in place of a question in `assumptions`; keep `ask_user_questions` empty unless a real blocker pauses the run — decide open points yourself.
+
+### Stage reply envelope (any executor stage)
+
+Every executor stage that writes `reply.md` is validated against `agent-reply.v4`. Shape the
+envelope literally from the stage prompt's field list:
+
+- Nested fields stay nested: `signals.escalations` is an entry **of** `signals` — never hoist it to
+  the top level or add an undocumented top-level companion field; anything outside the documented
+  set is a shape defect the validator rejects.
+- Verify by parsing, not by eye: extract the fenced JSON and `json.loads` it before finishing; a
+  misnested field survives every reread.
+- A stage instruction "no title, no greeting" keeps the vault's frontmatter rule: title in the YAML
+  frontmatter only, no H1 in the body.
+- To correct a file written earlier in the same stage, `patch` the region: the overwrite guard can
+  refuse `write_file` even after a fresh full read.
+
+### unity-review-fix executor stage (review mode, Hermes runtime)
+
+When you are the single `executor` of a `unity-review(-fix)-lite-*` pipeline with `fix_from: review`:
+
+1. Setup in one shell call: `ls -d Assets ProjectSettings`, `git status --short`, `git branch --show-current`,
+   `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName`.
+2. Review: ONE `delegate_task` option `revue` whose brief makes it read the issue and comments,
+   `review-checklist.md`, the diff, and also fetch the review threads (GraphQL `reviewThreads`) and the count of
+   reviews containing `unity-review-summary` (that count + 1 is the round). Ask for the coverage table
+   (Files/CA/T/DoD), the findings with kind/severity/`file:line`, and the threads, not a dump.
+3. Fix ONLY the blocking findings. A `major` that is not blocking is listed in the report, never
+   fixed; minor findings are listed, never fixed. No blocking finding: no commit, no lane verify,
+   go straight to the checks (verdict `clean`).
+4. Waiting for checks: a foreground `terminal` is capped at 600 s and `process_manage wait` at 180 s, so a
+   45-minute `gh pr checks --watch` gets promoted to the background and cannot be waited on. Loop
+   `sleep 590; gh pr checks <pr>` in the foreground instead, and confirm per run with
+   `gh api repos/<o>/<r>/commits/<sha>/check-runs --jq '.check_runs[]|[.name,.status,.conclusion]|@tsv'`.
+   A `skipped` wrapper run next to its `success` job is not red.
+5. Lane review: write the payload `{event: "COMMENT", commit_id, body}` to a JSON file in the scratch dir and
+   post it with `gh api repos/<o>/<r>/pulls/<pr>/reviews --method POST --input <file> --jq '.html_url'`. Passing it as a file avoids shell-quoting the Markdown body.
+   In the body, cite identifiers as the subagent reported them (constant names). Never rebuild an ID string from its
+   pattern: you would publish an ID nobody checked.
+6. Before writing `review-fix.json`, resolve every `location` to a real repo path (`search_files target=files`).
+   Subagents often return a bare file name, and a guessed folder ends up as a false path in the output.
 
 ## Execution plan and native execution
 

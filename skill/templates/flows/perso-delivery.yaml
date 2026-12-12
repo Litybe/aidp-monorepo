@@ -52,7 +52,7 @@ steps:
     phase: Merge
   # 5. Merge review (`merge-review`, its own pipeline, agent and skill), after the fixes of step 3c: can the PR be merged as
   # it is at its head commit? Its verdict is what the approvals policy reads as `claude/code_review`, for the commit it read.
-  # Read only, one round, no fix loop; the flow posts its report. On `need-fix` or a failed review the human decides.
+  # Read only, one round, no fix loop; the flow posts its report. On `not-ready` or a failed review the human decides.
   - id: merge_review
     kind: pipeline
     use: merge-review
@@ -64,7 +64,7 @@ steps:
     use: gh.pr_comment
     phase: Merge
     with: { body: "merge-review.md", body_dir: "{{ steps.merge_review.outputs.runDir }}" }
-    when: "steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'need-fix'"
+    when: "steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'not-ready'"
     on_error: warn
   # Approvals policy of the repository (`.claude/approvals.yml` on its default branch).
   - id: policy

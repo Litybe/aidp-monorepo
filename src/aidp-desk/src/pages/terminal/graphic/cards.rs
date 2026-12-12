@@ -3,7 +3,9 @@ use super::model::{self, Ask, Node, QuestionCard, ToolCard};
 use super::pics::Pics;
 use super::style::View;
 use crate::realtime::summarise_tool;
-use egui::{CollapsingHeader, RichText, Ui};
+use crate::theme::conv;
+use egui::collapsing_header::CollapsingState;
+use egui::{RichText, Ui};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_phosphor::regular as ph;
 use serde_json::Value;
@@ -30,18 +32,19 @@ pub struct Cx<'a> {
 pub fn node(ui: &mut Ui, cx: &mut Cx, n: &mut Node, salt: &str) {
     let v = cx.v;
     match n {
-        Node::User(t) => v.bubble(ui, true, 0.85, v.user, |ui| linked_text(ui, v, t)),
+        Node::User(t) => v.bubble(ui, true, 0.8, v.user, |ui| linked_text(ui, v, t)),
         Node::Text(t) => {
             let md = autolink(t);
-            v.bubble(ui, false, 0.95, v.card, |ui| {
-                CommonMarkViewer::new().show(ui, cx.md, &md);
-            })
+            CommonMarkViewer::new().show(ui, cx.md, &md);
         }
         Node::Thinking(t) => {
-            CollapsingHeader::new(v.dim(format!("{} Réflexion", ph::BRAIN)))
-                .id_salt((salt, "think"))
-                .default_open(false)
-                .show(ui, |ui| {
+            let id = ui.make_persistent_id((salt, "think"));
+            CollapsingState::load_with_default_open(ui.ctx(), id, false)
+                .show_header(ui, |ui| {
+                    ui.set_min_height(conv::ROW_H);
+                    ui.label(mono(v, "Réflexion", conv::INK_MUTED));
+                })
+                .body(|ui| {
                     ui.add(
                         egui::Label::new(v.txt(t.as_str()).italics().color(v.dim)).selectable(true),
                     );
@@ -53,10 +56,7 @@ pub fn node(ui: &mut Ui, cx: &mut Cx, n: &mut Node, salt: &str) {
         Node::TurnEnd { error, text } => {
             if *error {
                 v.card(ui, v.red, v.card, |ui| {
-                    ui.label(
-                        v.txt(format!("{} Tour en erreur {}", ph::WARNING, text))
-                            .color(v.red),
-                    );
+                    ui.label(v.ico(&format!("{} Tour en erreur {}", ph::WARNING, text), v.red));
                 });
             }
         }
@@ -67,32 +67,61 @@ pub fn node(ui: &mut Ui, cx: &mut Cx, n: &mut Node, salt: &str) {
     }
 }
 
-fn status(ui: &mut Ui, v: &View, t: &ToolCard) {
-    match &t.result {
-        Some((_, true)) => ui.label(RichText::new(ph::X_CIRCLE).size(v.size).color(v.red)),
-        Some((_, false)) => ui.label(RichText::new(ph::CHECK_CIRCLE).size(v.size).color(v.green)),
-        None if t.stale => ui.label(RichText::new(ph::CIRCLE_DASHED).size(v.size).color(v.dim)),
-        None => ui.add(egui::Spinner::new().size(v.size)),
+/// 12 px mono text of a tool row.
+fn mono(_v: &View, text: impl Into<String>, color: egui::Color32) -> RichText {
+    RichText::new(text)
+        .font(conv::font(conv::MONO, 12.0))
+        .color(color)
+}
+
+/// State of a tool call: a spinner while it runs, else a 6 px dot (green ok, red failed, grey never answered).
+fn status(ui: &mut Ui, t: &ToolCard) {
+    if t.result.is_none() && !t.stale {
+        ui.add(egui::Spinner::new().size(12.0).color(conv::ACCENT));
+        return;
+    }
+    let color = match &t.result {
+        Some((_, true)) => conv::ERR,
+        Some((_, false)) => conv::OK,
+        None => conv::INK_FAINT,
     };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.0, color);
+}
+
+/// Input then result of a call, in a mono block.
+fn tool_panel(ui: &mut Ui, v: &View, t: &ToolCard) {
+    let pretty = serde_json::to_string_pretty(&t.input).unwrap_or_default();
+    egui::Frame::new()
+        .fill(conv::PANEL)
+        .stroke(egui::Stroke::new(1.0, conv::LINE))
+        .corner_radius(conv::R_SM)
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                egui::Label::new(mono(v, clip(&pretty, MAX_INPUT), conv::INK_MUTED))
+                    .selectable(true),
+            );
+            if let Some((r, e)) = &t.result {
+                ui.separator();
+                let col = if *e { conv::ERR } else { conv::INK };
+                ui.add(egui::Label::new(mono(v, clip(r, MAX_RESULT), col)).selectable(true));
+            }
+        });
 }
 
 fn tool(ui: &mut Ui, cx: &mut Cx, t: &mut ToolCard, salt: &str) {
     let v = cx.v;
     let err = matches!(t.result, Some((_, true)));
     let sub = t.is_subagent();
-    let col = if err {
-        v.red
-    } else if sub {
-        v.violet
-    } else {
-        v.amber
-    };
     let salt = format!("{salt}/{}", t.id);
     let todo = t.name == "TodoWrite";
     let has_body = !todo || !t.children.is_empty();
     let mut draw = |ui: &mut Ui| {
         let header = |ui: &mut Ui| {
-            status(ui, v, t);
+            ui.set_min_height(if sub { 36.0 } else { conv::ROW_H });
+            status(ui, t);
             if sub {
                 let kind = t
                     .input
@@ -104,48 +133,38 @@ fn tool(ui: &mut Ui, cx: &mut Cx, t: &mut ToolCard, salt: &str) {
                     .get("description")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                ui.label(
-                    v.txt(format!("{} Sous-agent {kind}", ph::ROBOT))
-                        .color(col)
-                        .strong(),
-                );
-                ui.label(v.dim(clip(desc, 140)));
+                ui.label(v.agent_id(kind));
+                ui.add(egui::Label::new(v.txt(clip(desc, 140))).truncate());
             } else {
-                ui.label(v.txt(format!("{} {}", ph::WRENCH, t.name)).color(col));
+                ui.label(mono(
+                    v,
+                    t.name.as_str(),
+                    if err { conv::ERR } else { conv::INK_MUTED },
+                ));
                 let summary = summarise_tool(&t.name, Some(&t.input));
-                ui.label(
-                    v.dim(
-                        summary
-                            .strip_prefix(&t.name)
-                            .map_or(summary.as_str(), |s| s.trim_start_matches(" · ")),
-                    ),
+                let target = summary
+                    .strip_prefix(&t.name)
+                    .map_or(summary.as_str(), |s| s.trim_start_matches(" · "));
+                ui.add(
+                    egui::Label::new(mono(v, target, if err { conv::ERR } else { conv::INK }))
+                        .truncate(),
                 );
             }
         };
         if has_body {
             let id = ui.make_persistent_id((&salt, "tool"));
-            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+            CollapsingState::load_with_default_open(ui.ctx(), id, err)
                 .show_header(ui, header)
                 .body(|ui| {
                     if !todo {
-                        let pretty = serde_json::to_string_pretty(&t.input).unwrap_or_default();
-                        ui.label(v.dim("Entrée"));
-                        ui.add(egui::Label::new(v.mono(clip(&pretty, MAX_INPUT))).selectable(true));
-                        if let Some((r, e)) = &t.result {
-                            ui.label(v.dim(if *e {
-                                "Résultat (erreur)"
-                            } else {
-                                "Résultat"
-                            }));
-                            ui.add(egui::Label::new(v.mono(clip(r, MAX_RESULT))).selectable(true));
-                        }
+                        tool_panel(ui, v, t);
                     }
                     for (i, c) in t.children.iter_mut().enumerate() {
                         node(ui, cx, c, &format!("{salt}/{i}"));
                     }
                 });
         } else {
-            ui.horizontal_wrapped(header);
+            ui.horizontal(header);
         }
         if todo {
             todos(ui, v, &t.input);
@@ -159,10 +178,75 @@ fn tool(ui: &mut Ui, cx: &mut Cx, t: &mut ToolCard, salt: &str) {
         }
     };
     if sub {
-        ui.indent("sub", draw);
+        egui::Frame::new()
+            .fill(conv::PANEL)
+            .stroke(egui::Stroke::new(1.0, conv::LINE))
+            .corner_radius(conv::R_SM)
+            .inner_margin(egui::Margin::symmetric(8, 0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                draw(ui)
+            });
     } else {
         draw(ui);
     }
+}
+
+/// Whether a tool group is open: the user's choice, else open when a call failed.
+pub fn group_open(ui: &Ui, id: egui::Id, failed: usize) -> bool {
+    ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(failed > 0)
+}
+
+/// `N appels outils` folded line over consecutive plain tool calls; returns whether the group is open.
+pub fn tool_group(ui: &mut Ui, id: egui::Id, count: usize, failed: usize, running: usize) -> bool {
+    let mut open = group_open(ui, id, failed);
+    let (rect, r) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), conv::ROW_H),
+        egui::Sense::click(),
+    );
+    if r.hovered() {
+        ui.painter().rect_filled(rect, conv::R_SM, conv::RAISED);
+    }
+    ui.painter().text(
+        egui::pos2(rect.min.x + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!(
+            "{} {count} appels outils",
+            if open {
+                ph::CARET_DOWN
+            } else {
+                ph::CARET_RIGHT
+            }
+        ),
+        conv::font(conv::MONO, 12.0),
+        conv::INK_MUTED,
+    );
+    let note = if failed > 0 {
+        format!("{failed} échec{}", if failed > 1 { "s" } else { "" })
+    } else if running > 0 {
+        format!("{running} en cours")
+    } else {
+        String::new()
+    };
+    if !note.is_empty() {
+        let col = if failed > 0 {
+            conv::ERR
+        } else {
+            conv::INK_FAINT
+        };
+        ui.painter().text(
+            egui::pos2(r.rect.max.x - 8.0, r.rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            note,
+            conv::font(conv::MONO, 12.0),
+            col,
+        );
+    }
+    if r.clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_temp(id, open));
+    }
+    open
 }
 
 fn todos(ui: &mut Ui, v: &View, input: &Value) {
@@ -177,7 +261,7 @@ fn todos(ui: &mut Ui, v: &View, input: &Value) {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let (icon, col) = match item.get("status").and_then(Value::as_str) {
-            Some("completed") => (ph::CHECK_SQUARE, v.green),
+            Some("completed") => (ph::CHECK_SQUARE, conv::OK),
             Some("in_progress") => (ph::ARROW_CIRCLE_RIGHT, v.amber),
             _ => (ph::SQUARE, v.dim),
         };
@@ -212,7 +296,7 @@ pub fn question(ui: &mut Ui, cx: &mut Cx, q: &mut QuestionCard, salt: &str) {
             }
             let question = q.asks[0].question.clone();
             ui.horizontal(|ui| {
-                if ui.button(v.txt("Autoriser")).clicked() {
+                if ui.add(v.primary("Autoriser")).clicked() {
                     cx.replies.push(model::permission_body(&question, true));
                     q.answered = true;
                 }
@@ -226,16 +310,13 @@ pub fn question(ui: &mut Ui, cx: &mut Cx, q: &mut QuestionCard, salt: &str) {
         ui.label(
             v.txt(format!("{} L'agent attend votre réponse", ph::QUESTION))
                 .color(v.warn)
-                .strong(),
+                .font(conv::font(conv::SANS_MEDIUM, v.size)),
         );
         for (i, a) in q.asks.iter_mut().enumerate() {
             ui.push_id(i, |ui| ask(ui, v, a));
         }
         if ui
-            .add_enabled(
-                model::question_ready(q),
-                egui::Button::new(v.txt("Envoyer la réponse")),
-            )
+            .add_enabled(model::question_ready(q), v.primary("Envoyer la réponse"))
             .clicked()
         {
             cx.replies.push(model::answers_body(q));

@@ -41,6 +41,26 @@ pub struct SessionPrChecks {
     pub pending: u32,
 }
 
+/// Git context of the session `cwd` (`GET /sessions/{id}/git`): branch, worktree, CI and PR of the header.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionGit {
+    pub branch: Option<String>,
+    pub is_worktree: bool,
+    pub worktree_root: Option<String>,
+    pub ci: Option<SessionCi>,
+    pub pr: Option<SessionPr>,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct SessionCi {
+    pub verdict: String,
+    pub failed: Vec<String>,
+    pub pending: u32,
+    pub url: Option<String>,
+}
+
 /// What runs inside the session (`GET /sessions/{id}/activity`).
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -73,7 +93,7 @@ pub enum Msg {
     /// A decoded chat image (`None`: unreadable).
     Image(String, Option<egui::ColorImage>),
     Activity(SessionActivity),
-    Pr(Option<SessionPr>),
+    Git(Option<Box<SessionGit>>),
     History(Vec<Value>),
     Event(Value),
     Started(String),
@@ -98,8 +118,8 @@ pub struct Net {
     starting: Arc<AtomicUsize>,
     /// Teardown of another process of the same provider session: nothing starts or ends before it is done.
     gate: Option<Arc<AtomicBool>>,
-    /// A `/pr` fetch is running.
-    pr_in_flight: Arc<AtomicBool>,
+    /// A `/git` fetch is running.
+    git_in_flight: Arc<AtomicBool>,
     /// An `/activity` fetch is running.
     activity_in_flight: Arc<AtomicBool>,
 }
@@ -133,7 +153,7 @@ impl Net {
             closed: Arc::default(),
             live: Arc::default(),
             starting: Arc::default(),
-            pr_in_flight: Arc::default(),
+            git_in_flight: Arc::default(),
             activity_in_flight: Arc::default(),
             gate,
         }
@@ -206,17 +226,17 @@ impl Net {
         });
     }
 
-    /// `GET /sessions/{id}/pr` on its own thread; errors are ignored (the last badge stays).
-    pub fn fetch_pr(&self, id: &str) {
-        let path = format!("/sessions/{id}/pr");
-        if self.pr_in_flight.swap(true, Ordering::AcqRel) {
+    /// `GET /sessions/{id}/git` on its own thread; errors are ignored (the last badges stay).
+    pub fn fetch_git(&self, id: &str) {
+        let path = format!("/sessions/{id}/git");
+        if self.git_in_flight.swap(true, Ordering::AcqRel) {
             return;
         }
         self.spawn(move |n| {
-            if let Ok(pr) = n.client.get::<Option<SessionPr>>(&path) {
-                n.post(Msg::Pr(pr));
+            if let Ok(git) = n.client.get::<Option<SessionGit>>(&path) {
+                n.post(Msg::Git(git.map(Box::new)));
             }
-            n.pr_in_flight.store(false, Ordering::Release);
+            n.git_in_flight.store(false, Ordering::Release);
         });
     }
 

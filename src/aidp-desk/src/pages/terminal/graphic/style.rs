@@ -1,11 +1,11 @@
 //! Readability: sizes, line height and the calm palette of the graphical view.
 use super::Readability;
-use egui::{Color32, FontFamily, FontId, Margin, RichText, TextStyle, Ui};
+use crate::theme::conv;
+use egui::{Color32, Margin, RichText, TextStyle, Ui};
 
 pub struct View {
     pub size: f32,
     pub lh: f32,
-    pub soft: bool,
     pub text: Color32,
     pub dim: Color32,
     pub card: Color32,
@@ -15,56 +15,27 @@ pub struct View {
     pub green: Color32,
     pub amber: Color32,
     pub blue: Color32,
-    pub violet: Color32,
     pub red: Color32,
     pub warn: Color32,
 }
 
-const fn c(r: u8, g: u8, b: u8) -> Color32 {
-    Color32::from_rgb(r, g, b)
-}
-
 impl View {
     pub fn new(r: &Readability) -> Self {
-        let size = r.font_size.clamp(10.0, 40.0);
-        let soft = r.soft_theme;
+        use crate::theme::conv as t;
         Self {
-            size,
+            size: r.font_size.clamp(10.0, 40.0),
             lh: r.line_spacing.clamp(1.0, 2.5),
-            soft,
-            // Warm off-white on dark grey; never pure white on black.
-            text: if soft {
-                c(0xE2, 0xDB, 0xCD)
-            } else {
-                c(0xF2, 0xEE, 0xE6)
-            },
-            dim: if soft {
-                c(0xA8, 0xA2, 0x97)
-            } else {
-                c(0xB8, 0xB3, 0xA9)
-            },
-            card: if soft {
-                c(0x2E, 0x2D, 0x32)
-            } else {
-                c(0x24, 0x24, 0x28)
-            },
-            line: c(0x40, 0x3F, 0x46),
-            user: if soft {
-                c(0x36, 0x3A, 0x42)
-            } else {
-                c(0x2B, 0x33, 0x40)
-            },
-            field: if soft {
-                c(0x26, 0x25, 0x2A)
-            } else {
-                c(0x1A, 0x1A, 0x1D)
-            },
-            green: c(0x8F, 0xB3, 0x8A),
-            amber: c(0xC4, 0xA6, 0x72),
-            blue: c(0x7F, 0xA6, 0xC9),
-            violet: c(0xA0, 0x93, 0xBF),
-            red: c(0xD3, 0x7C, 0x74),
-            warn: c(0xDB, 0xA6, 0x5C),
+            text: t::INK,
+            dim: t::INK_MUTED,
+            card: t::PANEL,
+            line: t::LINE,
+            user: t::RAISED,
+            field: t::CANVAS,
+            green: t::OK,
+            amber: t::ACCENT,
+            blue: t::ACCENT,
+            red: t::ERR,
+            warn: t::ACCENT,
         }
     }
 
@@ -73,12 +44,13 @@ impl View {
         let s = self.size;
         let style = ui.style_mut();
         for (ts, f) in style.text_styles.iter_mut() {
-            f.size = match ts {
-                TextStyle::Small => s * 0.85,
-                TextStyle::Monospace => s * 0.92,
-                TextStyle::Heading => s * 1.25,
-                _ => s,
+            let (family, size) = match ts {
+                TextStyle::Small => (conv::SANS, s * 0.85),
+                TextStyle::Monospace => (conv::MONO, s * 0.92),
+                TextStyle::Heading => (conv::SANS_SEMI, s * 1.25),
+                _ => (conv::SANS, s),
             };
+            *f = conv::font(family, size);
         }
         style.spacing.item_spacing.y = 6.0 + s * (self.lh - 1.0);
         style.spacing.button_padding = egui::vec2(12.0, 7.0);
@@ -86,11 +58,19 @@ impl View {
         style.visuals.override_text_color = Some(self.text);
         style.visuals.extreme_bg_color = self.field;
         style.visuals.hyperlink_color = self.blue;
-        if self.soft {
-            let w = &mut style.visuals.widgets;
-            w.inactive.weak_bg_fill = c(0x3A, 0x39, 0x40);
-            w.hovered.weak_bg_fill = c(0x45, 0x44, 0x4C);
-            w.noninteractive.bg_stroke.color = c(0x40, 0x3F, 0x46);
+        style.visuals.selection.bg_fill = crate::theme::alpha(conv::ACCENT, 36);
+        style.visuals.selection.stroke = egui::Stroke::new(1.0, conv::ACCENT);
+        let w = &mut style.visuals.widgets;
+        w.noninteractive.bg_stroke.color = conv::LINE;
+        for (st, fill) in [
+            (&mut w.inactive, conv::RAISED),
+            (&mut w.hovered, conv::LINE),
+            (&mut w.active, conv::LINE),
+        ] {
+            st.weak_bg_fill = fill;
+            st.bg_fill = fill;
+            st.bg_stroke = egui::Stroke::new(1.0, conv::LINE_STRONG);
+            st.corner_radius = conv::R_MD.into();
         }
     }
 
@@ -100,30 +80,44 @@ impl View {
             .line_height(Some(self.size * self.lh))
     }
 
+    fn fmt(&self, size: f32, color: Color32) -> egui::TextFormat {
+        egui::TextFormat {
+            font_id: conv::font(conv::SANS, size),
+            color,
+            line_height: Some(self.size * self.lh),
+            ..Default::default()
+        }
+    }
+
+    /// Like `txt`, for text holding Phosphor icons; `Color32::PLACEHOLDER` keeps the widget colour.
+    pub fn ico(&self, s: &str, color: Color32) -> egui::text::LayoutJob {
+        crate::theme::icon_job(s, self.fmt(self.size, color))
+    }
+
     pub fn dim(&self, s: impl Into<String>) -> RichText {
         self.txt(s).color(self.dim).size(self.size * 0.9)
     }
 
     pub fn mono(&self, s: impl Into<String>) -> RichText {
         RichText::new(s)
-            .font(FontId::new(self.size * 0.9, FontFamily::Monospace))
+            .font(conv::font(conv::MONO, self.size * 0.9))
             .line_height(Some(self.size * self.lh))
     }
 
-    /// A padded card with a thin border tinted by `bar`.
+    /// A bordered panel (`rounded-md border bg-card`); `bar` is the border colour (accent for a permission).
     pub fn card(&self, ui: &mut Ui, bar: Color32, fill: Color32, add: impl FnOnce(&mut Ui)) {
         egui::Frame::new()
             .fill(fill)
-            .stroke(egui::Stroke::new(1.0, bar.linear_multiply(0.6)))
-            .corner_radius(10)
-            .inner_margin(Margin::symmetric(14, 10))
+            .stroke(egui::Stroke::new(1.0, bar))
+            .corner_radius(conv::R_MD)
+            .inner_margin(Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 add(ui);
             });
     }
 
-    /// A chat bubble capped at `frac` of the width, right-aligned when `right`.
+    /// The user bubble: compact, right-aligned, at most `frac` of the width.
     pub fn bubble(
         &self,
         ui: &mut Ui,
@@ -143,11 +137,61 @@ impl View {
             egui::Frame::new()
                 .fill(fill)
                 .stroke(egui::Stroke::new(1.0, self.line))
-                .corner_radius(12)
-                .inner_margin(Margin::symmetric(14, 10))
+                .corner_radius(conv::R_MD)
+                .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), add)
                 });
         });
+    }
+
+    /// Primary button: amber fill, dark text.
+    pub fn primary(&self, text: &str) -> egui::Button<'static> {
+        egui::Button::new(
+            self.txt(text)
+                .color(conv::ON_ACCENT)
+                .font(conv::font(conv::SANS_MEDIUM, self.size)),
+        )
+        .fill(conv::ACCENT)
+        .stroke(egui::Stroke::NONE)
+    }
+
+    /// The pixel font id of an agent, amber, 12 px at least.
+    pub fn agent_id(&self, id: &str) -> RichText {
+        RichText::new(id.to_uppercase())
+            .font(conv::pixel(conv::PIXEL_MIN))
+            .color(conv::ACCENT)
+    }
+
+    /// A 20 px header badge: outline, tone-coloured mono text, 2 px radius.
+    pub fn chip(&self, ui: &mut Ui, tone: Color32, text: &str) -> egui::Response {
+        let job = crate::theme::icon_job(
+            text,
+            egui::TextFormat {
+                font_id: conv::font(conv::MONO_MEDIUM, 11.0),
+                color: tone,
+                ..Default::default()
+            },
+        );
+        let galley = ui.fonts(|f| f.layout_job(job));
+        let size = egui::vec2(galley.size().x + 12.0, conv::CHIP_H);
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        let line = if r.hovered() {
+            conv::LINE_STRONG
+        } else {
+            conv::LINE
+        };
+        ui.painter().rect_stroke(
+            rect,
+            conv::R_XS,
+            egui::Stroke::new(1.0, line),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(
+            egui::pos2(rect.min.x + 6.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            tone,
+        );
+        r
     }
 }
