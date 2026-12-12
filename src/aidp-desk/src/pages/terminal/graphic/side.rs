@@ -4,6 +4,7 @@ use super::net::{SessionActivity, SessionChanges, SessionGit};
 use super::pics::Pics;
 use super::style::View;
 use super::{activity_lines, ci_chip, now_ms, pr_chip};
+use crate::api::types::ContextUsage;
 use crate::theme::conv;
 use egui::{RichText, Ui};
 use egui_phosphor::regular as ph;
@@ -40,6 +41,7 @@ pub struct Data<'a> {
     pub changes: &'a SessionChanges,
     pub images: &'a [String],
     pub cwd: &'a str,
+    pub context: Option<&'a ContextUsage>,
 }
 
 fn section(ui: &mut Ui, v: &View, title: &str, count: usize, add: impl FnOnce(&mut Ui)) {
@@ -61,6 +63,9 @@ pub fn show(ui: &mut Ui, v: &View, pics: &mut Pics, d: &Data) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
+            if let Some(c) = d.context.filter(|c| c.window > 0.0) {
+                section(ui, v, "Contexte", 0, |ui| context_gauge(ui, c, None));
+            }
             section(ui, v, "Git", 0, |ui| git(ui, v, d.git));
             let n = d.activity.total as usize;
             section(ui, v, "Activité", n, |ui| {
@@ -92,6 +97,77 @@ pub fn show(ui: &mut Ui, v: &View, pics: &mut Pics, d: &Data) {
                 }
             });
         });
+}
+
+/// Context-window share from which the gauge turns amber, then red.
+const CONTEXT_AMBER: f64 = 70.0;
+const CONTEXT_RED: f64 = 90.0;
+
+/// `31,8k`, `524k`, `1,2M`.
+fn short_tokens(n: f64) -> String {
+    if n >= 1e6 {
+        format!("{}M", crate::format::number(n / 1e6, 1))
+    } else if n >= 1e3 {
+        format!("{}k", crate::format::number(n / 1e3, 1))
+    } else {
+        crate::format::number(n, 0)
+    }
+}
+
+pub fn context_color(percent: f64) -> egui::Color32 {
+    if percent >= CONTEXT_RED {
+        conv::ERR
+    } else if percent >= CONTEXT_AMBER {
+        conv::ACCENT
+    } else {
+        conv::INK_MUTED
+    }
+}
+
+/// `31,8k / 524k · 6 %`.
+pub fn context_text(c: &ContextUsage) -> String {
+    format!(
+        "{} / {} · {} %",
+        short_tokens(c.tokens),
+        short_tokens(c.window),
+        c.percent.round()
+    )
+}
+
+/// Thin coloured bar + `tokens / fenêtre · %`, tooltip with compactions and model.
+pub fn context_gauge(ui: &mut Ui, c: &ContextUsage, model: Option<&str>) {
+    let color = context_color(c.percent);
+    let r = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 4.0), egui::Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect, 2.0, conv::INK_FAINT.gamma_multiply(0.3));
+            let w = rect.width() * (c.percent / 100.0).clamp(0.0, 1.0) as f32;
+            p.rect_filled(
+                egui::Rect::from_min_size(rect.min, egui::vec2(w, 4.0)),
+                2.0,
+                color,
+            );
+            ui.label(
+                RichText::new(context_text(c))
+                    .font(conv::font(conv::SANS, 11.0))
+                    .color(color),
+            );
+        })
+        .response;
+    let mut tip = format!(
+        "{} / {} jetons",
+        crate::format::tokens(c.tokens),
+        crate::format::tokens(c.window)
+    );
+    if c.compactions > 0 {
+        tip.push_str(&format!("\n{} compactage(s)", c.compactions));
+    }
+    if let Some(m) = model {
+        tip.push_str(&format!("\nModèle : {m}"));
+    }
+    r.on_hover_text(tip);
 }
 
 fn git(ui: &mut Ui, v: &View, g: Option<&SessionGit>) {
@@ -173,6 +249,20 @@ fn reveal(path: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_text_is_compact_and_tone_follows_the_fill() {
+        let c = ContextUsage {
+            tokens: 31_800.0,
+            window: 524_000.0,
+            percent: 6.07,
+            compactions: 0,
+        };
+        assert_eq!(context_text(&c), "31,8k / 524k · 6 %");
+        assert_eq!(context_color(69.9), conv::INK_MUTED);
+        assert_eq!(context_color(70.0), conv::ACCENT);
+        assert_eq!(context_color(90.0), conv::ERR);
+    }
 
     #[test]
     fn images_are_collected_under_tools_and_deduplicated() {

@@ -37,6 +37,8 @@ pub struct Readability {
     pub side_panel: bool,
     /// Set by the view when the user flips the panel; the owner of the prefs persists it.
     pub side_toggled: std::cell::Cell<Option<bool>>,
+    /// Set by the header button; the owner switches the tab to the raw terminal.
+    pub to_terminal: std::cell::Cell<bool>,
 }
 
 impl Default for Readability {
@@ -47,6 +49,7 @@ impl Default for Readability {
             soft_theme: true,
             side_panel: true,
             side_toggled: std::cell::Cell::new(None),
+            to_terminal: std::cell::Cell::new(false),
         }
     }
 }
@@ -96,9 +99,13 @@ pub struct GraphicSession {
     changes: net::SessionChanges,
     changes_asked: Option<std::time::Instant>,
     pics: pics::Pics,
+    /// Context fill of the session and when it was last asked for.
+    context: Option<crate::api::types::ContextUsage>,
+    context_asked: Option<std::time::Instant>,
 }
 
 const GIT_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+const CONTEXT_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 const CHANGES_REFRESH: std::time::Duration = std::time::Duration::from_secs(10);
 const ACTIVITY_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -144,6 +151,8 @@ impl GraphicSession {
             activity_open: false,
             changes: net::SessionChanges::default(),
             changes_asked: None,
+            context: None,
+            context_asked: None,
             pics,
         }
     }
@@ -180,6 +189,7 @@ impl GraphicSession {
                 Msg::Models(m) => self.models = m,
                 Msg::Git(git) => self.git = git.map(|g| *g),
                 Msg::Activity(a) => self.activity = a,
+                Msg::Context(c) => self.context = c,
                 Msg::Changes(c) => self.changes = c,
                 Msg::Commands(items) => self.feed.caps.slash_items = items,
                 Msg::Started(id) => {
@@ -282,6 +292,17 @@ impl GraphicSession {
             }
         }
         let working = self.is_busy() || self.feed.has_running_tool() || self.activity.total > 0;
+        if let Some(id) = &sid {
+            let every = if working {
+                CONTEXT_REFRESH
+            } else {
+                GIT_REFRESH
+            };
+            if self.context_asked.is_none_or(|t| t.elapsed() >= every) {
+                self.context_asked = Some(std::time::Instant::now());
+                self.net.fetch_context(id);
+            }
+        }
         if let (Some(id), true) = (&self.daemon_id, working) {
             if self
                 .activity_asked
@@ -340,6 +361,7 @@ impl GraphicSession {
                         changes: &self.changes,
                         images: &images,
                         cwd: &self.start.cwd,
+                        context: self.context.as_ref(),
                     };
                     side::show(ui, v, &mut self.pics, &data);
                 });
@@ -420,15 +442,43 @@ impl GraphicSession {
     /// Header chips: branch, worktree, CI, PR (from `/git`) and the running sub-agents.
     fn header(&mut self, ui: &mut Ui, v: &View, read: &Readability, wide: bool) {
         let mut toggle = false;
-        ui.horizontal_wrapped(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
             if wide {
                 let b = egui::Button::new(v.ico(ph::SIDEBAR_SIMPLE, Color32::PLACEHOLDER))
                     .selected(read.side_panel);
-                if ui.add(b).on_hover_text("Panneau de session").clicked() {
+                if ui.add(b).on_hover_text("Barre git").clicked() {
                     read.side_toggled.set(Some(!read.side_panel));
                 }
             }
-            ui.spacing_mut().item_spacing.x = 8.0;
+            let term = egui::Button::new(v.ico(ph::TERMINAL_WINDOW, Color32::PLACEHOLDER));
+            let r = ui
+                .add_enabled(!self.is_busy(), term)
+                .on_hover_text("Terminal")
+                .on_disabled_hover_text("Attends la fin du tour de l'agent");
+            if r.clicked() {
+                read.to_terminal.set(true);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    toggle = self.header_chips(ui, v);
+                });
+            });
+        });
+        if toggle {
+            self.activity_open = !self.activity_open;
+        }
+        if self.activity_open {
+            for line in activity_lines(&self.activity, now_ms()) {
+                ui.label(v.dim(line));
+            }
+        }
+    }
+
+    /// Chips of the header; true when the activity chip was clicked.
+    fn header_chips(&self, ui: &mut Ui, v: &View) -> bool {
+        let mut toggle = false;
+        {
             if let Some(g) = &self.git {
                 if let Some(b) = &g.branch {
                     let r = v.chip(ui, conv::INK_MUTED, &format!("{} {b}", ph::GIT_BRANCH));
@@ -462,15 +512,8 @@ impl GraphicSession {
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 toggle = r.clicked();
             }
-        });
-        if toggle {
-            self.activity_open = !self.activity_open;
         }
-        if self.activity_open {
-            for line in activity_lines(&self.activity, now_ms()) {
-                ui.label(v.dim(line));
-            }
-        }
+        toggle
     }
 
     /// Provider id (pixel font), model picker and key hints under the composer.
@@ -525,6 +568,9 @@ impl GraphicSession {
                         .font(conv::font(conv::SANS, 11.0))
                         .color(conv::INK_FAINT),
                 );
+                if let Some(c) = self.context.as_ref().filter(|c| c.window > 0.0) {
+                    side::context_gauge(ui, c, current.as_deref());
+                }
             });
         });
     }
