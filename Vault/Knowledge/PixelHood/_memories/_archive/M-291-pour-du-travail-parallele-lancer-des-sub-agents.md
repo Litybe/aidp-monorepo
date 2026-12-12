@@ -12,7 +12,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-01T18:35:14Z
-updated: 2026-12-06T20:41:34Z
+updated: 2026-12-09T22:10:54Z
 ---
 
 # Pour du travail parallèle, lancer des sub-agents, pas des sessions

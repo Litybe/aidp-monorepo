@@ -8,7 +8,7 @@ refs: []
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T22:21:11Z
-updated: 2026-11-09T22:21:11Z
+updated: 2026-12-09T22:10:54Z
 ---
 
 # Pixel art assets must be generated with Pixellab first; Aseprite hand work is cleanup only

@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-30T22:49:40Z
-updated: 2026-12-06T20:41:34Z
+updated: 2026-12-09T22:10:54Z
 ---
 
 # Props de décor : générer via Pixel Lab

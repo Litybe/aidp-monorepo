@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-01T13:09:22Z
-updated: 2026-12-06T20:41:34Z
+updated: 2026-12-09T22:10:54Z
 ---
 
 # Pixel Lab : passer par le skill pixellab-pip et ses scripts Python

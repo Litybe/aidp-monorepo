@@ -1,7 +1,7 @@
 ---
 aidp: knowledge-index
-projects: 7
-updated: "2026-12-07T11:53:02"
+projects: 6
+updated: "2026-12-11T23:07:13"
 tags: [aidp/knowledge-index]
 ---
 
@@ -15,7 +15,7 @@ Un dossier par projet, indépendant des runs de pipeline. C'est la source de con
 | [[Knowledge/PixelHood/_PixelHood|PixelHood]] | 0 | 4 |
 | [[Knowledge/_global/__global|_global]] | 0 | 8 |
 | [[Knowledge/_inbox/__inbox|_inbox]] | 0 | 0 |
-| [[Knowledge/AIDP/_AIDP|AIDP]] | 0 | 2 |
+| [[Knowledge/aidp/_aidp|aidp]] | 0 | 2 |
 | [[Knowledge/aidp-studio/_aidp-studio|aidp-studio]] | 0 | 2 |
 
 

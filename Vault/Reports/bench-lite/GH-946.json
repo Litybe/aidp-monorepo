@@ -1,0 +1,294 @@
+{
+ "ticket": "GH-946",
+ "variante": "opus",
+ "flow_dev": "game-full-lite-opus",
+ "flow_test": "game-test-code-lite-opus",
+ "pr": 948,
+ "dev": {
+  "start_utc_approx": "2026-12-11T17:15:24Z",
+  "end_utc": "2026-12-11T17:56:00Z",
+  "duration_min_approx": 41,
+  "runs": [
+   "20261211-171524-f354 unity-implement-lite-opus 1.384$",
+   "20261211-173912-1cf0 unity-review-fix-lite-opus 0.851$"
+  ],
+  "note": "dev runs timestamps from Vault dirs; start approx"
+ },
+ "test_flow_timeline_utc": [
+  {
+   "step": "sync (editor-sync checkout)",
+   "start": "18:06:58",
+   "end": "18:07:50",
+   "result": "done, editor_refresh editor_closed"
+  },
+  {
+   "step": "test_label",
+   "start": "18:07:50",
+   "end": "18:07:54"
+  },
+  {
+   "step": "ci #1 (unity-tests.yml 48843918396 / sync 48843751201)",
+   "start": "18:07:54",
+   "end": "18:24:29",
+   "min": 16.6,
+   "result": "PlayMode 310/407 ok, ko 0, known_on_main"
+  },
+  {
+   "step": "test #1 (unity-test-lite-opus 20261211-182432-81d0)",
+   "start": "18:24:29",
+   "end": "19:02:41",
+   "min": 38.2,
+   "result": "passed=true failed=0 fixable=false known_on_main=103 (interruption daemon DOWN ~18:33Z)"
+  },
+  {
+   "step": "merge_review #1 (20261211-190257-cd14)",
+   "start": "19:02:45",
+   "end": "19:09:53",
+   "min": 7.1,
+   "result": "need-fix blocking=1 (M-1 CI Tests Unity IN_PROGRESS + PR draft)"
+  },
+  {
+   "step": "review_fix #1 (20261211-191023-0b6c)",
+   "start": "19:09:53",
+   "end": "19:18:29",
+   "min": 8.6,
+   "result": "fixed (verdict fixed) pushed=false, lane review published 094f21b9 (19:18:08)"
+  },
+  {
+   "step": "ci #2",
+   "start": "19:18:29",
+   "end": "19:33:34",
+   "min": 15.1,
+   "result": "success 48856797920"
+  },
+  {
+   "step": "test #2 (20261211-193336-5c28)",
+   "start": "19:33:34",
+   "end": "20:02:47",
+   "min": 29.2,
+   "result": "passed=true failed=0 known_on_main=103"
+  },
+  {
+   "step": "merge_review #2 (20261211-200306-ddb4)",
+   "start": "20:02:49",
+   "end": "20:10:27",
+   "min": 7.6,
+   "result": "need-fix blocking=1 (M-1 PR still draft, gate.not_draft false)"
+  },
+  {
+   "step": "review_fix #2 (20261211-201048-1458)",
+   "start": "20:10:38",
+   "end": "20:20:18",
+   "min": 9.7,
+   "result": "verdict blocked: fixed=0 open=1, no code change, escalated to human"
+  },
+  {
+   "step": "review_failed_escalate",
+   "start": "20:20:23",
+   "result": "status escalated, ticket label blocked, flow ended"
+  }
+ ],
+ "loop_turns": {
+  "ci": 2,
+  "test": 2,
+  "fix": 0,
+  "merge_review": 2,
+  "review_fix": 2
+ },
+ "verdicts": {
+  "test_1": "passed",
+  "test_2": "passed",
+  "merge_review_1": "need-fix",
+  "merge_review_2": "need-fix",
+  "review_fix_1": "fixed",
+  "review_fix_2": "blocked"
+ },
+ "reviews_pr948": [
+  {
+   "at": "2026-12-11T17:54:26Z",
+   "verdict": "done"
+  },
+  {
+   "at": "2026-12-11T19:18:08Z",
+   "verdict": "done"
+  },
+  {
+   "at": "2026-12-11T20:19:11Z",
+   "verdict": "done"
+  }
+ ],
+ "cost_usd_test_flow_approx": 2.476,
+ "cost_usd_total_ticket": 4.711,
+ "cost_by_stage_total": {
+  "executor": 4.081,
+  "review": 0.631,
+  "prepare": 0.0,
+  "verdict": 0.0
+ },
+ "cost_by_run": [
+  {
+   "run": "20261211-171524-f354",
+   "pipeline": "unity-implement-lite-opus",
+   "usd": 1.384,
+   "phase": "dev"
+  },
+  {
+   "run": "20261211-173912-1cf0",
+   "pipeline": "unity-review-fix-lite-opus",
+   "usd": 0.851,
+   "phase": "dev"
+  },
+  {
+   "run": "20261211-182432-81d0",
+   "pipeline": "unity-test-lite-opus",
+   "usd": 0.654,
+   "phase": "test#1"
+  },
+  {
+   "run": "20261211-190257-cd14",
+   "pipeline": "merge-review",
+   "usd": 0.305,
+   "phase": "merge_review#1"
+  },
+  {
+   "run": "20261211-191023-0b6c",
+   "pipeline": "unity-review-fix-lite-opus",
+   "usd": 0.357,
+   "phase": "review_fix#1"
+  },
+  {
+   "run": "20261211-193336-5c28",
+   "pipeline": "unity-test-lite-opus",
+   "usd": 0.578,
+   "phase": "test#2"
+  },
+  {
+   "run": "20261211-200306-ddb4",
+   "pipeline": "merge-review",
+   "usd": 0.326,
+   "phase": "merge_review#2"
+  },
+  {
+   "run": "20261211-201048-1458",
+   "pipeline": "unity-review-fix-lite-opus",
+   "usd": 0.257,
+   "phase": "review_fix#2"
+  }
+ ],
+ "final_status": "escalated (review_failed_escalate) at 20:20:23Z; ticket in-progress, label blocked expected; PR #948 OPEN draft, head 094f21b9",
+ "interruptions": [
+  "daemon DOWN 18:33:21Z during test#1 (recovered alone, no relaunch)",
+  "test flow auto-started 18:06:58Z while Editor closed; sync editor_closed"
+ ],
+ "dysfunctions": [
+  "merge_review requires PR not draft (M-1) but 'ready' step runs only after verdict done: deadlock, PR stays draft, flow escalates. Evidence: review/findings.json 20261211-200306-ddb4, verdict 20261211-201048-1458 summary.",
+  "merge_review #1 flagged CI check still IN_PROGRESS as blocking; CI passed later 19:33Z. Race between review and CI.",
+  "W:/PixelHood restored to main clean at check time 20:24Z (no restore step ran, escalated flow)"
+ ],
+ "test_run_3": {
+  "date": "2026-12-11",
+  "flow": "game-test-code-lite-opus",
+  "pr": 948,
+  "head_sha": "094f21b9ad1004b634c0fd1f42b8a9798b0d5582",
+  "loop_turns": {
+   "ci": 1,
+   "test": 1,
+   "ready": 1,
+   "checks": 1,
+   "fix": 0,
+   "merge_review": 1
+  },
+  "timeline_utc": [
+   {
+    "step": "sync",
+    "start": "22:26:20",
+    "end": "22:27:54",
+    "result": "done editor_refresh ok"
+   },
+   {
+    "step": "test_label",
+    "start": "22:27:54",
+    "end": "22:28:00"
+   },
+   {
+    "step": "ci (unity-tests)",
+    "start": "22:28:00",
+    "end": "22:45:54",
+    "min": 17.9,
+    "result": "artifact known_failures listed, infra_error null, flaky []"
+   },
+   {
+    "step": "test (unity-test-lite-opus 20261211-224629-d398)",
+    "start": "22:45:54",
+    "end": "22:48:41",
+    "min": 2.8,
+    "result": "passed=true failed=0 fixable=false"
+   },
+   {
+    "step": "ready (draft false)",
+    "start": "22:48:46",
+    "end": "22:48:57",
+    "result": "changed=true draft=false"
+   },
+   {
+    "step": "checks (pr.checks)",
+    "start": "22:48:57",
+    "end": "22:49:01",
+    "result": "passed=true failing=[] pending=0 head 094f21b9"
+   },
+   {
+    "step": "await (aidp:awaiting-merge)",
+    "start": "22:49:01",
+    "end": "22:49:04"
+   },
+   {
+    "step": "merge_review (20261211-224915-f5d0)",
+    "start": "22:49:04",
+    "end": "22:58:22",
+    "min": 9.3,
+    "result": "verdict done, findings [], reasons []"
+   },
+   {
+    "step": "merge_review_comment",
+    "start": "22:58:22",
+    "end": "22:58:29"
+   },
+   {
+    "step": "restore (W:/PixelHood main)",
+    "start": "22:58:29",
+    "end": "23:01:27",
+    "min": 3.0,
+    "result": "ok, head 1ab131e3"
+   },
+   {
+    "step": "policy",
+    "start": "23:01:27",
+    "end": "23:01:41",
+    "result": "auto_merge=false mode=observe ai/claude approves true"
+   },
+   {
+    "step": "merge_approval",
+    "start": "23:01:41",
+    "result": "waiting_human (arrêt, pas d'approbation)"
+   }
+  ],
+  "verdicts": {
+   "test": "passed failed=0 known_on_main=103",
+   "checks": "passed",
+   "merge_review": "done (findings 0)",
+   "fix": "not run (skipped)"
+  },
+  "policy": {
+   "auto_merge": false
+  },
+  "cost_usd_run3": 0.914,
+  "cost_runs_run3": {
+   "20261211-224629-d398": 0.5558614,
+   "20261211-224915-f5d0": 0.358466925
+  },
+  "cost_usd_ticket_cumul": 5.626,
+  "final_status": "waiting_human at merge_approval (PR #948 ready, not merged)",
+  "interruptions": [],
+  "conformity": "conforme: fix non déclenché, merge_review avis seul, ready avant checks, merge_approval atteint"
+ }
+}

@@ -16,7 +16,7 @@ refs:
 confidence: 0.95
 evidence: 1
 created: 2026-11-25T18:42:25Z
-updated: 2026-12-06T20:41:34Z
+updated: 2026-12-09T22:10:54Z
 ---
 
 # unity_tests.py : la suite PlayMode complète dépasse le --timeout par défaut de 600 s
