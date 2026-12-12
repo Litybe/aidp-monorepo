@@ -10,8 +10,6 @@
       "--verbose",
       "--permission-mode",
       "default",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -56,8 +54,6 @@
       "Read(**/Library/**)",
       "Read(**/Temp/**)",
       "Read(**/obj/**)",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -101,8 +97,6 @@
       "Read(**/Library/**)",
       "Read(**/Temp/**)",
       "Read(**/obj/**)",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -157,8 +151,6 @@
       "Bash(git push)",
       "Bash(git push origin fix/pr-7)",
       "Bash(git push origin HEAD:fix/pr-7)",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -225,7 +217,7 @@
       "--add-dir",
       "dir-a",
       "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres. This session runs unattended in dontAsk mode: only the tool calls the operator's allowlist permits run, anything else is denied at once, and nobody can approve it.\nA denial applies to that exact call, never to the whole Bash tool, even when the message says \"Permission to use Bash has been denied\": keep using Bash for the commands the allowlist permits.\nRun one simple command per call from the workspace root: never chain with &&, ||, ; or |, and never start with cd; use paths relative to the workspace instead. Your shell instructions may add an \"rtk\" prefix that the allowlist does not name: when an rtk-prefixed command is denied, run the same plain command once. Prefer the dedicated tools (Read, Grep, Glob, Edit, Write) for files.\nBefore reporting that code was not built or tested, run each build and test command alone (for example dotnet build, dotnet test, cargo test, npm test); only a denial of that plain command is blocking.\nNever try to obtain a denied capability another way. When the work needs a command the allowlist does not permit, stop that part, report it as blocking and name the command so the operator can allow it; do not report the stage blocked while it can still be done with permitted calls."
+      "This session runs unattended in dontAsk mode: only the tool calls the operator's allowlist permits run, anything else is denied at once, and nobody can approve it.\nA denial applies to that exact call, never to the whole Bash tool, even when the message says \"Permission to use Bash has been denied\": keep using Bash for the commands the allowlist permits.\nRun one simple command per call from the workspace root: never chain with &&, ||, ; or |, and never start with cd; use paths relative to the workspace instead. Your shell instructions may add an \"rtk\" prefix that the allowlist does not name: when an rtk-prefixed command is denied, run the same plain command once. Prefer the dedicated tools (Read, Grep, Glob, Edit, Write) for files.\nBefore reporting that code was not built or tested, run each build and test command alone (for example dotnet build, dotnet test, cargo test, npm test); only a denial of that plain command is blocking.\nNever try to obtain a denied capability another way. When the work needs a command the allowlist does not permit, stop that part, report it as blocking and name the command so the operator can allow it; do not report the stage blocked while it can still be done with permitted calls."
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -250,8 +242,6 @@
       "--verbose",
       "--permission-mode",
       "default",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -275,8 +265,6 @@
       "--verbose",
       "--permission-mode",
       "default",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -302,8 +290,6 @@
       "default",
       "--max-budget-usd",
       "3",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -327,8 +313,6 @@
       "--verbose",
       "--permission-mode",
       "default",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -351,9 +335,7 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "bypassPermissions",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres."
+      "bypassPermissions"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -377,7 +359,7 @@
       "--permission-mode",
       "dontAsk",
       "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres. This session runs unattended in dontAsk mode: only the tool calls the operator's allowlist permits run, anything else is denied at once, and nobody can approve it.\nA denial applies to that exact call, never to the whole Bash tool, even when the message says \"Permission to use Bash has been denied\": keep using Bash for the commands the allowlist permits.\nRun one simple command per call from the workspace root: never chain with &&, ||, ; or |, and never start with cd; use paths relative to the workspace instead. Your shell instructions may add an \"rtk\" prefix that the allowlist does not name: when an rtk-prefixed command is denied, run the same plain command once. Prefer the dedicated tools (Read, Grep, Glob, Edit, Write) for files.\nBefore reporting that code was not built or tested, run each build and test command alone (for example dotnet build, dotnet test, cargo test, npm test); only a denial of that plain command is blocking.\nNever try to obtain a denied capability another way. When the work needs a command the allowlist does not permit, stop that part, report it as blocking and name the command so the operator can allow it; do not report the stage blocked while it can still be done with permitted calls.",
+      "This session runs unattended in dontAsk mode: only the tool calls the operator's allowlist permits run, anything else is denied at once, and nobody can approve it.\nA denial applies to that exact call, never to the whole Bash tool, even when the message says \"Permission to use Bash has been denied\": keep using Bash for the commands the allowlist permits.\nRun one simple command per call from the workspace root: never chain with &&, ||, ; or |, and never start with cd; use paths relative to the workspace instead. Your shell instructions may add an \"rtk\" prefix that the allowlist does not name: when an rtk-prefixed command is denied, run the same plain command once. Prefer the dedicated tools (Read, Grep, Glob, Edit, Write) for files.\nBefore reporting that code was not built or tested, run each build and test command alone (for example dotnet build, dotnet test, cargo test, npm test); only a denial of that plain command is blocking.\nNever try to obtain a denied capability another way. When the work needs a command the allowlist does not permit, stop that part, report it as blocking and name the command so the operator can allow it; do not report the stage blocked while it can still be done with permitted calls.",
       "--disallowedTools",
       "Bash(aidp flow:*)",
       "Bash(rtk aidp flow:*)",
@@ -414,9 +396,7 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "plan",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres."
+      "plan"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -439,8 +419,6 @@
       "--verbose",
       "--permission-mode",
       "default",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--strict-mcp-config",
       "--permission-prompt-tool",
       "stdio",
@@ -472,8 +450,6 @@
       "--verbose",
       "--permission-mode",
       "acceptEdits",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -496,9 +472,7 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "auto",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres."
+      "auto"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -519,9 +493,7 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "bypassPermissions",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres."
+      "bypassPermissions"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -543,8 +515,6 @@
       "--verbose",
       "--permission-mode",
       "default",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -567,9 +537,7 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "dontAsk",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres."
+      "dontAsk"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -590,9 +558,7 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "plan",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres."
+      "plan"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -671,9 +637,7 @@
       "Bash(make *)",
       "Bash(git push)",
       "Bash(git push origin fix/pr-7)",
-      "Bash(git push origin HEAD:fix/pr-7)",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres."
+      "Bash(git push origin HEAD:fix/pr-7)"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -697,8 +661,6 @@
       "--verbose",
       "--permission-mode",
       "default",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -725,8 +687,6 @@
       "default",
       "--allowedTools",
       "mcp__rag__rag_search",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio",
       "--mcp-config",
@@ -759,8 +719,6 @@
       "default",
       "--allowedTools",
       "mcp__rag__rag_search",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--strict-mcp-config",
       "--permission-prompt-tool",
       "stdio",
@@ -796,8 +754,6 @@
       "default",
       "--resume",
       "11111111-2222-3333-4444-555555555555",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -823,8 +779,6 @@
       "default",
       "--resume",
       "99999999-aaaa-bbbb-cccc-dddddddddddd",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -848,8 +802,6 @@
       "--verbose",
       "--permission-mode",
       "default",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--strict-mcp-config",
       "--permission-prompt-tool",
       "stdio"
@@ -880,8 +832,6 @@
       "max",
       "--max-budget-usd",
       "2.5",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -907,8 +857,6 @@
       "default",
       "--model",
       "claude-opus-test",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -938,8 +886,6 @@
       "--add-dir",
       "dir-a",
       "dir-b",
-      "--append-system-prompt",
-      "Méthode de travail agentic : utilise les skills ultracaveman, rtk et ponytail pour économiser des tokens ; utilise des subagents Haiku en effort low pour la lecture, git, grep et les autres manipulations simples ; utilise des subagents ou des sessions Sonnet en effort low pour le développement ; toi, tu orchestres.",
       "--disallowedTools",
       "Bash(git push:*)",
       "Bash(rtk git push:*)",

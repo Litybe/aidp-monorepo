@@ -24,7 +24,7 @@ Moved from `SKILL.md` ("Where the output goes (v7)" and the memory/RAG bullet of
 so a vault sitting *beside* the repos is found). No hit ⇒ the legacy `.aidp/pipelines/` layout, unchanged.
 
 The gateway daemon resolves the vault with `aidp_core::vault::resolve_global` (`AIDP_VAULT`, then
-`~/.aidp/config.json`; no auto-detection). It honours the same disable values as `rtk aidp run init`
+`~/.aidp/config.json`; no auto-detection). It honours the same disable values as `aidp run init`
 (`off`, `none`, `0`, `false`, `-`, case-insensitive): `/api/status` reports `vault: null`,
 `/api/dispatcher/plan` answers mode `no-vault`, `/api/tickets` answers `503`, and no directory is created.
 

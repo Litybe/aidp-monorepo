@@ -42,12 +42,12 @@ stages:
       pr: "{{ inputs.pr }}"
     with:
       instructions: >
-        (1) `rtk gh repo view --json nameWithOwner,defaultBranchRef`. (2) The
+        (1) `gh repo view --json nameWithOwner,defaultBranchRef`. (2) The
         PR (`pr`, else the one linked to `issue`, else the open PR of the
         current branch; none or closed: blocked) and the issue criteria. (3)
-        `rtk gh pr view <pr> --json body,files,headRefOid` and `rtk gh pr
+        `gh pr view <pr> --json body,files,headRefOid` and `gh pr
         diff <pr>` saved as diff.patch in the stage dir; download the changed
-        documents at the head sha into `files/` (`rtk gh api
+        documents at the head sha into `files/` (`gh api
         "repos/<repo>/contents/<path>?ref=<headRefOid>" -H "Accept:
         application/vnd.github.raw"`). (4) Reading plan by index: read
         .claude/BIBLE/00_INDEX/ of the working directory, then list the
@@ -80,7 +80,7 @@ stages:
         names fixed by the canon. (D) Structure: sub-file layout kept, a
         « Questions ouvertes » section, decisions pending for the director
         listed, no [proposition hors canon] presented as canon, dead links or
-        paths (`rtk grep`). (E) The criteria of the issue, each ✅ proven (file
+        paths (`grep`). (E) The criteria of the issue, each ✅ proven (file
         and line) / ❌ missing or wrong / ⚠️ not verifiable. Write review.md
         (Markdown, headed « ## Revue avocat du diable — verdict : done |
         need-fix », the checks, the criterion table, « ### À corriger » one

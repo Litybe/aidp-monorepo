@@ -1,7 +1,4 @@
 use super::*;
-use crate::models::constants::agentic_method::{
-    AGENTIC_METHOD, METHOD_SEPARATOR, PERSONA_SEPARATOR,
-};
 use crate::models::constants::claude_stream::{FIELD_INPUT, FIELD_REQUEST, FIELD_REQUEST_ID};
 use crate::models::constants::{claude_permissions, claude_profile, launch_policy};
 use aidp_agents::models::constants::launch_policy::{
@@ -237,42 +234,6 @@ fn non_headless_sessions_get_no_denial_guidance() {
         persona_argument(&args).map(String::as_str),
         Some("Be terse.")
     );
-}
-
-#[test]
-fn agentic_method_follows_the_persona_and_precedes_the_guidance() {
-    let mut spec = restricted_spec(PermissionMode::Default, true);
-    spec.agentic_method = true;
-    spec.persona = Some("Be terse.".to_string());
-    let args = restricted_claude_args(&spec).unwrap();
-    assert_eq!(
-        persona_argument(&args).map(String::as_str),
-        Some(
-            format!("Be terse.{PERSONA_SEPARATOR}{AGENTIC_METHOD}{METHOD_SEPARATOR}{HEADLESS_DENIAL_GUIDANCE}")
-            .as_str()
-        )
-    );
-    spec.persona = None;
-    spec.headless = false;
-    let args = restricted_claude_args(&spec).unwrap();
-    assert_eq!(
-        persona_argument(&args).map(String::as_str),
-        Some(AGENTIC_METHOD)
-    );
-}
-
-#[test]
-fn agentic_method_without_persona_is_a_single_line() {
-    let mut spec = restricted_spec(PermissionMode::Default, false);
-    spec.agentic_method = true;
-    let args = restricted_claude_args(&spec).unwrap();
-    let argument = persona_argument(&args).unwrap();
-    assert!(!argument.contains('\n') && !argument.contains('\r'));
-    spec.headless = true;
-    let args = restricted_claude_args(&spec).unwrap();
-    let argument = persona_argument(&args).unwrap();
-    let method_part = argument.strip_suffix(HEADLESS_DENIAL_GUIDANCE).unwrap();
-    assert_eq!(method_part, format!("{AGENTIC_METHOD}{METHOD_SEPARATOR}"));
 }
 
 #[test]

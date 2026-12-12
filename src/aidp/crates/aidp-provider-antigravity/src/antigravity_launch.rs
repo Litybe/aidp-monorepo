@@ -184,3 +184,11 @@ pub fn antigravity_process_spec(
 #[cfg(test)]
 #[path = "../tests/unit/antigravity_launch_tests.rs"]
 mod tests;
+
+/// The persona of a first turn; the working method comes from the runtime itself, never from aidp.
+pub fn antigravity_first_persona(spec: &AgentSpec) -> Option<String> {
+    spec.persona
+        .as_deref()
+        .filter(|persona| !persona.trim().is_empty())
+        .map(str::to_string)
+}

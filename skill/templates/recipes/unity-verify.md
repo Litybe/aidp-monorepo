@@ -56,7 +56,7 @@ du package `com.aidp.playtest`, ouvert dans l'éditeur (requêtes dans `.aidp/*/
 dans `.aidp/*/results/`). Le MCP (`mcp__unity-mcp__Unity_*`) n'est jamais une condition : ne le charge
 que si ses outils sont déjà là, et n'attends pas sa connexion.
 
-1. `rtk curl -s http://127.0.0.1:3001/api/unity/status` : `editor.running` doit valoir `true` et
+1. `curl -s http://127.0.0.1:3001/api/unity/status` : `editor.running` doit valoir `true` et
    `editor.projectPath` désigner `context.projectRoot` (casse et `/`/`\` ignorés). Si la route ne répond
    pas, regarde le process `Unity.exe` et sa ligne de commande (`-projectpath`).
    La même réponse porte `editor.heartbeat` (copie de `<projectRoot>/.aidp/editor/heartbeat.json`, écrit
@@ -74,7 +74,7 @@ que si ses outils sont déjà là, et n'attends pas sa connexion.
    l'éditeur est ouvert : il a déjà basculé ce checkout sur la branche de l'issue (`git.checkout`) et
    tient le verrou `unity-editor` jusqu'au retour sur la base. Vérifie que l'éditeur est ouvert sur
    `projectRoot` (route `unity/status`, §0.1) et que la branche courante est celle de l'issue / de la PR
-   (`rtk git branch --show-current`). Sinon `status: blocked`, `signals.blocked_reason: "unity-branch"`,
+   (`git branch --show-current`). Sinon `status: blocked`, `signals.blocked_reason: "unity-branch"`,
    « blocked: unity-branch » et les deux branches dans `summary`. **Jamais de `git switch` /
    `git checkout` de branche dans un stage** : la bascule est faite par le flow, pas par toi.
 
@@ -142,10 +142,10 @@ Après un compile gate vert seulement.
 - Un test qui échoue est un échec du stage, sauf pour le stage `repro` où le rouge est attendu.
 - Pipeline `unity-test`, avec une PR : lance d'abord `<skill_root>/scripts/gha_unity_results.py --repo <owner/name> --pr <n> --out <stage dir>` (attend le check GHA `Tests Unity`, lit l'artefact `unity-tests`). Code 0 : `unity-tests.json` (même forme, plus `source: "gha"` et `run_url`) remplace le compile gate et les suites locales (la CI compile), et le rapport et le commentaire de PR disent « suites issues de GitHub Actions » avec `run_url`. Code 3 (pas de check, délai, artefact absent, `infra_error`) : repli local, ce qui suit.
 - Pipeline `unity-test` : les suites ne se lancent pas à la main, `<skill_root>/scripts/unity_tests.py` les lance (C8, requête avec `"filter": [noms complets]` pour un rejeu seul), rejoue chaque test en échec seul deux fois et écrit `unity-tests.json` : `ko` (échoue aux deux rejeux) est seul à trier ; `flaky`, `order_dependent` (échoue dans la suite seulement) et `unverified` (rejeu sans test trouvé) sont des `minor`. Un scénario en échec est rejoué une fois seul. Il passe au second run = `flaky`, un avertissement listé dans le rapport, jamais un échec (pas de bug créé). Il échoue encore = échec, gradé `major` ou `minor` : seul un `major` met `passed` à false et donc crée un bug ; un `minor` est listé dans le rapport sans bug.
-- Un nouveau fichier sous `Assets/` a besoin de son `.meta` : l'éditeur ouvert l'a créé, `rtk git status`
+- Un nouveau fichier sous `Assets/` a besoin de son `.meta` : l'éditeur ouvert l'a créé, `git status`
   doit le montrer, commite-le avec le fichier. Ne commite jamais `Library/`, `Temp/`, `Logs/`,
   `UserSettings/`, `obj/`, `*.csproj`, `*.sln`, `.aidp/`. Si l'éditeur a réécrit `ProjectSettings/*.asset`
-  ou `Packages/packages-lock.json` sans que ton changement l'exige : `rtk git restore` ces fichiers.
+  ou `Packages/packages-lock.json` sans que ton changement l'exige : `git restore` ces fichiers.
 
 ## 3. Scénarios PlaytestDriver (contrat C2)
 
