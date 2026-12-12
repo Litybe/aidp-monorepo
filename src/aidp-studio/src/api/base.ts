@@ -1,3 +1,5 @@
+import { tauri } from '../desk/native'
+
 /** Build mode `android` (`vite build --mode android`): the APK is not served by the daemon, so it talks to a LAN address. */
 export const IS_ANDROID = import.meta.env.MODE === 'android'
 
@@ -41,13 +43,16 @@ export function apiBase(): string {
 /** Build mode `desk` (Tauri shell): the daemon address comes from the shell's `desk_info` command. */
 export const IS_DESK = import.meta.env.MODE === 'desk'
 let deskDaemonUrl = 'http://127.0.0.1:3001'
+const DESK_INFO_TIMEOUT_MS = 2000
 
-/** Call once before the first request; keeps the default address outside the Tauri shell. */
+/** Call once before the first request; keeps the default address outside the Tauri shell (or when it does not answer in time). */
 export async function initDeskBase(): Promise<string | null> {
   if (!IS_DESK) return null
   try {
-    const tauri = (window as unknown as { __TAURI__?: { core?: { invoke: (cmd: string) => Promise<{ daemonUrl: string; token?: string | null }> } } }).__TAURI__
-    const info = await tauri?.core?.invoke('desk_info')
+    const info = await Promise.race([
+      tauri()?.core?.invoke<{ daemonUrl: string; token?: string | null }>('desk_info'),
+      new Promise<undefined>((resolve) => setTimeout(resolve, DESK_INFO_TIMEOUT_MS)),
+    ])
     if (info?.daemonUrl) deskDaemonUrl = info.daemonUrl
     return info?.token || null
   } catch {

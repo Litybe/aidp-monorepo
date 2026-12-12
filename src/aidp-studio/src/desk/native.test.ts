@@ -5,6 +5,9 @@ describe('desk native helpers', () => {
   it('only http(s) goes to the system browser', () => {
     expect(isExternalUrl('https://github.com/a/b')).toBe(true)
     expect(isExternalUrl('HTTP://x')).toBe(true)
+    expect(isExternalUrl('  https://x.y ')).toBe(true)
+    expect(isExternalUrl('//cdn.x/a.js')).toBe(true)
+    expect(isExternalUrl('mailto:a@b.c')).toBe(true)
     for (const bad of ['file:///c:/x', 'javascript:alert(1)', '/sessions/1', '#top']) expect(isExternalUrl(bad)).toBe(false)
   })
   it('quotes paths with spaces', () => {

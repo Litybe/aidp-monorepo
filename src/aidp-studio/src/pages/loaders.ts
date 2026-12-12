@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { inboxQuery, queueQuery, ticketsQuery } from '../api/f1queries'
 import { dispatcherBudgetQuery } from '../api/queries'
+import { IS_DESK } from '../api/base'
 
 /** Lazy chunk of each page; the router and the prefetch share these loaders (one import each). */
 export const PAGE_LOADERS = {
@@ -9,7 +10,7 @@ export const PAGE_LOADERS = {
   '/issue/$key': () => import('./issue/IssuePage'),
   '/inbox': () => import('./inbox/InboxPage'),
   '/agents': () => import('./agents/AgentsPage'),
-  '/terminals': () => import('./terminals/TerminalsPage'),
+  '/terminals': IS_DESK ? () => import('./terminals/TerminalsPage') : () => Promise.reject(new Error('Terminaux : Desk uniquement')),
   '/sessions': () => import('./sessions/SessionsPage'),
   '/sessions/$id': () => import('./sessions/SessionPage'),
   '/unity': () => import('./unity/UnityPage'),

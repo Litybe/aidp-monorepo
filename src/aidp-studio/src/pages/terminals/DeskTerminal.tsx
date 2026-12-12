@@ -77,6 +77,12 @@ export function DeskTerminal({ id, active = true }: { id: number; active?: boole
         const action = keyAction({ ...e, altGraph: e.getModifierState('AltGraph') })
         if (!action) return
         if (action.kind === 'paste') return // the browser's `paste` event follows
+        // Ctrl+C copies a selection; without one it is ^C.
+        if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c' && frame?.selected) {
+          e.preventDefault()
+          void copy().then(() => send('term_select', { phase: 'clear', row: 0, col: 0, right: false }))
+          return
+        }
         e.preventDefault()
         if (action.kind === 'copy') void copy()
         else if (action.kind === 'text') send('term_input', { data: action.data })
