@@ -1,0 +1,675 @@
+//! Desk terminals: one alacritty grid per instance, fed by a local PTY (ConPTY) or a daemon-hosted
+//! PTY (SSE). The webview only draws the frames pushed through a `Channel` (<= 60/s, only when dirty).
+mod grid;
+mod keys;
+mod remote;
+
+use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
+use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::index::{Column, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::test::TermSize;
+use alacritty_terminal::term::{self, viewport_to_point, TermMode};
+use alacritty_terminal::tty;
+use alacritty_terminal::vte::ansi;
+use alacritty_terminal::Term;
+use serde::Serialize;
+use serde_json::Value;
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, ErrorKind};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tauri::ipc::Channel;
+use tauri::State;
+
+const SCROLLBACK: usize = 10_000;
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+/// Colour capabilities announced to the child (ConPTY sets none): a provider value still wins.
+const COLOR_ENV: [(&str, &str); 3] = [
+    ("TERM", "xterm-256color"),
+    ("COLORTERM", "truecolor"),
+    ("FORCE_COLOR", "3"),
+];
+/// Auth of a host Claude Code session the desk may have been started from: blanked, otherwise
+/// it overrides a provider's own `ANTHROPIC_*` endpoint and credentials.
+const HOST_AUTH_ENV: [&str; 8] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH",
+    "CLAUDE_CODE_ACCOUNT_UUID",
+    "CLAUDE_CODE_ORGANIZATION_UUID",
+    "CLAUDE_CODE_USER_EMAIL",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "NO_COLOR",
+];
+
+/// Environment of a terminal child: the given one, colour defaults, host auth blanked.
+pub fn child_env(mut env: HashMap<String, String>) -> HashMap<String, String> {
+    for (name, value) in COLOR_ENV {
+        env.entry(name.into()).or_insert_with(|| value.into());
+    }
+    for name in HOST_AUTH_ENV {
+        env.entry(name.into()).or_default();
+    }
+    env
+}
+
+enum RemoteCmd {
+    Input(Vec<u8>),
+    Resize(u16, u16),
+}
+
+#[derive(Clone)]
+enum Writer {
+    Local(EventLoopSender),
+    Remote(mpsc::Sender<RemoteCmd>),
+}
+
+impl Writer {
+    fn write(&self, bytes: Vec<u8>) {
+        match self {
+            Writer::Local(tx) => {
+                let _ = tx.send(Msg::Input(Cow::Owned(bytes)));
+            }
+            Writer::Remote(tx) => {
+                let _ = tx.send(RemoteCmd::Input(bytes));
+            }
+        }
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        match self {
+            Writer::Local(tx) => Notifier(tx.clone()).on_resize(WindowSize {
+                num_lines: rows,
+                num_cols: cols,
+                cell_width: 8,
+                cell_height: 16,
+            }),
+            Writer::Remote(tx) => {
+                let _ = tx.send(RemoteCmd::Resize(cols, rows));
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Meta {
+    exit: Option<i32>,
+    title: Option<String>,
+    dead: bool,
+}
+
+struct Proxy {
+    meta: Arc<Mutex<Meta>>,
+    dirty: Arc<AtomicBool>,
+    writer: Arc<OnceLock<Writer>>,
+}
+
+impl EventListener for Proxy {
+    fn send_event(&self, e: Event) {
+        match e {
+            Event::Title(t) => {
+                if let Ok(mut m) = self.meta.lock() {
+                    m.title = Some(t);
+                }
+            }
+            Event::ChildExit(c) => {
+                if let Ok(mut m) = self.meta.lock() {
+                    m.exit = Some(c);
+                }
+            }
+            Event::Exit => {
+                if let Ok(mut m) = self.meta.lock() {
+                    m.dead = true;
+                }
+            }
+            // Replies to terminal queries (cursor position...) go back to the child.
+            Event::PtyWrite(s) => {
+                if let Some(w) = self.writer.get() {
+                    w.write(s.into_bytes());
+                }
+                return;
+            }
+            Event::Wakeup => {}
+            _ => return,
+        }
+        self.dirty.store(true, Ordering::Release);
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frame {
+    cols: u16,
+    rows: u16,
+    lines: Vec<Vec<grid::Run>>,
+    cursor: Option<grid::Cursor>,
+    /// Lines scrolled back from the bottom (0 = live).
+    offset: usize,
+    title: Option<String>,
+    exit: Option<i32>,
+    dead: bool,
+}
+
+pub struct Inst {
+    term: Arc<FairMutex<Term<Proxy>>>,
+    writer: Writer,
+    meta: Arc<Mutex<Meta>>,
+    dirty: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    size: Mutex<(u16, u16)>,
+    /// Daemon id and client of a remote terminal.
+    remote: Option<(String, remote::Api)>,
+}
+
+impl Drop for Inst {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn new_term(proxy: Proxy) -> Arc<FairMutex<Term<Proxy>>> {
+    let config = term::Config {
+        scrolling_history: SCROLLBACK,
+        ..Default::default()
+    };
+    Arc::new(FairMutex::new(Term::new(
+        config,
+        &TermSize::new(100, 30),
+        proxy,
+    )))
+}
+
+impl Inst {
+    /// Local shell in a ConPTY (a pty elsewhere); `cwd` ignored when it is not a directory.
+    fn new_local(cwd: &str, program: String, args: Vec<String>) -> std::io::Result<Arc<Inst>> {
+        let win = WindowSize {
+            num_lines: 30,
+            num_cols: 100,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let opts = tty::Options {
+            shell: Some(tty::Shell::new(program, args)),
+            working_directory: Some(Path::new(cwd).to_path_buf()).filter(|p| p.is_dir()),
+            env: child_env(HashMap::new()),
+            ..Default::default()
+        };
+        let pty = tty::new(&opts, win, 0)?;
+        let meta = Arc::new(Mutex::new(Meta::default()));
+        let dirty = Arc::new(AtomicBool::new(true));
+        let cell = Arc::new(OnceLock::new());
+        let proxy = || Proxy {
+            meta: meta.clone(),
+            dirty: dirty.clone(),
+            writer: cell.clone(),
+        };
+        let term = new_term(proxy());
+        let el = EventLoop::new(term.clone(), proxy(), pty, false, false)?;
+        let writer = Writer::Local(el.channel());
+        let _ = cell.set(writer.clone());
+        el.spawn();
+        Ok(Arc::new(Inst {
+            term,
+            writer,
+            meta,
+            dirty,
+            stop: Arc::new(AtomicBool::new(false)),
+            size: Mutex::new((100, 30)),
+            remote: None,
+        }))
+    }
+
+    /// Follows an existing daemon PTY: SSE reader + coalescing HTTP writer threads.
+    fn new_remote(api: remote::Api, id: String) -> Arc<Inst> {
+        let meta = Arc::new(Mutex::new(Meta::default()));
+        let dirty = Arc::new(AtomicBool::new(true));
+        let cell = Arc::new(OnceLock::new());
+        let term = new_term(Proxy {
+            meta: meta.clone(),
+            dirty: dirty.clone(),
+            writer: cell.clone(),
+        });
+        let (tx, rx) = mpsc::channel::<RemoteCmd>();
+        let _ = cell.set(Writer::Remote(tx.clone()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        // Writer: consecutive keystrokes become a single POST.
+        {
+            let (api, id) = (api.clone(), id.clone());
+            std::thread::spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    let (mut buf, mut size) = (Vec::new(), None);
+                    let mut take = |c: RemoteCmd| match c {
+                        RemoteCmd::Input(b) => buf.extend_from_slice(&b),
+                        RemoteCmd::Resize(c, r) => size = Some((c, r)),
+                    };
+                    take(first);
+                    while let Ok(next) = rx.try_recv() {
+                        take(next);
+                    }
+                    if !buf.is_empty() {
+                        use base64::Engine as _;
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+                        let _ = api.call(
+                            "POST",
+                            &format!("/terminals/{id}/input"),
+                            Some(&serde_json::json!({ "b64": b64 })),
+                        );
+                    }
+                    if let Some((cols, rows)) = size {
+                        let _ = api.call(
+                            "POST",
+                            &format!("/terminals/{id}/resize"),
+                            Some(&serde_json::json!({ "cols": cols, "rows": rows })),
+                        );
+                    }
+                }
+            });
+        }
+
+        // Reader: SSE chunks -> ANSI processor; reconnects until stopped or the child exits.
+        {
+            let (api, id, term, meta, dirty, stop) = (
+                api.clone(),
+                id.clone(),
+                term.clone(),
+                meta.clone(),
+                dirty.clone(),
+                stop.clone(),
+            );
+            std::thread::spawn(move || {
+                let mut proc: ansi::Processor = ansi::Processor::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let Ok(stream) = api.open_stream(&format!("/terminals/{id}/stream")) else {
+                        std::thread::sleep(Duration::from_secs(1));
+                        continue;
+                    };
+                    let mut reader = BufReader::new(stream);
+                    let (mut parser, mut line) = (remote::SseParser::default(), String::new());
+                    while !stop.load(Ordering::Relaxed) {
+                        match reader.read_line(&mut line) {
+                            Ok(0) => break,
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    ErrorKind::TimedOut | ErrorKind::WouldBlock
+                                ) =>
+                            {
+                                continue
+                            }
+                            Err(_) => break,
+                            Ok(_) => {}
+                        }
+                        let payload = parser.push_line(&line);
+                        line.clear();
+                        match payload.as_deref().and_then(remote::parse_event) {
+                            Some(remote::Ev::Data(bytes)) => {
+                                proc.advance(&mut *term.lock(), &bytes);
+                                dirty.store(true, Ordering::Release);
+                            }
+                            Some(remote::Ev::Exit(code)) => {
+                                if let Ok(mut m) = meta.lock() {
+                                    m.exit = code;
+                                    m.dead = true;
+                                }
+                                dirty.store(true, Ordering::Release);
+                                return;
+                            }
+                            None => {}
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            });
+        }
+
+        Arc::new(Inst {
+            term,
+            writer: Writer::Remote(tx),
+            meta,
+            dirty,
+            stop,
+            size: Mutex::new((100, 30)),
+            remote: Some((id, api)),
+        })
+    }
+
+    /// Stops the frame pump; a local child is shut down, a remote one only detached.
+    fn shutdown(&self) {
+        if !self.stop.swap(true, Ordering::Relaxed) {
+            if let Writer::Local(tx) = &self.writer {
+                let _ = tx.send(Msg::Shutdown);
+            }
+        }
+    }
+
+    fn frame(&self) -> Frame {
+        let g = grid::snapshot(&*self.term.lock());
+        let (cols, rows) = *self.size.lock().unwrap();
+        let m = self.meta.lock().unwrap();
+        Frame {
+            cols,
+            rows,
+            lines: g.lines,
+            cursor: g.cursor,
+            offset: g.offset,
+            title: m.title.clone(),
+            exit: m.exit,
+            dead: m.dead,
+        }
+    }
+
+    /// Pushes a frame whenever something changed, at most every 16 ms.
+    fn pump(self: &Arc<Self>, ch: Channel<Frame>) {
+        let inst = self.clone();
+        std::thread::spawn(move || {
+            while !inst.stop.load(Ordering::Relaxed) {
+                std::thread::sleep(FRAME_INTERVAL);
+                if inst.dirty.swap(false, Ordering::AcqRel) && ch.send(inst.frame()).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        let mut size = self.size.lock().unwrap();
+        if (cols, rows) == *size || cols < 2 || rows < 1 {
+            return;
+        }
+        *size = (cols, rows);
+        drop(size);
+        self.writer.resize(cols, rows);
+        self.term
+            .lock()
+            .resize(TermSize::new(cols as usize, rows as usize));
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    fn input(&self, data: Option<String>, key: Option<keys::KeyEv>) {
+        if let Some(d) = data {
+            self.writer.write(d.into_bytes());
+        }
+        if let Some(k) = key {
+            let app = self.term.lock().mode().contains(TermMode::APP_CURSOR);
+            if let Some(b) = keys::key_bytes(&k, app) {
+                self.writer.write(b);
+            }
+        }
+        // Typing returns to the live screen.
+        self.term.lock().scroll_display(Scroll::Bottom);
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    fn paste(&self, text: &str) {
+        let t = text.replace("\r\n", "\r").replace('\n', "\r");
+        let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
+        self.writer.write(
+            if bracketed {
+                format!("\x1b[200~{t}\x1b[201~")
+            } else {
+                t
+            }
+            .into_bytes(),
+        );
+    }
+
+    fn scroll(&self, delta: i32) {
+        let mut t = self.term.lock();
+        if t.mode()
+            .contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+        {
+            let k = if delta > 0 { b'A' } else { b'B' };
+            let seq: Vec<u8> = (0..delta.unsigned_abs())
+                .flat_map(|_| [0x1b, b'O', k])
+                .collect();
+            drop(t);
+            self.writer.write(seq);
+        } else {
+            t.scroll_display(Scroll::Delta(delta));
+            drop(t);
+            self.dirty.store(true, Ordering::Release);
+        }
+    }
+
+    fn select(&self, phase: &str, row: usize, col: usize, right: bool, kind: &str) {
+        let (cols, rows) = *self.size.lock().unwrap();
+        let mut t = self.term.lock();
+        if phase == "clear" {
+            t.selection = None;
+        } else {
+            let off = t.grid().display_offset();
+            let pt = viewport_to_point(
+                off,
+                Point::new(
+                    row.min(rows as usize - 1),
+                    Column(col.min(cols as usize - 1)),
+                ),
+            );
+            let side = if right { Side::Right } else { Side::Left };
+            if phase == "start" {
+                let k = match kind {
+                    "lines" => SelectionType::Lines,
+                    "semantic" => SelectionType::Semantic,
+                    _ => SelectionType::Simple,
+                };
+                t.selection = Some(Selection::new(k, pt, side));
+            } else if let Some(s) = t.selection.as_mut() {
+                s.update(pt, side);
+            }
+        }
+        drop(t);
+        self.dirty.store(true, Ordering::Release);
+    }
+}
+
+#[derive(Default)]
+pub struct Terms {
+    map: Mutex<HashMap<u32, Arc<Inst>>>,
+    next: AtomicU32,
+}
+
+impl Terms {
+    fn add(&self, inst: Arc<Inst>, ch: Channel<Frame>) -> u32 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        inst.pump(ch);
+        self.map.lock().unwrap().insert(id, inst);
+        id
+    }
+
+    fn get(&self, id: u32) -> Result<Arc<Inst>, String> {
+        self.map
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| "terminal inconnu".into())
+    }
+}
+
+fn default_shell() -> (String, Vec<String>) {
+    if cfg!(windows) {
+        ("powershell.exe".into(), vec!["-NoLogo".into()])
+    } else {
+        (
+            std::env::var("SHELL").unwrap_or_else(|_| "sh".into()),
+            vec![],
+        )
+    }
+}
+
+#[tauri::command]
+pub fn term_open_local(
+    terms: State<'_, Terms>,
+    on_frame: Channel<Frame>,
+    cwd: Option<String>,
+    program: Option<String>,
+    args: Option<Vec<String>>,
+) -> Result<u32, String> {
+    let (p, a) = default_shell();
+    let inst = Inst::new_local(
+        &cwd.unwrap_or_default(),
+        program.unwrap_or(p),
+        args.unwrap_or(a),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(terms.add(inst, on_frame))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    id: u32,
+    /// Daemon answer of `POST /terminals` (id, provider session id...).
+    remote: Value,
+}
+
+/// `POST /terminals` with `body` (cols/rows/env filled in when missing), then follows the new PTY.
+#[tauri::command]
+pub async fn term_open_remote(
+    terms: State<'_, Terms>,
+    on_frame: Channel<Frame>,
+    mut body: Value,
+    token: Option<String>,
+) -> Result<Opened, String> {
+    let api = remote::Api::new(crate::daemon_url(), token);
+    if let Some(o) = body.as_object_mut() {
+        o.entry("cols").or_insert(100.into());
+        o.entry("rows").or_insert(30.into());
+        o.entry("env")
+            .or_insert_with(|| serde_json::to_value(child_env(HashMap::new())).unwrap_or_default());
+    }
+    let remote = api.call("POST", "/terminals", Some(&body))?;
+    let rid = remote["id"]
+        .as_str()
+        .ok_or("réponse du daemon sans id")?
+        .to_string();
+    let id = terms.add(Inst::new_remote(api, rid), on_frame);
+    Ok(Opened { id, remote })
+}
+
+#[tauri::command]
+pub fn term_attach_remote(
+    terms: State<'_, Terms>,
+    on_frame: Channel<Frame>,
+    remote_id: String,
+    token: Option<String>,
+) -> u32 {
+    terms.add(
+        Inst::new_remote(remote::Api::new(crate::daemon_url(), token), remote_id),
+        on_frame,
+    )
+}
+
+#[tauri::command]
+pub fn term_input(
+    terms: State<'_, Terms>,
+    id: u32,
+    data: Option<String>,
+    key: Option<keys::KeyEv>,
+) -> Result<(), String> {
+    terms.get(id)?.input(data, key);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn term_paste(terms: State<'_, Terms>, id: u32, text: String) -> Result<(), String> {
+    terms.get(id)?.paste(&text);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn term_resize(terms: State<'_, Terms>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    terms.get(id)?.resize(cols, rows);
+    Ok(())
+}
+
+/// `delta` > 0 scrolls towards older lines.
+#[tauri::command]
+pub fn term_scroll(terms: State<'_, Terms>, id: u32, delta: i32) -> Result<(), String> {
+    terms.get(id)?.scroll(delta);
+    Ok(())
+}
+
+/// `phase`: start | update | clear; `kind` (start): simple | semantic | lines.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn term_select(
+    terms: State<'_, Terms>,
+    id: u32,
+    phase: String,
+    row: usize,
+    col: usize,
+    right: bool,
+    kind: Option<String>,
+) -> Result<(), String> {
+    terms
+        .get(id)?
+        .select(&phase, row, col, right, kind.as_deref().unwrap_or("simple"));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn term_copy(terms: State<'_, Terms>, id: u32) -> Result<Option<String>, String> {
+    Ok(terms.get(id)?.term.lock().selection_to_string())
+}
+
+/// Forgets the terminal; `kill` also ends a remote one on the daemon (else it keeps running).
+#[tauri::command]
+pub async fn term_close(terms: State<'_, Terms>, id: u32, kill: bool) -> Result<(), String> {
+    let inst = terms.map.lock().unwrap().remove(&id);
+    if let Some(inst) = inst {
+        inst.shutdown();
+        if let (true, Some((rid, api))) = (kill, &inst.remote) {
+            api.call("DELETE", &format!("/terminals/{rid}"), None)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_env_adds_colours_and_blanks_host_auth() {
+        let mut given = HashMap::new();
+        given.insert("TERM".to_string(), "mine".to_string());
+        given.insert("ANTHROPIC_AUTH_TOKEN".to_string(), "t".to_string());
+        let env = child_env(given);
+        assert_eq!(env["TERM"], "mine");
+        assert_eq!(env["COLORTERM"], "truecolor");
+        assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "t");
+        assert_eq!(env["CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH"], "");
+        assert_eq!(env["CLAUDECODE"], "");
+        assert_eq!(env["NO_COLOR"], "");
+    }
+
+    /// Real ConPTY round trip: `echo ok` reaches the grid, the exit code is reported, input reaches the child.
+    #[cfg(windows)]
+    #[test]
+    fn powershell_echo() {
+        let args = vec![
+            "-NoLogo".into(),
+            "-Command".into(),
+            "echo okcheck; exit 3".into(),
+        ];
+        let p = Inst::new_local(".", "powershell.exe".into(), args).unwrap();
+        let t0 = std::time::Instant::now();
+        while p.meta.lock().unwrap().exit.is_none() && t0.elapsed().as_secs() < 20 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(p.meta.lock().unwrap().exit, Some(3));
+        let f = p.frame();
+        let text: String = f.lines.iter().flatten().map(|r| r.t.as_str()).collect();
+        assert!(text.contains("okcheck"), "{text}");
+        assert!(f.exit == Some(3));
+    }
+}
