@@ -27,7 +27,7 @@ Isolation is decided once per stage in `exec_plan_tasks` and passed to `run_task
 | Item | Value |
 | ---- | ----- |
 | Path | `<run_dir>/iso/<task-id>`. Short names keep Windows paths under the limit. |
-| Why under the run dir | The session workspace request is `WorkspaceKind::Path`; `workspace_resolver::resolve_path` only accepts paths under the allowed roots (project paths, vault, `AIDP_ALLOWED_ROOTS`). The run dir lives in the vault or inside the workspace, so both are allowed. |
+| Why under the run dir | The session workspace request is `WorkspaceKind::Path`; `workspace_resolver::resolve_path` accepts any existing absolute directory without `..`. |
 | Exemption | When the run dir is inside the ticket worktree, `run_dir_exemption` already hides it from the ticket's status. The isolated tree is a sibling of run state, so no new exemption is needed. |
 | Branch | None. The worktree is detached, so no branch can leak or collide and nothing is left to delete. |
 

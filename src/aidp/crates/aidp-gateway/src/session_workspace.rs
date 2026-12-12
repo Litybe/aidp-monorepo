@@ -129,7 +129,6 @@ impl SessionManager {
     }
 
     /// Resolves an explicit workspace request; runs before the admission lock.
-    /// Allowed roots: every project path and every project test checkout.
     pub(super) fn resolve_requested_workspace(
         &self,
         requested: &WorkspaceRequest,
@@ -141,21 +140,11 @@ impl SessionManager {
             repo: aidp_core::vault::repo_segment(&project_path),
             path: project_path,
         };
-        let project_paths: Vec<PathBuf> = self
-            .projects
-            .list()
-            .iter()
-            .flat_map(|known| {
-                std::iter::once(PathBuf::from(&known.path))
-                    .chain(known.test_checkout.as_deref().map(PathBuf::from))
-            })
-            .collect();
         let vault = self.configured_vault()?;
         let workspace = crate::workspace_resolver::resolve_workspace(
             self.runner.as_ref(),
             requested,
             &project_ref,
-            &project_paths,
             vault.as_ref().map(|resolved| resolved.root.as_path()),
         )
         .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;

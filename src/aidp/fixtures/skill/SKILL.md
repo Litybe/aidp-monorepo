@@ -738,8 +738,7 @@ A native run carries an immutable `autonomous` flag. In an autonomous run every 
   and `aidp doctor` warns on Windows through the `git_longpaths` check when `core.longpaths` is not
   `true`. Read it when wiring or calling the gateway API.
 **Free sessions.** `aidp gateway start --workspace project|ticket:<KEY>|scratch:<name>|path:<dir>` starts a
-session outside a pipeline run (also `workspace`, `external` resume and reply `attachments` on the HTTP API). `path:` workspaces must lie under
-`AIDP_ALLOWED_ROOTS` (default: registered projects and the vault). Sessions in `plan` permission mode run on a
+session outside a pipeline run (also `workspace`, `external` resume and reply `attachments` on the HTTP API). `path:` workspaces may be any existing absolute directory. Sessions in `plan` permission mode run on a
 read-only lane (ceiling 3) beside a writer; a writer on a busy workspace queues as `workspace-busy`. See
 `docs/gateway-api.md`.
 

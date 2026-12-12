@@ -34,8 +34,6 @@ pub struct Config {
     pub vault: String,
     /// `AIDP_SOURCE_ROOT`.
     pub source_root: String,
-    /// `AIDP_ALLOWED_ROOTS`, `;` separated.
-    pub allowed_roots: String,
     /// `--ui-dir` of `gateway serve`.
     pub ui_dir: String,
     /// LAN access: `--bind 0.0.0.0` plus `AIDP_UI_TOKEN` from `ui_token_file`.
@@ -58,7 +56,6 @@ impl Default for Config {
             skill_root: "D:\\AIDP\\skill".into(),
             vault: "D:\\AIDP\\Vault".into(),
             source_root: "D:\\AIDP\\src\\aidp".into(),
-            allowed_roots: "D:\\CLAUDE_UNITY\\mixandjam-celestemovement;D:\\AIDP;W:\\PixelHood;W:\\wt".into(),
             ui_dir: "D:\\AIDP\\src\\aidp-studio\\dist".into(),
             lan_access: true,
             ui_token_file: "D:\\AIDP\\gateway\\ui-token.txt".into(),
@@ -123,7 +120,6 @@ mod tests {
         assert_eq!(c.ui_dir, "D:\\AIDP\\src\\aidp-studio\\dist");
         assert_eq!(c.ui_token_file, "D:\\AIDP\\gateway\\ui-token.txt");
         assert!(c.lan_access);
-        assert_eq!(c.allowed_roots.split(';').count(), 4);
     }
 
     #[test]

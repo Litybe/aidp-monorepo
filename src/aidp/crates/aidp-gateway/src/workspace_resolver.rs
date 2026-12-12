@@ -1,7 +1,6 @@
 //! Resolves a [`WorkspaceRequest`] to a directory before the admission lock is taken.
 //! Every git call goes through [`ProcessRunner`] so tests can script it.
 
-use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use aidp_core::process_runner::ProcessRunner;
@@ -11,8 +10,6 @@ use crate::models::enums::ApiStatus;
 use crate::models::{ApiError, ProjectRef, WorkspaceRequest};
 use crate::worktrees::{self, EnsureError, Workspace, WorkspaceKind};
 
-/// Environment variable listing the roots a `path` workspace may live under.
-pub const ALLOWED_ROOTS_ENV: &str = "AIDP_ALLOWED_ROOTS";
 /// Longest scratch name accepted, in characters.
 pub const SCRATCH_NAME_MAX_LEN: usize = 41;
 
@@ -28,7 +25,6 @@ const NO_TICKET_WORKTREE_MESSAGE: &str = "no worktree exists for ticket";
 const RELATIVE_PATH_MESSAGE: &str = "workspace path must be absolute";
 const PARENT_PATH_MESSAGE: &str = "workspace path must not contain `..`";
 const MISSING_DIR_MESSAGE: &str = "workspace path is not an existing directory";
-const OUTSIDE_ROOTS_MESSAGE: &str = "workspace path is outside the allowed roots";
 
 fn failure(status: ApiStatus, message: impl Into<String>) -> ApiError {
     ApiError {
@@ -48,24 +44,14 @@ pub fn is_valid_scratch_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == NAME_SEPARATOR)
 }
 
-/// Roots from the raw env value plus every registered project path, else every project path
-/// plus the vault root and the worktrees root.
-pub fn allowed_roots(
-    env_value: Option<OsString>,
-    project_paths: &[PathBuf],
-    vault: Option<&Path>,
-) -> Vec<PathBuf> {
-    match env_value {
-        Some(value) if !value.is_empty() => std::env::split_paths(&value)
-            .chain(project_paths.iter().cloned())
-            .collect(),
-        _ => project_paths
-            .iter()
-            .cloned()
-            .chain(vault.map(Path::to_path_buf))
-            .chain(vault.map(aidp_core::vault::worktrees_root))
-            .collect(),
-    }
+/// Roots session images may be served from: every project path, the vault and the worktrees root.
+pub fn image_base_roots(project_paths: &[PathBuf], vault: Option<&Path>) -> Vec<PathBuf> {
+    project_paths
+        .iter()
+        .cloned()
+        .chain(vault.map(Path::to_path_buf))
+        .chain(vault.map(aidp_core::vault::worktrees_root))
+        .collect()
 }
 
 /// True when `path` is `root` or lies under it, whatever the verbatim (`\\?\`) spelling of either.
@@ -77,8 +63,8 @@ pub fn is_inside_root(path: &str, root: &str) -> bool {
     .is_some()
 }
 
-/// Canonical directory of `raw` when it is absolute, free of `..`, existing and under one of `roots`.
-pub fn check_path_allowed(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, ApiError> {
+/// Canonical directory of `raw` when it is absolute, free of `..` and existing.
+pub fn check_path(raw: &str) -> Result<PathBuf, ApiError> {
     let path = Path::new(raw);
     if !path.is_absolute() {
         return Err(failure(ApiStatus::BadRequest, RELATIVE_PATH_MESSAGE));
@@ -86,20 +72,11 @@ pub fn check_path_allowed(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, ApiEr
     if path.components().any(|part| part == Component::ParentDir) {
         return Err(failure(ApiStatus::Forbidden, PARENT_PATH_MESSAGE));
     }
-    let canonical = std::fs::canonicalize(path)
+    std::fs::canonicalize(path)
         .ok()
         .filter(|resolved| resolved.is_dir())
-        .ok_or_else(|| failure(ApiStatus::BadRequest, MISSING_DIR_MESSAGE))?;
-    let plain = aidp_state::plain_path(&canonical);
-    let allowed = roots
-        .iter()
-        .filter_map(|root| std::fs::canonicalize(root).ok())
-        .any(|root| is_inside_root(&plain.to_string_lossy(), &root.to_string_lossy()));
-    if allowed {
-        Ok(plain)
-    } else {
-        Err(failure(ApiStatus::Forbidden, OUTSIDE_ROOTS_MESSAGE))
-    }
+        .map(|resolved| aidp_state::plain_path(&resolved))
+        .ok_or_else(|| failure(ApiStatus::BadRequest, MISSING_DIR_MESSAGE))
 }
 
 fn ensure_failure(error: EnsureError) -> ApiError {
@@ -151,23 +128,8 @@ fn resolve_scratch(
         .map_err(ensure_failure)
 }
 
-/// The roots in force now: the env value, else the stored setting, plus the registered projects.
-pub fn current_allowed_roots(project_paths: &[PathBuf], vault: Option<&Path>) -> Vec<PathBuf> {
-    let env_roots = std::env::var_os(ALLOWED_ROOTS_ENV)
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            crate::general_settings::allowed_roots_joined(&crate::general_settings::stored())
-        });
-    allowed_roots(env_roots, project_paths, vault)
-}
-
-fn resolve_path(
-    raw: &str,
-    project_paths: &[PathBuf],
-    vault: Option<&Path>,
-) -> Result<Workspace, ApiError> {
-    let roots = current_allowed_roots(project_paths, vault);
-    check_path_allowed(raw, &roots).map(|path| Workspace {
+fn resolve_path(raw: &str) -> Result<Workspace, ApiError> {
+    check_path(raw).map(|path| Workspace {
         kind: WorkspaceKind::Path,
         path,
         branch: None,
@@ -180,7 +142,6 @@ pub fn resolve_workspace(
     runner: &dyn ProcessRunner,
     request: &WorkspaceRequest,
     project: &ProjectRef,
-    project_paths: &[PathBuf],
     vault: Option<&Path>,
 ) -> Result<Workspace, ApiError> {
     match request.kind {
@@ -209,7 +170,7 @@ pub fn resolve_workspace(
                 .path
                 .as_deref()
                 .ok_or_else(|| failure(ApiStatus::BadRequest, MISSING_PATH_MESSAGE))?;
-            resolve_path(raw, project_paths, vault)
+            resolve_path(raw)
         }
         WorkspaceKind::PrWorktree => Err(failure(ApiStatus::BadRequest, PR_WORKTREE_MESSAGE)),
     }

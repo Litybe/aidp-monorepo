@@ -480,7 +480,7 @@ fn session_display(ui: &mut Ui, cx: &mut Cx) {
     cx.prefs().set(PREF_SOFT, &r.soft_theme.to_string());
 }
 
-/// The three « dossiers » fields of « Projets », drawn from the shared draft.
+/// The two « dossiers » fields of « Projets », drawn from the shared draft.
 pub fn paths_fields(g: &mut GeneralUi, ui: &mut Ui, m: &Meta) {
     let d = &mut g.draft;
     text_field(
@@ -498,14 +498,5 @@ pub fn paths_fields(g: &mut GeneralUi, ui: &mut Ui, m: &Meta) {
         "Dossier des clones",
         "Où les dépôts GitHub sont clonés pour une session.",
         &mut d.clone_root,
-    );
-    list_field(
-        ui,
-        m,
-        crate::settings_form::K_ROOTS,
-        "Racines autorisées",
-        "Dossiers dans lesquels le daemon accepte de travailler. Vide : chemins des projets et coffre.",
-        &mut d.allowed_roots,
-        "D:/chemin/…",
     );
 }
