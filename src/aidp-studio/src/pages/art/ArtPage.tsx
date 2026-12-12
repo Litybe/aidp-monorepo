@@ -151,7 +151,7 @@ export default function ArtPage() {
   const issueKeys = useMemo(() => [...new Set([...(tickets.data ?? []).map((ticket) => ticket.key), ...(issue ? [issue] : [])])].sort(), [tickets.data, issue])
 
   return (
-    <section className="flex max-w-6xl flex-col gap-3">
+    <section className="flex w-full flex-col gap-3">
       <PageHeader title="Art" />
       <div className="flex flex-wrap items-center gap-2" role="search">
         <input type="search" aria-label="Rechercher" placeholder="Rechercher (issue, run, fichier)" className={`${FIELD} w-64`} value={search} onChange={(event) => setSearch(event.target.value)} />

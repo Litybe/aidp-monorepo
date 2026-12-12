@@ -11,7 +11,7 @@ function ErrorLine({ error }: { error: unknown }) {
   if (!(error instanceof Error)) return null
   const extra = error instanceof ApiValidationError ? [...error.fields.map((field) => `${field.path} : ${field.message}`), ...error.general] : []
   return (
-    <p role="alert" className="text-xs text-rose-400">
+    <p role="alert" className="text-xs text-err">
       {[error.message, ...extra].join(' ; ')}
     </p>
   )
@@ -112,7 +112,7 @@ export function MemoryDetail({ memory }: { memory: Memory }) {
           </dl>
           <div className="flex flex-wrap items-center gap-2">
             {canApprove ? (
-              <button type="button" className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50" disabled={approve.isPending} onClick={() => approve.mutate(memory.id)}>
+              <button type="button" className="rounded-sm border border-accent bg-accent px-3 py-1 text-xs font-medium text-on-accent hover:brightness-105 disabled:opacity-40" disabled={approve.isPending} onClick={() => approve.mutate(memory.id)}>
                 Approuver
               </button>
             ) : null}

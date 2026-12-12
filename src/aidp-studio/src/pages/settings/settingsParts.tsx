@@ -74,7 +74,7 @@ export function Field({ label, help, keyName, env, restart = false, modified = f
       </div>
       {help ? <p className="text-xs text-ink-faint">{help}</p> : null}
       {children}
-      {env ? <p className="text-xs text-amber-400">{`défini par la variable ${env}`}</p> : null}
+      {env ? <p className="text-xs text-accent">{`défini par la variable ${env}`}</p> : null}
       <Errors messages={errors} />
     </div>
   )
@@ -136,9 +136,9 @@ interface FooterProps {
 /** Sticky bar of a section: unsaved marker, Annuler, Enregistrer, outcome. Put it inside the section's `<form>`. */
 export function SectionFooter({ dirty, pending, error, saved, onCancel, reload = false, blocked = false }: FooterProps) {
   return (
-    <div className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-1 border-t border-line bg-canvas/95 px-1 py-3 backdrop-blur">
+    <div className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-1 border-t border-line bg-canvas px-1 py-3">
       {reload ? (
-        <p className="text-xs text-amber-400" role="status">
+        <p className="text-xs text-accent" role="status">
           Redémarrage du daemon requis pour appliquer ces réglages.
         </p>
       ) : null}

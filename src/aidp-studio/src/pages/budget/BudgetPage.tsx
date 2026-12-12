@@ -168,7 +168,7 @@ const AnomaliesCard = memo(function AnomaliesCard() {
           ) : (
             <ul className="flex flex-col gap-1 text-xs">
               {items.map((item, index) => (
-                <li key={`${item.ticketKey ?? ''}${item.at ?? ''}${index}`} className="text-amber-300">
+                <li key={`${item.ticketKey ?? ''}${item.at ?? ''}${index}`} className="text-accent">
                   {item.ticketKey ? `${ticketLabel(item.ticketKey)} : ` : ''}
                   {item.message}
                 </li>
@@ -196,7 +196,7 @@ const SettingsCard = memo(function SettingsCard() {
 export default function BudgetPage() {
   const [from] = useState(() => sinceDate(USAGE_DAYS, Date.now()))
   return (
-    <section className="flex max-w-4xl flex-col gap-4">
+    <section className="flex w-full flex-col gap-4">
       <PageHeader title="Budget" />
       <GaugesCard />
       <QuotasCard />

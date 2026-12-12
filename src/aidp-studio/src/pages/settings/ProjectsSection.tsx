@@ -106,7 +106,7 @@ function ProjectRow({ project }: { project: Project }) {
         <button type="button" className={`${BTN} min-h-11 md:min-h-0`} aria-label={`Enregistrer ${project.name}`} disabled={save.isPending || !changed || path.trim() === ''} onClick={() => save.mutate()}>
           {save.isPending ? 'Enregistrement…' : 'Enregistrer'}
         </button>
-        {save.isSuccess && !changed ? <span className="text-xs text-emerald-400">Enregistré.</span> : null}
+        {save.isSuccess && !changed ? <span className="text-xs text-ok">Enregistré.</span> : null}
         <Errors messages={error instanceof Error ? [error.message] : []} />
       </div>
     </li>
@@ -161,7 +161,7 @@ function ProjectList() {
         <button type="button" className={`${BTN} min-h-11 md:min-h-0`} disabled={discover.isPending} onClick={() => discover.mutate()}>
           {discover.isPending ? 'Recherche…' : 'Découvrir les dépôts voisins'}
         </button>
-        {discover.isSuccess ? <span className="text-xs text-emerald-400">Recherche terminée.</span> : null}
+        {discover.isSuccess ? <span className="text-xs text-ok">Recherche terminée.</span> : null}
         <Errors messages={discover.error instanceof Error ? [discover.error.message] : []} />
       </div>
     </Group>

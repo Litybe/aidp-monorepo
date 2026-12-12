@@ -35,10 +35,10 @@ function ReleaseButton() {
   }
   return (
     <span className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="text-amber-300">Libérer le verrou ? L&apos;étape en cours perd l&apos;éditeur.</span>
+      <span className="text-accent">Libérer le verrou ? L&apos;étape en cours perd l&apos;éditeur.</span>
       <button
         type="button"
-        className="rounded bg-rose-600 px-2.5 py-1.5 font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+        className="rounded-sm border border-err/50 bg-err/10 px-2.5 py-1 font-medium text-err hover:bg-err/20 disabled:opacity-40"
         disabled={release.isPending}
         onClick={() => release.mutate(undefined, { onSettled: () => setConfirming(false) })}
       >
@@ -48,7 +48,7 @@ function ReleaseButton() {
         Annuler
       </button>
       {release.isError ? (
-        <span role="alert" className="text-rose-400">
+        <span role="alert" className="text-err">
           {release.error.message}
         </span>
       ) : null}
@@ -105,7 +105,7 @@ const CompileCard = memo(function CompileCard({ compile }: { compile: CompileRes
             <ul className="mt-2 flex max-h-64 flex-col gap-1 overflow-auto font-mono text-xs">
               {compile.errors.map((error) => (
                 <li key={`${error.file}:${error.line}:${error.message}`}>
-                  <span className="text-rose-300">
+                  <span className="text-err">
                     {error.file}:{error.line}
                   </span>{' '}
                   <span className="text-ink-soft">{error.message}</span>
