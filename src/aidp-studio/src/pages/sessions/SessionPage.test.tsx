@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { mockApi, renderPage } from '../../test/harness'
 import SessionPage from './SessionPage'
 
@@ -9,5 +9,22 @@ describe('SessionPage', () => {
     renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/term%3At1' })
     expect(await screen.findByText('Session PC')).toBeInTheDocument()
     expect(screen.getByLabelText('Commande terminal')).toBeInTheDocument()
+  })
+
+  it('opens the side panel as a drawer below 1280px when toggled from the header (B4)', async () => {
+    mockApi({
+      'GET /sessions/s1': { body: { id: 's1', title: 'Saut mural', status: 'running', provider: 'claude' } },
+      'GET /sessions/s1/git': { body: { branch: 'feat/412', isWorktree: true, worktreeRoot: '/wt/412', ci: null, pr: null } },
+      'GET /sessions/s1/activity': { body: { total: 0, subagents: [], background: [] } },
+      'GET /sessions/s1/changes': { body: { files: [{ path: 'WallJump.cs', insertions: 10, deletions: 2 }] } },
+    })
+    renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
+    const toggle = await screen.findByRole('button', { name: 'Panneau de session' })
+    expect(screen.queryByRole('dialog', { name: 'Panneau de session' })).not.toBeInTheDocument()
+    fireEvent.click(toggle)
+    const dialog = await screen.findByRole('dialog', { name: 'Panneau de session' })
+    expect(within(dialog).getByText(/Worktree/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer le panneau' }))
+    expect(screen.queryByRole('dialog', { name: 'Panneau de session' })).not.toBeInTheDocument()
   })
 })

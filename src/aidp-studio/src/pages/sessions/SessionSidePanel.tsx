@@ -19,14 +19,12 @@ export function useSidePanelOpen(): [boolean, () => void] {
   return [open, () => setOpen((value) => !value)]
 }
 
-/** The header button that toggles the side panel; hidden below 1280 px where the panel does not exist. */
+/** The header button that toggles the side panel (inline >= 1280px, drawer below). */
 export function SidePanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
-    <span className="hidden min-[1280px]:contents">
-      <button type="button" className={`${SBTN_ICON} ${open ? 'text-accent' : ''}`} aria-label="Panneau de session" aria-pressed={open} title="Panneau de session" onClick={onToggle}>
-        <Icon name="panel" size={16} />
-      </button>
-    </span>
+    <button type="button" className={`${SBTN_ICON} ${open ? 'text-accent' : ''}`} aria-label="Panneau de session" aria-pressed={open} title="Panneau de session" onClick={onToggle}>
+      <Icon name="panel" size={16} />
+    </button>
   )
 }
 
@@ -46,7 +44,7 @@ const NONE = <p className="text-ink-faint">Rien</p>
 
 const sign = (value: number | undefined, mark: string) => (value ? `${mark}${value}` : null)
 
-/** Right panel of a session: git and CI, activity, images, changed files. Same data as the header chips. */
+/** Right panel of a session: git and CI, activity, images, changed files. Inline >= 1280px, drawer below. */
 export function SessionSidePanel({
   git,
   activity,
@@ -54,6 +52,8 @@ export function SessionSidePanel({
   lines,
   files,
   sessionId,
+  drawer = false,
+  onClose,
 }: {
   git: SessionGit | undefined
   activity: SessionActivity | undefined
@@ -61,12 +61,22 @@ export function SessionSidePanel({
   lines: readonly StreamLine[]
   files: readonly SessionChangedFile[]
   sessionId: string
+  drawer?: boolean
+  onClose?: () => void
 }) {
   const images = [...new Set(lines.filter((line) => line.kind === 'image').map((line) => line.text))]
   const running = activity ? activityLines(activity, now) : []
   const pr = git?.pr
-  return (
-    <aside aria-label="Panneau de session" className="hidden w-80 shrink-0 overflow-y-auto border-l border-line min-[1280px]:block">
+  useEffect(() => {
+    if (!drawer || !onClose) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drawer, onClose])
+  const sections = (
+    <>
       <Section title="Git">
         {git?.branch ? (
           <div className="space-y-1.5">
@@ -122,6 +132,34 @@ export function SessionSidePanel({
           NONE
         )}
       </Section>
+    </>
+  )
+  if (drawer) {
+    return (
+      <div
+        className="fixed inset-0 z-40 flex justify-end bg-[var(--color-scrim)]"
+        onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}
+      >
+        <aside
+          role="dialog"
+          aria-modal="true"
+          aria-label="Panneau de session"
+          className="flex h-full w-[340px] max-w-[92vw] flex-col border-l border-line-strong bg-panel shadow-[var(--shadow-popover)]"
+        >
+          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-3.5">
+            <span className="font-serif text-[18px] font-medium text-ink">Panneau</span>
+            <button type="button" className={`${SBTN_ICON} ml-auto`} aria-label="Fermer le panneau" onClick={onClose}>
+              <Icon name="x" size={16} />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">{sections}</div>
+        </aside>
+      </div>
+    )
+  }
+  return (
+    <aside aria-label="Panneau de session" className="w-80 shrink-0 overflow-y-auto border-l border-line">
+      {sections}
     </aside>
   )
 }
