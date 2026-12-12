@@ -160,7 +160,6 @@ export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps)
   const pill = flow ? flowPillOf(flow.status, flow.stepReason) : undefined
   const live = flow?.startedAt && ACTIVE_FLOW.has(flow.status)
   const bug = isBug(ticket)
-  const edge = bug ? 'border-l-4 border-l-red-500' : ''
   const flowKey = flow?.flowKey
   const flowStatus = flow?.status
   useEffect(() => {
@@ -175,7 +174,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps)
   }, [ticket.key, flowKey, flowStatus])
   return (
     <article
-      className={`group rounded-card border bg-card p-2 transition-colors hover:border-line-strong ${edge} ${open ? 'border-line-strong' : 'border-line'}`}
+      className={`group rounded-sm border bg-card p-2.5 transition-colors hover:border-line-strong ${open ? 'border-line-strong' : 'border-line'}`}
       data-testid={`card-${ticket.key}`}
       data-ctx-id={ticket.key}
       data-ctx-title={displayTitle(ticket.summary)}

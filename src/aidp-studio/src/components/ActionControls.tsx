@@ -32,7 +32,7 @@ export const ActionButton = memo(function ActionButton({ label, onRun, confirm, 
   const [asking, setAsking] = useState(false)
   if (asking && confirm) {
     return (
-      <span className={`${iconOnly ? 'order-last basis-full ' : ''}inline-flex flex-wrap items-center gap-1.5 rounded-md border border-amber-900/60 bg-amber-950/30 px-2 py-1 text-xs text-amber-200`} role="alert">
+      <span className={`${iconOnly ? 'order-last basis-full ' : ''}inline-flex flex-wrap items-center gap-1.5 rounded-sm border border-line-strong bg-raised px-2 py-1 text-xs text-ink`} role="alert">
         {confirm}
         <button
           type="button"
@@ -88,7 +88,7 @@ function SuccessLine({ label }: { label: string }) {
     return () => clearTimeout(timer)
   }, [])
   return visible ? (
-    <p className="text-xs text-emerald-400" role="status">
+    <p className="text-xs text-ok" role="status">
       {label}
     </p>
   ) : null
@@ -105,9 +105,9 @@ export function FeedbackLine({ feedback, doneLabel }: { feedback: ActionFeedback
   if (feedback.soon) return <Soon />
   if (feedback.error) {
     return (
-      <p className="text-xs text-rose-400" role="alert">
+      <p className="text-xs text-err" role="alert">
         {(feedback.code && REFUSAL_MESSAGES[feedback.code]) || feedback.error}
-        {feedback.code ? <span className="ml-1 font-mono text-rose-300">({feedback.code})</span> : null}
+        {feedback.code ? <span className="ml-1 font-mono text-err">({feedback.code})</span> : null}
       </p>
     )
   }
