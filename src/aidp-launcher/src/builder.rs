@@ -33,10 +33,11 @@ impl Targets {
             let p = p.replace('\\', "/");
             if p.starts_with("src/aidp/") {
                 t.daemon = true;
-            } else if p.starts_with("src/aidp-desk/") {
+            } else if p.starts_with("src/aidp-desk-web/") {
                 t.desk = true;
             } else if p.starts_with("src/aidp-studio/") {
                 t.web = true;
+                t.desk = true; // the desk embeds the Studio build
                 if p.ends_with("package.json") || p.ends_with("package-lock.json") {
                     t.npm_ci = true;
                 }
@@ -111,10 +112,36 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
             );
     }
     if t.desk && ok {
-        step(tx, "Building desk (cargo build --release)");
-        let dir = root.join("src").join("aidp-desk");
-        ok = cargo_build(&dir, &["build", "--release"], "build", tx)
-            && install(
+        let studio = root.join("src").join("aidp-studio");
+        if t.npm_ci || !studio.join("node_modules").exists() {
+            step(tx, "npm ci");
+            ok = run_streamed(
+                proc_util::command(&proc_util::tool("npm"))
+                    .arg("ci")
+                    .current_dir(&studio),
+                "build",
+                tx,
+            );
+        }
+        if ok {
+            step(tx, "Building Studio (npm run build -- --mode desk)");
+            ok = run_streamed(
+                proc_util::command(&proc_util::tool("npm"))
+                    .args(["run", "build", "--", "--mode", "desk"])
+                    .current_dir(&studio),
+                "build",
+                tx,
+            );
+        }
+        if ok {
+            step(tx, "Building desk (cargo build --release --features custom-protocol)");
+            let dir = root.join("src").join("aidp-desk-web").join("src-tauri");
+            ok = cargo_build(
+                &dir,
+                &["build", "--release", "--features", "custom-protocol"],
+                "build",
+                tx,
+            ) && install(
                 &dir.join("target")
                     .join("release")
                     .join(proc_util::exe_name("aidp-desk")),
@@ -122,6 +149,7 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
                 &proc_util::exe_name("aidp-desk"),
                 tx,
             );
+        }
     }
     if t.web && ok {
         let dir = root.join("src").join("aidp-studio");
@@ -157,5 +185,18 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
             step(tx, format!("Restarting {}", k.label()));
             svc.start(k, cfg, tx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Targets;
+
+    #[test]
+    fn studio_change_rebuilds_desk_too() {
+        let t = Targets::from_paths(&["src\\aidp-studio\\src\\a.ts".into()]);
+        assert!(t.web && t.desk && !t.daemon);
+        let t = Targets::from_paths(&["src/aidp-desk-web/src-tauri/src/main.rs".into()]);
+        assert!(t.desk && !t.web);
     }
 }

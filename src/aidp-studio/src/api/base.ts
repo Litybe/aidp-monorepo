@@ -43,14 +43,16 @@ export const IS_DESK = import.meta.env.MODE === 'desk'
 let deskDaemonUrl = 'http://127.0.0.1:3001'
 
 /** Call once before the first request; keeps the default address outside the Tauri shell. */
-export async function initDeskBase(): Promise<void> {
-  if (!IS_DESK) return
+export async function initDeskBase(): Promise<string | null> {
+  if (!IS_DESK) return null
   try {
-    const tauri = (window as unknown as { __TAURI__?: { core?: { invoke: (cmd: string) => Promise<{ daemonUrl: string }> } } }).__TAURI__
+    const tauri = (window as unknown as { __TAURI__?: { core?: { invoke: (cmd: string) => Promise<{ daemonUrl: string; token?: string | null }> } } }).__TAURI__
     const info = await tauri?.core?.invoke('desk_info')
     if (info?.daemonUrl) deskDaemonUrl = info.daemonUrl
+    return info?.token || null
   } catch {
     // Keep the default address.
+    return null
   }
 }
 

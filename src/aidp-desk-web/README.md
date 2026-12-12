@@ -1,9 +1,13 @@
-# aidp-desk-web (spike)
+# aidp-desk-web
 
-AIDP Desk en Tauri v2 : coquille desktop qui charge le build React de `aidp-studio` (mode Vite `desk`). Rust garde le natif ; `src/aidp-desk` (egui) reste intact.
+AIDP Desk : coquille desktop Tauri v2 (binaire `aidp-desk.exe`) qui embarque le build React de `aidp-studio` (mode Vite `desk`). Rust garde le natif ; la logique métier reste dans le daemon.
 
-- Commande Tauri `desk_info` -> `{ version, daemonUrl }`. `daemonUrl` lu dans `aidp-desk.json` (clé `url`, dossier `$AIDP_DESK_DIR` sinon à côté de l'exe), défaut `http://127.0.0.1:3001`.
-- Studio en mode `desk` appelle `desk_info` au démarrage (`window.__TAURI__`, sans `@tauri-apps/api`) et parle au daemon à cette URL. Pas d'écran de saisie serveur.
+## Architecture
+
+- `src-tauri/src/main.rs` : fenêtre, plugins (dialog, opener, window-state, single-instance), commandes `desk_info` et `open_window`.
+- `src-tauri/src/term/` : terminaux natifs (PTY local, distant), commandes `term_*`.
+- Studio en mode `desk` (`IS_DESK`) appelle les commandes via `window.__TAURI__` (sans `@tauri-apps/api`).
+- `desk_info` -> `{ version, daemonUrl, token }`, lu dans `aidp-desk.json` (clés `url`, `token` ; dossier `$AIDP_DESK_DIR`, sinon à côté de l'exe). Défaut : `http://127.0.0.1:3001`. Le `token`, s'il est présent, sert de Bearer.
 - CORS : l'origine WebView2 est `http://tauri.localhost`. À ajouter dans `~/.aidp/config.json` -> `daemon.allowed_origins` (ou env `AIDP_ALLOWED_ORIGINS`) si absente.
 
 ## Dev
@@ -14,10 +18,11 @@ AIDP Desk en Tauri v2 : coquille desktop qui charge le build React de `aidp-stud
 
 ## Build
 
-    npm run tauri build
+    npm --prefix ../aidp-studio run build -- --mode desk
+    cd src-tauri && cargo build --release --features custom-protocol
 
-Ou `npm --prefix ../aidp-studio run build -- --mode desk` puis `cargo build --release` dans `src-tauri`.
+Résultat : `src-tauri/target/release/aidp-desk.exe`. Le launcher (`src/aidp-launcher`) enchaîne ces deux étapes (plus `npm ci` si `node_modules` manque) et installe l'exe dans `bin_dir`.
 
-## Statut
+## Limites
 
-Spike : auth Bearer, terminal/PTY natif, tray et mises à jour non portés.
+Tray et mises à jour automatiques non portés.
