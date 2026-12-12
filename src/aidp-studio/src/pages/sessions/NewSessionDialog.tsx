@@ -80,8 +80,8 @@ export default function NewSessionDialog({ onClose }: { onClose: () => void }) {
         <button type="button" className={`${BUTTON} min-h-11`} disabled={discover.isPending} onClick={() => discover.mutate()}>
           {discover.isPending ? 'Recherche…' : 'Rechercher les dépôts du PC'}
         </button>
-        {discover.error ? <p className="text-xs text-rose-300">{discover.error.message}</p> : null}
-        {repos.isError ? <p className="text-xs text-rose-300">GitHub indisponible : {repos.error.message}</p> : null}
+        {discover.error ? <p className="text-xs text-err">{discover.error.message}</p> : null}
+        {repos.isError ? <p className="text-xs text-err">GitHub indisponible : {repos.error.message}</p> : null}
         <ul className="max-h-64 space-y-1 overflow-y-auto" aria-label="Dépôts">
           {shown.map((choice) => (
             <li key={choice.key}>
@@ -103,7 +103,7 @@ export default function NewSessionDialog({ onClose }: { onClose: () => void }) {
           <input className={`${INPUT} min-h-11 w-full`} value={name} onChange={(event) => setName(event.target.value)} />
         </label>
         {start.error ? (
-          <p className="rounded-md border border-rose-900/60 bg-rose-950/30 p-2 text-xs text-rose-300" role="alert">
+          <p className="rounded-sm border border-err/50 bg-err/10 p-2 text-xs text-err" role="alert">
             {start.error.message}
           </p>
         ) : null}

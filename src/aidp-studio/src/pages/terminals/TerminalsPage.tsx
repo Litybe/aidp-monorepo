@@ -26,7 +26,7 @@ function useTabFrame(id: number) {
 function TabButton({ tab, active }: { tab: DeskTab; active: boolean }) {
   const frame = useTabFrame(tab.id)
   return (
-    <span className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs ${active ? 'border-accent-strong bg-accent-soft text-ink' : 'border-line bg-card text-ink-muted'}`}>
+    <span className={`flex items-center gap-1 rounded-sm border px-2 py-1 text-xs ${active ? 'border-accent-strong bg-accent-soft text-ink' : 'border-line bg-card text-ink-muted'}`}>
       <button type="button" className="max-w-48 truncate" onClick={() => setActive(tab.id)} title={tab.cwd}>
         <Icon name={tab.kind === 'shell' ? 'terminal' : 'sparkles'} size={12} className="mr-1 inline" />
         {frame?.title || tab.title}

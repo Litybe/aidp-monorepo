@@ -131,7 +131,7 @@ export function SessionActivityBadge({ activity, now }: { activity: SessionActiv
           <Icon name="chevronDown" size={12} />
         </Chip>
       </summary>
-      <ul className="absolute left-0 z-20 mt-1.5 w-80 max-w-[80vw] space-y-1 rounded-md border border-line-strong bg-raised p-2 text-xs text-ink shadow-[0_8px_24px_rgb(0_0_0/.45)]">
+      <ul className="absolute left-0 z-20 mt-1.5 w-80 max-w-[80vw] space-y-1 rounded-card border border-line-strong bg-raised p-2 text-xs text-ink shadow-[var(--shadow-popover)]">
         {activityLines(activity, now).map((line, i) => (
           <li key={i} className="break-words whitespace-pre-wrap">
             {line}

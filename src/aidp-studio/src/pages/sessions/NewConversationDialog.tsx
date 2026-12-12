@@ -197,7 +197,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
                 ))}
             </optgroup>
           </select>
-          {repos.isError ? <span className="text-rose-300">GitHub indisponible : {repos.error.message}</span> : null}
+          {repos.isError ? <span className="text-err">GitHub indisponible : {repos.error.message}</span> : null}
           <BrowseButton
             className="mt-1 min-h-11"
             onPick={(path) =>
@@ -291,7 +291,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
               </option>
             ))}
           </select>
-          {defaults?.permissionNote ? <span className="text-amber-300">Note : {defaults.permissionNote}.</span> : null}
+          {defaults?.permissionNote ? <span className="text-accent">Note : {defaults.permissionNote}.</span> : null}
         </label>
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Tâche</span>
@@ -327,7 +327,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           </label>
         ) : null}
         {start.error ? (
-          <p className="rounded-md border border-rose-900/60 bg-rose-950/30 p-2 text-xs text-rose-300" role="alert">
+          <p className="rounded-sm border border-err/50 bg-err/10 p-2 text-xs text-err" role="alert">
             {start.error.message}
           </p>
         ) : null}
