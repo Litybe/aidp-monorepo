@@ -6,7 +6,8 @@ mod term;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
 
 const DEFAULT_URL: &str = "http://127.0.0.1:3001";
 
@@ -46,7 +47,35 @@ fn desk_info() -> DeskInfo {
 
 /// In-app route only (`/path?query`): never a URL, so a webview cannot be pointed elsewhere.
 fn safe_route(route: &str) -> Option<&str> {
-    (route.starts_with('/') && !route.starts_with("//") && !route.contains('\\') && !route.contains("://")).then_some(route)
+    (route.starts_with('/')
+        && !route.starts_with("//")
+        && !route.contains("//")
+        && !route.contains([':', '\\'])
+        && !route.chars().any(|c| c.is_control() || c.is_whitespace()))
+    .then_some(route)
+}
+
+/// The app's own origin: `tauri.localhost` (`tauri://localhost` off Windows), the Vite dev server in debug.
+fn is_app_origin(url: &Url) -> bool {
+    match (url.scheme(), url.host_str()) {
+        ("tauri", Some("localhost")) => true,
+        ("http" | "https", Some("tauri.localhost")) => true,
+        ("http", Some("127.0.0.1")) => cfg!(debug_assertions) && url.port() == Some(5183),
+        _ => false,
+    }
+}
+
+/// `on_navigation` guard: the app stays in its origin, http(s) elsewhere goes to the system browser, the rest is refused.
+fn nav_guard(app: tauri::AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
+    move |url| {
+        if is_app_origin(url) {
+            return true;
+        }
+        if matches!(url.scheme(), "http" | "https") {
+            let _ = app.opener().open_url(url.as_str(), None::<&str>);
+        }
+        false
+    }
 }
 
 /// Opens Studio at `route` in a new window (`detached-N`, allowed by the capability).
@@ -59,6 +88,7 @@ async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String>
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title("AIDP Desk")
         .inner_size(1100.0, 800.0)
+        .on_navigation(nav_guard(app.clone()))
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -76,6 +106,20 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(term::Terms::default())
+        .setup(|app| {
+            // Built here (not in tauri.conf.json) to carry the navigation guard.
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .title("AIDP Desk")
+                .inner_size(1400.0, 900.0)
+                .on_navigation(nav_guard(app.handle().clone()))
+                .build()?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                window.state::<term::Terms>().close_owned(window.label());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             desk_info,
             open_window,
@@ -97,7 +141,18 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_config, safe_route};
+    use super::{is_app_origin, parse_config, safe_route};
+
+    #[test]
+    fn navigation_stays_in_app_origin() {
+        let ok = |u: &str| is_app_origin(&u.parse().unwrap());
+        assert!(ok("http://tauri.localhost/terminals"));
+        assert!(ok("tauri://localhost/"));
+        assert!(!ok("https://evil.com/"));
+        assert!(!ok("http://tauri.localhost.evil.com/"));
+        assert!(!ok("file:///c:/x"));
+        assert!(!ok("http://127.0.0.1:3001/"));
+    }
 
     #[test]
     fn config_url_and_token() {
@@ -109,7 +164,7 @@ mod tests {
     #[test]
     fn route_must_stay_in_app() {
         assert_eq!(safe_route("/terminals?attach=a"), Some("/terminals?attach=a"));
-        for bad in ["terminals", "//evil.com", "/http://x", "/\\evil"] {
+        for bad in ["terminals", "//evil.com", "/http://x", "/\\evil", "/\t/evil.com", "//x", "/a:b", "/a b", "/a\n", "/a//b"] {
             assert_eq!(safe_route(bad), None, "{bad}");
         }
     }
