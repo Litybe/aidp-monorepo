@@ -6,11 +6,10 @@ mod remote;
 
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
-use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{self, viewport_to_point, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi;
@@ -22,13 +21,15 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::State;
 
 const SCROLLBACK: usize = 10_000;
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+/// Consecutive 5 s read timeouts (~30 s) after which a remote stream is reopened.
+const STREAM_SILENCE_READS: u32 = 6;
 
 /// Colour capabilities announced to the child (ConPTY sets none): a provider value still wins.
 const COLOR_ENV: [(&str, &str); 3] = [
@@ -98,16 +99,78 @@ impl Writer {
     }
 }
 
-#[derive(Default)]
+/// Grid size in cells (what `Term` needs from a size).
+struct Dim {
+    cols: usize,
+    rows: usize,
+}
+
+impl Dimensions for Dim {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+    fn columns(&self) -> usize {
+        self.cols
+    }
+}
+
 struct Meta {
     exit: Option<i32>,
     title: Option<String>,
     dead: bool,
+    /// (cols, rows) of the grid.
+    size: (u16, u16),
+}
+
+impl Default for Meta {
+    fn default() -> Self {
+        Meta {
+            exit: None,
+            title: None,
+            dead: false,
+            size: (100, 30),
+        }
+    }
+}
+
+/// "Something changed" flag the frame pump sleeps on (no polling).
+struct Dirty {
+    flag: AtomicBool,
+    lock: Mutex<()>,
+    wake: Condvar,
+}
+
+impl Dirty {
+    fn new() -> Arc<Dirty> {
+        Arc::new(Dirty {
+            flag: AtomicBool::new(true),
+            lock: Mutex::new(()),
+            wake: Condvar::new(),
+        })
+    }
+
+    fn set(&self) {
+        self.flag.store(true, Ordering::Release);
+        drop(self.lock.lock());
+        self.wake.notify_all();
+    }
+
+    /// True once flagged (flag cleared); false after `timeout` without a flag.
+    fn wait(&self, timeout: Duration) -> bool {
+        let Ok(g) = self.lock.lock() else { return false };
+        if !self.flag.load(Ordering::Acquire) {
+            let _ = self.wake.wait_timeout(g, timeout);
+        }
+        self.flag.swap(false, Ordering::AcqRel)
+    }
 }
 
 struct Proxy {
     meta: Arc<Mutex<Meta>>,
-    dirty: Arc<AtomicBool>,
+    dirty: Arc<Dirty>,
     writer: Arc<OnceLock<Writer>>,
 }
 
@@ -139,7 +202,7 @@ impl EventListener for Proxy {
             Event::Wakeup => {}
             _ => return,
         }
-        self.dirty.store(true, Ordering::Release);
+        self.dirty.set();
     }
 }
 
@@ -155,15 +218,15 @@ pub struct Frame {
     title: Option<String>,
     exit: Option<i32>,
     dead: bool,
+    selected: bool,
 }
 
 pub struct Inst {
     term: Arc<FairMutex<Term<Proxy>>>,
     writer: Writer,
     meta: Arc<Mutex<Meta>>,
-    dirty: Arc<AtomicBool>,
+    dirty: Arc<Dirty>,
     stop: Arc<AtomicBool>,
-    size: Mutex<(u16, u16)>,
     /// Daemon id and client of a remote terminal.
     remote: Option<(String, remote::Api)>,
 }
@@ -181,7 +244,7 @@ fn new_term(proxy: Proxy) -> Arc<FairMutex<Term<Proxy>>> {
     };
     Arc::new(FairMutex::new(Term::new(
         config,
-        &TermSize::new(100, 30),
+        &Dim { cols: 100, rows: 30 },
         proxy,
     )))
 }
@@ -203,7 +266,7 @@ impl Inst {
         };
         let pty = tty::new(&opts, win, 0)?;
         let meta = Arc::new(Mutex::new(Meta::default()));
-        let dirty = Arc::new(AtomicBool::new(true));
+        let dirty = Dirty::new();
         let cell = Arc::new(OnceLock::new());
         let proxy = || Proxy {
             meta: meta.clone(),
@@ -221,7 +284,6 @@ impl Inst {
             meta,
             dirty,
             stop: Arc::new(AtomicBool::new(false)),
-            size: Mutex::new((100, 30)),
             remote: None,
         }))
     }
@@ -229,7 +291,7 @@ impl Inst {
     /// Follows an existing daemon PTY: SSE reader + coalescing HTTP writer threads.
     fn new_remote(api: remote::Api, id: String) -> Arc<Inst> {
         let meta = Arc::new(Mutex::new(Meta::default()));
-        let dirty = Arc::new(AtomicBool::new(true));
+        let dirty = Dirty::new();
         let cell = Arc::new(OnceLock::new());
         let term = new_term(Proxy {
             meta: meta.clone(),
@@ -285,14 +347,28 @@ impl Inst {
                 stop.clone(),
             );
             std::thread::spawn(move || {
-                let mut proc: ansi::Processor = ansi::Processor::new();
+                let fatal = |meta: &Mutex<Meta>| {
+                    if let Ok(mut m) = meta.lock() {
+                        m.dead = true;
+                    }
+                    dirty.set();
+                };
+                // The daemon replays the scrollback on every subscription.
                 while !stop.load(Ordering::Relaxed) {
-                    let Ok(stream) = api.open_stream(&format!("/terminals/{id}/stream")) else {
-                        std::thread::sleep(Duration::from_secs(1));
-                        continue;
+                    let stream = match api.open_stream(&format!("/terminals/{id}/stream")) {
+                        Ok(s) => s,
+                        Err(remote::StreamErr::Fatal) => return fatal(&meta),
+                        Err(remote::StreamErr::Retry) => {
+                            std::thread::sleep(Duration::from_secs(1));
+                            continue;
+                        }
                     };
+                    let mut proc: ansi::Processor = ansi::Processor::new();
+                    ansi::Handler::reset_state(&mut *term.lock());
+                    dirty.set();
                     let mut reader = BufReader::new(stream);
                     let (mut parser, mut line) = (remote::SseParser::default(), String::new());
+                    let mut timeouts = 0u32;
                     while !stop.load(Ordering::Relaxed) {
                         match reader.read_line(&mut line) {
                             Ok(0) => break,
@@ -302,24 +378,29 @@ impl Inst {
                                     ErrorKind::TimedOut | ErrorKind::WouldBlock
                                 ) =>
                             {
-                                continue
+                                // The daemon pings every <= 25 s: ~30 s of silence is a dead link.
+                                timeouts += 1;
+                                if timeouts >= STREAM_SILENCE_READS {
+                                    break;
+                                }
+                                continue;
                             }
                             Err(_) => break,
-                            Ok(_) => {}
+                            Ok(_) => timeouts = 0,
                         }
                         let payload = parser.push_line(&line);
                         line.clear();
                         match payload.as_deref().and_then(remote::parse_event) {
                             Some(remote::Ev::Data(bytes)) => {
                                 proc.advance(&mut *term.lock(), &bytes);
-                                dirty.store(true, Ordering::Release);
+                                dirty.set();
                             }
                             Some(remote::Ev::Exit(code)) => {
                                 if let Ok(mut m) = meta.lock() {
                                     m.exit = code;
                                     m.dead = true;
                                 }
-                                dirty.store(true, Ordering::Release);
+                                dirty.set();
                                 return;
                             }
                             None => {}
@@ -336,7 +417,6 @@ impl Inst {
             meta,
             dirty,
             stop,
-            size: Mutex::new((100, 30)),
             remote: Some((id, api)),
         })
     }
@@ -347,16 +427,18 @@ impl Inst {
             if let Writer::Local(tx) = &self.writer {
                 let _ = tx.send(Msg::Shutdown);
             }
+            self.dirty.set();
         }
     }
 
     fn frame(&self) -> Frame {
         let g = grid::snapshot(&*self.term.lock());
-        let (cols, rows) = *self.size.lock().unwrap();
+        let selected = self.term.lock().selection.is_some();
         let m = self.meta.lock().unwrap();
         Frame {
-            cols,
-            rows,
+            selected,
+            cols: m.size.0,
+            rows: m.size.1,
             lines: g.lines,
             cursor: g.cursor,
             offset: g.offset,
@@ -366,34 +448,42 @@ impl Inst {
         }
     }
 
-    /// Pushes a frame whenever something changed, at most every 16 ms.
+    /// Pushes a frame whenever something changed, at most every 16 ms; ends when the terminal is
+    /// closed or the channel is. A dead terminal stays (its scrollback can still be scrolled).
     fn pump(self: &Arc<Self>, ch: Channel<Frame>) {
         let inst = self.clone();
         std::thread::spawn(move || {
             while !inst.stop.load(Ordering::Relaxed) {
-                std::thread::sleep(FRAME_INTERVAL);
-                if inst.dirty.swap(false, Ordering::AcqRel) && ch.send(inst.frame()).is_err() {
+                if !inst.dirty.wait(Duration::from_secs(1)) {
+                    continue;
+                }
+                let frame = inst.frame();
+                if ch.send(frame).is_err() {
                     break;
                 }
+                std::thread::sleep(FRAME_INTERVAL);
             }
         });
     }
 
     fn resize(&self, cols: u16, rows: u16) {
-        let mut size = self.size.lock().unwrap();
-        if (cols, rows) == *size || cols < 2 || rows < 1 {
+        let mut m = self.meta.lock().unwrap();
+        if (cols, rows) == m.size || cols < 2 || rows < 1 {
             return;
         }
-        *size = (cols, rows);
-        drop(size);
+        m.size = (cols, rows);
+        drop(m);
         self.writer.resize(cols, rows);
-        self.term
-            .lock()
-            .resize(TermSize::new(cols as usize, rows as usize));
-        self.dirty.store(true, Ordering::Release);
+        self.term.lock().resize(Dim {
+            cols: cols as usize,
+            rows: rows as usize,
+        });
+        self.dirty.set();
     }
 
-    fn input(&self, data: Option<String>, key: Option<keys::KeyEv>) {
+    /// False when `key` maps to nothing (the page then leaves the browser default alone).
+    fn input(&self, data: Option<String>, key: Option<keys::KeyEv>) -> bool {
+        let mut handled = data.is_some();
         if let Some(d) = data {
             self.writer.write(d.into_bytes());
         }
@@ -401,11 +491,15 @@ impl Inst {
             let app = self.term.lock().mode().contains(TermMode::APP_CURSOR);
             if let Some(b) = keys::key_bytes(&k, app) {
                 self.writer.write(b);
+                handled = true;
             }
         }
-        // Typing returns to the live screen.
-        self.term.lock().scroll_display(Scroll::Bottom);
-        self.dirty.store(true, Ordering::Release);
+        if handled {
+            // Typing returns to the live screen.
+            self.term.lock().scroll_display(Scroll::Bottom);
+            self.dirty.set();
+        }
+        handled
     }
 
     fn paste(&self, text: &str) {
@@ -435,12 +529,12 @@ impl Inst {
         } else {
             t.scroll_display(Scroll::Delta(delta));
             drop(t);
-            self.dirty.store(true, Ordering::Release);
+            self.dirty.set();
         }
     }
 
     fn select(&self, phase: &str, row: usize, col: usize, right: bool, kind: &str) {
-        let (cols, rows) = *self.size.lock().unwrap();
+        let (cols, rows) = self.meta.lock().unwrap().size;
         let mut t = self.term.lock();
         if phase == "clear" {
             t.selection = None;
@@ -466,7 +560,7 @@ impl Inst {
             }
         }
         drop(t);
-        self.dirty.store(true, Ordering::Release);
+        self.dirty.set();
     }
 }
 
@@ -500,6 +594,19 @@ impl Terms {
             .collect()
     }
 
+    /// Shuts down every terminal opened by window `owner` (page reload, window closed).
+    pub fn close_owned(&self, owner: &str) {
+        for inst in self.take_owned(owner) {
+            inst.shutdown();
+        }
+    }
+
+    /// Forgets one terminal (map and owner).
+    fn remove(&self, id: u32) -> Option<Arc<Inst>> {
+        self.owners.lock().unwrap().remove(&id);
+        self.map.lock().unwrap().remove(&id)
+    }
+
     fn get(&self, id: u32) -> Result<Arc<Inst>, String> {
         self.map
             .lock()
@@ -521,22 +628,16 @@ fn default_shell() -> (String, Vec<String>) {
     }
 }
 
+/// Local shell (the default one: the webview cannot choose a program); `cwd` optional.
 #[tauri::command]
 pub fn term_open_local(
     window: tauri::WebviewWindow,
     terms: State<'_, Terms>,
     on_frame: Channel<Frame>,
     cwd: Option<String>,
-    program: Option<String>,
-    args: Option<Vec<String>>,
 ) -> Result<u32, String> {
     let (p, a) = default_shell();
-    let inst = Inst::new_local(
-        &cwd.unwrap_or_default(),
-        program.unwrap_or(p),
-        args.unwrap_or(a),
-    )
-    .map_err(|e| e.to_string())?;
+    let inst = Inst::new_local(&cwd.unwrap_or_default(), p, a).map_err(|e| e.to_string())?;
     Ok(terms.add(inst, on_frame, window.label()))
 }
 
@@ -564,7 +665,12 @@ pub async fn term_open_remote(
         o.entry("env")
             .or_insert_with(|| serde_json::to_value(child_env(HashMap::new())).unwrap_or_default());
     }
-    let remote = api.call("POST", "/terminals", Some(&body))?;
+    let remote = tauri::async_runtime::spawn_blocking({
+        let api = api.clone();
+        move || api.call("POST", "/terminals", Some(&body))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let rid = remote["id"]
         .as_str()
         .ok_or("réponse du daemon sans id")?
@@ -591,37 +697,34 @@ pub fn term_attach_remote(
 /// Page (re)load: the calling window forgets terminals its previous page left behind. Daemon terminals keep running.
 #[tauri::command]
 pub fn term_close_all(window: tauri::WebviewWindow, terms: State<'_, Terms>) {
-    for inst in terms.take_owned(window.label()) {
-        inst.shutdown();
-    }
+    terms.close_owned(window.label());
 }
 
 #[tauri::command]
-pub fn term_input(
+pub async fn term_input(
     terms: State<'_, Terms>,
     id: u32,
     data: Option<String>,
     key: Option<keys::KeyEv>,
-) -> Result<(), String> {
-    terms.get(id)?.input(data, key);
-    Ok(())
+) -> Result<bool, String> {
+    Ok(terms.get(id)?.input(data, key))
 }
 
 #[tauri::command]
-pub fn term_paste(terms: State<'_, Terms>, id: u32, text: String) -> Result<(), String> {
+pub async fn term_paste(terms: State<'_, Terms>, id: u32, text: String) -> Result<(), String> {
     terms.get(id)?.paste(&text);
     Ok(())
 }
 
 #[tauri::command]
-pub fn term_resize(terms: State<'_, Terms>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+pub async fn term_resize(terms: State<'_, Terms>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
     terms.get(id)?.resize(cols, rows);
     Ok(())
 }
 
 /// `delta` > 0 scrolls towards older lines.
 #[tauri::command]
-pub fn term_scroll(terms: State<'_, Terms>, id: u32, delta: i32) -> Result<(), String> {
+pub async fn term_scroll(terms: State<'_, Terms>, id: u32, delta: i32) -> Result<(), String> {
     terms.get(id)?.scroll(delta);
     Ok(())
 }
@@ -629,7 +732,7 @@ pub fn term_scroll(terms: State<'_, Terms>, id: u32, delta: i32) -> Result<(), S
 /// `phase`: start | update | clear; `kind` (start): simple | semantic | lines.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn term_select(
+pub async fn term_select(
     terms: State<'_, Terms>,
     id: u32,
     phase: String,
@@ -645,18 +748,19 @@ pub fn term_select(
 }
 
 #[tauri::command]
-pub fn term_copy(terms: State<'_, Terms>, id: u32) -> Result<Option<String>, String> {
+pub async fn term_copy(terms: State<'_, Terms>, id: u32) -> Result<Option<String>, String> {
     Ok(terms.get(id)?.term.lock().selection_to_string())
 }
 
 /// Forgets the terminal; `kill` also ends a remote one on the daemon (else it keeps running).
 #[tauri::command]
 pub async fn term_close(terms: State<'_, Terms>, id: u32, kill: bool) -> Result<(), String> {
-    let inst = terms.map.lock().unwrap().remove(&id);
-    if let Some(inst) = inst {
+    if let Some(inst) = terms.remove(id) {
         inst.shutdown();
-        if let (true, Some((rid, api))) = (kill, &inst.remote) {
-            api.call("DELETE", &format!("/terminals/{rid}"), None)?;
+        if let (true, Some((rid, api))) = (kill, inst.remote.clone()) {
+            tauri::async_runtime::spawn_blocking(move || api.call("DELETE", &format!("/terminals/{rid}"), None))
+                .await
+                .map_err(|e| e.to_string())??;
         }
     }
     Ok(())
