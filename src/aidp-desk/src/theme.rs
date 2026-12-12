@@ -205,8 +205,8 @@ pub mod conv {
     pub const R_MD: u8 = 6;
     pub const R_SM: u8 = 4;
     pub const R_XS: u8 = 2;
-    /// Reading column (`max-w-[760px]`), tool row height (`h-7`), chip height (`h-5`).
-    pub const COLUMN_W: f32 = 760.0;
+    /// Reading column (`max-w-[1100px]`), tool row height (`h-7`), chip height (`h-5`).
+    pub const COLUMN_W: f32 = 1100.0;
     pub const ROW_H: f32 = 28.0;
     pub const CHIP_H: f32 = 20.0;
     /// Gap between two feed items (`mt-4`) and between two tool lines (`mt-0.5`).

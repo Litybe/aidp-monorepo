@@ -56,6 +56,14 @@ pub const PREF_VIEW: &str = "session_view";
 pub const PREF_FONT: &str = "graphic_font_size";
 pub const PREF_SPACING: &str = "graphic_line_spacing";
 pub const PREF_SOFT: &str = "graphic_soft_theme";
+pub const PREF_SIDE: &str = "graphic_side_panel";
+
+/// Saves the side panel state when the user flipped it during this frame.
+fn save_side(p: &mut crate::config::Prefs, rd: &Readability) {
+    if let Some(open) = rd.side_toggled.take() {
+        p.set(PREF_SIDE, &open.to_string());
+    }
+}
 
 /// Readability of the graphic view, from the prefs (bounded).
 pub fn readability(p: &crate::config::Prefs) -> Readability {
@@ -68,6 +76,8 @@ pub fn readability(p: &crate::config::Prefs) -> Readability {
             .parse::<f32>(PREF_SPACING)
             .map_or(d.line_spacing, |v| v.clamp(1.0, 2.2)),
         soft_theme: p.parse::<bool>(PREF_SOFT).unwrap_or(d.soft_theme),
+        side_panel: p.parse::<bool>(PREF_SIDE).unwrap_or(d.side_panel),
+        side_toggled: Default::default(),
     }
 }
 
@@ -1547,6 +1557,7 @@ impl TerminalPage {
             }
         }
         self.grab = false;
+        save_side(cx.prefs(), &rd);
         if let Some(id) = act {
             self.active = id;
         }
@@ -1712,6 +1723,7 @@ impl TerminalPage {
                 }
             });
         }
+        save_side(cx.prefs(), &rd);
         for id in redo {
             if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
                 self.restart(&ctx, i);

@@ -4,6 +4,7 @@ import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { SBTN_ICON } from '../../components/ui/classes'
 import type { StreamState } from '../issue/stream'
+import { inputRows, resultRows, type ToolRow } from './toolView'
 
 const ROLE_BADGE = { skill: { label: 'Skill', tone: 'violet' }, agent: { label: 'Sous-agent', tone: 'accent' } } as const
 
@@ -114,13 +115,32 @@ function targetOf(line: StreamLine, tool: ToolCall): string {
   return line.text.startsWith(prefix) ? line.text.slice(prefix.length) : ''
 }
 
-/** The input then the result of a call, in a scrolling mono block. */
-function ToolPanel({ id, tool }: { id: string; tool: ToolCall }) {
+const ROW_TONE = { ok: 'text-s-ok', err: 'text-s-err' } as const
+
+/** `label → value` lines: a code value in a mono block, a long text wrapped. */
+function Rows({ rows, error }: { rows: ToolRow[]; error?: boolean }) {
   return (
-    <div id={id} className="my-0.5 ml-5 max-h-60 overflow-auto rounded-sm border border-line bg-card font-mono text-xs leading-[18px]">
-      <pre className="px-3 py-1.5 break-words whitespace-pre-wrap text-ink-muted">{tool.inputText}</pre>
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-3 py-1.5">
+      {rows.map((row, index) => (
+        <div key={index} className="col-span-2 grid grid-cols-subgrid items-baseline">
+          <dt className="text-ink-faint empty:hidden">{row.label}</dt>
+          <dd className={`m-0 min-w-0 break-words whitespace-pre-wrap ${row.label ? '' : 'col-span-2'} ${row.code ? 'rounded-sm bg-raised px-2 py-1 text-ink' : 'font-sans text-sm leading-5'} ${row.tone ? ROW_TONE[row.tone] : error ? 'text-s-err' : 'text-ink'}`}>{row.text}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** The input then the result of a call, as readable rows. */
+function ToolPanel({ id, tool }: { id: string; tool: ToolCall }) {
+  const input = tool.input === undefined ? [{ label: '', text: tool.inputText, code: true }] : inputRows(tool.input)
+  return (
+    <div id={id} className="my-0.5 ml-5 max-h-72 overflow-auto rounded-sm border border-line bg-card font-mono text-xs leading-[18px]">
+      <Rows rows={input} />
       {tool.result ? (
-        <pre className={`border-t border-line px-3 py-1.5 break-words whitespace-pre-wrap ${tool.result.isError ? 'text-s-err' : 'text-ink'}`}>{tool.result.text || '(vide)'}</pre>
+        <div className="border-t border-line">
+          <Rows rows={resultRows(tool.result.text || '(vide)')} error={tool.result.isError} />
+        </div>
       ) : (
         <p className="border-t border-line px-3 py-1.5 text-ink-faint">Pas de résultat pour l'instant.</p>
       )}

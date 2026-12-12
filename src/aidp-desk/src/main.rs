@@ -44,7 +44,14 @@ fn main() -> eframe::Result {
                 height: 64,
             }))
             .with_inner_size(if std::env::var_os("AIDP_DESK_SHOTS").is_some() {
-                [1400.0, 900.0]
+                // `AIDP_DESK_SHOTS_SIZE=1920x1080` overrides the capture size.
+                std::env::var("AIDP_DESK_SHOTS_SIZE")
+                    .ok()
+                    .and_then(|s| {
+                        let (w, h) = s.split_once('x')?;
+                        Some([w.parse().ok()?, h.parse().ok()?])
+                    })
+                    .unwrap_or([1400.0, 900.0])
             } else {
                 [1280.0, 800.0]
             })

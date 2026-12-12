@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession, useSessionActivity, useSessionCommands, useSessionGit } from '../../api/f1queries'
+import { useSession, useSessionActivity, useSessionChanges, useSessionCommands, useSessionGit } from '../../api/f1queries'
 import type { AskQuestion, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
@@ -19,6 +19,7 @@ import { TerminalPane } from './TerminalPane'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
+import { SessionSidePanel, SidePanelToggle, useSidePanelOpen } from './SessionSidePanel'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 
@@ -59,8 +60,8 @@ export function PermissionPrompt({ sessionId, question, detail }: { sessionId: s
   )
 }
 
-/** The conversation column: 760 px at most, centred. */
-const COLUMN = 'mx-auto w-full max-w-[760px] px-4 min-[900px]:px-5'
+/** The conversation column: 1100 px at most, centred. */
+const COLUMN = 'mx-auto w-full max-w-[1100px] px-4 min-[900px]:px-5'
 
 /** What the feed shows: one line, or a run of two or more plain tool calls folded together. */
 type Block = { type: 'line'; line: StreamLine } | { type: 'tools'; items: { line: StreamLine; tool: ToolCall }[] }
@@ -178,7 +179,7 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
         }
       }}
     >
-      <div className="relative mx-auto max-w-[760px] space-y-1">
+      <div className="relative mx-auto max-w-[1100px] space-y-1">
         {choice ? (
           <ul role="listbox" aria-label="Commandes" className="absolute bottom-full left-0 z-10 mb-1.5 max-h-72 w-[min(100%,26rem)] overflow-auto rounded-md border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.45)]">
             {matches.map((m, i) => (
@@ -307,6 +308,8 @@ export function SessionConversation({
   const git = useSessionGit(id).data
   const session = info.data
   const activity = useSessionActivity(id, isLive(session?.status))
+  const changes = useSessionChanges(id, isLive(session?.status))
+  const [panelOpen, togglePanel] = useSidePanelOpen()
   const [now, setNow] = useState(0)
   const hasActivity = (activity.data?.total ?? 0) > 0
   useEffect(() => {
@@ -355,6 +358,7 @@ export function SessionConversation({
           <div className="min-[900px]:flex-1" />
         )}
         <SessionStateLabel status={session.status} />
+        {compact ? null : <SidePanelToggle open={panelOpen} onToggle={togglePanel} />}
         {busy ? (
           <button type="button" className={SBTN_SECONDARY} aria-label="Interrompre" title="Interrompre" disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
             <Icon name="pause" size={16} />
@@ -383,6 +387,8 @@ export function SessionConversation({
           </button>
         ) : null}
       </header>
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
       <div className={`${COLUMN} shrink-0`}>
         <AgentInfo session={session} stream={stream} />
         {plan ? (
@@ -446,6 +452,9 @@ export function SessionConversation({
         <FeedbackLine feedback={interrupt.feedback} />
       </div>
       <Composer sessionId={id} status={session.status} agent={agent} model={model} busy={busy} onStop={() => interrupt.run()} />
+        </div>
+        {compact || !panelOpen ? null : <SessionSidePanel git={git} activity={activity.data} now={now} lines={stream.lines} files={changes.data?.files ?? []} sessionId={id} />}
+      </div>
     </div>
   )
 }
