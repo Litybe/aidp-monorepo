@@ -37,6 +37,8 @@ pub struct Readability {
     pub side_panel: bool,
     /// Set by the view when the user flips the panel; the owner of the prefs persists it.
     pub side_toggled: std::cell::Cell<Option<bool>>,
+    /// Set by the header button; the owner switches the tab to the raw terminal.
+    pub to_terminal: std::cell::Cell<bool>,
 }
 
 impl Default for Readability {
@@ -47,6 +49,7 @@ impl Default for Readability {
             soft_theme: true,
             side_panel: true,
             side_toggled: std::cell::Cell::new(None),
+            to_terminal: std::cell::Cell::new(false),
         }
     }
 }
@@ -446,6 +449,14 @@ impl GraphicSession {
                 if ui.add(b).on_hover_text("Barre git").clicked() {
                     read.side_toggled.set(Some(!read.side_panel));
                 }
+            }
+            let term = egui::Button::new(v.ico(ph::TERMINAL_WINDOW, Color32::PLACEHOLDER));
+            let r = ui
+                .add_enabled(!self.is_busy(), term)
+                .on_hover_text("Terminal")
+                .on_disabled_hover_text("Attends la fin du tour de l'agent");
+            if r.clicked() {
+                read.to_terminal.set(true);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
                 ui.horizontal_wrapped(|ui| {

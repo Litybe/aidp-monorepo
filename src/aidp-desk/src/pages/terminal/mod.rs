@@ -78,6 +78,7 @@ pub fn readability(p: &crate::config::Prefs) -> Readability {
         soft_theme: p.parse::<bool>(PREF_SOFT).unwrap_or(d.soft_theme),
         side_panel: p.parse::<bool>(PREF_SIDE).unwrap_or(d.side_panel),
         side_toggled: Default::default(),
+        to_terminal: Default::default(),
     }
 }
 
@@ -1799,7 +1800,7 @@ fn tab_body(
     rd: &Readability,
 ) -> (bool, bool) {
     let mut rect = rect;
-    if t.saved.kind == Kind::Claude && t.wait.is_none() && (t.graphic.is_some() || !t.dead()) {
+    if t.saved.kind == Kind::Claude && t.wait.is_none() && t.graphic.is_none() && !t.dead() {
         let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), VIEW_BAR));
         rect.min.y += VIEW_BAR;
         view_bar(ui, bar, t);
@@ -1884,6 +1885,9 @@ fn tab_body(
         ui.scope_builder(egui::UiBuilder::new().max_rect(body.shrink(8.0)), |ui| {
             g.ui(ui, rd)
         });
+        if rd.to_terminal.take() && t.closing.is_none() {
+            t.toggle = Some(View::Terminal);
+        }
     }
     if let Some(p) = t.pty.as_mut() {
         clicked = p.show(ui, body.shrink(8.0), focused, grab);
