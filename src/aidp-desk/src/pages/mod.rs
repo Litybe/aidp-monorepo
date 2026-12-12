@@ -69,6 +69,13 @@ impl Pages {
         self.sessions.absorb_live_from(&mut other.sessions);
     }
 
+    /// Ctrl+Z / Ctrl+Y asked since the last frame (consumed here, whatever the focused page).
+    pub fn apply_pending_hist(&mut self, cx: &mut Cx) {
+        if let Some(redo) = cx.nav.pending_hist.take() {
+            self.sessions.apply_hist(cx, redo);
+        }
+    }
+
     /// Sidebar rows of the session list (Sessions page of this pane).
     pub fn side_rows(&mut self, cx: &mut Cx) -> &[sessions::SideRow] {
         self.sessions.side_rows(cx)

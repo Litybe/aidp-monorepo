@@ -13,6 +13,49 @@ pub enum Shortcut {
     Chord,
 }
 
+/// Page history and action history keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hist {
+    Back,
+    Forward,
+    Undo,
+    Redo,
+}
+
+/// Alt+←/→ and Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z only when no text field / terminal has focus (a field keeps its own
+/// undo and cursor keys); auto-repeat is ignored.
+pub fn resolve_key(key: egui::Key, m: egui::Modifiers, typing: bool, repeat: bool) -> Option<Hist> {
+    use egui::Key::*;
+    if typing || repeat {
+        return None;
+    }
+    if m.alt {
+        return match key {
+            ArrowLeft => Some(Hist::Back),
+            ArrowRight => Some(Hist::Forward),
+            _ => None,
+        };
+    }
+    if !m.command {
+        return None;
+    }
+    match key {
+        Z if m.shift => Some(Hist::Redo),
+        Z => Some(Hist::Undo),
+        Y if !m.shift => Some(Hist::Redo),
+        _ => None,
+    }
+}
+
+/// Side mouse buttons.
+pub fn resolve_mouse(b: egui::PointerButton) -> Option<Hist> {
+    match b {
+        egui::PointerButton::Extra1 => Some(Hist::Back),
+        egui::PointerButton::Extra2 => Some(Hist::Forward),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub struct Chord {
     pending_since: Option<f64>,
@@ -73,6 +116,34 @@ mod tests {
         );
         c.feed("g", false, 0.0);
         assert_eq!(c.feed("m", false, 20.0), Some(Shortcut::Go(Route::Memory)));
+    }
+
+    #[test]
+    fn history_keys() {
+        use egui::{Key, Modifiers as M};
+        let r = |k, m, t| resolve_key(k, m, t, false);
+        assert_eq!(r(Key::ArrowLeft, M::ALT, false), Some(Hist::Back));
+        assert_eq!(r(Key::ArrowRight, M::ALT, false), Some(Hist::Forward));
+        assert_eq!(r(Key::ArrowRight, M::ALT, true), None, "typing / terminal");
+        assert_eq!(
+            resolve_key(Key::ArrowLeft, M::ALT, false, true),
+            None,
+            "repeat"
+        );
+        assert_eq!(resolve_key(Key::Z, M::COMMAND, false, true), None, "repeat");
+        assert_eq!(r(Key::Z, M::COMMAND, false), Some(Hist::Undo));
+        assert_eq!(r(Key::Y, M::COMMAND, false), Some(Hist::Redo));
+        assert_eq!(r(Key::Z, M::COMMAND | M::SHIFT, false), Some(Hist::Redo));
+        assert_eq!(r(Key::Z, M::COMMAND, true), None, "field keeps its undo");
+        assert_eq!(r(Key::Y, M::COMMAND | M::SHIFT, false), None);
+        assert_eq!(r(Key::Z, M::NONE, false), None);
+        assert_eq!(r(Key::ArrowLeft, M::NONE, false), None);
+        assert_eq!(resolve_mouse(egui::PointerButton::Extra1), Some(Hist::Back));
+        assert_eq!(
+            resolve_mouse(egui::PointerButton::Extra2),
+            Some(Hist::Forward)
+        );
+        assert_eq!(resolve_mouse(egui::PointerButton::Primary), None);
     }
 
     #[test]

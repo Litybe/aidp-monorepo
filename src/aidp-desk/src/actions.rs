@@ -33,6 +33,8 @@ struct Slot {
 pub struct Actions {
     jobs: Rc<Jobs>,
     slots: HashMap<String, Slot>,
+    /// Paths of user actions that succeeded (not undo replays), drained by `take_ok_paths`.
+    ok_paths: Vec<String>,
 }
 
 impl Actions {
@@ -40,7 +42,12 @@ impl Actions {
         Actions {
             jobs,
             slots: HashMap::new(),
+            ok_paths: Vec::new(),
         }
+    }
+
+    pub fn take_ok_paths(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.ok_paths)
     }
 
     /// Fires `method path` (JSON `body`) as action `id`. Ignored while `id` is pending.
@@ -92,17 +99,20 @@ impl Actions {
 
     /// A finished job (UI thread).
     pub fn finish(&mut self, done: Done, store: &mut Store, toasts: &mut Toasts) {
-        let Some(slot) = done
-            .key
-            .strip_prefix(PREFIX)
-            .and_then(|id| self.slots.get_mut(id))
-        else {
+        let Some(id) = done.key.strip_prefix(PREFIX) else {
+            return;
+        };
+        let replay = id.starts_with("undo:");
+        let Some(slot) = self.slots.get_mut(id) else {
             return;
         };
         slot.finished = Some(Instant::now());
         match done.result {
             Ok(p) => {
                 slot.state = ActionState::Done;
+                if !replay {
+                    self.ok_paths.push(slot.path.clone());
+                }
                 slot.result = p.downcast::<Value>().ok().map(|b| *b);
                 for k in keys_after_action(&slot.path) {
                     store.invalidate(&k);

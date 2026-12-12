@@ -215,6 +215,17 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> e
 }
 
 /// Dim secondary text.
+/// « Copier … » entries of a row / card menu (label, text), then a separator.
+pub fn copy_entries(ui: &mut Ui, items: &[(&str, &String)]) {
+    for (label, text) in items {
+        if ui.button(*label).clicked() {
+            ui.ctx().copy_text((*text).clone());
+            ui.close_menu();
+        }
+    }
+    ui.separator();
+}
+
 pub fn muted(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).color(theme::get().ink_muted));
 }

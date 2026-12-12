@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { f1Keys, type RemoteSession, useChatSessions, useRemoteSessions } from '../../api/f1queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../../api/terminals'
 import { apiSend } from '../../api/send'
@@ -10,8 +10,10 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Pill } from '../../components/ui/Pill'
+import { registerContextActions } from '../../lib/contextActions'
 import { formatDateTime } from '../../lib/format'
 import { useIsMobile } from '../../lib/media'
+import { recordUndo } from '../../lib/undo'
 import { MobileSessionList } from './MobileSessionList'
 import { SessionConversation } from './SessionPage'
 import { TerminalPane } from './TerminalPane'
@@ -130,6 +132,14 @@ function SessionsWorkspace() {
     })
   }
 
+  /** A user change of pin / status: applied, then recorded so Ctrl+Z restores the previous values. */
+  const changeMeta = (id: string, patch: Partial<SessionMeta>, label: string) => {
+    const before: Partial<SessionMeta> = {}
+    for (const k of Object.keys(patch) as (keyof SessionMeta)[]) Object.assign(before, { [k]: metas[id]?.[k] })
+    updateMeta(id, patch)
+    recordUndo({ label, undo: () => updateMeta(id, before), redo: () => updateMeta(id, patch) })
+  }
+
   const openChat = (id: string) => {
     // On a phone a conversation or a terminal takes the whole screen: its own page, without the top and tab bars.
     if (mobile) {
@@ -160,6 +170,34 @@ function SessionsWorkspace() {
   }
 
   const chatStatus = (chat: SessionInfo): LocalStatus => effectiveSessionStatus(chat.status, metas[chat.id])
+  const chatName = (chat: SessionInfo): string => metas[chat.id]?.title || chat.title || chat.prompt || chat.id
+
+  // Right-click menu: the reversible actions of each conversation row (same code path as the row buttons).
+  // The actions are read at right-click time through a ref: the effect re-registers only when the list of ids changes.
+  const latest = useRef({ allChats, metas, chatStatus, chatName, changeMeta })
+  useEffect(() => {
+    latest.current = { allChats, metas, chatStatus, chatName, changeMeta }
+  })
+  const chatIdsKey = allChats.map((chat) => chat.id).join('\n')
+  useEffect(() => {
+    const offs = (chatIdsKey ? chatIdsKey.split('\n') : []).map((id) =>
+      registerContextActions(id, () => {
+        const { allChats, metas, chatStatus, chatName, changeMeta } = latest.current
+        const chat = allChats.find((candidate) => candidate.id === id)
+        if (!chat) return []
+        const pinned = Boolean(metas[chat.id]?.pinned)
+        const archived = chatStatus(chat) === 'archive'
+        return [
+          { label: pinned ? 'Désépingler' : 'Épingler', run: () => changeMeta(chat.id, { pinned: !pinned }, `${pinned ? 'désépinglage' : 'épinglage'} de ${chatName(chat)}`) },
+          {
+            label: archived ? 'Désarchiver' : 'Archiver',
+            run: () => changeMeta(chat.id, { status: archived ? 'a_reprendre' : 'archive' }, `${archived ? 'désarchivage' : 'archivage'} de ${chatName(chat)}`),
+          },
+        ]
+      }),
+    )
+    return () => offs.forEach((off) => off())
+  }, [chatIdsKey])
 
   const filterCounts = useMemo(() => {
     const counts: Record<'all' | LocalStatus, number> = { all: 0, en_cours: 0, a_reprendre: 0, termine: 0, archive: 0 }
@@ -393,7 +431,7 @@ function SessionsWorkspace() {
                         const st = chatStatus(chat)
                         const pinned = Boolean(metas[chat.id]?.pinned)
                         return (
-                          <li key={chat.id} className={`rounded-card border px-2.5 py-2 ${ws.activeId === chat.id ? 'border-accent bg-raised' : 'border-line bg-card'}`}>
+                          <li key={chat.id} data-ctx-id={chat.id} data-ctx-title={chatName(chat)} className={`rounded-card border px-2.5 py-2 ${ws.activeId === chat.id ? 'border-accent bg-raised' : 'border-line bg-card'}`}>
                             <div className="flex items-center gap-2">
                               <button type="button" className="min-w-0 flex-1 text-left" onClick={() => openChat(chat.id)}>
                                 <span className="block truncate text-sm font-medium text-ink">
@@ -409,7 +447,10 @@ function SessionsWorkspace() {
                                 aria-label={`Statut de ${chat.title || chat.id}`}
                                 className="rounded border border-line bg-panel px-1.5 py-0.5 text-[0.6875rem] text-ink-muted"
                                 value={st}
-                                onChange={(event) => updateMeta(chat.id, { status: event.target.value as LocalStatus })}
+                                onChange={(event) => {
+                                  const status = event.target.value as LocalStatus
+                                  changeMeta(chat.id, { status }, `${status === 'archive' ? 'archivage' : 'statut'} de ${chatName(chat)}`)
+                                }}
                               >
                                 {STATUS_OPTIONS.map((opt) => (
                                   <option key={opt.value} value={opt.value}>
@@ -417,7 +458,7 @@ function SessionsWorkspace() {
                                   </option>
                                 ))}
                               </select>
-                              <button type="button" className="hover:text-ink" onClick={() => updateMeta(chat.id, { pinned: !pinned })}>
+                              <button type="button" className="hover:text-ink" onClick={() => changeMeta(chat.id, { pinned: !pinned }, `${pinned ? 'désépinglage' : 'épinglage'} de ${chatName(chat)}`)}>
                                 {pinned ? 'Désépingler' : 'Épingler'}
                               </button>
                             </div>

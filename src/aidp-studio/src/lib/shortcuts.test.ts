@@ -2,6 +2,21 @@ import { CHORD_MS, isEditable, resolveShortcut } from './shortcuts'
 
 const key = (k: string, over: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...over })
 
+describe('resolveShortcut history and undo', () => {
+  it('maps Alt+arrows to back / forward', () => {
+    expect(resolveShortcut(key('ArrowLeft', { altKey: true }), null, 0)).toEqual({ kind: 'back' })
+    expect(resolveShortcut(key('ArrowRight', { altKey: true }), null, 0)).toEqual({ kind: 'forward' })
+    expect(resolveShortcut(key('ArrowLeft'), null, 0)).toBeNull()
+  })
+
+  it('maps Ctrl+Z to undo, Ctrl+Y and Ctrl+Shift+Z to redo', () => {
+    expect(resolveShortcut(key('z', { ctrlKey: true }), null, 0)).toEqual({ kind: 'undo' })
+    expect(resolveShortcut(key('y', { ctrlKey: true }), null, 0)).toEqual({ kind: 'redo' })
+    expect(resolveShortcut(key('Z', { ctrlKey: true, shiftKey: true }), null, 0)).toEqual({ kind: 'redo' })
+    expect(resolveShortcut(key('z', { metaKey: true }), null, 0)).toEqual({ kind: 'undo' })
+  })
+})
+
 describe('resolveShortcut', () => {
   it('opens the palette on Ctrl K, Cmd K, / and ?', () => {
     expect(resolveShortcut(key('k', { ctrlKey: true }), null, 0)).toEqual({ kind: 'palette' })

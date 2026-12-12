@@ -10,6 +10,7 @@ use crate::cx::Cx;
 use crate::format::now_ms;
 use crate::nav::SessionRequest;
 use crate::ui::{self, Tone};
+use crate::undo::Op;
 use egui::{Align, Layout, RichText, Ui};
 use egui_phosphor::regular::PLUS;
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,55 @@ pub enum MetaAct {
     Pin,
     /// Empty = back to the original title.
     Rename(String),
+}
+
+/// The one `Meta` field an edit changed, with its value: replayed by undo / redo.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MetaPatch {
+    Status(Option<Status>),
+    Pinned(bool),
+    Title(Option<String>),
+}
+
+impl MetaPatch {
+    pub fn apply(&self, m: &mut Meta) {
+        match self.clone() {
+            MetaPatch::Status(s) => m.status = s,
+            MetaPatch::Pinned(p) => m.pinned = p,
+            MetaPatch::Title(t) => m.title = t,
+        }
+    }
+}
+
+impl MetaAct {
+    /// (undo, redo) patches of the field this edit touched.
+    fn patches(&self, before: &Meta, after: &Meta) -> (MetaPatch, MetaPatch) {
+        match self {
+            MetaAct::Status(_) => (
+                MetaPatch::Status(before.status),
+                MetaPatch::Status(after.status),
+            ),
+            MetaAct::Pin => (
+                MetaPatch::Pinned(before.pinned),
+                MetaPatch::Pinned(after.pinned),
+            ),
+            MetaAct::Rename(_) => (
+                MetaPatch::Title(before.title.clone()),
+                MetaPatch::Title(after.title.clone()),
+            ),
+        }
+    }
+}
+
+/// Undo-stack label of a metadata edit; `after` tells pin from unpin.
+fn act_label(act: &MetaAct, after: &Meta) -> &'static str {
+    match act {
+        MetaAct::Status(Some(Status::Archive)) => "Archivage",
+        MetaAct::Status(_) => "Changement de statut",
+        MetaAct::Pin if after.pinned => "Épinglage",
+        MetaAct::Pin => "Désépinglage",
+        MetaAct::Rename(_) => "Renommage",
+    }
 }
 
 /// An unknown `status` value (newer/older desk) reads as none instead of failing the whole file.
@@ -605,12 +655,52 @@ impl SessionsPage {
         cx.get::<List<ProviderSession>>(KEY, "/sessions/unified?limit=200")
     }
 
+    /// Ctrl+Z / Ctrl+Y: replays the inverse (or direct) operation of the last reversible action.
+    pub fn apply_hist(&mut self, cx: &mut Cx, redo: bool) {
+        let step = if redo {
+            cx.nav.hist.redo()
+        } else {
+            cx.nav.hist.undo()
+        };
+        let Some((label, op)) = step else {
+            cx.toast_ok(if redo {
+                "Rien à rétablir"
+            } else {
+                "Rien à annuler"
+            });
+            return;
+        };
+        let msg = format!("{} : {label}", if redo { "Rétabli" } else { "Annulé" });
+        match op {
+            Op::Meta(id, p) => {
+                self.metas = Some(Metas::update(&crate::config::sibling(FILE), &id, |x| {
+                    p.apply(x)
+                }));
+            }
+            // Toast after the daemon's answer; the `undo:` id keeps the replay out of the stack.
+            Op::Post(path) => {
+                cx.actions.send(
+                    &format!("undo:{path}"),
+                    crate::api::client::Method::Post,
+                    &path,
+                    None,
+                    Some(&msg),
+                );
+                return;
+            }
+        }
+        cx.toast_ok(&msg);
+    }
+
     /// Rows of the global sidebar: open tabs and known sessions, by status.
     pub fn side_rows(&mut self, cx: &mut Cx) -> &[SideRow] {
         self.term.init(cx);
         self.term.sync_remote_tabs(cx);
         let q = self.sync(cx);
         if let Some((id, act)) = cx.nav.pending_meta.take() {
+            let path = crate::config::sibling(FILE);
+            let before = Metas::load(&path).get(&id).cloned().unwrap_or_default();
+            let shown = act.clone();
             let f: MetaEdit = match act {
                 MetaAct::Status(st) => Box::new(move |m| m.status = st),
                 MetaAct::Pin => Box::new(|m| m.pinned = !m.pinned),
@@ -618,7 +708,17 @@ impl SessionsPage {
                     m.title = Some(t.trim().to_string()).filter(|t| !t.is_empty())
                 }),
             };
-            self.metas = Some(Metas::update(&crate::config::sibling(FILE), &id, f));
+            let metas = Metas::update(&path, &id, f);
+            let after = metas.get(&id).cloned().unwrap_or_default();
+            if before != after {
+                let (u, r) = shown.patches(&before, &after);
+                cx.nav.hist.push(
+                    act_label(&shown, &after),
+                    Op::Meta(id.clone(), u),
+                    Op::Meta(id, r),
+                );
+            }
+            self.metas = Some(metas);
         }
         let sessions = q.data.as_deref().map_or(&[][..], |l| &l.0[..]);
         let metas = self.metas.take().unwrap_or_default();
@@ -1106,6 +1206,28 @@ mod tests {
     fn branch_names() {
         assert!(branch_ok("claude/ab12"));
         assert!(!branch_ok(" ") && !branch_ok("a b") && !branch_ok("-x") && !branch_ok("a..b"));
+    }
+
+    #[test]
+    fn patch_touches_one_field() {
+        let before = Meta {
+            pinned: true,
+            ..Meta::default()
+        };
+        let after = Meta {
+            title: Some("T".into()),
+            ..before.clone()
+        };
+        let (undo, redo) = MetaAct::Rename("T".into()).patches(&before, &after);
+        // Pinned elsewhere meanwhile: undoing the rename must not restore the old pin.
+        let mut now = Meta {
+            pinned: false,
+            ..after.clone()
+        };
+        undo.apply(&mut now);
+        assert_eq!((now.title.clone(), now.pinned), (None, false));
+        redo.apply(&mut now);
+        assert_eq!(now.title.as_deref(), Some("T"));
     }
 
     #[test]

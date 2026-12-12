@@ -266,6 +266,7 @@ fn title(ui: &mut Ui, t: &Ticket, out: &mut Vec<Cmd>) {
         });
     }
     r.context_menu(|ui| {
+        copy_entries(ui, t);
         if ui.button("Ouvrir à côté").clicked() {
             out.push(Cmd::OpenBeside(t.key.clone()));
             ui.close_menu();
@@ -307,7 +308,16 @@ fn status_line(ui: &mut Ui, t: &Ticket, env: &Env) {
     });
 }
 
+/// Text entries merged ahead of the card actions.
+fn copy_entries(ui: &mut Ui, t: &Ticket) {
+    ui::copy_entries(
+        ui,
+        &[("Copier le titre", &t.summary), ("Copier l'ID", &t.key)],
+    );
+}
+
 fn menu(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
+    copy_entries(ui, t);
     let key = t.key.as_str();
     let col = column_of(t);
     let flow = t.flow_summary.as_ref();
