@@ -58,7 +58,7 @@ stages:
         description instead. severity_counts has exactly blocking, major, minor and info.
         checks[] entries require id (matching ^C-), name (the key is name, NOT note) and status
         (pass|fail|skip), with a non-null harness_gap when status is skip and a non-empty
-        finding_ids when status is fail. `rtk aidp findings merge` validates this file in the synthesis
+        finding_ids when status is fail. `aidp findings merge` validates this file in the synthesis
         stage and exits 1 on any deviation, which blocks the whole review phase.
     outputs: [findings.json]
 
@@ -114,9 +114,9 @@ stages:
       tests_evidence: "{{ inputs.tests_evidence }}"
       skill_rules_step: >
         Before merging, from the repo root run
-        `rtk aidp skill-rules check --base <default branch> --out <your stage_dir>/skill-rules.json`,
+        `aidp skill-rules check --base <default branch> --out <your stage_dir>/skill-rules.json`,
         where <default branch> is `main` when the repo has one, else `master`.
-        Then pass that file to `rtk aidp findings merge` as
+        Then pass that file to `aidp findings merge` as
         `--label skill_rules=<your stage_dir>/skill-rules.json` alongside the four axes,
         and list every skill-rules finding (file:line) in summary.md. If the command
         fails (not a git repository, base ref missing), continue without it and say so

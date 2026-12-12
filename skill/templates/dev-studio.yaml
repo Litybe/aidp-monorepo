@@ -21,8 +21,8 @@ description: >
   part is built against that contract with a clearly labelled fallback until
   a `dev-aidp` run lands it.
 
-  Checks that matter here: `rtk npm run typecheck`, `rtk npm run build` and the
-  Vitest suite (`rtk npx vitest run`), plus a smoke boot of the built app.
+  Checks that matter here: `npm run typecheck`, `npm run build` and the
+  Vitest suite (`npx vitest run`), plus a smoke boot of the built app.
   Visual checks use the browser built into Claude, never Playwright (it
   downloads browsers onto C:). Tracks via track = quick | standard | deep:
   `deep` adds the four-axis review and its correction loop.
@@ -65,10 +65,10 @@ stages:
       branch: "feat/{{ feature }}"
       workspace: "{{ inputs.workspace }}"
       task: >
-        In `workspace`: run `rtk git status --porcelain`; if the working tree
+        In `workspace`: run `git status --porcelain`; if the working tree
         has changes this run did not make, reply `blocked` and name the files.
         Find the default branch (`main` when it exists, else `master`), switch
-        to it and, only when it tracks a remote, run `rtk git pull --ff-only`.
+        to it and, only when it tracks a remote, run `git pull --ff-only`.
         Then switch to `branch`, creating it from the default branch when it
         does not exist. Write branch.json with `branch`, `base` (the default
         branch) and `base_sha`.
@@ -143,8 +143,8 @@ stages:
         Write an executable plan for "{{ inputs.prompt }}". Slice into
         file-disjoint tasks (pages and routes / components and hooks / api
         client and types / docs) with `needs` only where a task genuinely reads
-        another's output. Every task says which check proves it: `rtk npm run
-        typecheck`, `rtk npm run build`, the Vitest test it adds or extends (any
+        another's output. Every task says which check proves it: `npm run
+        typecheck`, `npm run build`, the Vitest test it adds or extends (any
         component with logic gets one, with Testing Library), and for UI tasks
         the exact scenario to replay in the browser (URL, action, expected
         text). Live data goes through TanStack Query; a bus event invalidates
@@ -173,10 +173,10 @@ stages:
       merge_hint: >
         Apply the shared-file changes the tasks deferred to you
         (src/api/types.ts, src/api/client.ts, the router and route tree, the
-        EventSource invalidation map, package.json), run `rtk npm install` only
+        EventSource invalidation map, package.json), run `npm install` only
         when package.json changed (npm_config_cache set as the pipeline policy
-        says), then run from the repo root: `rtk npm run typecheck`,
-        `rtk npm run build` and `rtk npx vitest run`. Fix cross-task breakage and
+        says), then run from the repo root: `npm run typecheck`,
+        `npm run build` and `npx vitest run`. Fix cross-task breakage and
         write the consolidated changed-files.json. Do not touch the aidp
         repository. Still red when you finish: reply `needs_review`, name each
         failing check in `summary` and set `signals.tests_failed`.
@@ -194,8 +194,8 @@ stages:
     inputs:
       workspace: "{{ inputs.workspace }}"
       task: >
-        Prove the tree is green, from the repo root, in this order: `rtk npm run
-        typecheck`, `rtk npm run build`, `rtk npx vitest run`, then a smoke boot:
+        Prove the tree is green, from the repo root, in this order: `npm run
+        typecheck`, `npm run build`, `npx vitest run`, then a smoke boot:
         `npx vite preview --port 4173 --strictPort` in the background, `curl -s
         http://127.0.0.1:4173/` must answer the app's index.html, then stop it.
         Finally, informational only: `curl -s http://127.0.0.1:3001/api/diagnostics`
@@ -227,14 +227,14 @@ stages:
       # on the default branch: the run has no other place to fix it. Still red
       # after the fix: reply `needs_review` naming the checks; the loop's
       # exhaustion guard is the human checkpoint.
-      - { name: refix, model: medium, effort: medium, agent: executor, scope: { mode: repo_wide }, needs: [replan], inputs: { workspace: "{{ inputs.workspace }}", task: "Apply the correction plan. Fix every blocking finding, failing checks first, including checks that look pre-existing or unrelated to this change. Then re-run from the repo root: `rtk npm run typecheck`, `rtk npm run build` and `rtk npx vitest run`. If anything is still red, reply `needs_review`, name each failing check in `summary` and set `signals.tests_failed`." } }
+      - { name: refix, model: medium, effort: medium, agent: executor, scope: { mode: repo_wide }, needs: [replan], inputs: { workspace: "{{ inputs.workspace }}", task: "Apply the correction plan. Fix every blocking finding, failing checks first, including checks that look pre-existing or unrelated to this change. Then re-run from the repo root: `npm run typecheck`, `npm run build` and `npx vitest run`. If anything is still red, reply `needs_review`, name each failing check in `summary` and set `signals.tests_failed`." } }
       # Re-review the fixed code: the loop must re-produce the `findings` output it loops on, otherwise the loop condition never changes and the review stage is not linked back to the loop.
-      - { name: rereview, model: medium, effort: medium, agent: reviewer, skills: [graphify], needs: [refix], inputs: { workspace: "{{ inputs.workspace }}", task: "Re-review the fixed tree. Re-run `rtk npm run typecheck`, `rtk npm run build` and `rtk npx vitest run` from the repo root yourself rather than trusting refix's report: each failing check is a `blocking` finding (category `tests`), pre-existing or not. A business rule implemented in the front is a `blocking` finding (category `conventions`)." }, outputs: [findings.json, summary.md] }
+      - { name: rereview, model: medium, effort: medium, agent: reviewer, skills: [graphify], needs: [refix], inputs: { workspace: "{{ inputs.workspace }}", task: "Re-review the fixed tree. Re-run `npm run typecheck`, `npm run build` and `npx vitest run` from the repo root yourself rather than trusting refix's report: each failing check is a `blocking` finding (category `tests`), pre-existing or not. A business rule implemented in the front is a `blocking` finding (category `conventions`)." }, outputs: [findings.json, summary.md] }
 
   - name: pr
     effort: medium
     policy:
-      - "Open the PR with `rtk aidp gh pr-create --draft` only when the stage input pr_draft is true; otherwise open a regular PR."
+      - "Open the PR with `aidp gh pr-create --draft` only when the stage input pr_draft is true; otherwise open a regular PR."
     agent: executor
     model: low   # delibere : commit et ouverture de PR, mecanique - haiku suffit
     needs: [verify, review]
@@ -244,10 +244,10 @@ stages:
       task: >
         In `workspace`, commit what this run changed on feat/{{ feature }} with
         Conventional Commits messages, never on the default branch. Then run
-        `rtk git remote`: when the repository has no remote, do not push and
+        `git remote`: when the repository has no remote, do not push and
         write pr.json with `pr: null`, the branch and the reason; otherwise
         push the branch and open the PR against the default branch with
-        `rtk aidp gh pr-create`. The PR body states the change, the checks run
+        `aidp gh pr-create`. The PR body states the change, the checks run
         with their result (verify.json), and daemon-request.md when there is
         one. No ticket or PR references in commit messages or in the body.
     scope: { mode: stage_dir_only }

@@ -73,7 +73,7 @@ stages:
         --log-failed`): fix it, push, check again (twice at most); a red check outside the scope of the PR (flaky
         infrastructure, a failure already on the base branch) is listed in `open` and ends `blocked`. Never `clean`, never
         a `done` review with a red check. Then publish ONE GitHub review on the final head `<head_sha>` through
-        `rtk gh api repos/<repo>/pulls/<pr>/reviews --method POST` (event COMMENT, field `commit_id` = `<head_sha>`), the
+        `gh api repos/<repo>/pulls/<pr>/reviews --method POST` (event COMMENT, field `commit_id` = `<head_sha>`), the
         same marker and format as the `unity-review` lane: round = 1 + the number of PR reviews whose body contains
         `unity-review-summary`; body starting with `<!-- unity-review-summary round=<round> verdict=<done|need-fix> -->`
         then `## Review automatique — tour <round> — verdict : <done|need-fix>`, the severity table, the criteria

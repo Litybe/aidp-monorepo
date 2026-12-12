@@ -27,7 +27,7 @@ Three repositories make the pipeline:
 | `commands/` | The `/…-v7` slash commands |
 | `templates/` | Pipelines (`version: 5`), `flows/`, `recipes/` |
 | `agents/` | The four generic sub-agents |
-| `hooks/` | Hook examples merged by `rtk aidp setup merge-hooks` |
+| `hooks/` | Hook examples merged by `aidp setup merge-hooks` |
 | `docs/agents-reference.md` | The full reference |
 | `setup-gamedev.ps1` | What `/pipeline-setup-gamedev-v7` runs (gamedev profile, Windows) |
 
@@ -47,23 +47,23 @@ Follow `SKILL.md`. The rules that must never bend:
 - The driver runs `aidp` and the `Workflow` tool only: no `Edit`/`Write`/other `Bash`, no
   planning, coding or reviewing itself. Never hand-edit an emitted `workflow.js`: fix the template
   and re-emit.
-- Track both ids: `run_id` (from `rtk aidp run init`) and the Workflow `runId` (for `resumeFromRunId`).
+- Track both ids: `run_id` (from `aidp run init`) and the Workflow `runId` (for `resumeFromRunId`).
 - On every Workflow result, first write the unwrapped result object to
-  `<run_dir>/workflow-result.json`, then `rtk aidp run reconcile --run <run_id> --from <that file>`.
+  `<run_dir>/workflow-result.json`, then `aidp run reconcile --run <run_id> --from <that file>`.
 - Branch on `status` (reference §6):
-  - `done`: reconcile, print `rtk aidp run summary --run <run_id>`, give the vault `run_dir`.
-  - `awaiting_gate`: `rtk aidp run record-resume --workflow-run-id <runId> --pending-gate <stage>`
+  - `done`: reconcile, print `aidp run summary --run <run_id>`, give the vault `run_dir`.
+  - `awaiting_gate`: `aidp run record-resume --workflow-run-id <runId> --pending-gate <stage>`
     **before** asking; on approval, `--approved-gate <stage>`, re-emit, resume with
     `args.approved_gates: [<stage>]`.
-  - `awaiting_plan`: record the runId, re-run `rtk aidp workflow emit`, resume. Not an error.
+  - `awaiting_plan`: record the runId, re-run `aidp workflow emit`, resume. Not an error.
   - `paused`: record the runId first, then relay `envelope.summary` and its questions; stop.
 - Never create or edit a vault `_*.md` note: `aidp` generates them.
-- Never touch ticket state or text other than through `rtk aidp ticket …` (tickets live in the aidp state database, not in the vault).
+- Never touch ticket state or text other than through `aidp ticket …` (tickets live in the aidp state database, not in the vault).
 
 ## Changing templates, agents or commands
 
-- Run `rtk aidp validate <path>` on every template touched and on every template that composes it;
-  `rtk aidp validate --all` before opening the PR.
+- Run `aidp validate <path>` on every template touched and on every template that composes it;
+  `aidp validate --all` before opening the PR.
 - Pipeline-level `policy:` does not survive `uses:`: put a fragment's rules on its stages.
 - A template that needs a field or behavior the binary does not have yet waits for the aidp
   release that adds it; raise `min_aidp_version` in `SKILL.md` in the same change.

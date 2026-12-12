@@ -52,14 +52,14 @@ stages:
       base_branch: "{{ inputs.base_branch }}"
     with:
       instructions: >
-        (1) The repository: `rtk gh repo view --json nameWithOwner`; the
-        project root: `rtk git rev-parse --show-toplevel`. (2) The parent:
-        `rtk gh issue view <issue> --repo <repo> --comments --json
+        (1) The repository: `gh repo view --json nameWithOwner`; the
+        project root: `git rev-parse --show-toplevel`. (2) The parent:
+        `gh issue view <issue> --repo <repo> --comments --json
         number,title,body,labels,url,comments`; save it verbatim as
         parent.json. (3) Its PR: the parent branch is `base_branch`, else
-        `feat/GH-<issue>`; `rtk gh pr list --repo <repo> --head <branch>
+        `feat/GH-<issue>`; `gh pr list --repo <repo> --head <branch>
         --state all --json number,url,title,body,state,headRefName`, then
-        `rtk gh pr view <number> --repo <repo> --json
+        `gh pr view <number> --repo <repo> --json
         title,body,url,files,state` for the first one; save it as pr.json
         (null when none). (4) The failure report: `report` holds several
         lines, then it IS the text; otherwise it is a path or a file name,

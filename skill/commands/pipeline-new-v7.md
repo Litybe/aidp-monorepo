@@ -12,7 +12,7 @@ Use `AIDP_SKILL_ROOT` from the user environment for every `aidp` call (`D:\AIDP\
 Arguments:
 - `$1` = pipeline id (kebab-case). If omitted, ask via `AskUserQuestion`.
 
-Skill root: the directory containing this skill's `SKILL.md` (resolve via `rtk aidp doctor` if unsure).
+Skill root: the directory containing this skill's `SKILL.md` (resolve via `aidp doctor` if unsure).
 
 ## Procedure
 
@@ -20,7 +20,7 @@ Skill root: the directory containing this skill's `SKILL.md` (resolve via `rtk a
 
 Ask the user via `AskUserQuestion`:
 - **Pipeline id** (kebab-case, no spaces) — if not provided in `$1`.
-- **Description** (one short sentence shown in `rtk aidp pipeline list`).
+- **Description** (one short sentence shown in `aidp pipeline list`).
 
 ### 1bis. Choose destination
 
@@ -32,7 +32,7 @@ Question: "Où créer la pipeline?"
 
 Note pour Claude:
 - Récupère `<cwd>` via le contexte de session.
-- Récupère `<skill_root>` via `rtk aidp doctor` (champ `skill_root.detail`) ou via la variable `AIDP_SKILL_ROOT` si définie.
+- Récupère `<skill_root>` via `aidp doctor` (champ `skill_root.detail`) ou via la variable `AIDP_SKILL_ROOT` si définie.
 - Mémorise la valeur choisie dans `dest_path` (string) pour utilisation aux étapes 4-6.
 
 ### 2. Gather inputs
@@ -57,7 +57,7 @@ For each stage, ask:
   - `executor` — writes code, opens PRs, creates tickets (default scope: production)
   - `reviewer` — audits the work, returns findings (default scope: stage_dir_only)
 - **Model** (optional) — `medium` / `high` / `low` / `fabulous` (Sonnet-, Opus-, Haiku-, Fable-type; each provider maps tiers to its own models in `~/.aidp/config.json` `providers.<id>.models`) / `(default — inherit session model)`. Overrides the model family for this stage only. Passed to the Workflow `agent()` call as `model`. If user picks "default", omit the field from YAML.
-- **Skills** (comma-separated, optional) — e.g. `graphify`, `unity-csharp-dev`, `pixel-art`. Call `rtk aidp skills list` to suggest names.
+- **Skills** (comma-separated, optional) — e.g. `graphify`, `unity-csharp-dev`, `pixel-art`. Call `aidp skills list` to suggest names.
 - **Depends on** (comma-separated previous stage names, optional). Stages with disjoint `needs` run **in parallel** in the emitted Workflow — encourage fan-out where stages are independent.
 - **Outputs** (comma-separated filenames, e.g. `context.md`, `plan.md`, `changed-files.json`).
 - **Scope mode** for executor stages: `production` / `tests` / `stage_dir_only` / `repo_wide`.
@@ -98,13 +98,13 @@ stages:
 
 **Before writing**, ensure the parent directory exists:
 - For the project-local destination, `.aidp/pipeline/flow/` may not exist yet in a fresh repo. Run `Bash mkdir -p <cwd>/.aidp/pipeline/flow` (allowed since no run is active).
-- For the shared destination, `<skill_root>/templates/` always exists (validated by `rtk aidp doctor`).
+- For the shared destination, `<skill_root>/templates/` always exists (validated by `aidp doctor`).
 
 Then write the file with the `Write` tool to `<dest_path>`.
 
 ### 5. Validate
 
-Run `rtk aidp validate <dest_path>`.
+Run `aidp validate <dest_path>`.
 - Success →
   - If destination was **Partagée**: print `Pipeline '<id>' created at <dest_path> and validated. Try /run-pipeline-v7 <id> from any repo.`
   - If destination was **Locale**: print `Pipeline '<id>' created at <dest_path> and validated. Try /run-pipeline-v7 <id> from <cwd> (or a subfolder). It won't be visible from other repos.`

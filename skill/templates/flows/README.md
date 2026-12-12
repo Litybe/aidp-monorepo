@@ -1,10 +1,10 @@
 # Flow definitions
 
 This directory holds ticket workflow definitions read by the flow engine
-(`rtk aidp flow ...`). They are validated against `schema/flow.schema.json`.
+(`aidp flow ...`). They are validated against `schema/flow.schema.json`.
 
 They are not v7 pipelines: they carry no `stages:` and must not be run with
-`rtk aidp run`. `rtk aidp pipeline list` must not discover them.
+`aidp run`. `aidp pipeline list` must not discover them.
 
 ## Definitions
 

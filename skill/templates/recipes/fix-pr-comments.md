@@ -36,8 +36,8 @@ Placeholders, replaced by the gateway in one pass:
 - Run the project's build and tests before you commit.
 - Commit with Conventional Commits messages.
 - Push only to the branch `{{head_branch}}`. Never use `--force`.
-- Reply on every selected thread with the result: `rtk aidp gh thread-reply`.
-- Resolve a thread that is fixed or not relevant: `rtk aidp gh thread-resolve`.
+- Reply on every selected thread with the result: `aidp gh thread-reply`.
+- Resolve a thread that is fixed or not relevant: `aidp gh thread-resolve`.
 - Leave a thread open when it awaits a reviewer decision, and label it needs-reviewer in your reply.
 - Never ask a question. When in doubt, apply the most likely interpretation and state it in the reply.
 - Finish with exactly one line, with no text after it:

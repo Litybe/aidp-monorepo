@@ -55,14 +55,14 @@ stages:
         Prepare the run as section 1 of
         ~/.claude/skills/unity-issue-workflow/SKILL.md does, without asking
         anything. (1) The working directory must hold Assets/ and
-        ProjectSettings/; otherwise report blocked. (2) `rtk gh auth status`, then
-        `rtk gh repo view --json nameWithOwner,defaultBranchRef`. (3) Read
+        ProjectSettings/; otherwise report blocked. (2) `gh auth status`, then
+        `gh repo view --json nameWithOwner,defaultBranchRef`. (3) Read
         .claude/unity-workflow.json and fill the defaults of
         ~/.claude/skills/unity-issue-workflow/references/config.md; absent
         file means all defaults; also default
         unity.closeEditorAfterPlaytest to false. (4) With an `issue`,
-        `rtk gh issue view`; a closed issue is blocked. With neither `issue`
-        nor `prompt`, blocked. (5) `rtk git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not empty is
+        `gh issue view`; a closed issue is blocked. With neither `issue`
+        nor `prompt`, blocked. (5) `git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not empty is
         blocked. (6) Temp/UnityLockfile present: the Editor is open, so the
         implementer's batchmode verification will fall back to the Unity
         MCP; record it as an assumption (do not change unity.verify). (7)
@@ -94,7 +94,7 @@ stages:
       context: "{{ stages.prepare.outputs.context }}"
       instructions: >
         Plan the implementation of the demand of `context` (the issue via
-        `rtk gh issue view <issue> --repo <repo> --comments`, else `prompt`)
+        `gh issue view <issue> --repo <repo> --comments`, else `prompt`)
         in this Unity project. Read the contextDocs of the config that touch
         the subject, then the code the demand touches and its neighbours
         (scopes, services, views, configs, ScriptableObjects, tests under
@@ -150,7 +150,7 @@ stages:
     scope: { mode: stage_dir_only }
     when: "{{ inputs.playtest }}"
     policy:
-      - "Never edit, commit or push a file of the repository; never switch branch. The only GitHub write allowed is `rtk gh pr comment`."
+      - "Never edit, commit or push a file of the repository; never switch branch. The only GitHub write allowed is `gh pr comment`."
       - "Never save a scene, prefab or asset; never create, modify or delete a scene object outside Play Mode."
       - "Computer use: request access to the Unity Editor only; never click a link, never type outside the Unity window."
     inputs:
@@ -200,7 +200,7 @@ stages:
         needs: [fix_playtest]
         scope: { mode: stage_dir_only }
         policy:
-          - "Never edit, commit or push a file of the repository; never switch branch. The only GitHub write allowed is `rtk gh pr comment`."
+          - "Never edit, commit or push a file of the repository; never switch branch. The only GitHub write allowed is `gh pr comment`."
           - "Never save a scene, prefab or asset; never create, modify or delete a scene object outside Play Mode."
           - "Computer use: request access to the Unity Editor only; never click a link, never type outside the Unity window."
         inputs:

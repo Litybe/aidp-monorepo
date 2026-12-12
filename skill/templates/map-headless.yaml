@@ -47,11 +47,11 @@ stages:
       instructions: >
         (1) The working directory is a worktree of the project (Assets/ present). The PR
         (`pr`, else the one linked to `issue`, else the open PR of the current branch; none:
-        blocked) and its files (`rtk gh pr view <pr> --json number,files,headRefName,baseRefName`).
+        blocked) and its files (`gh pr view <pr> --json number,files,headRefName,baseRefName`).
         (2) Sync the branch: the flow worktree may have been created from the base branch, not
-        from the pushed PR branch. `rtk git fetch origin <headRefName>`, then `rtk git merge
+        from the pushed PR branch. `git fetch origin <headRefName>`, then `git merge
         --ff-only origin/<headRefName>`; not fast-forwardable: blocked "branch-diverged". HEAD
-        must end equal to origin/<headRefName>. (3) The criteria CA-n of the issue (`rtk gh issue
+        must end equal to origin/<headRefName>. (3) The criteria CA-n of the issue (`gh issue
         view`): number, text, rooms concerned. (4) Rooms touched: the level names that differ
         between the base .ldtk and the working copy (`git show origin/<base>:<ldtk_file>` into the
         stage dir, then `python C:/Users/Litybe/.claude/skills/ldtk/scripts/ldtk.py --file <f>
@@ -96,8 +96,8 @@ stages:
         the worktree root run `python D:/AIDP/skill/scripts/unity_meta.py --repo . --base
         origin/<base>`; it creates the missing .meta of the files added by the PR and only checks
         the existing ones; copy its JSON as meta.json. `errors` not empty: finding major. Then
-        `rtk git status --porcelain`: stage the created .meta by name, commit them
-        (`chore(map): .meta générés sans éditeur (#<issue>)`, French), `rtk git push`; metaCommit
+        `git status --porcelain`: stage the created .meta by name, commit them
+        (`chore(map): .meta générés sans éditeur (#<issue>)`, French), `git push`; metaCommit
         {sha, files} or null. Write test.json: json {valid, errors}, graph {exit, fails, warns},
         rooms [{id, metrics_exit, fails, warns, render, defects}], criteria [{id, verdict, expected,
         actual, note}], meta {created, checked, errors}, metaCommit, deferred [{id, reason}],

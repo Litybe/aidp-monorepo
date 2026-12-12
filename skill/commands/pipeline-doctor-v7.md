@@ -3,12 +3,12 @@ description: Health-check the ai-dev-pipeline-v7 install — binary, skill compa
 argument-hint: ""
 ---
 
-Use `AIDP_SKILL_ROOT` from the user environment (`D:\AIDP\skill` in the gamedev profile), then run `rtk aidp doctor --format json-pretty`
+Use `AIDP_SKILL_ROOT` from the user environment (`D:\AIDP\skill` in the gamedev profile), then run `aidp doctor --format json-pretty`
 and present the result to the user in plain language.
 
 Procedure:
 
-1. Run `rtk aidp doctor --format json-pretty` with `AIDP_SKILL_ROOT` pointing at the **v7** skill root. (If the
+1. Run `aidp doctor --format json-pretty` with `AIDP_SKILL_ROOT` pointing at the **v7** skill root. (If the
    command itself fails because `aidp` is not on PATH, suggest `/pipeline-setup-gamedev-v7`.)
 2. Parse the JSON. It has shape `{ "ok": bool, "checks": [{ "name", "ok", "detail", "fix" }] }`.
    v7 adds the `vault` check (where pipeline output lands, and whether that directory exists),
@@ -27,7 +27,7 @@ Procedure:
      `older_than_sources` (older than the newest sources or `Cargo.toml`/`Cargo.lock` of the aidp
      repository, found through `AIDP_SRC`). Recommend putting a fresh build in `D:\AIDP\bin`, then
      `/pipeline-setup-gamedev-v7`. Note that running doctor
-     from a `rtk cargo run` or worktree build is red by design.
+     from a `cargo run` or worktree build is red by design.
    - A red `skill_compat` means the installed `aidp` is older than the `min_aidp_version` this skill's
      `SKILL.md` declares. Recommend a fresh build of the aidp repository in `D:\AIDP\bin`.
 5. If everything is OK, mention the next step: `/run-pipeline-v7 <template>` to start work, or

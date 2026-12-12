@@ -47,16 +47,16 @@ stages:
       instructions: >
         (1) The working directory is a worktree of the project (Assets/ present). Base branch:
         the input `base_branch` when it is not empty, else the repository default branch
-        (`rtk gh repo view --json defaultBranchRef`); never the default one when `base_branch`
-        is set. `rtk git fetch origin <base>`. (2) From the issue (`rtk gh issue view <issue>`;
+        (`gh repo view --json defaultBranchRef`); never the default one when `base_branch`
+        is set. `git fetch origin <base>`. (2) From the issue (`gh issue view <issue>`;
         none: skip the flags) the import requirements: sprite mode, pivot, and a slice WxH
         when it asks for a multiple-mode sheet. None stated: pass no flag, the model's values
         stay. (3) From the worktree root run `python D:/AIDP/skill/scripts/unity_meta.py
         --repo . --base origin/<base> [--sprite-mode <mode>] [--pivot <x,y>] [--slice WxH]`;
         keep its JSON as meta.json. It creates the missing .meta (PNG, .aseprite, new
-        folders) and only checks the existing ones, which are never rewritten. (4) `rtk git
+        folders) and only checks the existing ones, which are never rewritten. (4) `git
         status --porcelain`: stage the created .meta files by name, commit them
-        (`chore(art): create the missing .meta without the editor (#<issue>)`), `rtk git push`.
+        (`chore(art): create the missing .meta without the editor (#<issue>)`), `git push`.
         Nothing created: no commit, no push. (5) Write result.json (contract C9, flat object):
         {"created": <count>, "pushed": <true when a commit reached the remote, else false>,
         "errors": <count of meta.json errors>, "skipped": [<paths of the files unity_meta.py
