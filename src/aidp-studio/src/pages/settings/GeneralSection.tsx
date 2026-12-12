@@ -4,6 +4,7 @@ import { fieldErrors } from '../../api/send'
 import { PERMISSION_MODES, type GeneralSettings } from '../../api/types/general'
 import { Async } from '../../components/Async'
 import { BUTTON, SELECT } from '../../components/ui/classes'
+import { setTheme, useTheme } from '../../lib/theme'
 import { MODE_LABELS, type PermissionMode } from '../sessions/chatCapabilities'
 import { getKey, useGeneralDraft, type GeneralKey } from './generalDraft'
 import { BTN, ChipInput } from './providersParts'
@@ -113,11 +114,29 @@ export function GeneralForm({ settings }: { settings: GeneralSettings }) {
   )
 }
 
-/** « Général »: connection and the daemon / sessions defaults. */
+/** « Général »: theme, connection and the daemon / sessions defaults. */
 export function GeneralSection() {
   const query = useGeneral()
+  const theme = useTheme()
   return (
-    <SectionShell title="Général" description="Connexion au daemon, démarrage du daemon et comportement des sessions.">
+    <SectionShell title="Général" description="Apparence, connexion au daemon, démarrage du daemon et comportement des sessions.">
+      <Group title="Apparence">
+        <div className="inline-flex overflow-hidden rounded-sm border border-line-strong bg-card" role="group" aria-label="Thème">
+          {(['dark', 'light'] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={theme === mode}
+              onClick={() => setTheme(mode)}
+              className={`h-7 px-3 text-[13px] font-medium transition-colors first:border-r first:border-line-strong ${
+                theme === mode ? 'bg-raised font-semibold text-ink' : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              {mode === 'dark' ? 'Sombre' : 'Clair'}
+            </button>
+          ))}
+        </div>
+      </Group>
       <Group title="Connexion">
         <div>
           <button type="button" className={`${BUTTON} min-h-11 md:min-h-0`} onClick={clearToken}>

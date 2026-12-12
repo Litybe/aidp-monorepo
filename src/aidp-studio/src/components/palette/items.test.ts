@@ -18,6 +18,7 @@ describe('palette items', () => {
       'Nouveau run…',
       'Synchroniser GitHub',
       'Mettre le dispatcher en pause',
+      'Passer en thème clair',
     ])
     expect(items.filter((item) => item.kind === 'ticket')).toHaveLength(0)
   })
