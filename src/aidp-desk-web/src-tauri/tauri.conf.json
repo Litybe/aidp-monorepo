@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "identifier": "dev.aidp.desk",
   "build": {
-    "frontendDist": "../../aidp-studio/dist",
+    "frontendDist": "../../aidp-studio/dist-desk",
     "devUrl": "http://127.0.0.1:5183",
     "beforeDevCommand": "npm --prefix ../aidp-studio run dev -- --mode desk --port 5183",
-    "beforeBuildCommand": "npm --prefix ../aidp-studio run build -- --mode desk"
+    "beforeBuildCommand": "npm --prefix ../aidp-studio run build -- --mode desk --outDir dist-desk"
   },
   "app": {
     "withGlobalTauri": true,

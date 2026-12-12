@@ -18,7 +18,7 @@ AIDP Desk : coquille desktop Tauri v2 (binaire `aidp-desk.exe`) qui embarque le 
 
 ## Build
 
-    npm --prefix ../aidp-studio run build -- --mode desk
+    npm --prefix ../aidp-studio run build -- --mode desk --outDir dist-desk
     cd src-tauri && cargo build --release --features custom-protocol
 
 Résultat : `src-tauri/target/release/aidp-desk.exe`. Le launcher (`src/aidp-launcher`) enchaîne ces deux étapes (plus `npm ci` si `node_modules` manque) et installe l'exe dans `bin_dir`.

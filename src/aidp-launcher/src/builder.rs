@@ -76,6 +76,11 @@ fn install(src: &Path, dst_dir: &str, name: &str, tx: &Tx) -> bool {
     }
 }
 
+/// `npm ci` runs once for web and desk: forced by a manifest change, or when `node_modules` is missing.
+fn needs_npm_ci(t: Targets, node_modules_exists: bool) -> bool {
+    t.npm_ci || !node_modules_exists
+}
+
 /// Stops affected services, rebuilds the targets, then restarts what was running.
 pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
     let before = svc.all_status();
@@ -111,23 +116,23 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
                 tx,
             );
     }
+    let studio = root.join("src").join("aidp-studio");
+    if (t.desk || t.web) && ok && needs_npm_ci(t, studio.join("node_modules").exists()) {
+        step(tx, "npm ci");
+        ok = run_streamed(
+            proc_util::command(&proc_util::tool("npm"))
+                .arg("ci")
+                .current_dir(&studio),
+            "build",
+            tx,
+        );
+    }
     if t.desk && ok {
-        let studio = root.join("src").join("aidp-studio");
-        if t.npm_ci || !studio.join("node_modules").exists() {
-            step(tx, "npm ci");
-            ok = run_streamed(
-                proc_util::command(&proc_util::tool("npm"))
-                    .arg("ci")
-                    .current_dir(&studio),
-                "build",
-                tx,
-            );
-        }
         if ok {
-            step(tx, "Building Studio (npm run build -- --mode desk)");
+            step(tx, "Building Studio (npm run build -- --mode desk --outDir dist-desk)");
             ok = run_streamed(
                 proc_util::command(&proc_util::tool("npm"))
-                    .args(["run", "build", "--", "--mode", "desk"])
+                    .args(["run", "build", "--", "--mode", "desk", "--outDir", "dist-desk"])
                     .current_dir(&studio),
                 "build",
                 tx,
@@ -152,27 +157,14 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
         }
     }
     if t.web && ok {
-        let dir = root.join("src").join("aidp-studio");
-        if t.npm_ci {
-            step(tx, "npm ci");
-            ok = run_streamed(
-                proc_util::command(&proc_util::tool("npm"))
-                    .arg("ci")
-                    .current_dir(&dir),
-                "build",
-                tx,
-            );
-        }
-        if ok {
-            step(tx, "npm run build");
-            ok = run_streamed(
-                proc_util::command(&proc_util::tool("npm"))
-                    .args(["run", "build"])
-                    .current_dir(&dir),
-                "build",
-                tx,
-            );
-        }
+        step(tx, "npm run build");
+        ok = run_streamed(
+            proc_util::command(&proc_util::tool("npm"))
+                .args(["run", "build"])
+                .current_dir(&studio),
+            "build",
+            tx,
+        );
     }
     if ok {
         log(tx, "[build] success");
@@ -190,7 +182,16 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
 
 #[cfg(test)]
 mod tests {
-    use super::Targets;
+    use super::{needs_npm_ci, Targets};
+
+    #[test]
+    fn npm_ci_when_forced_or_missing() {
+        let t = Targets::from_paths(&["src/aidp-studio/src/a.ts".into()]);
+        assert!(!needs_npm_ci(t, true));
+        assert!(needs_npm_ci(t, false));
+        let t = Targets::from_paths(&["src/aidp-studio/package-lock.json".into()]);
+        assert!(needs_npm_ci(t, true));
+    }
 
     #[test]
     fn studio_change_rebuilds_desk_too() {
