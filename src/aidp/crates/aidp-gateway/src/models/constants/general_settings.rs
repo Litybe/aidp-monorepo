@@ -7,7 +7,6 @@ pub const SECTION_SESSIONS: &str = "sessions";
 
 pub const KEY_VAULT: &str = "vault";
 pub const KEY_CLONE_ROOT: &str = "clone_root";
-pub const KEY_ALLOWED_ROOTS: &str = "daemon.allowed_roots";
 pub const KEY_ALLOWED_ORIGINS: &str = "daemon.allowed_origins";
 pub const KEY_MAX_CHAIN_DEPTH: &str = "daemon.max_chain_depth";
 pub const KEY_AUTOMATION_MAX_UTILIZATION: &str = "daemon.automation_max_utilization";
@@ -16,7 +15,6 @@ pub const KEY_MAX_PARALLEL: &str = "sessions.max_parallel";
 pub const KEY_PERMISSION_MODE: &str = "sessions.default_permission_mode";
 
 pub const ENV_VAULT: &str = "AIDP_VAULT";
-pub const ENV_ALLOWED_ROOTS: &str = "AIDP_ALLOWED_ROOTS";
 pub const ENV_ALLOWED_ORIGINS: &str = "AIDP_ALLOWED_ORIGINS";
 pub const ENV_MAX_CHAIN_DEPTH: &str = "AIDP_MAX_CHAIN_DEPTH";
 pub const ENV_MAX_UTILIZATION: &str = "AIDP_MAX_UTILIZATION";
@@ -39,7 +37,6 @@ pub const CODE_INVALID: &str = "invalid_settings";
 pub const MESSAGE_UNKNOWN_KEY: &str = "unknown setting";
 pub const MESSAGE_NOT_OBJECT: &str = "must be an object";
 pub const MESSAGE_ABSOLUTE_PATH: &str = "must be an absolute path";
-pub const MESSAGE_PATH_LIST: &str = "must be a list of absolute paths";
 pub const MESSAGE_ORIGIN_LIST: &str = "must be a list of http:// or https:// origins";
 pub const MESSAGE_BOOL: &str = "must be true, false or null";
 pub const MESSAGE_PERMISSION_MODE: &str = "must be default, acceptEdits, plan or bypassPermissions";

@@ -42,7 +42,6 @@ pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
         ("AIDP_SKILL_ROOT".into(), cfg.skill_root.clone()),
         ("AIDP_VAULT".into(), cfg.vault.clone()),
         ("AIDP_SOURCE_ROOT".into(), cfg.source_root.clone()),
-        ("AIDP_ALLOWED_ROOTS".into(), cfg.allowed_roots.clone()),
     ];
     let mut args: Vec<String> = ["gateway", "serve", "--ui-dir"]
         .iter()
@@ -584,10 +583,6 @@ mod tests {
         assert_eq!(env_of(&s, "AIDP_SKILL_ROOT"), Some("D:\\AIDP\\skill"));
         assert_eq!(env_of(&s, "AIDP_VAULT"), Some("D:\\AIDP\\Vault"));
         assert_eq!(env_of(&s, "AIDP_SOURCE_ROOT"), Some("D:\\AIDP\\src\\aidp"));
-        assert_eq!(
-            env_of(&s, "AIDP_ALLOWED_ROOTS"),
-            Some(cfg.allowed_roots.as_str())
-        );
         assert_eq!(s.job, Some(DAEMON_JOB));
         assert_eq!(
             s.stdout_file,

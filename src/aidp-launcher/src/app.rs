@@ -402,7 +402,6 @@ impl App {
             ("skill_root", &mut d.skill_root),
             ("vault", &mut d.vault),
             ("source_root", &mut d.source_root),
-            ("allowed_roots", &mut d.allowed_roots),
             ("ui_dir", &mut d.ui_dir),
             ("ui_token_file", &mut d.ui_token_file),
             ("bin_dir", &mut d.bin_dir),

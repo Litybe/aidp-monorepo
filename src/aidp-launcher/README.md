@@ -21,7 +21,6 @@ copy target\release\aidp-launcher.exe D:\AIDP\bin\
 | `skill_root` | `D:\AIDP\skill` | `AIDP_SKILL_ROOT` |
 | `vault` | `D:\AIDP\Vault` | `AIDP_VAULT` |
 | `source_root` | `D:\AIDP\src\aidp` | `AIDP_SOURCE_ROOT` |
-| `allowed_roots` | liste du script, séparée par `;` | `AIDP_ALLOWED_ROOTS` |
 | `ui_dir` | `D:\AIDP\src\aidp-studio\dist` | `--ui-dir` |
 | `lan_access` | `true` | `--bind 0.0.0.0` + `AIDP_UI_TOKEN` |
 | `ui_token_file` | `D:\AIDP\gateway\ui-token.txt` | créé (32 octets hex) s'il manque |
