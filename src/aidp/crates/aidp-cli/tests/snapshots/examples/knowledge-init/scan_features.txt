@@ -22,15 +22,6 @@ Do your work, write outputs into the stage directory, then emit the reply envelo
 
 Execute the `scan_features` stage of pipeline `knowledge-init`.
 
-## Orchestration (Opus stage)
-
-You run on Opus: you orchestrate and plan; subagents do the hands-on work.
-- Reading, search (grep/glob), git, gh, listing files and other simple manipulations: delegate to subagents launched with `model: haiku` and `effort: low`. Ask them for the conclusion (paths, lines, facts, command results), not file dumps.
-- Development (code, tests, asset or map edits, fixes): delegate to subagents launched with `model: sonnet` and `effort: low`, one per independent piece, in parallel when they touch disjoint files. Each brief names the files, the expected result and the checks to run, and tells the subagent to load the skills `rtk`, `caveman` and `ponytail` to save tokens.
-- You: split the work, write the briefs, check what comes back (diff, outputs, measures), decide, and write the stage outputs yourself (reply envelope, result files). Never redo a delegated task.
-- Exception: when the stage's job is itself creative work it was put on Opus for (drawing, animating, art direction, world or room design, planning), do that core work yourself and delegate only the side tasks around it.
-- Use subagents (Agent tool), not new Claude sessions, unless a stage rule allows sessions. No Agent tool available: do the work yourself with the same economy.
-
 ## Project knowledge — READ THIS FIRST
 
 `./.aidp/knowledge` is the durable knowledge base for this project, accumulated by previous documentation and discovery runs. It is the pipeline's primary source of context: read the relevant notes BEFORE exploring the code, and only investigate the repo for what the base does not already answer (or to verify a claim that looks stale).

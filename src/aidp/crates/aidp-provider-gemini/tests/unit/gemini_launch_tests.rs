@@ -1,12 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::models::constants::agentic_method::AGENTIC_METHOD;
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 
 use super::{
-    gemini_args, gemini_first_persona, gemini_process_spec, gemini_prompt, unenforced_restrictions,
-    validate_launch,
+    gemini_args, gemini_process_spec, gemini_prompt, unenforced_restrictions, validate_launch,
 };
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
@@ -311,29 +309,4 @@ fn the_launch_matrix_is_stable() {
     let expected: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(expected, cases);
-}
-
-#[test]
-fn working_method_precedes_the_persona_on_a_fresh_first_turn_only() {
-    let mut launch = spec(PermissionMode::Default);
-    launch.persona = Some(PERSONA.to_string());
-    assert_eq!(gemini_first_persona(&launch).as_deref(), Some(PERSONA));
-    launch.agentic_method = true;
-    let persona = gemini_first_persona(&launch);
-    assert_eq!(
-        persona.as_deref(),
-        Some(
-            format!(
-                "{AGENTIC_METHOD}
-
-{PERSONA}"
-            )
-            .as_str()
-        )
-    );
-    let prompt = gemini_prompt(persona.as_deref(), PROMPT);
-    assert!(prompt.find(AGENTIC_METHOD) < prompt.find(PERSONA));
-    assert!(prompt.find(PERSONA) < prompt.find(PROMPT));
-    launch.resume_session_id = Some(SESSION_ID.to_string());
-    assert_eq!(gemini_first_persona(&launch).as_deref(), Some(PERSONA));
 }

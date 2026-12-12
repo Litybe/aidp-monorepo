@@ -23,9 +23,7 @@ use serde_json::Value;
 
 use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::claude_control::ClaudeControl;
-use crate::models::constants::agentic_method::{
-    AGENTIC_METHOD, METHOD_SEPARATOR, PERSONA_SEPARATOR,
-};
+use crate::models::constants::agentic_method::PERSONA_SEPARATOR;
 use crate::models::constants::claude_catalog::{CLAUDE_EFFORTS, EFFORT_MODELS, PLAIN_MODELS};
 use crate::models::constants::claude_credentials::CLAUDE_CONFIG_DIR_ENV;
 use crate::models::constants::claude_quota::QUOTA_MARKERS;
@@ -158,19 +156,11 @@ pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
     spec.validate_policy()
 }
 
-/// The persona, then the working method when the spec asks for it, then the denial guidance when headless.
-fn headless_persona(persona: Option<&str>, agentic_method: bool, headless: bool) -> Option<String> {
+/// The persona, then the denial guidance when headless.
+fn headless_persona(persona: Option<&str>, headless: bool) -> Option<String> {
     let guidance = aidp_agents::models::constants::launch_policy::HEADLESS_DENIAL_GUIDANCE;
     let persona = persona.filter(|persona| !persona.trim().is_empty());
-    let appended = [
-        agentic_method.then_some(AGENTIC_METHOD),
-        headless.then_some(guidance),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<&str>>()
-    .join(METHOD_SEPARATOR);
-    let parts: Vec<&str> = [persona, (!appended.is_empty()).then_some(appended.as_str())]
+    let parts: Vec<&str> = [persona, headless.then_some(guidance)]
         .into_iter()
         .flatten()
         .collect();
@@ -184,7 +174,7 @@ fn spec_policy(spec: &AgentSpec) -> PermissionPolicy {
 fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     validate_policy_spec(spec)?;
     let headless = spec_policy(spec) == PermissionPolicy::Headless;
-    let persona = headless_persona(spec.persona.as_deref(), spec.agentic_method, headless);
+    let persona = headless_persona(spec.persona.as_deref(), headless);
     let mut args = claude_args(&claude_tail(spec)?, persona.as_deref());
     if spec.strict_mcp_config == Some(true)
         || spec.mcp_servers.is_some()
