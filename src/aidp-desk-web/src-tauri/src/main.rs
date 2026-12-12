@@ -5,6 +5,8 @@ mod term;
 
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 const DEFAULT_URL: &str = "http://127.0.0.1:3001";
 
@@ -34,11 +36,42 @@ fn desk_info() -> DeskInfo {
     DeskInfo { version: env!("CARGO_PKG_VERSION"), daemon_url: daemon_url() }
 }
 
+/// In-app route only (`/path?query`): never a URL, so a webview cannot be pointed elsewhere.
+fn safe_route(route: &str) -> Option<&str> {
+    (route.starts_with('/') && !route.starts_with("//") && !route.contains('\\') && !route.contains("://")).then_some(route)
+}
+
+/// Opens Studio at `route` in a new window (`detached-N`, allowed by the capability).
+#[tauri::command]
+async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String> {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let route = safe_route(&route).ok_or("route invalide")?;
+    let url = app.get_webview_window("main").ok_or("fenêtre principale absente")?.url().map_err(|e| e.to_string())?.join(route).map_err(|e| e.to_string())?;
+    let label = format!("detached-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
+        .title("AIDP Desk")
+        .inner_size(1100.0, 800.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(term::Terms::default())
         .invoke_handler(tauri::generate_handler![
             desk_info,
+            open_window,
+            term::term_close_all,
             term::term_open_local,
             term::term_open_remote,
             term::term_attach_remote,
@@ -52,4 +85,17 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running AIDP Desk");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_route;
+
+    #[test]
+    fn route_must_stay_in_app() {
+        assert_eq!(safe_route("/terminals?attach=a"), Some("/terminals?attach=a"));
+        for bad in ["terminals", "//evil.com", "/http://x", "/\\evil"] {
+            assert_eq!(safe_route(bad), None, "{bad}");
+        }
+    }
 }

@@ -473,15 +473,31 @@ impl Inst {
 #[derive(Default)]
 pub struct Terms {
     map: Mutex<HashMap<u32, Arc<Inst>>>,
+    /// Label of the window that opened each terminal (a reloaded webview drops its own, not another window's).
+    owners: Mutex<HashMap<u32, String>>,
     next: AtomicU32,
 }
 
 impl Terms {
-    fn add(&self, inst: Arc<Inst>, ch: Channel<Frame>) -> u32 {
+    fn add(&self, inst: Arc<Inst>, ch: Channel<Frame>, owner: &str) -> u32 {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         inst.pump(ch);
         self.map.lock().unwrap().insert(id, inst);
+        self.owners.lock().unwrap().insert(id, owner.to_string());
         id
+    }
+
+    /// Removes every terminal opened by window `owner`.
+    fn take_owned(&self, owner: &str) -> Vec<Arc<Inst>> {
+        let mut owners = self.owners.lock().unwrap();
+        let ids: Vec<u32> = owners.iter().filter(|(_, o)| o.as_str() == owner).map(|(id, _)| *id).collect();
+        let mut map = self.map.lock().unwrap();
+        ids.iter()
+            .filter_map(|id| {
+                owners.remove(id);
+                map.remove(id)
+            })
+            .collect()
     }
 
     fn get(&self, id: u32) -> Result<Arc<Inst>, String> {
@@ -507,6 +523,7 @@ fn default_shell() -> (String, Vec<String>) {
 
 #[tauri::command]
 pub fn term_open_local(
+    window: tauri::WebviewWindow,
     terms: State<'_, Terms>,
     on_frame: Channel<Frame>,
     cwd: Option<String>,
@@ -520,7 +537,7 @@ pub fn term_open_local(
         args.unwrap_or(a),
     )
     .map_err(|e| e.to_string())?;
-    Ok(terms.add(inst, on_frame))
+    Ok(terms.add(inst, on_frame, window.label()))
 }
 
 #[derive(Serialize)]
@@ -534,6 +551,7 @@ pub struct Opened {
 /// `POST /terminals` with `body` (cols/rows/env filled in when missing), then follows the new PTY.
 #[tauri::command]
 pub async fn term_open_remote(
+    window: tauri::WebviewWindow,
     terms: State<'_, Terms>,
     on_frame: Channel<Frame>,
     mut body: Value,
@@ -551,12 +569,13 @@ pub async fn term_open_remote(
         .as_str()
         .ok_or("réponse du daemon sans id")?
         .to_string();
-    let id = terms.add(Inst::new_remote(api, rid), on_frame);
+    let id = terms.add(Inst::new_remote(api, rid), on_frame, window.label());
     Ok(Opened { id, remote })
 }
 
 #[tauri::command]
 pub fn term_attach_remote(
+    window: tauri::WebviewWindow,
     terms: State<'_, Terms>,
     on_frame: Channel<Frame>,
     remote_id: String,
@@ -565,7 +584,16 @@ pub fn term_attach_remote(
     terms.add(
         Inst::new_remote(remote::Api::new(crate::daemon_url(), token), remote_id),
         on_frame,
+        window.label(),
     )
+}
+
+/// Page (re)load: the calling window forgets terminals its previous page left behind. Daemon terminals keep running.
+#[tauri::command]
+pub fn term_close_all(window: tauri::WebviewWindow, terms: State<'_, Terms>) {
+    for inst in terms.take_owned(window.label()) {
+        inst.shutdown();
+    }
 }
 
 #[tauri::command]
