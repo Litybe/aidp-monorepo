@@ -335,7 +335,7 @@ propriétés — au lieu de fichiers enfouis dans l'arbre de build.
 **Amorcer un projet** (à faire une fois, avant tout le reste) :
 
 ```bash
-rtk aidp run init --pipeline knowledge-init --inputs '{"service_path":"."}'
+aidp run init --pipeline knowledge-init --inputs '{"service_path":"."}'
 ```
 
 ou `/run-pipeline-v7 knowledge-init .`. Six scans en parallèle (structure ‖ événements ‖ données ‖
@@ -388,7 +388,7 @@ note si la feature existe déjà » finit par produire `saut-mural.md`, `sautmur
 `saut-mural-v2.md` — et un socle dupliqué est pire que pas de socle. La décision est donc calculée :
 
 ```bash
-rtk aidp knowledge resolve --name "Saut mural" --name GH-42
+aidp knowledge resolve --name "Saut mural" --name GH-42
 ```
 
 Chaque note existante est notée face à chaque requête — nom/alias/slug exact → `1.00`, clé de ticket présente
@@ -437,7 +437,7 @@ les agents :
 Domaines : `game-design`, `lore`, `mechanics`, `rooms`, `unity`, `csharp`, `pixel-art`, `pixel-animation`,
 `level-design`, `tooling`. Chaque pipeline de jeu active `settings.knowledge` : le compilateur colle dans le
 prompt de chaque agent un bloc `## Knowledge` (mémoires, notes, extraits) filtré par le métier de l'agent.
-Pour creuser, l'agent lance `rtk aidp rag search "<requête>" --agent-type <type> --domain <domaine>`. Les
+Pour creuser, l'agent lance `aidp rag search "<requête>" --agent-type <type> --domain <domaine>`. Les
 agents lancés hors pipeline reçoivent les mêmes notes par le hook `SubagentStart`
 (`aidp memory hook subagent-start`, dans `hooks/settings.example.json` avec SessionStart, UserPromptSubmit,
 Stop, PreCompact et SessionEnd).
@@ -448,9 +448,9 @@ chose de nouveau. Le daemon dédoublonne ; les propositions `lore`, `game-design
 toujours votre accord dans `Knowledge/_inbox` :
 
 ```
-rtk aidp memory inbox list
-rtk aidp memory inbox approve <note>
-rtk aidp memory inbox reject <note>
+aidp memory inbox list
+aidp memory inbox approve <note>
+aidp memory inbox reject <note>
 ```
 
 La recherche vectorielle demande un modèle d'embedding, à installer une fois à la main (`git lfs` requis) ;
@@ -460,12 +460,12 @@ sans lui, la recherche reste lexicale (BM25) :
 git clone https://huggingface.co/minishlab/potion-multilingual-128M <AIDP_GATEWAY_DIR>/memory/models/potion-multilingual-128M
 ```
 
-`rtk aidp memory model status` dit si le modèle est complet.
+`aidp memory model status` dit si le modèle est complet.
 
 Vous pouvez éditer le socle à la main : rien n'y est écrasé (seules les notes `_*.md` sont générées), et
 une correction que vous tapez profite à tous les runs suivants. **Compléter les `aliases:` d'une note de
 feature est l'édition manuelle la plus rentable** : c'est ce qui empêche un run futur d'en créer un
-doublon. Après une édition à la main, `rtk aidp knowledge index` régénère les notes d'index.
+doublon. Après une édition à la main, `aidp knowledge index` régénère les notes d'index.
 
 Trois règles à retenir :
 
@@ -484,27 +484,27 @@ Par ordre de priorité, le premier qui répond gagne :
 
 | # | Source | Comment |
 |---|---|---|
-| 1 | `--vault <chemin>` | sur `rtk aidp run init` — ponctuel |
+| 1 | `--vault <chemin>` | sur `aidp run init` — ponctuel |
 | 2 | `AIDP_VAULT` | variable d'env ; `off` / `none` / `0` force l'ancien layout |
-| 3 | `~/.aidp/config.json` | `{"vault": "D:/AIDP/Vault"}` — écrit par `setup-gamedev.ps1` ou `rtk aidp vault init` |
+| 3 | `~/.aidp/config.json` | `{"vault": "D:/AIDP/Vault"}` — écrit par `setup-gamedev.ps1` ou `aidp vault init` |
 | 4 | auto-détection | le dossier contenant un `.obsidian/` le plus proche, en cherchant depuis le repo **et parmi ses voisins** (c'est ainsi qu'un vault posé à côté des projets est trouvé) |
 | — | rien trouvé | on retombe sur l'ancien `<repo>/.aidp/pipelines/…`, à l'identique |
 
 ```bash
-rtk aidp vault status --format json-pretty
+aidp vault status --format json-pretty
 ```
 
 Affiche le vault retenu, **par quelle source**, le segment `<repo>` de ce workspace, le nombre de runs,
 et un éventuel `ambiguity` (plusieurs vaults à portée — épingle-en un). Pour créer/épingler :
 
 ```bash
-rtk aidp vault init --vault D:/AIDP/Vault
+aidp vault init --vault D:/AIDP/Vault
 ```
 
 Et pour régénérer les notes d'index de la base de connaissance (après une édition à la main) :
 
 ```bash
-rtk aidp knowledge index
+aidp knowledge index
 ```
 
 ### Archiver l'ancien état (migration manuelle, une seule fois)
@@ -514,8 +514,8 @@ sessions, dispatcher) vit dans `<état>/state.db` ; les anciens fichiers sont im
 puis **archivés** (déplacés, jamais supprimés) par une commande à lancer à la main, **daemon arrêté** :
 
 ```bash
-rtk aidp vault archive-legacy              # essai à blanc (défaut) : liste ce qui bougerait, ne touche à rien
-rtk aidp vault archive-legacy --apply      # déplace vers <état>/legacy-archive/<horodatage UTC>/ + manifest.json
+aidp vault archive-legacy              # essai à blanc (défaut) : liste ce qui bougerait, ne touche à rien
+aidp vault archive-legacy --apply      # déplace vers <état>/legacy-archive/<horodatage UTC>/ + manifest.json
 ```
 
 Elle lance d'abord les importeurs dont le marqueur manque, refuse d'archiver une catégorie dont l'import a signalé
@@ -554,7 +554,7 @@ Les artefacts principaux, tous validés par les schémas JSON de `schema/` :
 | `findings.json` | reviewer | Findings avec sévérité (`blocking` / `major` / `minor` / `info`), fichier/ligne, suggestion. |
 | `pr.json` | executor (pr) | URL et métadonnées de la PR créée. |
 
-Le **résumé de fin de run** (`rtk aidp run summary`) liste chaque stage avec son statut, ses artefacts
+Le **résumé de fin de run** (`aidp run summary`) liste chaque stage avec son statut, ses artefacts
 et les tokens consommés.
 
 > **Note :** les dates/durées par stage peuvent être vides dans l'état du run (`aidp run show <id> --json`) — c'est voulu
@@ -588,20 +588,20 @@ Toutes les commandes sont propres à v7 (suffixe `-v7`) :
 
 | Commande | Usage |
 |---|---|
-| `rtk aidp vault status --format json-pretty` | Quel vault est retenu, par quelle source, combien de runs, et le segment `<repo>` de ce workspace. |
-| `rtk aidp vault init --vault <chemin>` | Crée le squelette (`Pipelines/`, `Knowledge/`, `.obsidian/`, notes d'index) et épingle le chemin dans `~/.aidp/config.json`. |
-| `rtk aidp vault archive-legacy [--apply] [--force] [--state-dir <dossier>]` | Archive l'ancien état (TODO, `run-state.json`, états de flow, notes générées, sessions, index) dans `<état>/legacy-archive/<horodatage>/`. Essai à blanc par défaut ; daemon arrêté pour `--apply`. |
-| `rtk aidp knowledge index` | Régénère les notes d'index `_*.md` de la base de connaissance. |
-| `rtk aidp status` | Liste les runs de ce repo — ceux du vault **et** les anciens restés dans `.aidp/pipelines/`. |
-| `rtk aidp run init … --no-vault` | Exception ponctuelle : garder les artefacts d'un run dans le repo. |
-| `rtk aidp knowledge list --format json-pretty` | Le socle du repo courant : notes transverses, et une ligne par note de feature (slug, nom, alias, tickets). |
-| `rtk aidp knowledge resolve --name "<feature>"` | Nouvelle feature ou feature existante : `update` + le fichier à éditer, `create` + le chemin à écrire, ou `ambiguous` + les candidates. Répétable (`--name` plusieurs fois), les clés de ticket comptent. |
-| `rtk aidp knowledge index` | Régénère les notes d'index du socle (`_<repo>.md`, `Features/_Features.md`, `_Knowledge.md`) — à lancer après une édition à la main. |
-| `rtk aidp knowledge path` | Les chemins résolus des deux couches. |
-| `rtk aidp ticket new --service <repo> --summary "<texte>"` | Crée un ticket local (base d'état aidp, pas le vault) ; les autres verbes (`list`, `show`, …, `budget`) sont détaillés dans `docs/tickets.md`. |
+| `aidp vault status --format json-pretty` | Quel vault est retenu, par quelle source, combien de runs, et le segment `<repo>` de ce workspace. |
+| `aidp vault init --vault <chemin>` | Crée le squelette (`Pipelines/`, `Knowledge/`, `.obsidian/`, notes d'index) et épingle le chemin dans `~/.aidp/config.json`. |
+| `aidp vault archive-legacy [--apply] [--force] [--state-dir <dossier>]` | Archive l'ancien état (TODO, `run-state.json`, états de flow, notes générées, sessions, index) dans `<état>/legacy-archive/<horodatage>/`. Essai à blanc par défaut ; daemon arrêté pour `--apply`. |
+| `aidp knowledge index` | Régénère les notes d'index `_*.md` de la base de connaissance. |
+| `aidp status` | Liste les runs de ce repo — ceux du vault **et** les anciens restés dans `.aidp/pipelines/`. |
+| `aidp run init … --no-vault` | Exception ponctuelle : garder les artefacts d'un run dans le repo. |
+| `aidp knowledge list --format json-pretty` | Le socle du repo courant : notes transverses, et une ligne par note de feature (slug, nom, alias, tickets). |
+| `aidp knowledge resolve --name "<feature>"` | Nouvelle feature ou feature existante : `update` + le fichier à éditer, `create` + le chemin à écrire, ou `ambiguous` + les candidates. Répétable (`--name` plusieurs fois), les clés de ticket comptent. |
+| `aidp knowledge index` | Régénère les notes d'index du socle (`_<repo>.md`, `Features/_Features.md`, `_Knowledge.md`) — à lancer après une édition à la main. |
+| `aidp knowledge path` | Les chemins résolus des deux couches. |
+| `aidp ticket new --service <repo> --summary "<texte>"` | Crée un ticket local (base d'état aidp, pas le vault) ; les autres verbes (`list`, `show`, …, `budget`) sont détaillés dans `docs/tickets.md`. |
 
 Les tickets ne sont pas dans le vault : ils vivent dans la base SQLite d'état d'aidp et se modifient avec
-`rtk aidp ticket …` (`edit --body-file` pour le texte), l'API de la passerelle ou la synchro GitHub.
+`aidp ticket …` (`edit --body-file` pour le texte), l'API de la passerelle ou la synchro GitHub.
 
 Dans un stage, ces commandes n'ont besoin d'aucun flag : `$AIDP_RUN` est exporté par le prompt et
 localise le socle du run.
@@ -610,8 +610,8 @@ Deux commandes de plus, sans lien avec le vault, mais qui se tapent au même end
 
 | Commande | Usage |
 |---|---|
-| `rtk aidp findings merge --input <fichier> --input <fichier> ... --out <fichier>` | Fusionne plusieurs `findings.json` d'axes de revue (correctness/sécurité/perf/maintenabilité) en un seul : recalcule les compteurs au lieu de les recopier, déduplique les findings identiques en gardant la sévérité maximale, et sort en erreur — en nommant le fichier fautif — si un axe est absent, illisible, ou ment sur ses propres comptes. |
-| `rtk aidp setup agents [--dest <dossier>] [--force]` | Installe les agents restreints (`aidp-analyzer-ro`, `aidp-planner-ro`, `aidp-reviewer-ro`) dans `~/.claude/agents/` par défaut (`setup-gamedev.ps1` passe `--dest <projet>\.claude\agents`) — condition d'entrée de `settings.tool_enforcement: strict` (§11). Refuse d'écraser un fichier existant sans `--force` (ce registre est partagé avec vos autres agents). |
+| `aidp findings merge --input <fichier> --input <fichier> ... --out <fichier>` | Fusionne plusieurs `findings.json` d'axes de revue (correctness/sécurité/perf/maintenabilité) en un seul : recalcule les compteurs au lieu de les recopier, déduplique les findings identiques en gardant la sévérité maximale, et sort en erreur — en nommant le fichier fautif — si un axe est absent, illisible, ou ment sur ses propres comptes. |
+| `aidp setup agents [--dest <dossier>] [--force]` | Installe les agents restreints (`aidp-analyzer-ro`, `aidp-planner-ro`, `aidp-reviewer-ro`) dans `~/.claude/agents/` par défaut (`setup-gamedev.ps1` passe `--dest <projet>\.claude\agents`) — condition d'entrée de `settings.tool_enforcement: strict` (§11). Refuse d'écraser un fichier existant sans `--force` (ce registre est partagé avec vos autres agents). |
 
 Un `findings.json` d'axe déclare désormais aussi ce qu'il a **contrôlé**, pas seulement ce qu'il a
 trouvé : un tableau `checks[]` à trois états — `pass`, `fail`, `skip` (ce dernier exigeant un
@@ -620,9 +620,9 @@ un trou.
 
 ### Workflow des tickets : actions et sondes d'attente
 
-Le moteur `rtk aidp flow` enchaîne des actions sur un ticket. Celles de `perso-delivery` :
+Le moteur `aidp flow` enchaîne des actions sur un ticket. Celles de `perso-delivery` :
 `git.worktree`, `git.branch`, `gh.pr_ready`, `gh.merge` et `worktree.remove` (aussi en commande :
-`rtk aidp flow git-branch <KEY>`). Elles impriment du JSON ; un refus métier (branche distante avec des
+`aidp flow git-branch <KEY>`). Elles impriment du JSON ; un refus métier (branche distante avec des
 commits étrangers, par exemple) sort en code 6. Un flow peut attendre un événement externe avec une
 étape `wait` (sonde `pr.reviews` : les revues humaines de la PR sont arrivées). `gh.merge` ne s'exécute
 qu'après le clic de la personne qui valide : le flow s'arrête sur une approbation, jamais de lui-même.
@@ -674,14 +674,14 @@ Le système applique une défense en profondeur :
    `aidp-reviewer-ro`) portant une allowlist d'outils qui exclut `Edit`, `Write`, `MultiEdit` et
    `NotebookEdit`. L'`executor` n'est **jamais** restreint. Un stage peut écraser la matrice avec
    `tools: { allow: [...], deny: [...] }`. Passer en `strict` exige une préparation explicite :
-   `rtk aidp setup agents [--dest <dossier>] [--force]` installe les agents restreints dans
+   `aidp setup agents [--dest <dossier>] [--force]` installe les agents restreints dans
    `~/.claude/agents/` (refuse d'écraser un fichier existant sans `--force` — ce registre est
-   partagé avec vos autres agents), et `rtk aidp doctor` gagne un check `agent_toolsets` qui est la
-   condition d'entrée : tant qu'il est rouge, `rtk aidp workflow emit` refuse d'émettre en `strict`.
+   partagé avec vos autres agents), et `aidp doctor` gagne un check `agent_toolsets` qui est la
+   condition d'entrée : tant qu'il est rouge, `aidp workflow emit` refuse d'émettre en `strict`.
    **Limite honnête, à écrire noir sur blanc :** `Bash` reste dans l'allowlist de lecture seule,
-   parce qu'un analyzer en a besoin (`rtk git diff`, `rtk cargo check`). La restriction empêche donc
+   parce qu'un analyzer en a besoin (`git diff`, `cargo check`). La restriction empêche donc
    l'usage des **outils d'édition**, pas l'écriture par shell. La vraie borne d'écriture reste la
-   vérification de scope a posteriori, `rtk aidp scope verify --run <id>` (point 2 ci-dessus).
+   vérification de scope a posteriori, `aidp scope verify --run <id>` (point 2 ci-dessus).
 
 > ℹ️ **État actuel : détection après coup, pas de blocage en direct.** Il n'existe qu'un seul chemin
 > d'exécution, le Workflow — l'exemple de configuration (`hooks/settings.example.json`) ne livre plus
@@ -689,10 +689,10 @@ Le système applique une défense en profondeur :
 > les deux qui existaient ont été retirés pour de bon, parce que leur condition de déclenchement
 > (`AIDP_RUN`/`AIDP_STAGE`) ne pouvait techniquement jamais être vraie — ce sont des lignes de texte de
 > prompt, jamais des variables d'environnement de process. Le contrôle de périmètre se fait donc
-> **a posteriori**, à la réconciliation : `rtk aidp run reconcile` compare les chemins que git dit que le
+> **a posteriori**, à la réconciliation : `aidp run reconcile` compare les chemins que git dit que le
 > run a réellement modifiés au `scope:` déclaré de chaque stage réussi, et enregistre les
 > contrevenants dans l'état du run (`aidp run show <id> --json`) sous `scope_violations` ;
-> `rtk aidp scope verify --run <id>` rejoue ce contrôle à la demande et sort en code non nul s'il trouve une
+> `aidp scope verify --run <id>` rejoue ce contrôle à la demande et sort en code non nul s'il trouve une
 > violation. C'est de la **détection, pas de la prévention** : le fichier hors scope est déjà écrit au
 > moment où la violation est observée. Un stage en `isolation: worktree` est vérifié séparément (son
 > propre arbre, son propre diff), et tout stage que le vérificateur n'a pas pu atteindre est **nommé**
@@ -835,7 +835,7 @@ Toutes optionnelles ; un template qui n'en déclare aucune garde exactement le c
 - **Choix des skills** : un skill déclaré sur un stage doit porter au moins une règle applicable au
   livrable de ce stage. Un skill de procédure sur son propre stage est accepté.
   Un test de garde refuse les paires skill/stage de sa liste d'exclusion.
-- **Règles de skill vérifiées** : la revue lance `rtk aidp skill-rules check` sur le diff de la branche
+- **Règles de skill vérifiées** : la revue lance `aidp skill-rules check` sur le diff de la branche
   (pas de commentaire `//` hors `///` et `//!`, pas de clé de ticket dans les lignes `.rs` ajoutées).
   Les violations sortent en findings `blocking` sur l'axe `skill_rules`, avec fichier et ligne.
 - **Graphe de connaissance** : les templates déclarent le skill `graphify`, qui interroge

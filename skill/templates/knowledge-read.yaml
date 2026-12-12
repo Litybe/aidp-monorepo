@@ -37,7 +37,7 @@ stages:
         Read the project knowledge base listed above and write
         knowledge_context.md. Start with the FEATURE note that covers `focus` —
         your prompt names it if one matches; otherwise run
-        `rtk aidp knowledge resolve --name "<the feature this work is about>"` to
+        `aidp knowledge resolve --name "<the feature this work is about>"` to
         find it, and check the closest candidates before concluding the feature
         is undocumented. Then read the transverse notes for what the feature
         note does not cover. Write: what this service is, the business rules and

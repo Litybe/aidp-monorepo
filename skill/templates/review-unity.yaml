@@ -40,20 +40,20 @@ stages:
     with:
       instructions: >
         (1) The working directory must hold Assets/ and ProjectSettings/;
-        otherwise blocked. (2) `rtk gh repo view --json
+        otherwise blocked. (2) `gh repo view --json
         nameWithOwner,defaultBranchRef`. (3) Read .claude/unity-workflow.json
         and fill the defaults of
         ~/.claude/skills/unity-issue-workflow/references/config.md. (4) The
         PR: `pr` when given; else the PR linked to `issue`
         (references/github.md, « PR déjà liée à une issue »); else the open
-        PR of the current branch (`rtk gh pr view --json number`). None
+        PR of the current branch (`gh pr view --json number`). None
         found, or the PR is closed or merged: blocked. (5) The issue: `issue`
         when given, else the `Closes #<n>` of the PR body (may be null). (6)
         Review round: 1 + the number of PR reviews whose body contains
-        `unity-review-summary` (`rtk gh api
+        `unity-review-summary` (`gh api
         repos/<repo>/pulls/<pr>/reviews --paginate --jq '.[].body'`); the
         comment id prefix is `R<round>-`. (7) Playtest evidence: the PR
-        comments containing `<!-- unity-playtest` (`rtk gh pr view <pr>
+        comments containing `<!-- unity-playtest` (`gh pr view <pr>
         --json comments`); record the last one's round and whether it
         reports failures. Write context.json with repo, projectRoot,
         baseBranch, branch (the PR head), branch_exists: true, issue, pr,
@@ -69,7 +69,7 @@ stages:
     scope: { mode: stage_dir_only }
     policy:
       - "Never edit, commit or push a file of the repository; never switch branch."
-      - "The only GitHub write allowed is ONE review (`rtk gh api repos/<repo>/pulls/<pr>/reviews --method POST`), event COMMENT."
+      - "The only GitHub write allowed is ONE review (`gh api repos/<repo>/pulls/<pr>/reviews --method POST`), event COMMENT."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"
       task: >

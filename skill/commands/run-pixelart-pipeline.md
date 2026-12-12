@@ -18,7 +18,7 @@ driver: the five pixel agents (`pixel-art-director`, `pixel-artist`, `pixel-anim
    gamedev profile; bash prefix, or `$env:AIDP_SKILL_ROOT` in PowerShell, when it is unset).
 2. The current directory must be the game project (a Unity project holds `Assets/` and
    `ProjectSettings/`). Otherwise stop and say so: the sprites are written into this project.
-3. `rtk aidp vault status --format json-compact` once: warn if no vault is configured, then go on.
+3. `aidp vault status --format json-compact` once: warn if no vault is configured, then go on.
 4. The MCP servers `pixellab` and `aseprite` must be connected (ToolSearch `pixellab` / `aseprite`).
    Missing → stop and say which one.
    The skill `pixellab-pip` must be present in ~/.claude/skills (full copy of the repo folder `skills/pixellab-pip/`, with its `pixellab-pip.json`; update with `/pixellab-pip update`), with Auto on
@@ -26,7 +26,7 @@ driver: the five pixel agents (`pixel-art-director`, `pixel-artist`, `pixel-anim
    answer its cost-approval card; spend is capped by the aidp gateway budget.
 
 ## 2. Read the issue
-`rtk proxy gh issue view <n> --json number,title,body,labels,url,state` (the only non-`aidp` Bash
+`gh issue view <n> --json number,title,body,labels,url,state` (the only non-`aidp` Bash
 call allowed besides the ones in §5). A closed issue: say so and ask whether to go on.
 
 Map it to the pipeline inputs. A value comes, in this order, from a label, then a `key: value` line of
@@ -75,7 +75,7 @@ what is left (say so). Print in 3-5 lines, then go straight to §4: issue title,
 rule that chose it, view, size, palette, source / style_ref when set, budget and balance.
 
 ## 4. Run
-`rtk aidp run start --pipeline pixelart --target issue-<n> --input prompt=<prompt> --input asset_kind=<kind> --input view=<view> --input size=<size> --input palette=<palette> --input source=<source> --input style_ref=<style_ref> --input max_cost=<n> --input feature=issue-<n>`
+`aidp run start --pipeline pixelart --target issue-<n> --input prompt=<prompt> --input asset_kind=<kind> --input view=<view> --input size=<size> --input palette=<palette> --input source=<source> --input style_ref=<style_ref> --input max_cost=<n> --input feature=issue-<n>`
 (pass the prompt with `--inputs '<json>'` instead when it holds quotes or newlines: build one JSON
 object with every input, and keep `--target`). Then drive it to the end per `SKILL.md`.
 - `done` → §5.
@@ -88,7 +88,7 @@ object with every input, and keep `--target`). Then drive it to the end per `SKI
   plan and its cost, then stop (`QUEUE-RESULT: blocked — budget <max_cost> < plan <cost>` when the
   queue asked for that line). The user reruns with a `budget:<n>` label.
 - Any other pause, `blocked` or `failed` → relay the envelope (stage, summary, follow-ups) and
-  `rtk aidp run summary --run <run_id>`, then stop. A Pixellab « out of generations » block: say to
+  `aidp run summary --run <run_id>`, then stop. A Pixellab « out of generations » block: say to
   check `get_balance`, then `D:/AIDP/skill/art/pixellab-aidp/scripts/rotate_secret.py` and a Claude Code restart, then
   `/pipeline-resume-v7 <run_id>`.
 
@@ -102,12 +102,12 @@ short report:
 - Pixellab: ids (character / object / tileset, animation groups), generations spent / budget,
   balance left;
 - the run dir (vault path) and `run_id`.
-Post the report on the issue: `rtk proxy gh issue comment <n> --body-file -` with the report on
+Post the report on the issue: `gh issue comment <n> --body-file -` with the report on
 stdin (no local paths outside the project, no token). Keep the comment URL.
 
 ## 6. Publish on a PR
 The sprites are delivered as a pull request, never straight on `main`. Run each git / gh command
-with `rtk proxy` and stop at the first failure (relay it, then end with `QUEUE-RESULT: failed` when
+plainly and stop at the first failure (relay it, then end with `QUEUE-RESULT: failed` when
 the queue asked for that line).
 1. List the project files the run wrote or changed: every path under `Assets/` named in
    `generation.json`, `asset.json` and `fix.json` (.aseprite, exported sheet .png + .json,

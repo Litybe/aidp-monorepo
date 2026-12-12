@@ -37,7 +37,7 @@ stages:
     effort: low
     scope: { mode: stage_dir_only }
     policy:
-      - "Read only: the bundle, the repositories and `rtk gh` reads. No commit, no push, no branch switch, no GitHub write, no call that changes the daemon."
+      - "Read only: the bundle, the repositories and `gh` reads. No commit, no push, no branch switch, no GitHub write, no call that changes the daemon."
       - "Never open, start, focus or stop Unity. Never edit the game's code, scenes, prefabs or assets. Never install, edit or run a setup of the harness (aidp, the skill, hooks)."
     inputs:
       incident: "{{ inputs.incident }}"

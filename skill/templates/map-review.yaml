@@ -49,19 +49,19 @@ stages:
       base_branch: "{{ inputs.base_branch }}"
     with:
       instructions: >
-        (1) `rtk gh repo view --json nameWithOwner,defaultBranchRef`. (2) The
+        (1) `gh repo view --json nameWithOwner,defaultBranchRef`. (2) The
         PR (`pr`, else the one linked to `issue`, else the open PR of the
         current branch; none or closed: blocked) and the issue (`issue`, else
-        the `Closes #<n>` of the PR body): list every criterion. (3) `rtk gh
+        the `Closes #<n>` of the PR body): list every criterion. (3) `gh
         pr view <pr> --json body,files,headRefOid`. Download into the `files/`
-        folder of the stage dir (`rtk gh api
+        folder of the stage dir (`gh api
         "repos/<repo>/contents/<path>?ref=<headRefOid>" -H "Accept:
         application/vnd.github.raw"`) the .ldtk, the world graph, the briefs
         and the renders of the PR, and from the base branch the previous
         .ldtk and graph for the diff. (4) BIBLE by index: read the files
         .claude/BIBLE/00_INDEX/ and, in 01_canon and 06_maps_biomes, only the
         sections about the rooms, regions and abilities the PR touches
-        (`rtk gh api` on the head sha is not needed: the BIBLE of the working
+        (`gh api` on the head sha is not needed: the BIBLE of the working
         directory is the canon). (5) Round: 1 + the PR comments headed
         « Revue avocat du diable ». Write context.json: repo, pr, issue,
         headSha, round, criteria, files (list of {path, local}), rooms

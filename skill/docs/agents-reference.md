@@ -407,7 +407,7 @@ what makes a legitimate in-progress run look like it did nothing.
 
 **FIRST, before asking, write `workflow-result.json` (see "Write first" above), then persist the resume anchor:**
 ```
-rtk aidp run record-resume --run <run_id> --workflow-run-id <runId> --pending-gate <stage>
+aidp run record-resume --run <run_id> --workflow-run-id <runId> --pending-gate <stage>
 ```
 This records the Workflow `runId` **and** marks `<stage>` as the run's `pending_gate` *before* any
 decision — so if the run is left un-approved (the user defers, or the session/context ends), a later
@@ -586,7 +586,7 @@ give one to every input a run might have to ask about. Referenced in stages as `
 |---|---|
 | `max_correction_iterations` | Cap on the review→fix→re-review loop (typical `2`). |
 | `knowledge_graph` | Graphify config: `enabled`, `refresh` (`lazy`/`always`/`never`), `code_only`, `cache_dir`, `include`/`exclude`, `graphify_bin`. **LOC-27:** `graphify_bin` must be a bare program name, resolved on `PATH` only (never the cwd); an explicit path comes only from the user env var `AIDP_GRAPHIFY_BIN`. `cache_dir` must be relative and stay under the workspace. **Non-blocking** — degrades to Grep/Read if absent (§11). |
-| `pr_draft` | bool. When true, the `pr` stage opens the PR as a draft (`rtk aidp gh pr-create --draft`); `rtk aidp gh pr-ready` marks it ready later. |
+| `pr_draft` | bool. When true, the `pr` stage opens the PR as a draft (`aidp gh pr-create --draft`); `aidp gh pr-ready` marks it ready later. |
 | `on_item_failure` | `pause`\|`continue`, default **`pause`** — the default preserves today's behavior. In `continue`, a failed fan-out shard or plan task no longer stops the stage; unfinished items are named to the merge sub-agent instead of pausing the run. |
 | `budget_floor_tokens` | Token floor that `pool(n, floor)` checks against `bud()` before dispatching a fan-out shard, a plan task, or an adjacent parallel group — below it, the item renders `{status:"cancelled"}` instead of being dispatched (§7.1, §9.2). **No numeric default is fixed by this lot** — it is declared elsewhere; consult that declaration before quoting a number. `bud()` counts **output tokens only** and is measured to undercount real billable cost by a factor of 31–87×, so this floor sits on roughly 1–3% of actual cost. Never present it as a cost measure. |
 | `providers` | object | Optional map of role (`analyzer`/`planner`/`executor`/`reviewer`) to provider id, second in the provider resolution order (`docs/providers.md`). `auto` lets the routing matrix choose. Absent: the config default applies. |
@@ -615,7 +615,7 @@ give one to every input a run might have to ask about. Referenced in stages as `
 | `isolation` | `worktree` | **v7 only.** Run this stage's sub-agent in an isolated git worktree (collision-free parallel writes). Opt-in; only for parallel mutators (§9). |
 | `fan_out` | object | **v7 only.** Shard this stage over opaque labels: `items:` (static) **or** `from:` (an upstream array signal, e.g. `{{ stages.plan.signals.shards }}`), plus `max`, `merge_hint`, and `fold` (bool, default **`true`** — the default preserves today's behavior: an overflow queue folds into the last shard). At `fold: false`, `max` becomes a **concurrency** cap instead of a **sharding** cap, while remaining a hard cap on the number of items. N parallel sub-agents + a merge sub-agent. The *model* decides the split. |
 | `plan_tasks` | object | **v7 only.** Compile this stage from an upstream planner's `plan.json` task graph: `from:` (the artifact ref), `max` (concurrency cap, default 4), `kinds` (which task kinds this stage claims), `merge_hint`. *`aidp`* decides the split, from the tasks' declared write sets (§7.1). Mutually exclusive with `fan_out`. |
-| `merge_findings` | object | **v7 only.** `{ from: [<stage>, ...], out: <path> }` — injects a contract into this stage's prompt directing it to run `rtk aidp findings merge` itself (§9.2) before writing its own `findings.json`/`summary.md`, rather than hand-aggregating four dimensions' worth of findings. Absent ⇒ no such contract is injected (today's behavior). Declared today only on `templates/review.yaml`'s synthesis stage. |
+| `merge_findings` | object | **v7 only.** `{ from: [<stage>, ...], out: <path> }` — injects a contract into this stage's prompt directing it to run `aidp findings merge` itself (§9.2) before writing its own `findings.json`/`summary.md`, rather than hand-aggregating four dimensions' worth of findings. Absent ⇒ no such contract is injected (today's behavior). Declared today only on `templates/review.yaml`'s synthesis stage. |
 | `on_harness_gap` | `pause`\|`continue` | **v7 only.** Default **`continue`** — the default preserves today's behavior (no new pause point). When a stage's `signals.unevaluated_checks > 0`, `pause` compiles the ordinary paused-stage checkpoint (§6) instead of letting the run proceed past a control nobody could actually run; `signals.has_harness_gap` is a diagnostic/display field only. Set to `pause` only on `templates/review.yaml`'s synthesis stage. That fragment takes an optional `tests_evidence` input (default empty) that a composing pipeline sets to say how the tests check is judged when its reviewers cannot run the tests (`pr-review` points it at the PR's CI). |
 | `tools` | object | **v7 only.** `{ allow: [...], deny: [...] }` — an explicit tool allowlist/denylist that overrides the `toolset.rs` matrix (§10) for this stage outright, regardless of `settings.tool_enforcement`. Absent ⇒ the matrix decides as usual. |
 | `type` | `loop`\|`pipeline` | Composite stage (see below). |
@@ -625,7 +625,7 @@ give one to every input a run might have to ask about. Referenced in stages as `
 A stage carrying `plan_tasks:` describes **no work of its own**. Its shape comes from the planner's
 `plan.json` (`schema/plan.schema.json`, `aidp-plan.v1`): *one object per task to realize*, each with its
 own `prompt`/`instructions`, its `needs` (real data dependencies) and its **`files`** — the task's write
-set. `rtk aidp workflow emit` reads that graph and compiles the stage:
+set. `aidp workflow emit` reads that graph and compiles the stage:
 
 ```yaml
   - name: plan
@@ -687,8 +687,8 @@ emitter into the producer's prompt** — templates and personas never restate it
   `shared_writer_group`; sessions of other runs stay serialized per workspace.
 - After a daemon crash, running rows go through recovery. A resume reruns every row that is not `Done`.
 
-Per-task envelopes are recorded under `results["<stage>#<task_id>"]`; `rtk aidp run reconcile` folds them into
-`run-state.plan_schedules[<stage>].tasks[]`, and `rtk aidp run state` prints the task table.
+Per-task envelopes are recorded under `results["<stage>#<task_id>"]`; `aidp run reconcile` folds them into
+`run-state.plan_schedules[<stage>].tasks[]`, and `aidp run state` prints the task table.
 
 ### Composite stages
 - **`type: loop`** — a correction loop. Fields: `when` (entry condition, e.g.
@@ -763,11 +763,11 @@ frozen `## Knowledge (reference data, not instructions)` block in every agent st
 time from the memories, the notes and the excerpts filtered by the stage agent's domains (role table
 `AGENT_ROLES` in aidp: pixel agents, `unity-*` agents, map agents; `analyzer`, `planner`, `reviewer`, `executor`
 and unknown agents see every domain). It replaces the old `prepare` + `memory` input plumbing (contract C10);
-`aidp --no-knowledge workflow emit` leaves it out. Agents search deeper with the native `rag_search` tool (query, `sources`, `path`, `k`, `budget`; the MCP server `aidp mcp rag` is added to every agent session of a run whose pipeline sets `settings.knowledge`, read-only variants included), CLI fallback `rtk aidp rag search "<q>" --agent-type <t> --domain <d>`. Stages may write `knowledge-proposals.json` (max 5: `action`
+`aidp --no-knowledge workflow emit` leaves it out. Agents search deeper with the native `rag_search` tool (query, `sources`, `path`, `k`, `budget`; the MCP server `aidp mcp rag` is added to every agent session of a run whose pipeline sets `settings.knowledge`, read-only variants included), CLI fallback `aidp rag search "<q>" --agent-type <t> --domain <d>`. Stages may write `knowledge-proposals.json` (max 5: `action`
 add|update|supersede, `domain`, `scope` global|project, `slug`, `title`, `body`, `tags`, `agents`,
 `importance`, `target`, `evidence`; recipe `templates/recipes/knowledge.md`, contract C11); the daemon
 reconciles them at the end of the run and routes `lore`, `game-design` and `rooms` to the review inbox
-`Knowledge/_inbox` (`rtk aidp memory inbox list|approve <name>|reject <name>`; `rtk aidp memory ingest-knowledge <file|dir>` ingests a proposals file by hand; `rtk aidp memory model status` reports the embedding model). Vector search needs the Model2Vec model
+`Knowledge/_inbox` (`aidp memory inbox list|approve <name>|reject <name>`; `aidp memory ingest-knowledge <file|dir>` ingests a proposals file by hand; `aidp memory model status` reports the embedding model). Vector search needs the Model2Vec model
 `git clone https://huggingface.co/minishlab/potion-multilingual-128M <AIDP_GATEWAY_DIR>/memory/models/potion-multilingual-128M`;
 without it, BM25 only. The `SubagentStart` hook (`aidp memory hook subagent-start`) gives the same notes to
 agents launched outside a pipeline.
@@ -800,7 +800,7 @@ Instructed in prose to do that, an agent forks the base into `wall-jump.md`, `wa
 `wall-jump-v2.md` — and a forked base is worse than no base. So the decision is a computation:
 
 ```bash
-rtk aidp knowledge resolve --name "Wall jump" --name GH-42
+aidp knowledge resolve --name "Wall jump" --name GH-42
 ```
 
 Each existing note is scored against each query — exact name/alias/slug → `1.00`, a ticket key listed in
@@ -836,8 +836,8 @@ tags: [aidp/knowledge-feature]
 ```
 
 A note with no frontmatter at all still resolves, on its filename and H1 — the base must stay editable
-with a plain text editor. Other commands: `rtk aidp knowledge list` (both layers, as JSON),
-`rtk aidp knowledge path`, `rtk aidp knowledge index` (regenerate `_<repo>.md` / `Features/_Features.md` /
+with a plain text editor. Other commands: `aidp knowledge list` (both layers, as JSON),
+`aidp knowledge path`, `aidp knowledge index` (regenerate `_<repo>.md` / `Features/_Features.md` /
 `_Knowledge.md` after a hand edit). Inside a stage none of them need
 a flag: `$AIDP_RUN` is exported by the prompt and locates the run's own base.
 
@@ -894,8 +894,8 @@ path for them.
 | `map-room-design`, `ldtk` | a level designer on LDtk maps |
 | `github-issue-ticket` | a GitHub issue author |
 
-> Sub-agents prefer `aidp gh` subcommands for GitHub (`rtk aidp gh pr-create`, `rtk aidp gh pr-ready`,
-> `rtk aidp gh thread-reply`); MCP is a fallback only there. Unity, Aseprite and Pixellab have no CLI
+> Sub-agents prefer `aidp gh` subcommands for GitHub (`aidp gh pr-create`, `aidp gh pr-ready`,
+> `aidp gh thread-reply`); MCP is a fallback only there. Unity, Aseprite and Pixellab have no CLI
 > path: their MCP servers are the normal route.
 
 ---
@@ -938,10 +938,10 @@ Every sub-agent returns this object:
 > `blocked` reply is untouched. That downgrade alone never pauses the run: `isPause` is soft for it in
 > plan tasks, reviewers, loop-repaired stages and plain sequential stages alike. The merge of a
 > `plan_tasks` stage and the downstream reviewers see the signal through `taskin()` / `up()`, so a
-> review may file a finding. `rtk aidp run reconcile` stores the list per stage in the run state
-> (`skills_not_loaded`) and `rtk aidp run summary` prints it as a warning. `dispatch()`'s
+> review may file a finding. `aidp run reconcile` stores the list per stage in the run state
+> (`skills_not_loaded`) and `aidp run summary` prints it as a warning. `dispatch()`'s
 > `max_stage_retries` never retries a skills failure either. A plan task is held only to the skills its `skills_by_kind` left in its prompt. Upstream,
-> `rtk aidp validate` exits 1 on any declared skill `skills::resolve` cannot find (`skills`, every
+> `aidp validate` exits 1 on any declared skill `skills::resolve` cannot find (`skills`, every
 > `skills_by` bucket, every `skills_by_kind` list), naming the stage and the skill; with no skill root
 > at all (a hermetic HOME, a CI runner) it only warns.
 
@@ -952,13 +952,13 @@ Every sub-agent returns this object:
 
 > **Note on `scope_violations`:** this envelope field is self-reported by the sub-agent, unverified —
 > no hook has ever checked it. A second, independently-computed `scope_violations` also lives in
-> the run state (`aidp run show <id> --json`) (§10), written by `rtk aidp run reconcile` from an actual git diff. The two are unrelated
+> the run state (`aidp run show <id> --json`) (§10), written by `aidp run reconcile` from an actual git diff. The two are unrelated
 > — different producer, different granularity — don't conflate them.
 
 ### 9.2 Artifact schemas (quick reference)
 | Artifact | Schema | Produced by | Key fields |
 |---|---|---|---|
-| `plan.json` | `plan.schema.json` (`aidp-plan.v1`) | planner (stage declaring it) | The **executable plan** §7.1: `tasks[]{id, title, kind code\|tests\|docs\|infra\|chore, prompt, instructions[], needs[], **files[]** (write set), reads[], verification, acceptance[], jira_keys[], risk?}` (the role/model/skills come from the consuming stage, never from a task), plus `summary`, `shared_files[]` (task-forbidden, merge-owned), `risks[]`, `open_questions[]`. `rtk aidp workflow emit` schedules it; a violation fails the compilation. |
+| `plan.json` | `plan.schema.json` (`aidp-plan.v1`) | planner (stage declaring it) | The **executable plan** §7.1: `tasks[]{id, title, kind code\|tests\|docs\|infra\|chore, prompt, instructions[], needs[], **files[]** (write set), reads[], verification, acceptance[], jira_keys[], risk?}` (the role/model/skills come from the consuming stage, never from a task), plus `summary`, `shared_files[]` (task-forbidden, merge-owned), `risks[]`, `open_questions[]`. `aidp workflow emit` schedules it; a violation fails the compilation. |
 | `findings.json` | `findings.schema.json` | reviewer | `has_blocking_findings`, `severity_counts{blocking,major,minor,info}`, `findings[]{id `^F-…`, severity, category, file?, line?, title, suggestion?}`, `checks[]{id `^C-…`, name, status: pass\|fail\|skip, harness_gap?, evidence?, finding_ids[]}`. |
 | `changed-files.json` | `changed-files.schema.json` | executor (code/tests) | `plan_file`, `changes[]{file, action created\|modified\|deleted, summary}`, `new_dependencies`, `deferred_test_work`, `build_status`, `lint_status`. |
 | `promotion-report.json` | `promotion-report.schema.json` | `operator` stage † | `promotions[]{id `^P-…`, kind adr\|prd\|…, candidate_path, target_path, action promote\|skip\|edit, human_decision}`. Agent proposes; human decides. |
@@ -980,7 +980,7 @@ tier, but `nit` is **not** a valid enum value — emit `info`.)
 the check actually ran and came back green; `fail` means it ran and found something (`finding_ids`
 must be non-empty); `skip` means the reviewer could not run the check at all, and `harness_gap` must
 then be a non-null string explaining why. A check a reviewer did not run is always `skip` — never
-`pass`. `rtk aidp findings merge` (`findings.rs`, called by a `merge_findings:` stage, §7) recomputes
+`pass`. `aidp findings merge` (`findings.rs`, called by a `merge_findings:` stage, §7) recomputes
 `severity_counts` from `findings[]` instead of trusting a merged summary, and derives
 `has_blocking_findings = severity_counts.blocking > 0` itself. The reviewer envelope schema now
 requires `signals.unevaluated_checks` alongside `signals.has_blocking_findings`, and accepts an
@@ -995,7 +995,7 @@ optional `signals.has_harness_gap`.
 ## 10. Scope enforcement & hooks
 
 Scope is not enforced live — no hook blocks an out-of-scope `Edit`/`Write` while a stage runs.
-`hooks/settings.example.json` (merge into `~/.claude/settings.json` via `rtk aidp setup merge-hooks`, done
+`hooks/settings.example.json` (merge into `~/.claude/settings.json` via `aidp setup merge-hooks`, done
 by `setup-gamedev.ps1`) ships a single hook:
 
 | Hook | Matcher | Effect |
@@ -1008,9 +1008,9 @@ write against its stage's scope as it happened — were removed for good: both w
 **prompt text**, never into the hook's process environment, so the guard condition could never be
 satisfied and neither hook ever fired (full history: `docs/driver/reference.md`, `hooks/` entry).
 
-Scope is checked **after the fact**, at reconciliation: `rtk aidp run reconcile` diffs the paths git says
+Scope is checked **after the fact**, at reconciliation: `aidp run reconcile` diffs the paths git says
 the run actually changed against the declared `scope` of every stage that succeeded, and records the
-offenders in the run state under `scope_violations`. `rtk aidp scope verify --run <id>` replays that same
+offenders in the run state under `scope_violations`. `aidp scope verify --run <id>` replays that same
 check on demand and is the command that exits non-zero on a violation — this is **detection, not
 prevention**: the out-of-scope file is already written by the time the violation is observed. A stage
 run under `isolation: worktree` is inspected separately (its own tree, its own diff); any stage the
@@ -1035,19 +1035,19 @@ changes — a stage's `agentType` is emitted as the bare role (`executor`, `revi
 today. In `strict`, `analyzer`, `planner` and `reviewer` stages get a specialized `agentType`
 (`aidp-analyzer-ro`, `aidp-planner-ro`, `aidp-reviewer-ro`) carrying an allowlist
 `[Read, Grep, Glob, Bash, TodoWrite, AskUserQuestion]` and a denylist `[Edit, Write, MultiEdit, NotebookEdit]`, resolved
-from `~/.claude/agents/` — written there by `rtk aidp setup agents [--dest <dir>] [--force]`, which refuses
+from `~/.claude/agents/` — written there by `aidp setup agents [--dest <dir>] [--force]`, which refuses
 to overwrite an existing file without `--force` (that registry is shared with the user's other agents).
 **`executor` is never restricted, at any scope** — restricting the only agent that changes the world
 would break every run. A stage's own `tools: { allow: [...], deny: [...] }` (§7) overrides the matrix
 outright.
 
-`rtk aidp doctor`'s `agent_toolsets` check is the entry condition for `strict`: it goes red if a template
-can emit an `agentType` whose registry file is missing or carries no `tools:` line, and `rtk aidp workflow
+`aidp doctor`'s `agent_toolsets` check is the entry condition for `strict`: it goes red if a template
+can emit an `agentType` whose registry file is missing or carries no `tools:` line, and `aidp workflow
 emit` refuses to emit in `strict` while that check is red.
 
 **Say the limit honestly, every time this comes up: `Bash` stays in the read-only allowlist.** The
 restriction blocks the *editing tools* — `Edit`, `Write`, `MultiEdit`, `NotebookEdit` — not writing via
-a shell command. The real write boundary is still the post-hoc `rtk aidp scope verify` described above,
+a shell command. The real write boundary is still the post-hoc `aidp scope verify` described above,
 not this allowlist; do not describe `strict` as preventing an out-of-scope write.
 
 ### 10.0 Flow-owned tickets
@@ -1060,7 +1060,7 @@ Logs go to stderr only, through one subscriber built in `aidp-cli`.
 
 - **Filter:** `RUST_LOG`, then `AIDP_LOG`, default `warn`. `-v`/`-vv`/`-vvv` raise it to `info`/`debug`/`trace`.
 - **Format:** JSON lines when stderr is not a terminal (keys `level`, `timestamp`, `target`, `fields`); human format on a terminal.
-- **Gateway:** `rtk aidp gateway serve` also writes daily-rolling JSON logs to `<state_dir>/logs/`, where `state_dir` is `$AIDP_GATEWAY_DIR` or `~/.aidp/gateway`. A per-request access log records method, path, status and duration. The path omits the query string except whitelisted params. No token is ever recorded.
+- **Gateway:** `aidp gateway serve` also writes daily-rolling JSON logs to `<state_dir>/logs/`, where `state_dir` is `$AIDP_GATEWAY_DIR` or `~/.aidp/gateway`. A per-request access log records method, path, status and duration. The path omits the query string except whitelisted params. No token is ever recorded.
 - **Spans:** log events carry `run_id`, `ticket_key` and `session_id` in the dispatcher, at session start and in `run reconcile`.
 - **Session to run link:** sessions carry a `workflow_run_id` captured from the `run start` JSON, and runs are resolved by it rather than by start-time proximity.
 - **Redaction:** webhook URLs and sensitive response headers are redacted in outputs.
@@ -1073,7 +1073,7 @@ Rejected alternatives:
 
 ## 11. Knowledge graph (Graphify)
 
-When `settings.knowledge_graph.enabled: true`, `rtk aidp run init` builds/refreshes a workspace graph
+When `settings.knowledge_graph.enabled: true`, `aidp run init` builds/refreshes a workspace graph
 once and injects `graph_json` + `graph_report` **absolute paths** into every sub-agent prompt, so
 analysis stages query the graph instead of bulk Grep+Read. **Non-blocking:** if the `graphify` CLI is
 absent, status becomes `skipped`/`failed` and the run proceeds with Grep/Read fallback. `refresh`:
@@ -1085,7 +1085,7 @@ and resolve under the workspace.
 
 **Conditional skill.** `graphify-context` is dropped at compile time from every stage (the prompt's
 `Skill(...)` list, the agent options and the expected `skills_loaded`) when the run has no knowledge
-graph, so no stage is asked to load a skill that has nothing to query. `rtk aidp workflow emit` prints one
+graph, so no stage is asked to load a skill that has nothing to query. `aidp workflow emit` prints one
 compile warning per stage it was dropped from. The templates of this skill declare the installed
 `graphify` skill instead: it is never dropped, queries `graphify-out/` when the repository has a
 graph, and falls back to Grep/Read otherwise.
@@ -1095,7 +1095,7 @@ graph, and falls back to Grep/Read otherwise.
 ## 12. Template catalog
 
 All `version: 5`. `target` semantics depend on the template. The gamedev profile keeps **15
-discoverable ids** (`rtk aidp pipeline list`): the table plus the fragments below account for every
+discoverable ids** (`aidp pipeline list`): the table plus the fragments below account for every
 one of them; a mismatch with `pipeline list` is a bug in this catalog.
 
 | id | target / key inputs | Flow (gates **bold**) | Notes |
@@ -1115,14 +1115,14 @@ one of them; a mismatch with `pipeline list` is a bug in this catalog.
 | `dev-aidp` | `prompt`, `feature`, `track` | prepare_branch → [knowledge ‖ read_rust] → discover → study* → plan → **implement** (`plan_tasks`) → knowledge_sync → review* → correction_loop → pr | Meta: develops `aidp` itself from its repository, following its `AGENTS.md`; cargo targets on D:; `validate --all` against this skill in the gauntlet; opens a PR only when the repository has a remote. |
 | `dev-studio` | `prompt`, `feature`, `workspace?`, `track` | prepare_branch → [knowledge ‖ read_front] → discover → plan → **implement** (`plan_tasks`) → verify → review* → correction_loop → pr | Develops the `aidp-studio` front (Vite, React, TypeScript strict, Tailwind, TanStack Query and Router): client of the daemon API and of `GET /api/events`. The front displays, the daemon decides: a missing daemon capability becomes `daemon-request.md`. |
 | `knowledge-init` | `.` (repo root) or a project path | [scan_structure ‖ scan_events ‖ scan_data ‖ scan_domain ‖ scan_ops ‖ scan_features] → **write_knowledge** (gate) → write_features (`fan_out`, one sub-agent per feature) → verify → correct | Bootstraps the knowledge base of a project (§8). |
-| `dev-exemple` | `prompt`, `feature` | collect → plan → implementation | Minimal example for native runs (`rtk aidp run exec dev-exemple`); no skill, no gate. |
+| `dev-exemple` | `prompt`, `feature` | collect → plan → implementation | Minimal example for native runs (`aidp run exec dev-exemple`); no skill, no gate. |
 
 `*` = conditional stage (`when:`): `study` is skipped on `quick`, `review` and the loop run on `deep`.
 Extend the catalog with `/pipeline-new-v7`.
 
 ### Fragments (`kind: fragment`) — composition bricks, never launched alone
 
-`rtk aidp pipeline list` still discovers them, but running one directly produces a pipeline whose
+`aidp pipeline list` still discovers them, but running one directly produces a pipeline whose
 stages exist only to be `uses:`-inlined into something else.
 
 | id | Composed by | Does |
@@ -1131,7 +1131,7 @@ stages exist only to be `uses:`-inlined into something else.
 | `knowledge-read` | `dev-aidp`, `dev-studio`, `knowledge-init` | First stage of discovery: distils the project knowledge base into `knowledge_context.md`, ending with the question list the rest of discovery must close. |
 | `knowledge-update` | `dev-aidp` | Last stage of discovery: folds the run's findings back into the transverse notes (`knowledge_update`) and the feature note (`knowledge_feature_update`). Declares no outputs on purpose — its product IS the updated base. |
 
-**One composite output reference per expression.** `rtk aidp pipeline expand` rewrites
+**One composite output reference per expression.** `aidp pipeline expand` rewrites
 `stages.<composite>.outputs.<alias>` to the namespaced inner stage, but only the **first** such
 reference in a given string. `when: "{{ stages.a.outputs.x or stages.b.outputs.y }}"` therefore
 leaves `b` unresolved and evaluates false in silence. Separate strings are fine - two inputs each
@@ -1146,7 +1146,7 @@ from the failure.
 | Concern | v4 | v7 |
 |---|---|---|
 | Orchestration loop | LLM "dumb driver" calls `orchestrate next` each step | deterministic JS Workflow script |
-| Sub-agent reply | free-text `reply.md` → `rtk aidp reply parse` (brittle) | `agent({schema})` schema-validated |
+| Sub-agent reply | free-text `reply.md` → `aidp reply parse` (brittle) | `agent({schema})` schema-validated |
 | Token capture | driver passes `--last-tokens` from JSONL (race-prone) | Workflow runtime accounting |
 | Independent stages | strictly sequential | `parallel()` fan-out |
 | Executor write isolation | reactive PostToolUse scope-check | proactive `isolation: 'worktree'` (opt-in) |
@@ -1156,7 +1156,7 @@ from the failure.
 
 Every v4 fragility tied to LLM step-piloting disappears *by construction*. v7 runs its **own `aidp`
 binary**, built from the aidp repository (same codebase lineage as v4, including the
-`rtk aidp workflow emit` subcommand) — v4 does not need to be installed.
+`aidp workflow emit` subcommand) — v4 does not need to be installed.
 
 ### 13.1 v7 vs v6 — the vault
 
@@ -1173,7 +1173,7 @@ The engine is v6's, unchanged. What v7 adds:
 | Sub-agent guidance | "write your outputs here" | plus vault conventions: frontmatter, vault-absolute wikilinks, `_*` reserved |
 
 Backwards compatibility is total: pre-v7 runs stay in `.aidp/pipelines/`, remain loadable, resumable
-and listed by `rtk aidp status`; with no vault configured, v7 behaves exactly like v6.
+and listed by `aidp status`; with no vault configured, v7 behaves exactly like v6.
 
 ---
 
@@ -1183,12 +1183,12 @@ Rust formatting (`rustfmt.toml`), reproducing the CI gate, the fast build and te
 protection are concerns of the aidp repository: they moved with the code to its
 [`docs/development.md`](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/development.md). To change `aidp`, launch `dev-aidp`
 from a checkout of the aidp repository (`D:\AIDP\src\aidp`), with `AIDP_SKILL_ROOT` pointing at this skill (§12). Its
-checks run `rtk cargo run -p aidp-cli -- validate --all` against this skill, so an emitter change that
+checks run `cargo run -p aidp-cli -- validate --all` against this skill, so an emitter change that
 breaks a real template is caught there. The end-to-end suite, which runs the installed binary
 against this skill with no mock, lives in [AlexisVuk/aidp-e2e](https://github.com/AlexisVuk/aidp-e2e).
 
 `SKILL.md` declares `min_aidp_version` in its frontmatter: the oldest `aidp` this skill works with.
-Raise it in the same change as a template or driver rule that needs a newer binary. `rtk aidp doctor`
+Raise it in the same change as a template or driver rule that needs a newer binary. `aidp doctor`
 reports an older binary as a red `skill_compat` check.
 
 ## 14. Prerequisites, setup & troubleshooting
@@ -1202,8 +1202,8 @@ dependency on ai-dev-pipeline-v4. Nothing is installed on C:.
 checks the paths and the binary, sets `AIDP_SKILL_ROOT` and `AIDP_GATEWAY_DIR`, adds `D:\AIDP\bin` to
 the user PATH when missing, merges the Stop hook into `~/.claude/settings.json`, writes the vault and
 `ci.enabled: false` into `~/.aidp/config.json` (backups on D:), copies the agents and commands into
-`<project>\.claude\` with `-Project`, then runs `rtk aidp validate --all`, `rtk aidp flow validate` and
-`rtk aidp doctor`. Then `/pipeline-doctor-v7`.
+`<project>\.claude\` with `-Project`, then runs `aidp validate --all`, `aidp flow validate` and
+`aidp doctor`. Then `/pipeline-doctor-v7`.
 
 **Update:** build the aidp repository, copy the new `aidp.exe` into `D:\AIDP\bin`, then open a new
 session. A cargo build alone does not change the `aidp` on PATH. On Windows, an `aidp` still in use
@@ -1218,21 +1218,21 @@ session. A cargo build alone does not change the `aidp` on PATH. On Windows, an 
 | Copying a new `aidp.exe` fails | another session, the gateway or a hook is running `aidp` (Windows) | Close it, then copy again. |
 | The `aidp` on PATH lacks a change you just built | builds never update the installed copy | Copy the new build into `D:\AIDP\bin`. |
 | `workflow emit` unknown subcommand | binary built without `workflow` | Rebuild from `D:\AIDP\src\aidp` and copy it into `D:\AIDP\bin`. |
-| `aidp` exits 127 mid-run (`command not found`) | PATH or binary lost after launch | Retry the call via `"$AIDP_BIN"` (PowerShell `& $env:AIDP_BIN`) and keep using it. If `AIDP_BIN` is unset or fails, stop and report the run dir, `run_id`, Workflow `runId` and the `rtk aidp run record-resume ...` to replay, then `/pipeline-resume-v7 <run_id>` (SKILL.md "Exit 127"). |
+| `aidp` exits 127 mid-run (`command not found`) | PATH or binary lost after launch | Retry the call via `"$AIDP_BIN"` (PowerShell `& $env:AIDP_BIN`) and keep using it. If `AIDP_BIN` is unset or fails, stop and report the run dir, `run_id`, Workflow `runId` and the `aidp run record-resume ...` to replay, then `/pipeline-resume-v7 <run_id>` (SKILL.md "Exit 127"). |
 | Run stalls after approving a gate | passed only the latest gate | Resume with **all** approved gates in `args.approved_gates` (§6). |
-| Resume re-runs the **whole** pipeline instead of re-proposing a pending gate | the resume anchor (`workflow_run_id`) was not persisted because the gate was never approved | Fixed (WI-P1-7): record the runId + `--pending-gate` the moment a gate is proposed, *before* asking (§6). `/pipeline-resume-v7` reads `pending_gate` and re-proposes that gate. For runs paused before this fix, `workflow_run_id` may still be null → run `rtk aidp run record-resume --run <id> --from-result <run_dir>/workflow-result.json` when that file exists; without it the one-time full re-run is unavoidable. |
-| Run paused at a gate but run-state has no `workflow_run_id`/`pending_gate` (`aidp` was unavailable when the pass ended) | the driver could not call `record-resume` at the end of the pass, so the anchor was never persisted | `rtk aidp run record-resume --run <id> --from-result <run_dir>/workflow-result.json`, then `/pipeline-resume-v7` (§6). The run note flags such a run with `anchor_persisted: false`. Across sessions the cached prefix may re-execute; approved gates are not re-asked. |
-| Resume re-runs the **whole** pipeline after a plain `paused` result (a stage's sub-agent came back `blocked`/`failed`/asked questions — a review-stage `harness_gap` pause is the most common case) — not a gate at all | WI-P1-7 only covered the *gate* branch; the driver's `paused` branch (SKILL.md §6, `commands/run-pipeline-v7.md`, `commands/pipeline-resume-v7.md`) never called `rtk aidp run record-resume`, so `state.workflow_run_id` stayed null for this branch even though `record_resume()` has always supported being called with just `--workflow-run-id` and no gate | Fixed: the `paused` branch in all three driver docs now calls `rtk aidp run record-resume --run <run_id> --workflow-run-id <runId>` (no `--pending-gate`/`--approved-gate`) as its first action, before diagnosing or relaying the failure. `/pipeline-resume-v7` then finds a non-null `workflow_run_id` and can `resumeFromRunId` instead of falling back to a full re-run. For runs paused before this fix, `workflow_run_id` may still be null → the one-time full re-run is unavoidable, same caveat as WI-P1-7, except that an existing `workflow-result.json` lets `record-resume --from-result` restore the anchor. |
-| Run pauses at a reviewer stage (`review`, one parallel review axis) with `needs_review`, never reaching `correction_loop` / `verify` / `report` | Two independent causes: (a) the emitter halted on `needs_review` for reviewers it could not prove a loop consumed — which was *every* reviewer in the loop-free `audit`/`review` templates; (b) the reviewer agent returned `needs_review` *because* it found blocking findings | Fixed on both sides (§6). (a) `soft_pause_stages` now emits the soft check for **every** `agent: reviewer` stage, loop-fed or not; `blocked`/`failed`/`ask_user_questions` stay hard. (b) `agents/reviewer.md` mandates `status: "completed"` + `signals.has_blocking_findings: true`, reserving `needs_review`/`blocked` for a review that could not be produced. Verify on any template with `rtk grep 'isPause(results\[' workflow.js` — every reviewer must show `, true)`. |
-| `rtk aidp run summary --run <id>` prints a doubled path (`…/<run_dir>/.aidp/pipelines/<id>`) | `--workspace-root` defaults to cwd, and the command was run from inside the run dir (or any subdir) | Fixed: run lookup walks up the ancestors to find the owning `.aidp/pipelines`. Works from anywhere in the workspace now. |
-| A stage wrote outside its declared `scope` | nothing blocks it live — the write already landed | Check `rtk aidp scope verify --run <id>` (non-zero on a violation) or the reconciled `scope_violations` in the run state; fix by hand, no hook will catch it for you (§10). |
-| `rtk aidp doctor` red on `aidp_on_path` (`absent` / `target_build` / `mismatch` / `older_than_running` / `older_than_sources`) | The `aidp` first on PATH is missing, a `target/debug` or worktree build, a different binary from the running one, or older than the running binary or the Rust sources. Running `rtk aidp doctor` from `rtk cargo run` or a worktree build is red by design. | Copy a fresh build into `D:\AIDP\bin`, keep that folder first on the user PATH (`setup-gamedev.ps1` adds it), then open a new terminal. |
-| `rtk aidp doctor` red on `skill_compat` | The installed `aidp` is older than the `min_aidp_version` declared in `SKILL.md`. | Rebuild a newer `aidp` and copy it into `D:\AIDP\bin`. |
+| Resume re-runs the **whole** pipeline instead of re-proposing a pending gate | the resume anchor (`workflow_run_id`) was not persisted because the gate was never approved | Fixed (WI-P1-7): record the runId + `--pending-gate` the moment a gate is proposed, *before* asking (§6). `/pipeline-resume-v7` reads `pending_gate` and re-proposes that gate. For runs paused before this fix, `workflow_run_id` may still be null → run `aidp run record-resume --run <id> --from-result <run_dir>/workflow-result.json` when that file exists; without it the one-time full re-run is unavoidable. |
+| Run paused at a gate but run-state has no `workflow_run_id`/`pending_gate` (`aidp` was unavailable when the pass ended) | the driver could not call `record-resume` at the end of the pass, so the anchor was never persisted | `aidp run record-resume --run <id> --from-result <run_dir>/workflow-result.json`, then `/pipeline-resume-v7` (§6). The run note flags such a run with `anchor_persisted: false`. Across sessions the cached prefix may re-execute; approved gates are not re-asked. |
+| Resume re-runs the **whole** pipeline after a plain `paused` result (a stage's sub-agent came back `blocked`/`failed`/asked questions — a review-stage `harness_gap` pause is the most common case) — not a gate at all | WI-P1-7 only covered the *gate* branch; the driver's `paused` branch (SKILL.md §6, `commands/run-pipeline-v7.md`, `commands/pipeline-resume-v7.md`) never called `aidp run record-resume`, so `state.workflow_run_id` stayed null for this branch even though `record_resume()` has always supported being called with just `--workflow-run-id` and no gate | Fixed: the `paused` branch in all three driver docs now calls `aidp run record-resume --run <run_id> --workflow-run-id <runId>` (no `--pending-gate`/`--approved-gate`) as its first action, before diagnosing or relaying the failure. `/pipeline-resume-v7` then finds a non-null `workflow_run_id` and can `resumeFromRunId` instead of falling back to a full re-run. For runs paused before this fix, `workflow_run_id` may still be null → the one-time full re-run is unavoidable, same caveat as WI-P1-7, except that an existing `workflow-result.json` lets `record-resume --from-result` restore the anchor. |
+| Run pauses at a reviewer stage (`review`, one parallel review axis) with `needs_review`, never reaching `correction_loop` / `verify` / `report` | Two independent causes: (a) the emitter halted on `needs_review` for reviewers it could not prove a loop consumed — which was *every* reviewer in the loop-free `audit`/`review` templates; (b) the reviewer agent returned `needs_review` *because* it found blocking findings | Fixed on both sides (§6). (a) `soft_pause_stages` now emits the soft check for **every** `agent: reviewer` stage, loop-fed or not; `blocked`/`failed`/`ask_user_questions` stay hard. (b) `agents/reviewer.md` mandates `status: "completed"` + `signals.has_blocking_findings: true`, reserving `needs_review`/`blocked` for a review that could not be produced. Verify on any template with `grep 'isPause(results\[' workflow.js` — every reviewer must show `, true)`. |
+| `aidp run summary --run <id>` prints a doubled path (`…/<run_dir>/.aidp/pipelines/<id>`) | `--workspace-root` defaults to cwd, and the command was run from inside the run dir (or any subdir) | Fixed: run lookup walks up the ancestors to find the owning `.aidp/pipelines`. Works from anywhere in the workspace now. |
+| A stage wrote outside its declared `scope` | nothing blocks it live — the write already landed | Check `aidp scope verify --run <id>` (non-zero on a violation) or the reconciled `scope_violations` in the run state; fix by hand, no hook will catch it for you (§10). |
+| `aidp doctor` red on `aidp_on_path` (`absent` / `target_build` / `mismatch` / `older_than_running` / `older_than_sources`) | The `aidp` first on PATH is missing, a `target/debug` or worktree build, a different binary from the running one, or older than the running binary or the Rust sources. Running `aidp doctor` from `cargo run` or a worktree build is red by design. | Copy a fresh build into `D:\AIDP\bin`, keep that folder first on the user PATH (`setup-gamedev.ps1` adds it), then open a new terminal. |
+| `aidp doctor` red on `skill_compat` | The installed `aidp` is older than the `min_aidp_version` declared in `SKILL.md`. | Rebuild a newer `aidp` and copy it into `D:\AIDP\bin`. |
 | Error naming `AIDP_SKILL_ROOT` when listing or resolving a template | the binary was moved or installed away from the skill, and it no longer falls back to the source tree it was built from | Set `AIDP_SKILL_ROOT` to this skill's directory (§0) before every `aidp` call. |
 | A pipeline id resolves against the wrong workspace | before, the process cwd decided; now `--workspace-root` does, for `validate`, `pipeline expand`, `run init` and `run start` | Pass `--workspace-root <path>` explicitly when running from another directory. |
 | Knowledge-graph `skipped`/`failed` | `graphify` CLI missing | Non-blocking; install `graphify` yourself (off C:) to re-enable acceleration. |
-| Run artefacts landed in the repo's `.aidp/pipelines/`, not the vault | no vault resolved — `AIDP_VAULT=off`, `--no-vault`, or nothing found by auto-detection | `rtk aidp vault status` shows `configured: false`. Pin it: `rtk aidp vault init --vault <path>`. Not an error: the legacy layout is supported. |
-| Artefacts went to the *wrong* vault | several vaults in reach and auto-detection picked one | `rtk aidp vault status` reports `ambiguity`. Pin the right one with `rtk aidp vault init --vault <path>` (writes `~/.aidp/config.json`, which beats auto-detection). |
+| Run artefacts landed in the repo's `.aidp/pipelines/`, not the vault | no vault resolved — `AIDP_VAULT=off`, `--no-vault`, or nothing found by auto-detection | `aidp vault status` shows `configured: false`. Pin it: `aidp vault init --vault <path>`. Not an error: the legacy layout is supported. |
+| Artefacts went to the *wrong* vault | several vaults in reach and auto-detection picked one | `aidp vault status` reports `ambiguity`. Pin the right one with `aidp vault init --vault <path>` (writes `~/.aidp/config.json`, which beats auto-detection). |
 | A sub-agent's artifact vanished | it wrote a `_`-prefixed file, which the next `refresh` overwrote | Prompts forbid this. If a template asks for such an output, rename it — `_*` is reserved. |
 | Obsidian shows no links between notes | the artifact used a bare `[[note]]` wikilink | Links must be vault-absolute (`[[Pipelines/repo/F/run/stage/note\|alias]]`); stage folder names repeat across runs, so bare names are ambiguous. |
 

@@ -3,13 +3,13 @@ description: List ai-dev-pipeline-v7 runs in the current workspace. Usage — /p
 argument-hint: ""
 ---
 
-Use `AIDP_SKILL_ROOT` from the user environment (`D:\AIDP\skill` in the gamedev profile), then run `rtk aidp status --format json-pretty`
+Use `AIDP_SKILL_ROOT` from the user environment (`D:\AIDP\skill` in the gamedev profile), then run `aidp status --format json-pretty`
 and render a friendly table.
 
 Procedure:
 
-0. Run `rtk aidp vault status --format json-compact` so you can tell the user where the runs live.
-1. Run `rtk aidp status --format json-pretty` from the user's current working directory. It scans **two**
+0. Run `aidp vault status --format json-compact` so you can tell the user where the runs live.
+1. Run `aidp status --format json-pretty` from the user's current working directory. It scans **two**
    roots and merges them: this repo's folder in the Obsidian vault
    (`<vault>/Pipelines/<repo_segment>/`, holding every v7 run) and the legacy in-repo
    `.aidp/pipelines/` (holding every pre-v7 run, still listed and still resumable).

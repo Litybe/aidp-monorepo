@@ -79,7 +79,7 @@ v7 sub-agents — do not rename it.)
 
 ### 3. Verify
 
-Run `rtk aidp agents list` and confirm the new agent appears in the list.
+Run `aidp agents list` and confirm the new agent appears in the list.
 
 Print to the user: `Agent '<name>' created. Reference it in a stage with 'agent: <name>'. To use, add the agent name in your pipeline YAML's stage.`
 

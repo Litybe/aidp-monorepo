@@ -38,11 +38,11 @@ stages:
       repo: "{{ inputs.repo }}"
     with:
       instructions: >
-        (1) The repository: `repo` when given, else `rtk gh repo view --json
-        nameWithOwner`. (2) `rtk gh issue view <issue> --repo <repo> --json
+        (1) The repository: `repo` when given, else `gh repo view --json
+        nameWithOwner`. (2) `gh issue view <issue> --repo <repo> --json
         number,title,body,labels,state,milestone`. A closed issue, or one
         whose labels do not include `aidp:triage`: blocked with the reason.
-        (3) `rtk gh issue list --repo <repo> --state all --limit 30 --json
+        (3) `gh issue list --repo <repo> --state all --limit 30 --json
         number,title,labels` to see the neighbouring tickets and their
         vocabulary. Write context.json with repo, issue, title, body (the
         original, verbatim), labels, milestone and has_criteria (true when
@@ -95,11 +95,11 @@ stages:
       instructions: >
         (1) If refine.ready is false: write publish.json {"published":
         false, "reason": "no acceptance criterion"} and stop, labels
-        untouched. (2) `rtk gh issue edit <issue> --repo <repo> --body-file
-        <new-body.md>`. (3) Swap the state label in one call: `rtk gh issue
+        untouched. (2) `gh issue edit <issue> --repo <repo> --body-file
+        <new-body.md>`. (3) Swap the state label in one call: `gh issue
         edit <issue> --repo <repo> --add-label aidp:ready --remove-label
         aidp:triage` (no other `aidp:*` label may remain). (4) One comment:
-        `rtk gh issue comment <issue> --repo <repo> --body-file
+        `gh issue comment <issue> --repo <repo> --body-file
         <comment.md>` where comment.md says « Issue affinée par aidp »,
         lists the criteria count, the tests count and the assumptions.
         Write publish.json {"published": true, "issue": <n>, "criteria":

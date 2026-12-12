@@ -36,20 +36,20 @@ stages:
       pr: "{{ inputs.pr }}"
     with:
       instructions: >
-        (1) `rtk gh repo view --json nameWithOwner,defaultBranchRef`. (2) The
+        (1) `gh repo view --json nameWithOwner,defaultBranchRef`. (2) The
         PR: `pr` when given, else the PR linked to `issue`
-        (`rtk gh pr list --search "<n> in:body" --state open --json number`),
+        (`gh pr list --search "<n> in:body" --state open --json number`),
         else the open PR of the current branch; none found, closed or merged:
         blocked. (3) The issue: `issue`, else the `Closes #<n>` of the PR
-        body. (4) `rtk git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not empty: blocked. Check out
-        the PR head branch (`rtk gh pr checkout <pr>`) when it is not the
+        body. (4) `git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not empty: blocked. Check out
+        the PR head branch (`gh pr checkout <pr>`) when it is not the
         current one. (5) What to fix. The unresolved review threads, the ❌ / ⚠️ rows of the « À corriger » list of the last PR comment headed « Revue avocat du diable » that no `doc-fix-summary` comment answered yet, and the general PR comments of a human posted after it. When none of those yields an item, read the newest `../../*/review/findings.json` (the review runs of the same feature, newest first, relative to your stage dir; its `findings` array, ref `<run>/review/findings.json#<id>`, kind review-point, skipping the ids a later `doc-fix-summary` comment already answered): `has_open_items` is false only when that file lists no finding either. Say in `assumptions` which source you used. (6) Fix round: 1 + the
         number of PR comments containing `doc-fix-summary`. (7) Write
         context.json: repo, projectRoot, baseBranch, branch (the PR head),
         issue, pr, fix_round, items [{id, kind thread|review-point,
         ref, text, severity, file, where, fix}], open_items, has_open_items,
         open_blocking (items of severity bloquant). (8) Reading plan: read .claude/BIBLE/00_INDEX/ and list the 01_canon sections and owner documents that bind the documents to fix (`reading_plan`, `owner_documents`).
-        Add to context.json: previous_fix (only when fix_round > 1: the body of the last PR comment containing `doc-fix-summary` and its ⏸️ rows, i.e. the items left open and why), and `plan_inputs` {issue_criteria: the acceptance criteria (CA-n) of the issue, pr_diff_hint: `rtk gh pr diff <pr> --name-only`}.
+        Add to context.json: previous_fix (only when fix_round > 1: the body of the last PR comment containing `doc-fix-summary` and its ⏸️ rows, i.e. the items left open and why), and `plan_inputs` {issue_criteria: the acceptance criteria (CA-n) of the issue, pr_diff_hint: `gh pr diff <pr> --name-only`}.
     outputs: [context.json]
 
   - name: plan
@@ -68,8 +68,8 @@ stages:
       context: "{{ stages.prepare.outputs.context }}"
       instructions: >
         Plan the fix of the items of `context.items`; `context.has_open_items` false: write an empty plan (steps []) and stop. Read the PR diff
-        (`rtk gh pr diff <pr>`), the issue and its criteria
-        (`rtk gh issue view <issue> --comments`), `context.previous_fix` and
+        (`gh pr diff <pr>`), the issue and its criteria
+        (`gh issue view <issue> --comments`), `context.previous_fix` and
         the files each item points to. Doc: name the file, the section and the sentence, and the canon source (01_canon, then the owner document) that decides it. A contradiction that only the director can settle becomes a decision under « Questions ouvertes », not an edit. Write fix-plan.json
         {"steps": [{"finding_ids": [], "files": [], "change": "", "verification": ""}],
         "risks": [], "out_of_scope": [{"finding_ids": [], "reason": ""}]} and
@@ -104,7 +104,7 @@ stages:
         pushed false, commits [], items [], write result.json with the pr,
         branch, a summary « rien à corriger » and pushed false, post nothing
         on GitHub, and reply completed with signals pr, branch, summary,
-        pushed false. Otherwise: follow `plan` (fix-plan.json, readable in plan.md) step by step, in order, and fix, from blocking to minor, every item of `context.items` in the documents of the PR, as your section « Lancé par aidp » says. Apply the `canon_source` and `fix` of each finding; a statement that contradicts 01_canon or its owner document is aligned on them (04_regle_de_conflit), or kept as [proposition hors canon] with a decision added to « Questions ouvertes » when the director must decide. After editing, re-run the coherence checks of doc-write: every cited identifier exists in its owner document, no figure differs from the canon, sub-file layout and « Questions ouvertes » kept, no dead link or path (`rtk grep`). Update Docs/ROADMAP.md when a roadmap task is completed.
+        pushed false. Otherwise: follow `plan` (fix-plan.json, readable in plan.md) step by step, in order, and fix, from blocking to minor, every item of `context.items` in the documents of the PR, as your section « Lancé par aidp » says. Apply the `canon_source` and `fix` of each finding; a statement that contradicts 01_canon or its owner document is aligned on them (04_regle_de_conflit), or kept as [proposition hors canon] with a decision added to « Questions ouvertes » when the director must decide. After editing, re-run the coherence checks of doc-write: every cited identifier exists in its owner document, no figure differs from the canon, sub-file layout and « Questions ouvertes » kept, no dead link or path (`grep`). Update Docs/ROADMAP.md when a roadmap task is completed.
         Commit only the documentation files (.claude/BIBLE/, Docs/, ROADMAP) (`docs: ... (#<issue>)`, French, one
         commit per subject), push on the PR's branch (never force), reply on
         EACH review thread with what you did and the commit, resolve the
