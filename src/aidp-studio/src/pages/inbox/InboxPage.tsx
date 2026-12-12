@@ -44,9 +44,9 @@ const FILTER_TABS: readonly { id: InboxFilter; label: string }[] = [
 ]
 
 interface DetailActions {
-  approve?: () => void
-  reject?: () => void
-  open?: () => void
+  approve?: (() => void) | undefined
+  reject?: (() => void) | undefined
+  open?: (() => void) | undefined
 }
 
 function DecisionDetail({
@@ -70,14 +70,14 @@ function DecisionDetail({
   })
   const openTicket = useCallback(() => void navigate({ to: '/issue/$key', params: { key: decision.key } }), [navigate, decision.key])
   const runRef = useRef(post.run)
-  runRef.current = post.run
   useEffect(() => {
+    runRef.current = post.run
     onActions({
       approve: () => runRef.current('approve'),
       reject: rejectLabel ? () => runRef.current('reject') : undefined,
       open: openTicket,
     })
-  }, [onActions, rejectLabel, openTicket])
+  }, [onActions, rejectLabel, openTicket, post.run])
   return (
     <>
       <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-3.5">
@@ -124,14 +124,14 @@ function QuestionDetail({ entry, onActions }: { entry: InboxEntry; onActions: (a
     void navigate({ to: '/sessions' })
   }, [entry.sessionId, navigate])
   const runRef = useRef(reply.run)
-  runRef.current = reply.run
   useEffect(() => {
+    runRef.current = reply.run
     onActions({
       approve: permission ? () => runRef.current('Allow') : undefined,
       reject: permission ? () => runRef.current('Deny') : undefined,
       open: entry.sessionId ? openSession : undefined,
     })
-  }, [onActions, permission, entry.sessionId, openSession])
+  }, [onActions, permission, entry.sessionId, openSession, reply.run])
   return (
     <>
       <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-3.5">
@@ -180,10 +180,10 @@ function BlockedDetail({ ticket, reason, onActions }: { ticket: Ticket; reason: 
   )
   const openTicket = useCallback(() => void navigate({ to: '/issue/$key', params: { key: ticket.key } }), [navigate, ticket.key])
   const runRef = useRef(post.run)
-  runRef.current = post.run
   useEffect(() => {
+    runRef.current = post.run
     onActions({ approve: () => runRef.current(), open: openTicket })
-  }, [onActions, openTicket])
+  }, [onActions, openTicket, post.run])
   return (
     <>
       <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-3.5">
@@ -370,9 +370,9 @@ export default function InboxPage() {
                     <QuestionDetail key={selected.id} entry={selected.entry} onActions={setActions} />
                   ) : selected.kind === 'blocked' ? (
                     <BlockedDetail key={selected.id} ticket={selected.ticket} reason={selected.reason} onActions={setActions} />
-                  ) : (
+                  ) : selected.kind === 'other' ? (
                     <OtherDetail key={selected.id} entry={selected.entry} onActions={setActions} />
-                  )}
+                  ) : null}
                 </>
               ) : null}
             </section>
