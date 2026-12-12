@@ -7,6 +7,8 @@ import { queryKeys, useProjects, useProviderQuotas } from '../../api/queries'
 import { apiSend } from '../../api/send'
 import type { Project } from '../../api/types'
 import { DictationButton } from '../../components/DictationButton'
+import { BrowseButton } from '../../components/BrowseButton'
+import { showToast } from '../../lib/toast'
 import { appendText } from '../../components/useDictation'
 import { Pill } from '../../components/ui/Pill'
 import { minRemaining, percentLabel } from '../../lib/quotas'
@@ -196,6 +198,17 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             </optgroup>
           </select>
           {repos.isError ? <span className="text-rose-300">GitHub indisponible : {repos.error.message}</span> : null}
+          <BrowseButton
+            className="mt-1 min-h-11"
+            onPick={(path) =>
+              void apiSend<Project>('POST', '/projects', { path })
+                .then(async (project) => {
+                  await queryClient.invalidateQueries({ queryKey: queryKeys.projects })
+                  if (project?.id) setProjectId(project.id)
+                })
+                .catch((error: unknown) => showToast(error instanceof Error ? error.message : 'Dossier refusé'))
+            }
+          />
         </label>
         <label className="block space-y-1 text-xs text-ink-muted">
           <span className="flex items-center gap-2">

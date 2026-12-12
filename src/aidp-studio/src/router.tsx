@@ -15,6 +15,7 @@ import { IS_DESK } from './api/base'
 import { LoginPage } from './components/LoginPage'
 import { pageTitle } from './components/nav'
 import { Sidebar } from './components/Sidebar'
+import { setWindowTitle } from './desk/native'
 import { ProviderUsageBar } from './components/ProviderUsageBar'
 import { TabBar } from './components/TabBar'
 import { Toaster } from './components/Toaster'
@@ -56,6 +57,7 @@ function Layout() {
   })
   useEffect(() => {
     document.title = `${pageTitle(pathname)} · aidp-studio`
+    if (IS_DESK) setWindowTitle(`${pageTitle(pathname)} · AIDP Desk`)
   }, [pathname])
   if (loginRequired) return <LoginPage />
   return (

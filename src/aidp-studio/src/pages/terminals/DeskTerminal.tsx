@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getFrame, gridSize, keyAction, runStyle, setActive, subscribeFrame, term } from './deskTerm'
 
-const FONT = "13px 'Cascadia Mono', Consolas, 'Courier New', monospace"
+const FONT = "13px 'Cascadia Mono', 'Cascadia Code', Consolas, 'Courier New', monospace"
+// Box and block glyphs (U+2500-U+259F) fill the whole line only when the line height is the font's cell height.
 const LINE_HEIGHT = 17
 
 /** Draws the grid the Desk shell pushes for terminal `id`; keys, paste, wheel and selection go back to Rust. */

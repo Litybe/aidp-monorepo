@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useProviders } from '../../api/f1queries'
 import { useProjects } from '../../api/queries'
 import { useDaemonTerminals } from '../../api/terminals'
 import { useCurrentProject } from '../../components/ProjectSelector'
@@ -6,8 +7,10 @@ import { BUTTON, BUTTON_PRIMARY, SELECT } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { openInNewWindow } from '../../desk/native'
+import { showToast } from '../../lib/toast'
 import { DeskTerminal } from './DeskTerminal'
-import { closeTab, getFrame, getState, LAYOUT_COUNT, openShell, pinRemote, setActive, setLayout, subscribeFrame, subscribeState, termAvailable, visibleTabs, type DeskTab, type Layout } from './deskTerm'
+import { closeTab, getFrame, getState, LAYOUT_COUNT, openSession, openShell, pinRemote, setActive, setLayout, subscribeFrame, subscribeState, termAvailable, visibleTabs, type DeskTab, type Layout } from './deskTerm'
 
 const LAYOUTS: { id: Layout; label: string }[] = [
   { id: 'one', label: '1' },
@@ -29,6 +32,19 @@ function TabButton({ tab, active }: { tab: DeskTab; active: boolean }) {
         {frame?.title || tab.title}
         {frame?.dead ? ' (terminé)' : ''}
       </button>
+      {tab.remoteId ? (
+        <button
+          type="button"
+          aria-label={`Ouvrir ${tab.title} dans une nouvelle fenêtre`}
+          title="Ouvrir dans une nouvelle fenêtre"
+          onClick={() => {
+            const remoteId = tab.remoteId as string
+            void closeTab(tab.id, false).then(() => openInNewWindow(`/terminals?attach=${encodeURIComponent(remoteId)}`))
+          }}
+        >
+          <Icon name="external" size={12} />
+        </button>
+      ) : null}
       <button
         type="button"
         aria-label={tab.kind === 'shell' ? `Fermer ${tab.title}` : `Détacher ${tab.title} (la session continue)`}
@@ -49,6 +65,14 @@ export default function TerminalsPage() {
   const daemon = useDaemonTerminals().data ?? []
   const attachable = daemon.filter((t) => t.alive && !tabs.some((tab) => tab.remoteId === t.id))
   const shown = visibleTabs(tabs, active, layout)
+  const pickable = (useProviders().data?.providers ?? []).filter((p) => p.found && p.sessionPickable)
+  const [providerId, setProviderId] = useState('')
+  const provider = pickable.some((p) => p.id === providerId) ? providerId : (pickable.find((p) => p.id === 'claude') ?? pickable[0])?.id ?? ''
+  // A window opened by « Ouvrir dans une nouvelle fenêtre » follows the terminal named in `?attach=`.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('attach')
+    if (id && termAvailable()) void pinRemote(id, 'Session', '')
+  }, [])
 
   if (!termAvailable()) {
     return <EmptyState icon="terminal" title="Terminaux disponibles dans AIDP Desk uniquement." hint="Le terminal de session reste accessible depuis la page Sessions." />
@@ -84,6 +108,20 @@ export default function TerminalsPage() {
         <button type="button" className={`${BUTTON_PRIMARY} px-3 py-1 text-xs`} onClick={() => void openShell(cwd)}>
           <Icon name="plus" size={14} /> Nouveau shell
         </button>
+        {pickable.length > 0 ? (
+          <span className="flex gap-1">
+            <select aria-label="Fournisseur de la session" className={`${SELECT} text-xs`} value={provider} onChange={(e) => setProviderId(e.target.value)}>
+              {pickable.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.id}
+                </option>
+              ))}
+            </select>
+            <button type="button" className={`${BUTTON} px-3 py-1 text-xs`} onClick={() => void openSession({ cwd, title: provider, kind: 'claude', provider }, provider).catch((e: unknown) => showToast(e instanceof Error ? e.message : String(e)))}>
+              <Icon name="sparkles" size={14} /> Nouvelle session agent
+            </button>
+          </span>
+        ) : null}
       </PageHeader>
       {tabs.length === 0 ? (
         <EmptyState icon="terminal" title="Aucun terminal ouvert." hint="Ouvrez un shell ou attachez une session agent." />

@@ -7,6 +7,7 @@ import type { AskQuestion, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
+import { DROP_EVENT, quotePath } from '../../desk/native'
 import { BUTTON, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
@@ -161,6 +162,13 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
     requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
   }
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
+  // Desk: files dropped on the window become paths in the message, like the egui Desk.
+  useEffect(() => {
+    if (!replyable) return
+    const onDrop = (event: Event) => setText((v) => appendText(v, (event as CustomEvent<string[]>).detail.map(quotePath).join(' ')))
+    window.addEventListener(DROP_EVENT, onDrop)
+    return () => window.removeEventListener(DROP_EVENT, onDrop)
+  }, [replyable])
   useLayoutEffect(() => {
     const element = box.current
     if (!element) return
