@@ -35,7 +35,7 @@ function ResultImage({ src, path, note }: { src: string; path: string; note?: st
     setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
   return (
     <figure className="min-w-0 overflow-hidden rounded-md border border-line bg-card">
-      <div className="grid max-h-[75vh] place-items-center overflow-y-auto bg-slate-600 p-3">
+      <div className="grid max-h-[75vh] place-items-center overflow-y-auto bg-raised p-3">
         <AuthImage
           src={src}
           alt={`Résultat final : ${path}`}
@@ -52,7 +52,7 @@ function ResultImage({ src, path, note }: { src: string; path: string; note?: st
         {size ? (
           <div>
             <p className="mb-1">Taille réelle (1×)</p>
-            <div className="max-w-full overflow-hidden rounded-sm bg-slate-600 p-2">
+            <div className="max-w-full overflow-hidden rounded-sm border border-line bg-raised p-2">
               <AuthImage
                 src={src}
                 alt={`${path} à 1×`}
