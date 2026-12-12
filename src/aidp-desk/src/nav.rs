@@ -164,6 +164,11 @@ pub enum SessionRequest {
 pub struct Nav {
     pub route: Route,
     back: Vec<Route>,
+    forward: Vec<Route>,
+    /// Reversible app actions (Ctrl+Z / Ctrl+Y outside text fields).
+    pub hist: crate::undo::History<crate::undo::Op>,
+    /// Undo (`false`) or redo (`true`) asked, replayed by the Sessions page with its `Cx`.
+    pub pending_hist: Option<bool>,
     pub pending_session: Option<SessionRequest>,
     /// A pin / rename / manual status edit from the sidebar, for the Sessions page to apply.
     pub pending_meta: Option<(String, crate::pages::sessions::MetaAct)>,
@@ -176,6 +181,9 @@ impl Default for Nav {
         Nav {
             route: Route::Home,
             back: Vec::new(),
+            forward: Vec::new(),
+            hist: Default::default(),
+            pending_hist: None,
             pending_session: None,
             pending_meta: None,
         }
@@ -186,6 +194,7 @@ impl Nav {
     /// Top-level navigation (sidebar, chord): clears the back stack.
     pub fn go(&mut self, route: Route) {
         self.back.clear();
+        self.forward.clear();
         self.route = route;
     }
     /// Drill-down: remembers the current route so `back()` returns to it.
@@ -193,6 +202,7 @@ impl Nav {
         if self.route == route {
             return;
         }
+        self.forward.clear();
         if self.back.len() == MAX_BACK {
             self.back.remove(0);
         }
@@ -206,7 +216,12 @@ impl Nav {
     }
     pub fn back(&mut self) {
         if let Some(r) = self.back.pop() {
-            self.route = r;
+            self.forward.push(std::mem::replace(&mut self.route, r));
+        }
+    }
+    pub fn forward(&mut self) {
+        if let Some(r) = self.forward.pop() {
+            self.back.push(std::mem::replace(&mut self.route, r));
         }
     }
     pub fn issue_key(&self) -> Option<&str> {
@@ -243,5 +258,30 @@ mod tests {
         n.open_issue("X");
         n.go(Route::Inbox);
         assert!(!n.can_back());
+    }
+
+    #[test]
+    fn back_forward() {
+        let mut n = Nav::default();
+        n.go(Route::Board);
+        n.open_issue("X");
+        n.open_issue("Y");
+        n.back();
+        n.back();
+        assert_eq!(n.route, Route::Board);
+        n.forward();
+        assert_eq!(n.route, Route::Issue("X".into()));
+        n.forward();
+        assert_eq!(n.route, Route::Issue("Y".into()));
+        n.forward();
+        assert_eq!(n.route, Route::Issue("Y".into()), "nothing ahead");
+        n.back();
+        n.open_issue("Z");
+        n.forward();
+        assert_eq!(n.route, Route::Issue("Z".into()), "new nav empties forward");
+        n.back();
+        n.go(Route::Inbox);
+        n.forward();
+        assert_eq!(n.route, Route::Inbox, "go empties both");
     }
 }

@@ -111,6 +111,16 @@ impl App {
                 self.store.finish(d);
             }
         }
+        // Flow pause / resume are reversible: remembered for Ctrl+Z once the daemon accepted them.
+        for path in self.actions.take_ok_paths() {
+            if let Some((label, inverse)) = crate::undo::flow_toggle(&path) {
+                self.nav.hist.push(
+                    label,
+                    crate::undo::Op::Post(inverse),
+                    crate::undo::Op::Post(path),
+                );
+            }
+        }
         self.store.gc();
         self.actions.gc();
         self.rt.poll(&mut self.store);
@@ -226,7 +236,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.pump();
         self.notify(ctx);
-        self.shell.handle_keys(ctx, &mut self.nav);
+        self.shell.handle_keys(ctx, &mut self.nav, &mut self.toasts);
 
         for c in std::mem::take(&mut self.shell.pane_cmds) {
             self.panes.run(c, &mut self.nav);
@@ -300,6 +310,7 @@ impl eframe::App for App {
             .show(ctx, |ui| panes.show(ui, &mut cx));
         panes.show_detached(&mut cx);
         shell.overlays(ctx, &mut cx);
+        shell.text_menu.show(ctx, cx.nav);
         if self.shots.is_none() {
             let layout = self.panes.snapshot(&self.nav);
             self.prefs.set(panes::PREF, &layout);

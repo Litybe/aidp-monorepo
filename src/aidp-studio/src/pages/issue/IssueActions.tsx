@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { recordFlowToggle } from '../../api/flowUndo'
 import { apiPost, gateDecision, routes, stepChoices, takesVerdict, useApiAction } from '../../api/actions'
 import type { FlowRun, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
@@ -75,13 +76,14 @@ export function GateActions({ flow }: { flow: FlowRun }) {
 export function IssueActions({ flow, ticket, pr }: { flow: FlowRun; ticket: Ticket; pr?: { repo: string; number: number } | null }) {
   const post = useApiAction((request: { path: string; body?: unknown }) => apiPost(request.path, request.body))
   const { recovery } = useRecovery(ticket, flow)
-  const run = (path: string, body?: unknown) => () => post.run(body === undefined ? { path } : { path, body })
+  const run = (path: string, body?: unknown, onSuccess?: () => void) => () =>
+    post.run(body === undefined ? { path } : { path, body }, onSuccess ? { onSuccess } : undefined)
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        {ACTIVE.has(flow.status) ? <ActionButton label="Pause du flow" icon="pause" onRun={run(routes.flowPause(flow.key))} /> : null}
+        {ACTIVE.has(flow.status) ? <ActionButton label="Pause du flow" icon="pause" onRun={run(routes.flowPause(flow.key), undefined, () => recordFlowToggle(flow.key, true))} /> : null}
         {flow.status === 'paused' || flow.status === 'pausing' ? (
-          <ActionButton label="Reprendre le flow" tone="primary" icon="play" onRun={run(routes.flowResume(flow.key))} />
+          <ActionButton label="Reprendre le flow" tone="primary" icon="play" onRun={run(routes.flowResume(flow.key), undefined, () => recordFlowToggle(flow.key, false))} />
         ) : null}
         {canAbort(flow.status) && !recovery.abort ? (
           <ActionButton
