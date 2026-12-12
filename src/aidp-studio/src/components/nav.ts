@@ -1,7 +1,7 @@
 import type { IconName } from './ui/Icon'
 
 export interface NavItem {
-  to: '/' | '/board' | '/inbox' | '/sessions' | '/unity' | '/budget' | '/memory' | '/art' | '/settings'
+  to: '/' | '/board' | '/inbox' | '/agents' | '/sessions' | '/unity' | '/budget' | '/memory' | '/art' | '/settings'
   label: string
   icon: IconName
   /** Second key of the `g` chord (`g b` opens the board). */
@@ -23,6 +23,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { to: '/', label: 'Accueil', icon: 'home', key: 'h' },
       { to: '/board', label: 'Board', icon: 'board', key: 'b' },
       { to: '/inbox', label: 'Inbox', icon: 'inbox', key: 'i', badge: 'inbox' },
+      { to: '/agents', label: 'Agents', icon: 'bot', key: 'g' },
       { to: '/sessions', label: 'Sessions', icon: 'sparkles', key: 'c' },
     ],
   },
