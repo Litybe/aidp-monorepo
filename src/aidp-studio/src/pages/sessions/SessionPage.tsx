@@ -20,6 +20,7 @@ import { SessionTerminal } from './SessionTerminal'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
+import { useIsWidePanel } from '../../lib/media'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen } from './SessionSidePanel'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
@@ -317,7 +318,11 @@ export function SessionConversation({
   const session = info.data
   const activity = useSessionActivity(id, isLive(session?.status))
   const changes = useSessionChanges(id, isLive(session?.status))
-  const [panelOpen, togglePanel] = useSidePanelOpen()
+  const isWidePanel = useIsWidePanel()
+  const [desktopOpen, toggleDesktop] = useSidePanelOpen()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const panelOpen = isWidePanel ? desktopOpen : drawerOpen
+  const togglePanel = () => (isWidePanel ? toggleDesktop() : setDrawerOpen((value) => !value))
   const [now, setNow] = useState(0)
   const hasActivity = (activity.data?.total ?? 0) > 0
   useEffect(() => {
@@ -461,7 +466,18 @@ export function SessionConversation({
       </div>
       <Composer sessionId={id} status={session.status} agent={agent} model={model} busy={busy} onStop={() => interrupt.run()} />
         </div>
-        {compact || !panelOpen ? null : <SessionSidePanel git={git} activity={activity.data} now={now} lines={stream.lines} files={changes.data?.files ?? []} sessionId={id} />}
+        {compact || !panelOpen ? null : (
+          <SessionSidePanel
+            git={git}
+            activity={activity.data}
+            now={now}
+            lines={stream.lines}
+            files={changes.data?.files ?? []}
+            sessionId={id}
+            drawer={!isWidePanel}
+            onClose={() => setDrawerOpen(false)}
+          />
+        )}
       </div>
     </div>
   )
