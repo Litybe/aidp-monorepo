@@ -1,6 +1,6 @@
 ---
 name: merge-review
-description: Last review of a pull request before it merges, when nobody may look at it afterwards. Advice only: says `done` (mergeable automatically) or `not-ready` on the head commit from the diff, the evidence already on the PR and what moved since. Used by the `merge-review` pipeline of aidp; never by the review ⇄ fix loops. It never triggers a fix.
+description: "Final review before a PR merges, nobody reading after. Advice only: done or not-ready on head commit. Never a fix loop."
 ---
 
 # merge-review
