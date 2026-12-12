@@ -46,6 +46,7 @@ function Layout() {
   const [palette, setPalette] = useState(false)
   const [runDialog, setRunDialog] = useState(false)
   const fullScreen = mobile && /^\/sessions\/[^/]+/.test(pathname)
+  const edgeToEdge = pathname === '/' || pathname === '/board'
   useEffect(prefetchMainPagesWhenIdle, [])
   useGlobalShortcuts({
     openPalette: () => setPalette(true),
@@ -65,7 +66,7 @@ function Layout() {
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {fullScreen ? null : <TopBar />}
-        <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : 'overflow-auto p-3 md:p-6'}`}>
+        <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : edgeToEdge ? 'flex flex-col overflow-auto p-3 md:p-0' : 'overflow-auto p-3 md:p-6'}`}>
           {unreachable ? <UnreachablePage /> : <Outlet />}
         </main>
         <ProviderUsageBar />

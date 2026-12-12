@@ -1,175 +1,200 @@
 import { Link } from '@tanstack/react-router'
 import { memo, useMemo } from 'react'
-import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useInbox, useTickets } from '../../api/f1queries'
-import { useDispatcherBudget, useLastRateLimit, useProjects } from '../../api/queries'
-import type { DispatcherBudget, Ticket } from '../../api/types'
+import { apiPost, gateDecision, routes, stepChoices, useApiAction } from '../../api/actions'
+import { useFlow, useInbox, useTicketCostMap, useTickets, type TicketCosts } from '../../api/f1queries'
+import { useDispatcherBudget, useDispatcherPaused, useLastRateLimit, useSubscriptionQuotas } from '../../api/queries'
+import type { DispatcherBudget, FlowDecision, InboxEntry, Ticket } from '../../api/types'
 import type { UnityStatus } from '../../api/types/unity'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { Async } from '../../components/Async'
-import { Gauge } from '../../components/Gauge'
-import { QuotasCard } from '../../components/QuotasCard'
 import { StatusDot } from '../../components/StatusDot'
-import { Card } from '../../components/ui/Card'
-import { BUTTON, DOT_TONE, type Tone } from '../../components/ui/classes'
+import { StatusIcon } from '../../components/StatusIcon'
+import { BUTTON } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
-import { Icon, type IconName } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { Pill } from '../../components/ui/Pill'
-import { gaugeInputs } from '../../lib/gauge'
-import { formatDateTime } from '../../lib/format'
-import { COLUMN_TONE, routeInfo, routeOf, ticketNumber } from '../board/columns'
-import { ElapsedLabel } from '../board/TicketCard'
+import { formatDateTime, formatUsd } from '../../lib/format'
+import { computeGauge, gaugeInputs, resetLabel, RESET_PASSED, type GaugeLevel } from '../../lib/gauge'
+import { resetIn } from '../../lib/quotas'
+import { useTicker } from '../../realtime/context'
+import { blockedReason, displayTitle, ticketNumber } from '../board/columns'
+import { costLabel, ElapsedLabel } from '../board/TicketCard'
 import { groupInbox, inboxTotal } from '../inbox/groups'
-import { groupRows, GROUPS } from '../inbox/items'
+import { keyOf, QuestionItem } from '../inbox/items'
 import { ticketLabel, useUnityStatus } from '../unity/queries'
-import { pipelineSegments, type Summary, summarize } from './summary'
+import { summarize } from './summary'
 
 const NO_TICKETS: never[] = []
 const NO_ENTRIES: never[] = []
-/** Inbox rows shown on the home page before « Tout voir ». */
+const ALL_COSTS = (costs: TicketCosts) => costs
+const selectBudget = (budget: DispatcherBudget) => budget
+/** Inbox rows shown on the home page before « Voir l'inbox ». */
 export const HOME_INBOX_MAX = 5
+const QUEUE_MAX = 8
 
-const TILE_TONE: Record<Tone, string> = {
-  ok: 'text-ok',
-  warn: 'text-accent',
-  danger: 'text-err',
-  muted: 'text-ink',
-  accent: 'text-accent',
-  violet: 'text-ink-muted',
-}
-
-interface TileProps {
-  label: string
-  value: number
-  icon: IconName
-  tone: Tone
-  to: '/board' | '/inbox'
-  hint?: string
-}
-
-/** One number that matters, as a link to the page that acts on it. */
-const Tile = memo(function Tile({ label, value, icon, tone, to, hint }: TileProps) {
-  const quiet = value === 0
+function SectionHeader({ title, count, right }: { title: string; count?: number; right?: React.ReactNode }) {
   return (
-    <Link
-      to={to}
-      className="group flex flex-col gap-1 rounded-card border border-line bg-card p-3.5 hover:border-line-strong hover:bg-raised"
-      aria-label={`${label} : ${value}`}
-    >
-      <span className="flex items-center justify-between text-xs text-ink-faint">
-        {label}
-        <Icon name={icon} size={15} className="text-ink-faint group-hover:text-ink-muted" />
-      </span>
-      <span className={`font-pixel text-2xl font-medium tabular-nums leading-none ${quiet ? 'text-ink-faint' : TILE_TONE[tone]}`}>{value}</span>
-      {hint ? <span className="text-[0.6875rem] text-ink-faint">{hint}</span> : null}
-    </Link>
+    <header className="flex items-baseline gap-2 border-b border-line pb-1.5">
+      <h2 className="text-[13.5px] font-semibold text-ink">{title}</h2>
+      {count !== undefined ? <span className="font-pixel text-xs font-medium text-ink-faint tabular-nums">{count}</span> : null}
+      {right ? <span className="ml-auto text-xs text-ink-faint">{right}</span> : null}
+    </header>
   )
-})
-
-/** The ten columns as one bar: how the work is spread, at a glance. Static divs, no chart library. */
-const Pipeline = memo(function Pipeline({ summary }: { summary: Summary }) {
-  const segments = pipelineSegments(summary)
-  return (
-    <Card title="Pipeline" icon="board" aside={<Link to="/board" className="text-xs text-accent hover:underline">Ouvrir le board</Link>}>
-      {segments.length === 0 ? (
-        <p className="text-xs text-ink-faint">Aucun ticket visible.</p>
-      ) : (
-        <>
-          <div className="flex h-2 w-full gap-px overflow-hidden rounded-xs bg-raised" role="img" aria-label="Répartition des tickets par colonne">
-            {segments.map((segment) => (
-              <div key={segment.id} className={`h-full ${DOT_TONE[COLUMN_TONE[segment.id]]}`} style={{ width: `${segment.percent}%` }} title={`${segment.label} : ${segment.count}`} />
-            ))}
-          </div>
-          <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
-            {segments.map((segment) => (
-              <li key={segment.id} className="flex items-center gap-1.5 text-ink-muted">
-                <span aria-hidden="true" className={`size-2 rounded-full ${DOT_TONE[COLUMN_TONE[segment.id]]}`} />
-                {segment.label}
-                <span className="font-semibold text-ink tabular-nums">{segment.count}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </Card>
-  )
-})
-
-const FLOW_STATUS: Record<string, { label: string; tone: Tone }> = {
-  running: { label: 'en cours', tone: 'accent' },
-  pausing: { label: 'mise en pause', tone: 'muted' },
-  waiting_human: { label: 'décision attendue', tone: 'warn' },
-  waiting_external: { label: 'attend un hôte', tone: 'muted' },
 }
 
-const ActiveRow = memo(function ActiveRow({ ticket }: { ticket: Ticket }) {
+const ActiveRow = memo(function ActiveRow({ ticket, cost }: { ticket: Ticket; cost: string }) {
   const flow = ticket.flowSummary
   const pause = useApiAction(() => (flow ? apiPost(routes.flowPause(flow.flowKey)) : Promise.resolve()))
   if (!flow) return null
-  const route = routeInfo(routeOf(ticket))
-  const status = FLOW_STATUS[flow.status] ?? { label: flow.status, tone: 'muted' as Tone }
+  const waiting = flow.status === 'waiting_human'
+  const stepLabel = waiting ? 'décision attendue' : flow.stepId ?? flow.phase ?? flow.status
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-      <span className="w-6 text-center font-mono text-xs text-ink-faint" title={route.label}>
-        {route.icon}
-      </span>
-      <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
-        <span className="font-mono text-xs text-ink-faint">{ticketNumber(ticket)}</span> {ticket.summary}
-      </Link>
-      {flow.stepId ? <span className="font-mono text-xs text-ink-muted">{flow.stepId}</span> : null}
-      {flow.startedAt ? (
-        <span className="flex items-center gap-1 text-xs text-ink-faint">
-          <Icon name="clock" size={12} />
-          <ElapsedLabel startedAt={flow.startedAt} />
-        </span>
-      ) : null}
-      <Pill tone={status.tone} dot>
-        {status.label}
-      </Pill>
-      {flow.status === 'running' ? <ActionButton label="Pause du flow" onRun={() => pause.run()} /> : null}
+    <li className="flex flex-col">
+      <div className="flex h-[38px] items-center gap-3 rounded-sm px-2 hover:bg-card">
+        <StatusIcon status={waiting ? 'human' : 'running'} size={12} />
+        <span className="w-12 shrink-0 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
+        <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
+          {displayTitle(ticket.summary)}
+        </Link>
+        <span className="hidden max-w-40 truncate text-xs text-ink-muted sm:inline">{stepLabel}</span>
+        {flow.startedAt ? (
+          <span className="w-14 shrink-0 text-right font-mono text-xs text-ink-muted tabular-nums">
+            <ElapsedLabel startedAt={flow.startedAt} />
+          </span>
+        ) : null}
+        {cost ? <span className="hidden w-16 shrink-0 text-right font-mono text-xs text-ink tabular-nums md:inline">{cost}</span> : null}
+        {flow.status === 'running' ? <ActionButton label="Pause du flow" onRun={() => pause.run()} /> : null}
+      </div>
       <FeedbackLine feedback={pause.feedback} />
     </li>
   )
 })
 
-const selectBudget = (budget: DispatcherBudget) => budget
-const VERDICT: Record<string, { label: string; tone: Tone }> = {
-  allow: { label: 'lancements autorisés', tone: 'ok' },
-  conservative: { label: 'prudent', tone: 'warn' },
-  wait: { label: 'attend une fenêtre', tone: 'warn' },
-  paused: { label: 'dispatcher en pause', tone: 'danger' },
-  '': { label: 'pas encore de tick', tone: 'muted' },
+function DecisionRow({ decision, approve, reject }: { decision: FlowDecision; approve: string; reject?: string }) {
+  const inbox = useFlow(decision.key).data?.inbox
+  const choices = stepChoices(inbox, decision.stepId)
+  const post = useApiAction((verb: 'approve' | 'reject') => {
+    const request = gateDecision(decision.key, decision.stepId, verb === 'approve', choices)
+    return apiPost(request.path, request.body)
+  })
+  return (
+    <li className="flex flex-col">
+      <div className="flex min-h-[38px] items-center gap-3 rounded-sm px-2 hover:bg-card">
+        <StatusIcon status="success" size={12} />
+        <span className="w-12 shrink-0 font-mono text-xs text-ink-muted">{decision.key}</span>
+        <Link to="/issue/$key" params={{ key: decision.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
+          {decision.entry.title}
+        </Link>
+        <span className="hidden truncate font-mono text-xs text-ink-faint sm:inline">{decision.stepId}</span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <ActionButton label={approve} tone="primary" onRun={() => post.run('approve')} />
+          {reject ? <ActionButton label={reject} tone="danger" confirm={`${reject} ${decision.key} ?`} onRun={() => post.run('reject')} /> : null}
+        </span>
+      </div>
+      <FeedbackLine feedback={post.feedback} />
+    </li>
+  )
 }
 
-const BudgetCard = memo(function BudgetCard() {
+function BlockedRow({ ticket }: { ticket: Ticket }) {
+  const post = useApiAction(() =>
+    apiPost(routes.ticketStatus(ticket.key), { status: 'todo', reason: 'débloquée depuis l’Accueil' }),
+  )
+  const reason = blockedReason(ticket)
+  return (
+    <li className="flex flex-col">
+      <div className="flex min-h-[38px] items-center gap-3 rounded-sm px-2 hover:bg-card">
+        <StatusIcon status="failure" size={12} />
+        <span className="w-12 shrink-0 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
+        <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
+          {displayTitle(ticket.summary)}
+        </Link>
+        {reason ? <span className="hidden max-w-44 truncate text-xs text-err sm:inline">{reason}</span> : null}
+        <ActionButton label="Remettre prête" tone="primary" onRun={() => post.run()} />
+      </div>
+      <FeedbackLine feedback={post.feedback} />
+    </li>
+  )
+}
+
+function OtherRow({ entry }: { entry: InboxEntry }) {
+  return (
+    <li className="flex min-h-[38px] items-center gap-3 rounded-sm px-2 hover:bg-card">
+      <StatusIcon status="pending" size={12} />
+      <span className="min-w-0 flex-1 truncate text-ink">{entry.title}</span>
+      {entry.detail ? <span className="truncate text-xs text-ink-faint">{entry.detail}</span> : null}
+    </li>
+  )
+}
+
+function QuotaMeter({ label, percent, level, sub }: { label: string; percent: number | null; level: GaugeLevel; sub: string }) {
+  const hi = level === 'warn' || level === 'danger'
+  const value = percent ?? 0
+  return (
+    <div className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-0.5 py-1.5">
+      <span className="text-[12.5px] text-ink">{label}</span>
+      <span className="text-right font-mono text-xs text-ink tabular-nums">
+        {percent === null ? '—' : `${percent} % utilisé`}
+        {level === 'danger' ? ' · attention' : ''}
+      </span>
+      <div
+        className="col-span-2 relative h-1.5 overflow-hidden rounded-xs bg-raised"
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={value}
+      >
+        <div className={`h-full rounded-xs ${hi ? 'bg-accent' : 'bg-ink-muted'}`} style={{ width: `${value}%` }} />
+      </div>
+      <span className="col-span-2 text-[11.5px] text-ink-faint">{sub}</span>
+    </div>
+  )
+}
+
+function ClaudeQuotaRow({ label, utilization, resetsAtMs, limit }: { label: string; utilization: number | null; resetsAtMs: number | null; limit: number }) {
+  const reset = useTicker((nowMs) => resetLabel(resetsAtMs, nowMs))
+  const model = computeGauge({ utilization, resetsAtMs, limit }, reset === RESET_PASSED)
+  return <QuotaMeter label={label} percent={model.percent} level={model.level} sub={reset} />
+}
+
+const QuotasSection = memo(function QuotasSection() {
   const budget = useDispatcherBudget(selectBudget)
   const needsHistory = budget.isSuccess && budget.data.live === null
   const history = useLastRateLimit(needsHistory)
   const inputs = gaugeInputs(budget.data, needsHistory ? history.data : null)
-  const verdict = budget.data?.verdict
-  const paused = verdict?.verdict === 'paused'
-  const dispatcher = useApiAction((verb: 'pause' | 'resume') => apiPost(routes.dispatcher(verb)))
-  const meaning = VERDICT[verdict?.verdict ?? ''] ?? { label: verdict?.verdict ?? '', tone: 'muted' as Tone }
+  const quotas = useSubscriptionQuotas()
+  const nowMs = useTicker((now) => Math.floor(now / 60_000) * 60_000)
+  const others = (quotas.data ?? []).filter((q) => q.subscription !== 'claude')
+
   return (
-    <Card title="Budget" icon="budget" aside={<Link to="/budget" className="text-xs text-accent hover:underline">Détail</Link>}>
-      <div className="flex flex-col gap-4">
-        <Gauge label="5h" source={inputs.source} large {...inputs.fiveHour} />
-        <Gauge label="7j" source={inputs.source} large {...inputs.sevenDay} />
-      </div>
-      {verdict ? (
-        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-          <Pill tone={meaning.tone} dot title={verdict.why || undefined}>
-            {meaning.label}
-          </Pill>
-          {verdict.maxLaunches > 0 && !paused ? <span className="text-xs text-ink-faint">{verdict.maxLaunches} lancement{verdict.maxLaunches > 1 ? 's' : ''} max</span> : null}
-          <span className="ml-auto">
-            <ActionButton label={paused ? 'Reprendre le dispatcher' : 'Pause du dispatcher'} tone={paused ? 'primary' : 'neutral'} onRun={() => dispatcher.run(paused ? 'resume' : 'pause')} />
-          </span>
-          <FeedbackLine feedback={dispatcher.feedback} />
-        </div>
-      ) : null}
-    </Card>
+    <section aria-label="Quotas" className="flex flex-col gap-1">
+      <SectionHeader
+        title="Quotas"
+        right={
+          <Link to="/budget" className="hover:text-accent">
+            Fenêtres glissantes
+          </Link>
+        }
+      />
+      <ClaudeQuotaRow label="Claude · 5 h" {...inputs.fiveHour} />
+      <ClaudeQuotaRow label="Claude · 7 j" {...inputs.sevenDay} />
+      {others.map((quota) => {
+        const name = quota.subscription === 'antigravity' ? 'Antigravity' : quota.subscription
+        const rows = [
+          { suffix: '5 h', win: quota.fiveHour },
+          { suffix: '7 j', win: quota.weekly },
+        ].filter((r): r is { suffix: string; win: NonNullable<typeof quota.fiveHour> } => r.win !== null)
+        return rows.map(({ suffix, win }) => (
+          <QuotaMeter
+            key={`${quota.subscription}-${suffix}`}
+            label={`${name} · ${suffix}`}
+            percent={win.usedPercent}
+            level={win.level === 'critical' ? 'danger' : win.level}
+            sub={resetIn(win.resetsAt, nowMs)}
+          />
+        ))
+      })}
+    </section>
   )
 })
 
@@ -177,25 +202,15 @@ function UnityBody({ status }: { status: UnityStatus }) {
   const compile = status.lastCompile
   const holder = status.lock.held ? status.lock.holder : null
   return (
-    <dl className="grid grid-cols-[5.5rem_1fr] gap-y-2 text-xs">
+    <dl className="mt-2 grid grid-cols-[70px_1fr] gap-x-2 gap-y-1.5 text-xs">
       <dt className="text-ink-faint">Éditeur</dt>
       <dd className="flex items-center gap-2 text-ink">
         <StatusDot tone={status.editor.running ? 'ok' : 'muted'} />
         {status.editor.running ? 'ouvert' : 'fermé'}
       </dd>
       <dt className="text-ink-faint">Verrou</dt>
-      <dd className="text-ink">
-        {status.lock.held ? (
-          holder ? (
-            <>
-              {ticketLabel(holder.ticketKey)} <span className="text-ink-faint">· {holder.stepId}</span>
-            </>
-          ) : (
-            'pris, détenteur inconnu'
-          )
-        ) : (
-          'libre'
-        )}
+      <dd className="truncate text-ink">
+        {status.lock.held ? (holder ? `${ticketLabel(holder.ticketKey)} · ${holder.stepId}` : 'pris, détenteur inconnu') : 'libre'}
       </dd>
       <dt className="text-ink-faint">Compile</dt>
       <dd className="flex items-center gap-2 text-ink">
@@ -213,58 +228,72 @@ function UnityBody({ status }: { status: UnityStatus }) {
   )
 }
 
-const UnityCard = memo(function UnityCard() {
+const UnitySection = memo(function UnitySection() {
   const query = useUnityStatus()
+  if (query.isError) return null
   return (
-    <Card title="Unity" icon="unity" aside={<Link to="/unity" className="text-xs text-accent hover:underline">Détail</Link>}>
+    <section aria-label="Unity">
+      <SectionHeader
+        title="Unity"
+        right={
+          <Link to="/unity" className="hover:text-accent">
+            Détail
+          </Link>
+        }
+      />
       <Async query={query} what="État de l'éditeur Unity">
         {(status) => <UnityBody status={status} />}
       </Async>
-    </Card>
+    </section>
   )
 })
 
 export default function HomePage() {
   const tickets = useTickets()
   const inbox = useInbox()
-  const projects = useProjects().data
+  const costs = useTicketCostMap(ALL_COSTS).data
+  const paused = useDispatcherPaused()
   const list = tickets.data ?? NO_TICKETS
   const entries = inbox.data ?? NO_ENTRIES
   const summary = useMemo(() => summarize(list), [list])
   const groups = useMemo(() => groupInbox(entries, list), [entries, list])
   const inboxCount = inboxTotal(groups)
-  const rows = useMemo(() => GROUPS.flatMap((group) => groupRows(groups, group.id)).slice(0, HOME_INBOX_MAX), [groups])
-  const project = projects?.[0]
+
+  const validationRows = useMemo(() => {
+    const rows: React.ReactNode[] = []
+    for (const item of groups.merges) rows.push(<DecisionRow key={keyOf(item)} decision={item} approve="Merger" />)
+    for (const entry of groups.questions) rows.push(<QuestionItem key={entry.sessionId ?? entry.fingerprint ?? entry.title} entry={entry} />)
+    for (const item of groups.budget) rows.push(<DecisionRow key={keyOf(item)} decision={item} approve="Autoriser" reject="Refuser" />)
+    for (const item of groups.decisions) rows.push(<DecisionRow key={keyOf(item)} decision={item} approve="Approuver" reject="Rejeter" />)
+    for (const ticket of groups.blocked) rows.push(<BlockedRow key={ticket.key} ticket={ticket} />)
+    for (const entry of groups.others) rows.push(<OtherRow key={entry.fingerprint ?? `${entry.kind}-${rows.length}`} entry={entry} />)
+    return rows.slice(0, HOME_INBOX_MAX)
+  }, [groups])
+
+  const queueTickets = useMemo(
+    () => [...summary.board.queued, ...summary.board.ready].slice(0, QUEUE_MAX),
+    [summary.board.queued, summary.board.ready],
+  )
+  const queueTotal = summary.board.queued.length + summary.board.ready.length
+
+  const activeCostTotal = useMemo(() => {
+    if (!costs) return 0
+    return summary.active.reduce((sum, t) => sum + (costs[t.key]?.costUsd ?? 0), 0)
+  }, [costs, summary.active])
+
   return (
-    <div className="flex w-full flex-col gap-5">
-      <PageHeader title="Accueil" subtitle={project ? `${project.name} · ${summary.total} tickets suivis` : `${summary.total} tickets suivis`} />
-      {tickets.isError ? <p className="text-err">Tickets illisibles : {tickets.error.message}</p> : null}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Tile label="À décider" value={inboxCount} icon="inbox" tone="warn" to="/inbox" hint="merges, questions, blocages" />
-        <Tile label="En cours" value={summary.active.length} icon="bolt" tone="accent" to="/board" hint={summary.waiting > 0 ? `${summary.waiting} attend${summary.waiting > 1 ? 'ent' : ''} une décision` : 'flows actifs'} />
-        <Tile label="À merger" value={summary.counts.merge} icon="merge" tone="ok" to="/board" hint="PR prêtes" />
-        <Tile label="Bloquées" value={summary.counts.blocked + summary.counts.triage} icon="alert" tone="danger" to="/board" hint="bloquées et triage" />
-        <Tile label="Prêtes" value={summary.counts.ready + summary.counts.queued} icon="play" tone="muted" to="/board" hint="prêtes et en file" />
-      </div>
-      <Pipeline summary={summary} />
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <Card
-            title="À décider"
-            icon="inbox"
-            label="À décider"
-            aside={
-              <Link to="/inbox" className="text-xs text-accent hover:underline">
-                {inboxCount > HOME_INBOX_MAX ? `Tout voir (${inboxCount})` : 'Inbox'}
-              </Link>
-            }
-          >
-            {inbox.isPending ? <p className="text-xs text-ink-faint">Chargement…</p> : null}
-            {inbox.isSuccess && inboxCount === 0 ? <EmptyState compact title="Rien n'attend de décision." /> : null}
-            {rows.length > 0 ? <ul className="space-y-2">{rows}</ul> : null}
-          </Card>
-          <Card title="En cours" icon="bolt" label="En cours" aside={`${summary.active.length}`}>
-            {tickets.isPending ? <p className="text-xs text-ink-faint">Chargement…</p> : null}
+    <div className="flex min-h-full w-full flex-col">
+      <PageHeader title="Accueil" />
+      {tickets.isError ? <p className="px-4 pt-3 text-err">Tickets illisibles : {tickets.error.message}</p> : null}
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="flex min-w-0 flex-col gap-4 px-4 py-3">
+          <section aria-label="Runs en cours" className="flex flex-col">
+            <SectionHeader
+              title="Runs en cours"
+              count={summary.active.length}
+              right={activeCostTotal > 0 ? <>Coût actif <span className="font-mono text-ink-muted">{formatUsd(activeCostTotal)}</span></> : undefined}
+            />
+            {tickets.isPending ? <p className="py-2 text-xs text-ink-faint">Chargement…</p> : null}
             {tickets.isSuccess && summary.active.length === 0 ? (
               <EmptyState compact icon="play" title="Aucun flow actif.">
                 <Link to="/board" className={`${BUTTON} mt-1`}>
@@ -272,15 +301,68 @@ export default function HomePage() {
                 </Link>
               </EmptyState>
             ) : null}
-            {summary.active.length > 0 ? <ul className="divide-y divide-line">{summary.active.map((ticket) => <ActiveRow key={ticket.key} ticket={ticket} />)}</ul> : null}
-          </Card>
+            {summary.active.length > 0 ? (
+              <ul>
+                {summary.active.map((ticket) => {
+                  const c = costs?.[ticket.key]
+                  const costStr = c?.costUsd ? formatUsd(c.costUsd) : costLabel(c)
+                  return <ActiveRow key={ticket.key} ticket={ticket} cost={costStr} />
+                })}
+              </ul>
+            ) : null}
+          </section>
+
+          <section aria-label="Tickets à valider" className="flex flex-col">
+            <SectionHeader
+              title="Tickets à valider"
+              count={inboxCount}
+              right={
+                <Link to="/inbox" className="hover:text-accent">
+                  {inboxCount > HOME_INBOX_MAX ? `Voir l'inbox (${inboxCount})` : 'Inbox'}
+                </Link>
+              }
+            />
+            {inbox.isPending ? <p className="py-2 text-xs text-ink-faint">Chargement…</p> : null}
+            {inbox.isSuccess && inboxCount === 0 ? <EmptyState compact title="Rien n'attend de décision." /> : null}
+            {validationRows.length > 0 ? <ul className="divide-y divide-line/60">{validationRows}</ul> : null}
+          </section>
+
+          <section aria-label="File d'attente" className="flex flex-col">
+            <SectionHeader
+              title="File d'attente"
+              count={queueTotal}
+              right={paused ? 'Dispatcher en pause · rien ne démarre' : undefined}
+            />
+            {queueTickets.length === 0 ? (
+              <p className="py-2 text-xs text-ink-faint">Aucun ticket en attente.</p>
+            ) : (
+              <ul>
+                {queueTickets.map((ticket) => {
+                  const costStr = costLabel(costs?.[ticket.key])
+                  return (
+                    <li key={ticket.key} className="flex h-[34px] items-center gap-3 rounded-sm px-2 hover:bg-card">
+                      <StatusIcon status="pending" size={12} />
+                      <span className="w-12 shrink-0 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
+                      <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
+                        {displayTitle(ticket.summary)}
+                      </Link>
+                      {ticket.priority ? <span className="font-mono text-xs text-ink-muted">{ticket.priority}</span> : null}
+                      {costStr ? <span className="w-16 shrink-0 text-right font-mono text-xs text-ink-muted tabular-nums">{costStr}</span> : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
         </div>
-        <div className="flex min-w-0 flex-col gap-5">
-          <BudgetCard />
-          <QuotasCard />
-          <UnityCard />
-        </div>
+
+        <aside className="flex min-w-0 flex-col gap-4 border-t border-line bg-panel px-4 py-3 lg:border-t-0 lg:border-l">
+          <QuotasSection />
+          <UnitySection />
+        </aside>
       </div>
     </div>
   )
 }
+
+
