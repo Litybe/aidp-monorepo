@@ -9,7 +9,7 @@ import { BrowseButton } from '../../components/BrowseButton'
 import { BUTTON_DANGER, INPUT } from '../../components/ui/classes'
 import { formatDateTime } from '../../lib/format'
 import { useGeneralDraft, type GeneralKey } from './generalDraft'
-import { BTN, ChipInput, Errors, FIELD } from './providersParts'
+import { BTN, Errors, FIELD } from './providersParts'
 import { useGeneral, useSaveGeneral } from './queries'
 import { Field, Group, ReadOnlyRow, SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 
