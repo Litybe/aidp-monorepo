@@ -1,6 +1,7 @@
 use super::*;
 use crate::models::enums::agent_executor::AgentExecutor;
 use aidp_core::clock::SystemClock;
+use aidp_flows::FAILURE_REASON_OUTPUT;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const ANY_KEY: &str = "KEY-1";
@@ -237,3 +238,23 @@ fn read_capped_keeps_the_characters_before_a_mid_character_cut() {
     let text = read_capped(&mut input.as_bytes(), 5);
     assert_eq!(text, "éé\u{FFFD}");
 }
+
+/// A failed native run hands its reason to the flow; a done one carries none.
+#[test]
+fn native_failed_run_reports_its_reason_in_the_outputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut view = native_view(NativeRunStatus::Failed, dir.path());
+    view.reason = Some(NATIVE_FAILURE_REASON.to_string());
+    let SessionState::Ended { outputs, .. } = native_session_state(&view) else {
+        panic!("a failed run must end");
+    };
+    assert_eq!(outputs[FAILURE_REASON_OUTPUT], json!(NATIVE_FAILURE_REASON));
+    let mut done = native_view(NativeRunStatus::Done, dir.path());
+    done.reason = Some(NATIVE_FAILURE_REASON.to_string());
+    let SessionState::Ended { outputs, .. } = native_session_state(&done) else {
+        panic!("a done run must end");
+    };
+    assert!(!outputs.contains_key(FAILURE_REASON_OUTPUT));
+}
+
+const NATIVE_FAILURE_REASON: &str = "executor: session failed: Hermes CLI stopped answering";

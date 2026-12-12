@@ -38,7 +38,7 @@ pub const RESERVED_ENV_PREFIXES: [&str; 1] = ["HERMES_"];
 /// How long a process may print nothing at startup.
 pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a process that started may stay silent before its turn is failed.
-pub const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+pub const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
 /// How long the pump keeps reading after the CLI itself exited, for a grandchild holding stdout.
 pub const EXIT_GRACE: Duration = Duration::from_secs(2);
 /// How long a process may take to exit after its input was closed, before it is killed.
