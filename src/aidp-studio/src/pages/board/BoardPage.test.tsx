@@ -166,4 +166,15 @@ describe('BoardPage', () => {
     expect(rendered.length).toBeGreaterThan(0)
     expect(rendered.length).toBeLessThan(many.length)
   })
+
+  it('opens the right panel when selecting a ticket with session and disabled diff actions', async () => {
+    mockApi({ 'GET /tickets': { body: [ready] }, 'GET /queue': { body: [] } })
+    renderPage(BoardPage)
+    fireEvent.click(await screen.findByRole('button', { name: /#12.*Dash en l’air/ }))
+    const panel = screen.getByRole('complementary', { name: 'Détails #12' })
+    expect(within(panel).getByRole('link', { name: 'Ouvrir la session' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Voir le diff' })).toBeDisabled()
+    fireEvent.click(within(panel).getByRole('button', { name: 'Fermer le panneau' }))
+    expect(screen.queryByRole('complementary', { name: 'Détails #12' })).not.toBeInTheDocument()
+  })
 })
