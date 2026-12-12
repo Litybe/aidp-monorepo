@@ -211,7 +211,7 @@ describe('NewSessionDialog', () => {
       'POST /remote-sessions': { body: remote({}) },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle session' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Session distante' }))
     expect(await screen.findByText(/GitHub indisponible/)).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: /Pixelhood/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
@@ -228,7 +228,7 @@ describe('NewSessionDialog', () => {
       'POST /remote-sessions': { body: remote({ projectId: 'p9' }) },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle session' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Session distante' }))
     expect(screen.queryByRole('button', { name: /me\/pixelhood/ })).toBeNull()
     fireEvent.click(await screen.findByRole('button', { name: /me\/secret.*privé/ }))
     fireEvent.change(screen.getByLabelText('Nom de la session (facultatif)'), { target: { value: 'Ma session' } })
