@@ -19,7 +19,8 @@ function emit(next: readonly Toast[]): void {
 /** A discreet message that leaves by itself after 5 s (one timeout per toast, no interval). */
 export function showToast(text: string, options?: { undo?: () => void }): void {
   const id = nextId++
-  emit([...toasts, { id, text, undo: options?.undo }])
+  const toast: Toast = options?.undo ? { id, text, undo: options.undo } : { id, text }
+  emit([...toasts, toast])
   setTimeout(() => dismissToast(id), TOAST_MS)
 }
 
