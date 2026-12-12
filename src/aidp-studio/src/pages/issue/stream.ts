@@ -25,6 +25,8 @@ interface Block {
 
 /** A tool input or result kept for the expanded view is cut here. */
 export const TOOL_DETAIL_CHARS = 4000
+/** A result is kept longer so a JSON one still parses for the readable view. */
+const RESULT_CHARS = 20000
 /** Tools that start a sub-agent: Claude `Task` / `Agent`, Hermes `delegate_task`. */
 const AGENT_TOOLS = new Set(['Task', 'Agent', 'delegate_task'])
 const READ_TOOLS = new Set(['Read', 'read_file'])
@@ -68,7 +70,7 @@ export function toolLine(name: string, input: unknown, id?: string, parent?: str
   const { role, label } = describeTool(name, input)
   const text = role === 'tool' ? summariseTool(name, input) : `${name} · ${label}`
   const json = JSON.stringify(input ?? null, null, 2) ?? ''
-  const tool: ToolCall = { id, name, role, label, inputText: clip(json, TOOL_DETAIL_CHARS) }
+  const tool: ToolCall = { id, name, role, label, inputText: clip(json, TOOL_DETAIL_CHARS), input }
   return { kind: 'tool', text, tool, todos: todosOf(name, input), parent }
 }
 
@@ -79,7 +81,7 @@ export function resultOfEvent(data: unknown): { id: string; result: NonNullable<
   if (event?.['kind'] !== 'tool_result' || !id) return null
   const content = event['content']
   const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map((block) => stringOf(asRecord(block)?.['text'])).join('\n') : (JSON.stringify(content ?? '') ?? '')
-  return { id, result: { text: clip(text, TOOL_DETAIL_CHARS), isError: event['isError'] === true } }
+  return { id, result: { text: clip(text, RESULT_CHARS), isError: event['isError'] === true } }
 }
 
 /** Model id of a recorded `system` `init` frame (what the agent really runs, e.g. `claude-sonnet-5-5`), else null. */

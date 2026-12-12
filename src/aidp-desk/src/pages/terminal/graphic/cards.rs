@@ -2,6 +2,7 @@
 use super::model::{self, Ask, Node, QuestionCard, ToolCard};
 use super::pics::Pics;
 use super::style::View;
+use super::toolview::{input_rows, result_rows, Row, Tone};
 use crate::realtime::summarise_tool;
 use crate::theme::conv;
 use egui::collapsing_header::CollapsingState;
@@ -10,8 +11,7 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_phosphor::regular as ph;
 use serde_json::Value;
 
-const MAX_INPUT: usize = 3000;
-const MAX_RESULT: usize = 4000;
+const MAX_RESULT: usize = 20000;
 
 fn clip(s: &str, max: usize) -> String {
     if s.chars().count() > max {
@@ -89,9 +89,45 @@ fn status(ui: &mut Ui, t: &ToolCard) {
     ui.painter().circle_filled(rect.center(), 3.0, color);
 }
 
-/// Input then result of a call, in a mono block.
+/// `label  value` lines: a code value in a mono block, a long text wrapped.
+fn rows(ui: &mut Ui, v: &View, rows: &[Row], error: bool) {
+    for r in rows {
+        let color = match r.tone {
+            Some(Tone::Ok) => conv::OK,
+            Some(Tone::Err) => conv::ERR,
+            None if error => conv::ERR,
+            None => conv::INK,
+        };
+        ui.horizontal_top(|ui| {
+            if !r.label.is_empty() {
+                ui.add(egui::Label::new(mono(v, r.label.as_str(), conv::INK_FAINT)));
+            }
+            let text = r.text.as_str();
+            if r.code {
+                egui::Frame::new()
+                    .fill(conv::RAISED)
+                    .corner_radius(conv::R_SM)
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(mono(v, text, color))
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
+            } else {
+                ui.add(
+                    egui::Label::new(v.txt(text).color(color))
+                        .wrap()
+                        .selectable(true),
+                );
+            }
+        });
+    }
+}
+
+/// Input then result of a call, as readable rows.
 fn tool_panel(ui: &mut Ui, v: &View, t: &ToolCard) {
-    let pretty = serde_json::to_string_pretty(&t.input).unwrap_or_default();
     egui::Frame::new()
         .fill(conv::PANEL)
         .stroke(egui::Stroke::new(1.0, conv::LINE))
@@ -99,14 +135,10 @@ fn tool_panel(ui: &mut Ui, v: &View, t: &ToolCard) {
         .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(
-                egui::Label::new(mono(v, clip(&pretty, MAX_INPUT), conv::INK_MUTED))
-                    .selectable(true),
-            );
+            rows(ui, v, &input_rows(&t.input), false);
             if let Some((r, e)) = &t.result {
                 ui.separator();
-                let col = if *e { conv::ERR } else { conv::INK };
-                ui.add(egui::Label::new(mono(v, clip(r, MAX_RESULT), col)).selectable(true));
+                rows(ui, v, &result_rows(&clip(r, MAX_RESULT)), *e);
             }
         });
 }
