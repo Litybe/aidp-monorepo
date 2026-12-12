@@ -42,7 +42,7 @@ export function permissionOf(questions: readonly AskQuestion[]): { question: str
 export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
   const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
   return (
-    <section className="s-scope space-y-2 rounded-md border border-accent bg-card p-3" aria-label="Demande d'autorisation">
+    <section className="space-y-2 rounded-md border border-accent bg-card p-3" aria-label="Demande d'autorisation">
       <p className="flex items-center gap-2 text-sm font-medium text-ink">
         <Icon name="shield" size={16} className="text-accent" />
         L'agent demande l'autorisation d'utiliser un outil.
@@ -345,7 +345,7 @@ export function SessionConversation({
   const hasMeta = Boolean(git?.branch || git?.ci || git?.pr) || hasActivity
   const blocks = blocksOf(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...stream.lines] : stream.lines)
   return (
-    <div className={`s-scope flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
+    <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
         {compact ? null : (
           <Link to="/sessions" className={`${SBTN_ICON} -ml-1`} aria-label="Retour aux sessions" title="Retour aux sessions">

@@ -29,10 +29,10 @@ const CHIP =
   "relative inline-flex h-5 shrink-0 items-center gap-1 rounded-xs border border-line px-1.5 font-mono text-[11px] leading-none font-medium whitespace-nowrap transition-colors duration-120 after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] hover:border-line-strong"
 const CHIP_TONE: Record<ChipTone, string> = {
   neutral: 'text-ink-muted',
-  ok: 'text-s-ok',
-  err: 'text-s-err',
+  ok: 'text-ok',
+  err: 'text-err',
   run: 'text-accent',
-  merged: 'text-s-merged',
+  merged: 'text-ink-muted',
 }
 
 /** A 20 px badge of the header (branch, CI, PR, sub-agents): outline, icon and text, a link when it has a url. */
@@ -149,7 +149,7 @@ const STATE_VIEW: Record<string, { label: string; cls: string; live: boolean }> 
   waiting_user: { label: 'En attente de réponse', cls: 'text-accent', live: true },
   cancelling: { label: 'Annulation…', cls: 'text-ink-muted', live: true },
   done: { label: 'Terminée', cls: 'text-ink-muted', live: false },
-  failed: { label: 'Échec', cls: 'text-s-err', live: false },
+  failed: { label: 'Échec', cls: 'text-err', live: false },
   cancelled: { label: 'Annulée', cls: 'text-ink-muted', live: false },
   orphaned: { label: 'Interrompue', cls: 'text-ink-muted', live: false },
 }
