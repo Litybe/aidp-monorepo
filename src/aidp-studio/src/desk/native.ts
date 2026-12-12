@@ -1,0 +1,90 @@
+/** Desk native functions (Tauri shell, `window.__TAURI__`). Everything is a no-op outside the Desk build. */
+export interface Channel<T> {
+  onmessage: (message: T) => void
+}
+export interface Tauri {
+  core?: {
+    invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
+    Channel: new <T>() => Channel<T>
+  }
+  event?: { listen<T>(name: string, handler: (event: { payload: T }) => void): Promise<() => void> }
+  window?: { getCurrentWindow(): { setTitle(title: string): Promise<void> } }
+}
+/** The one typed access to the shell's global API; undefined outside the Desk build. (No import of `api/base`: it uses this.) */
+export const tauri = (): Tauri | undefined => (import.meta.env.MODE === 'desk' ? (window as unknown as { __TAURI__?: Tauri }).__TAURI__ : undefined)
+
+export const nativeAvailable = (): boolean => tauri()?.core !== undefined
+
+/** http(s) (also protocol-relative `//host`) and `mailto:` only: anything else (file:, javascript:) never reaches the system. */
+export const isExternalUrl = (href: string): boolean => /^((https?:)?\/\/|mailto:)/i.test(href.trim())
+
+/** Opens `url` in the system browser; false when it is not an external URL or the shell is absent. */
+export async function openExternal(url: string): Promise<boolean> {
+  const core = tauri()?.core
+  if (!core || !isExternalUrl(url)) return false
+  const u = url.trim()
+  await core.invoke('plugin:opener|open_url', { url: u.startsWith('//') ? `https:${u}` : u })
+  return true
+}
+
+/** Native folder dialog; null when cancelled or outside the Desk. */
+export async function pickFolder(): Promise<string | null> {
+  const picked = await tauri()?.core?.invoke<string | string[] | null>('plugin:dialog|open', { options: { directory: true, multiple: false } })
+  return (Array.isArray(picked) ? picked[0] : picked) ?? null
+}
+
+/** New Desk window on an in-app route such as `/terminals?attach=…`. */
+export async function openInNewWindow(route: string): Promise<void> {
+  await tauri()?.core?.invoke('open_window', { route })
+}
+
+export function setWindowTitle(title: string): void {
+  void tauri()?.window?.getCurrentWindow().setTitle(title).catch(() => undefined)
+}
+
+/** A path with spaces is quoted so it stays one word in a prompt. */
+export const quotePath = (path: string): string => (/\s/.test(path) ? `"${path}"` : path)
+
+/** Dropped files, as paths, reach the page as a `desk-drop` event (the composer inserts them). */
+export const DROP_EVENT = 'desk-drop'
+
+/** Keys that would reload the page or open the webview tools; ignored in the release build. */
+export const isReloadKey = (e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey'>): boolean => {
+  const k = e.key.toLowerCase()
+  return k === 'f5' || k === 'f12' || ((e.ctrlKey || e.metaKey) && (k === 'r' || (e.shiftKey && k === 'i')))
+}
+
+/** Once per page: external links, file drops, no reload and no native webview menu in release, and fresh terminals. */
+export function installDeskNative(): void {
+  const t = tauri()
+  if (!t?.core) return
+  // Shells left by the page this one replaced (a reload) are not reattached: drop them.
+  void t.core.invoke('term_close_all').catch(() => undefined)
+  document.addEventListener(
+    'click',
+    (e) => {
+      const link = e.target instanceof Element ? e.target.closest('a[href]') : null
+      const href = (link?.getAttribute('href') ?? '').trim()
+      if (!link || !isExternalUrl(href)) return
+      e.preventDefault()
+      void openExternal(href)
+    },
+    true,
+  )
+  const open = window.open.bind(window)
+  window.open = (url, ...rest) => {
+    if (typeof url === 'string' && isExternalUrl(url)) {
+      void openExternal(url)
+      return null
+    }
+    return open(url, ...rest)
+  }
+  void t.event?.listen<{ paths: string[] }>('tauri://drag-drop', (e) => {
+    if (e.payload.paths.length > 0) window.dispatchEvent(new CustomEvent(DROP_EVENT, { detail: e.payload.paths }))
+  })
+  if (import.meta.env.PROD) {
+    window.addEventListener('keydown', (e) => isReloadKey(e) && e.preventDefault(), true)
+    // After Studio's own menu (document level), which prevents the default itself.
+    window.addEventListener('contextmenu', (e) => e.preventDefault())
+  }
+}

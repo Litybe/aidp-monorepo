@@ -51,7 +51,7 @@ const CSP =
 /** The policy forbids Vite's inline HMR preamble and ws:, so it only lands in the built page. */
 function csp(mode: string): Plugin {
   // The APK talks to a daemon on the LAN, whose address is typed by the user.
-  const policy = mode === 'android' ? CSP.replace('img-src \'self\'', 'img-src \'self\' http: https:').replace('connect-src \'self\'', 'connect-src \'self\' http: https:') : CSP
+  const policy = mode === 'android' || mode === 'desk' ? CSP.replace('img-src \'self\'', 'img-src \'self\' http: https:').replace('connect-src \'self\'', 'connect-src \'self\' http: https:') : CSP
   return {
     name: 'aidp-csp',
     apply: 'build',

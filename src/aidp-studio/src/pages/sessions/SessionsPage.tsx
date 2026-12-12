@@ -11,12 +11,13 @@ import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Pill } from '../../components/ui/Pill'
 import { registerContextActions } from '../../lib/contextActions'
+import { nativeAvailable, openInNewWindow } from '../../desk/native'
 import { formatDateTime } from '../../lib/format'
 import { useIsMobile } from '../../lib/media'
 import { recordUndo } from '../../lib/undo'
 import { MobileSessionList } from './MobileSessionList'
 import { SessionConversation } from './SessionPage'
-import { TerminalPane } from './TerminalPane'
+import { SessionTerminal } from './SessionTerminal'
 import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
 import { isLive } from './sessionState'
 import {
@@ -188,6 +189,7 @@ function SessionsWorkspace() {
         const pinned = Boolean(metas[chat.id]?.pinned)
         const archived = chatStatus(chat) === 'archive'
         return [
+          ...(nativeAvailable() ? [{ label: 'Ouvrir dans une nouvelle fenêtre', run: () => void openInNewWindow(`/sessions/${chat.id}`) }] : []),
           { label: pinned ? 'Désépingler' : 'Épingler', run: () => changeMeta(chat.id, { pinned: !pinned }, `${pinned ? 'désépinglage' : 'épinglage'} de ${chatName(chat)}`) },
           {
             label: archived ? 'Désarchiver' : 'Archiver',
@@ -541,7 +543,7 @@ function SessionsWorkspace() {
                       </div>
                     )
                   }
-                  return <TerminalPane key={id} terminal={term} onClose={() => closeChat(id)} />
+                  return <SessionTerminal key={id} terminal={term} onClose={() => closeChat(id)} />
                 }
                 return (
                   <SessionConversation
