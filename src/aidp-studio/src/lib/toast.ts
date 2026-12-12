@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react'
 export interface Toast {
   id: number
   text: string
+  undo?: () => void
 }
 
 const TOAST_MS = 5000
@@ -16,9 +17,9 @@ function emit(next: readonly Toast[]): void {
 }
 
 /** A discreet message that leaves by itself after 5 s (one timeout per toast, no interval). */
-export function showToast(text: string): void {
+export function showToast(text: string, options?: { undo?: () => void }): void {
   const id = nextId++
-  emit([...toasts, { id, text }])
+  emit([...toasts, { id, text, undo: options?.undo }])
   setTimeout(() => dismissToast(id), TOAST_MS)
 }
 
