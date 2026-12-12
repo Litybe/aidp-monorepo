@@ -31,7 +31,13 @@ describe('palette items', () => {
     expect(buildItems('carte', many, false).filter((item) => item.kind === 'ticket')).toHaveLength(MAX_TICKETS)
   })
 
-  it('offers to resume a paused dispatcher', () => {
-    expect(buildItems('dispatcher', [], true).map((item) => item.label)).toEqual(['Reprendre le dispatcher'])
+  it('includes active sessions and worktrees in the palette and filters them by label or hint (B1)', () => {
+    const sessions = [{ id: 's1', title: 'Saut mural du héros', hint: 'Claude · 12 min' }]
+    const worktrees = [{ key: 'GH-412', branch: 'feat/412-wall-jump', path: 'D:/AIDP/.worktrees/412' }]
+    const all = buildItems('', [], false, 'dark', sessions, worktrees)
+    expect(all.some((item) => item.kind === 'session' && item.sessionId === 's1')).toBe(true)
+    expect(all.some((item) => item.kind === 'worktree' && item.ticketKey === 'GH-412')).toBe(true)
+    expect(buildItems('wall-jump', [], false, 'dark', sessions, worktrees).map((i) => i.id)).toEqual(['worktree:GH-412'])
+    expect(buildItems('saut mural', [], false, 'dark', sessions, worktrees).map((i) => i.id)).toEqual(['session:s1'])
   })
 })

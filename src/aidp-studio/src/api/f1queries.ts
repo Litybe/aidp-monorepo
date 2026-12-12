@@ -375,3 +375,21 @@ export function useChatSessions() {
     ...NO_RETRY,
   })
 }
+
+export interface WorktreeRow {
+  key: string
+  project?: string
+  path: string
+  branch?: string | null
+  exists?: boolean
+  modified?: boolean
+}
+
+/** Active worktrees managed by the daemon (`GET /worktrees`). */
+export function useWorktrees() {
+  return useQuery({
+    queryKey: queryKeys.worktrees,
+    queryFn: ({ signal }) => apiGet<WorktreeRow[]>('/worktrees', signal),
+    ...NO_RETRY,
+  })
+}

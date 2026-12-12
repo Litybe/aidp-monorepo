@@ -5,9 +5,23 @@ import type { IconName } from '../ui/Icon'
 
 export type PaletteAction = 'sync' | 'dispatcher' | 'new-run' | 'toggle-theme'
 
+export interface PaletteSession {
+  id: string
+  title: string
+  hint: string
+}
+
+export interface PaletteWorktree {
+  key: string
+  branch: string
+  path: string
+}
+
 export type PaletteItem =
   | { kind: 'page'; id: string; label: string; icon: IconName; hint: string; to: NavItem['to'] }
   | { kind: 'action'; id: string; label: string; icon: IconName; hint: string; action: PaletteAction }
+  | { kind: 'session'; id: string; label: string; icon: IconName; hint: string; sessionId: string }
+  | { kind: 'worktree'; id: string; label: string; icon: IconName; hint: string; ticketKey: string }
   | { kind: 'ticket'; id: string; label: string; icon: IconName; hint: string; ticketKey: string }
 
 export const MAX_TICKETS = 8
@@ -62,6 +76,28 @@ export function actionItems(dispatcherPaused: boolean, theme: 'dark' | 'light' =
   ]
 }
 
+export function sessionItems(sessions: readonly PaletteSession[]): PaletteItem[] {
+  return sessions.map((s) => ({
+    kind: 'session',
+    id: `session:${s.id}`,
+    label: s.title,
+    icon: 'chat',
+    hint: s.hint,
+    sessionId: s.id,
+  }))
+}
+
+export function worktreeItems(worktrees: readonly PaletteWorktree[]): PaletteItem[] {
+  return worktrees.map((w) => ({
+    kind: 'worktree',
+    id: `worktree:${w.key}`,
+    label: w.branch || w.key,
+    icon: 'branch',
+    hint: w.path,
+    ticketKey: w.key,
+  }))
+}
+
 export function ticketItems(tickets: readonly Ticket[], query: string): PaletteItem[] {
   const trimmed = query.trim()
   if (trimmed === '') return []
@@ -83,10 +119,22 @@ export function ticketItems(tickets: readonly Ticket[], query: string): PaletteI
   return out
 }
 
-/** The list the palette shows for `query`: pages and actions filtered, then matching tickets. */
-export function buildItems(query: string, tickets: readonly Ticket[], dispatcherPaused: boolean, theme: 'dark' | 'light' = 'dark'): PaletteItem[] {
-  const fixed = [...pageItems(), ...actionItems(dispatcherPaused, theme)]
+/** The list the palette shows for `query`: actions, active sessions, worktrees, pages, then matching tickets. */
+export function buildItems(
+  query: string,
+  tickets: readonly Ticket[],
+  dispatcherPaused: boolean,
+  theme: 'dark' | 'light' = 'dark',
+  sessions: readonly PaletteSession[] = [],
+  worktrees: readonly PaletteWorktree[] = [],
+): PaletteItem[] {
+  const fixed = [
+    ...actionItems(dispatcherPaused, theme),
+    ...sessionItems(sessions),
+    ...worktreeItems(worktrees),
+    ...pageItems(),
+  ]
   const trimmed = query.trim()
-  const filtered = trimmed === '' ? fixed : fixed.filter((item) => matches(trimmed, item.label))
+  const filtered = trimmed === '' ? fixed : fixed.filter((item) => matches(trimmed, `${item.label} ${item.hint}`))
   return [...filtered, ...ticketItems(tickets, query)]
 }

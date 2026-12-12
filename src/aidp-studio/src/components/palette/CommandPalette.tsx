@@ -1,16 +1,24 @@
 import { useNavigate } from '@tanstack/react-router'
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useTickets } from '../../api/f1queries'
-import { useDispatcherPaused } from '../../api/queries'
+import { useChatSessions, useRemoteSessions, useTickets, useWorktrees } from '../../api/f1queries'
+import { useDispatcherPaused, useProjects } from '../../api/queries'
 import { showToast } from '../../lib/toast'
 import { toggleTheme, useTheme } from '../../lib/theme'
+import { buildSessionList } from '../../pages/sessions/sessionList'
+import { loadMetas, openSessionInWorkspace } from '../../pages/sessions/sessionMeta'
 import { Icon } from '../ui/Icon'
-import { buildItems, type PaletteAction, type PaletteItem } from './items'
+import { buildItems, type PaletteAction, type PaletteItem, type PaletteSession, type PaletteWorktree } from './items'
 
-const NO_TICKETS: never[] = []
+const NO_DATA: never[] = []
 
-const GROUP_LABEL: Record<PaletteItem['kind'], string> = { page: 'Pages', action: 'Actions', ticket: 'Issues' }
+const GROUP_LABEL: Record<PaletteItem['kind'], string> = {
+  action: 'Actions',
+  session: 'Sessions actives',
+  worktree: 'Worktrees',
+  page: 'Pages',
+  ticket: 'Issues',
+}
 
 interface CommandPaletteProps {
   onClose: () => void
@@ -27,12 +35,35 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const input = useRef<HTMLInputElement>(null)
-  const tickets = useTickets().data ?? NO_TICKETS
+  const tickets = useTickets().data ?? NO_DATA
+  const chats = useChatSessions().data ?? NO_DATA
+  const remotes = useRemoteSessions().data ?? NO_DATA
+  const projects = useProjects().data ?? NO_DATA
+  const rawWorktrees = useWorktrees().data ?? NO_DATA
   const paused = useDispatcherPaused()
   const theme = useTheme()
   const sync = useApiAction(() => apiPost(routes.ticketsSync))
   const dispatcher = useApiAction((verb: 'pause' | 'resume') => apiPost(routes.dispatcher(verb), verb === 'pause' ? { paused: true } : undefined))
-  const items = useMemo(() => buildItems(query, tickets, paused, theme), [query, tickets, paused, theme])
+  const sessions = useMemo<PaletteSession[]>(() => {
+    const projectNames = new Map(projects.map((p) => [p.id, p.name]))
+    const metas = loadMetas()
+    return buildSessionList(chats, remotes, projectNames)
+      .filter((s) => s.bucket === 'input' || s.bucket === 'active')
+      .slice(0, 6)
+      .map((s) => ({
+        id: s.id,
+        title: s.kind === 'chat' ? metas[s.id]?.title || s.chat.title || s.chat.prompt || s.id : s.remote.name,
+        hint: s.kind === 'chat' ? s.chat.provider || 'session' : 'remote',
+      }))
+  }, [chats, remotes, projects])
+  const worktrees = useMemo<PaletteWorktree[]>(
+    () => rawWorktrees.slice(0, 6).map((w) => ({ key: w.key, branch: w.branch || `feat/${w.key}`, path: w.path })),
+    [rawWorktrees],
+  )
+  const items = useMemo(
+    () => buildItems(query, tickets, paused, theme, sessions, worktrees),
+    [query, tickets, paused, theme, sessions, worktrees],
+  )
   const active = items[Math.min(index, Math.max(0, items.length - 1))]
 
   useEffect(() => {
@@ -59,8 +90,12 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
     if (!item) return
     onClose()
     if (item.kind === 'page') void navigate({ to: item.to })
-    else if (item.kind === 'ticket') void navigate({ to: '/issue/$key', params: { key: item.ticketKey } })
-    else runAction(item.action)
+    else if (item.kind === 'session') {
+      openSessionInWorkspace(item.sessionId)
+      void navigate({ to: '/sessions' })
+    } else if (item.kind === 'worktree' || item.kind === 'ticket') {
+      void navigate({ to: '/issue/$key', params: { key: item.ticketKey } })
+    } else runAction(item.action)
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -92,7 +127,7 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
             aria-controls="palette-list"
             aria-activedescendant={active?.id}
             aria-label="Rechercher une page, une issue ou une action"
-            placeholder="Page, #issue, action…"
+            placeholder="Chercher une action, une session, un worktree…"
             autoComplete="off"
             spellCheck={false}
             className="h-10 flex-1 bg-transparent text-sm text-ink outline-none placeholder:font-serif placeholder:text-[17px] placeholder:italic placeholder:text-ink-faint"
