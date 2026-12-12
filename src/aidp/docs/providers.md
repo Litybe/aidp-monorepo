@@ -653,7 +653,8 @@ under its own id. Declare the entry, then select it like any provider:
   comes with a `result` of status `ERROR` (a bad model for instance). Exit 2 is an argument error
   (an aidp bug: the message carries the stderr tail). A clean exit with no `result` is a failure.
   A leading byte order mark and non-JSON lines are tolerated (the latter become log lines).
-- Timeouts as Gemini: 180 s of silence at startup, 30 minutes without output during a turn.
+- Timeouts as Gemini for startup (180 s of silence); a turn is killed with its process tree after 2 hours
+  without output (an inline `delegate_task` keeps the orchestrator silent while its sub-agent works).
 
 ## Working method
 
@@ -677,6 +678,13 @@ every session it starts and holds no text; each provider owns its text and how i
   `trigger: always_on` is left untouched and the first-message fallback is used.
 - Hermes: ignores it; the method comes from Hermes itself (SOUL.md), aidp injects nothing.
 - `aidp agents` delegated tasks do not get it: they are sub-agents, not orchestrating sessions.
+
+## Process tree kill
+
+Every provider that launches a CLI (claude, gemini, antigravity, hermes) spawns it as the root of an
+owned process group and stops it through `SpawnedChild::kill_tree` (`taskkill /T /F`-style walk of the
+descendants on Windows, the process group on Unix; Claude uses `process_runner::kill_tree`). A silence
+timeout, a cancel, an abort or a shutdown therefore ends the children and grandchildren too.
 
 ## Hermes runner
 

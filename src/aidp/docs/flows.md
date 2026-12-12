@@ -181,6 +181,15 @@ Agents and operators read a run with `aidp flow status <KEY>` (the stored state,
 
 The first start of the daemon imports the legacy `state.json`, `runtime.json`, `journal.jsonl` and `<state_dir>/flows/index.json` once (marker `flows_imported:<vault>` in `meta`); the old files are never modified or deleted. No secret goes in the state or the journal.
 
+## Failure reason of a pipeline step
+
+A pipeline step whose run failed or paused ends `failed` with the detail `pipeline run failed: <reason>`,
+where the reason is the one stored in the run view (for instance `executor: session failed: Hermes CLI
+stopped answering: no output for too long, the process was killed`). It reaches the flow through the
+output `failure_reason` of the ended run. The daemon logs the same reason with `tracing::error!`
+(`run_id`, `stage`, `session_id`, `reason`) when the run stops. An error before any session starts (for
+example a launch refusal) settles the stage as `failed`, never left `in_progress`.
+
 ## Effects and restart recovery
 
 Every effect has a deterministic id `<step>:<iteration>:<kind>`. The executor records applied ids in the flow state; an effect already applied is never replayed.

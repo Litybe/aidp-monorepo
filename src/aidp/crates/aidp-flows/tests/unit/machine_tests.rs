@@ -1696,3 +1696,37 @@ fn the_flow_machine_equals_advance_and_keeps_the_definition() {
     let refused = FlowMachine::advance(stepped.0, finish("a", 0));
     assert!(refused.is_err());
 }
+
+const FAILURE_REASON: &str = "executor: session failed: Hermes CLI stopped answering";
+
+#[test]
+fn a_failed_pipeline_run_carries_its_reason_in_the_detail() {
+    let def = def_with(vec![pipeline("build")]);
+    let event = Event::PipelineFinished {
+        effect_id: effect_id("build", 0, EffectName::StartPipeline.as_str()),
+        run_status: PipelineRunStatus::Failed,
+        outputs: BTreeMap::from([(FAILURE_REASON_OUTPUT.to_string(), json!(FAILURE_REASON))]),
+        at: AT.to_string(),
+    };
+    let stepped = send(&def, start(&def), event);
+    assert_eq!(
+        step_state(&stepped, "build").detail.as_deref(),
+        Some(format!("pipeline run failed: {FAILURE_REASON}").as_str())
+    );
+}
+
+#[test]
+fn a_failed_pipeline_run_without_reason_keeps_the_bare_detail() {
+    let def = def_with(vec![pipeline("build")]);
+    let event = Event::PipelineFinished {
+        effect_id: effect_id("build", 0, EffectName::StartPipeline.as_str()),
+        run_status: PipelineRunStatus::Failed,
+        outputs: BTreeMap::new(),
+        at: AT.to_string(),
+    };
+    let stepped = send(&def, start(&def), event);
+    assert_eq!(
+        step_state(&stepped, "build").detail.as_deref(),
+        Some("pipeline run failed")
+    );
+}
