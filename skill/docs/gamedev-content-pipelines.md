@@ -204,7 +204,7 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
   `tooling` (`dev-aidp`, `dev-studio`, `flow-doctor`) ; sans `route` (`bug-write`, `issue-refine`,
   `merge-conflict`), la route du ticket. `aidp --no-knowledge workflow emit` coupe le bloc.
 - **À la demande** : plus de lecture complète de la BIBLE ou du code. Index `00_INDEX`, puis l'outil `rag_search` ou, à défaut,
-  `rtk aidp rag search "<requête>" --agent-type <type> [--domain <domaine>] [--source bible|code|knowledge|...]
+  `aidp rag search "<requête>" --agent-type <type> [--domain <domaine>] [--source bible|code|knowledge|...]
   --budget 1500` (recherche hybride BM25 + vecteurs, élargie par le glossaire) et lecture des seules lignes
   citées (`path:Lx-Ly`).
 - **Écriture** : `verdict` des `*-review` et de `unity-review`, `fix` des `*-fix` et de `unity-fix`,
@@ -221,7 +221,7 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
   de salle, une décision de mécanique, un piège d'outil. À ne pas proposer : ce que le code ou git
   montrent, un correctif ponctuel, une leçon courte (c'est une mémoire). Le daemon réconcilie à la fin du
   run (dédoublonnage par similarité) ; `lore`, `game-design` et `rooms` vont toujours dans la boîte de
-  revue `Knowledge/_inbox` : `rtk aidp memory inbox list`, puis `approve <nom>` ou `reject <nom>` (`rtk aidp memory ingest-knowledge <fichier|dossier>` ingère un fichier de propositions à la main).
+  revue `Knowledge/_inbox` : `aidp memory inbox list`, puis `approve <nom>` ou `reject <nom>` (`aidp memory ingest-knowledge <fichier|dossier>` ingère un fichier de propositions à la main).
 - **Où vivent les notes** : `<vault>/Knowledge/_global/<domaine>/<slug>.md` (valables pour tout jeu :
   patrons Unity/C#, règles de pixel art) et `<vault>/Knowledge/<repo>/notes/<domaine>/<slug>.md` (un jeu :
   mécaniques, salles, lore). Domaines : `game-design`, `lore`, `mechanics`, `rooms`, `unity`, `csharp`,
@@ -231,7 +231,7 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
 - **Modèle d'embedding** (recherche vectorielle, une fois, à la main) : `git clone
   https://huggingface.co/minishlab/potion-multilingual-128M
   <AIDP_GATEWAY_DIR>/memory/models/potion-multilingual-128M` (`git lfs` requis). Sans lui, BM25 seul ;
-  `rtk aidp memory model status` dit où en est l'installation.
+  `aidp memory model status` dit où en est l'installation.
 - **Agents hors pipeline** : le hook `SubagentStart` (`aidp memory hook subagent-start`, dans
   `hooks/settings.example.json`) injecte les notes de l'agent lancé.
 - **Échec** : bloc absent ou commande en erreur, le run continue sans et le rapport le signale.

@@ -30,9 +30,9 @@ you start no loop, and you leave their markers alone.
 Another stage may use the working directory, and in a test flow the checkout may sit on another
 branch. Trust only what you read at `context.head_sha`:
 
-- the diff: `rtk gh pr diff <pr>`;
-- a whole file: `rtk gh api "repos/<repo>/contents/<path>?ref=<head_sha>" -H "Accept: application/vnd.github.raw"`;
-- what moved since a commit: `rtk gh api repos/<repo>/compare/<sha>...<head_sha>`.
+- the diff: `gh pr diff <pr>`;
+- a whole file: `gh api "repos/<repo>/contents/<path>?ref=<head_sha>" -H "Accept: application/vnd.github.raw"`;
+- what moved since a commit: `gh api repos/<repo>/compare/<sha>...<head_sha>`.
 
 Save what you download in your stage directory. Read every changed text file in full, not only
 its hunks. For a binary asset (PNG, `.aseprite`, `.ldtk` media) check that it is expected by the

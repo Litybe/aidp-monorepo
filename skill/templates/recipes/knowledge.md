@@ -26,7 +26,7 @@ l'agent du stage. Aucun stage `prepare` ni entrée `memory` n'est plus nécessai
 Pour une lacune, ne lis ni la BIBLE ni un gros fichier en entier : appelle l'outil `rag_search` (`query`, `sources`, `path`, `k`, `budget`), ou, à défaut, la CLI :
 
 ```
-rtk aidp rag search "<requête courte>" --project "<projectRoot>" --agent-type <ton type d'agent> [--domain <domaine>] [--source knowledge,bible,code] --budget 1500
+aidp rag search "<requête courte>" --project "<projectRoot>" --agent-type <ton type d'agent> [--domain <domaine>] [--source knowledge,bible,code] --budget 1500
 ```
 
 - Recherche hybride (BM25 + vecteurs si le modèle d'embedding est installé, BM25 sinon) ; le

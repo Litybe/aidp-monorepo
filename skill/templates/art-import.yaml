@@ -53,7 +53,7 @@ stages:
         (1) The working directory must hold Assets/ and ProjectSettings/;
         otherwise blocked. (2) The PR (`pr`, else the one linked to `issue`,
         else the open PR of the current branch; none: blocked) and its files
-        (`rtk gh pr view <pr> --json number,files,headRefName`). The branch
+        (`gh pr view <pr> --json number,files,headRefName`). The branch
         must be checked out in the working directory (the flow does it);
         otherwise blocked. (3) List the sprite assets of the PR (.png /
         .aseprite under Assets/), their .meta, and the animation clips or
@@ -108,11 +108,11 @@ stages:
         durationMs}, blocked (null or reason), sprites: per sprite {path, meta:
         {ppu, filter, mipmaps, compression, spriteBorder, pivot, ok, fixed}, played (null or
         {tag, frames, ms, loops, ok}), captures, console}.
-        (5) `rtk git status --porcelain`: the `.meta` files that are new or
+        (5) `git status --porcelain`: the `.meta` files that are new or
         modified and belong to the PR's assets (the sprites, clips and
         controllers of `context`, and their folders) are staged by name, never
         `git add -A`. Commit them (new ones included: a sprite without its .meta is useless; `chore(art): .meta générés par l'éditeur
-        (#<issue>)`, French) and `rtk git push` on the current branch (the PR
+        (#<issue>)`, French) and `git push` on the current branch (the PR
         head; the flow holds the checkout on it). Record the commit in
         import.json "metaCommit" ({sha, files}) or null when there was
         nothing to commit. Any other modified file is left alone and listed in

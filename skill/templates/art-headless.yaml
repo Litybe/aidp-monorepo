@@ -44,11 +44,11 @@ stages:
       instructions: >
         (1) The working directory is a worktree of the project (Assets/ present). The PR
         (`pr`, else the one linked to `issue`, else the open PR of the current branch; none:
-        blocked) and its files (`rtk gh pr view <pr> --json number,files,headRefName,baseRefName`).
+        blocked) and its files (`gh pr view <pr> --json number,files,headRefName,baseRefName`).
         (2) Sync the branch: the flow worktree may have been created from the base branch, not
-        from the pushed PR branch. `rtk git fetch origin <headRefName>`, then `rtk git merge
+        from the pushed PR branch. `git fetch origin <headRefName>`, then `git merge
         --ff-only origin/<headRefName>`; not fast-forwardable: blocked "branch-diverged". HEAD
-        must end equal to origin/<headRefName>. (3) From the issue (`rtk gh issue view`): the
+        must end equal to origin/<headRefName>. (3) From the issue (`gh issue view`): the
         criteria CA-n (number, text) and the asset requirements (names, size, frames, tags, ms,
         palette, import: sprite mode and pivot). (3b) The `deferred` list of the latest review (« Revue avocat du diable » PR comment or findings.json of the review run), copied into context.json; the Unity import values it names are those unity_meta.py imposes, the rest stays deferred. (4) The assets of the PR: .png / .aseprite
         under Assets/ (added or changed), and the files without a .meta. (5) The Pixellab
@@ -94,9 +94,9 @@ stages:
         value stays; give --slice WxH when the issue asks for a multiple-mode sheet). It creates
         the missing .meta (PNG, .aseprite, new folders) and only checks the existing ones; copy
         its JSON as meta.json. Existing .meta with `issues` are findings (never rewritten here).
-        `errors` not empty: finding major. (5) `rtk git status --porcelain`: stage the created
+        `errors` not empty: finding major. (5) `git status --porcelain`: stage the created
         .meta files by name, commit them (`chore(art): .meta générés sans éditeur (#<issue>)`,
-        French) and `rtk git push`. Record {sha, files} as metaCommit, null when none. Write
+        French) and `git push`. Record {sha, files} as metaCommit, null when none. Write
         test.json: assets [{path, size, frames, tags, alpha, colors, lint, unity_validate,
         fidelity}], criteria [{id, verdict, expected, actual, note}], meta {created, checked,
         errors}, metaCommit, deferred [{id, reason}], findings [{severity, text}].

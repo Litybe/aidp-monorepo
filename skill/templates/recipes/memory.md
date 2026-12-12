@@ -6,8 +6,8 @@ leçons à la fin de son run. Les notes de connaissance longues (patrons, règle
 [knowledge.md](knowledge.md) (contrat C11).
 
 Chemin de ce fichier : `<skill_root>/templates/recipes/memory.md` (`skill_root` = `$AIDP_SKILL_ROOT`).
-Les commandes `aidp rag ...` et `aidp memory ...` viennent du binaire `aidp` ; toutes se lancent avec
-le préfixe `rtk` comme les autres commandes des stages. Sortie `--format md` par défaut (la lecture
+Les commandes `aidp rag ...` et `aidp memory ...` viennent du binaire `aidp` ; toutes se lancent telles
+quelles. Sortie `--format md` par défaut (la lecture
 est faite pour des agents).
 
 ## 1. Lire la mémoire
@@ -24,7 +24,7 @@ Ancien branchement, pour un pipeline sans `settings.knowledge` ou un binaire plu
 stage `prepare` lance, une fois par run, depuis la racine du projet :
 
 ```
-rtk aidp memory context --project "<projectRoot>" --issue GH-<n> --route <code|art|map|doc|tooling> --stage <stage suivant> --budget 2000
+aidp memory context --project "<projectRoot>" --issue GH-<n> --route <code|art|map|doc|tooling> --stage <stage suivant> --budget 2000
 ```
 
 - `--project` : chemin du projet (`context.projectRoot`) ou sa clé.
@@ -50,7 +50,7 @@ Ne lis jamais toute la BIBLE ni un gros fichier de code pour une seule informati
 (`.claude/BIBLE/00_INDEX/`) pour savoir où regarder, puis l'outil `rag_search` (`query`, `sources`, `path`, `k`, `budget`), ou, à défaut, la CLI :
 
 ```
-rtk aidp rag search "<requête courte>" --project "<projectRoot>" [--source bible,doc,code,ticket,knowledge] [--path "<glob>"] [--k 20] --budget 1500
+aidp rag search "<requête courte>" --project "<projectRoot>" [--source bible,doc,code,ticket,knowledge] [--path "<glob>"] [--k 20] --budget 1500
 ```
 
 - Requête : les mots du domaine (nom de capacité, id `R<n>_<nn>_<rôle>`, nom de classe), pas une phrase.
@@ -59,7 +59,7 @@ rtk aidp rag search "<requête courte>" --project "<projectRoot>" [--source bibl
 - Chaque extrait porte sa citation `path:Ldébut-Lfin`. Ouvre ensuite **seulement** ces lignes
   (`Read` avec `offset`/`limit`) si l'extrait ne suffit pas.
 - Plusieurs requêtes courtes valent mieux qu'une grosse ; garde `--budget` à 1500 ou moins.
-- Pour une question (« pourquoi », « comment on fait ») plutôt qu'un fichier, `rtk aidp memory recall
+- Pour une question (« pourquoi », « comment on fait ») plutôt qu'un fichier, `aidp memory recall
   "<question>" --project "<projectRoot>" --route <route>` rend les mémoires du projet et globales
   puis les extraits. Demande aidp 7.7.
 - Un résultat vide n'est pas une preuve d'absence : l'index peut être en retard. Ne lance pas
@@ -88,7 +88,7 @@ Règles :
 - Seulement une leçon **non évidente et réutilisable** sur un autre ticket : un piège découvert, une
   convention du projet que le code ne montre pas, une décision et sa raison, une cause racine.
 - Jamais : un résumé de l'issue ou de la PR, ce que le diff montre déjà, une information déjà dans la
-  BIBLE ou dans la mémoire reçue (vérifie avec `rtk aidp rag search`), un état temporaire.
+  BIBLE ou dans la mémoire reçue (vérifie avec `aidp rag search`), un état temporaire.
 - `kind` ∈ `decision | convention | lesson | gotcha | preference | fact | incident` (`incident` :
   la cause d'une panne et sa correction ; aidp 7.7).
 - `scope.route` ∈ `code | art | map | doc | tooling`. `tooling` (aidp 7.7) pour ce qui touche les

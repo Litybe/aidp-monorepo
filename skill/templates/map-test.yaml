@@ -114,7 +114,7 @@ stages:
     policy:
       - "Drive the Editor through the Unity MCP and the file bridge; no computer use."
       - "Only files under Assets/Tests/Playtest/Scenarios/ may be created or changed. No gameplay edit."
-      - "Before every PlayMode run (suite and each scenario) run `rtk aidp flow unity-focus`: Editor to the foreground. `focused` false or `editor_found` false: retry once, then reply blocked `blocked: unity-editor`. A scenario failed by lost focus is rerun, not reported."
+      - "Before every PlayMode run (suite and each scenario) run `aidp flow unity-focus`: Editor to the foreground. `focused` false or `editor_found` false: retry once, then reply blocked `blocked: unity-editor`. A scenario failed by lost focus is rerun, not reported."
       - "Never modify a Level_* scene for a test: scenarios here run in `scene` (the map under test, the one exception to the arena rule); extra test objects go through `spawn`. A fail is reported, never worked around by loosening an assert."
       - "Never commit or push in this stage."
     inputs:
@@ -173,5 +173,5 @@ stages:
         (`test(map): scénarios de traversée ...`, French) and push the PR
         branch. The `.meta` of the map assets themselves (the PR was
         produced in a worktree with no Editor) are committed and pushed too
-        when they are new or fixed: `rtk git status --porcelain`, stage by name.
+        when they are new or fixed: `git status --porcelain`, stage by name.
     outputs: [result.json, report.md, memory-proposals.json, knowledge-proposals.json]

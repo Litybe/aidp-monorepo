@@ -1,10 +1,10 @@
 # Handling Pipeline Stages in Restricted Container Environments
 
-Some execution environments (Windows App containers, certain CI runners, restricted shells) cannot fork/exec native Git or GH binaries — `rtk git` and `rtk gh` fail with "Access is denied" (os error 5).
+Some execution environments (Windows App containers, certain CI runners, restricted shells) cannot fork/exec native Git or GH binaries — `git` and `gh` fail with "Access is denied" (os error 5).
 
 ## Detect
-- `rtk git status --porcelain` → exit 1 with "fork/exec ... git.exe: Access is denied"
-- `rtk gh repo view ...` → same error
+- `git status --porcelain` → exit 1 with "fork/exec ... git.exe: Access is denied"
+- `gh repo view ...` → same error
 - Python `subprocess.run(["git", "--version"])` also fails
 
 ## Workaround for Prepare Stage (unity-test pipeline)
@@ -31,7 +31,7 @@ When Git/GH are unavailable but the working directory is a valid Unity project c
 
 ## Template Instruction Gap
 
-The `unity-test.yaml` prepare stage instructions assume `rtk gh repo view` and `rtk git status` work. In restricted environments, the executor must:
+The `unity-test.yaml` prepare stage instructions assume `gh repo view` and `git status` work. In restricted environments, the executor must:
 - Skip the blocked calls
 - Use filesystem reads instead
 - Document every inference as an assumption

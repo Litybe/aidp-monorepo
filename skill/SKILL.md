@@ -10,7 +10,7 @@ v7 keeps v6's engine — **`aidp` is the single source of truth, the agent does 
 native **`Workflow`** runtime executes the run — and changes **where everything a pipeline produces
 lives**: an Obsidian vault instead of the target repo's `.aidp/` folder.
 
-- `rtk aidp workflow emit` compiles the run into a deterministic **JavaScript Workflow script**.
+- `aidp workflow emit` compiles the run into a deterministic **JavaScript Workflow script**.
 - The `Workflow` tool executes it: each stage is `agent(prompt, { schema, model, isolation })`, so
   replies are **schema-validated** (no `reply.md` free-text parsing), independent stages run via
   `parallel()`, and executor stages can run in isolated **git worktrees**.
@@ -43,7 +43,7 @@ Jira, Confluence, Sonar, CI, Teams, Mongo, SQS, Datadog, deployment, Codex or Co
 
 ## Prerequisites
 
-`aidp` must be built, on PATH and at least `min_aidp_version`. Read `docs/driver/environment.md` BEFORE acting on a failing `aidp doctor` check, a provider error or a `rtk aidp gh` PR verb.
+`aidp` must be built, on PATH and at least `min_aidp_version`. Read `docs/driver/environment.md` BEFORE acting on a failing `aidp doctor` check, a provider error or a `aidp gh` PR verb.
 
 ## Where the output goes (v7)
 
@@ -60,7 +60,7 @@ Each file is under `docs/driver/` (relative to this skill's directory). Read it 
 | A `paused` result whose `at` is a loop name or `<stage>#<task_id>`, whose envelope comes from a reviewer, or whose stage replied `needs_review` or a skills downgrade | `docs/driver/paused-and-loops.md` |
 | `aidp run reconcile` prints a `warning:` or a pricing-grid line, its summary has a non-empty `scope_violations`, or a result carries `guard_findings` or a `cancelled` item | `docs/driver/reconcile-notes.md` |
 | Any `aidp` command exits 4 (vault leak), a path under `Pipelines/` or `Knowledge/` is involved, or the user asks about the vault, knowledge notes, memory, RAG or graphify | `docs/driver/vault-knowledge.md` |
-| `aidp doctor` fails (`aidp_on_path`, `skill_compat`, `providers`), a provider is refused, or you run a `rtk aidp gh` PR verb, or a `verify` stage runs `cargo nextest` on Windows | `docs/driver/environment.md` |
+| `aidp doctor` fails (`aidp_on_path`, `skill_compat`, `providers`), a provider is refused, or you run a `aidp gh` PR verb, or a `verify` stage runs `cargo nextest` on Windows | `docs/driver/environment.md` |
 | The user launches a native run (`aidp run exec`, `POST /api/runs`, viewer, dispatcher), asks which mode applies, or you inspect the execution plan (`aidp run plan-exec`) | `docs/driver/native-and-plan-exec.md` |
 | You need the file map, the gateway, ticket or flow docs, or the v6/v4 comparison | `docs/driver/reference.md` |
 | The user asks to view, change or find an `aidp memory` (global `M-N` not found in the project, title/text length limits, vault note out of sync) | `references/memory-cli.md` |
@@ -273,15 +273,15 @@ Collect, never judge: copy what the PR carries with its commit shas and let the 
 decide. Write only in the stage directory.
 
 1. Resolve the PR — explicit `pr` → else the PR linked to `issue`
-   (`rtk gh pr list --search "<n> in:body" --state open --json number`) → else the open PR of the
+   (`gh pr list --search "<n> in:body" --state open --json number`) → else the open PR of the
    current branch. None found, or the PR is closed or merged → `blocked`.
 2. Base branch — the input `base_branch` when it is non-empty (a bug ticket starts from its
-   parent's branch), else the repo default (`rtk gh repo view --json defaultBranchRef`). Never
+   parent's branch), else the repo default (`gh repo view --json defaultBranchRef`). Never
    fall back to the default when `base_branch` is set.
-3. PR facts — `rtk gh pr view <pr> --json number,title,body,headRefOid,headRefName,baseRefName,isDraft,files,commits`.
+3. PR facts — `gh pr view <pr> --json number,title,body,headRefOid,headRefName,baseRefName,isDraft,files,commits`.
    `head_sha` = `headRefOid`; `files` = `[{path, additions, deletions}]`; `commits` oldest first.
-4. Issue — `rtk gh issue view <n>`; list every `CA-n` (and what its text implies) with its text.
-5. Live status — `rtk proxy aidp gh pr-status <pr> --repo <repo>`, saved whole as `pr-status.json`.
+4. Issue — `gh issue view <n>`; list every `CA-n` (and what its text implies) with its text.
+5. Live status — `aidp gh pr-status <pr> --repo <repo>`, saved whole as `pr-status.json`.
    On failure write `{"error": "<message>"}` instead. `--repo` matters, see pitfalls.
 6. Evidence already on the PR, each with the commit it was made on:
    - reviews (`repos/<repo>/pulls/<pr>/reviews --paginate`): a body containing
@@ -294,7 +294,7 @@ decide. Write only in the stage directory.
      `<!-- aidp:merge-review` → `{kind:"merge-review", sha: its head, verdict, url}`.
    - A comment carries no commit: give it the sha of the newest PR commit dated before its
      `created_at`. Without it the review stage reads the evidence as stale.
-7. Config — `rtk gh api "repos/<repo>/contents/.claude/unity-workflow.json?ref=<head_sha>"
+7. Config — `gh api "repos/<repo>/contents/.claude/unity-workflow.json?ref=<head_sha>"
    -H "Accept: application/vnd.github.raw"`; keep `language`, `contextDocs`, `scriptsRoot`,
    `testsRoot`. Absent → `language: "fr"`, `contextDocs: ["CLAUDE.md", "AGENTS.md"]`.
 
@@ -306,7 +306,7 @@ Pitfalls:
 
 - `gh pr view <n>` from a cwd that is not the repo fails with GraphQL "Could not resolve to a
   PullRequest" — pass `-R <owner>/<repo>` (and `--repo` to `pr-status`), or the run loses the PR.
-- `rtk` condenses output; for machine-readable JSON use `rtk proxy <cmd>` and do not pipe through a filter you did not ask for.
+- For machine-readable JSON, do not pipe the command through a filter you did not ask for.
 - A PR's comment bodies are large — one test report runs 10–50 KB and the tool capture window truncates them: fetch `--paginate` to a file, then print a projection (`id`, `created_at`, marker line, `head=`/`verdict=`) with a small script. The verdict is in the tail; reading the bodies loses it.
 - Keep the stage directory to its declared outputs: fetch into a scratch path outside it and delete the raw fetches, so the stage dir holds only `context.json`, `pr-status.json` and `reply.md`.
 - Never write a `_`-prefixed file in the stage directory: `aidp` regenerates `_*.md` index notes.
@@ -329,30 +329,29 @@ envelope literally from the stage prompt's field list:
 - To correct a file written earlier in the same stage, `patch` the region: the overwrite guard can
   refuse `write_file` even after a fresh full read.
 
-### unity-review-fix executor stage (review mode, Hermes runtime)
+### unity-review-fix executor stage (review mode)
 
 When you are the single `executor` of a `unity-review(-fix)-lite-*` pipeline with `fix_from: review`:
 
 1. Setup in one shell call: `ls -d Assets ProjectSettings`, `git status --short`, `git branch --show-current`,
    `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName`.
-2. Review: ONE `delegate_task` option `revue` whose brief makes it read the issue and comments,
-   `review-checklist.md`, the diff, and also fetch the review threads (GraphQL `reviewThreads`) and the count of
-   reviews containing `unity-review-summary` (that count + 1 is the round). Ask for the coverage table
-   (Files/CA/T/DoD), the findings with kind/severity/`file:line`, and the threads, not a dump.
+2. Review: read the issue and comments, `review-checklist.md`, the diff, and fetch the review threads
+   (GraphQL `reviewThreads`) and the count of reviews containing `unity-review-summary` (that count + 1 is
+   the round). Build the coverage table (Files/CA/T/DoD), the findings with kind/severity/`file:line`, and
+   the threads.
 3. Fix ONLY the blocking findings. A `major` that is not blocking is listed in the report, never
    fixed; minor findings are listed, never fixed. No blocking finding: no commit, no lane verify,
    go straight to the checks (verdict `clean`).
-4. Waiting for checks: a foreground `terminal` is capped at 600 s and `process_manage wait` at 180 s, so a
-   45-minute `gh pr checks --watch` gets promoted to the background and cannot be waited on. Loop
-   `sleep 590; gh pr checks <pr>` in the foreground instead, and confirm per run with
+4. Waiting for checks: a single shell call can be capped, so do not run a 45-minute `gh pr checks --watch`.
+   Loop `sleep 590; gh pr checks <pr>` instead, and confirm per run with
    `gh api repos/<o>/<r>/commits/<sha>/check-runs --jq '.check_runs[]|[.name,.status,.conclusion]|@tsv'`.
    A `skipped` wrapper run next to its `success` job is not red.
 5. Lane review: write the payload `{event: "COMMENT", commit_id, body}` to a JSON file in the scratch dir and
    post it with `gh api repos/<o>/<r>/pulls/<pr>/reviews --method POST --input <file> --jq '.html_url'`. Passing it as a file avoids shell-quoting the Markdown body.
-   In the body, cite identifiers as the subagent reported them (constant names). Never rebuild an ID string from its
+   In the body, cite identifiers as they were reported (constant names). Never rebuild an ID string from its
    pattern: you would publish an ID nobody checked.
-6. Before writing `review-fix.json`, resolve every `location` to a real repo path (`search_files target=files`).
-   Subagents often return a bare file name, and a guessed folder ends up as a false path in the output.
+6. Before writing `review-fix.json`, resolve every `location` to a real repo path (list the files).
+   A bare file name is common in findings, and a guessed folder ends up as a false path in the output.
 
 ## Execution plan and native execution
 

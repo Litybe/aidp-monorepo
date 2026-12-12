@@ -14,7 +14,6 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use crate::gemini_provider::GeminiProvider;
-use crate::models::constants::agentic_method::AGENTIC_METHOD;
 use crate::models::constants::gemini_launch::{GEMINI_BIN_ENV, PERSONA_SEPARATOR};
 
 const SUCCESS: &str = include_str!("../fixtures/gemini/success.jsonl");
@@ -345,7 +344,6 @@ fn the_working_method_is_sent_on_the_first_turn_only() {
         work_dir: PathBuf::from("."),
         permission_mode: PermissionMode::Bypass,
         persona: Some(PERSONA.to_string()),
-        agentic_method: true,
         ..AgentSpec::default()
     };
     let session = session_with("gemini_turns_method", runner, spec);
@@ -355,7 +353,7 @@ fn the_working_method_is_sent_on_the_first_turn_only() {
     until(&session.events, turn_ended);
     assert_eq!(
         stdin_of(&session, 0),
-        format!("{AGENTIC_METHOD}{PERSONA_SEPARATOR}{PERSONA}{PERSONA_SEPARATOR}{PROMPT}")
+        format!("{PERSONA}{PERSONA_SEPARATOR}{PROMPT}")
     );
     assert_eq!(stdin_of(&session, 1), FOLLOW_UP);
 }

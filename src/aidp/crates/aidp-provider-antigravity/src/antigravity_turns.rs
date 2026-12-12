@@ -13,9 +13,9 @@ use aidp_core::sync::lock;
 
 use crate::antigravity_events::tail_chars;
 use crate::antigravity_launch::{
-    antigravity_args, antigravity_process_spec, antigravity_prompt, with_denied_mcp_note,
+    antigravity_args, antigravity_first_persona, antigravity_process_spec, antigravity_prompt,
+    with_denied_mcp_note,
 };
-use crate::antigravity_method::antigravity_first_persona;
 use crate::models::constants::antigravity_launch::{
     EXIT_GRACE, PUMP_POLL, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
 };

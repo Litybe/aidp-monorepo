@@ -47,8 +47,8 @@ stages:
       prompt: "{{ inputs.prompt }}"
     with:
       instructions: >
-        (1) `rtk gh repo view --json nameWithOwner,defaultBranchRef`. (2) The
-        request: `prompt`, else the issue (`rtk gh issue view <n> --json
+        (1) `gh repo view --json nameWithOwner,defaultBranchRef`. (2) The
+        request: `prompt`, else the issue (`gh issue view <n> --json
         title,body,labels`), with its criteria (CA-n). (3) Reading plan from
         the BIBLE index: read .claude/BIBLE/00_INDEX/ (reading order,
         identifier conventions, state markers, 04_regle_de_conflit, 05
@@ -86,7 +86,7 @@ stages:
         enemy counts, ability order, biome) differs from 01_canon and the
         owner document, every edited document keeps its sub-file layout and
         a Questions ouvertes section, and no link or path you wrote is dead
-        (`rtk grep`). Write write.json: files_changed (with a one-line
+        (`grep`). Write write.json: files_changed (with a one-line
         reason), canon_facts_used (list of {fact, source}), contradictions
         (list of {where, with, resolution}), open_questions, assumptions,
         checks (list of {check, ok, detail}).
@@ -108,7 +108,7 @@ stages:
     with:
       instructions: >
         (1) Commit (`docs(bible): ...` or `docs: ...`, French, one commit per
-        subject) and push the branch. (2) Open the PR as a DRAFT (`rtk gh pr
+        subject) and push the branch. (2) Open the PR as a DRAFT (`gh pr
         create --draft`) or update the existing one; title `docs: <subject>`.
         Body: what changed per file, the canon facts used, contradictions
         noted, open questions for the director, the checks, then `Closes

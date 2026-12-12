@@ -39,7 +39,7 @@ stages:
     with:
       instructions: >
         (1) The working directory must hold Assets/ and ProjectSettings/;
-        otherwise blocked. (2) `rtk gh repo view --json
+        otherwise blocked. (2) `gh repo view --json
         nameWithOwner,defaultBranchRef`. (3) Read .claude/unity-workflow.json
         and fill the defaults of
         ~/.claude/skills/unity-issue-workflow/references/config.md (and
@@ -47,7 +47,7 @@ stages:
         given; else the PR linked to `issue` (references/github.md); else the
         open PR of the current branch. None found, closed or merged: blocked.
         (5) The issue: `issue`, else the `Closes #<n>` of the PR body. (6)
-        `rtk git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not empty: blocked. (7) What is left to
+        `git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not empty: blocked. (7) What is left to
         fix (references/github.md, « Lire les fils non résolus »): the
         unresolved review threads, the out-of-diff comments of the last
         `unity-review-summary` review that no `unity-fix-summary` comment
@@ -92,7 +92,7 @@ stages:
     scope: { mode: stage_dir_only }
     when: "{{ inputs.playtest }}"
     policy:
-      - "Never edit, commit or push a file of the repository; never switch branch. The only GitHub write allowed is `rtk gh pr comment`."
+      - "Never edit, commit or push a file of the repository; never switch branch. The only GitHub write allowed is `gh pr comment`."
       - "Never save a scene, prefab or asset; never create, modify or delete a scene object outside Play Mode."
       - "Computer use: request access to the Unity Editor only; never click a link, never type outside the Unity window."
     inputs:
@@ -120,7 +120,7 @@ stages:
     needs: [fix, playtest]
     scope: { mode: stage_dir_only }
     policy:
-      - "Never merge. The only GitHub writes allowed are `rtk gh pr ready` and one `rtk gh pr comment` when the PR is left in draft."
+      - "Never merge. The only GitHub writes allowed are `gh pr ready` and one `gh pr comment` when the PR is left in draft."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"
       mark_ready: "{{ inputs.mark_ready }}"
@@ -128,7 +128,7 @@ stages:
       instructions: >
         Section 3 of ~/.claude/skills/unity-issue-workflow/SKILL.md. Read
         the fix.json of the `fix` stage and the playtest.json of the
-        `playtest` stage (ignore a playtest whose `passed` is null: it did not run). Run `rtk gh pr ready <pr> --repo
+        `playtest` stage (ignore a playtest whose `passed` is null: it did not run). Run `gh pr ready <pr> --repo
         <repo>` only when `mark_ready` is true, config.pr.markReadyWhenDone
         is true, the last compile is `ok` or `skipped`, no `bloquant` thread
         is left open (fix.json's open_blocking, or context.open_blocking when

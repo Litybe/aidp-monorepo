@@ -12,7 +12,7 @@ description: >
   What makes it different from the game pipelines:
     * DEMAND is always plain text (`prompt`). No ticket stage at all.
     * The stack is Rust + JSON schemas + Markdown, so the checks that matter
-      are `rtk cargo fmt/clippy/nextest` AND `rtk aidp validate --all` run with the
+      are `cargo fmt/clippy/nextest` AND `aidp validate --all` run with the
       binary built from this tree against the real skill - an emitter change
       that breaks a real template breaks every pipeline run, which no unit test
       catches.
@@ -67,11 +67,11 @@ stages:
     inputs:
       branch: "feat/{{ feature }}"
       task: >
-        From the repository root: run `rtk git status --porcelain`; if the
+        From the repository root: run `git status --porcelain`; if the
         working tree has changes this run did not make, reply `blocked` and
         name the files. Find the default branch (`main` when it exists, else
         `master`), switch to it and, only when it tracks a remote, run
-        `rtk git pull --ff-only`. Then switch to `branch`, creating it from the
+        `git pull --ff-only`. Then switch to `branch`, creating it from the
         default branch when it does not exist. Write branch.json with `branch`,
         `base` (the default branch) and `base_sha`.
     outputs: [branch.json]
@@ -167,7 +167,7 @@ stages:
         Write an executable plan for "{{ inputs.prompt }}". Slice the work into
         file-disjoint tasks by layer (Rust crates / schema and fixtures /
         docs), with `needs` only where a task genuinely reads another's
-        output. Every Rust task must say which `rtk cargo nextest run` test it adds or extends,
+        output. Every Rust task must say which `cargo nextest run` test it adds or extends,
         in the layout AGENTS.md requires; every schema task must say which test
         proves it; every behaviour change the driver can see must carry a docs
         task, and plan.md lists the SKILL.md or template change the skill
@@ -195,10 +195,10 @@ stages:
         Cargo.lock, crate `mod` declarations and re-exports, any schema/*.json
         touched by more than one task), then run the full gauntlet once from the
         repo root, (own target/, no thread override, as the pipeline policy says):
-        `rtk cargo fmt --all -- --check`, `rtk cargo clippy --workspace --all-targets --all-features -- -D warnings`,
-        `rtk cargo nextest run --workspace`, `rtk cargo nextest run --workspace -P integration`,
-        `rtk cargo test --workspace --doc`, and
-        `rtk cargo run -p aidp-cli -- validate --all` with AIDP_SKILL_ROOT set, which
+        `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
+        `cargo nextest run --workspace`, `cargo nextest run --workspace -P integration`,
+        `cargo test --workspace --doc`, and
+        `cargo run -p aidp-cli -- validate --all` with AIDP_SKILL_ROOT set, which
         checks every real template of the skill against this tree's binary.
         Fix cross-task breakage and write the consolidated changed-files.json.
         A red check never stops the run: do not spend the stage chasing a
@@ -246,14 +246,14 @@ stages:
       # the fix: reply `needs_review` naming the tests; the engine passes that on
       # to `rereview` instead of pausing, and the loop's exhaustion guard is the
       # human checkpoint.
-      - { name: refix, effort: medium, agent: executor, model: low, scope: { mode: repo_wide }, needs: [replan], inputs: { task: "Apply the correction plan, following AGENTS.md at the repository root. Fix every blocking finding, failing tests first, including tests that look pre-existing or unrelated to this change. Then re-run from the repository root as the pipeline policy says: `rtk cargo fmt --all -- --check`, `rtk cargo clippy --workspace --all-targets --all-features -- -D warnings`, `rtk cargo nextest run --workspace`, `rtk cargo nextest run --workspace -P integration`, `rtk cargo test --workspace --doc`, plus `rtk cargo run -p aidp-cli -- validate --all` with AIDP_SKILL_ROOT set. If anything is still red, reply `needs_review`, name each failing test in `summary` and set `signals.tests_failed`." } }
+      - { name: refix, effort: medium, agent: executor, model: low, scope: { mode: repo_wide }, needs: [replan], inputs: { task: "Apply the correction plan, following AGENTS.md at the repository root. Fix every blocking finding, failing tests first, including tests that look pre-existing or unrelated to this change. Then re-run from the repository root as the pipeline policy says: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo nextest run --workspace`, `cargo nextest run --workspace -P integration`, `cargo test --workspace --doc`, plus `cargo run -p aidp-cli -- validate --all` with AIDP_SKILL_ROOT set. If anything is still red, reply `needs_review`, name each failing test in `summary` and set `signals.tests_failed`." } }
       # Re-review the fixed code: the loop must re-produce the `findings` output it loops on, otherwise the loop condition never changes and the review stage is not linked back to the loop.
-      - { name: rereview, model: medium, effort: medium, agent: reviewer, skills: [graphify], needs: [refix], inputs: { task: "Re-review the fixed tree against AGENTS.md. Re-run `rtk cargo nextest run --workspace`, `rtk cargo nextest run --workspace -P integration` and `rtk cargo test --workspace --doc` from the repository root (as the pipeline policy says) yourself rather than trusting refix's report: each failing test is a `blocking` finding (category `tests`), pre-existing or not. Also run `rtk aidp skill-rules check --base <default branch> --out <your stage_dir>/skill-rules.json` from the repo root (<default branch> is `main` when it exists, else `master`) and turn every finding in that file into a `blocking` finding (category `conventions`) in your own findings.json." }, outputs: [findings.json, summary.md] }
+      - { name: rereview, model: medium, effort: medium, agent: reviewer, skills: [graphify], needs: [refix], inputs: { task: "Re-review the fixed tree against AGENTS.md. Re-run `cargo nextest run --workspace`, `cargo nextest run --workspace -P integration` and `cargo test --workspace --doc` from the repository root (as the pipeline policy says) yourself rather than trusting refix's report: each failing test is a `blocking` finding (category `tests`), pre-existing or not. Also run `aidp skill-rules check --base <default branch> --out <your stage_dir>/skill-rules.json` from the repo root (<default branch> is `main` when it exists, else `master`) and turn every finding in that file into a `blocking` finding (category `conventions`) in your own findings.json." }, outputs: [findings.json, summary.md] }
 
   - name: pr
     effort: medium
     policy:
-      - "Open the PR with `rtk aidp gh pr-create --draft` only when the stage input pr_draft is true; otherwise open a regular PR."
+      - "Open the PR with `aidp gh pr-create --draft` only when the stage input pr_draft is true; otherwise open a regular PR."
     agent: executor
     model: low   # delibere : commit et ouverture de PR, mecanique - haiku suffit
     needs: [implement, review]
@@ -262,10 +262,10 @@ stages:
       task: >
         Commit what this run changed on feat/{{ feature }} with Conventional
         Commits messages (one commit per layer when the changes split cleanly),
-        never on the default branch. Then run `rtk git remote`: when the
+        never on the default branch. Then run `git remote`: when the
         repository has no remote, do not push and write pr.json with `pr: null`,
         the branch and the reason; otherwise push the branch and open the PR
-        against the default branch with `rtk aidp gh pr-create`. The PR body
+        against the default branch with `aidp gh pr-create`. The PR body
         states the change, the checks run with their result, and the follow-ups
         for the skill repository listed in plan.md. No ticket or PR references
         in commit messages or in the body.

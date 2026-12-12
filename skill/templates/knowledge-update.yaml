@@ -87,7 +87,7 @@ stages:
         (GitHub issue numbers) to `tickets:`. On a `create`, use exactly the path you were given and fill
         `aliases:` with the other names this feature goes by — that field is what
         stops the next run creating a duplicate. If the run touched more than one
-        business feature, run `rtk aidp knowledge resolve --name "<name>"` for each
+        business feature, run `aidp knowledge resolve --name "<name>"` for each
         extra one and obey its decision. If the run touched no identifiable
         business feature (a refactor, a dependency bump, a config change), write
         nothing and say so in your summary — an empty outcome is correct here.

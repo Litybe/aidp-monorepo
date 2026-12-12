@@ -18,7 +18,7 @@ driver: all real work happens inside the Workflow sub-agents.
    gamedev profile; bash prefix, or `$env:AIDP_SKILL_ROOT` in PowerShell, when it is unset).
 2. The current directory must be the Unity project (it holds `Assets/` and `ProjectSettings/`).
    Otherwise stop and say so.
-3. `rtk aidp vault status --format json-compact` once: warn if no vault is configured, then go on.
+3. `aidp vault status --format json-compact` once: warn if no vault is configured, then go on.
 4. Tell the user in one line: the playtest stages drive the Unity Editor through the Unity MCP and,
    for real input in the Game view, through computer use — the first playtest will ask them to grant
    access to the Unity Editor; refusing only skips the scenarios that need it.
@@ -27,7 +27,7 @@ Every run uses the same inputs `--input issue=<n> --input feature=issue-<n>` and
 so the three runs land in the same vault feature folder.
 
 ## 1. `dev-unity`
-`rtk aidp run start --pipeline dev-unity --target issue-<n> --input issue=<n> --input feature=issue-<n>`,
+`aidp run start --pipeline dev-unity --target issue-<n> --input issue=<n> --input feature=issue-<n>`,
 then drive it to the end per `SKILL.md`.
 - `done` → read `<run_dir>/report/state.json` (or the `report` stage's outputs): the PR number. Go to 2.
 - Paused at `playtest_fix` (the playtest still fails after the correction rounds) →
@@ -35,17 +35,17 @@ then drive it to the end per `SKILL.md`.
   review ? » → *Lancer la review (recommandé)* / *Arrêter*. The review will report the failing
   criteria as blocking comments.
 - Any other pause, `blocked` or `failed` → relay the envelope (stage, summary, follow-ups) and the
-  `rtk aidp run summary --run <run_id>`, then stop: the next pipelines need a PR in good shape.
+  `aidp run summary --run <run_id>`, then stop: the next pipelines need a PR in good shape.
 
 ## 2. `review-unity`
-`rtk aidp run start --pipeline review-unity --target issue-<n> --input issue=<n> --input pr=<pr> --input feature=issue-<n>`,
+`aidp run start --pipeline review-unity --target issue-<n> --input issue=<n> --input pr=<pr> --input feature=issue-<n>`,
 then drive it to the end. On `done`, read `<run_dir>/verdict/verdict.json`. Relay in one line the
 review URL and the verdict (comments by severity, criteria done / total). Go to 3 in every case:
 `fix-review-unity` also handles « nothing to fix » (it skips straight to marking the PR ready).
 `blocked` / `failed` → relay and stop.
 
 ## 3. `fix-review-unity`
-`rtk aidp run start --pipeline fix-review-unity --target issue-<n> --input issue=<n> --input pr=<pr> --input feature=issue-<n>`,
+`aidp run start --pipeline fix-review-unity --target issue-<n> --input issue=<n> --input pr=<pr> --input feature=issue-<n>`,
 then drive it to the end. On `done`, read `<run_dir>/ready/state.json`.
 - `another_round_advised: true` (fixes or playtest failures since the last review) →
   `AskUserQuestion`: « Refaire un tour review → corrections ? » → *Oui, un tour de plus* / *Non,

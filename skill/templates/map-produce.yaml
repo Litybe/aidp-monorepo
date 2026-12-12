@@ -60,9 +60,9 @@ stages:
     with:
       instructions: >
         (1) The working directory must hold Assets/ and ProjectSettings/;
-        otherwise blocked. (2) `rtk gh repo view --json
+        otherwise blocked. (2) `gh repo view --json
         nameWithOwner,defaultBranchRef`. (3) The request: `prompt`, else the
-        issue (`rtk gh issue view <n> --json title,body,labels`): keep its
+        issue (`gh issue view <n> --json title,body,labels`): keep its
         CA-n criteria (on a bug issue only those under « Critères d'acceptation », never the table inside the folded `<details>` report), rooms, regions, abilities, locks, BIBLE ids (R<n>_<nn>_
         <role>, B<n>, A<n>). (4) BIBLE by index: read
         .claude/BIBLE/00_INDEX (reading order, conflict rule), then only the
@@ -166,7 +166,7 @@ stages:
         dir. (2) Render `ldtk.py render --world` and one PNG per room built
         (`render <room> --grid`) into Docs/MapDesign/renders/ and the stage
         dir. (3) Commit (`feat(map): ...`, French, one commit per subject) and
-        push the branch. (4) Open the PR as a DRAFT (`rtk gh pr create
+        push the branch. (4) Open the PR as a DRAFT (`gh pr create
         --draft`) or update the existing one; title `feat(map): <subject>`.
         Body: what was built, the room table (id, role, size, metrics), the
         script outputs, the PNG paths, « À câbler dans Unity » (the
