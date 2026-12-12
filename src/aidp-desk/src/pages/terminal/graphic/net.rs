@@ -110,6 +110,7 @@ pub enum Msg {
     Image(String, Option<egui::ColorImage>),
     Changes(SessionChanges),
     Activity(SessionActivity),
+    Context(Option<crate::api::types::ContextUsage>),
     Git(Option<Box<SessionGit>>),
     History(Vec<Value>),
     Event(Value),
@@ -141,6 +142,8 @@ pub struct Net {
     activity_in_flight: Arc<AtomicBool>,
     /// A `/changes` fetch is running.
     changes_in_flight: Arc<AtomicBool>,
+    /// A session (context usage) fetch is running.
+    context_in_flight: Arc<AtomicBool>,
 }
 
 /// Waits (bounded) for a flag another thread raises.
@@ -175,6 +178,7 @@ impl Net {
             git_in_flight: Arc::default(),
             activity_in_flight: Arc::default(),
             changes_in_flight: Arc::default(),
+            context_in_flight: Arc::default(),
             gate,
         }
     }
@@ -270,6 +274,20 @@ impl Net {
             let activity = n.client.get::<SessionActivity>(&path).unwrap_or_default();
             n.post(Msg::Activity(activity));
             n.activity_in_flight.store(false, Ordering::Release);
+        });
+    }
+
+    /// `GET /sessions/{id}` on its own thread for its `context`; errors are ignored (the last gauge stays).
+    pub fn fetch_context(&self, id: &str) {
+        let path = format!("/sessions/{id}");
+        if self.context_in_flight.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.spawn(move |n| {
+            if let Ok(row) = n.client.get::<crate::api::types::SessionRow>(&path) {
+                n.post(Msg::Context(row.context));
+            }
+            n.context_in_flight.store(false, Ordering::Release);
         });
     }
 
