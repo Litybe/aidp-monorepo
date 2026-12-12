@@ -16,7 +16,7 @@ import { useIsMobile } from '../../lib/media'
 import { recordUndo } from '../../lib/undo'
 import { MobileSessionList } from './MobileSessionList'
 import { SessionConversation } from './SessionPage'
-import { TerminalPane } from './TerminalPane'
+import { SessionTerminal } from './SessionTerminal'
 import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
 import { isLive } from './sessionState'
 import {
@@ -541,7 +541,7 @@ function SessionsWorkspace() {
                       </div>
                     )
                   }
-                  return <TerminalPane key={id} terminal={term} onClose={() => closeChat(id)} />
+                  return <SessionTerminal key={id} terminal={term} onClose={() => closeChat(id)} />
                 }
                 return (
                   <SessionConversation
