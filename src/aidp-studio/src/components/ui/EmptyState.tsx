@@ -15,10 +15,10 @@ export function EmptyState({ icon = 'check', title, hint, children, compact = fa
     <div
       className={`flex flex-col items-center justify-center rounded-card border border-dashed border-line text-center ${compact ? 'gap-1 px-3 py-4' : 'gap-2 px-4 py-8'}`}
     >
-      <span className="flex size-9 items-center justify-center rounded-full bg-raised text-ink-faint">
+      <span className="flex size-9 items-center justify-center rounded-sm bg-raised text-ink-faint">
         <Icon name={icon} size={18} />
       </span>
-      <p className="text-sm text-ink-muted">{title}</p>
+      <p className="font-serif text-[17px] italic text-ink-muted">{title}</p>
       {hint ? <p className="text-xs text-ink-faint">{hint}</p> : null}
       {children}
     </div>

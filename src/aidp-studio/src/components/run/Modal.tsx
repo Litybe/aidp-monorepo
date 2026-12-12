@@ -51,15 +51,15 @@ export function Modal({ title, onClose, children }: ModalProps) {
   }, [])
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/60 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-40 flex items-start justify-center bg-[var(--color-scrim)] p-3 pt-[max(0.75rem,env(safe-area-inset-top))]" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div
         ref={box}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="mt-6 max-h-[calc(100dvh-3rem)] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-card border border-line-strong bg-card p-4 text-sm text-ink"
+        className="mt-6 max-h-[calc(100dvh-3rem)] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-card border border-line-strong bg-panel p-4 text-sm text-ink shadow-[var(--shadow-popover)]"
       >
-        <h2 className="text-base font-semibold text-ink">{title}</h2>
+        <h2 className="font-serif text-[17px] font-medium text-ink">{title}</h2>
         {children}
       </div>
     </div>

@@ -26,7 +26,7 @@ export function TabBar() {
   return (
     <nav className="relative shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]" aria-label="Navigation">
       {open ? (
-        <ul className="absolute bottom-full right-2 mb-1 w-52 overflow-hidden rounded-card border border-line bg-card">
+        <ul className="absolute bottom-full right-2 mb-1 w-52 overflow-hidden rounded-card border border-line-strong bg-card shadow-[var(--shadow-popover)]">
           {MORE_ITEMS.map((item) => (
             <li key={item.to}>
               <Link

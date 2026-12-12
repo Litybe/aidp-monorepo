@@ -22,7 +22,7 @@ export function LoginPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas p-4 pt-[max(1rem,env(safe-area-inset-top))] text-sm text-ink">
       <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-4 rounded-card border border-line bg-card p-5">
-        <h1 className="text-lg font-semibold text-ink">Connexion</h1>
+        <h1 className="font-serif text-[22px] font-medium tracking-[-0.005em] text-ink">Connexion</h1>
         <p className="text-ink-muted">Cet accès demande le jeton de l&apos;interface (AIDP_UI_TOKEN).</p>
         {IS_ANDROID ? (
           <label className="flex flex-col gap-1">
@@ -38,7 +38,7 @@ export function LoginPage() {
               value={server}
               onChange={(event) => setServer(event.target.value)}
             />
-            {serverError ? <span role="alert" className="text-red-600">Adresse http:// ou https:// attendue.</span> : null}
+            {serverError ? <span role="alert" className="text-err">Adresse http:// ou https:// attendue.</span> : null}
           </label>
         ) : null}
         <label className="flex flex-col gap-1">
@@ -57,7 +57,7 @@ export function LoginPage() {
           <input type="checkbox" className="size-5" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
           Se souvenir sur cet appareil
         </label>
-        <button type="submit" className="min-h-11 rounded bg-accent-strong px-4 font-semibold text-white hover:bg-accent">
+        <button type="submit" className="min-h-11 rounded-sm bg-accent px-4 font-semibold text-on-accent hover:brightness-105">
           Se connecter
         </button>
       </form>
