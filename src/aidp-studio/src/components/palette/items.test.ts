@@ -13,7 +13,7 @@ describe('palette items', () => {
 
   it('lists every page and action without a query, and no ticket', () => {
     const items = buildItems('', [ticket(12, 'Dash')], false)
-    expect(items.filter((item) => item.kind === 'page')).toHaveLength(9)
+    expect(items.filter((item) => item.kind === 'page')).toHaveLength(10)
     expect(items.filter((item) => item.kind === 'action').map((item) => item.label)).toEqual([
       'Nouveau run…',
       'Synchroniser GitHub',
