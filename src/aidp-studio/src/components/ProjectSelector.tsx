@@ -58,7 +58,7 @@ export function ProjectSelector({ className = '' }: { className?: string }) {
       <Icon name="github" size={14} className="pointer-events-none absolute left-2 text-ink-faint" />
       <select
         aria-label="Projet"
-        className="w-full cursor-pointer rounded-md border border-line bg-canvas py-1 pl-7 pr-7 text-xs font-medium text-ink hover:border-line-strong"
+        className="h-[30px] w-full cursor-pointer rounded-sm border border-line bg-card pl-7 pr-7 text-[13px] font-semibold text-ink hover:border-line-strong"
         value={current?.id ?? ''}
         onChange={(event) => writeStored(event.target.value)}
       >
