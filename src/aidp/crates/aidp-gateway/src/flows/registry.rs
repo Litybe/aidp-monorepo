@@ -28,7 +28,7 @@ use crate::native_runs::dispatch::autonomous_env;
 use crate::prs::PrStatusCache;
 use crate::sessions::{Launch, Origin, OriginKind, SessionManager, StartRequest};
 use aidp_core::process_runner::ProcessSpec;
-use aidp_flows::{ActionOutcome, Catalog, PipelineRunStatus};
+use aidp_flows::{ActionOutcome, Catalog, PipelineRunStatus, FAILURE_REASON_OUTPUT};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -716,9 +716,20 @@ pub(crate) fn native_session_state(view: &NativeRunView) -> SessionState {
 }
 
 fn native_ended(view: &NativeRunView, status: PipelineRunStatus) -> SessionState {
+    let mut outputs = native_outputs(view);
+    if let Some(reason) = view
+        .reason
+        .as_ref()
+        .filter(|_| status == PipelineRunStatus::Failed)
+    {
+        outputs.insert(
+            FAILURE_REASON_OUTPUT.to_string(),
+            Value::String(reason.clone()),
+        );
+    }
     SessionState::Ended {
         run_status: status.as_str().to_string(),
-        outputs: native_outputs(view),
+        outputs,
     }
 }
 

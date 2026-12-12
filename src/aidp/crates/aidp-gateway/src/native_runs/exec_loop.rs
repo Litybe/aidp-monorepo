@@ -41,7 +41,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 const MAX_PARALLEL_SETTING: &str = "max_parallel";
 const DEFAULT_MAX_PARALLEL: usize = 3;
@@ -574,14 +574,51 @@ impl RunExec {
             Ok(status) => status,
             Err(error) => {
                 let reason = format!("{error:#}");
+                self.fail_running_rows(&reason);
                 if let Err(persist) = self.store.transition(RunMachineEvent::Failed, Some(reason)) {
                     warn!(%persist, "run failure not persisted");
                 }
                 NativeRunStatus::Failed
             }
         };
+        self.log_failure(status);
         self.finish(status);
         status
+    }
+
+    /// Settles the rows an error left running as failed, so no stage stays in progress.
+    fn fail_running_rows(&self, reason: &str) {
+        for row in self.store.view().stages {
+            if row.status != NativeStageStatus::Running {
+                continue;
+            }
+            if let Err(error) = self.store.fail(&row.name, reason) {
+                warn!(%error, stage = row.name, "stage failure not persisted");
+            }
+        }
+    }
+
+    /// Logs the real reason of a run that failed or paused, with its stage and session.
+    fn log_failure(&self, status: NativeRunStatus) {
+        if !matches!(status, NativeRunStatus::Failed | NativeRunStatus::Paused) {
+            return;
+        }
+        let view = self.store.view();
+        let failed = view
+            .stages
+            .iter()
+            .rev()
+            .find(|row| row.status == NativeStageStatus::Failed);
+        error!(
+            run_id = view.run_id,
+            stage = failed.map(|row| row.name.as_str()).unwrap_or_default(),
+            session_id = failed
+                .and_then(|row| row.session_ids.last())
+                .map(String::as_str)
+                .unwrap_or_default(),
+            reason = view.reason.as_deref().unwrap_or_default(),
+            "pipeline run stopped"
+        );
     }
 
     /// Fills the knowledge blocks the run does not have yet, before its first stage.
@@ -866,6 +903,11 @@ impl RunExec {
     /// Records the outcome of a stage session and applies the pause rules.
     fn conclude(&self, spec: &StageSpec, run: SessionRun) -> anyhow::Result<NativeRunStatus> {
         let name = spec.name.as_str();
+        if !matches!(run.outcome, SessionOutcome::Completed(_)) {
+            if let Some(usage) = &run.usage {
+                self.store.add_usage(name, usage)?;
+            }
+        }
         let envelope = match run.outcome {
             SessionOutcome::Cancelled => {
                 self.store

@@ -1,7 +1,7 @@
 use super::*;
 use crate::models::native_run_start::StartNativeRun;
 use aidp_core::process_runner::{OsProcessRunner, ProcessSpec};
-use aidp_core::run::{RunState, StageState};
+use aidp_core::run::{RunState, StageState, StageUsage};
 use serde_json::json;
 
 const BLOCKED_REPLY_WITH_ASSUMPTION: &str =
@@ -718,4 +718,117 @@ fn a_shared_tree_task_may_touch_a_peer_file() {
     let (outcome, _) = verified_peer_write(false);
     assert!(outcome.is_success());
     assert!(outcome.written.is_empty());
+}
+
+const FAILED_STAGE_TOKENS: u64 = 38_748;
+const SESSION_FAILURE: &str = "session failed: Hermes CLI stopped answering";
+
+fn plan_exec(dir: &std::path::Path) -> (RunExec, Arc<RunStore>) {
+    let state_dir = dir.join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let pipeline_path = dir.join("p.yaml");
+    std::fs::write(&pipeline_path, KNOWLEDGE_PIPELINE).unwrap();
+    let state = RunState {
+        run_id: "run-1".to_string(),
+        run_dir: dir.join("run"),
+        workspace_root: dir.to_path_buf(),
+        pipeline_path: pipeline_path.clone(),
+        stages: vec![StageState {
+            name: STAGE_PLAN.to_string(),
+            stage_dir: dir.join("run").join(STAGE_PLAN),
+            ..StageState::default()
+        }],
+        ..RunState::default()
+    };
+    std::fs::create_dir_all(&state.run_dir).unwrap();
+    let request = StartNativeRun {
+        no_vault: true,
+        ..StartNativeRun::default()
+    };
+    let store = Arc::new(RunStore::create(state, &request, dir.to_path_buf()).unwrap());
+    let bus = Arc::new(crate::bus::Bus::new());
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let runner: Arc<dyn aidp_core::process_runner::ProcessRunner> =
+        Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new());
+    let sessions = crate::sessions::SessionManager::load_with_runner(
+        &state_dir,
+        bus.clone(),
+        projects.clone(),
+        runner,
+    );
+    let deps = NativeDeps::new(
+        sessions,
+        projects,
+        bus,
+        Arc::new(crate::flows::registry::AlwaysAllow),
+        Arc::new(crate::models::LocalLock::default()),
+        &state_dir,
+        None,
+    );
+    let pipe = Arc::new(aidp_core::pipeline::load(&pipeline_path).unwrap());
+    let exec = RunExec::new(
+        Arc::new(deps),
+        store.clone(),
+        pipe,
+        Arc::new(RunControl::default()),
+    );
+    (exec, store)
+}
+
+fn plan_spec() -> StageSpec {
+    StageSpec {
+        name: STAGE_PLAN.to_string(),
+        agent: aidp_core::models::enums::AgentRole::Planner,
+        agent_type: "planner".to_string(),
+        model: aidp_core::models::enums::ModelTier::Medium,
+        effort: None,
+        skills: Vec::new(),
+        needs: Vec::new(),
+        outputs: Vec::new(),
+        scope: None,
+        isolation: None,
+        gate: None,
+        when: None,
+        retries: 0,
+        soft_pause: false,
+        loop_linked: false,
+        reply_schema: aidp_core::models::enums::reply_schema_kind::ReplySchemaKind::Standard,
+        contracts: Vec::new(),
+    }
+}
+
+#[test]
+fn a_failed_session_still_counts_its_tokens_in_the_run_cost() {
+    let dir = aidp_testkit::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.begin(STAGE_PLAN).unwrap();
+    let usage = StageUsage {
+        input: FAILED_STAGE_TOKENS,
+        ..StageUsage::default()
+    };
+    let run = SessionRun {
+        outcome: SessionOutcome::Failed(SESSION_FAILURE.to_string()),
+        usage: Some(usage),
+        duration_ms: 0,
+    };
+    exec.conclude(&plan_spec(), run).unwrap();
+    store.finish_cost().unwrap();
+    assert_eq!(
+        store.row_status(STAGE_PLAN),
+        Some(NativeStageStatus::Failed)
+    );
+    let cost = store.state().cost.expect("the run cost is rolled up");
+    assert_eq!(cost.tokens_billable, FAILED_STAGE_TOKENS);
+}
+
+#[test]
+fn an_error_before_any_session_settles_running_rows_as_failed() {
+    let dir = aidp_testkit::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.begin(STAGE_PLAN).unwrap();
+    exec.fail_running_rows(SESSION_FAILURE);
+    let row = store.row(STAGE_PLAN).unwrap();
+    assert_eq!(row.status, NativeStageStatus::Failed);
+    assert_eq!(row.reason.as_deref(), Some(SESSION_FAILURE));
 }
