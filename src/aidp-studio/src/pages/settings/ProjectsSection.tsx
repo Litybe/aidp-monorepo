@@ -5,6 +5,7 @@ import { apiSend, fieldErrors } from '../../api/send'
 import type { GatewayStatus, Project } from '../../api/types'
 import type { GeneralSettings } from '../../api/types/general'
 import { Async } from '../../components/Async'
+import { BrowseButton } from '../../components/BrowseButton'
 import { BUTTON_DANGER, INPUT } from '../../components/ui/classes'
 import { formatDateTime } from '../../lib/format'
 import { useGeneralDraft, type GeneralKey } from './generalDraft'
@@ -150,6 +151,7 @@ function ProjectList() {
           Dossier du nouveau projet
           <input className={`${INPUT} min-h-11 md:min-h-0`} value={path} placeholder="D:/projets/mon-jeu" onChange={(event) => setPath(event.target.value)} />
         </label>
+        <BrowseButton className="min-h-11 md:min-h-0" onPick={setPath} />
         <button type="submit" className={`${BTN} min-h-11 md:min-h-0`} disabled={add.isPending || path.trim() === ''}>
           Ajouter un projet
         </button>
