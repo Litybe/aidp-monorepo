@@ -64,7 +64,7 @@ function Layout() {
     <div className="flex h-dvh flex-col bg-canvas pt-[env(safe-area-inset-top)] text-sm text-ink md:flex-row">
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {fullScreen ? null : <TopBar onSearch={() => setPalette(true)} />}
+        {fullScreen ? null : <TopBar />}
         <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : 'overflow-auto p-3 md:p-6'}`}>
           {unreachable ? <UnreachablePage /> : <Outlet />}
         </main>

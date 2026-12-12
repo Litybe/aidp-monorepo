@@ -1,23 +1,27 @@
-import { Link, useRouterState } from '@tanstack/react-router'
+import { useRouterState } from '@tanstack/react-router'
+import { apiPost, routes, useApiAction } from '../api/actions'
+import { useDispatcherPaused, useProjects } from '../api/queries'
 import { useIsMobile } from '../lib/media'
 import { DaemonIndicator } from './DaemonIndicator'
 import { DispatcherIndicator } from './DispatcherIndicator'
-import { Gauges } from './Gauges'
-import { InboxBadge } from './InboxBadge'
 import { pageTitle } from './nav'
-import { ProjectSelector } from './ProjectSelector'
+import { ProjectSelector, useCurrentProject } from './ProjectSelector'
 import { NewRunButton } from './run/LaunchButtons'
+import { BUTTON, BUTTON_PRIMARY } from './ui/classes'
 import { Icon } from './ui/Icon'
 
-const ICON_BUTTON = 'relative flex size-9 items-center justify-center rounded-md text-ink-muted hover:bg-raised hover:text-ink'
-
 /**
- * Always visible. Desktop: the page title, the 5 h and 7 d windows, search, « Nouveau run », the inbox.
- * Phone: brand, project, daemon, gauges (« Nouveau run » lives in the Board's ⋯ menu there).
+ * Always visible. Desktop: Newsreader page title, mono project context, dispatcher state and primary page action.
+ * Phone: project, daemon, compact « Nouveau run » (« Nouveau run » lives in the Board's ⋯ menu there).
  */
-export function TopBar({ onSearch }: { onSearch: () => void }) {
+export function TopBar() {
   const mobile = useIsMobile()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const projectId = useCurrentProject()
+  const projects = useProjects().data
+  const projectName = projects?.find((project) => project.id === projectId)?.name
+  const paused = useDispatcherPaused()
+  const dispatcher = useApiAction((verb: 'pause' | 'resume') => apiPost(routes.dispatcher(verb), verb === 'pause' ? { paused: true } : undefined))
   const hideNewRun = mobile && pathname === '/board'
   if (mobile) {
     return (
@@ -26,28 +30,31 @@ export function TopBar({ onSearch }: { onSearch: () => void }) {
         <DaemonIndicator className="[&>span:last-child]:sr-only" />
         <div className="ml-auto flex items-center gap-2">
           {hideNewRun ? null : <NewRunButton compact />}
-          <Gauges compact />
         </div>
       </header>
     )
   }
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-4">
-      <h2 className="truncate font-serif text-[22px] leading-none font-medium tracking-[-0.005em] text-ink" aria-live="polite">
+      <h2 className="shrink-0 font-serif text-[22px] leading-none font-medium tracking-[-0.005em] text-ink" aria-live="polite">
         {pageTitle(pathname)}
       </h2>
+      {projectName ? <span className="truncate font-mono text-xs text-ink-faint">{projectName}</span> : null}
       <div className="ml-auto flex items-center gap-2">
         <DispatcherIndicator />
-        <Gauges />
-        <span aria-hidden="true" className="mx-1 h-5 w-px bg-line" />
-        <button type="button" className={ICON_BUTTON} onClick={onSearch} aria-label="Rechercher ou agir (Ctrl K)" title="Rechercher ou agir (Ctrl K)">
-          <Icon name="search" size={17} />
-        </button>
-        <Link to="/inbox" className={ICON_BUTTON} aria-label="Inbox" title="Inbox">
-          <Icon name="bell" size={17} />
-          <InboxBadge className="absolute -right-0.5 -top-0.5" />
-        </Link>
-        <NewRunButton />
+        {pathname === '/' ? (
+          <button
+            type="button"
+            className={paused ? BUTTON_PRIMARY : BUTTON}
+            disabled={dispatcher.feedback.pending}
+            onClick={() => dispatcher.run(paused ? 'resume' : 'pause')}
+          >
+            <Icon name={paused ? 'play' : 'pause'} size={13} />
+            {paused ? 'Reprendre le dispatcher' : 'Pause du dispatcher'}
+          </button>
+        ) : (
+          <NewRunButton />
+        )}
       </div>
     </header>
   )
