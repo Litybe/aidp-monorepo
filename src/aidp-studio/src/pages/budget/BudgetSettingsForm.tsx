@@ -11,7 +11,7 @@ const NOT_A_NUMBER = 'nombre attendu'
 
 function Errors({ messages }: { messages: string[] }) {
   return messages.length === 0 ? null : (
-    <span role="alert" className="text-xs text-rose-400">
+    <span role="alert" className="text-xs text-err">
       {messages.join(' ; ')}
     </span>
   )

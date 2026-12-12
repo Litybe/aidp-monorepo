@@ -100,13 +100,13 @@ export function RoutePreviewPanel({ settings }: { settings: ProviderSettings }) 
             ))}
           </ul>
           {result.noneAvailable || result.chosen === null ? (
-            <p role="alert" className="text-rose-400">
+            <p role="alert" className="text-err">
               Aucun fournisseur disponible pour cet appel.
             </p>
           ) : (
             <p>
               <span className="text-ink-muted">Fournisseur choisi : </span>
-              <span className="break-all font-semibold text-emerald-300">{result.chosen}</span>
+              <span className="break-all font-semibold text-ok">{result.chosen}</span>
             </p>
           )}
         </div>

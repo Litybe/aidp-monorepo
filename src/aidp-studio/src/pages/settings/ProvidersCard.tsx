@@ -455,7 +455,7 @@ export function ProvidersProvider({ children }: { children: ReactNode }) {
         Le daemon ne gère pas encore les fournisseurs (mise à jour requise)
       </p>
     ) : (
-      <p className="text-xs text-rose-400" role="alert">
+      <p className="text-xs text-err" role="alert">
         Fournisseurs : {error instanceof ApiError || error instanceof Error ? error.message : 'erreur'}
       </p>
     )
