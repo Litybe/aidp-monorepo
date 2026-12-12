@@ -1,6 +1,8 @@
 // Prevents an extra console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod term;
+
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -34,7 +36,20 @@ fn desk_info() -> DeskInfo {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![desk_info])
+        .manage(term::Terms::default())
+        .invoke_handler(tauri::generate_handler![
+            desk_info,
+            term::term_open_local,
+            term::term_open_remote,
+            term::term_attach_remote,
+            term::term_input,
+            term::term_paste,
+            term::term_resize,
+            term::term_scroll,
+            term::term_select,
+            term::term_copy,
+            term::term_close
+        ])
         .run(tauri::generate_context!())
         .expect("error while running AIDP Desk");
 }
