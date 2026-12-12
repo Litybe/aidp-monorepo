@@ -49,7 +49,7 @@ stages:
         on ne refactore pas par-dessus du travail non commite) ; la branche courante ne
         doit pas etre master/main ; `serverless.yml` + `package.json` avec
         `@types/aws-lambda` doivent exister (sinon mauvais stack -> stop).
-        (2) PR - si `pr` est fourni : `rtk gh pr view <pr> --json
+        (2) PR - si `pr` est fourni : `gh pr view <pr> --json
         number,title,url,headRefName,baseRefName,state,isDraft`. Sinon la meme commande
         sans numero (PR de la branche courante). Si aucune PR : continue en te basant sur
         `base_ref`, et note-le dans scope.md.
@@ -430,7 +430,7 @@ stages:
         avec la raison, et le backlog (behavior_change + repo-level) pret a devenir des
         tickets.
         (4) Poste refacto-report.md, condense, en commentaire sur la PR
-        (`rtk gh pr comment <num> --body-file ...`) - le reviewer doit comprendre en 30
+        (`gh pr comment <num> --body-file ...`) - le reviewer doit comprendre en 30
         secondes ce qui a bouge et pourquoi c'est sur. S'il n'y a pas de PR, saute cette
         etape et dis-le.
         push.json = { branch, commits:[{sha,message,files}], pushed:bool,
