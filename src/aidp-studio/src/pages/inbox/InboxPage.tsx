@@ -12,10 +12,10 @@ export default function InboxPage() {
   const list = tickets.data
   const groups = useMemo(() => groupInbox(entries ?? [], list ?? []), [entries, list])
   if (inbox.isPending) return <p className="text-ink-faint">Chargement…</p>
-  if (inbox.isError) return <p className="text-rose-400">Inbox illisible : {inbox.error.message}</p>
+  if (inbox.isError) return <p className="text-err">Inbox illisible : {inbox.error.message}</p>
   const total = inboxTotal(groups)
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="w-full space-y-6">
       <PageHeader
         title="Inbox"
         subtitle={total === 0 ? 'Tout ce qui attend une décision apparaît ici.' : `${total} ${total > 1 ? 'éléments attendent' : 'élément attend'} une décision.`}

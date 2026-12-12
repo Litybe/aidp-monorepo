@@ -70,13 +70,13 @@ export const Column = memo(function Column({ id, label, tickets, queue }: Column
   }
   return (
     <section
-      className="flex min-h-0 w-64 shrink-0 snap-start flex-col rounded-card border border-line bg-panel/70"
+      className="flex min-h-0 w-[288px] shrink-0 snap-start flex-col rounded-card border border-line bg-panel"
       aria-label={label}
     >
-      <h2 className="sticky top-0 z-10 flex items-center gap-2 rounded-t-card bg-panel px-3 py-2 text-xs font-semibold text-ink">
+      <h2 className="sticky top-0 z-10 flex h-8 items-center gap-2 rounded-t-card border-b border-line bg-panel px-3 text-[13px] font-semibold text-ink">
         <span aria-hidden="true" className={`size-2 rounded-full ${dot}`} />
         {label}
-        <span className="ml-auto rounded-full bg-raised px-1.5 text-[0.6875rem] text-ink-muted tabular-nums">{tickets.length}</span>
+        <span className="ml-auto font-pixel text-xs font-medium text-ink-faint tabular-nums">{tickets.length}</span>
       </h2>
       {tickets.length > VIRTUALIZE_ABOVE ? (
         <VirtualCards tickets={tickets} queue={queue} />

@@ -31,12 +31,12 @@ const NO_ENTRIES: never[] = []
 export const HOME_INBOX_MAX = 5
 
 const TILE_TONE: Record<Tone, string> = {
-  ok: 'text-emerald-300',
-  warn: 'text-amber-300',
-  danger: 'text-rose-300',
+  ok: 'text-ok',
+  warn: 'text-accent',
+  danger: 'text-err',
   muted: 'text-ink',
   accent: 'text-accent',
-  violet: 'text-violet-300',
+  violet: 'text-ink-muted',
 }
 
 interface TileProps {
@@ -61,7 +61,7 @@ const Tile = memo(function Tile({ label, value, icon, tone, to, hint }: TileProp
         {label}
         <Icon name={icon} size={15} className="text-ink-faint group-hover:text-ink-muted" />
       </span>
-      <span className={`text-2xl font-semibold tabular-nums leading-none ${quiet ? 'text-ink-faint' : TILE_TONE[tone]}`}>{value}</span>
+      <span className={`font-pixel text-2xl font-medium tabular-nums leading-none ${quiet ? 'text-ink-faint' : TILE_TONE[tone]}`}>{value}</span>
       {hint ? <span className="text-[0.6875rem] text-ink-faint">{hint}</span> : null}
     </Link>
   )
@@ -76,7 +76,7 @@ const Pipeline = memo(function Pipeline({ summary }: { summary: Summary }) {
         <p className="text-xs text-ink-faint">Aucun ticket visible.</p>
       ) : (
         <>
-          <div className="flex h-2.5 w-full gap-px overflow-hidden rounded-full bg-raised" role="img" aria-label="Répartition des tickets par colonne">
+          <div className="flex h-2 w-full gap-px overflow-hidden rounded-xs bg-raised" role="img" aria-label="Répartition des tickets par colonne">
             {segments.map((segment) => (
               <div key={segment.id} className={`h-full ${DOT_TONE[COLUMN_TONE[segment.id]]}`} style={{ width: `${segment.percent}%` }} title={`${segment.label} : ${segment.count}`} />
             ))}
@@ -236,9 +236,9 @@ export default function HomePage() {
   const rows = useMemo(() => GROUPS.flatMap((group) => groupRows(groups, group.id)).slice(0, HOME_INBOX_MAX), [groups])
   const project = projects?.[0]
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-5">
+    <div className="flex w-full flex-col gap-5">
       <PageHeader title="Accueil" subtitle={project ? `${project.name} · ${summary.total} tickets suivis` : `${summary.total} tickets suivis`} />
-      {tickets.isError ? <p className="text-rose-400">Tickets illisibles : {tickets.error.message}</p> : null}
+      {tickets.isError ? <p className="text-err">Tickets illisibles : {tickets.error.message}</p> : null}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <Tile label="À décider" value={inboxCount} icon="inbox" tone="warn" to="/inbox" hint="merges, questions, blocages" />
         <Tile label="En cours" value={summary.active.length} icon="bolt" tone="accent" to="/board" hint={summary.waiting > 0 ? `${summary.waiting} attend${summary.waiting > 1 ? 'ent' : ''} une décision` : 'flows actifs'} />

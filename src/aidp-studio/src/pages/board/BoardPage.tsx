@@ -83,7 +83,7 @@ function BoardDesktop() {
         ) : null}
       </div>
       {tickets.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
-      {tickets.isError ? <p className="text-rose-400">Tickets illisibles : {tickets.error.message}</p> : null}
+      {tickets.isError ? <p className="text-err">Tickets illisibles : {tickets.error.message}</p> : null}
       {data ? (
         <div className="flex min-h-0 flex-1 snap-x gap-3 overflow-x-auto pb-2" role="group" aria-label="Colonnes du board">
           {COLUMNS.map((column) => (

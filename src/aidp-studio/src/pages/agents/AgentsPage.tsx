@@ -9,7 +9,6 @@ import type { SessionInfo } from '../../api/types'
 import { BUTTON } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { Pill } from '../../components/ui/Pill'
 import { asList } from '../../lib/format'
 import { useTicker } from '../../realtime/context'
 import { Duration } from '../issue/Duration'
@@ -56,7 +55,7 @@ function AgentRow({ session, title }: { session: SessionInfo; title: string }) {
         {isLive(session.status) ? <span>activité : {ago}</span> : null}
         {session.context ? <span>contexte {Math.round(session.context.percent)} %</span> : null}
       </span>
-      {question ? <span className="text-sm text-amber-300">? {question.slice(0, 240)}</span> : null}
+      {question ? <span className="text-sm text-accent">? {question.slice(0, 240)}</span> : null}
       {lastLine ? <span className="truncate font-mono text-xs text-ink-muted">{lastLine}</span> : null}
       <span className="flex justify-end gap-2">
         {session.target ? (
@@ -93,9 +92,9 @@ export default function AgentsPage() {
       .sort((a, b) => rank(a.live) - rank(b.live) || Date.parse(b.session.startedAt ?? '') - Date.parse(a.session.startedAt ?? ''))
   }, [sessions.data, now])
   if (sessions.isPending) return <p className="text-ink-faint">Chargement…</p>
-  if (sessions.isError) return <p className="text-rose-400">Agents illisibles : {sessions.error.message}</p>
+  if (sessions.isError) return <p className="text-err">Agents illisibles : {sessions.error.message}</p>
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="w-full space-y-6">
       <PageHeader title="Agents" subtitle="Sessions actives et terminées depuis 30 min ; celles qui attendent quelque chose en premier." />
       {rows.length === 0 ? <EmptyState icon="bot" title="Aucune session active ni terminée depuis 30 min." /> : null}
       {AGENT_GROUPS.map((group) => {
@@ -103,9 +102,9 @@ export default function AgentsPage() {
         if (list.length === 0) return null
         return (
           <section key={group.id} aria-label={group.title} className="space-y-2">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+            <h2 className="flex items-center gap-2 border-b border-line pb-1.5 text-[13px] font-semibold text-ink">
               {group.title}
-              <Pill>{list.length}</Pill>
+              <span className="font-pixel text-xs font-medium text-ink-faint tabular-nums">{list.length}</span>
             </h2>
             <ul className="space-y-2">
               {list.map(({ session }) => (

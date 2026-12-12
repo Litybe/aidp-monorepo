@@ -34,12 +34,12 @@ import { KindFilter, Toolbar, useStoredKind } from './Toolbar'
 const NO_QUEUE: never[] = []
 const ROW_ESTIMATE_PX = 52
 const OVERSCAN = 8
-const PILL = 'inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full border px-3 text-sm whitespace-nowrap'
-const PILL_OFF = 'border-line-strong text-ink-soft'
-const PILL_ON = 'border-accent bg-accent-soft text-ink'
+const PILL = 'inline-flex min-h-11 shrink-0 items-center gap-1 rounded-sm border px-3 text-sm whitespace-nowrap'
+const PILL_OFF = 'border-line-strong bg-card text-ink-muted'
+const PILL_ON = 'border-accent bg-raised font-semibold text-ink'
 const ROUTES: readonly (TicketRoute | '')[] = ['', 'code', 'art', 'map', 'doc', 'audio']
-const TOUCH = 'inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded px-2 text-sm'
-const PRIMARY = `${TOUCH} border border-sky-700 bg-sky-900/40 text-sky-200`
+const TOUCH = 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-sm px-2 text-sm'
+const PRIMARY = `${TOUCH} border border-accent bg-accent font-medium text-on-accent`
 
 /** Primary action of a state, shown on the card: Merger (two taps), or Remettre prête when blocked. */
 function PrimaryAction({ ticket }: { ticket: Ticket }) {
@@ -212,7 +212,7 @@ function FiltersSheet({ filters, options, onChange, onClose }: FiltersSheetProps
           >
             Effacer
           </button>
-          <button type="button" className="flex-1 rounded border border-sky-700 bg-sky-900/40 text-sky-200" onClick={onClose}>
+          <button type="button" className="min-h-11 flex-1 rounded-sm border border-accent bg-accent font-medium text-on-accent" onClick={onClose}>
             Voir les tickets
           </button>
         </div>
@@ -275,8 +275,8 @@ export default function BoardMobile() {
         </button>
       </div>
       <KindFilter value={kind} counts={counts} onChange={setKind} />
-      {tickets.isPending ? <p className="text-ink0">Chargement…</p> : null}
-      {tickets.isError ? <p className="text-rose-400">Tickets illisibles : {tickets.error.message}</p> : null}
+      {tickets.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
+      {tickets.isError ? <p className="text-err">Tickets illisibles : {tickets.error.message}</p> : null}
       {data ? (
         list.length > VIRTUALIZE_ABOVE ? (
           <VirtualList key={active} tickets={list} onMenu={setCardMenu} />
