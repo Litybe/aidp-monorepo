@@ -16,38 +16,36 @@ export interface NavGroup {
   items: readonly NavItem[]
 }
 
-/** The pages, grouped as the sidebar shows them; the tab bar and the palette read the same list. */
+/** Primary navigation groups shown in the unified sidebar (Pilotage, Projet). */
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
-    label: 'Suivi',
+    label: 'Pilotage',
     items: [
       { to: '/', label: 'Accueil', icon: 'home', key: 'h' },
       { to: '/board', label: 'Board', icon: 'board', key: 'b' },
       { to: '/inbox', label: 'Inbox', icon: 'inbox', key: 'i', badge: 'inbox' },
       { to: '/agents', label: 'Agents', icon: 'bot', key: 'g' },
-      { to: '/sessions', label: 'Sessions', icon: 'sparkles', key: 'c' },
-      // Desk only: the shell's own terminal grid.
-      ...(IS_DESK ? [{ to: '/terminals', label: 'Terminaux', icon: 'terminal', key: 't' } as const] : []),
     ],
   },
   {
-    label: 'Studio',
+    label: 'Projet',
     items: [
       { to: '/unity', label: 'Unity', icon: 'unity', key: 'u' },
       { to: '/art', label: 'Art', icon: 'art', key: 'a' },
       { to: '/memory', label: 'Mémoire', icon: 'memory', key: 'm', badge: 'memory' },
-    ],
-  },
-  {
-    label: 'Pilotage',
-    items: [
       { to: '/budget', label: 'Budget', icon: 'budget', key: '$' },
-      { to: '/settings', label: 'Réglages', icon: 'settings', key: 's' },
     ],
   },
 ]
 
-export const NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items)
+/** Routes outside the top nav groups (Sessions section, Desk terminals, footer Settings) kept for palette, chords & mobile. */
+const EXTRA_NAV_ITEMS: readonly NavItem[] = [
+  { to: '/sessions', label: 'Sessions', icon: 'sparkles', key: 'c' },
+  ...(IS_DESK ? [{ to: '/terminals', label: 'Terminaux', icon: 'terminal', key: 't' } as const] : []),
+  { to: '/settings', label: 'Réglages', icon: 'settings', key: 's' },
+]
+
+export const NAV_ITEMS: readonly NavItem[] = [...NAV_GROUPS.flatMap((group) => group.items), ...EXTRA_NAV_ITEMS]
 
 /** The four pages of the phone tab bar; the rest sits behind « Plus… ». */
 export const TAB_ITEMS = NAV_ITEMS.filter((item) => ['/', '/board', '/inbox', '/unity'].includes(item.to))

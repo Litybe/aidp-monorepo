@@ -76,8 +76,8 @@ export function SessionSidePanel({
               {git.ci ? <SessionCiBadge ci={git.ci} /> : null}
               {pr ? <SessionPrBadge pr={pr} /> : null}
             </div>
-            {git.ci && git.ci.failed.length > 0 ? <p className="text-s-err">Échec : {git.ci.failed.join(', ')}</p> : null}
-            {pr?.blocked ? <p className="text-s-err">Bloquée : {pr.blockedReason ?? pr.mergeStateStatus}</p> : pr?.state === 'open' ? <p className="text-ink-faint">Mergeable : {pr.mergeable}</p> : null}
+            {git.ci && git.ci.failed.length > 0 ? <p className="text-err">Échec : {git.ci.failed.join(', ')}</p> : null}
+            {pr?.blocked ? <p className="text-err">Bloquée : {pr.blockedReason ?? pr.mergeStateStatus}</p> : pr?.state === 'open' ? <p className="text-ink-faint">Mergeable : {pr.mergeable}</p> : null}
           </div>
         ) : (
           NONE
@@ -113,8 +113,8 @@ export function SessionSidePanel({
             {files.map((file) => (
               <li key={file.path} className="flex items-baseline gap-2" title={file.path}>
                 <span className="min-w-0 flex-1 truncate text-ink">{file.path}</span>
-                {sign(file.insertions, '+') ? <span className="text-s-ok tabular-nums">{sign(file.insertions, '+')}</span> : null}
-                {sign(file.deletions, '−') ? <span className="text-s-err tabular-nums">{sign(file.deletions, '−')}</span> : null}
+                {sign(file.insertions, '+') ? <span className="text-ok tabular-nums">{sign(file.insertions, '+')}</span> : null}
+                {sign(file.deletions, '−') ? <span className="text-err tabular-nums">{sign(file.deletions, '−')}</span> : null}
               </li>
             ))}
           </ul>
