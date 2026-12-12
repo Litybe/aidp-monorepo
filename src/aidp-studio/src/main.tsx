@@ -24,15 +24,17 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { setActionListener } from './api/actions'
-import { initDeskBase } from './api/base'
+import { initDeskBase, IS_DESK } from './api/base'
 import { createQueryClient } from './api/queries'
 import { refreshAfterAction } from './api/targetedRefresh'
+import { installDeskNative } from './desk/native'
 import './index.css'
 import { RealtimeContext } from './realtime/context'
 import { createRealtime } from './realtime/runtime'
 import { createAppRouter } from './router'
 
 await initDeskBase()
+if (IS_DESK) installDeskNative()
 const queryClient = createQueryClient()
 const realtime = createRealtime(queryClient)
 setActionListener((path) => refreshAfterAction(path, queryClient))
