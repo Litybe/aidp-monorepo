@@ -14,14 +14,12 @@ const selectPhase = (state: ConnectionState) => state.phase
 
 function daemonPort(): string {
   const base = apiBase()
-  if (base.startsWith('http')) {
-    try {
-      return new URL(base).port
-    } catch {
-      return ''
-    }
+  if (!base.startsWith('http')) return ''
+  try {
+    return new URL(base).port
+  } catch {
+    return ''
   }
-  return typeof window !== 'undefined' ? window.location.port : ''
 }
 
 /** State of the SSE stream to the daemon: the realtime link and the daemon's health in one dot. */
