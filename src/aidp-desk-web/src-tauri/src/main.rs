@@ -15,25 +15,33 @@ const DEFAULT_URL: &str = "http://127.0.0.1:3001";
 struct DeskInfo {
     version: &'static str,
     daemon_url: String,
+    token: Option<String>,
 }
 
-/// Same lookup as the egui Desk (`aidp-desk/src/config.rs`): `aidp-desk.json` in `$AIDP_DESK_DIR`, else next to the exe.
-fn daemon_url() -> String {
+/// `url` (default `DEFAULT_URL`) and optional `token` from the text of `aidp-desk.json`.
+fn parse_config(text: &str) -> (String, Option<String>) {
+    let v = serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
+    let get = |k: &str| v.get(k).and_then(|s| s.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    (get("url").map(|u| u.trim_end_matches('/').to_string()).unwrap_or_else(|| DEFAULT_URL.into()), get("token"))
+}
+
+/// `aidp-desk.json` in `$AIDP_DESK_DIR`, else next to the exe.
+fn read_config() -> (String, Option<String>) {
     let dir = std::env::var_os("AIDP_DESK_DIR")
         .map(PathBuf::from)
         .or_else(|| std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)))
         .unwrap_or_default();
-    std::fs::read_to_string(dir.join("aidp-desk.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("url")?.as_str().map(|u| u.trim_end_matches('/').to_string()))
-        .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| DEFAULT_URL.into())
+    parse_config(&std::fs::read_to_string(dir.join("aidp-desk.json")).unwrap_or_default())
+}
+
+fn daemon_url() -> String {
+    read_config().0
 }
 
 #[tauri::command]
 fn desk_info() -> DeskInfo {
-    DeskInfo { version: env!("CARGO_PKG_VERSION"), daemon_url: daemon_url() }
+    let (daemon_url, token) = read_config();
+    DeskInfo { version: env!("CARGO_PKG_VERSION"), daemon_url, token }
 }
 
 /// In-app route only (`/path?query`): never a URL, so a webview cannot be pointed elsewhere.
@@ -89,7 +97,14 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_route;
+    use super::{parse_config, safe_route};
+
+    #[test]
+    fn config_url_and_token() {
+        assert_eq!(parse_config(r#"{"url":"http://h:1/ ","token":" t "}"#), ("http://h:1".into(), Some("t".into())));
+        assert_eq!(parse_config("nope"), ("http://127.0.0.1:3001".into(), None));
+        assert_eq!(parse_config(r#"{"url":"","token":""}"#), ("http://127.0.0.1:3001".into(), None));
+    }
 
     #[test]
     fn route_must_stay_in_app() {
