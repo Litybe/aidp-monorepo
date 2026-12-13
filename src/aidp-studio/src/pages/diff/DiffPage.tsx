@@ -13,6 +13,7 @@ import { Pill } from '../../components/ui/Pill'
 import { isEditable } from '../../lib/shortcuts'
 import { baseName, commentTargetOfLine, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows, type InlineCommentTarget, type PrThread } from './diffModel'
 import { diffKeys, usePrThreads, useStructuredDiff } from './diffQueries'
+import { DiffCaptures } from './DiffCaptures'
 
 type ViewMode = 'unified' | 'split'
 
@@ -452,7 +453,7 @@ export default function DiffPage() {
           <FeedbackLine feedback={submitReview.feedback} />
         </div>
       </header>
-
+      {target.key ? <DiffCaptures ticketKey={target.key} /> : null}
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[268px_minmax(0,1fr)]">
         <aside className="flex min-h-0 flex-col gap-0.5 overflow-y-auto border-b border-line bg-panel px-1.5 py-2 md:border-r md:border-b-0" aria-label="Fichiers modifiés">
           <div className="flex items-center gap-2 px-1.5 pb-1.5">

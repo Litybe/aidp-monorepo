@@ -122,6 +122,7 @@ pub mod ticket_sync;
 pub mod ticket_text_feed;
 pub mod time;
 pub mod unified_sessions;
+pub mod unity_captures;
 pub mod unity_console;
 pub mod unity_lock;
 pub mod unity_routes;

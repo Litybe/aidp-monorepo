@@ -81,4 +81,5 @@ pub mod settings;
 pub mod swr_cache;
 pub mod ticket_force;
 pub mod unified_sessions;
+pub mod unity_captures;
 pub mod unity_console;

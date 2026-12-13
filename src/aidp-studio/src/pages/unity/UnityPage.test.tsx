@@ -44,11 +44,24 @@ describe('Unity', () => {
     renderPage(<UnityPage />)
     expect(await screen.findByText('Assets/Player.cs:12')).toBeInTheDocument()
     expect(screen.getByText('implement')).toBeInTheDocument()
-    expect(screen.getByText(/bibliothèque de scénarios/i)).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Captures du dernier playtest' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Libérer' }))
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: 'Confirmer la libération' }))
     await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/unity/lock/release')).toBe(true))
+  })
+
+  it('shows the captures of the latest playtest, GIF first, through the daemon route', async () => {
+    mockFetch({
+      'GET /unity/status': { body: STATUS },
+      'GET /unity/playtest/captures': {
+        body: { id: 'p1', passed: true, files: [{ path: 'p1/after dash.png', size: 9, kind: 'png' }, { path: 'p1/p1.gif', size: 90, kind: 'gif' }] },
+      },
+    })
+    renderPage(<UnityPage />)
+    const images = await screen.findAllByRole('img', { name: /Capture :/ })
+    expect(images.map((img) => img.getAttribute('alt'))).toEqual(['Capture : p1/p1.gif', 'Capture : p1/after dash.png'])
+    expect(images[1]).toHaveAttribute('src', '/api/unity/playtest/files/p1/after%20dash.png')
   })
 
   it('shows a discreet « bientôt disponible » on 404', async () => {
