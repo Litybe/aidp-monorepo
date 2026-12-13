@@ -86,7 +86,7 @@
   --color-ink: #efe6d4;
   --color-ink-soft: #d7ccb6;
   --color-ink-muted: #b0a48c;
-  --color-ink-faint: #968b74;
+  --color-ink-faint: #9e937c;
 
   /* Single phosphor green accent + semantic states. */
   --color-accent: #7bd88f;
@@ -137,7 +137,7 @@
   --color-ink: #201a10;
   --color-ink-soft: #3d3424;
   --color-ink-muted: #5d523d;
-  --color-ink-faint: #6f6450;
+  --color-ink-faint: #665b48;
   --color-accent: #0b6b2f;
   --color-accent-strong: #0b6b2f;
   --color-on-accent: #ffffff;
@@ -232,11 +232,29 @@ body {
   overflow-x: hidden;
 }
 
+/* Subtle pixel-art checkerboard so dark or transparent sprites remain visible. */
+.art-checker {
+  background-color: var(--color-card);
+  background-image: linear-gradient(45deg, var(--color-raised) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--color-raised) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--color-raised) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--color-raised) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+
 @media (pointer: coarse) {
   button,
   select,
   input:not([type='checkbox']):not([type='radio']),
-  [role='tab'] {
+  [role='tab'],
+  nav a,
+  aside a,
+  header a,
+  a.rounded-sm,
+  a.rounded-md,
+  label:has(> input[type='checkbox']),
+  label:has(> input[type='radio']) {
     min-height: 44px;
   }
 }

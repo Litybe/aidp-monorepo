@@ -38,7 +38,7 @@ const Picture = memo(function Picture({ runId, image, size }: { runId: string; i
   const hasToken = useHasToken()
   const url = runFileUrl(runId, image.path)
   return (
-    <a {...(hasToken ? {} : { href: url })} target="_blank" rel="noreferrer" className="block rounded-card border border-line bg-canvas p-1">
+    <a {...(hasToken ? {} : { href: url })} target="_blank" rel="noreferrer" className="art-checker block rounded-card border border-line p-1">
       <AuthImage src={url} alt={nameOf(image.path)} width={size} height={size} style={{ imageRendering: 'pixelated', width: size, height: size }} className="object-contain" />
     </a>
   )
