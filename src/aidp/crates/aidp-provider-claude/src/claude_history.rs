@@ -4,8 +4,8 @@ use crate::claude_sessions::{clean_prompt, slug_dir, valid_id};
 use crate::claude_stream::ClaudeStreamNormalizer;
 use aidp_agents::{output_text, AgentError, AgentEvent};
 use serde_json::{json, Value};
-use std::fs;
 use std::collections::VecDeque;
+use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 

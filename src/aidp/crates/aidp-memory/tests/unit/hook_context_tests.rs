@@ -112,3 +112,56 @@ fn a_recall_keeps_the_closest_memories() {
         .unwrap()
         .contains("Dash vitesse joueur"));
 }
+
+fn clocked(store: &MemoryStore, days_ago: i64) -> MemoryManager<'_> {
+    MemoryManager::with_clock(
+        store,
+        Box::new(move || chrono::Utc::now() - chrono::Duration::days(days_ago)),
+    )
+}
+
+#[test]
+fn a_fresh_unused_memory_beats_an_old_heavily_used_one() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let old = clocked(&store, 400);
+    active(&old, PROJECT, MemoryKind::Fact, "Vieux fait", "Ancien.");
+    let listed = old.list(PROJECT, &Default::default()).unwrap();
+    for _ in 0..50 {
+        old.mark_used(&listed).unwrap();
+    }
+    let now = MemoryManager::new(&store);
+    active(&now, PROJECT, MemoryKind::Fact, "Fait recent", "Neuf.");
+    let digest = now.session_digest(PROJECT).unwrap();
+    assert!(digest.find("Fait recent").unwrap() < digest.find("Vieux fait").unwrap());
+}
+
+#[test]
+fn a_preference_stays_ahead_of_a_fact_with_a_close_score() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let manager = MemoryManager::new(&store);
+    active(&manager, PROJECT, MemoryKind::Fact, "Un fait", "Texte.");
+    active(
+        &manager,
+        PROJECT,
+        MemoryKind::Preference,
+        "Une pref",
+        "Texte.",
+    );
+    let digest = manager.session_digest(PROJECT).unwrap();
+    assert!(digest.find("Une pref").unwrap() < digest.find("Un fait").unwrap());
+}
+
+#[test]
+fn equal_scores_keep_the_insertion_order() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let manager = MemoryManager::new(&store);
+    for title in ["Alpha", "Bravo", "Charlie"] {
+        active(&manager, PROJECT, MemoryKind::Fact, title, "Texte.");
+    }
+    let digest = manager.session_digest(PROJECT).unwrap();
+    let positions: Vec<usize> = ["Alpha", "Bravo", "Charlie"]
+        .iter()
+        .map(|title| digest.find(title).unwrap())
+        .collect();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+}
