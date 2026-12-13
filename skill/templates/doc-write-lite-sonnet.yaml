@@ -1,0 +1,42 @@
+version: 5
+id: doc-write-lite-sonnet
+description: >
+  Lite doc lane, produce step (orchestrator Sonnet: provider `hermes-claude`, tier `medium`). Single stage `executor`: one GitHub
+  issue that asks for a documentation change (BIBLE under .claude/BIBLE/, Docs/, ROADMAP) becomes a draft PR `Closes #n`.
+  Reads the BIBLE by index, edits the documents consistent with the canon, checks, commits, pushes. No Unity.
+  Outputs read by the flow: result.json {pr, branch, summary} (mirrored in signals).
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number describing the documentation change; the PR will close it (`Closes #n`)." }
+  prompt: { required: false, kind: string, default: "", description: "What to write or change. Empty: taken from the issue body." }
+  feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: doc
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: executor
+    model: medium
+    provider: hermes-claude
+    effort: medium
+    scope: { mode: repo_wide }
+    policy:
+      - "Edit documentation only (.claude/BIBLE/, Docs/, ROADMAP). No code, scene, asset or LDtk change. No Unity."
+      - "Read the BIBLE by index (00_INDEX, then only the files of the task). 01_canon wins, then the owner document; a contradiction is noted in 99_revue_critique/ and the PR body, never erased."
+      - "Keep identifier conventions and state markers; never rename an identifier. A canon-changing proposal stays marked [proposition hors canon]. Open decisions go to the « Questions ouvertes » section."
+      - "Commit only the documentation files, on the working branch (never the base branch). Open the PR as a DRAFT, never merge, never mark it ready."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      prompt: "{{ inputs.prompt }}"
+      task: >
+        You are the only stage of this pipeline. Do the phases in order, without asking anything.
+        (1) `gh repo view --json nameWithOwner,defaultBranchRef`. The request: `prompt`, else the issue (`gh issue view <n> --json title,body,labels`), with its criteria (CA-n).
+        (2) Reading plan: read .claude/BIBLE/00_INDEX/ (reading order, conventions, markers, 04_regle_de_conflit, task table), then only the sub-files this request needs and the 01_canon sections that bind it.
+        (3) Branch: the current one when it is not the base branch, else `doc/<issue>-<slug>` from the base (`git switch -c`).
+        (4) Apply the request in the target documents, cross-reference by identifier, keep the voice rules of 12_guide_ecriture_textes for in-game text, add any open decision to « Questions ouvertes ».
+        (5) Check yourself: every cited identifier exists in its owner document, no figure differs from 01_canon, each edited document keeps its sub-file layout and its Questions ouvertes section, no dead link or path. Write write.json {files_changed, contradictions, open_questions, checks}.
+        (6) Commit (`docs(bible): ...` or `docs: ...`, French) and push. Open or update the DRAFT PR (title `docs: <subject>`, body: changes per file, canon facts used, contradictions, open questions, checks, `Closes #<issue>`).
+        (7) Write result.json {"pr": <number>, "branch": "<branch>", "summary": "<one or two sentences>"} and mirror pr, branch, summary as signals. Blocked: reason in signals.blocked_reason.
+    outputs: [write.json, result.json]

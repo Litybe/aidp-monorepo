@@ -40,7 +40,7 @@ stages:
   - name: prepare
     agent: executor
     model: low
-    provider: hermes-nous
+    provider: hermes-claude
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -129,7 +129,7 @@ stages:
   - name: verdict
     agent: executor
     model: low
-    provider: hermes-nous
+    provider: hermes-claude
     effort: low
     needs: [review]
     scope: { mode: stage_dir_only }

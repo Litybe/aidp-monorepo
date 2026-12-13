@@ -26,12 +26,16 @@ This copy of the skill serves solo Unity game development. Tools: Unity (and its
 Pixellab (MCP), GitHub issues and PRs through `gh`, `aidp`, and graphify for the knowledge graph. No
 Jira, Confluence, Sonar, CI, Teams, Mongo, SQS, Datadog, deployment, Codex or Copilot.
 
-- Templates: `dev-unity`, `review-unity`, `fix-review-unity`, the `game-code` pipelines `unity-implement`,
-  `unity-review`, `unity-fix`, `unity-test` (shared recipe `templates/recipes/unity-verify.md`), `pixelart`,
-  `art-produce`, `art-review`, `art-import`, `audio-produce`, `map-produce`, `map-review`, `map-test`, `doc-write`, `doc-review`, and their fixes `art-fix`, `map-fix`, `doc-fix`
-  (see `docs/gamedev-content-pipelines.md`), `dev-aidp` (aidp itself),
-  `dev-studio` (the `aidp-studio` front), `knowledge-init`, the fragments `knowledge-read`,
-  `knowledge-update` and `review`, and the demo `dev-exemple`. Flow: `perso-delivery`.
+- Templates: `unity-implement-lite-sonnet`, `unity-review-fix-lite-hydrogen`, `unity-review-fix-lite-sonnet`,
+  `unity-test-lite-sonnet` (shared recipe `templates/recipes/unity-verify.md`), `merge-review`,
+  `merge-review-lite-hydrogen`, `merge-review-lite-sonnet`, `merge-conflict`, `bug-write`,
+  `doc-write-lite-sonnet`, `doc-review-fix-lite-hydrogen`, `art-produce`, `art-review`, `art-meta`,
+  `art-headless`, `art-fix`, `audio-produce`, `map-produce`, `map-review`, `map-headless`, `map-fix`
+  (see `docs/gamedev-content-pipelines.md`), `dev-aidp` (aidp itself), `dev-studio` (the `aidp-studio` front),
+  `flow-doctor`, `issue-refine`, `knowledge-init`, and fragments `knowledge-read`, `knowledge-update`, `review`.
+  Flows: `game-full-lite-sonnet`, `game-test-code-lite-sonnet`, `game-bug-code-lite-sonnet`, `game-doc-lite`,
+  `game-art`, `game-bug-art`, `game-test-art`, `game-map`, `game-bug-map`, `game-test-map`, `game-audio`.
+  Archived templates and flows live in `templates/legacy/` (and `templates/legacy/flows/`, excluded from discovery).
 
 - Memory, RAG and the game knowledge base (contracts C10, C11): read `docs/driver/vault-knowledge.md` BEFORE acting on any question about them.
 - Disk: nothing is installed on C:. Skill `D:\AIDP\skill` (`AIDP_SKILL_ROOT`), binary `D:\AIDP\bin`,
@@ -123,7 +127,7 @@ Read `docs/driver/recovery.md` BEFORE acting on any exit 127.
    also declares an optional `feature` string, pass it when the user names one — it becomes the run's
    grouping folder and the `feat/<feature>` branch.
 
-   **Dual-mode demand (`issue` + `prompt`).** A template declaring BOTH (`dev-unity`) takes its demand
+   **Dual-mode demand (`issue` + `prompt`).** A template declaring BOTH (`unity-implement-lite-sonnet`) takes its demand
    either way, and you must pass exactly one:
    - the user named a GitHub issue → `--input issue=42`;
    - the user described the work in prose, with no issue → `--input prompt="<their request, verbatim>"
