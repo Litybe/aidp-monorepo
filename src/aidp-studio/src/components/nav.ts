@@ -2,7 +2,7 @@ import { IS_DESK } from '../api/base'
 import type { IconName } from './ui/Icon'
 
 export interface NavItem {
-  to: '/' | '/board' | '/inbox' | '/agents' | '/sessions' | '/terminals' | '/unity' | '/budget' | '/memory' | '/art' | '/settings'
+  to: '/' | '/board' | '/inbox' | '/agents' | '/sessions' | '/search' | '/terminals' | '/unity' | '/budget' | '/memory' | '/art' | '/settings'
   label: string
   icon: IconName
   /** Second key of the `g` chord (`g b` opens the board). */
@@ -41,6 +41,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 /** Routes outside the top nav groups (Sessions section, Desk terminals, footer Settings) kept for palette, chords & mobile. */
 const EXTRA_NAV_ITEMS: readonly NavItem[] = [
   { to: '/sessions', label: 'Sessions', icon: 'sparkles', key: 'c' },
+  { to: '/search', label: 'Recherche', icon: 'search', key: 'f' },
   ...(IS_DESK ? [{ to: '/terminals', label: 'Terminaux', icon: 'terminal', key: 't' } as const] : []),
   { to: '/settings', label: 'Réglages', icon: 'settings', key: 's' },
 ]

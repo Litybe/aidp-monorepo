@@ -269,10 +269,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         </div>
       )}
 
-      <div className={collapsed ? 'mt-2' : ''}>
+      <div className={`flex items-center gap-1 ${collapsed ? 'mt-2 flex-col' : ''}`}>
         <button
           type="button"
-          className={`flex h-7 items-center gap-2 rounded-sm border border-line text-ink-faint hover:border-line-strong hover:text-ink-muted ${collapsed ? 'w-10 justify-center px-0' : 'w-full px-2'}`}
+          className={`flex h-7 items-center gap-2 rounded-sm border border-line text-ink-faint hover:border-line-strong hover:text-ink-muted ${collapsed ? 'w-10 justify-center px-0' : 'min-w-0 flex-1 px-2'}`}
           onClick={onSearch}
           title="Rechercher ou agir (Ctrl K)"
           aria-label="Rechercher ou agir"
@@ -280,11 +280,20 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <Icon name="search" size={14} />
           {collapsed ? null : (
             <>
-              <span className="flex-1 text-left text-xs">Rechercher</span>
+              <span className="flex-1 truncate text-left text-xs">Rechercher</span>
               <kbd aria-hidden="true">Ctrl K</kbd>
             </>
           )}
         </button>
+        <Link
+          to="/search"
+          title="Recherche plein texte des sessions (Ctrl Maj F)"
+          aria-label="Recherche plein texte des sessions"
+          activeProps={{ className: 'border-accent bg-raised text-ink' }}
+          className={`flex h-7 shrink-0 items-center justify-center rounded-sm border border-line text-ink-faint hover:border-line-strong hover:text-ink ${collapsed ? 'w-10' : 'w-7'}`}
+        >
+          <Icon name="unified" size={13} />
+        </Link>
       </div>
 
       <div className={`mt-2 flex flex-col gap-1.5 ${collapsed ? 'items-center' : ''}`}>

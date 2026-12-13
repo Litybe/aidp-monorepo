@@ -807,6 +807,10 @@ explains a runner that cannot ask for a manual validation. `tiers` are the globa
 provider maps. Read-only. A new session is then `POST /api/sessions` with `projectId`, `prompt`, `origin`,
 `autoClose`, `permissionMode`, and `provider`, `model` / `effort` when chosen; no front sends a Hermes profile.
 
+### `GET /api/sessions/search`
+
+Bounded full-text search across unified sessions (daemon logs and provider transcripts). Query params: `q` (search terms), `provider` (comma-separated provider ids), `project` (comma-separated project ids or names), `days` (recency window in days), `role` (`user`, `assistant`, `tool`), `limit` (default 20, max 50), `offset` (default 0). Returns `SessionSearchResponse` (`query`, `totalHits`, `totalSessions`, `scannedSessions`, `truncated`, `nextOffset`, `groups`, `facets`).
+
 ### `GET /api/sessions/unified`
 
 One merged, newest-`modified`-first list for the fronts: the provider transcripts of `GET /api/external-sessions`

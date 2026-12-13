@@ -13,7 +13,7 @@ describe('palette items', () => {
 
   it('lists every page and action without a query, and no ticket', () => {
     const items = buildItems('', [ticket(12, 'Dash')], false)
-    expect(items.filter((item) => item.kind === 'page')).toHaveLength(10)
+    expect(items.filter((item) => item.kind === 'page')).toHaveLength(11)
     expect(items.filter((item) => item.kind === 'action').map((item) => item.label)).toEqual([
       'Nouveau run…',
       'Synchroniser GitHub',
@@ -37,7 +37,7 @@ describe('palette items', () => {
     const all = buildItems('', [], false, 'dark', sessions, worktrees)
     expect(all.some((item) => item.kind === 'session' && item.sessionId === 's1')).toBe(true)
     expect(all.some((item) => item.kind === 'worktree' && item.ticketKey === 'GH-412')).toBe(true)
-    expect(buildItems('wall-jump', [], false, 'dark', sessions, worktrees).map((i) => i.id)).toEqual(['worktree:GH-412'])
-    expect(buildItems('saut mural', [], false, 'dark', sessions, worktrees).map((i) => i.id)).toEqual(['session:s1'])
+    expect(buildItems('wall-jump', [], false, 'dark', sessions, worktrees).map((i) => i.id)).toEqual(['search-sessions:query', 'worktree:GH-412'])
+    expect(buildItems('saut mural', [], false, 'dark', sessions, worktrees).map((i) => i.id)).toEqual(['search-sessions:query', 'session:s1'])
   })
 })
