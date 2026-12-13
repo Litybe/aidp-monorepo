@@ -23,6 +23,7 @@ export type PaletteItem =
   | { kind: 'session'; id: string; label: string; icon: IconName; hint: string; sessionId: string }
   | { kind: 'worktree'; id: string; label: string; icon: IconName; hint: string; ticketKey: string }
   | { kind: 'ticket'; id: string; label: string; icon: IconName; hint: string; ticketKey: string }
+  | { kind: 'search-sessions'; id: string; label: string; icon: 'search'; hint: string; query: string }
 
 export const MAX_TICKETS = 8
 
@@ -136,5 +137,18 @@ export function buildItems(
   ]
   const trimmed = query.trim()
   const filtered = trimmed === '' ? fixed : fixed.filter((item) => matches(trimmed, `${item.label} ${item.hint}`))
-  return [...filtered, ...ticketItems(tickets, query)]
+  const searchEntry: PaletteItem[] =
+    trimmed === ''
+      ? []
+      : [
+          {
+            kind: 'search-sessions',
+            id: 'search-sessions:query',
+            label: `Chercher « ${trimmed} » dans les sessions`,
+            icon: 'search',
+            hint: 'Ctrl Maj F',
+            query: trimmed,
+          },
+        ]
+  return [...searchEntry, ...filtered, ...ticketItems(tickets, query)]
 }

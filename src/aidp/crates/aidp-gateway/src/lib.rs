@@ -95,6 +95,7 @@ pub mod session_images;
 pub mod session_machine;
 pub mod session_recost;
 pub mod session_resume;
+pub mod session_search;
 pub mod session_visibility;
 pub mod sessions;
 pub mod settings_routes;

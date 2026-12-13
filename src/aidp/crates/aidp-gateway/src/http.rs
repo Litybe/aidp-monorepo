@@ -3506,6 +3506,64 @@ fn route(
                 )),
             )
         }
+        (Method::Get, ["sessions", "search"]) => {
+            use crate::models::constants::session_search as ss;
+            let mut records = Vec::new();
+            for status in [
+                None,
+                Some(SessionStatus::Running),
+                Some(SessionStatus::WaitingUser),
+            ] {
+                for record in visible_sessions(app, status, None, None, 200) {
+                    if !records
+                        .iter()
+                        .any(|known: &SessionRecord| known.id == record.id)
+                    {
+                        records.push(record);
+                    }
+                }
+            }
+            let files =
+                match listed_external_sessions(&app.sessions, &app.vault_root, &app.state_dir) {
+                    Ok(files) => files,
+                    Err(error) => return Ok(api_err(error)),
+                };
+            let unified = crate::unified_sessions::merge(files, records, None);
+            let projects = app.projects.list();
+            let providers_list = app.sessions.providers();
+            let params = crate::session_search::SearchParams {
+                query: qs(ss::QUERY_TEXT).unwrap_or_default(),
+                providers: qs(ss::QUERY_PROVIDER).into_iter().collect(),
+                projects: qs(ss::QUERY_PROJECT).into_iter().collect(),
+                days: qs(ss::QUERY_DAYS).and_then(|v| v.parse::<u32>().ok()),
+                roles: crate::session_search::parse_roles(qs(ss::QUERY_ROLE).as_deref()),
+                limit: qn(ss::QUERY_LIMIT, ss::DEFAULT_LIMIT),
+                offset: qn(ss::QUERY_OFFSET, 0),
+            };
+            let response = crate::session_search::execute_search(
+                &unified,
+                &projects,
+                params,
+                chrono::Utc::now(),
+                |session| {
+                    if let Some(daemon_id) = session.daemon_id.as_deref() {
+                        let events = app.sessions.events(daemon_id);
+                        if !events.is_empty() {
+                            return events;
+                        }
+                    }
+                    if session.cwd.is_empty() {
+                        return Vec::new();
+                    }
+                    providers_list
+                        .iter()
+                        .find(|p| p.id() == session.provider)
+                        .and_then(|p| p.session_history(&session.cwd, &session.id).ok())
+                        .unwrap_or_default()
+                },
+            );
+            Reply::Json(HTTP_OK, json!(response))
+        }
         (Method::Get, ["sessions", "unified"]) => {
             let want = Some(qn(QUERY_LIMIT, DEFAULT_LIMIT))
                 .filter(|n| *n > 0)

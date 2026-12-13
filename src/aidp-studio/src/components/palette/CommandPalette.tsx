@@ -13,6 +13,7 @@ import { buildItems, type PaletteAction, type PaletteItem, type PaletteSession, 
 const NO_DATA: never[] = []
 
 const GROUP_LABEL: Record<PaletteItem['kind'], string> = {
+  'search-sessions': 'Historique',
   action: 'Actions',
   session: 'Sessions actives',
   worktree: 'Worktrees',
@@ -95,6 +96,8 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
       void navigate({ to: '/sessions' })
     } else if (item.kind === 'worktree' || item.kind === 'ticket') {
       void navigate({ to: '/issue/$key', params: { key: item.ticketKey } })
+    } else if (item.kind === 'search-sessions') {
+      void navigate({ to: '/search', search: { q: item.query } as never })
     } else runAction(item.action)
   }
 
@@ -174,6 +177,9 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
           </span>
           <span>
             <kbd>g</kbd> puis <kbd>b</kbd> Board, <kbd>i</kbd> Inbox, <kbd>h</kbd> Accueil…
+          </span>
+          <span className="ml-auto text-ink-faint">
+            <kbd>Ctrl Maj F</kbd> recherche plein texte
           </span>
         </div>
       </div>
