@@ -7,6 +7,7 @@ import { formatDateTime, formatDurationMs } from '../../lib/format'
 import type { CompileResult, UnityStatus } from '../../api/types/unity'
 import { TestQueueCard } from './TestQueueCard'
 import { UnityConsoleCard } from './UnityConsoleCard'
+import { UnityTestRunCard } from './UnityTestRunCard'
 import { ticketLabel, useReleaseLock, useUnityStatus } from './queries'
 
 
@@ -158,6 +159,7 @@ export default function UnityPage() {
       </Async>
       <UnityConsoleCard />
       <TestQueueCard />
+      <UnityTestRunCard />
       <section className={CARD} aria-label="Scénarios et enregistrements">
         <h2 className={H2}>Scénarios et enregistrements</h2>
         <p className="text-xs text-ink-faint">Bibliothèque de scénarios, non-régression et enregistrement de repro.</p>

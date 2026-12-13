@@ -261,3 +261,50 @@ fn console_route_returns_compile_errors_over_http() {
     assert_eq!(body["entries"][0]["file"], "Assets/Player.cs");
     booted.handle.stop();
 }
+
+#[test]
+fn tests_route_writes_a_bridge_request_and_reads_the_result() {
+    let vault = TempWorkspace::new("gw-unity-tests-vault");
+    let project = TempWorkspace::new("gw-unity-tests-proj");
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    let booted = boot(
+        vault.path(),
+        vec![project_entry("p1", "game", project.path())],
+    );
+    let tests = "/api/unity/tests";
+
+    let (bad, _) = post(booted.port, tests, json!({ "mode": "Nope" }));
+    assert_eq!(bad, STATUS_BAD_REQUEST);
+    let (status, body) = post(
+        booted.port,
+        tests,
+        json!({ "mode": "EditMode", "filter": "A.B; C.D ;" }),
+    );
+    assert_eq!(status, 202, "{body}");
+    let id = body["id"].as_str().unwrap().to_string();
+    let request = project
+        .path()
+        .join(format!(".aidp/test-results/requests/{id}-EditMode.json"));
+    let sent: Value = serde_json::from_str(&fs::read_to_string(request).unwrap()).unwrap();
+    assert_eq!(sent, json!({ "filter": ["A.B", "C.D"] }));
+
+    let path = format!("/api/unity/tests/result?id={id}&mode=EditMode");
+    let (_, pending) = get(booted.port, &path);
+    assert_eq!(pending["pending"], true);
+    fs::write(
+        project
+            .path()
+            .join(format!(".aidp/test-results/{id}-EditMode.json")),
+        json!({ "total": 3, "passed": 3, "failed": 0 }).to_string(),
+    )
+    .unwrap();
+    let (_, done) = get(booted.port, &path);
+    assert_eq!(done["pending"], false);
+    assert_eq!(done["result"]["total"], 3);
+    let (traversal, _) = get(
+        booted.port,
+        "/api/unity/tests/result?id=..%2Fx&mode=EditMode",
+    );
+    assert_eq!(traversal, STATUS_BAD_REQUEST);
+    booted.handle.stop();
+}

@@ -137,6 +137,108 @@ fn release_lock(app: &App, requested: Option<&str>) -> (u16, Value) {
     )
 }
 
+const MODES: [&str; 2] = ["EditMode", "PlayMode"];
+const STATUS_CONFLICT: u16 = 409;
+const STATUS_ACCEPTED: u16 = 202;
+
+fn test_dir(project: &Project) -> std::path::PathBuf {
+    std::path::Path::new(project.checkout_path())
+        .join(".aidp")
+        .join("test-results")
+}
+
+/// `ut-<digits>`: the only ids the daemon mints, so a result path can never leave the results dir.
+fn valid_request_id(id: &str) -> bool {
+    id.strip_prefix("ut-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The filter names of the body: a `;`-separated string or an array; empty means the whole suite.
+fn test_filter(body: &Value) -> Vec<String> {
+    let names: Vec<String> = match body.get("filter") {
+        Some(Value::String(text)) => text.split(';').map(str::to_string).collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    };
+    names
+        .into_iter()
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// `POST /api/unity/tests`: drops a request file for `Aidp.Playtest.Editor.TestGate` (same bridge as `unity_tests.py`).
+fn start_tests(app: &App, requested: Option<&str>, body: &Value) -> (u16, Value) {
+    let project = match resolve_project(app, requested) {
+        Ok(project) => project,
+        Err(reply) => return reply,
+    };
+    let Some(mode) = body
+        .get("mode")
+        .and_then(Value::as_str)
+        .filter(|m| MODES.contains(m))
+    else {
+        return failure(STATUS_BAD_REQUEST, "`mode` must be EditMode or PlayMode");
+    };
+    if let Some(engine) = app.flows.as_ref() {
+        let key = resource_key(UNITY_EDITOR, &project.id);
+        if let (Some(holder), _) = engine.executor().resources().snapshot(&key) {
+            return failure(
+                STATUS_CONFLICT,
+                format!("unity editor locked by {}", holder.ticket_key),
+            );
+        }
+    }
+    let id = format!(
+        "ut-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    );
+    let dir = test_dir(&project).join("requests");
+    let file = dir.join(format!("{id}-{mode}.json"));
+    let tmp = dir.join(format!("{id}-{mode}.json.tmp"));
+    let filter = test_filter(body);
+    let content = if filter.is_empty() {
+        json!({})
+    } else {
+        json!({ "filter": filter })
+    };
+    let written = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&tmp, content.to_string()))
+        .and_then(|()| std::fs::rename(&tmp, &file));
+    match written {
+        Ok(()) => (STATUS_ACCEPTED, json!({ "id": id, "mode": mode })),
+        Err(error) => failure(500, error),
+    }
+}
+
+/// `GET /api/unity/tests/result?id=&mode=`: the bridge's result, or `{ "pending": true }`.
+fn test_result(
+    app: &App,
+    requested: Option<&str>,
+    query: &HashMap<String, String>,
+) -> (u16, Value) {
+    let project = match resolve_project(app, requested) {
+        Ok(project) => project,
+        Err(reply) => return reply,
+    };
+    let id = query.get("id").map_or("", String::as_str);
+    let mode = query.get("mode").map_or("", String::as_str);
+    if !valid_request_id(id) || !MODES.contains(&mode) {
+        return failure(STATUS_BAD_REQUEST, "`id` or `mode` invalid");
+    }
+    let file = test_dir(&project).join(format!("{id}-{mode}.json"));
+    match std::fs::read_to_string(file).map(|t| serde_json::from_str::<Value>(&t)) {
+        Ok(Ok(result)) => (STATUS_OK, json!({ "pending": false, "result": result })),
+        // Absent, or half-written: the bridge writes atomically, so both mean "not yet".
+        _ => (STATUS_OK, json!({ "pending": true })),
+    }
+}
+
 /// Answers the `/api/unity` routes; `None` for any other path.
 pub fn handle(
     app: &App,
@@ -158,6 +260,10 @@ pub fn handle(
     match (method, segments.as_slice()) {
         (Method::Get, [UNITY_SEGMENT, "status"]) => Some(get_status(app, requested)),
         (Method::Get, [UNITY_SEGMENT, "console"]) => Some(get_console(app, requested, query)),
+        (Method::Post, [UNITY_SEGMENT, "tests"]) => Some(start_tests(app, requested, body)),
+        (Method::Get, [UNITY_SEGMENT, "tests", "result"]) => {
+            Some(test_result(app, requested, query))
+        }
         (Method::Post, [UNITY_SEGMENT, "lock", "release"]) => Some(release_lock(app, requested)),
         _ => None,
     }

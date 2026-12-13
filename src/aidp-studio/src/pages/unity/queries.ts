@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { TestMode, TestRunReply } from './testRun'
 import { f2Keys } from '../../api/f2Keys'
 import { apiGet } from '../../api/client'
 import { apiSend, retryOptional } from '../../api/send'
@@ -44,6 +46,29 @@ export function useReleaseLock() {
     mutationFn: () => apiSend<unknown>('POST', `/unity/lock/release${projectQuery(project)}`),
     onSuccess: () => client.invalidateQueries({ queryKey: f2Keys.unity }),
   })
+}
+
+/** `POST /api/unity/tests` (409 when a run holds the editor) then polls `GET /api/unity/tests/result`. */
+export function useUnityTestRun() {
+  const { project } = useActiveProjectParam()
+  const [started, setStarted] = useState<{ id: string; mode: TestMode } | null>(null)
+  const start = useMutation({
+    mutationFn: (input: { mode: TestMode; filter: string }) =>
+      apiSend<{ id: string; mode: TestMode }>('POST', `/unity/tests${projectQuery(project)}`, input),
+    onSuccess: (data) => setStarted({ id: data.id, mode: data.mode }),
+  })
+  const result = useQuery({
+    queryKey: ['unity', 'tests', project ?? '', started?.id ?? ''],
+    queryFn: ({ signal }) =>
+      apiGet<TestRunReply>(
+        `/unity/tests/result?id=${started?.id}&mode=${started?.mode}${project ? `&project=${encodeURIComponent(project)}` : ''}`,
+        signal,
+      ),
+    enabled: started !== null,
+    // eslint-disable-next-line no-restricted-syntax -- the bridge's result file raises no daemon event
+    refetchInterval: (query) => (query.state.data?.pending === false ? false : 3000),
+  })
+  return { start, result, started }
 }
 
 /** `GH-214` becomes `#214`; anything else is kept as is. */

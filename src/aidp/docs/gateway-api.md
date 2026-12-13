@@ -3074,6 +3074,14 @@ Returns recent Unity console entries (`error`, `warning`, `log`) from the latest
 }
 ```
 
+### `POST /api/unity/tests[?project=]`
+
+Asks the editor (via the `Aidp.Playtest.Editor.TestGate` file bridge, same as `skill/scripts/unity_tests.py`) to run tests. Body: `{ "mode": "EditMode" | "PlayMode", "filter": "A.B;C.D" }` (`filter` optional: `;`-separated string or array of full test names; empty = whole suite). Writes `<project>/.aidp/test-results/requests/<id>-<mode>.json` and answers `202 { "id": "ut-…", "mode": "EditMode" }`. `400` on a bad mode, `409` when the `unity-editor` lock is held by a run. Mutating: refused in read-only mode. PlayMode needs the editor in the foreground (not done by the daemon). Entering/leaving Play Mode alone is not offered: no bridge exists.
+
+### `GET /api/unity/tests/result?id=&mode=[&project=]`
+
+`{ "pending": true }` until the bridge wrote `<project>/.aidp/test-results/<id>-<mode>.json`, then `{ "pending": false, "result": { "total", "passed", "failed", "skipped", "failures": [{ "name", "message" }], "error"? } }`. `400` on an `id` not minted by `POST /api/unity/tests`.
+
 ### `POST /api/unity/lock/release[?project=]`
 
 Frees the `unity-editor:<project id>` lock whoever holds it, for a lock whose holder is gone. Mutating: refused in read-only mode. Body: optional `{ "project": "<id or name>" }`. Response:
