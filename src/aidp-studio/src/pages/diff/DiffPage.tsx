@@ -11,7 +11,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { isEditable } from '../../lib/shortcuts'
-import { baseName, commentTargetOfLine, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows, type InlineCommentTarget, type PrThread } from './diffModel'
+import { alertsByPath, ALERT_LABELS, baseName, commentTargetOfLine, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows, type InlineCommentTarget, type PrThread } from './diffModel'
 import { diffKeys, usePrThreads, useStructuredDiff } from './diffQueries'
 import { DiffCaptures } from './DiffCaptures'
 
@@ -328,6 +328,7 @@ export default function DiffPage() {
   }, [files, selectedPath])
 
   const groups = useMemo(() => groupFilesByDir(files), [files])
+  const alertMap = useMemo(() => alertsByPath(diffQuery.data?.alerts), [diffQuery.data])
   const viewedCount = useMemo(() => files.filter((f) => f.viewed).length, [files])
   const openThreads = useMemo(() => (detailQuery.data?.reviewThreads ?? []).filter((t) => !t.isResolved), [detailQuery.data])
   const activeThreads = useMemo(
@@ -454,6 +455,20 @@ export default function DiffPage() {
         </div>
       </header>
       {target.key ? <DiffCaptures ticketKey={target.key} /> : null}
+      {alertMap.size > 0 ? (
+        <div role="alert" className="flex-none border-b border-line bg-panel px-3 py-2 text-xs text-ink-muted">
+          <span className="font-medium text-err">
+            {alertMap.size} fichier{alertMap.size > 1 ? 's' : ''} Unity à vérifier avant fusion
+          </span>
+          <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
+            {[...alertMap].map(([path, kinds]) => (
+              <li key={path} className="truncate">
+                {path} · {kinds.map((kind) => ALERT_LABELS[kind]).join(' ; ')}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[268px_minmax(0,1fr)]">
         <aside className="flex min-h-0 flex-col gap-0.5 overflow-y-auto border-b border-line bg-panel px-1.5 py-2 md:border-r md:border-b-0" aria-label="Fichiers modifiés">
           <div className="flex items-center gap-2 px-1.5 pb-1.5">
@@ -489,6 +504,11 @@ export default function DiffPage() {
                     <Icon name="file" size={13} className="text-ink-faint" />
                     <span className="truncate">{baseName(file.path)}</span>
                     <span className="flex gap-1 text-[11px] tabular-nums">
+                      {alertMap.has(file.path) ? (
+                        <span className="text-err" role="img" aria-label="Alerte Unity" title={(alertMap.get(file.path) ?? []).map((kind) => ALERT_LABELS[kind]).join(' ; ')}>
+                          ⚠
+                        </span>
+                      ) : null}
                       <span className="text-ok">+{file.additions}</span>
                       <span className="text-err">−{file.deletions}</span>
                     </span>

@@ -2,12 +2,12 @@ use std::fs;
 use std::path::PathBuf;
 
 use aidp_api_types::{
-    DiffFile, DiffHunk, DiffLine, DiffLineKind, ForkSessionResponse, LaunchDefaults, ModelChoice,
-    RewindMode, RewindResponse, SessionActivity, SessionBackground, SessionCheckpoint,
-    SessionCheckpointsResponse, SessionCi, SessionFileList, SessionGit, SessionPr, SessionPrChecks,
-    SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
-    SessionSearchResponse, SessionSearchRole, SessionSubagent, SetModeResponse, StructuredDiff,
-    SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel,
+    DiffAlert, DiffAlertKind, DiffFile, DiffHunk, DiffLine, DiffLineKind, ForkSessionResponse,
+    LaunchDefaults, ModelChoice, RewindMode, RewindResponse, SessionActivity, SessionBackground,
+    SessionCheckpoint, SessionCheckpointsResponse, SessionCi, SessionFileList, SessionGit,
+    SessionPr, SessionPrChecks, SessionSearchFacet, SessionSearchFacets, SessionSearchGroup,
+    SessionSearchHit, SessionSearchResponse, SessionSearchRole, SessionSubagent, SetModeResponse,
+    StructuredDiff, SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel,
     UnityConsoleResponse, UsageLevel,
 };
 use ts_rs::{Config, TS};
@@ -55,6 +55,8 @@ fn generated_studio_types_are_up_to_date() {
     check::<DiffLineKind>();
     check::<DiffLine>();
     check::<DiffHunk>();
+    check::<DiffAlertKind>();
+    check::<DiffAlert>();
     check::<DiffFile>();
     check::<StructuredDiff>();
     check::<SessionSearchRole>();

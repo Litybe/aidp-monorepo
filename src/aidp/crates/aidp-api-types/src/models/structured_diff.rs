@@ -1,3 +1,4 @@
+use crate::models::diff_alert::DiffAlert;
 use crate::models::diff_file::DiffFile;
 use serde::{Deserialize, Serialize};
 
@@ -19,4 +20,6 @@ pub struct StructuredDiff {
     pub deletions: u32,
     pub has_more: bool,
     pub files: Vec<DiffFile>,
+    #[serde(default)]
+    pub alerts: Vec<DiffAlert>,
 }

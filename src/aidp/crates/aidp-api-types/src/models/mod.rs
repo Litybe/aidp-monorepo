@@ -1,3 +1,4 @@
+pub mod diff_alert;
 pub mod diff_file;
 pub mod diff_hunk;
 pub mod diff_line;

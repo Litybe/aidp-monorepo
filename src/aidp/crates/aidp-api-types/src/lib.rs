@@ -1,8 +1,10 @@
 pub mod models;
 
+pub use models::diff_alert::DiffAlert;
 pub use models::diff_file::DiffFile;
 pub use models::diff_hunk::DiffHunk;
 pub use models::diff_line::DiffLine;
+pub use models::enums::diff_alert_kind::DiffAlertKind;
 pub use models::enums::diff_line_kind::DiffLineKind;
 pub use models::enums::rewind_mode::RewindMode;
 pub use models::enums::session_search_role::SessionSearchRole;
