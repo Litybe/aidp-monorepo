@@ -32,4 +32,5 @@ __pycache__/
 .claude\worktrees\*
 .aidp
 .worktrees
+.local
 src/aidp-desk-web/src-tauri/gen/
