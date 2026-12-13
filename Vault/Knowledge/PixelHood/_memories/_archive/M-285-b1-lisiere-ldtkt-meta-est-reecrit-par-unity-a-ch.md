@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T15:00:42Z
-updated: 2026-12-09T22:10:54Z
+updated: 2026-12-12T10:27:52Z
 ---
 
 # B1_Lisiere.ldtkt.meta est réécrit par Unity à chaque passage

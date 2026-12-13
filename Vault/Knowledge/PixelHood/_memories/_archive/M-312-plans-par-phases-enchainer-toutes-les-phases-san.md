@@ -12,7 +12,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T00:57:59Z
-updated: 2026-12-09T22:10:54Z
+updated: 2026-12-12T10:27:52Z
 ---
 
 # Plans par phases : enchaîner toutes les phases sans s'arrêter

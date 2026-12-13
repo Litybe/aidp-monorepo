@@ -8,7 +8,7 @@ refs: []
 confidence: 0.7
 evidence: 1
 created: 2026-12-06T11:02:03Z
-updated: 2026-12-06T11:02:03Z
+updated: 2026-12-12T12:09:49Z
 ---
 
 # Free LLM providers: always route every effort tier to the strongest models first

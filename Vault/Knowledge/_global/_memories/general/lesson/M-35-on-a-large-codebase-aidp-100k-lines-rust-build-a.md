@@ -8,7 +8,7 @@ refs: []
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T22:21:16Z
-updated: 2026-12-04T17:33:15Z
+updated: 2026-12-12T12:09:28Z
 ---
 
 # On a large codebase (aidp: ~100k lines Rust), build a graphify graph first and navigate with graphify query/path/expl...

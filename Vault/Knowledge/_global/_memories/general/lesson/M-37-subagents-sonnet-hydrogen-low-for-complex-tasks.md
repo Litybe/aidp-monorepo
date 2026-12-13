@@ -8,7 +8,7 @@ refs: []
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T22:21:16Z
-updated: 2026-12-06T18:16:19Z
+updated: 2026-12-12T12:09:51Z
 ---
 
 # Subagents: Sonnet/Hydrogen low for complex tasks, Haiku/FreeLLM smart for simple ones; parallelize
@@ -17,4 +17,4 @@ Complex task (write/fix code and tests, reasoning): Sonnet low or Hydrogen low (
 
 **Why:** user, 2026-12-06: « sonnet low/Hydrogène low si tâche complexe, haiku ou freellm smart pour les tâches simples ». Replaces « sonnet low uniquement » (2026-11-06).
 
-If the user caps parallelism (token window low), respect the cap and queue the rest.
+If the user caps parallelism (token window low), respect the cap and queue the rest. Exception : le stage plan du flow reste sur Opus (M-118).

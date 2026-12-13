@@ -16,7 +16,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T10:42:31Z
-updated: 2026-12-09T22:10:54Z
+updated: 2026-12-12T10:27:52Z
 ---
 
 # Valeurs de combat modifiables facilement dans Unity
