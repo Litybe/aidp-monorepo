@@ -90,6 +90,28 @@ fn the_hook_injects_the_notes_meant_for_the_agent() {
 }
 
 #[test]
+fn an_empty_agent_type_falls_back_to_the_generic_agent() {
+    let (ws, project) = prepared();
+    let output = hook(&ws, &payload(&project, ""), false);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let context = reply["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("Legende"));
+}
+
+#[test]
+fn an_empty_agent_type_is_silent_outside_a_known_project() {
+    let (ws, _) = prepared();
+    let elsewhere = ws.child("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let output = hook(&ws, &payload(&elsewhere.to_string_lossy(), ""), false);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn the_hook_is_silent_when_no_note_fits_the_agent() {
     let (ws, project) = prepared();
     let output = hook(&ws, &payload(&project, "pixel-artist"), false);

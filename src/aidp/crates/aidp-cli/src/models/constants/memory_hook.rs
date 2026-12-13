@@ -30,3 +30,5 @@ pub const EVENT_SUBAGENT_START: &str = "SubagentStart";
 pub const TRANSCRIPT_CURSOR_DIR: &str = "transcript-cursors";
 /// Age past which an untouched transcript cursor is deleted: thirty days.
 pub const TRANSCRIPT_CURSOR_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Agent type a subagent without one is treated as: a generic agent reading the route's domains.
+pub const GENERIC_AGENT_TYPE: &str = "general-purpose";
