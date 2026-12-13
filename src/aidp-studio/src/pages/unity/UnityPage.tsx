@@ -156,9 +156,9 @@ export default function UnityPage() {
         )}
       </Async>
       <TestQueueCard />
-      <section className={CARD} aria-label="Scénarios et recordings">
-        <h2 className={H2}>Scénarios et recordings</h2>
-        <p className="text-xs text-ink-faint">P7 : bibliothèque de scénarios, non-régression et enregistrement de repro.</p>
+      <section className={CARD} aria-label="Scénarios et enregistrements">
+        <h2 className={H2}>Scénarios et enregistrements</h2>
+        <p className="text-xs text-ink-faint">Bibliothèque de scénarios, non-régression et enregistrement de repro.</p>
       </section>
     </section>
   )

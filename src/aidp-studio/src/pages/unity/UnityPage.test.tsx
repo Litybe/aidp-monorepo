@@ -44,7 +44,7 @@ describe('Unity', () => {
     renderPage(<UnityPage />)
     expect(await screen.findByText('Assets/Player.cs:12')).toBeInTheDocument()
     expect(screen.getByText('implement')).toBeInTheDocument()
-    expect(screen.getByText(/P7/)).toBeInTheDocument()
+    expect(screen.getByText(/bibliothèque de scénarios/i)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Libérer' }))
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: 'Confirmer la libération' }))
@@ -55,5 +55,15 @@ describe('Unity', () => {
     mockFetch({})
     renderPage(<UnityPage />)
     expect(await screen.findByTestId('coming-soon')).toHaveTextContent('bientôt disponible')
+  })
+
+  it('passes ?project= when multiple projects are registered', async () => {
+    const calls = mockFetch({
+      'GET /projects': { body: [{ id: 'PixelHood', name: 'PixelHood' }, { id: 'Other', name: 'Other' }] },
+      'GET /unity/status': { body: STATUS },
+    })
+    renderPage(<UnityPage />)
+    expect(await screen.findByText('Assets/Player.cs:12')).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/unity/status?project=PixelHood')).toBe(true)
   })
 })

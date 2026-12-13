@@ -3,21 +3,29 @@ import { f2Keys } from '../../api/f2Keys'
 import { apiGet } from '../../api/client'
 import { apiSend, retryOptional } from '../../api/send'
 import type { UnityStatus } from '../../api/types/unity'
+import { useActiveProjectParam } from '../../components/ProjectSelector'
+
+function projectQuery(project: string | null): string {
+  return project ? `?project=${encodeURIComponent(project)}` : ''
+}
 
 /** `GET /api/unity/status` (C3). A 404 means the daemon predates P3: the callers show « bientôt disponible ». */
 export function useUnityStatus() {
+  const { project, ready } = useActiveProjectParam()
   return useQuery({
-    queryKey: f2Keys.unityStatus,
-    queryFn: ({ signal }) => apiGet<UnityStatus>('/unity/status', signal),
+    queryKey: f2Keys.unityStatus(project),
+    queryFn: ({ signal }) => apiGet<UnityStatus>(`/unity/status${projectQuery(project)}`, signal),
+    enabled: ready,
     retry: retryOptional,
   })
 }
 
 /** `POST /api/unity/lock/release`: frees an orphan lock. */
 export function useReleaseLock() {
+  const { project } = useActiveProjectParam()
   const client = useQueryClient()
   return useMutation({
-    mutationFn: () => apiSend<unknown>('POST', '/unity/lock/release'),
+    mutationFn: () => apiSend<unknown>('POST', `/unity/lock/release${projectQuery(project)}`),
     onSuccess: () => client.invalidateQueries({ queryKey: f2Keys.unity }),
   })
 }

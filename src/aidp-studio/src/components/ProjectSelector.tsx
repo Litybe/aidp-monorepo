@@ -39,6 +39,17 @@ export function useCurrentProject(): string | null {
   return (list.find((project) => project.id === selected) ?? list[0])?.id ?? null
 }
 
+/** Query parameter `?project=<id>` when multiple projects are registered; `ready` avoids firing before `/projects` resolves. */
+export function useActiveProjectParam(): { project: string | null; ready: boolean } {
+  const projects = useProjects()
+  const current = useCurrentProject()
+  const list = projects.data ?? []
+  return {
+    project: list.length > 1 ? current : null,
+    ready: !projects.isPending,
+  }
+}
+
 /** The registered repositories (`GET /api/projects`); a plain label when there is none. */
 export function ProjectSelector({ className = '' }: { className?: string }) {
   const projects = useProjects()

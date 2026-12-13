@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import type { SessionSearchGroup } from '../../api/generated/SessionSearchGroup'
 import type { SessionSearchRole } from '../../api/generated/SessionSearchRole'
+import { isNotFound } from '../../api/actions'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals } from '../../api/terminals'
 import { Icon } from '../../components/ui/Icon'
 import { BUTTON } from '../../components/ui/classes'
@@ -51,6 +52,7 @@ export default function SearchPage() {
 
   const initialQuery = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('q') ?? '' : ''
   const [filters, setFilters] = useState<SearchFilters>(() => ({ ...DEFAULT_SEARCH_FILTERS, q: initialQuery }))
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const deferredQ = useDeferredValue(filters.q)
   const activeFilters: SearchFilters = { ...filters, q: deferredQ }
   const search = useSessionSearch(activeFilters)
@@ -119,12 +121,22 @@ export default function SearchPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 pb-2.5">
-          <span className={filters.providers.length > 0 ? CHIP_ACTIVE : CHIP}>
-            Provider <b>{filters.providers.length > 0 ? filters.providers.join(', ') : 'Tous'}</b>
-          </span>
-          <span className={filters.projects.length > 0 ? CHIP_ACTIVE : CHIP}>
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((v) => !v)}
+            className={filters.providers.length > 0 ? CHIP_ACTIVE : CHIP}
+          >
+            Fournisseur <b>{filters.providers.length > 0 ? filters.providers.join(', ') : 'Tous'}</b>
+          </button>
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((v) => !v)}
+            className={filters.projects.length > 0 ? CHIP_ACTIVE : CHIP}
+          >
             Projet <b>{filters.projects.length > 0 ? filters.projects.join(', ') : 'Tous'}</b>
-          </span>
+          </button>
           <button
             type="button"
             className={filters.days !== null ? CHIP_ACTIVE : CHIP}
@@ -137,13 +149,89 @@ export default function SearchPage() {
           >
             Date <b>{PERIOD_OPTIONS.find((p) => p.days === filters.days)?.label ?? 'Tout'}</b>
           </button>
-          <span className={filters.roles.length > 0 ? CHIP_ACTIVE : CHIP}>
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((v) => !v)}
+            className={filters.roles.length > 0 ? CHIP_ACTIVE : CHIP}
+          >
             Rôle <b>{filters.roles.length > 0 ? filters.roles.map((r) => ROLE_LABEL[r]).join(', ') : 'Tous'}</b>
-          </span>
+          </button>
           <span className="ml-auto text-xs text-ink-faint">
             {data?.truncated ? 'Scan borné · ' : ''}Tri : récence
           </span>
         </div>
+
+        {filtersOpen ? (
+          <div className="grid grid-cols-1 gap-3 border-b border-line bg-panel px-5 py-3 sm:grid-cols-2 lg:hidden" aria-label="Filtres mobiles">
+            <div>
+              <h4 className="mb-1 text-[12.5px] font-semibold text-ink">Fournisseur</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {providers.length === 0 ? (
+                  <span className="text-xs text-ink-faint">Aucun fournisseur</span>
+                ) : (
+                  providers.map((facet) => {
+                    const on = filters.providers.includes(facet.key.toLowerCase())
+                    return (
+                      <button
+                        key={facet.key}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setFilters((prev) => ({ ...prev, providers: toggleValue(prev.providers, facet.key.toLowerCase()), offset: 0 }))}
+                        className={on ? CHIP_ACTIVE : CHIP}
+                      >
+                        <span className="capitalize">{facet.label}</span> ({facet.count})
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+            <div>
+              <h4 className="mb-1 text-[12.5px] font-semibold text-ink">Projet</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {projects.length === 0 ? (
+                  <span className="text-xs text-ink-faint">Aucun projet</span>
+                ) : (
+                  projects.map((facet) => {
+                    const on = filters.projects.includes(facet.key.toLowerCase())
+                    return (
+                      <button
+                        key={facet.key}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setFilters((prev) => ({ ...prev, projects: toggleValue(prev.projects, facet.key.toLowerCase()), offset: 0 }))}
+                        className={on ? CHIP_ACTIVE : CHIP}
+                      >
+                        {facet.label} ({facet.count})
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+            <div>
+              <h4 className="mb-1 text-[12.5px] font-semibold text-ink">Type</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {roles.map((facet) => {
+                  const role = facet.key as SessionSearchRole
+                  const on = filters.roles.includes(role)
+                  return (
+                    <button
+                      key={facet.key}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setFilters((prev) => ({ ...prev, roles: toggleValue(prev.roles, role), offset: 0 }))}
+                      className={on ? CHIP_ACTIVE : CHIP}
+                    >
+                      {facet.label} ({facet.count})
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-3">
           {!hasQuery ? (
@@ -155,7 +243,11 @@ export default function SearchPage() {
             </div>
           ) : search.isError ? (
             <div className="flex items-center justify-between rounded-card border border-err/40 bg-panel px-4 py-3 text-xs text-err">
-              <span>Impossible d’interroger l’historique : {(search.error as Error).message}</span>
+              <span>
+                {isNotFound(search.error)
+                  ? 'Recherche indisponible : daemon à mettre à jour'
+                  : `Impossible d’interroger l’historique : ${(search.error as Error).message}`}
+              </span>
               <button type="button" className={BUTTON} onClick={() => void search.refetch()}>
                 Réessayer
               </button>
@@ -165,7 +257,7 @@ export default function SearchPage() {
           ) : data && data.groups.length === 0 ? (
             <div className="rounded-card border border-line bg-panel px-4 py-6 text-center">
               <p className="text-sm text-ink">Aucun résultat pour « {deferredQ.trim()} ».</p>
-              <p className="mt-1 text-xs text-ink-faint">Essayez d’autres mots-clés ou élargissez les filtres de période et de provider.</p>
+              <p className="mt-1 text-xs text-ink-faint">Essayez d’autres mots-clés ou élargissez les filtres de période et de fournisseur.</p>
             </div>
           ) : data ? (
             <>
@@ -252,9 +344,9 @@ export default function SearchPage() {
         className="hidden flex-col gap-4 overflow-y-auto border-l border-line bg-panel p-3.5 lg:flex"
       >
         <section>
-          <h4 className="mb-1 flex h-6 items-center border-b border-line text-[12.5px] font-semibold text-ink">Provider</h4>
+          <h4 className="mb-1 flex h-6 items-center border-b border-line text-[12.5px] font-semibold text-ink">Fournisseur</h4>
           {providers.length === 0 ? (
-            <p className="py-1 text-xs text-ink-faint">Aucun provider</p>
+            <p className="py-1 text-xs text-ink-faint">Aucun fournisseur</p>
           ) : (
             providers.map((facet) => {
               const on = filters.providers.includes(facet.key.toLowerCase())

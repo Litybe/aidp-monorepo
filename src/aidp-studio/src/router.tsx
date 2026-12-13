@@ -57,8 +57,9 @@ function Layout() {
     redo: () => void redoLast(),
   })
   useEffect(() => {
-    document.title = `${pageTitle(pathname)} · aidp-studio`
-    if (IS_DESK) setWindowTitle(`${pageTitle(pathname)} · AIDP Desk`)
+    const title = pageTitle(pathname)
+    document.title = title === 'aidp-studio' ? 'aidp-studio' : `${title} · aidp-studio`
+    if (IS_DESK) setWindowTitle(`${title} · AIDP Desk`)
   }, [pathname])
   if (loginRequired) return <LoginPage />
   return (
