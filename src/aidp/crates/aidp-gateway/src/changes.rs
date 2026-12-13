@@ -19,6 +19,7 @@
 
 use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::constants::process::{CAT_FILE, EXISTS_FLAG, GH_PROGRAM, GIT_PROGRAM};
+use crate::unity_diff_alerts::unity_diff_alerts;
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
 use serde::{Deserialize, Serialize};
@@ -442,7 +443,7 @@ pub fn build_structured_diff(cwd: &Path, start_sha: Option<&str>) -> StructuredD
     };
     let mut insertions = 0u32;
     let mut deletions = 0u32;
-    let files = merged
+    let files: Vec<DiffFile> = merged
         .into_iter()
         .map(|file| {
             let trimmed_status = file.status.trim().to_string();
@@ -478,6 +479,7 @@ pub fn build_structured_diff(cwd: &Path, start_sha: Option<&str>) -> StructuredD
     let (commit_sha, commit_message) = latest_commit(cwd)
         .map(|(s, m)| (Some(s), Some(m)))
         .unwrap_or((None, None));
+    let alerts = unity_diff_alerts(&files, true);
     StructuredDiff {
         title: None,
         branch: current_branch(cwd),
@@ -492,6 +494,7 @@ pub fn build_structured_diff(cwd: &Path, start_sha: Option<&str>) -> StructuredD
         deletions,
         has_more: false,
         files,
+        alerts,
     }
 }
 

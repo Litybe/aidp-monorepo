@@ -2336,8 +2336,8 @@ choices are in `docs/adr/loc-81-pr-detail-transport.md`. All routes take `repo` 
 | `GET /api/prs/detail?repo=&number=` | PR header, body, reviews, issue comments, review threads and the merge gate. |
 | `GET /api/prs/files?repo=&number=&page=` | `{page, perPage, hasMore, files[], sinceLastReview[]}`. Each file carries status, additions, deletions, blob sha and `viewed` (true only while its blob equals the one marked). `sinceLastReview` lists the marked paths of the page whose blob changed since the mark. |
 | `GET /api/prs/file-diff?repo=&number=&path=` | The patch of one file, with the line numbers that accept a review comment. |
-| `GET /api/prs/diff?repo=&number=&page=` | `StructuredDiff` (`title`, `branch`, `baseBranch`, `headSha`, `state`, `insertions`, `deletions`, `files[]` with parsed `hunks[]` and `lines[]`). |
-| `GET /api/sessions/:id/diff` | `StructuredDiff` for a session worktree against `startSha` (or `HEAD`). |
+| `GET /api/prs/diff?repo=&number=&page=` | `StructuredDiff` (`title`, `branch`, `baseBranch`, `headSha`, `state`, `insertions`, `deletions`, `files[]` with parsed `hunks[]` and `lines[]`, `alerts[]`). |
+| `GET /api/sessions/:id/diff` | `StructuredDiff` for a session worktree against `startSha` (or `HEAD`). `alerts[]` (`{path, kind}`, `kind` in `missingMeta`, `orphanMeta`, `conflictMarker`, `duplicateGuid`) flags Unity hazards under `Assets/`: asset added/removed/renamed without its `.meta` (or the reverse, skipped when `hasMore`), `<<<<<<<`/`>>>>>>>` in added lines of `.unity`/`.prefab`/`.asset`/`.meta`, same `guid:` in two added `.meta`. Same field on `/api/prs/diff`. |
 
 ### Comment routes
 

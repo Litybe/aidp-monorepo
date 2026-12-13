@@ -24,6 +24,7 @@ use crate::models::pr_write_state::PrWriteState;
 use crate::models::viewed_file_state::ViewedFileState;
 use crate::models::ApiError;
 use crate::prs::{handle_status, PrRouteError};
+use crate::unity_diff_alerts::unity_diff_alerts;
 use aidp_api_types::{DiffFile, StructuredDiff};
 use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::models::enums::diff_side::DiffSide;
@@ -277,7 +278,7 @@ pub fn handle_diff(
     let mut total_insertions = 0u32;
     let mut total_deletions = 0u32;
     let mut fallbacks = 0usize;
-    let files = listed
+    let files: Vec<DiffFile> = listed
         .files
         .into_iter()
         .map(|file| {
@@ -325,6 +326,7 @@ pub fn handle_diff(
             .and_then(Value::as_str)
             .map(str::to_string)
     };
+    let alerts = unity_diff_alerts(&files, !listed.has_more);
     to_value(StructuredDiff {
         title: pointer("/title"),
         branch: pointer("/head/ref"),
@@ -339,6 +341,7 @@ pub fn handle_diff(
         deletions: total_deletions,
         has_more: listed.has_more,
         files,
+        alerts,
     })
 }
 

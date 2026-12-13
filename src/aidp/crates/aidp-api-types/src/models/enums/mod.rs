@@ -1,3 +1,4 @@
+pub mod diff_alert_kind;
 pub mod diff_line_kind;
 pub mod rewind_mode;
 pub mod session_search_role;

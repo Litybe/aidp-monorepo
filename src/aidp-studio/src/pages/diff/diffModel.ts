@@ -1,3 +1,4 @@
+import type { DiffAlert } from '../../api/generated/DiffAlert'
 import type { DiffFile } from '../../api/generated/DiffFile'
 import type { DiffLine } from '../../api/generated/DiffLine'
 
@@ -116,4 +117,18 @@ export function toSplitRows(lines: readonly DiffLine[]): SplitRow[] {
   }
   flush()
   return rows
+}
+
+export const ALERT_LABELS: Record<DiffAlert['kind'], string> = {
+  missingMeta: 'fichier .meta absent du diff',
+  orphanMeta: '.meta sans son asset dans le diff',
+  conflictMarker: 'marqueurs de conflit <<<<<<< / >>>>>>> ajoutés',
+  duplicateGuid: 'GUID dupliqué avec un autre .meta ajouté',
+}
+
+/** Groups alert kinds by file path. */
+export function alertsByPath(alerts: DiffAlert[] | undefined): Map<string, DiffAlert['kind'][]> {
+  const byPath = new Map<string, DiffAlert['kind'][]>()
+  for (const alert of alerts ?? []) byPath.set(alert.path, [...(byPath.get(alert.path) ?? []), alert.kind])
+  return byPath
 }
