@@ -3052,6 +3052,20 @@ Both routes work on one registered project: `?project=<id or name>` (or `"projec
 - `lock.holder` is `null` when the lock is free; `lock.waiting` lists the run keys queued, first served first.
 - `lastCompile` is the newest `*.json` under `<project>/.aidp/compile/results/`, as written by the compile gate. `lastPlaytest` is `{id, passed, finishedAt}` from the newest `*.json` under `<project>/.aidp/playtest/results/`; `finishedAt` is the file's own field when present, else its write time. Both are `null` when there is no readable result.
 
+### `GET /api/unity/playtest/captures[?project=]`
+
+The PNG and GIF the latest playtest left in `<project>/.aidp/playtest/results/<id>/` (`id` and `passed` come from `lastPlaytest`; `kind` is `png` or `gif`; `path` is relative to the results folder). With no playtest: `{ "id": null, "passed": null, "files": [] }`.
+
+```json
+{ "id": "issue-214-ca2", "passed": true,
+  "files": [ { "path": "issue-214-ca2/after-dash.png", "size": 4096, "kind": "png" },
+             { "path": "issue-214-ca2/issue-214-ca2.gif", "size": 91200, "kind": "gif" } ] }
+```
+
+### `GET /api/unity/playtest/files/*path[?project=]`
+
+Serves one file of `<project>/.aidp/playtest/results/` with its content type (same rules as `GET /api/runs/:id/files/*path`: percent-encoded segments, 404 on `..`, links, directories or a missing file, 413 above 20 MiB). The GIF is only produced when `ffmpeg` is found by the Editor package (`GifEncoder`); otherwise only PNG exist.
+
 ### `GET /api/unity/console[?project=][&level=][&limit=]`
 
 Returns recent Unity console entries (`error`, `warning`, `log`) from the latest compile gate, editor heartbeat `lastError`, and tail of `Editor.log` (or `AIDP_UNITY_EDITOR_LOG`), filtered by optional `level` (`all`, `error`, `warning`, `log`) and bounded by `limit` (default `200`, max `500`).

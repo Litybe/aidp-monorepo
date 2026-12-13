@@ -3399,6 +3399,13 @@ fn route(
     if let Some((status, reply)) = crate::unity_routes::handle(app, m, path, &q, &body) {
         return Ok(Reply::Json(status, reply));
     }
+    if let Some(reply) = crate::unity_captures::handle(app, m, path, &q) {
+        return Ok(match reply {
+            crate::run_files::RunFilesReply::Json(status, value) => Reply::Json(status, value),
+            crate::run_files::RunFilesReply::File(file) => Reply::Static(file),
+            crate::run_files::RunFilesReply::Error(status, message) => err(status, message),
+        });
+    }
     if let Some((status, reply)) = crate::manual_run::handle(app, m, path, &body) {
         return Ok(Reply::Json(status, reply));
     }

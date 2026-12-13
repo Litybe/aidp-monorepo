@@ -93,4 +93,20 @@ describe('DiffPage', () => {
     fireEvent.click(screen.getByText('float lastContact;'))
     expect(await screen.findByLabelText('Commentaire sur le diff')).toBeInTheDocument()
   })
+
+  it('shows the run captures of the ticket in a « Captures » section, closed by default', async () => {
+    mockApi({
+      'GET /prs/diff?repo=Litybe%2FPixelHood&number=91': { body: SAMPLE_DIFF },
+      'GET /prs/detail?repo=Litybe%2FPixelHood&number=91': { body: { reviewThreads: [] } },
+      'GET /tickets/GH-91/pr': { body: { number: 91, url: 'https://github.com/Litybe/PixelHood/pull/91' } },
+      'GET /flows/GH-91': { body: { key: 'GH-91', sessions: { 'test:1:t': 'run-a' } } },
+      'GET /runs/run-a/files': { body: [{ path: 'test/jump.gif', size: 90, kind: 'gif' }, { path: 'plan.md', size: 3, kind: 'md' }] },
+    })
+
+    renderPage(DiffPage, { pattern: '/diff', url: '/diff?key=GH-91' })
+    const toggle = await screen.findByRole('button', { name: /Captures/ })
+    expect(screen.queryByRole('img', { name: /Capture :/ })).toBeNull()
+    fireEvent.click(toggle)
+    expect(await screen.findByRole('img', { name: 'Capture : test/jump.gif' })).toHaveAttribute('src', '/api/runs/run-a/files/test/jump.gif')
+  })
 })
