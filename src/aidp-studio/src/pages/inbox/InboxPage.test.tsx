@@ -142,4 +142,19 @@ describe('InboxPage session questions', () => {
     fireEvent.keyDown(window, { key: 'a' })
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/flows/GH-12/steps/merge_gate/approve')).toBe(true))
   })
+
+  it('requires confirmation on r shortcut just like ActionButton', async () => {
+    const calls = mockApi({
+      'GET /inbox': { body: [overrun] },
+      'GET /tickets': { body: [] },
+      'POST /flows/GH-13/steps/budget_gate/reject': { body: { ok: true } },
+    })
+    renderPage(InboxPage)
+    await screen.findByRole('button', { name: /Refuser/ })
+    fireEvent.keyDown(window, { key: 'r' })
+    const confirmBtn = await screen.findByRole('button', { name: 'Oui, confirmer' })
+    expect(calls.some((c) => c.path === '/flows/GH-13/steps/budget_gate/reject')).toBe(false)
+    fireEvent.click(confirmBtn)
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/flows/GH-13/steps/budget_gate/reject')).toBe(true))
+  })
 })
