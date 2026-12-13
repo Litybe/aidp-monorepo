@@ -3711,6 +3711,103 @@ fn route(
         (Method::Post, ["sessions", id, "interrupt"]) => res_reply(app.sessions.interrupt(id)),
         (Method::Post, ["sessions", id, "cancel"]) => res_reply(app.sessions.cancel(id)),
         (Method::Post, ["sessions", id, "resume"]) => resume(app, id, &body),
+        (Method::Post, ["sessions", id, "mode"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let req: crate::models::set_mode_request::SetModeRequest =
+                    serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                let target = match req.mode.trim() {
+                    "plan" => aidp_agents::PermissionMode::Plan,
+                    "build" => aidp_agents::PermissionMode::AcceptEdits,
+                    other => match aidp_agents::PermissionMode::parse(other) {
+                        Some(mode) => mode,
+                        None => return Ok(err(HTTP_BAD_REQUEST, "mode attendu : plan ou build")),
+                    },
+                };
+                let runner = crate::provider_settings::current_view(app)
+                    .and_then(|view| {
+                        view.providers
+                            .into_iter()
+                            .find(|p| Some(p.id.as_str()) == rec.provider.as_deref())
+                    })
+                    .and_then(|p| p.runner);
+                if target == aidp_agents::PermissionMode::Plan
+                    && !crate::launch_defaults::supports_plan(runner)
+                {
+                    return Ok(err(
+                        HTTP_CONFLICT,
+                        "Mode Plan non disponible pour ce fournisseur.",
+                    ));
+                }
+                let custom_prompt = req.prompt.filter(|p| !p.trim().is_empty());
+                if rec.permission_mode == target.as_wire_str() && custom_prompt.is_none() {
+                    return Ok(Reply::Json(
+                        HTTP_OK,
+                        serde_json::to_value(aidp_api_types::SetModeResponse {
+                            session_id: id.to_string(),
+                            permission_mode: rec.permission_mode,
+                            switched: false,
+                            note: None,
+                        })?,
+                    ));
+                }
+                if rec.session_id_for_resume().is_none() {
+                    return Ok(err(
+                        HTTP_CONFLICT,
+                        "Impossible de changer de mode en cours de session : aucun identifiant de reprise fournisseur disponible.",
+                    ));
+                }
+                let _ = app.sessions.cancel(id);
+                let prompt = custom_prompt.unwrap_or_else(|| {
+                    if target == aidp_agents::PermissionMode::Plan {
+                        "Passe en mode Plan (lecture seule) et propose un plan sans modifier les fichiers.".to_string()
+                    } else {
+                        "Plan validé. Passe en mode Build et implémente les modifications.".to_string()
+                    }
+                });
+                let start_req = StartRequest {
+                    project_id: rec.project_id.clone(),
+                    engine: Some(ENGINE_PROMPT.to_string()),
+                    prompt: Some(prompt),
+                    permission_mode: Some(target.as_wire_str().to_string()),
+                    model: rec.model.clone(),
+                    effort: rec.effort.clone(),
+                    max_budget_usd: rec.max_budget_usd,
+                    resume_from: Some(rec.id.clone()),
+                    workspace: Some(crate::models::WorkspaceRequest {
+                        kind: crate::models::enums::WorkspaceKind::Path,
+                        ticket: None,
+                        name: None,
+                        path: Some(rec.cwd.clone()),
+                    }),
+                    origin: Some(rec.origin.clone()),
+                    auto_close: Some(rec.auto_close),
+                    title: rec.title.clone(),
+                    provider: rec.provider.clone(),
+                    mcp_config_id: rec.mcp_config_id.clone(),
+                    ..Default::default()
+                };
+                match app.sessions.start(start_req) {
+                    Ok(launched) => Reply::Json(
+                        HTTP_OK,
+                        serde_json::to_value(aidp_api_types::SetModeResponse {
+                            session_id: launched.id().to_string(),
+                            permission_mode: target.as_wire_str().to_string(),
+                            switched: true,
+                            note: Some(format!(
+                                "Session reprise en mode {}.",
+                                if target == aidp_agents::PermissionMode::Plan {
+                                    "Plan"
+                                } else {
+                                    "Build"
+                                }
+                            )),
+                        })?,
+                    ),
+                    Err(error) => api_err(error),
+                }
+            }
+        },
         (Method::Post, ["sessions", id, "fork"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {

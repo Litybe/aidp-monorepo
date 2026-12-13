@@ -2,12 +2,13 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { f1Keys, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
+import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
 import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
 import type { RewindMode } from '../../api/generated/RewindMode'
 import type { RewindResponse } from '../../api/generated/RewindResponse'
 import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
 import type { SessionCheckpointsResponse } from '../../api/generated/SessionCheckpointsResponse'
+import type { SetModeResponse } from '../../api/generated/SetModeResponse'
 import type { AskQuestion, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
@@ -148,12 +149,41 @@ function placeholderOf(status: string): string {
 /** A mouse and keyboard: Enter sends. On a touch screen it adds a line and the button sends. */
 const sendsOnEnter = (): boolean => window.matchMedia?.('(pointer: fine)')?.matches === true
 
+function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean): string | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]
+    if (line?.kind === 'tool' && line.tool?.name === 'ExitPlanMode') {
+      const input = line.tool.input as { plan?: unknown } | undefined
+      if (typeof input?.plan === 'string' && input.plan.trim() !== '') return input.plan
+    }
+  }
+  if (!isPlanMode) return null
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]
+    if (line?.kind === 'text' && line.text.trim() !== '') return line.text
+  }
+  return null
+}
+
 /**
  * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
-function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId: string; status: string; agent: string; model: string | null; busy: boolean; onStop: () => void }) {
+function Composer({ sessionId, status, agent, model, permissionMode, canPlan, busy, onStop, onSwitchSession }: { sessionId: string; status: string; agent: string; model: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined }) {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const replyable = canReply(status)
+  const isPlan = permissionMode === 'plan'
+  const switchMode = useApiAction((mode: 'plan' | 'build') =>
+    apiPost<SetModeResponse>(routes.sessionMode(sessionId), { mode }).then((res) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      void queryClient.invalidateQueries({ queryKey: f1Keys.session(sessionId) })
+      if (res.sessionId !== sessionId) {
+        if (onSwitchSession) onSwitchSession(res.sessionId)
+        else return navigate({ to: '/sessions/$id', params: { id: res.sessionId } })
+      }
+    }),
+  )
   const [text, setText] = useState(() => consumeComposerDraft(sessionId) ?? '')
   const box = useRef<HTMLTextAreaElement>(null)
   const [cursor, setCursor] = useState(0)
@@ -308,6 +338,31 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
                 /compact
               </button>
             ) : null}
+            <div role="group" aria-label="Mode Plan ou Build" className="inline-flex rounded-sm border border-line bg-canvas p-0.5">
+              <button
+                type="button"
+                aria-pressed={!isPlan}
+                disabled={busy || switchMode.feedback.pending}
+                className={`h-6 rounded-xs px-2 text-[11px] font-medium pointer-coarse:h-10 ${!isPlan ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'}`}
+                onClick={() => {
+                  if (isPlan) switchMode.run('build')
+                }}
+              >
+                Build
+              </button>
+              <button
+                type="button"
+                aria-pressed={isPlan}
+                disabled={!canPlan || busy || switchMode.feedback.pending}
+                title={canPlan ? 'Planifier sans modifier les fichiers' : 'Mode Plan non disponible pour ce fournisseur'}
+                className={`h-6 rounded-xs px-2 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:h-10 ${isPlan ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'}`}
+                onClick={() => {
+                  if (!isPlan) switchMode.run('plan')
+                }}
+              >
+                Plan
+              </button>
+            </div>
             <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint max-[900px]:hidden pointer-coarse:hidden">
               <span><kbd>⏎</kbd> envoyer</span>
               <span><kbd>⇧⏎</kbd> ligne</span>
@@ -332,6 +387,7 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
           </div>
         </div>
         <FeedbackLine feedback={reply.feedback} />
+        <FeedbackLine feedback={switchMode.feedback} />
       </div>
     </form>
   )
@@ -449,12 +505,26 @@ export function SessionConversation({
       else return navigate({ to: '/sessions/$id', params: { id: next.id } })
     }),
   )
+  const approvePlan = useApiAction(() =>
+    apiPost<SetModeResponse>(routes.sessionMode(id), {
+      mode: 'build',
+      prompt: 'Plan validé. Implémente le plan proposé.',
+    }).then((next) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      void queryClient.invalidateQueries({ queryKey: f1Keys.session(id) })
+      if (next.sessionId !== id) {
+        if (onSwitchSession) onSwitchSession(next.sessionId)
+        else return navigate({ to: '/sessions/$id', params: { id: next.sessionId } })
+      }
+    }),
+  )
   const info = useSession(id)
   const git = useSessionGit(id).data
   const checkpoints = useSessionCheckpoints(id).data
   const [rewindTarget, setRewindTarget] = useState<SessionCheckpoint | null>(null)
   const [rewindNote, setRewindNote] = useState<string | null>(null)
   const session = info.data
+  const launchDefaults = useLaunchDefaults(session?.provider || undefined).data
   const activity = useSessionActivity(id, isLive(session?.status))
   const changes = useSessionChanges(id, isLive(session?.status))
   const isWidePanel = useIsWidePanel()
@@ -486,6 +556,10 @@ export function SessionConversation({
   const agent = session.provider || 'Claude'
   const model = stream.model ?? session.model ?? null
   const busy = canReply(session.status) && !questions && !stream.turnEnded
+  const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'
+  const isPlanMode = activeMode === 'plan'
+  const canPlan = launchDefaults ? launchDefaults.permissionModes.includes('plan') : session.provider !== 'hermes' && session.provider !== 'antigravity'
+  const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
   const hasMeta = Boolean(git?.branch || git?.ci || git?.pr) || hasActivity
   const blocks = blocksOf(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...stream.lines] : stream.lines)
   return (
@@ -630,6 +704,28 @@ export function SessionConversation({
           <QuestionForm sessionId={id} questions={questions} />
         ) : null}
         {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
+        {isPlanMode && proposedPlan && !busy ? (
+          <section className="space-y-2 rounded-md border border-accent/40 bg-card p-3" aria-label="Plan proposé">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium text-ink">Plan proposé</span>
+                <span className="rounded-xs border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent">Mode Plan</span>
+              </div>
+              <button
+                type="button"
+                className={`${SBTN_PRIMARY} min-h-9 px-3 text-xs pointer-coarse:min-h-11`}
+                disabled={approvePlan.feedback.pending}
+                onClick={() => approvePlan.run()}
+              >
+                {approvePlan.feedback.pending ? 'Validation…' : 'Valider le plan et construire'}
+              </button>
+            </div>
+            <div className="max-h-56 overflow-auto rounded-sm border border-line bg-canvas p-2.5 text-sm">
+              <Markdown source={proposedPlan} chat />
+            </div>
+            <FeedbackLine feedback={approvePlan.feedback} />
+          </section>
+        ) : null}
         {rewindNote ? (
           <p className="flex items-center justify-between gap-2 rounded-sm border border-line bg-raised px-3 py-1.5 text-xs text-ink-muted" role="status">
             <span>{rewindNote}</span>
@@ -641,7 +737,7 @@ export function SessionConversation({
         <FeedbackLine feedback={interrupt.feedback} />
         <FeedbackLine feedback={fork.feedback} />
       </div>
-      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} busy={busy} onStop={() => interrupt.run()} />
+      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel

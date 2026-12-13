@@ -17,6 +17,7 @@ pub mod session_search_facets;
 pub mod session_search_group;
 pub mod session_search_hit;
 pub mod session_search_response;
+pub mod set_mode_response;
 pub mod structured_diff;
 pub mod subscription_quota;
 pub mod subscription_window;

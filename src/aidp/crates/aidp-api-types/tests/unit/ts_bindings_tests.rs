@@ -6,8 +6,9 @@ use aidp_api_types::{
     RewindMode, RewindResponse, SessionActivity, SessionBackground, SessionCheckpoint,
     SessionCheckpointsResponse, SessionCi, SessionFileList, SessionGit, SessionPr, SessionPrChecks,
     SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
-    SessionSearchResponse, SessionSearchRole, SessionSubagent, StructuredDiff, SubscriptionQuota,
-    SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel, UnityConsoleResponse, UsageLevel,
+    SessionSearchResponse, SessionSearchRole, SessionSubagent, SetModeResponse, StructuredDiff,
+    SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel,
+    UnityConsoleResponse, UsageLevel,
 };
 use ts_rs::{Config, TS};
 
@@ -71,4 +72,5 @@ fn generated_studio_types_are_up_to_date() {
     check::<SessionCheckpointsResponse>();
     check::<RewindResponse>();
     check::<ForkSessionResponse>();
+    check::<SetModeResponse>();
 }

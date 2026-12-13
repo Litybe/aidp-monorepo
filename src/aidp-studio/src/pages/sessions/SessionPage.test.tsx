@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { mockApi, renderPage } from '../../test/harness'
 import SessionPage from './SessionPage'
@@ -109,5 +109,47 @@ describe('SessionPage', () => {
     const forkBtn = await screen.findByRole('button', { name: 'Bifurquer ici' })
     expect(forkBtn).toBeDisabled()
     expect(forkBtn).toHaveAttribute('title', 'Bifurcation non disponible pour ce fournisseur.')
+  })
+
+  it('shows proposed plan and Validate & Build button in Plan mode (S3)', async () => {
+    let modeBody: unknown = null
+    mockApi({
+      'GET /sessions/s1': {
+        body: {
+          id: 's1',
+          title: 'Plan archi',
+          status: 'done',
+          provider: 'claude',
+          permissionMode: 'plan',
+          prompt: 'Propose un plan',
+          lastText: '1. Ajouter PlayerJump.cs\n2. Tester en EditMode',
+        },
+      },
+      'GET /sessions/s1/events': {
+        body: [
+          {
+            kind: 'tool_use',
+            toolUseId: 'tu1',
+            name: 'ExitPlanMode',
+            input: { plan: '1. Ajouter PlayerJump.cs\n2. Tester en EditMode' },
+          },
+        ],
+      },
+      'GET /sessions/launch-defaults?provider=claude': {
+        body: { provider: 'claude', models: [], permissionModes: ['default', 'acceptEdits', 'plan'], permissionMode: 'default', permissionNote: null, tiers: [] },
+      },
+      'POST /sessions/s1/mode': (req) => {
+        modeBody = req.body
+        return { body: { sessionId: 's2', permissionMode: 'accept_edits', switched: true, note: 'Session reprise en mode Build.' } }
+      },
+      'GET /sessions/s1/git': { body: { branch: 'feat/412', isWorktree: true, worktreeRoot: '/wt/412', ci: null, pr: null } },
+      'GET /sessions/s1/activity': { body: { total: 0, subagents: [], background: [] } },
+      'GET /sessions/s1/changes': { body: { files: [] } },
+    })
+    renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
+    expect(await screen.findByText(/Ajouter PlayerJump.cs/)).toBeInTheDocument()
+    const approveBtn = await screen.findByRole('button', { name: 'Valider le plan et construire' })
+    fireEvent.click(approveBtn)
+    await waitFor(() => expect(modeBody).toMatchObject({ mode: 'build' }))
   })
 })

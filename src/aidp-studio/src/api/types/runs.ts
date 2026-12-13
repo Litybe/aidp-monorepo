@@ -78,6 +78,8 @@ export interface SessionInfo {
   target?: string
   lastText?: string
   provider?: string | null
+  permissionMode?: string
+  effectivePermissionMode?: string | null
   /** Reasoning effort asked at launch (rarely set). */
   effort?: string | null
   /** Context fill of the main agent's latest message; the daemon only fills it for Claude-stream providers (claude, free). */
