@@ -1,9 +1,19 @@
 import type { FormEvent } from 'react'
+import { useState } from 'react'
 import { clearToken } from '../../api/auth'
+import { IS_ANDROID, IS_DESK } from '../../api/base'
 import { fieldErrors } from '../../api/send'
 import { PERMISSION_MODES, type GeneralSettings } from '../../api/types/general'
 import { Async } from '../../components/Async'
 import { BUTTON, SELECT } from '../../components/ui/classes'
+import {
+  getWebNotificationPermission,
+  NOTIFICATION_LABELS,
+  requestWebNotificationPermission,
+  setNotificationPref,
+  useNotificationPrefs,
+  type NotificationKind,
+} from '../../lib/notifications'
 import { setTheme, useTheme } from '../../lib/theme'
 import { MODE_LABELS, type PermissionMode } from '../sessions/chatCapabilities'
 import { getKey, useGeneralDraft, type GeneralKey } from './generalDraft'
@@ -114,12 +124,64 @@ export function GeneralForm({ settings }: { settings: GeneralSettings }) {
   )
 }
 
-/** « Général »: theme, connection and the daemon / sessions defaults. */
+const NOTIFICATION_KINDS: readonly NotificationKind[] = ['permission', 'ci', 'quota']
+
+function NotificationsGroup() {
+  const prefs = useNotificationPrefs()
+  const [webPerm, setWebPerm] = useState(getWebNotificationPermission)
+  const showWebBanner = !IS_DESK && !IS_ANDROID && webPerm !== 'unsupported'
+
+  async function askPermission() {
+    setWebPerm(await requestWebNotificationPermission())
+  }
+
+  return (
+    <Group title="Notifications" hint="Alertes locales émises à partir du flux SSE du daemon.">
+      {showWebBanner ? (
+        <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
+          {webPerm === 'granted' ? (
+            <span>Notifications navigateur autorisées.</span>
+          ) : webPerm === 'denied' ? (
+            <span>Notifications bloquées par le navigateur (à réautoriser dans les réglages du site).</span>
+          ) : (
+            <>
+              <span>Autorisation navigateur requise pour recevoir les alertes web.</span>
+              <button type="button" className={BUTTON} onClick={() => void askPermission()}>
+                Autoriser les notifications
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
+      <div className="flex flex-col gap-2">
+        {NOTIFICATION_KINDS.map((kind) => {
+          const { label, help } = NOTIFICATION_LABELS[kind]
+          return (
+            <label key={kind} className="flex min-h-11 cursor-pointer items-start gap-2.5 text-sm text-ink md:min-h-0">
+              <input
+                type="checkbox"
+                className="mt-1 accent-accent"
+                checked={prefs[kind]}
+                onChange={(event) => setNotificationPref(kind, event.target.checked)}
+              />
+              <span className="flex flex-col">
+                <span className="font-medium">{label}</span>
+                <span className="text-xs text-ink-faint">{help}</span>
+              </span>
+            </label>
+          )
+        })}
+      </div>
+    </Group>
+  )
+}
+
+/** « Général »: theme, notifications, connection and the daemon / sessions defaults. */
 export function GeneralSection() {
   const query = useGeneral()
   const theme = useTheme()
   return (
-    <SectionShell title="Général" description="Apparence, connexion au daemon, démarrage du daemon et comportement des sessions.">
+    <SectionShell title="Général" description="Apparence, notifications, connexion au daemon, démarrage du daemon et comportement des sessions.">
       <Group title="Apparence">
         <div className="inline-flex overflow-hidden rounded-sm border border-line-strong bg-card" role="group" aria-label="Thème">
           {(['dark', 'light'] as const).map((mode) => (
@@ -137,6 +199,7 @@ export function GeneralSection() {
           ))}
         </div>
       </Group>
+      <NotificationsGroup />
       <Group title="Connexion">
         <div>
           <button type="button" className={`${BUTTON} min-h-11 md:min-h-0`} onClick={clearToken}>

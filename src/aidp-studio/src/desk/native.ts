@@ -42,6 +42,11 @@ export function setWindowTitle(title: string): void {
   void tauri()?.window?.getCurrentWindow().setTitle(title).catch(() => undefined)
 }
 
+/** Native OS notification via `tauri-plugin-notification`; no-op outside the Desk build. */
+export async function sendDeskNotification(title: string, body: string): Promise<void> {
+  await tauri()?.core?.invoke('plugin:notification|notify', { options: { title, body } })
+}
+
 /** A path with spaces is quoted so it stays one word in a prompt. */
 export const quotePath = (path: string): string => (/\s/.test(path) ? `"${path}"` : path)
 
