@@ -3687,7 +3687,11 @@ fn route(
                     local_app_data: local.as_deref(),
                     registered_servers,
                 };
-                let items = crate::slash_commands::collect(&app.sessions.events(id), &sources);
+                let items = crate::slash_commands::collect_for_provider(
+                    &app.sessions.events(id),
+                    &sources,
+                    rec.provider.as_deref(),
+                );
                 Reply::Json(
                     HTTP_OK,
                     serde_json::to_value(crate::models::slash_command_list::SlashCommandList {
@@ -3761,6 +3765,22 @@ fn route(
                     &app.sessions.events(id),
                 ))?,
             ),
+        },
+        (Method::Get, ["sessions", id, "files", "list"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let limit = qn(
+                    crate::models::constants::session_files::QUERY_LIMIT,
+                    crate::models::constants::session_files::DEFAULT_FILE_LIMIT,
+                );
+                let filter = qs(crate::models::constants::session_files::QUERY_FILTER);
+                let list = crate::session_files::list_workspace_files(
+                    std::path::Path::new(&rec.cwd),
+                    filter.as_deref(),
+                    limit,
+                );
+                Reply::Json(HTTP_OK, serde_json::to_value(list)?)
+            }
         },
         (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),

@@ -235,3 +235,29 @@ fn test_checkout_is_set_read_back_and_cleared_over_http() {
     assert!(body.get("testCheckout").is_none());
     booted.handle.stop();
 }
+
+#[test]
+fn console_route_returns_compile_errors_over_http() {
+    let vault = TempWorkspace::new("gw-unity-console-vault");
+    let project = TempWorkspace::new("gw-unity-console-proj");
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    write_result(
+        project.path(),
+        "compile",
+        "c1.json",
+        &json!({
+            "id": "c1",
+            "ok": false,
+            "errors": [{ "file": "Assets/Player.cs", "line": 12, "message": "CS1002: ; expected" }]
+        }),
+    );
+    let booted = boot(
+        vault.path(),
+        vec![project_entry("p1", "game", project.path())],
+    );
+    let (status, body) = get(booted.port, "/api/unity/console?project=p1&level=error");
+    assert_eq!(status, STATUS_OK, "{body}");
+    assert_eq!(body["project"], "p1");
+    assert_eq!(body["entries"][0]["file"], "Assets/Player.cs");
+    booted.handle.stop();
+}

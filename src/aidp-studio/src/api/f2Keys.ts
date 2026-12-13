@@ -2,6 +2,7 @@
 export const f2Keys = {
   unity: ['unity'] as const,
   unityStatus: (project: string | null = null) => ['unity', 'status', project ?? ''] as const,
+  unityConsole: (project: string | null = null, level = 'all') => ['unity', 'console', project ?? '', level] as const,
   usageBy: (groupBy: string, from?: string) => ['usage', groupBy, from ?? ''] as const,
   budgetAnomalies: ['budget', 'anomalies'] as const,
   pixellab: ['budget', 'pixellab'] as const,

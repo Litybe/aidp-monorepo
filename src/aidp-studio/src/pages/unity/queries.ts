@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { f2Keys } from '../../api/f2Keys'
 import { apiGet } from '../../api/client'
 import { apiSend, retryOptional } from '../../api/send'
+import type { UnityConsoleResponse } from '../../api/generated/UnityConsoleResponse'
 import type { UnityStatus } from '../../api/types/unity'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
 
@@ -15,6 +16,21 @@ export function useUnityStatus() {
   return useQuery({
     queryKey: f2Keys.unityStatus(project),
     queryFn: ({ signal }) => apiGet<UnityStatus>(`/unity/status${projectQuery(project)}`, signal),
+    enabled: ready,
+    retry: retryOptional,
+  })
+}
+
+/** `GET /api/unity/console`: live console entries from compile, heartbeat and Editor.log. */
+export function useUnityConsole(level: string) {
+  const { project, ready } = useActiveProjectParam()
+  const params = new URLSearchParams()
+  if (project) params.set('project', project)
+  if (level && level !== 'all') params.set('level', level)
+  const qs = params.toString()
+  return useQuery({
+    queryKey: f2Keys.unityConsole(project, level),
+    queryFn: ({ signal }) => apiGet<UnityConsoleResponse>(`/unity/console${qs ? `?${qs}` : ''}`, signal),
     enabled: ready,
     retry: retryOptional,
   })

@@ -105,3 +105,22 @@ fn missing_directories_yield_only_events() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].kind, SlashCommandKind::Skill);
 }
+
+#[test]
+fn collect_for_provider_gates_compact_to_supported_providers() {
+    let cwd = tempfile::tempdir().unwrap();
+    let sources = SlashCommandSources {
+        cwd: cwd.path(),
+        home: None,
+        local_app_data: None,
+        registered_servers: Vec::new(),
+    };
+    let claude = collect_for_provider(&[], &sources, Some("claude"));
+    assert!(claude
+        .iter()
+        .any(|i| i.kind == SlashCommandKind::Command && i.name == "compact"));
+    let gemini = collect_for_provider(&[], &sources, Some("gemini"));
+    assert!(!gemini.iter().any(|i| i.name == "compact"));
+    let antigravity = collect_for_provider(&[], &sources, Some("antigravity"));
+    assert!(!antigravity.iter().any(|i| i.name == "compact"));
+}

@@ -6,6 +6,7 @@ import { StatusDot } from '../../components/StatusDot'
 import { formatDateTime, formatDurationMs } from '../../lib/format'
 import type { CompileResult, UnityStatus } from '../../api/types/unity'
 import { TestQueueCard } from './TestQueueCard'
+import { UnityConsoleCard } from './UnityConsoleCard'
 import { ticketLabel, useReleaseLock, useUnityStatus } from './queries'
 
 
@@ -155,6 +156,7 @@ export default function UnityPage() {
           </>
         )}
       </Async>
+      <UnityConsoleCard />
       <TestQueueCard />
       <section className={CARD} aria-label="Scénarios et enregistrements">
         <h2 className={H2}>Scénarios et enregistrements</h2>

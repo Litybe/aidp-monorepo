@@ -59,8 +59,10 @@ export function AgentInfo({ session, stream }: { session: SessionInfo; stream: P
         {context?.percent != null ? (
           <>
             <ContextBar percent={context.percent} />
-            <span className="shrink-0 tabular-nums">{context.percent} %</span>
+            <span className="shrink-0 tabular-nums">{context.text}</span>
           </>
+        ) : context ? (
+          <span className="shrink-0 tabular-nums">{context.text}</span>
         ) : null}
         <Icon name="chevronDown" size={12} className="ml-auto text-ink-faint" />
       </summary>
