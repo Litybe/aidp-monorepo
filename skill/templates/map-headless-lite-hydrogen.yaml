@@ -1,0 +1,74 @@
+version: 5
+id: map-headless-lite-hydrogen
+description: >
+  Lite single-stage variant (Hydrogen): provider `hermes-agy`, tier `medium`.
+  Headless map test WITHOUT Unity Editor: syncs PR branch (ff-only), validates
+  .ldtk JSON, world_graph.json, room_metrics.py, r1lint.py, inspects room PNGs,
+  generates/commits missing .meta via unity_meta.py. Outputs passed and report.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number; its linked PR holds the map." }
+  pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
+  ldtk_file: { required: false, kind: string, default: "Assets/MAP_LDTK/Map1.ldtk", description: "LDtk file under test." }
+  graph_file: { required: false, kind: string, default: "Docs/MapDesign/world_graph.json", description: "World graph of the map." }
+  feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: map
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: executor
+    model: medium
+    provider: hermes-agy
+    effort: medium
+    skills: [map-world-design, map-room-design, ldtk]
+    scope: { mode: repo_wide }
+    policy:
+      - "Headless: never start the Unity Editor, never call Unity MCP, no computer use, no PlaytestDriver scenario."
+      - "Allowed repo writes: `git fetch`, `git merge --ff-only` of PR branch, and committing/pushing `.meta` created by `unity_meta.py` by name (never `git add -A`, never force-push)."
+      - "Never edit `.ldtk`, `world_graph.json`, scenes, prefabs or scripts; `ldtk.py` is used only for `validate`, `summary`, `show` and `render`."
+      - "Read skills' scripts before running: `~/.claude/skills/ldtk`, `map-world-design/scripts/validate_graph.py`, `map-room-design/scripts/room_metrics.py`. FAIL = finding, WARN = note."
+      - "Findings are a result, not a stop: reply `completed` with `passed: false` once checks ran; `blocked` only when checks could not run (e.g. `branch-diverged`)."
+      - "A criterion only Unity can verify (scene import, Play Mode crossing, camera) is `deferred` with reason; it never fails. Never weaken a criterion."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      pr: "{{ inputs.pr }}"
+      ldtk_file: "{{ inputs.ldtk_file }}"
+      graph_file: "{{ inputs.graph_file }}"
+      task: >
+        You are the only stage of this pipeline. Do the phases below in order, without asking anything.
+        Delegate bounded work (reading, script runs, PNG renders) to sub-agents with a self-contained brief,
+        but keep the final checks evaluation, `.meta` commit/push and report for yourself.
+
+        PHASE 1 (prepare & sync). Working directory must hold Assets/. Find PR (`pr`, else linked to `issue`,
+        else open PR of current branch; none: blocked). Read `gh pr view <pr> --json
+        number,files,headRefName,baseRefName`. Run `git fetch origin <headRefName>` then `git merge --ff-only
+        origin/<headRefName>` (not fast-forwardable: blocked `branch-diverged`). Read CA-n criteria (`gh issue
+        view`). Find touched rooms by comparing `git show origin/<base>:<ldtk_file>` and working copy via
+        `python ~/.claude/skills/ldtk/scripts/ldtk.py --file <f> summary`. Check `graph_file` and
+        `Docs/MapDesign/tools/*.py` (e.g. `r1lint.py`).
+
+        PHASE 2 (test & meta). Run:
+        (1) JSON check (`python -c "import json;json.load(open('<ldtk_file>'))"`) and `python
+        ~/.claude/skills/ldtk/scripts/ldtk.py --file <ldtk_file> validate` (error = blocking finding).
+        (2) If `graph_file` exists: `python ~/.claude/skills/map-world-design/scripts/validate_graph.py
+        <graph_file> --ldtk <ldtk_file>` (exit 1 = major finding).
+        (3) Per touched room: `python ~/.claude/skills/map-room-design/scripts/room_metrics.py --file
+        <ldtk_file> --level <room> [--role <role>] --graph <graph_file>` (FAIL = major, WARN = note), plus
+        project lints (`Docs/MapDesign/tools/r1lint.py <ldtk_file> <rooms>` when present).
+        (4) Render PNGs (`ldtk.py --file <ldtk_file> render <room> --grid --out <stage_dir>/<room>.png`) and
+        `show <room>`; inspect up to 5 PNGs for visible defects.
+        (5) Evaluate each CA-n: `ok`, `ko`, `deferred` (needs Unity), or `minor`.
+        (6) Run `python D:/AIDP/skill/scripts/unity_meta.py --repo . --base origin/<base>`, save JSON as
+        `meta.json`. If `.meta` files were created, stage by name, commit (`chore(map): .meta générés sans
+        éditeur`) and `git push`.
+
+        OUTPUT. Write `test.json`, `meta.json`, `report.md` (headless notice, JSON/graph/room tables,
+        criteria table, `.meta` commit, deferred items), `result.json` (`{"passed": <true only when .ldtk
+        valid, graph passes, no room FAIL, no criterion ko, unity_meta.py has no errors and push worked>,
+        "pr": <n>, "rooms": <n>, "failed": [...], "deferred": [...], "report": "report.md",
+        "blocked": <reason or null>}`) and `knowledge-proposals.json` (`{"proposals": []}` unless
+        durable new knowledge). Mirror `passed` and `report` as signals.
+    outputs: [test.json, meta.json, report.md, result.json, knowledge-proposals.json]

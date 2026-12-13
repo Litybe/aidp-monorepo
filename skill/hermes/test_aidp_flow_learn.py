@@ -55,7 +55,7 @@ class FlowLearnTests(unittest.TestCase):
 
     def test_context_from_automation_env(self):
         m = load(self.vault)
-        ctx = json.dumps({"event": {"type": "flow.ended"}, "payload": {"key": "GH-9", "flow": "game-code", "status": "done"}})
+        ctx = json.dumps({"event": {"type": "flow.ended"}, "payload": {"key": "GH-9", "flow": "game-full-lite-sonnet", "status": "done"}})
         with mock.patch.dict(os.environ, {"AIDP_AUTOMATION_CONTEXT": ctx}):
             payload = m.read_context(mock.Mock(key=None, flow=None, status=None))
         self.assertEqual((payload["key"], payload["status"]), ("GH-9", "done"))
@@ -80,7 +80,7 @@ class FlowLearnTests(unittest.TestCase):
         m = load(self.vault)
         ok = '{"key": "GH-9", "skills_changed": [], "lessons": 0}'
         rc, run = self._main(m, [fake_proc(1, "boom"), fake_proc(0, "pas de json"), fake_proc(0, ok)],
-                             "--key", "GH-9", "--flow", "game-code", "--status", "done")
+                             "--key", "GH-9", "--flow", "game-full-lite-sonnet", "--status", "done")
         self.assertEqual(rc, 0)
         providers = [c.args[0][c.args[0].index("--provider") + 1] for c in run.call_args_list]
         self.assertEqual(providers, ["freellm", "nous", "anthropic"])
@@ -89,7 +89,7 @@ class FlowLearnTests(unittest.TestCase):
 
     def test_all_routes_fail(self):
         m = load(self.vault, AIDP_LEARN_ROUTES="freellm:auto:smart")
-        rc, _ = self._main(m, [fake_proc(3, "")], "--key", "GH-9", "--flow", "game-code", "--status", "done")
+        rc, _ = self._main(m, [fake_proc(3, "")], "--key", "GH-9", "--flow", "game-full-lite-sonnet", "--status", "done")
         self.assertEqual(rc, 3)
 
 

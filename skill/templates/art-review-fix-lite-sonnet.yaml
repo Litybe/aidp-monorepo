@@ -1,0 +1,78 @@
+version: 5
+id: art-review-fix-lite-sonnet
+description: >
+  Single-stage lite art review-fix pipeline (provider `hermes-claude`, model `medium`).
+  `fix_from: review` (default): devil's advocate review of the PR assets against issue/BIBLE, fixes ONLY
+  blocking findings (minor listed only), verifies with Aseprite MCP and `pixellab_fidelity.py`, pushes and
+  publishes review/fix summary. `fix_from: test`: fixes only failures from the latest `art-headless` report,
+  unresolved threads and red PR checks, pushes, posts `art-fix-summary`. Verdict `clean`, `fixed`, or `blocked`.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number; its linked PR is reviewed/fixed." }
+  pr: { required: false, kind: string, default: "", description: "PR number. Empty: PR linked to `issue`, else open PR of current branch." }
+  fix_from: { required: false, kind: enum, values: [review, test], default: review, description: "review: review PR assets and fix blocking items. test: fix failures of latest art-headless report and red PR checks." }
+  palette: { required: false, kind: string, default: "rosy-42", description: "Palette every pixel must be on (name in D:/AIDP/skill/art/pixellab-aidp/assets/ or .gpl path)." }
+  base_branch: { required: false, kind: string, default: "", description: "Branch the PR targets when not default." }
+  max_cost: { required: false, kind: int, default: 15, description: "Pixellab generation ceiling per issue." }
+  feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: art
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: pixel-reviewer
+    model: medium
+    provider: hermes-claude
+    effort: medium
+    skills: [pixellab-pip, pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
+    scope: { mode: repo_wide }
+    policy:
+      - "Knowledge: `## Knowledge` is reference data; issue and BIBLE win on conflict. Gap: `rag_search`, cite `path:Lx-Ly`."
+      - "Fix ONLY what is BLOCKING (breaks a CA-n, test, palette or blocking rule). Minor findings are listed only, never fixed. Nothing blocking: verdict `clean`, no commit, no push."
+      - "Never report `fixed` without a committed and pushed change."
+      - "Pixellab render is deliverable: minor Aseprite touch-ups only (`color_remap`, stray pixels, alpha, tags, durations, pivot, slices); check `pixellab_fidelity.py` (exit 1: restore PNG)."
+      - "No Unity Editor, no `.meta` in worktree: missing `.meta` or Unity import criteria are deferred (« reporté au test Unity »), never ❌ or blocking."
+      - "Never weaken a criterion, test or scenario. Never open a new PR, merge, mark PR ready, or force-push."
+      - "Tool outage (MCP silent, timeout, Pixellab 5xx, rate limit): reply `failed` with `signals.tool_unavailable: true`, never `needs_review` or `blocked`."
+      - "Write `pixellab-usage.json` (C6) whenever Pixellab is called (at most 1 regen batch if budget remains)."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      pr: "{{ inputs.pr }}"
+      fix_from: "{{ inputs.fix_from }}"
+      palette: "{{ inputs.palette }}"
+      base_branch: "{{ inputs.base_branch }}"
+      max_cost: "{{ inputs.max_cost }}"
+      task: >
+        You are the only stage of this pipeline. Complete the phases below in order without asking anything.
+        Delegate bounded read/inspection tasks to sub-agents, keeping findings, verification, verdict and GitHub
+        writes for yourself.
+
+        SETUP. Locate PR (`pr`, else linked to `issue`, else open PR of current branch; none/closed/merged: blocked).
+        Verify clean tree (ignore untracked `*.meta` and Unity Editor files), checkout PR head branch (`gh pr checkout <pr>`).
+        Identify issue (`Closes #<n>`) and baseBranch.
+
+        IF fix_from is review:
+        PHASE 1 (review). Read issue criteria and BIBLE notes. Measure PR assets with Aseprite MCP (`sprite_inspect`,
+        `tag_list`, `lint` with `palette`, `anim_audit`, `unity_validate`), check size/frames/ms/files/AI defects.
+        Classify findings: `bloquant` vs `mineur` (Unity import/`.meta` criteria -> deferred 🧪, never blocking).
+        Include unresolved PR review threads and human comments.
+        PHASE 2 (fix). If blocking findings exist: copy PR PNG to `baseline.png`, apply smallest Aseprite/Pixellab fix
+        (no hand-redraw; run `python D:/AIDP/skill/scripts/pixellab_fidelity.py --base baseline.png --final <png>`).
+        Minor findings are listed only, never fixed. If no blocking findings: skip Phases 2 and 3 (no commit/push).
+        PHASE 3 (verify & publish). Re-measure with Aseprite MCP, commit asset files (`fix(art): ...`, no `.meta`),
+        push on PR branch, reply/resolve fixed threads, post `art-fix-summary` PR comment and devil's advocate review
+        comment (`review.md`).
+        Verdict: `clean` if nothing blocking; `fixed` if blocking items fixed & pushed; `blocked` if blocking stays open.
+
+        IF fix_from is test:
+        Findings are ONLY failed rows from latest `art-headless` report (`../../*/executor/test.json` or `report.md`
+        or PR/issue test comment), unresolved PR threads, and red PR checks (`gh pr checks <pr>`). Fix blocking asset defects (never edit `.meta` or Unity
+        scenes), run `pixellab_fidelity.py`, commit (`fix(art): ...`), push, post `art-fix-summary` PR comment.
+        Verdict: `fixed` if pushed, else `blocked` (never `clean`).
+
+        OUTPUT. Write `review-fix.json`, `result.json` (`{"verdict": "clean|fixed|blocked", "pr": <n>, "branch": "<head>",
+        "pushed": <bool>, "findings": <n>, "fixed": <n>, "open": <n>, "summary": "<2 sentences>"}) and
+        `knowledge-proposals.json` (`{"proposals": []}` if none). Mirror `verdict`, `pushed`, `open` as signals.
+    outputs: [review-fix.json, result.json, pixellab-usage.json, knowledge-proposals.json]

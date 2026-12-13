@@ -138,8 +138,7 @@ profile `setup-gamedev.ps1` passes `--dest <project>\.claude\agents` instead.
 
 v7 ships its **own** management commands (all `-v7` suffixed): `/pipeline-setup-gamedev-v7`,
 `/pipeline-doctor-v7`, `/pipeline-status-v7`, `/pipeline-resume-v7`, `/pipeline-validate-v7`,
-`/pipeline-new-v7`, `/agent-new-v7` — plus the entry point `/run-pipeline-v7` and the Unity chains
-`/run-unity-dev-pipeline` and `/run-pixelart-pipeline`.
+`/pipeline-new-v7`, `/agent-new-v7` — plus the entry point `/run-pipeline-v7`.
 
 **Exit codes.** Every `aidp` subcommand returns one of eight codes (`aidp_core::ExitStatus`): 0 success,
 1 internal error, 2 reserved for hook wake, 3 not found, 4 policy
@@ -563,7 +562,7 @@ Templates live in `templates/*.yaml`, validated against `schema/pipeline.schema.
 | Key | Meaning |
 |---|---|
 | `version` | `5` for this skill. |
-| `id` | Template id (e.g. `dev-unity`). |
+| `id` | Template id (e.g. `unity-implement-lite-sonnet`). |
 | `description` | One-line purpose. |
 | `kind` | **Lot T.** `pipeline` (the default when omitted) = runnable on its own via `run init`/`/run-pipeline-v7`. `fragment` = a composition brick meant only for another template's `uses:` — never launched standalone (today: `review`, `knowledge-read`, `knowledge-update`, §12). |
 | `policy` | **Lot T.** Imperative/prohibitive rules for the pipeline as a whole, injected into **every** stage's prompt under "## Règles non négociables (pipeline)" (`prompt.rs`). Doctrine belongs here, not stuffed into `description:` or a YAML comment. The schema caps it at 10 rules of 300 characters each. See the composition trap in "Composite stages" below before putting `policy:` on a `kind: fragment` template. |
@@ -1102,12 +1101,21 @@ All `version: 5`. `target` semantics depend on the template. Legacy templates li
 | `unity-review-fix-lite-hydrogen` | `issue?`, `pr?`, `fix_from?` (review \| test), `fix_spec?`, `base_branch?`, `feature?` | executor (review → fix → verify, one stage) | Gemini 4 hydrogen (`hermes-agy`, `medium`): fixes ONLY blocking findings (`clean` \| `fixed` \| `blocked`). Used by `game-full-lite-sonnet` and `game-bug-code-lite-sonnet` (`fix_from: review`). |
 | `unity-review-fix-lite-sonnet` | `issue?`, `pr?`, `fix_from?` (review \| test), `fix_spec?`, `base_branch?`, `feature?` | executor (review → fix → verify, one stage) | Sonnet (`hermes-claude`, `medium`): same contract as `-hydrogen`, used by `game-test-code-lite-sonnet` (`fix_from: test` in verify loop). |
 | `unity-test-lite-sonnet` | `issue?`, `pr?`, `ci_dir?`, `ci_head_sha?`, `ci_url?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) Unity test stage for `game-test-code-lite-sonnet`: EditMode + PlayMode scenarios, `result.json` (`passed`, `fixable`, `report`). |
-| `merge-review` | `issue?`, `pr?`, `base_branch?`, `feature?` | prepare → review → verdict | Advice before the merge (`merge-reviewer`, skill `merge-review`, `prepare`/`verdict` on `hermes-claude` `low`): `verdict` (`done` \| `not-ready`), `head_sha`, `reasons`, `findings`. Variants `merge-review-lite-hydrogen` (`hermes-agy` `medium`) and `merge-review-lite-sonnet` (`hermes-claude` `medium`) pin the `review` stage provider explicitly. |
+| `merge-review-lite-hydrogen`, `merge-review-lite-sonnet` | `issue?`, `pr?`, `base_branch?`, `feature?` | prepare → review → verdict | Advice before the merge (`merge-reviewer`, skill `merge-review`, `prepare`/`verdict` on Haiku `hermes-claude` `low`): `verdict` (`done` \| `not-ready`), `head_sha`, `reasons`, `findings`. `merge-review-lite-hydrogen` (`hermes-agy` `medium`) for code (`game-test-code-lite-sonnet`), `merge-review-lite-sonnet` (`hermes-claude` `medium`) for art/map (`game-test-art-lite`, `game-test-map-lite`). |
 | `doc-write-lite-sonnet` | `issue?`, `prompt?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) doc produce stage for `game-doc-lite`: BIBLE by index, docs/ROADMAP, draft PR `Closes #n`. |
 | `doc-review-fix-lite-hydrogen` | `issue?`, `pr?`, `feature?` | executor (one stage) | Gemini 4 hydrogen (`hermes-agy`, `medium`) doc review+fix stage for `game-doc-lite`: fixes blocking findings only (`clean` \| `fixed` \| `blocked`). |
-| `bug-write` | `issue`, `test_report?`, `feature?` | prepare → write | Read-only bug report writer used by `game-test-art` and `game-test-map` before `bug.create`. |
-| `art-meta` | `issue?`, `pr?`, `base_branch?`, `feature?` | meta | Creates the missing Unity `.meta` of the PR of an art ticket (`scripts/unity_meta.py`, import values read from the issue), commits only those files and pushes them; no test, no review, never edits an asset. Step `meta` of `game-art` and `game-bug-art`, before `ready`. `result.json`: `created`, `pushed`, `errors`, `skipped`. |
-| `audio-produce` | `issue`, `prompt`, `audio_kind?` (music, music_loop, sfx), `style?`, `bpm?`, `length_s?`, `seconds?`, `max_cost?`, `feature?` | brief → generate → report (draft PR) | `audio-director`, `audio-producer` (copy `agents/audio-*.md` to `~/.claude/agents` like the `pixel-*` agents); audio composed by code, free and local, with `audio/aidp_audio.py` (setup in `audio/README.md`). Flow `game-audio`. |
+| `art-produce-lite-hydrogen` | `issue?`, `prompt?`, `base_branch?`, `feature?` | executor (one stage) | Gemini 4 hydrogen (`hermes-agy`, `medium`) art produce stage for `game-art-lite` and `game-bug-art-lite`: brief, Pixellab/Aseprite, draft PR. |
+| `art-review-fix-lite-sonnet` | `issue?`, `pr?` (`base_branch?`), `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) art review+fix stage for `game-art-lite` and `game-bug-art-lite`: fixes blocking findings only (`clean` \| `fixed` \| `blocked`). |
+| `art-headless-lite-hydrogen` | `issue?`, `pr?`, `feature?` | executor (one stage) | Gemini 4 hydrogen (`hermes-agy`, `medium`) headless art test for `game-test-art-lite` (no Unity Editor, PNG/Aseprite checks, `.meta` sync). |
+| `art-meta` | `issue?`, `pr?`, `base_branch?`, `feature?` | meta (`hermes-claude` `low`) | Creates the missing Unity `.meta` of the PR of an art ticket (`scripts/unity_meta.py`, import values read from the issue), commits only those files and pushes them; no test, no review, never edits an asset. Step `meta` of `game-art-lite` and `game-bug-art-lite`, before `ready`. `result.json`: `created`, `pushed`, `errors`, `skipped`. |
+| `map-produce-lite-hydrogen` | `issue?`, `prompt?`, `base_branch?`, `feature?` | executor (one stage) | Gemini 4 hydrogen (`hermes-agy`, `medium`) LDtk map produce stage for `game-map-lite` and `game-bug-map-lite`. |
+| `map-review-fix-lite-sonnet` | `issue?`, `pr?`, `base_branch?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) map review+fix stage for `game-map-lite` and `game-bug-map-lite`: fixes blocking findings only (`clean` \| `fixed` \| `blocked`). |
+| `map-headless-lite-hydrogen` | `issue?`, `pr?`, `feature?` | executor (one stage) | Gemini 4 hydrogen (`hermes-agy`, `medium`) headless map test for `game-test-map-lite` (no Unity Editor, LDtk/reachability checks). |
+| `audio-produce-lite-hydrogen` | `issue`, `prompt`, `audio_kind?` (music, music_loop, sfx), `style?`, `bpm?`, `length_s?`, `seconds?`, `max_cost?`, `feature?` | executor (one stage) | Gemini 4 hydrogen (`hermes-agy`, `medium`) audio compose stage for `game-audio-lite` (`audio/aidp_audio.py`, draft PR). |
+| `audio-review-fix-lite-sonnet` | `issue?`, `pr?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) audio review+fix stage for `game-audio-lite`: technical/metadata review+fix (`clean` \| `fixed` \| `blocked`); human listens at merge. |
+| `merge-conflict` | `pr`, `base_branch` | resolve | Resolves PR merge conflicts in a temporary worktree (Sonnet `hermes-claude` `low`). |
+| `issue-refine` | `issue`, `repo?`, `feature?` | refine | Rewrites an `aidp:triage` issue with `CA-n` criteria and switches label to `aidp:ready`. |
+| `flow-doctor` | `incident`, `bundle`, `feature?` | diagnose | Daemon-only diagnostic on broken flow/run (`diagnosis.json` + `report.md`). |
 | `dev-aidp` | `prompt`, `feature`, `track` | prepare_branch → [knowledge ‖ read_rust] → discover → study* → plan → **implement** (`plan_tasks`) → knowledge_sync → review* → correction_loop → pr | Meta: develops `aidp` itself from its repository, following its `AGENTS.md`; cargo targets on D:; `validate --all` against this skill in the gauntlet; opens a PR only when the repository has a remote. |
 | `dev-studio` | `prompt`, `feature`, `workspace?`, `track` | prepare_branch → [knowledge ‖ read_front] → discover → plan → **implement** (`plan_tasks`) → verify → review* → correction_loop → pr | Develops the `aidp-studio` front (Vite, React, TypeScript strict, Tailwind, TanStack Query and Router): client of the daemon API and of `GET /api/events`. The front displays, the daemon decides: a missing daemon capability becomes `daemon-request.md`. |
 | `knowledge-init` | `.` (repo root) or a project path | [scan_structure ‖ scan_events ‖ scan_data ‖ scan_domain ‖ scan_ops ‖ scan_features] → **write_knowledge** (gate) → write_features (`fan_out`, one sub-agent per feature) → verify → correct | Bootstraps the knowledge base of a project (§8). |
@@ -1244,9 +1252,8 @@ ai-dev-pipeline-v7/     # this skill (repository AlexisVuk/ai-dev-pipeline-skill
 ├── USER-GUIDE.md       # full user guide (FR)
 ├── AGENTS.md           # essential rules, loaded by every agent in this repo
 ├── docs/agents-reference.md  # ← this file: full agent-facing reference
-├── commands/           # full v7 command set: run-pipeline-v7, run-unity-dev-pipeline,
-│                       #   run-pixelart-pipeline, pipeline-setup-gamedev-v7, pipeline-doctor-v7,
-│                       #   pipeline-status-v7, pipeline-resume-v7, pipeline-validate-v7,
+├── commands/           # full v7 command set: run-pipeline-v7, pipeline-setup-gamedev-v7,
+│                       #   pipeline-doctor-v7, pipeline-status-v7, pipeline-resume-v7, pipeline-validate-v7,
 │                       #   pipeline-new-v7, agent-new-v7
 ├── agents/             # the 4 generic sub-agents (analyzer/planner/executor/reviewer)
 ├── templates/          # v7 pipelines (version: 5) — see §12

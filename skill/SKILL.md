@@ -27,14 +27,16 @@ Pixellab (MCP), GitHub issues and PRs through `gh`, `aidp`, and graphify for the
 Jira, Confluence, Sonar, CI, Teams, Mongo, SQS, Datadog, deployment, Codex or Copilot.
 
 - Templates: `unity-implement-lite-sonnet`, `unity-review-fix-lite-hydrogen`, `unity-review-fix-lite-sonnet`,
-  `unity-test-lite-sonnet` (shared recipe `templates/recipes/unity-verify.md`), `merge-review`,
-  `merge-review-lite-hydrogen`, `merge-review-lite-sonnet`, `merge-conflict`, `bug-write`,
-  `doc-write-lite-sonnet`, `doc-review-fix-lite-hydrogen`, `art-produce`, `art-review`, `art-meta`,
-  `art-headless`, `art-fix`, `audio-produce`, `map-produce`, `map-review`, `map-headless`, `map-fix`
-  (see `docs/gamedev-content-pipelines.md`), `dev-aidp` (aidp itself), `dev-studio` (the `aidp-studio` front),
-  `flow-doctor`, `issue-refine`, `knowledge-init`, and fragments `knowledge-read`, `knowledge-update`, `review`.
+  `unity-test-lite-sonnet` (shared recipe `templates/recipes/unity-verify.md`), `merge-review-lite-hydrogen`,
+  `merge-review-lite-sonnet`, `merge-conflict`, `doc-write-lite-sonnet`, `doc-review-fix-lite-hydrogen`,
+  `art-produce-lite-hydrogen`, `art-review-fix-lite-sonnet`, `art-headless-lite-hydrogen`, `art-meta`,
+  `map-produce-lite-hydrogen`, `map-review-fix-lite-sonnet`, `map-headless-lite-hydrogen`,
+  `audio-produce-lite-hydrogen`, `audio-review-fix-lite-sonnet` (see `docs/gamedev-content-pipelines.md`),
+  `dev-aidp` (aidp itself), `dev-studio` (the `aidp-studio` front), `flow-doctor`, `issue-refine`,
+  `knowledge-init`, and fragments `knowledge-read`, `knowledge-update`, `review`.
   Flows: `game-full-lite-sonnet`, `game-test-code-lite-sonnet`, `game-bug-code-lite-sonnet`, `game-doc-lite`,
-  `game-art`, `game-bug-art`, `game-test-art`, `game-map`, `game-bug-map`, `game-test-map`, `game-audio`.
+  `game-art-lite`, `game-bug-art-lite`, `game-test-art-lite`, `game-map-lite`, `game-bug-map-lite`,
+  `game-test-map-lite`, `game-audio-lite`.
   Archived templates and flows live in `templates/legacy/` (and `templates/legacy/flows/`, excluded from discovery).
 
 - Memory, RAG and the game knowledge base (contracts C10, C11): read `docs/driver/vault-knowledge.md` BEFORE acting on any question about them.
