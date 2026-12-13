@@ -20,10 +20,14 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
 
 const STORAGE_KEY = 'aidp-studio.notifications'
 const CRITICAL_THRESHOLD = 0.85
+const DEDUP_TTL_MS = 60_000
+const RECONNECT_GRACE_MS = 2_000
 const CI_EVENTS = new Set(['github.check_suite', 'github.check_run', 'github.workflow_run', 'github.status'])
 const listeners = new Set<() => void>()
+const recentKeys = new Map<string, number>()
 let cachedPrefs: NotificationPrefs | null = null
 let quotaCriticalActive = false
+let suppressUntilMs = 0
 
 function readStored(): NotificationPrefs {
   try {
@@ -161,29 +165,44 @@ export function notificationForEvent(event: BusEvent): NotificationPayload | nul
   return null
 }
 
+export function suppressNotificationBurst(durationMs = RECONNECT_GRACE_MS, nowMs = Date.now()): void {
+  suppressUntilMs = Math.max(suppressUntilMs, nowMs + durationMs)
+}
+
 export function resetNotificationState(): void {
   cachedPrefs = null
   quotaCriticalActive = false
+  recentKeys.clear()
+  suppressUntilMs = 0
 }
 
 export interface NotifySender {
   isDesk?: boolean
   isAndroid?: boolean
   sendDesk?: (title: string, body: string) => Promise<void>
-  sendWeb?: (title: string, body: string) => void
+  sendWeb?: (title: string, body: string, tag?: string) => void
 }
 
 /** Dispatches an OS/browser notification for `event` when enabled and permitted. */
-export function notifyFromEvent(event: BusEvent, sender?: NotifySender): boolean {
+export function notifyFromEvent(event: BusEvent, sender?: NotifySender, nowMs = Date.now()): boolean {
   const payload = notificationForEvent(event)
   if (!payload) return false
   if (payload.kind === 'quota' && payload.critical === false) {
     quotaCriticalActive = false
     return false
   }
+  if (nowMs < suppressUntilMs) return false
   if (event.type === 'gateway.rate_limit') {
     if (quotaCriticalActive) return false
     quotaCriticalActive = true
+  }
+  const dedupKey = `${event.type}:${payload.title}:${payload.body}`
+  if (event.type !== 'gateway.rate_limit') {
+    for (const [k, ts] of recentKeys) {
+      if (nowMs - ts >= DEDUP_TTL_MS) recentKeys.delete(k)
+    }
+    if (recentKeys.has(dedupKey)) return false
+    recentKeys.set(dedupKey, nowMs)
   }
   if (!getNotificationPrefs()[payload.kind]) return false
   const desk = sender?.isDesk ?? IS_DESK
@@ -194,11 +213,11 @@ export function notifyFromEvent(event: BusEvent, sender?: NotifySender): boolean
   }
   if (android) return false
   if (sender?.sendWeb) {
-    sender.sendWeb(payload.title, payload.body)
+    sender.sendWeb(payload.title, payload.body, dedupKey)
     return true
   }
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    new Notification(payload.title, { body: payload.body })
+    new Notification(payload.title, { body: payload.body, tag: dedupKey })
     return true
   }
   return false
