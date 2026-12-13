@@ -1,5 +1,6 @@
 use super::*;
-use crate::models::enums::RefType;
+use crate::models::enums::{RefType, Source};
+use crate::test_support::{HashEmbedder, FAKE_MODEL};
 use std::sync::{Arc, Mutex};
 
 const PROJECT: &str = "pixelhood";
@@ -359,4 +360,79 @@ fn sync_keeps_the_vector_of_an_unchanged_memory() {
         .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?))
         .unwrap();
     assert_eq!((kept, chunks), (1, 2));
+}
+
+fn seeded_embedded<'a>(
+    store: &'a MemoryStore,
+    embedder: &HashEmbedder,
+    text: &str,
+) -> MemoryManager<'a> {
+    let manager = MemoryManager::new(store);
+    let mut first = NewMemory::proposal(PROJECT, MemoryKind::Lesson, "bondir", text);
+    first.status = MemoryStatus::Active;
+    manager.add(first).unwrap();
+    crate::embedding_index::embed_pending(store, embedder, PROJECT, Some(Source::Memory)).unwrap();
+    manager
+}
+
+fn near(title: &str, text: &str) -> NewMemory {
+    NewMemory::proposal(PROJECT, MemoryKind::Lesson, title, text)
+}
+
+#[test]
+fn a_vector_twin_is_deduplicated() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let embedder = HashEmbedder::new(FAKE_MODEL);
+    let manager = seeded_embedded(&store, &embedder, "saut");
+    let outcome = manager
+        .add_checked(near("sauter", "jump"), Some(&embedder))
+        .unwrap();
+    assert!(outcome.deduplicated);
+    assert_eq!(outcome.memory.id, "M-1");
+    assert_eq!(outcome.memory.evidence, 2);
+}
+
+#[test]
+fn without_the_check_the_vector_twin_is_created() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let embedder = HashEmbedder::new(FAKE_MODEL);
+    let manager = seeded_embedded(&store, &embedder, "saut");
+    let outcome = manager.add(near("sauter", "jump")).unwrap();
+    assert!(!outcome.deduplicated);
+    assert_eq!(outcome.similar, None);
+}
+
+#[test]
+fn a_close_vector_is_created_with_a_warning() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let embedder = HashEmbedder::new(FAKE_MODEL);
+    let manager = seeded_embedded(&store, &embedder, "alpha beta gamma delta");
+    let outcome = manager
+        .add_checked(near("sauter", "alpha beta gamma epsilon"), Some(&embedder))
+        .unwrap();
+    assert!(!outcome.deduplicated);
+    assert_eq!(outcome.similar.as_deref(), Some("M-1"));
+}
+
+#[test]
+fn classify_cuts_at_the_cosine_bounds() {
+    use crate::models::constants::knowledge_proposals::{INBOX_COSINE, MERGE_COSINE};
+    use crate::models::duplicate_verdict::DuplicateVerdict;
+    let target = || "M-1".to_string();
+    assert_eq!(
+        DuplicateVerdict::classify(MERGE_COSINE, target()),
+        DuplicateVerdict::Same(target())
+    );
+    assert_eq!(
+        DuplicateVerdict::classify(MERGE_COSINE - 0.001, target()),
+        DuplicateVerdict::Close(target())
+    );
+    assert_eq!(
+        DuplicateVerdict::classify(INBOX_COSINE, target()),
+        DuplicateVerdict::Close(target())
+    );
+    assert_eq!(
+        DuplicateVerdict::classify(INBOX_COSINE - 0.001, target()),
+        DuplicateVerdict::Fresh
+    );
 }

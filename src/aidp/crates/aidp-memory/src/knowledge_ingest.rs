@@ -6,9 +6,8 @@ use crate::error::{MemoryError, Result};
 use crate::knowledge_note::parse_knowledge;
 use crate::knowledge_proposals::parse_knowledge_proposals;
 use crate::models::constants::knowledge_proposals::{
-    DATE_FORMAT, FALLBACK_CANDIDATES, FALLBACK_JACCARD, INBOX_COSINE, INBOX_ONLY_DOMAINS,
-    KEY_ACTION, KEY_CANDIDATE_OF, KEY_REPO, KEY_SCOPE, KEY_SOURCE, KEY_TARGET, MERGE_COSINE,
-    NAME_COLLISION_SEPARATOR,
+    DATE_FORMAT, FALLBACK_CANDIDATES, FALLBACK_JACCARD, INBOX_ONLY_DOMAINS, KEY_ACTION,
+    KEY_CANDIDATE_OF, KEY_REPO, KEY_SCOPE, KEY_SOURCE, KEY_TARGET, NAME_COLLISION_SEPARATOR,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::duplicate_verdict::DuplicateVerdict;
@@ -377,15 +376,7 @@ impl<'a> KnowledgeIngestor<'a> {
                 best = Some((path, score));
             }
         }
-        Ok(best.map(|(path, score)| {
-            if score >= MERGE_COSINE {
-                DuplicateVerdict::Same(path)
-            } else if score >= INBOX_COSINE {
-                DuplicateVerdict::Close(path)
-            } else {
-                DuplicateVerdict::Fresh
-            }
-        }))
+        Ok(best.map(|(path, score)| DuplicateVerdict::classify(score, path)))
     }
 
     fn stored_vectors(&self, model: &str) -> Result<Vec<StoredVector>> {
