@@ -58,4 +58,32 @@ describe('SessionPage', () => {
     await userEvent.type(box, '@Play')
     expect(await screen.findByRole('option', { name: 'Assets/Scripts/Player.cs' })).toBeInTheDocument()
   })
+
+  it('shows Rewind on user turn checkpoint and confirms rewind (S1)', async () => {
+    let rewound = false
+    mockApi({
+      'GET /sessions/s1': { body: { id: 's1', title: 'Saut mural', status: 'done', provider: 'claude', prompt: 'Ajoute un double saut' } },
+      'GET /sessions/s1/checkpoints': {
+        body: {
+          canRewind: true,
+          providerSupportsConversationRewind: true,
+          checkpoints: [{ turn: 1, sha: 'abc1234def5678', refName: 'refs/aidp/checkpoints/s1/1', createdAt: '2026-12-13T10:00:00Z', label: 'Ajoute un double saut' }],
+        },
+      },
+      'POST /sessions/s1/rewind': () => {
+        rewound = true
+        return { body: { ok: true, turn: 1, sha: 'abc1234def5678', conversationRewound: false } }
+      },
+      'GET /sessions/s1/git': { body: { branch: 'feat/412', isWorktree: true, worktreeRoot: '/wt/412', ci: null, pr: null } },
+      'GET /sessions/s1/activity': { body: { total: 0, subagents: [], background: [] } },
+      'GET /sessions/s1/changes': { body: { files: [] } },
+    })
+    renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
+    const rewindBtn = await screen.findByRole('button', { name: /Rembobiner/ })
+    fireEvent.click(rewindBtn)
+    const dialog = await screen.findByRole('dialog', { name: 'Rembobiner au tour 1' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Rembobiner le worktree' }))
+    expect(await screen.findByText(/Worktree restauré au tour 1/)).toBeInTheDocument()
+    expect(rewound).toBe(true)
+  })
 })

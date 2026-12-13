@@ -74,6 +74,7 @@ pub mod subscription_quotas;
 pub mod flow_manual;
 pub mod launch_defaults;
 pub mod run_event;
+pub mod session_checkpoints;
 pub mod session_files;
 pub mod session_search;
 pub mod settings;

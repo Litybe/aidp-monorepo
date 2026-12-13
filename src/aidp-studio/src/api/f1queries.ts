@@ -3,6 +3,7 @@ import { useCallback } from 'react'
 import { isNotFound } from './actions'
 import type { LaunchDefaults } from './generated/LaunchDefaults'
 import type { SessionActivity } from './generated/SessionActivity'
+import type { SessionCheckpointsResponse } from './generated/SessionCheckpointsResponse'
 import type { SessionFileList } from './generated/SessionFileList'
 import type { SessionGit } from './generated/SessionGit'
 import { apiGet } from './client'
@@ -187,6 +188,15 @@ export function useSessionWorkspaceFiles(id: string, query: string, enabled: boo
     enabled,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    ...NO_RETRY,
+  })
+}
+
+/** Git worktree checkpoints and rewind eligibility for a session. */
+export function useSessionCheckpoints(id: string) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'checkpoints'] as const,
+    queryFn: ({ signal }) => apiGet<SessionCheckpointsResponse>(`/sessions/${encodeURIComponent(id)}/checkpoints`, signal),
     ...NO_RETRY,
   })
 }

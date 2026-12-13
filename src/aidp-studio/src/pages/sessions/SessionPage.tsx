@@ -2,13 +2,18 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession, useSessionActivity, useSessionChanges, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
+import { f1Keys, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
+import type { RewindMode } from '../../api/generated/RewindMode'
+import type { RewindResponse } from '../../api/generated/RewindResponse'
+import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
+import type { SessionCheckpointsResponse } from '../../api/generated/SessionCheckpointsResponse'
 import type { AskQuestion, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
+import { Modal } from '../../components/run/Modal'
 import { appendText } from '../../components/useDictation'
 import { DROP_EVENT, quotePath } from '../../desk/native'
-import { BUTTON, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
+import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Markdown, renderInline } from '../issue/markdown'
@@ -331,6 +336,84 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
   )
 }
 
+function RewindModal({
+  sessionId,
+  checkpoint,
+  info,
+  onClose,
+  onDone,
+}: {
+  sessionId: string
+  checkpoint: SessionCheckpoint
+  info: SessionCheckpointsResponse
+  onClose: () => void
+  onDone: (res: RewindResponse) => void
+}) {
+  const [mode, setMode] = useState<RewindMode>('code_only')
+  const rewind = useApiAction((selected: RewindMode) =>
+    apiPost<RewindResponse>(routes.sessionRewind(sessionId), { turn: checkpoint.turn, mode: selected }).then(onDone),
+  )
+  return (
+    <Modal title={`Rembobiner au tour ${checkpoint.turn}`} onClose={onClose}>
+      <div className="space-y-3 text-sm text-ink">
+        <p className="text-xs text-ink-muted">
+          Checkpoint <code className="font-mono text-ink">{checkpoint.sha.slice(0, 7)}</code> — {checkpoint.label}
+        </p>
+        <fieldset className="space-y-2">
+          <legend className="text-xs font-medium text-ink-muted">Portée du rewind</legend>
+          <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-sm border border-line bg-canvas p-2">
+            <input type="radio" name="rewindMode" checked={mode === 'code_only'} onChange={() => setMode('code_only')} className="mt-1" />
+            <span>
+              <span className="block font-medium">Code seul</span>
+              <span className="block text-xs text-ink-faint">Restaure les fichiers du worktree sans modifier la conversation.</span>
+            </span>
+          </label>
+          <label
+            className={`flex min-h-11 items-start gap-2 rounded-sm border border-line bg-canvas p-2 ${info.providerSupportsConversationRewind ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
+            title={info.providerSupportsConversationRewind ? undefined : 'Ce fournisseur ne supporte pas le retour conversationnel à un tour antérieur.'}
+          >
+            <input
+              type="radio"
+              name="rewindMode"
+              disabled={!info.providerSupportsConversationRewind}
+              checked={mode === 'code_and_conversation'}
+              onChange={() => setMode('code_and_conversation')}
+              className="mt-1"
+            />
+            <span>
+              <span className="block font-medium">Code + conversation</span>
+              <span className="block text-xs text-ink-faint">
+                {info.providerSupportsConversationRewind
+                  ? 'Restaure le worktree et ouvre une session Claude reprise (--resume, historique complet conservé).'
+                  : 'Conversation non rembobinée : ce fournisseur ne supporte pas la reprise à un tour.'}
+              </span>
+            </span>
+          </label>
+        </fieldset>
+        {!info.canRewind && info.blockedReason ? (
+          <p className="rounded-sm border border-err/50 bg-err/10 p-2 text-xs text-err" role="alert">
+            {info.blockedReason}
+          </p>
+        ) : null}
+        <FeedbackLine feedback={rewind.feedback} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={`${BUTTON} min-h-11`} onClick={onClose}>
+            Annuler
+          </button>
+          <button
+            type="button"
+            className={`${BUTTON_PRIMARY} min-h-11`}
+            disabled={!info.canRewind || rewind.feedback.pending}
+            onClick={() => rewind.run(mode)}
+          >
+            {rewind.feedback.pending ? 'Restauration…' : 'Rembobiner le worktree'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 /** How far from the bottom the list still follows new messages. */
 const FOLLOW_SLACK_PX = 80
 
@@ -360,6 +443,9 @@ export function SessionConversation({
   const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(id)))
   const info = useSession(id)
   const git = useSessionGit(id).data
+  const checkpoints = useSessionCheckpoints(id).data
+  const [rewindTarget, setRewindTarget] = useState<SessionCheckpoint | null>(null)
+  const [rewindNote, setRewindNote] = useState<string | null>(null)
   const session = info.data
   const activity = useSessionActivity(id, isLive(session?.status))
   const changes = useSessionChanges(id, isLive(session?.status))
@@ -476,17 +562,36 @@ export function SessionConversation({
       >
         <div className={`${COLUMN} pt-4 pb-8`}>
           <ol className="flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
-            {blocks.map((block, index) => {
-              const first = firstLine(block)
-              const previous = blocks[index - 1]
-              const speaks = (first?.kind === 'text' || first?.kind === 'tool' || first?.kind === 'image') && (previous === undefined || (previous.type === 'line' && previous.line.kind === 'user'))
-              return (
-                <Fragment key={first?.id ?? index}>
-                  {speaks ? <Speaker agent={agent} model={model} /> : null}
-                  {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} />}
-                </Fragment>
-              )
-            })}
+            {(() => {
+              let userTurn = 0
+              return blocks.map((block, index) => {
+                const first = firstLine(block)
+                const previous = blocks[index - 1]
+                const speaks = (first?.kind === 'text' || first?.kind === 'tool' || first?.kind === 'image') && (previous === undefined || (previous.type === 'line' && previous.line.kind === 'user'))
+                const isUser = block.type === 'line' && block.line.kind === 'user'
+                const turnNumber = isUser ? ++userTurn : 0
+                const checkpoint = isUser ? checkpoints?.checkpoints.find((c) => c.turn === turnNumber) : undefined
+                return (
+                  <Fragment key={first?.id ?? index}>
+                    {speaks ? <Speaker agent={agent} model={model} /> : null}
+                    {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} />}
+                    {isUser && checkpoint ? (
+                      <li className="mt-1! flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          className={`${SBTN_SECONDARY} h-7 gap-1 px-2 text-[11px] pointer-coarse:min-h-11`}
+                          title={checkpoints?.canRewind ? `Rembobiner le worktree au tour ${turnNumber} (${checkpoint.sha.slice(0, 7)})` : (checkpoints?.blockedReason ?? 'Rembobiner')}
+                          onClick={() => setRewindTarget(checkpoint)}
+                        >
+                          <Icon name="undo" size={12} />
+                          <span>Rembobiner</span>
+                        </button>
+                      </li>
+                    ) : null}
+                  </Fragment>
+                )
+              })
+            })()}
           </ol>
           {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}
           {busy ? (
@@ -505,6 +610,12 @@ export function SessionConversation({
           <QuestionForm sessionId={id} questions={questions} />
         ) : null}
         {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
+        {rewindNote ? (
+          <p className="flex items-center justify-between gap-2 rounded-sm border border-line bg-raised px-3 py-1.5 text-xs text-ink-muted" role="status">
+            <span>{rewindNote}</span>
+            <button type="button" className="text-ink-faint hover:text-ink" onClick={() => setRewindNote(null)} aria-label="Fermer">×</button>
+          </p>
+        ) : null}
         <FeedbackLine feedback={resume.feedback} />
         <FeedbackLine feedback={cancel.feedback} />
         <FeedbackLine feedback={interrupt.feedback} />
@@ -525,6 +636,25 @@ export function SessionConversation({
           />
         )}
       </div>
+      {rewindTarget && checkpoints ? (
+        <RewindModal
+          sessionId={id}
+          checkpoint={rewindTarget}
+          info={checkpoints}
+          onClose={() => setRewindTarget(null)}
+          onDone={(res) => {
+            setRewindTarget(null)
+            setRewindNote(res.note ?? `Worktree restauré au tour ${res.turn} (${res.sha.slice(0, 7)}).`)
+            void queryClient.invalidateQueries({ queryKey: [...f1Keys.session(id), 'changes'] })
+            void queryClient.invalidateQueries({ queryKey: [...f1Keys.session(id), 'git'] })
+            void queryClient.invalidateQueries({ queryKey: [...f1Keys.session(id), 'checkpoints'] })
+            if (res.newSessionId) {
+              if (onSwitchSession) onSwitchSession(res.newSessionId)
+              else void navigate({ to: '/sessions/$id', params: { id: res.newSessionId } })
+            }
+          }}
+        />
+      ) : null}
     </div>
   )
 }
