@@ -1,9 +1,13 @@
 //! Cosine of a query vector against the stored vectors of the active memories.
 
+use crate::embedder::Embedder;
+use crate::embedding_index::embedding_text;
 use crate::error::Result;
 use crate::manager::MemoryManager;
 use crate::models::constants::schema::MEMORY_CHUNK_PREFIX;
+use crate::models::duplicate_verdict::DuplicateVerdict;
 use crate::models::enums::Source;
+use crate::models::new_memory::NewMemory;
 use crate::vectors::{cosine_blob, norm};
 use rusqlite::params;
 
@@ -39,5 +43,27 @@ impl MemoryManager<'_> {
                     .map(|id| (id.to_string(), score))
             })
             .collect())
+    }
+
+    /// How `new` relates by vector to the memories of its project; `Fresh` when nothing can be compared.
+    pub(crate) fn vector_verdict(
+        &self,
+        embedder: &dyn Embedder,
+        new: &NewMemory,
+    ) -> DuplicateVerdict {
+        let text = embedding_text(&new.title, &new.text);
+        let scores = embedder
+            .embed(&[text.as_str()])
+            .ok()
+            .and_then(|vectors| vectors.into_iter().next())
+            .and_then(|query| {
+                self.vector_scores(&new.project, &new.project, embedder.model_id(), &query)
+                    .ok()
+            });
+        scores
+            .and_then(|scores| scores.into_iter().next())
+            .map_or(DuplicateVerdict::Fresh, |(id, score)| {
+                DuplicateVerdict::classify(score, id)
+            })
     }
 }

@@ -10,4 +10,7 @@ pub struct AddOutcome {
     pub deduplicated: bool,
     /// The memory became active during this call.
     pub activated: bool,
+    /// Id of an existing memory close to the new one, set when it was created anyway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub similar: Option<String>,
 }

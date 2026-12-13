@@ -165,6 +165,9 @@ pub enum MemoryOp {
         /// Id of the memory this one replaces.
         #[arg(long, value_name = "ID")]
         supersedes: Option<String>,
+        /// Create the memory even when a vector comparison finds a near duplicate.
+        #[arg(long)]
+        force: bool,
     },
     /// List memories.
     List {

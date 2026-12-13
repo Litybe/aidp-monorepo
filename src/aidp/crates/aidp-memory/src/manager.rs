@@ -1,5 +1,6 @@
 //! The memory manager: CRUD, life cycle, de-duplication, garbage collection.
 
+use crate::embedder::Embedder;
 use crate::error::{MemoryError, Result};
 use crate::models::add_outcome::AddOutcome;
 use crate::models::constants::limits::{
@@ -9,6 +10,7 @@ use crate::models::constants::limits::{
 use crate::models::constants::schema::{
     MEMORY_CHUNK_PREFIX, MEMORY_ID_PREFIX, MEMORY_PATH_PREFIX, MEMORY_WEIGHTS,
 };
+use crate::models::duplicate_verdict::DuplicateVerdict;
 use crate::models::enums::{MemoryKind, MemoryStatus, RefType, Source};
 use crate::models::memory::Memory;
 use crate::models::memory_filter::MemoryFilter;
@@ -48,6 +50,16 @@ impl<'a> MemoryManager<'a> {
 
     /// Adds a memory, or grows the evidence of the one a proposal repeats.
     pub fn add(&self, new: NewMemory) -> Result<AddOutcome> {
+        self.add_checked(new, None)
+    }
+
+    /// [`Self::add`] that also compares a proposal by vector with the memories of its project.
+    /// A cosine from `MERGE_COSINE` merges it; from `INBOX_COSINE` it is created and flagged `similar`.
+    pub fn add_checked(
+        &self,
+        new: NewMemory,
+        embedder: Option<&dyn Embedder>,
+    ) -> Result<AddOutcome> {
         validate_text(&new.title, &new.text, new.confidence)?;
         if !matches!(new.status, MemoryStatus::Proposed | MemoryStatus::Active) {
             return Err(MemoryError::Invalid(
@@ -55,6 +67,12 @@ impl<'a> MemoryManager<'a> {
             ));
         }
         let now = self.now();
+        let verdict = match embedder {
+            Some(embedder) if new.status == MemoryStatus::Proposed => {
+                self.vector_verdict(embedder, &new)
+            }
+            _ => DuplicateVerdict::Fresh,
+        };
         let outcome = self.store.write(|connection| {
             let supersedes = match &new.supersedes {
                 Some(raw) => {
@@ -65,7 +83,11 @@ impl<'a> MemoryManager<'a> {
                 None => None,
             };
             if new.status == MemoryStatus::Proposed {
-                if let Some(mut existing) = find_duplicate(connection, &new)? {
+                let by_vector = match &verdict {
+                    DuplicateVerdict::Same(id) => load(connection, &new.project, parse_id(id)?).ok(),
+                    _ => None,
+                };
+                if let Some(mut existing) = find_duplicate(connection, &new)?.or(by_vector) {
                     existing.evidence += 1;
                     existing.confidence = existing.confidence.max(new.confidence);
                     merge_refs(&mut existing.refs, &new.refs);
@@ -78,6 +100,7 @@ impl<'a> MemoryManager<'a> {
                         memory: existing,
                         deduplicated: true,
                         activated,
+                        similar: None,
                     });
                 }
             }
@@ -113,6 +136,10 @@ impl<'a> MemoryManager<'a> {
                 activated: memory.status == MemoryStatus::Active,
                 memory,
                 deduplicated: false,
+                similar: match verdict {
+                    DuplicateVerdict::Close(id) => Some(id),
+                    _ => None,
+                },
             })
         })?;
         Ok(outcome)

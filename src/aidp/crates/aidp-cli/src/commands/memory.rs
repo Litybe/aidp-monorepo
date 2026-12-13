@@ -345,6 +345,7 @@ fn dispatch_memory(ctx: &Ctx, op: MemoryOp) -> anyhow::Result<CommandOutput> {
             status,
             confidence,
             supersedes,
+            force,
         } => {
             let opened = open(ctx, &project, false)?;
             let mut new = NewMemory::proposal(
@@ -363,8 +364,18 @@ fn dispatch_memory(ctx: &Ctx, op: MemoryOp) -> anyhow::Result<CommandOutput> {
                 .map(|raw| parse_ref(raw))
                 .collect::<Result<_, _>>()?;
             new.supersedes = supersedes;
-            let outcome = MemoryManager::new(&opened.store).add(new)?;
-            memory_output(ctx, &outcome.memory, serde_json::to_value(&outcome)?)
+            let embedder = if force { None } else { remote_embedder() };
+            let outcome =
+                MemoryManager::new(&opened.store).add_checked(new, embedder.as_deref())?;
+            let json = serde_json::to_value(&outcome)?;
+            match &outcome.similar {
+                Some(similar) if !wants_json(ctx) => Ok(CommandOutput::text(format!(
+                    "{} [{}] {}
+proche de {similar} : `aidp memory show {similar}` (--force pour ignorer ce controle)",
+                    outcome.memory.id, outcome.memory.status, outcome.memory.title
+                ))),
+                _ => memory_output(ctx, &outcome.memory, json),
+            }
         }
         MemoryOp::List {
             project,
