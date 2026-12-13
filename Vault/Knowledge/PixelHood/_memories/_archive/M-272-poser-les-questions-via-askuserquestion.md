@@ -12,7 +12,7 @@ refs:
 confidence: 0.9
 evidence: 3
 created: 2026-12-01T12:48:22Z
-updated: 2026-12-09T22:10:54Z
+updated: 2026-12-12T10:27:52Z
 ---
 
 # Poser les questions via AskUserQuestion

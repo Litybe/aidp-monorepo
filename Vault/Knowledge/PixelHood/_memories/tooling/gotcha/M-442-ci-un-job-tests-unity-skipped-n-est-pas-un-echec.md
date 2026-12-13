@@ -16,7 +16,7 @@ refs:
 confidence: 0.75
 evidence: 1
 created: 2026-12-11T22:58:22Z
-updated: 2026-12-11T22:58:22Z
+updated: 2026-12-12T10:27:52Z
 ---
 
 # CI : un job 'Tests Unity' SKIPPED n'est pas un échec

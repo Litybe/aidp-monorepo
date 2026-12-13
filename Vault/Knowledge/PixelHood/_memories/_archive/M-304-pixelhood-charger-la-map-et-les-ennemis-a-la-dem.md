@@ -15,7 +15,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-01T22:07:54Z
-updated: 2026-12-09T22:10:54Z
+updated: 2026-12-12T10:27:52Z
 ---
 
 # PixelHood : charger la map et les ennemis à la demande, pas tout d'un coup

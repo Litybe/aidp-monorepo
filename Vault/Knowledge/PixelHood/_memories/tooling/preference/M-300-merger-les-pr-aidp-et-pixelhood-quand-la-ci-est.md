@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T20:33:59Z
-updated: 2026-12-08T19:20:09Z
+updated: 2026-12-12T10:27:52Z
 ---
 
 # Merger les PR AIDP et PixelHood quand la CI est verte

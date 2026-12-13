@@ -1,52 +1,437 @@
 {
- "ticket": "GH-947",
- "variante": "hydrogen",
- "flow": "game-full-lite-hydrogen",
- "pr": null,
- "run_id_dev": "20261211-230502-8a3c",
- "timeline_utc": [
-  {
-   "step": "worktree (reused)",
-   "start": "23:03:31",
-   "end": "23:04:49"
+  "ticket": "GH-947",
+  "flow": "game-full-lite-hydrogen",
+  "variant": "hydrogen",
+  "aidp": "8.3.0",
+  "run_started_utc": "2026-12-12T10:42:48Z",
+  "run_ended_utc": "2026-12-12T11:28:19Z",
+  "status_final": "failed",
+  "current_step": "review_fix",
+  "pr": {
+    "number": 949,
+    "draft": true,
+    "state": "OPEN",
+    "note": "PR draft; test flow not started"
   },
-  {
-   "step": "implement (executor) ",
-   "start": "23:04:52",
-   "end": "23:07:13",
-   "result": "failed reason=pipeline-failed 'pipeline run failed', outputs {}"
+  "timeline_utc": [
+    {
+      "step": "claim",
+      "status": "done",
+      "start": "10:42:48",
+      "end": "10:42:54"
+    },
+    {
+      "step": "worktree",
+      "status": "done",
+      "start": "10:42:54",
+      "end": "10:43:00"
+    },
+    {
+      "step": "branch",
+      "status": "done",
+      "start": "10:43:00",
+      "end": "10:43:00"
+    },
+    {
+      "step": "implement (unity-implement-lite-hydrogen, run 20261212-104303-cb9c)",
+      "status": "done",
+      "start": "10:43:00",
+      "end": "10:57:04",
+      "outcome": "PR #949; EditMode 2502 passed, 6 known failures on main; 0 spec_issues"
+    },
+    {
+      "step": "review_label",
+      "status": "done",
+      "start": "10:57:04",
+      "end": "10:57:09"
+    },
+    {
+      "step": "review_fix (unity-review-fix-lite-hydrogen, run 20261212-105718-2948)",
+      "status": "failed",
+      "start": "10:57:09",
+      "end": "11:28:19",
+      "reason": "pipeline-failed",
+      "detail": "pipeline run failed; executor stage cancel at 11:28:18, no output, no verdict"
+    },
+    {
+      "step": "review_fix_escalate",
+      "status": "not_reached"
+    },
+    {
+      "step": "to_test / test / merge_review / merge_approval",
+      "status": "not_reached"
+    }
+  ],
+  "verdicts": {
+    "review_fix": "none (step failed before verdict)",
+    "test": "not run",
+    "checks": "not run",
+    "merge_review": "not run",
+    "policy_auto_merge": "not reached"
+  },
+  "unity_editor": "not checked (flow failed before to_test)",
+  "alerts": [
+    "review_fix failed after ~31 min with executor cancelled, no output",
+    "memory re-index failed: database is locked at 10:57:20 (daemon.err.log)",
+    "ticket left with label aidp:blocked, autopilot.blocked_reason='flow failed'"
+  ],
+  "cost": {
+    "total_usd": 1.00797265,
+    "total_tokens": 4141690,
+    "sessions_count": 4,
+    "by_run": [
+      {
+        "runId": "20261212-104303-cb9c",
+        "pipeline": "unity-implement-lite-hydrogen",
+        "stage": "executor",
+        "costUsd": 0.29425275,
+        "totalTokens": 1416286
+      },
+      {
+        "runId": "20261212-105718-2948",
+        "pipeline": "unity-review-fix-lite-hydrogen",
+        "stage": "executor",
+        "costUsd": 0.0,
+        "totalTokens": 0,
+        "note": "no stage tokens recorded (cancelled)"
+      }
+    ],
+    "by_stage_total": {
+      "executor": 1.00797265
+    },
+    "note": "cost/detail totals (1.008 USD) exclude 2 earlier GH-947 runs of 2026-12-11 (1.1165 USD sessions total)"
+  },
+  "sessions_endpoint": {
+    "status": 200,
+    "url": "http://127.0.0.1:3001/api/tickets/GH-947/cost/detail"
+  },
+  "daemon_port_note": "gateway listens on 0.0.0.0:3001 (not 7878)",
+  "invariants": "no fix triggered after test (test never ran); no merge_approval; nothing posted; no Unity action",
+  "final_repo_state": null,
+  "run_3": {
+    "aidp": "8.4.0",
+    "flow": "game-full-lite-hydrogen (dev) then game-test-code (chained, WRONG) -> game-test-code-lite-hydrogen (test, relaunched by me)",
+    "start_utc": "2026-12-12T14:28:30Z",
+    "retry": "aidp flow retry GH-947 review_fix accepted (~14:28Z), flow status running",
+    "status_final": "running at 16:02Z, stopped following by alert (test step > 60 min without new Vault file)",
+    "timeline_utc": [
+      {
+        "step": "dev review_fix (retry, run 20261212-105718-2948)",
+        "start": "14:28",
+        "end": "~14:35 (inferred: chain advanced)",
+        "status": "done (inferred)",
+        "verdict": "not captured in poll"
+      },
+      {
+        "step": "game-test-code (WRONG non-lite flow, chained by dispatcher)",
+        "start": "14:35:09",
+        "end": "~14:37",
+        "status": "aborted by me (was at test step, run 20261212-143622-cd68 unity-test, cost 0)"
+      },
+      {
+        "step": "game-test-code-lite-hydrogen: sync (editor-sync gha)",
+        "start": "14:37:01",
+        "end": "14:38:25",
+        "status": "done passed (Editor sync GHA success 14:37:16Z)"
+      },
+      {
+        "step": "ci (gh.workflow_run Unity tests)",
+        "start": "14:38:28",
+        "end": "14:58:14",
+        "status": "done (GHA run 48986605430 success)"
+      },
+      {
+        "step": "test (unity-test-lite-hydrogen, run 20261212-150113-88e8)",
+        "start": "14:58:14",
+        "end": null,
+        "status": "running 64 min at 16:02Z; executor run dir 'executor/' empty; last Vault write 15:04Z; no playtest request in W:/PixelHood/.aidp/playtest/requests",
+        "alert": "step > 60 min without new file in its Vault folder"
+      }
+    ],
+    "verdicts": {
+      "review_fix_dev": "not captured (flow advanced to test chain ~14:35Z)",
+      "test": "no verdict yet",
+      "checks_pr949_at_16_02": "Meta sync SUCCESS, Trivy SUCCESS, Unity .meta SUCCESS, Tests Unity SKIPPED, Tests Unity/Tests Unity SUCCESS; PR still draft",
+      "merge_review": "not reached",
+      "policy_auto_merge": "not reached"
+    },
+    "pr": {
+      "number": 949,
+      "draft": true,
+      "headRefOid": "f1a6e69a"
+    },
+    "freellm_subagents_review_fix": {
+      "sessions": 4,
+      "timing_local_paris": [
+        "15:29:02 (1 session, 3 API calls, latency 65.7s/34.9s/19.3s)",
+        "15:31:33 x3 parallel sessions (ad87e3, d2dd9a, 87a390)"
+      ],
+      "in_tokens_per_call": "14.6k-24.7k (cache hits 79-99% on some calls)",
+      "latency_s": "0.6-65.7 (most <5s)",
+      "note": "parallel 3 sessions confirmed; in= above the 'petit contexte' target (~15-25k vs small)"
+    },
+    "cost_usd": {
+      "total": 1.2989,
+      "totalTokens": 5329112,
+      "sessions_counted": 6,
+      "by_run": [
+        {
+          "run": "20261211-202431-dec8",
+          "pipeline": "unity-implement-lite-hydrogen (run 1, failed)",
+          "usd": 0.714
+        },
+        {
+          "run": "20261211-205720-0d3c",
+          "pipeline": "unity-review-fix-lite-hydrogen (failed)",
+          "usd": 0.0
+        },
+        {
+          "run": "20261211-230502-8a3c",
+          "pipeline": "unity-implement-lite-hydrogen (failed run 2)",
+          "usd": 0.0
+        },
+        {
+          "run": "20261212-104303-cb9c",
+          "pipeline": "unity-implement-lite-hydrogen (run 2 ok)",
+          "usd": 0.2943
+        },
+        {
+          "run": "20261212-105718-2948",
+          "pipeline": "unity-review-fix-lite-hydrogen (run 2 review_fix)",
+          "usd": 0.291
+        },
+        {
+          "run": "20261212-143622-cd68",
+          "pipeline": "unity-test (wrong flow, aborted)",
+          "usd": 0.0
+        },
+        {
+          "run": "20261212-150113-88e8",
+          "pipeline": "unity-test-lite-hydrogen (running)",
+          "usd": 0.0
+        }
+      ]
+    },
+    "anomalies": [
+      "dispatcher chained game-test-code (generic unity-test) instead of game-test-code-lite-hydrogen; aborted and relaunched by hand",
+      "test step 64 min with empty executor/ dir (alert, not aborted: user to decide)",
+      "flow status 'pr' null while PR 949 exists",
+      "failed runs show cost 0 (20261211-230502-8a3c, 20261211-205720-0d3c): failed-session cost not counted in this view",
+      "aidp retry output = raw ticket JSON, no step confirmation"
+    ],
+    "abort_label_note": "aidp:blocked label not touched (no 'remove label' command used; none needed, flow not blocked)",
+    "ui_token": "read from gateway/ui-token.txt, not printed",
+    "followup_utc_2026-12-12": {
+      "status_final": "NOT FINAL: arrêt du suivi sur ALERTE (events.jsonl session test inchangé depuis 16:09Z, >45 min à 16:55Z). Flow status: current=checks, status=waiting_external (depuis 16:10:39Z).",
+      "timeline_utc": [
+        {
+          "step": "test (run 20261212-150113-88e8)",
+          "start": "14:58:14",
+          "end": "16:09:56",
+          "status": "done"
+        },
+        {
+          "step": "test_comment",
+          "start": "16:09:56",
+          "end": "16:10:12",
+          "status": "done"
+        },
+        {
+          "step": "ready",
+          "start": "16:10:12",
+          "end": "16:10:39",
+          "status": "done",
+          "outputs": {
+            "draft": false,
+            "changed": true
+          }
+        },
+        {
+          "step": "checks",
+          "start": "16:10:39",
+          "end": null,
+          "status": "waiting_external"
+        },
+        {
+          "step": "merge_review, restore, policy",
+          "status": "not reached"
+        }
+      ],
+      "verdicts": {
+        "test": {
+          "passed": true,
+          "failed": 0,
+          "new": 0,
+          "known_on_main": 103,
+          "flaky": 0,
+          "fixable": false
+        },
+        "checks_gh_pr949_16_34Z": {
+          "passed": [
+            "Meta sync",
+            "Trivy",
+            "Unity .meta",
+            "Tests Unity / Tests Unity"
+          ],
+          "failing": [],
+          "skipped": [
+            "Tests Unity (job parent)"
+          ]
+        },
+        "merge_review": "not reached",
+        "policy_auto_merge": "not reached"
+      },
+      "pr": {
+        "number": 949,
+        "isDraft": false
+      },
+      "cost_usd": {
+        "total": 1.8597,
+        "source": "cost/detail byAgent",
+        "by_run_delta": {
+          "unity-test-lite-hydrogen 20261212-150113-88e8": 0.5608,
+          "unity-review-fix-lite-hydrogen 20261212-105718-2948": 0.291,
+          "unity-implement-lite-hydrogen 20261212-104303-cb9c": 0.2943,
+          "unity-implement-lite-hydrogen 20261211-202431-dec8": 0.7137
+        },
+        "note": "remplace total 1.2989 de la section ci-dessus (ancienne valeur)"
+      },
+      "alerts": [
+        "ALERTE inactivité: events.jsonl inchangé 16:09Z->16:55Z (>45 min); suivi arrêté, aucune action prise"
+      ],
+      "lecture_seule": true
+    }
+  },
+  "run_4": {
+    "note": "run_4 = re-test complet après le bug head_sha ; run_3 test déjà passé",
+    "start_utc": "2026-12-12T17:16:02Z (abort 17:15:5x, ticket in-review déjà, flow game-test-code-lite-hydrogen v10 démarré 17:16:04)",
+    "unity_editor": "unity_open.ps1 exit 0 (W:/PixelHood ouvert), git status propre, branche main",
+    "timeline_utc": [
+      {
+        "step": "sync (editor-sync checkout feat/GH-947)",
+        "start": "17:16:04",
+        "end": "17:17:37",
+        "result": "passed"
+      },
+      {
+        "step": "test_label",
+        "start": "17:17:37",
+        "end": "17:17:44",
+        "result": "done"
+      },
+      {
+        "step": "ci (unity-tests.yml, run 1 GHA)",
+        "start": "17:17:44",
+        "end": "17:35:34",
+        "result": "success head cf502eb9"
+      },
+      {
+        "step": "test (unity-test-lite-hydrogen)",
+        "start": "17:35:34",
+        "end": "17:46:23",
+        "result": "passed"
+      },
+      {
+        "step": "test_comment",
+        "start": "17:46:23",
+        "end": "17:46:26",
+        "result": "done"
+      },
+      {
+        "step": "ready (gh.pr_ready)",
+        "start": "17:46:26",
+        "end": "17:46:32",
+        "result": "changed=false, draft=false"
+      },
+      {
+        "step": "checks (pr.checks head cf502eb9)",
+        "start": "17:46:32",
+        "end": "17:46:35",
+        "result": "passed, pending 0, failing []"
+      },
+      {
+        "step": "await",
+        "start": "17:46:35",
+        "end": "17:46:36",
+        "result": "awaiting-merge"
+      },
+      {
+        "step": "merge_review",
+        "start": "17:46:36",
+        "end": "17:55:19",
+        "result": "verdict done, reasons []"
+      },
+      {
+        "step": "merge_review_comment",
+        "start": "17:55:19",
+        "end": "17:55:30",
+        "result": "posted PR #949 comment 7656922673"
+      },
+      {
+        "step": "restore (editor-sync restore main)",
+        "start": "17:55:30",
+        "end": "17:57:01",
+        "result": "passed"
+      },
+      {
+        "step": "policy (approvals.check)",
+        "start": "17:57:01",
+        "end": "17:57:17",
+        "result": "auto_merge=false, mode observe"
+      },
+      {
+        "step": "merge_approval",
+        "start": "17:57:17",
+        "end": null,
+        "result": "waiting_human (arrêt, non approuvé)"
+      }
+    ],
+    "verdicts": {
+      "test": {
+        "passed": true,
+        "failed": 0,
+        "new": 0,
+        "flaky": 0,
+        "known_on_main": 103,
+        "minor": 0,
+        "order_dependent": 0,
+        "fixable": false,
+        "report": "test-report.md",
+        "round": 2,
+        "runId": "20261212-173538-9ccc"
+      },
+      "checks": {
+        "passed": true,
+        "failing": [],
+        "pending": 0,
+        "head_sha": "cf502eb995e0815ce6d38761faf96a81f7a8a596"
+      },
+      "merge_review": {
+        "verdict": "done",
+        "reasons": [],
+        "findings": 0,
+        "head_sha": "cf502eb995e0815ce6d38761faf96a81f7a8a596",
+        "runId": "20261212-174641-7820"
+      },
+      "policy": {
+        "auto_merge": false,
+        "mode": "observe",
+        "claude_approves": true,
+        "ai_reviewer_approves": true,
+        "check": "pass",
+        "head_sha": "cf502eb995e0815ce6d38761faf96a81f7a8a596"
+      }
+    },
+    "cost_usd": {
+      "run_4_total": 0.8784,
+      "by_run": {
+        "20261212-173538-9ccc (test lite)": 0.5247,
+        "20261212-174641-7820 (merge-review)": 0.3537
+      },
+      "ticket_total_all_runs": 2.7381,
+      "source": "/api/tickets/GH-947/cost/detail (raw: cost947_run4.raw.json)"
+    },
+    "final_status": "waiting_human at merge_approval (current step merge_approval); PR #949 not merged; no approval given",
+    "alerts": []
   }
- ],
- "loop_turns": {
-  "ci": 0,
-  "test": 0,
-  "ready": 0,
-  "checks": 0,
-  "fix": 0,
-  "merge_review": 0,
-  "review_fix": 0
- },
- "verdicts": {
-  "dev": "failed at implement (no review_fix reached)"
- },
- "cost_runs": [
-  {
-   "runId": "20261211-230502-8a3c",
-   "costUsd": 0.0
-  },
-  {
-   "runId": "20261211-205720-0d3c",
-   "costUsd": 0.0
-  },
-  {
-   "runId": "20261211-202431-dec8",
-   "costUsd": 0.714
-  }
- ],
- "cost_usd_ticket_total": 0.714,
- "final_status": "failed (implement), flow ended; ticket todo; W:/PixelHood clean main 1ab131e3",
- "interruptions": [
-  "implement failed 2 min 20 s after start, cause not identified (no run log in Vault step dir; run summary CLI not used)"
- ],
- "note": "Run complet NON atteint: pas de test flow, pas de merge_review. Relance à décider par l'humain."
 }

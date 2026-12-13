@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-01T14:17:08Z
-updated: 2026-12-09T22:10:54Z
+updated: 2026-12-12T10:27:52Z
 ---
 
 # Pixellab : un seul JSON de style par projet, reutiliser les personnages deja crees

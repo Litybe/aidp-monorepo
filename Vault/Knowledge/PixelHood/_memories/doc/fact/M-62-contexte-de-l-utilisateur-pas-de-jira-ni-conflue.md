@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-12T17:27:04Z
-updated: 2026-12-08T19:20:09Z
+updated: 2026-12-12T10:27:52Z
 ---
 
 # Contexte de l'utilisateur : pas de Jira ni Confluence

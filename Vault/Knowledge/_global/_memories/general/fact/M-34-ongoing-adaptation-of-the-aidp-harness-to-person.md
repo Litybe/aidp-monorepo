@@ -8,12 +8,12 @@ refs: []
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T22:21:16Z
-updated: 2026-12-04T17:33:15Z
+updated: 2026-12-12T12:09:28Z
 ---
 
 # Ongoing adaptation of the aidp harness to personal Unity game dev (plan, repos on D:, decisions taken)
 
-Adapting aidp (AI Dev Pipeline v7) from the user's work setup to personal Unity game dev (game: PixelHood, C:\UNITY_PROJECT\PixelHood). Plan: D:\AIDP\src\aidp\docs\PLAN-GAMEDEV.md (copy in D:\CLAUDE_UNITY\aidp-perso-all\docs). Repos: D:\AIDP\src\aidp (Rust), D:\AIDP\src\aidp-e2e, D:\AIDP\skill; cleanup branch gamedev/p1-cleanup.
+Adapting aidp (AI Dev Pipeline v7) from the user's work setup to personal Unity game dev (game: PixelHood; Unity lanes/worktrees only on W:, e.g. W:/wt/PixelHood/...). Plan: D:\AIDP\src\aidp\docs\PLAN-GAMEDEV.md. Repos: D:\AIDP\src\aidp (Rust), D:\AIDP\src\aidp-e2e, D:\AIDP\skill; cleanup branch gamedev/p1-cleanup.
 
 Decisions (2026-11-06):
 - Remove Jira, Confluence, Sonar, CI autopilot/GHA, Teams, Mongo, SQS, KYC, deploy, Copilot review, Codex/Copilot providers, FFI/.NET.
