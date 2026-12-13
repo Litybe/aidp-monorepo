@@ -62,6 +62,36 @@ fn get_status(app: &App, requested: Option<&str>) -> (u16, Value) {
     (STATUS_OK, project_status(&project, app.flows.as_ref()))
 }
 
+fn get_console(
+    app: &App,
+    requested: Option<&str>,
+    query: &HashMap<String, String>,
+) -> (u16, Value) {
+    let project = match resolve_project(app, requested) {
+        Ok(project) => project,
+        Err(reply) => return reply,
+    };
+    let level = query
+        .get(crate::models::constants::unity_console::QUERY_LEVEL)
+        .map(String::as_str);
+    let limit = query
+        .get(crate::models::constants::unity_console::QUERY_LIMIT)
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(crate::models::constants::unity_console::DEFAULT_CONSOLE_LIMIT);
+    let log_path = crate::unity_console::default_editor_log_path();
+    let payload = crate::unity_console::collect_console(
+        &project.id,
+        std::path::Path::new(project.checkout_path()),
+        log_path.as_deref(),
+        level,
+        limit,
+    );
+    match serde_json::to_value(payload) {
+        Ok(value) => (STATUS_OK, value),
+        Err(error) => failure(500, error),
+    }
+}
+
 /// The body of `GET /api/unity/status` for `project`; shared with the doctor's evidence.
 pub fn project_status(project: &Project, flows: Option<&Arc<FlowEngine>>) -> Value {
     let (holder, waiting) = flows.map_or((None, Vec::new()), |engine| {
@@ -127,6 +157,7 @@ pub fn handle(
         .filter(|name| !name.is_empty());
     match (method, segments.as_slice()) {
         (Method::Get, [UNITY_SEGMENT, "status"]) => Some(get_status(app, requested)),
+        (Method::Get, [UNITY_SEGMENT, "console"]) => Some(get_console(app, requested, query)),
         (Method::Post, [UNITY_SEGMENT, "lock", "release"]) => Some(release_lock(app, requested)),
         _ => None,
     }

@@ -66,4 +66,29 @@ describe('Unity', () => {
     expect(await screen.findByText('Assets/Player.cs:12')).toBeInTheDocument()
     expect(calls.some((c) => c.path === '/unity/status?project=PixelHood')).toBe(true)
   })
+
+  it('filters console entries and queues formatted error into chosen session composer without sending', async () => {
+    window.sessionStorage.clear()
+    const calls = mockFetch({
+      'GET /unity/status': { body: STATUS },
+      'GET /unity/console': {
+        body: {
+          project: 'PixelHood',
+          editorLogPath: null,
+          entries: [
+            { id: 'e1', level: 'error', message: 'NullReferenceException', stack: 'at Player.cs:42', file: 'Assets/Player.cs', line: 42, source: 'editor_log' },
+            { id: 'w1', level: 'warning', message: 'Unused variable', stack: null, file: 'Assets/Enemy.cs', line: 10, source: 'editor_log' },
+          ],
+        },
+      },
+      'GET /sessions/unified': { body: [{ session: { id: 's-live', title: 'Fix player', status: 'running' } }] },
+    })
+    renderPage(<UnityPage />)
+    expect(await screen.findByText('NullReferenceException')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Filtrer la console Unity'), 'NullRef')
+    expect(screen.queryByText('Unused variable')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: "Envoyer à l'agent" }))
+    expect(window.sessionStorage.getItem('aidp.composerDraft:s-live')).toContain('NullReferenceException')
+    expect(calls.some((c) => c.method === 'POST' && c.path.includes('/reply'))).toBe(false)
+  })
 })

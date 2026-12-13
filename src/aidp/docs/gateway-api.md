@@ -930,6 +930,10 @@ Response `SessionGit` (`aidp-api-types`): `{branch?, isWorktree, worktreeRoot?, 
 
 What runs inside a live session (`session_activity.rs`), computed from its events. `404` on an unknown id; an empty activity when the session is not live. Response `SessionActivity` (`aidp-api-types`): `{subagents: [{id, kind (task|delegate), label, startedAt?, parentId?}], background: [{runId, label, status, progress?}], total}`. Sub-agents are Claude `Task`/`Agent` and Hermes `delegate_task` tool uses (one entry per `tasks[]` item) without a tool result yet; `background` lists workflow runs launched by the session with an agent still `started`. Background `Bash` (`run_in_background`) is not listed: its tool result returns at once and nothing marks its end.
 
+### `GET /api/sessions/:id/files/list[?q=][&limit=]`
+
+Returns a bounded list of relative file paths in the session's `cwd` (worktree or project checkout), skipping heavy/VCS directories (`.git`, `node_modules`, `target`, `Library`, `Temp`, `Logs`, `obj`, `Build`, `Builds`, `.vs`, `.idea`, `dist`, `dist-desk`). Optional `q` filters case-insensitively (filename matches first); `limit` defaults to `50` (max `100`). Response: `{ "files": ["Assets/Scripts/Player.cs"], "truncated": false }`.
+
 ### `GET /api/sessions/:id/files?path=<abs>`
 
 Serves one local image of a session chat (`session_images.rs`), with its content type (`png jpg jpeg gif webp`). Confined: the path must be absolute, free of `..`, an image extension, an existing regular file (≤ 20 MB) under the session's images folder (`<sessions dir>/<id>.images/`), the session `cwd`, the vault, its worktrees root or a registered project. `400` relative path, `403` `..`, non-image or outside the roots, `404` unknown session or file, `413` too large.
@@ -3031,6 +3035,28 @@ Both routes work on one registered project: `?project=<id or name>` (or `"projec
 - `editor.heartbeat` is `<project>/.aidp/editor/heartbeat.json` as the playtest package writes it every two seconds (`state`: `idle`, `compiling`, `importing`, `compile-failed`, `entering-play`, `playing`, `paused`, `reloading`, `quitting`), `null` when the file is absent. An `at` older than `staleAfterSeconds` with `editor.running` true and a state other than `reloading` means the editor's main thread is stuck (dialog box, freeze); `aidp flow unity-refresh` reports it as `blocked` on that basis.
 - `lock.holder` is `null` when the lock is free; `lock.waiting` lists the run keys queued, first served first.
 - `lastCompile` is the newest `*.json` under `<project>/.aidp/compile/results/`, as written by the compile gate. `lastPlaytest` is `{id, passed, finishedAt}` from the newest `*.json` under `<project>/.aidp/playtest/results/`; `finishedAt` is the file's own field when present, else its write time. Both are `null` when there is no readable result.
+
+### `GET /api/unity/console[?project=][&level=][&limit=]`
+
+Returns recent Unity console entries (`error`, `warning`, `log`) from the latest compile gate, editor heartbeat `lastError`, and tail of `Editor.log` (or `AIDP_UNITY_EDITOR_LOG`), filtered by optional `level` (`all`, `error`, `warning`, `log`) and bounded by `limit` (default `200`, max `500`).
+
+```json
+{
+  "project": "p1",
+  "editorLogPath": "C:/Users/.../AppData/Local/Unity/Editor/Editor.log",
+  "entries": [
+    {
+      "id": "compile-0",
+      "level": "error",
+      "message": "CS1002: ; expected",
+      "stack": null,
+      "file": "Assets/Scripts/Player.cs",
+      "line": 42,
+      "source": "compile"
+    }
+  ]
+}
+```
 
 ### `POST /api/unity/lock/release[?project=]`
 

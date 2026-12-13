@@ -25,8 +25,25 @@ pub fn local_app_data() -> Option<PathBuf> {
 
 /// Merges events and disk, deduplicated by kind and name, sorted by name (case-insensitive) then kind.
 pub fn collect(events: &[Value], sources: &SlashCommandSources) -> Vec<SlashCommandItem> {
+    collect_for_provider(events, sources, None)
+}
+
+/// Same as [`collect`], adding provider built-in commands such as `compact` for providers that support them.
+pub fn collect_for_provider(
+    events: &[Value],
+    sources: &SlashCommandSources,
+    provider: Option<&str>,
+) -> Vec<SlashCommandItem> {
     let mut merged = Merged::new();
     from_events(events, &mut merged);
+    if provider == Some("claude") {
+        add(
+            &mut merged,
+            SlashCommandKind::Command,
+            "compact",
+            Some("Compacter le contexte de la session"),
+        );
+    }
     let cwd = sources.cwd;
     let mut skill_roots = vec![
         cwd.join(CLAUDE_DIR).join(SKILLS_DIR),

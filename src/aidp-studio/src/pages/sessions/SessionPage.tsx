@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession, useSessionActivity, useSessionChanges, useSessionCommands, useSessionGit } from '../../api/f1queries'
+import { useSession, useSessionActivity, useSessionChanges, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
 import type { AskQuestion, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
@@ -24,6 +24,8 @@ import { useIsWidePanel } from '../../lib/media'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen } from './SessionSidePanel'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
+import { insertMention, mentionTokenAt } from './mentionFiles'
+import { consumeComposerDraft } from '../unity/unityConsole'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
 const PERMISSION_QUESTION = /^Allow this .+ action\?$/
@@ -146,21 +148,35 @@ const sendsOnEnter = (): boolean => window.matchMedia?.('(pointer: fine)')?.matc
  */
 function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId: string; status: string; agent: string; model: string | null; busy: boolean; onStop: () => void }) {
   const replyable = canReply(status)
-  const [text, setText] = useState('')
+  const [text, setText] = useState(() => consumeComposerDraft(sessionId) ?? '')
   const box = useRef<HTMLTextAreaElement>(null)
   const [cursor, setCursor] = useState(0)
   const [active, setActive] = useState(0)
   const [closedAt, setClosedAt] = useState<number | null>(null)
   const commands = useSessionCommands(sessionId).data
+  const canCompact = Boolean(commands?.some((c) => c.kind === 'command' && c.name === 'compact'))
   const token = replyable ? slashTokenAt(text, cursor) : null
-  const matches = token && token.start !== closedAt && commands ? filterSlashCommands(commands, token.filter) : []
-  const choice = matches[Math.min(active, matches.length - 1)]
-  const pick = (name: string) => {
-    if (!token) return
-    const next = insertSlashCommand(text, token.start, cursor, name)
-    setText(next.text)
-    setCursor(next.cursor)
-    requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
+  const mentionToken = replyable && !token ? mentionTokenAt(text, cursor) : null
+  const mentionActive = Boolean(mentionToken && mentionToken.start !== closedAt)
+  const workspaceFiles = useSessionWorkspaceFiles(sessionId, mentionToken?.filter ?? '', mentionActive).data?.files ?? []
+  const slashMatches = token && token.start !== closedAt && commands ? filterSlashCommands(commands, token.filter) : []
+  const fileMatches = mentionActive && slashMatches.length === 0 ? workspaceFiles : []
+  const menuKind = slashMatches.length > 0 ? 'slash' : fileMatches.length > 0 ? 'file' : null
+  const matchCount = menuKind === 'slash' ? slashMatches.length : menuKind === 'file' ? fileMatches.length : 0
+  const activeIndex = matchCount > 0 ? Math.min(active, matchCount - 1) : 0
+  const activeTokenStart = menuKind === 'slash' ? token?.start ?? null : menuKind === 'file' ? mentionToken?.start ?? null : null
+  const pick = (value: string) => {
+    if (menuKind === 'slash' && token) {
+      const next = insertSlashCommand(text, token.start, cursor, value)
+      setText(next.text)
+      setCursor(next.cursor)
+      requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
+    } else if (menuKind === 'file' && mentionToken) {
+      const next = insertMention(text, mentionToken.start, cursor, value)
+      setText(next.text)
+      setCursor(next.cursor)
+      requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
+    }
   }
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
   // Desk: files dropped on the window become paths in the message, like the egui Desk.
@@ -189,25 +205,41 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
       }}
     >
       <div className="relative mx-auto max-w-[1100px] space-y-1">
-        {choice ? (
-          <ul role="listbox" aria-label="Commandes" className="absolute bottom-full left-0 z-10 mb-1.5 max-h-72 w-[min(100%,26rem)] overflow-auto rounded-md border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.45)]">
-            {matches.map((m, i) => (
-              <li
-                key={`${m.kind}:${m.name}`}
-                role="option"
-                aria-selected={m === choice}
-                className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-[13px] pointer-coarse:min-h-11 ${m === choice ? 'bg-line text-ink' : 'text-ink-muted'}`}
-                onMouseDown={(event) => {
-                  event.preventDefault()
-                  setActive(i)
-                  pick(m.name)
-                }}
-              >
-                <code className={`shrink-0 font-mono font-medium ${m === choice ? 'text-accent' : 'text-ink'}`}>{`/${m.name}`}</code>
-                <span className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-faint">{m.kind === 'command' ? 'cmd' : m.kind}</span>
-                {m.description ? <span className="min-w-0 truncate text-xs text-ink-faint">{m.description}</span> : null}
-              </li>
-            ))}
+        {menuKind ? (
+          <ul role="listbox" aria-label={menuKind === 'slash' ? 'Commandes' : 'Fichiers du projet'} className="absolute bottom-full left-0 z-10 mb-1.5 max-h-72 w-[min(100%,26rem)] overflow-auto rounded-md border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.45)]">
+            {menuKind === 'slash'
+              ? slashMatches.map((m, i) => (
+                  <li
+                    key={`${m.kind}:${m.name}`}
+                    role="option"
+                    aria-selected={i === activeIndex}
+                    className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-[13px] pointer-coarse:min-h-11 ${i === activeIndex ? 'bg-line text-ink' : 'text-ink-muted'}`}
+                    onMouseDown={(event) => {
+                      event.preventDefault()
+                      setActive(i)
+                      pick(m.name)
+                    }}
+                  >
+                    <code className={`shrink-0 font-mono font-medium ${i === activeIndex ? 'text-accent' : 'text-ink'}`}>{`/${m.name}`}</code>
+                    <span className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-faint">{m.kind === 'command' ? 'cmd' : m.kind}</span>
+                    {m.description ? <span className="min-w-0 truncate text-xs text-ink-faint">{m.description}</span> : null}
+                  </li>
+                ))
+              : fileMatches.map((file, i) => (
+                  <li
+                    key={file}
+                    role="option"
+                    aria-selected={i === activeIndex}
+                    className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-[13px] pointer-coarse:min-h-11 ${i === activeIndex ? 'bg-line text-ink' : 'text-ink-muted'}`}
+                    onMouseDown={(event) => {
+                      event.preventDefault()
+                      setActive(i)
+                      pick(file)
+                    }}
+                  >
+                    <code className={`min-w-0 truncate font-mono ${i === activeIndex ? 'text-accent' : 'text-ink'}`}>{file}</code>
+                  </li>
+                ))}
             <li aria-hidden="true" className="mt-1 flex gap-3 border-t border-line px-2 pt-1.5 pb-0.5 text-[11px] text-ink-faint max-sm:hidden">
               <span><kbd>↑</kbd> <kbd>↓</kbd> choisir</span>
               <span><kbd>Tab</kbd> compléter</span>
@@ -232,16 +264,17 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
             }}
             onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
             onKeyDown={(event) => {
-              if (choice) {
+              if (menuKind && matchCount > 0) {
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   event.preventDefault()
-                  setActive((Math.min(active, matches.length - 1) + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+                  setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : matchCount - 1)) % matchCount)
                 } else if (event.key === 'Enter' || event.key === 'Tab') {
                   event.preventDefault()
-                  pick(choice.name)
-                } else if (event.key === 'Escape' && token) {
+                  const picked = menuKind === 'slash' ? slashMatches[activeIndex]?.name : fileMatches[activeIndex]
+                  if (picked) pick(picked)
+                } else if (event.key === 'Escape' && activeTokenStart !== null) {
                   event.preventDefault()
-                  setClosedAt(token.start)
+                  setClosedAt(activeTokenStart)
                 }
               } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && sendsOnEnter()) {
                 event.preventDefault()
@@ -258,10 +291,22 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
               {model ? <span className="truncate">{model}</span> : null}
             </span>
             {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
+            {replyable && canCompact ? (
+              <button
+                type="button"
+                className={`${SBTN_SECONDARY} h-7 px-2 font-mono text-xs pointer-coarse:h-11`}
+                title="Compacter le contexte de la session"
+                disabled={reply.feedback.pending}
+                onClick={() => reply.run({ text: '/compact' })}
+              >
+                /compact
+              </button>
+            ) : null}
             <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint max-[900px]:hidden pointer-coarse:hidden">
               <span><kbd>⏎</kbd> envoyer</span>
               <span><kbd>⇧⏎</kbd> ligne</span>
               <span><kbd>/</kbd> commandes</span>
+              <span><kbd>@</kbd> fichiers</span>
             </span>
             {stopping ? (
               <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_SECONDARY} size-8 border-line-strong px-0 pointer-coarse:size-11 max-[900px]:ml-auto`} onClick={onStop}>
@@ -343,7 +388,7 @@ export function SessionConversation({
   if (session === undefined) return <p className="text-ink-faint">Chargement…</p>
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
-  const plan = stream.lines.findLast((line) => line.todos)?.todos
+  const plan = stream.lines.findLast((line) => line.todos)?.todos ?? (session.tasks?.length ? session.tasks.map((t) => ({ content: t.subject, status: t.status })) : undefined)
   const agent = session.provider || 'Claude'
   const model = stream.model ?? session.model ?? null
   const busy = canReply(session.status) && !questions && !stream.turnEnded
@@ -404,7 +449,7 @@ export function SessionConversation({
         <div className="flex min-w-0 flex-1 flex-col">
       <div className={`${COLUMN} shrink-0`}>
         <AgentInfo session={session} stream={stream} />
-        {plan ? (
+        {compact && plan ? (
           <details open className="mb-2 rounded-sm border border-line bg-card px-3 py-2" aria-label="Plan">
             <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted">
               Plan ({plan.filter((todo) => todo.status === 'completed').length}/{plan.length})
@@ -464,7 +509,7 @@ export function SessionConversation({
         <FeedbackLine feedback={cancel.feedback} />
         <FeedbackLine feedback={interrupt.feedback} />
       </div>
-      <Composer sessionId={id} status={session.status} agent={agent} model={model} busy={busy} onStop={() => interrupt.run()} />
+      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} busy={busy} onStop={() => interrupt.run()} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel
@@ -473,6 +518,7 @@ export function SessionConversation({
             now={now}
             lines={stream.lines}
             files={changes.data?.files ?? []}
+            todos={plan}
             sessionId={id}
             drawer={!isWidePanel}
             onClose={() => setDrawerOpen(false)}

@@ -3,6 +3,7 @@ import { useCallback } from 'react'
 import { isNotFound } from './actions'
 import type { LaunchDefaults } from './generated/LaunchDefaults'
 import type { SessionActivity } from './generated/SessionActivity'
+import type { SessionFileList } from './generated/SessionFileList'
 import type { SessionGit } from './generated/SessionGit'
 import { apiGet } from './client'
 import { countInbox, queryKeys } from './queries'
@@ -170,6 +171,22 @@ export function useSessionCommands(id: string) {
         (): SlashCommandItem[] => [],
       ),
     staleTime: 60_000,
+    ...NO_RETRY,
+  })
+}
+
+/** Bounded relative file listing of a session's workspace for `@` mentions. */
+export function useSessionWorkspaceFiles(id: string, query: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'files-list', query] as const,
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ limit: '15' })
+      if (query) params.set('q', query)
+      return apiGet<SessionFileList>(`/sessions/${encodeURIComponent(id)}/files/list?${params.toString()}`, signal)
+    },
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
     ...NO_RETRY,
   })
 }
