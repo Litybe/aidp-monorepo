@@ -21,7 +21,7 @@
 # `unity-review-fix-lite-sonnet` (`fix_from: test`: new failures only). A passed test marks the PR ready (`ready`) and WAITS for
 # its CI (`checks`, probe `pr.checks`); red checks run the same fix, then the next iteration replays unity-tests + test. Nothing is fixed
 # when everything is green. At most settings.max_fix_rounds (4) fixes; the last iteration only verifies. After the loop, with a passed
-# test AND passed checks: the merge review (`merge-review`, ADVICE ONLY, never a fix), its report on the PR, the editor restore, the
+# test AND passed checks: the merge review (`merge-review-lite-hydrogen`, ADVICE ONLY, never a fix), its report on the PR, the editor restore, the
 # approvals policy (auto merge on `done`), else the human merge approval with the report. A test without verdict, a failed test or red checks
 # label the ticket `blocked` and escalate.
 # Branch of the ticket: a feature ticket syncs `feat/<key>` (`sync`), a bug ticket (`ticket.github.base_branch` set) syncs `fix/<key>` (`sync_fix`); `ci` has no `ref`: it runs on the ticket's branch (flows.md, `gh.workflow_run`).
@@ -115,7 +115,7 @@ steps:
   - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "PR checks still not green after the fix rounds: issue blocked" }, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
   # Merge review: ADVICE ONLY on a ready PR with finished CI. `done` (mergeable automatically) or `not-ready` (a person decides, no fix).
-  - { id: merge_review, kind: pipeline, use: merge-review, phase: Merge, pushes: false, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true", on_error: warn }
+  - { id: merge_review, kind: pipeline, use: merge-review-lite-hydrogen, phase: Merge, pushes: false, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true", on_error: warn }
   - id: merge_review_comment
     kind: action
     use: gh.pr_comment
