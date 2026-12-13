@@ -2,7 +2,7 @@
 //!
 //! A hook never fails the session: every error is logged and the hook stays silent.
 
-use super::memory::{hook_retriever, knowledge_dir, open, Opened};
+use super::memory::{hook_embedder, hook_retriever, knowledge_dir, open, Opened};
 use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
@@ -94,7 +94,11 @@ fn handle(ctx: &Ctx, event: MemoryHookEvent) -> anyhow::Result<Option<(&'static 
         MemoryHookEvent::SessionStart => (EVENT_SESSION_START, manager.session_digest(key)?),
         MemoryHookEvent::Prompt => (
             EVENT_PROMPT_SUBMIT,
-            manager.prompt_recall(key, payload.prompt.as_deref().unwrap_or_default())?,
+            manager.prompt_recall(
+                key,
+                payload.prompt.as_deref().unwrap_or_default(),
+                hook_embedder().as_deref(),
+            )?,
         ),
         MemoryHookEvent::SubagentStart => return Ok(None),
         MemoryHookEvent::Stop => {

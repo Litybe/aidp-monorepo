@@ -20,6 +20,8 @@ pub const DIGEST_NEW_DAYS: i64 = 14;
 pub const PROMPT_RECALL_MAX: usize = 3;
 /// Query words a memory must share with a prompt to be injected.
 pub const PROMPT_MIN_SHARED_WORDS: usize = 2;
+/// Least cosine between a prompt and a memory vector for the memory to be recalled.
+pub const PROMPT_MIN_COSINE: f64 = 0.3;
 /// Token budget of the memories injected for one prompt.
 pub const PROMPT_RECALL_BUDGET: usize = 400;
 /// Start of a prompt that a pipeline stage sends to its agent.

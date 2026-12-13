@@ -6,6 +6,7 @@ use crate::models::hit_view::HitView;
 use aidp_core::{ExitStatus, Format};
 use aidp_memory::agent_roles::{narrow_by_route, parse_domains, role_of};
 use aidp_memory::context::safe_issue;
+use aidp_memory::embedder::Embedder;
 use aidp_memory::embedding_index::{embed_pending, lacks_vectors};
 use aidp_memory::glossary;
 use aidp_memory::models::constants::paths::NOTES_DIR;
@@ -517,11 +518,15 @@ pub(super) fn retriever(opened: &Opened, lexical: bool) -> Box<dyn Retriever + '
     build_retriever(&opened.store, root, embedder)
 }
 
+/// The daemon's embedder with the hook timeout, `None` when it does not answer at once.
+pub(super) fn hook_embedder() -> Option<Box<dyn Embedder>> {
+    quiet_remote_embedder(Duration::from_millis(HOOK_EMBED_TIMEOUT_MS))
+}
+
 /// Hybrid retrieval through the running daemon, lexical when it does not answer at once; never warns, never waits long.
 pub(super) fn hook_retriever(opened: &Opened) -> Box<dyn Retriever + '_> {
     let root = opened.known_root.then(|| opened.project.root.clone());
-    let embedder = quiet_remote_embedder(Duration::from_millis(HOOK_EMBED_TIMEOUT_MS));
-    build_retriever(&opened.store, root, embedder)
+    build_retriever(&opened.store, root, hook_embedder())
 }
 
 pub(super) fn wants_json(ctx: &Ctx) -> bool {
