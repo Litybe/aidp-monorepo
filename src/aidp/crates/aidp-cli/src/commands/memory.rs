@@ -175,7 +175,7 @@ fn synced_project(op: &MemoryOp) -> Option<ProjectArg> {
         | MemoryOp::Approve { project, .. }
         | MemoryOp::Archive { project, .. }
         | MemoryOp::Merge { project, .. }
-        | MemoryOp::Gc { project }
+        | MemoryOp::Gc { project, .. }
         | MemoryOp::Distill { project, .. }
         | MemoryOp::Ingest { project, .. } => Some(project.clone()),
         MemoryOp::IngestKnowledge { .. }
@@ -452,9 +452,22 @@ proche de {similar} : `aidp memory show {similar}` (--force pour ignorer ce cont
                 serde_json::to_value(report)?,
             ))
         }
-        MemoryOp::Gc { project } => {
+        MemoryOp::Gc {
+            project,
+            days,
+            kind,
+            dry_run,
+        } => {
             let opened = open(ctx, &project, false)?;
-            let stale = MemoryManager::new(&opened.store).gc(&opened.project.key)?;
+            let days =
+                days.unwrap_or_else(|| aidp_core::settings::current().memory.stale_after_days());
+            let kind = kind.as_deref().map(MemoryKind::parse).transpose()?;
+            let stale = MemoryManager::new(&opened.store).gc_filtered(
+                &opened.project.key,
+                days,
+                kind,
+                dry_run,
+            )?;
             Ok(list_output(ctx, &stale)?)
         }
         MemoryOp::Ingest { path, project } => {

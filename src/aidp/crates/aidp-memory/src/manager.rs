@@ -308,6 +308,17 @@ impl<'a> MemoryManager<'a> {
 
     /// Marks stale the active memories unused for `days` days; returns them.
     pub fn gc_after(&self, project: &str, days: i64) -> Result<Vec<Memory>> {
+        self.gc_filtered(project, days, None, false)
+    }
+
+    /// [`Self::gc_after`] limited to one `kind`; with `dry_run` it lists the memories without changing them.
+    pub fn gc_filtered(
+        &self,
+        project: &str,
+        days: i64,
+        kind: Option<MemoryKind>,
+        dry_run: bool,
+    ) -> Result<Vec<Memory>> {
         let cutoff = format_time((self.clock)() - Duration::days(days));
         let now = self.now();
         self.store.write(|connection| {
@@ -318,6 +329,10 @@ impl<'a> MemoryManager<'a> {
             let rows = statement.query_map(params![project, cutoff], row_to_memory)?;
             let mut stale = rows.collect::<std::result::Result<Vec<_>, _>>()?;
             drop(statement);
+            stale.retain(|memory| kind.is_none_or(|wanted| memory.kind == wanted));
+            if dry_run {
+                return Ok(stale);
+            }
             for memory in &mut stale {
                 memory.status = MemoryStatus::Stale;
                 memory.updated_at = now.clone();

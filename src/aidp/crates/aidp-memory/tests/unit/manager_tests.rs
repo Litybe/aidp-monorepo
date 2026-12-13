@@ -436,3 +436,68 @@ fn classify_cuts_at_the_cosine_bounds() {
         DuplicateVerdict::Fresh
     );
 }
+
+fn two_old_active(manager: &MemoryManager<'_>, now: &Arc<Mutex<DateTime<Utc>>>) {
+    let mut lesson = proposal("Vieille", "mémoire ancienne jamais utilisée", &[], 0.7);
+    lesson.status = MemoryStatus::Active;
+    manager.add(lesson).unwrap();
+    let mut incident = NewMemory::proposal(
+        PROJECT,
+        MemoryKind::Incident,
+        "Panne",
+        "autre sujet complètement différent ici",
+    );
+    incident.status = MemoryStatus::Active;
+    manager.add(incident).unwrap();
+    *now.lock().unwrap() = "2026-03-10T00:00:00Z".parse().unwrap();
+}
+
+#[test]
+fn a_dry_run_gc_lists_without_changing_anything() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let (manager, now) = clocked(&store);
+    two_old_active(&manager, &now);
+    assert_eq!(
+        manager.gc_filtered(PROJECT, 60, None, true).unwrap().len(),
+        2
+    );
+    assert_eq!(
+        manager.get(PROJECT, "M-1").unwrap().status,
+        MemoryStatus::Active
+    );
+    assert_eq!(
+        manager.gc_filtered(PROJECT, 60, None, false).unwrap().len(),
+        2
+    );
+}
+
+#[test]
+fn gc_by_kind_only_touches_that_kind() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let (manager, now) = clocked(&store);
+    two_old_active(&manager, &now);
+    let stale = manager
+        .gc_filtered(PROJECT, 60, Some(MemoryKind::Incident), false)
+        .unwrap();
+    assert_eq!(stale.len(), 1);
+    assert_eq!(stale[0].id, "M-2");
+    assert_eq!(
+        manager.get(PROJECT, "M-1").unwrap().status,
+        MemoryStatus::Active
+    );
+}
+
+#[test]
+fn gc_respects_the_days_override() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let (manager, now) = clocked(&store);
+    two_old_active(&manager, &now);
+    assert!(manager
+        .gc_filtered(PROJECT, 365, None, false)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        manager.gc_filtered(PROJECT, 30, None, false).unwrap().len(),
+        2
+    );
+}
