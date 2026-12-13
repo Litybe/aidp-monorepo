@@ -21,6 +21,13 @@ pub fn is_binary_path(path: &str) -> bool {
         .any(|candidate| ext.eq_ignore_ascii_case(candidate))
 }
 
+/// True when a raw git/GitHub patch contains binary diff markers.
+pub fn is_binary_patch(patch: &str) -> bool {
+    patch
+        .lines()
+        .any(|line| line.starts_with("Binary files ") || line.starts_with("GIT binary patch"))
+}
+
 fn parse_range(raw: &str) -> Option<(u32, u32)> {
     match raw.split_once(',') {
         Some((start, count)) => Some((start.parse().ok()?, count.parse().ok()?)),
