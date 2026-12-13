@@ -32,6 +32,7 @@ stages:
   - name: meta
     agent: executor
     model: low
+    provider: hermes-claude
     effort: low
     scope: { mode: repo_wide }
     policy:

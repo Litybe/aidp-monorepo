@@ -1,0 +1,26 @@
+# Lite map dev/review flow: Hydrogen for produce (`map-produce-lite-hydrogen`), Sonnet for review-fix (`map-review-fix-lite-sonnet`).
+# Claim, worktree, branch, map-produce, map-review-fix (fix_from: review), comment, then `to-test` and clean.
+# Verdict not `clean` nor `fixed`: label `blocked`, run `escalated`.
+id: game-map-lite
+version: 1
+inputs:
+  ticket: { required: true }
+entries:
+  review: { step: review_label, keep: [worktree, branch] }
+steps:
+  - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
+  - { id: produce, kind: pipeline, use: map-produce-lite-hydrogen, phase: Réalisation, pushes: true }
+  - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
+  - { id: review_fix, kind: pipeline, use: map-review-fix-lite-sonnet, phase: Revue, pushes: true, with: { fix_from: review } }
+  - id: review_fix_comment
+    kind: action
+    use: gh.issue_comment
+    phase: Revue
+    with: { body: "Revue-correction map-review-fix : {{ steps.review_fix.outputs.verdict }}", cost_footer: true }
+    on_error: warn
+  - { id: review_fix_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'" }
+  - { id: review_fix_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue-correction bloquée : issue bloquée" }, when: "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'" }
+  - { id: to_test, kind: action, use: ticket.to_test, phase: Passage en test }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }
