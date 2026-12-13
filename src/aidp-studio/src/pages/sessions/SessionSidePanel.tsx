@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { SessionGit } from '../../api/generated/SessionGit'
@@ -6,6 +7,7 @@ import type { StreamLine } from '../../api/types'
 import { Icon } from '../../components/ui/Icon'
 import { SBTN_ICON } from '../../components/ui/classes'
 import { ChatImage } from './ChatImage'
+import { prRepoFromUrl } from '../diff/diffModel'
 import { activityLines, SessionCiBadge, SessionPrBadge } from './SessionStatus'
 
 const STORAGE_KEY = 'aidp.sessionPanel'
@@ -119,15 +121,38 @@ export function SessionSidePanel({
       </Section>
       <Section title="Fichiers modifiés" count={files.length}>
         {files.length > 0 ? (
-          <ul className="space-y-0.5 font-mono">
-            {files.map((file) => (
-              <li key={file.path} className="flex items-baseline gap-2" title={file.path}>
-                <span className="min-w-0 flex-1 truncate text-ink">{file.path}</span>
-                {sign(file.insertions, '+') ? <span className="text-ok tabular-nums">{sign(file.insertions, '+')}</span> : null}
-                {sign(file.deletions, '−') ? <span className="text-err tabular-nums">{sign(file.deletions, '−')}</span> : null}
-              </li>
-            ))}
-          </ul>
+          <div className="space-y-1.5">
+            <ul className="space-y-0.5 font-mono">
+              {files.map((file) => (
+                <li key={file.path} title={file.path}>
+                  <Link
+                    to="/diff"
+                    search={{
+                      sessionId,
+                      file: file.path,
+                      ...(pr?.number && prRepoFromUrl(pr.url) ? { repo: prRepoFromUrl(pr.url) ?? undefined, number: pr.number } : {}),
+                    }}
+                    className="flex items-baseline gap-2 rounded-xs px-1 py-0.5 hover:bg-raised"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-ink">{file.path}</span>
+                    {sign(file.insertions, '+') ? <span className="text-ok tabular-nums">{sign(file.insertions, '+')}</span> : null}
+                    {sign(file.deletions, '−') ? <span className="text-err tabular-nums">{sign(file.deletions, '−')}</span> : null}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <Link
+              to="/diff"
+              search={{
+                sessionId,
+                ...(pr?.number && prRepoFromUrl(pr.url) ? { repo: prRepoFromUrl(pr.url) ?? undefined, number: pr.number } : {}),
+              }}
+              className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+            >
+              <Icon name="pr" size={12} />
+              Voir le diff complet
+            </Link>
+          </div>
         ) : (
           NONE
         )}

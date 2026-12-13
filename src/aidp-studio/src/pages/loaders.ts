@@ -7,6 +7,7 @@ import { IS_DESK } from '../api/base'
 export const PAGE_LOADERS = {
   '/': () => import('./home/HomePage'),
   '/board': () => import('./board/BoardPage'),
+  '/diff': () => import('./diff/DiffPage'),
   '/issue/$key': () => import('./issue/IssuePage'),
   '/inbox': () => import('./inbox/InboxPage'),
   '/agents': () => import('./agents/AgentsPage'),

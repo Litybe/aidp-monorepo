@@ -46,7 +46,7 @@ function Layout() {
   const [palette, setPalette] = useState(false)
   const [runDialog, setRunDialog] = useState(false)
   const fullScreen = mobile && /^\/sessions\/[^/]+/.test(pathname)
-  const edgeToEdge = pathname === '/' || pathname === '/board'
+  const edgeToEdge = pathname === '/' || pathname === '/board' || pathname === '/diff'
   useEffect(prefetchMainPagesWhenIdle, [])
   useGlobalShortcuts({
     openPalette: () => setPalette(true),
@@ -106,6 +106,7 @@ const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFou
 const pages = [
   createRoute({ getParentRoute: () => rootRoute, path: '/', component: lazyRouteComponent(PAGE_LOADERS['/']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/board', component: lazyRouteComponent(PAGE_LOADERS['/board']) }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/diff', component: lazyRouteComponent(PAGE_LOADERS['/diff']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/issue/$key', component: lazyRouteComponent(PAGE_LOADERS['/issue/$key']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/inbox', component: lazyRouteComponent(PAGE_LOADERS['/inbox']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/agents', component: lazyRouteComponent(PAGE_LOADERS['/agents']) }),

@@ -53,11 +53,13 @@ function DecisionDetail({
   decision,
   approveLabel,
   rejectLabel,
+  showDiff,
   onActions,
 }: {
   decision: FlowDecision
   approveLabel: string
   rejectLabel?: string
+  showDiff?: boolean
   onActions: (actions: DetailActions) => void
 }) {
   const navigate = useNavigate()
@@ -99,7 +101,13 @@ function DecisionDetail({
         {rejectLabel ? (
           <ActionButton label={rejectLabel} tone="danger" confirm={`${rejectLabel} ${decision.key} ?`} onRun={() => post.run('reject')} />
         ) : null}
-        <Link to="/issue/$key" params={{ key: decision.key }} className={`${SBTN_GHOST} ml-auto`}>
+        {showDiff ? (
+          <Link to="/diff" search={{ key: decision.key }} className={`${SBTN_GHOST} ml-auto`}>
+            <Icon name="pr" size={14} />
+            Voir le diff
+          </Link>
+        ) : null}
+        <Link to="/issue/$key" params={{ key: decision.key }} className={`${SBTN_GHOST} ${showDiff ? '' : 'ml-auto'}`}>
           <Icon name="external" size={14} />
           Ouvrir le ticket
         </Link>
@@ -361,7 +369,7 @@ export default function InboxPage() {
                     <h2 className="font-serif text-[22px] leading-tight font-medium text-ink">{selected.label}</h2>
                   </div>
                   {selected.kind === 'merge' ? (
-                    <DecisionDetail key={selected.id} decision={selected.decision} approveLabel="Merger" onActions={setActions} />
+                    <DecisionDetail key={selected.id} decision={selected.decision} approveLabel="Merger" showDiff onActions={setActions} />
                   ) : selected.kind === 'budget' ? (
                     <DecisionDetail key={selected.id} decision={selected.decision} approveLabel="Autoriser" rejectLabel="Refuser" onActions={setActions} />
                   ) : selected.kind === 'decision' ? (
