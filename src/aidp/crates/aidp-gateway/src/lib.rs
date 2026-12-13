@@ -88,6 +88,7 @@ pub mod run_costs;
 pub mod run_files;
 pub mod runs;
 pub mod session_activity;
+pub mod session_checkpoints;
 pub mod session_context;
 pub mod session_db;
 pub mod session_error;

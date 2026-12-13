@@ -930,6 +930,14 @@ Response `SessionGit` (`aidp-api-types`): `{branch?, isWorktree, worktreeRoot?, 
 
 What runs inside a live session (`session_activity.rs`), computed from its events. `404` on an unknown id; an empty activity when the session is not live. Response `SessionActivity` (`aidp-api-types`): `{subagents: [{id, kind (task|delegate), label, startedAt?, parentId?}], background: [{runId, label, status, progress?}], total}`. Sub-agents are Claude `Task`/`Agent` and Hermes `delegate_task` tool uses (one entry per `tasks[]` item) without a tool result yet; `background` lists workflow runs launched by the session with an agent still `started`. Background `Bash` (`run_in_background`) is not listed: its tool result returns at once and nothing marks its end.
 
+### `GET /api/sessions/:id/checkpoints`
+
+Lists git worktree checkpoints (`refs/aidp/checkpoints/<session>/<turn>`) captured before each user turn, plus `canRewind`, `blockedReason`, and `providerSupportsConversationRewind`. Refuses rewind (`409`) on a non-isolated main checkout or while the session is live.
+
+### `POST /api/sessions/:id/rewind`
+
+Body: `{ "turn": number, "mode": "code_only" | "code_and_conversation" }`. Restores worktree files to the checkpoint (`git restore --source=<sha> --worktree -- .` + `git clean -fd`) without moving the working branch. When `mode` is `code_and_conversation` and the provider is `claude` with a stored session id, launches a new resumed session (`--resume`, noting the CLI limitation that Claude resumes from the end of the source transcript); otherwise returns `conversationRewound: false` with a French `note`.
+
 ### `GET /api/sessions/:id/files/list[?q=][&limit=]`
 
 Returns a bounded list of relative file paths in the session's `cwd` (worktree or project checkout), skipping heavy/VCS directories (`.git`, `node_modules`, `target`, `Library`, `Temp`, `Logs`, `obj`, `Build`, `Builds`, `.vs`, `.idea`, `dist`, `dist-desk`). Optional `q` filters case-insensitively (filename matches first); `limit` defaults to `50` (max `100`). Response: `{ "files": ["Assets/Scripts/Player.cs"], "truncated": false }`.

@@ -137,6 +137,7 @@ pub mod provider_health;
 pub mod ready_request;
 pub mod remote_session;
 pub mod remote_session_request;
+pub mod rewind_request;
 pub mod scope_baseline;
 pub mod scope_verdict;
 pub mod selection_point;

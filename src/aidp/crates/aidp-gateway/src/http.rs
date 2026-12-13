@@ -3711,6 +3711,113 @@ fn route(
         (Method::Post, ["sessions", id, "interrupt"]) => res_reply(app.sessions.interrupt(id)),
         (Method::Post, ["sessions", id, "cancel"]) => res_reply(app.sessions.cancel(id)),
         (Method::Post, ["sessions", id, "resume"]) => resume(app, id, &body),
+        (Method::Get, ["sessions", id, "checkpoints"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let cwd = std::path::Path::new(&rec.cwd);
+                let (is_worktree, root) = crate::changes::worktree_info(cwd);
+                let guard = crate::session_checkpoints::rewind_guard(
+                    root.is_some(),
+                    is_worktree,
+                    rec.status.is_live(),
+                );
+                let provider_supports_conversation_rewind = rec.provider.as_deref()
+                    == Some(aidp_agents::config::CLAUDE_PROVIDER)
+                    && rec.session_id_for_resume().is_some();
+                let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
+                Reply::Json(
+                    HTTP_OK,
+                    serde_json::to_value(aidp_api_types::SessionCheckpointsResponse {
+                        can_rewind: guard.is_ok(),
+                        blocked_reason: guard.err().map(str::to_string),
+                        provider_supports_conversation_rewind,
+                        checkpoints,
+                    })?,
+                )
+            }
+        },
+        (Method::Post, ["sessions", id, "rewind"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let req: crate::models::rewind_request::RewindRequest =
+                    serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                let cwd = std::path::Path::new(&rec.cwd);
+                let (is_worktree, root) = crate::changes::worktree_info(cwd);
+                if let Err(reason) = crate::session_checkpoints::rewind_guard(
+                    root.is_some(),
+                    is_worktree,
+                    rec.status.is_live(),
+                ) {
+                    return Ok(err(HTTP_CONFLICT, reason));
+                }
+                let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
+                let Some(ckpt) = checkpoints.into_iter().find(|c| c.turn == req.turn) else {
+                    return Ok(err(
+                        HTTP_NOT_FOUND,
+                        crate::models::constants::session_checkpoints::CHECKPOINT_NOT_FOUND,
+                    ));
+                };
+                if let Err(error) = crate::session_checkpoints::restore_worktree(cwd, &ckpt.sha) {
+                    return Ok(api_err(error));
+                }
+                let (conversation_rewound, new_session_id, note) = match req.mode {
+                    aidp_api_types::RewindMode::CodeOnly => (false, None, None),
+                    aidp_api_types::RewindMode::CodeAndConversation => {
+                        let can_claude = rec.provider.as_deref()
+                            == Some(aidp_agents::config::CLAUDE_PROVIDER)
+                            && rec.session_id_for_resume().is_some();
+                        if can_claude {
+                            let start_req = StartRequest {
+                                project_id: rec.project_id.clone(),
+                                engine: Some(ENGINE_PROMPT.to_string()),
+                                prompt: Some(format!(
+                                    "Worktree restauré au checkpoint du tour {}.",
+                                    req.turn
+                                )),
+                                permission_mode: Some(rec.permission_mode.clone()),
+                                model: rec.model.clone(),
+                                effort: rec.effort.clone(),
+                                resume_from: Some(rec.id.clone()),
+                                workspace: Some(crate::models::WorkspaceRequest {
+                                    kind: crate::models::enums::WorkspaceKind::Path,
+                                    ticket: None,
+                                    name: None,
+                                    path: Some(rec.cwd.clone()),
+                                }),
+                                origin: Some(Origin::new(ORIGIN_UI)),
+                                auto_close: Some(false),
+                                ..Default::default()
+                            };
+                            match app.sessions.start(start_req) {
+                                Ok(launched) => (
+                                    true,
+                                    Some(launched.id().to_string()),
+                                    Some(crate::models::constants::session_checkpoints::NOTE_CLAUDE_FORK_LIMIT.to_string()),
+                                ),
+                                Err(error) => return Ok(api_err(error)),
+                            }
+                        } else {
+                            (
+                                false,
+                                None,
+                                Some(crate::models::constants::session_checkpoints::NOTE_CONVERSATION_NOT_REWOUND.to_string()),
+                            )
+                        }
+                    }
+                };
+                Reply::Json(
+                    HTTP_OK,
+                    serde_json::to_value(aidp_api_types::RewindResponse {
+                        ok: true,
+                        turn: req.turn,
+                        sha: ckpt.sha,
+                        conversation_rewound,
+                        new_session_id,
+                        note,
+                    })?,
+                )
+            }
+        },
         (Method::Patch, ["sessions", id]) => match app.sessions.patch(id, &body) {
             Some(s) => Reply::Json(HTTP_OK, json!(s)),
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),

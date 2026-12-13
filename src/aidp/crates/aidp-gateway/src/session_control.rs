@@ -101,6 +101,15 @@ impl SessionManager {
         }
         let text = body["text"].as_str().filter(|t| !t.trim().is_empty());
         if text.is_some() || !images.is_empty() {
+            let turn = rec.turns.saturating_add(1);
+            if let Err(error) = crate::session_checkpoints::create_checkpoint(
+                Path::new(&rec.cwd),
+                id,
+                turn,
+                text.unwrap_or("images"),
+            ) {
+                warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot create turn checkpoint");
+            }
             Self::with_agent(&live, |handle| {
                 handle.send_message(text.unwrap_or_default(), &images)
             })?;
