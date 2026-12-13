@@ -11,4 +11,4 @@ Copy-Item -Recurse -Force D:\AIDP\skill\skills\merge-review $env:USERPROFILE\.cl
 
 | Skill | Used by |
 |---|---|
-| `merge-review` | `templates/merge-review.yaml`, stage `review` (agent `merge-reviewer`) |
+| `merge-review` | `templates/legacy/merge-review.yaml` (et `merge-review-lite-*`), stage `review` (agent `merge-reviewer`) |

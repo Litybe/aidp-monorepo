@@ -1,0 +1,23 @@
+# Lite art dev/review flow: art-produce-lite-hydrogen, art-review-fix-lite-sonnet (fix_from: review), art-meta, then to-test.
+id: game-art-lite
+version: 1
+inputs:
+  ticket: { required: true }
+steps:
+  - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
+  - { id: produce, kind: pipeline, use: art-produce-lite-hydrogen, phase: Réalisation, pushes: true }
+  - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
+  - { id: review_fix, kind: pipeline, use: art-review-fix-lite-sonnet, phase: Revue, pushes: true, with: { fix_from: review } }
+  - id: review_fix_comment
+    kind: action
+    use: gh.issue_comment
+    phase: Revue
+    with: { body: "Revue-correction art-review-fix : {{ steps.review_fix.outputs.verdict }}", cost_footer: true }
+    on_error: warn
+  - { id: review_fix_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'" }
+  - { id: review_fix_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue-correction bloquée : issue bloquée" }, when: "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'" }
+  - { id: meta, kind: pipeline, use: art-meta, phase: Métadonnées, pushes: true, on_error: warn }
+  - { id: to_test, kind: action, use: ticket.to_test, phase: Passage en test }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }

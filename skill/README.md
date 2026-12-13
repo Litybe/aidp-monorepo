@@ -23,8 +23,8 @@ Les artefacts deviennent une base de connaissance navigable ; le repo reste prop
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File D:\AIDP\skill\setup-gamedev.ps1 -Project D:\CLAUDE_UNITY\<projet>
                                    # variables, hook Stop, config, agents et commandes du projet, doctor
-/run-unity-dev-pipeline 42         # dans le projet Unity : dev-unity, review-unity, fix-review-unity sur l'issue #42
-/run-pipeline-v7 pixelart 43       # ou une pipeline au choix
+/run-pipeline-v7 unity-implement-lite-sonnet 42   # implémentation code Unity sur l'issue 42
+/run-pipeline-v7 dev-aidp                         # faire évoluer aidp
 ```
 
 ---
@@ -37,9 +37,8 @@ Ce skill est réduit au développement de jeu Unity en solo.
 |---|---|
 | Outils | Unity (+ MCP Unity), Aseprite (MCP), Pixellab (MCP), GitHub (issues, PR) via `gh`, `aidp`, graphify (graphe de connaissance) |
 | Absents | Jira, Confluence, Sonar, GitHub Actions et toute CI, Teams, Mongo, SQS, Datadog, déploiements, Codex, Copilot |
-| Templates | `dev-unity`, `review-unity`, `fix-review-unity` (code Unity, session Desktop), `unity-implement`, `unity-review`, `unity-fix`, `unity-test` (route `code` du flow `game-code`, runs autonomes du daemon), `bug-write` (rédige le corps du ticket de bug d'un test en échec, lecture seule), `pixelart` (assets), `dev-aidp` (aidp lui-même), `dev-studio` (front `aidp-studio`), `knowledge-init` / `knowledge-read` / `knowledge-update` (base de connaissance), le fragment `review`, `dev-exemple` (démo) |
-| Templates | `dev-unity`, `review-unity`, `fix-review-unity` (code Unity), `pixelart` (assets), `issue-refine` (affine une issue sans critères `CA-n`), `flow-doctor` (investigation du docteur de pipelines, lancée par le daemon), `dev-aidp` (aidp lui-même), `dev-studio` (front `aidp-studio`), `knowledge-init` / `knowledge-read` / `knowledge-update` (base de connaissance), le fragment `review`, `dev-exemple` (démo) |
-| Flow | `perso-delivery` (issue → PR mergée par toi) |
+| Templates | Familles lite : code (`unity-implement-lite-sonnet`, `unity-review-fix-lite-{hydrogen,sonnet}`, `unity-test-lite-sonnet`), doc (`doc-write-lite-sonnet`, `doc-review-fix-lite-hydrogen`), art (`art-produce-lite-hydrogen`, `art-review-fix-lite-sonnet`, `art-headless-lite-hydrogen`, `art-meta`), map (`map-produce-lite-hydrogen`, `map-review-fix-lite-sonnet`, `map-headless-lite-hydrogen`), audio (`audio-produce-lite-hydrogen`, `audio-review-fix-lite-sonnet`), merge (`merge-review-lite-{hydrogen,sonnet}`, `merge-conflict`) ; hors jeu : `issue-refine`, `flow-doctor`, `dev-aidp`, `dev-studio`, `knowledge-init` et fragments `knowledge-read` / `knowledge-update` / `review`. Archive : `templates/legacy/` (non chargée). |
+| Flows | `game-full-lite-sonnet`, `game-bug-code-lite-sonnet`, `game-test-code-lite-sonnet`, `game-doc-lite`, `game-art-lite`, `game-bug-art-lite`, `game-test-art-lite`, `game-map-lite`, `game-bug-map-lite`, `game-test-map-lite`, `game-audio-lite`. Archive : `templates/legacy/flows/`. |
 | Disque | **rien sur C:**. Skill `D:\AIDP\skill`, binaire `D:\AIDP\bin`, sources `D:\AIDP\src`, vault `D:\AIDP\Vault`, état du daemon `D:\AIDP\gateway`, agents et commandes dans `<projet>\.claude\`. Seuls `~/.claude/settings.json` (hook Stop) et `~/.aidp/config.json` (vault, CI coupée) restent sur C:, parce que Claude Code et aidp ne les lisent que là. |
 | Installation | `setup-gamedev.ps1` (`/pipeline-setup-gamedev-v7`) : ne compile ni n'installe rien, voir l'en-tête du script |
 
@@ -120,30 +119,23 @@ fragilités d'origine : voir le plan de conception.)
 
 ## Templates
 
-`version: 5`. Les templates du profil gamedev :
+`version: 5`. Les templates actifs du profil gamedev (anciens templates archivés dans `templates/legacy/`, ignorés par la découverte) :
 
 | Template | Rôle |
 |---|---|
-| `dev-unity` | implémente une issue GitHub dans le projet Unity, ouvre la PR en draft, playtest dans l'éditeur, boucle de correction |
-| `review-unity` | revue Unity de toute l'issue sur la PR (une review GitHub) |
+| `unity-implement-lite-sonnet`, `unity-review-fix-lite-{hydrogen,sonnet}`, `unity-test-lite-sonnet` | route code/bug (`game-full-lite-sonnet`, `game-bug-code-lite-sonnet`, `game-test-code-lite-sonnet`) : implémentation et test Unity sur Sonnet (`hermes-claude` `medium`), revue+fix dev/bug sur Gemini 4 Hydrogen (`hermes-agy` `medium`), fix de test sur Sonnet |
+| `doc-write-lite-sonnet`, `doc-review-fix-lite-hydrogen` | route doc (`game-doc-lite`) : rédaction sur Sonnet, revue+fix sur Gemini 4 Hydrogen |
+| `art-produce-lite-hydrogen`, `art-review-fix-lite-sonnet`, `art-headless-lite-hydrogen`, `art-meta` | route art (`game-art-lite`, `game-bug-art-lite`, `game-test-art-lite`) : production et test headless sur Gemini 4 Hydrogen, revue+fix sur Sonnet, `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`) |
+| `map-produce-lite-hydrogen`, `map-review-fix-lite-sonnet`, `map-headless-lite-hydrogen` | route map (`game-map-lite`, `game-bug-map-lite`, `game-test-map-lite`) : production LDtk et test headless sur Gemini 4 Hydrogen, revue+fix sur Sonnet |
+| `audio-produce-lite-hydrogen`, `audio-review-fix-lite-sonnet` | route audio (`game-audio-lite`) : composition locale (`audio/aidp_audio.py`) sur Gemini 4 Hydrogen, revue+fix sur Sonnet ; l'humain écoute au merge |
+| `merge-review-lite-hydrogen`, `merge-review-lite-sonnet` | avis seul avant merge (`prepare`/`verdict` sur Haiku `hermes-claude` `low`) : Hydrogen pour code, Sonnet pour art/map/audio |
+| `merge-conflict` | résolution de conflit PR en worktree temporaire (Sonnet `low`) |
 | `issue-refine` | réécrit le corps d'une issue `aidp:triage` (skill `github-issue-ticket`, critères `CA-n`), puis remet `aidp:ready` |
 | `flow-doctor` | lancé par le daemon quand un flow ou un run casse : diagnostic `diagnosis.json` et rapport ; le daemon valide et exécute l'action (liste blanche) |
-| `fix-review-unity` | corrige les commentaires de review, rejoue le playtest, passe la PR en ready |
-| `unity-implement` | route code : `prepare` → `plan` → `implement` (EditMode + compile gate C1) → `report`, PR draft `Closes #n` ; `track: bug` ajoute `repro` (test rouge d'abord). Sans playtest |
-| `unity-review` | revue « avocat du diable » critère par critère (`CA-n`, une preuve chacun), lecture seule, sans Unity ; verdict `done` / `need-fix` |
-| `unity-fix` | corrige les points ❌/⚠️ de la revue (`fix_from: review`) ou les scénarios KO (`fix_from: test`), compile gate C1, push, réponse sur chaque fil |
-| `unity-test` | compile gate C1, EditMode + PlayMode, un scénario PlaytestDriver par `CA-n`, preuves dans la PR, `passed` ; `needs-feel-check` → `blocked: feel-check` |
-| `pixelart` | brief, génération Pixellab, animation, revue notée, retouche, export Unity |
-| `art-produce`, `art-review`, `art-import`, `art-headless` | route art : production (brief, Pixellab 10 générations max, animation, correction, PR draft), revue avocat du diable, test sans éditeur (`art-headless`, utilisé par `game-test-art`) ; `art-import` : ancien test éditeur |
-| `audio-produce` | route audio : brief (`audio-director`), composition par code (`audio-producer` : musique, boucle, effet sonore, rendus gratuitement en local par `audio/aidp_audio.py`, installation dans `audio/README.md`), PR draft ; pas de revue, l'humain écoute au merge (flow `game-audio`). Copier `agents/audio-*.md` dans `~/.claude/agents` comme les agents `pixel-*` |
-| `map-produce`, `map-review`, `map-test`, `map-headless` | route map : graphe validé, salles LDtk, métriques et rendus, PR draft ; revue (solvabilité, sauts, BIBLE) ; test sans éditeur (`map-headless`, utilisé par `game-test-map`) ; `map-test` : ancien test d'import et de traversée en Unity |
-| `art-fix`, `map-fix`, `doc-fix` | corrigent la PR après une revue (`fix_from: review`) ou un test (`test`, art et map), push, `result.json` `{pr, branch, summary, pushed}` |
-| `doc-write`, `doc-review` | route doc : BIBLE et `Docs/` cohérents avec le canon, revue (détail : `docs/gamedev-content-pipelines.md`) |
 | `dev-aidp` | fait évoluer `aidp` lui-même (workspace Rust, règles de son `AGENTS.md`) |
 | `dev-studio` | fait évoluer `aidp-studio`, le front du daemon (Vite, React, TypeScript strict) |
 | `knowledge-init` | construit la base de connaissance d'un projet dans le vault |
 | `knowledge-read`, `knowledge-update`, `review` | fragments composés par `dev-aidp` et `dev-studio` |
-| `dev-exemple` | démo minimale sans skill |
 
 - **`dev-aidp` et `dev-studio` sont plan-driven** : le stage d'implémentation déclare
   `plan_tasks: { from: "{{ stages.plan.outputs.plan }}", max: 5 }` et n'a aucun travail propre — il est
@@ -158,7 +150,7 @@ fragilités d'origine : voir le plan de conception.)
 
 ## Mémoire et RAG
 
-Les pipelines `unity-*`, `art-*`, `map-*` et `doc-*` utilisent le gestionnaire de mémoire et le RAG
+Les pipelines `*-lite-*` utilisent le gestionnaire de mémoire et le RAG
 du binaire (`aidp memory ...`, `aidp rag ...`, contrat C10) :
 
 - `prepare` lit les mémoires actives pertinentes (`memory-context.md`, 2000 tokens au plus) et les passe
@@ -181,8 +173,6 @@ v7 embarque son **propre jeu de commandes** (dans `commands/`, installées par `
 | Commande | Rôle |
 |---|---|
 | `/run-pipeline-v7 <template> [target]` | lancer une pipeline |
-| `/run-unity-dev-pipeline <issue>` | enchaîner `dev-unity`, `review-unity` et `fix-review-unity` sur une issue |
-| `/run-pixelart-pipeline <issue>` | lancer `pixelart` sur une issue d'asset |
 | `/pipeline-setup-gamedev-v7 [projet] [vault]` | setup du profil gamedev (`setup-gamedev.ps1`) |
 | `/pipeline-doctor-v7` | health-check de l'installation v7 |
 | `/pipeline-status-v7` | lister les runs du workspace courant |
