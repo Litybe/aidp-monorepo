@@ -23,6 +23,7 @@ pub use models::session_search_facets::SessionSearchFacets;
 pub use models::session_search_group::SessionSearchGroup;
 pub use models::session_search_hit::SessionSearchHit;
 pub use models::session_search_response::SessionSearchResponse;
+pub use models::set_mode_response::SetModeResponse;
 pub use models::structured_diff::StructuredDiff;
 pub use models::subscription_quota::SubscriptionQuota;
 pub use models::subscription_window::SubscriptionWindow;

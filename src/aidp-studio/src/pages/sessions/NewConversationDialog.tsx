@@ -282,6 +282,34 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             </select>
           </label>
         ) : null}
+        <div className="space-y-1 text-xs text-ink-muted">
+          <span>Mode</span>
+          <div role="group" aria-label="Mode Plan ou Build" className="inline-flex w-full rounded-sm border border-line bg-canvas p-0.5">
+            <button
+              type="button"
+              aria-pressed={effectiveMode !== 'plan'}
+              className={`min-h-10 flex-1 rounded-xs px-3 text-xs font-medium transition-colors ${effectiveMode !== 'plan' ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'}`}
+              onClick={() => {
+                if (effectiveMode === 'plan') {
+                  const fallback = offered.includes('default') ? 'default' : (offered.find((m) => m !== 'plan') ?? 'default')
+                  setMode(fallback)
+                }
+              }}
+            >
+              Build
+            </button>
+            <button
+              type="button"
+              aria-pressed={effectiveMode === 'plan'}
+              disabled={!offered.includes('plan')}
+              title={offered.includes('plan') ? 'Planifier sans modifier les fichiers (--permission-mode plan)' : 'Mode Plan non disponible pour ce fournisseur'}
+              className={`min-h-10 flex-1 rounded-xs px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${effectiveMode === 'plan' ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'}`}
+              onClick={() => setMode('plan')}
+            >
+              Plan
+            </button>
+          </div>
+        </div>
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Permissions</span>
           <select className={`${SELECT} min-h-11 w-full`} value={effectiveMode} onChange={(event) => setMode(event.target.value as PermissionMode)}>

@@ -942,6 +942,10 @@ Body: `{ "turn": number, "mode": "code_only" | "code_and_conversation" }`. Resto
 
 Body: `{ "turn"?: number, "prompt"?: string }`. Forks the session into a new gateway session using `--resume <id> --fork-session` when the provider supports `capabilities().fork` (`claude`). Refuses (`409`) for providers without native fork support (e.g. Hermes, Gemini, Antigravity).
 
+### `POST /api/sessions/:id/mode`
+
+Body: `{ "mode": "plan" | "build" | PermissionMode, "prompt"?: string }`. Switches the session between Plan (`plan`, read-only `--permission-mode plan`) and Build (`accept_edits`) by resuming from the provider session id into a new gateway session with the requested mode. Refuses (`409`) when the provider does not support `plan` (e.g. Hermes, Antigravity) or has no stored provider session id to resume.
+
 ### `GET /api/sessions/:id/files/list[?q=][&limit=]`
 
 Returns a bounded list of relative file paths in the session's `cwd` (worktree or project checkout), skipping heavy/VCS directories (`.git`, `node_modules`, `target`, `Library`, `Temp`, `Logs`, `obj`, `Build`, `Builds`, `.vs`, `.idea`, `dist`, `dist-desk`). Optional `q` filters case-insensitively (filename matches first); `limit` defaults to `50` (max `100`). Response: `{ "files": ["Assets/Scripts/Player.cs"], "truncated": false }`.

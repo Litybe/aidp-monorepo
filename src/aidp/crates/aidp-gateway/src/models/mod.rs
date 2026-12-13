@@ -146,6 +146,7 @@ pub mod session_job;
 pub mod session_lock;
 pub mod session_machine_state;
 pub mod session_run;
+pub mod set_mode_request;
 pub mod squad_pr_row;
 pub mod squad_prs_query;
 pub mod squad_prs_response;
