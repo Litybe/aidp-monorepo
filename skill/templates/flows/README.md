@@ -8,11 +8,15 @@ They are not v7 pipelines: they carry no `stages:` and must not be run with
 
 ## Definitions
 
-- `perso-delivery.yaml`: the delivery flow of a local ticket in a personal GitHub repo with no CI: worktree, branch, `dev-unity` (the `unity-issue-workflow` agents: implement and open the draft PR, playtest in the Unity Editor), `review-unity` (GitHub review), `fix-review-unity` (fixes), PR ready, human merge, cleanup. No `ci` block. Start it with `POST /api/tickets/:key/flow` and the body `{"flow": "perso-delivery"}`.
-- `game-code.yaml`, `game-art.yaml`, `game-map.yaml`: the DEV lane. Worktree (the default workspace), several in parallel (`dispatcher.slots`). Claim, `git.worktree`, `git.branch`, produce (`unity-implement` / `art-produce` / `map-produce`; the ticket `track`, `standard` or `bug`, reaches the pipelines from the daemon), loop review <-> fix (2 rounds; each fix pipeline runs `prepare` -> `plan` (opus, read only, `fix-plan.json`) -> `fix`, which follows the plan), then STOP: `ticket.to_test` (label `aidp:to-test`, ticket phase `to-test`), `worktree.remove`, the flow ends `done`. No compile gate and no test in these stages (`verification.compile = "deferred"`). `game-art.yaml` (and `game-bug-art.yaml`) add a `meta` step (`art-meta`, `pushes: true`, `on_error: warn`) right before `ready`: the art route has no test lane, so this is where the missing `.meta` are created on the PR branch.
-- `game-test-code.yaml`: the TEST lane of code issues, the `test_flow` of the route in `routing.yaml`, started by the dispatcher once the issue is `to-test` and the lane of its project is free (`dispatcher.test_slots`, 1). `workspace: project` (see below): `git.checkout`, `unity.refresh`, loop `unity-test` <-> fix with `fix_from: test` (2 rounds), PR ready, `git.restore`, human merge, `done`. The only test flow that uses the Unity Editor: the Editor tests are kept for the issues that change code. The `unity-test` agent does not run the suites: `scripts/unity_tests.py` does (file bridge C8, `filter` of full test names in the request), isolates and reruns each failing test twice, and hands it `unity-tests.json`; only `ko` is triaged, `flaky` and `order_dependent` stay minor.
-- `game-test-art.yaml`, `game-test-map.yaml`: the HEADLESS test lane, same `test_flow` role and same dispatcher rules. Worktree (the default workspace, like the dev lane), NO Unity Editor, no `workspace: project`, no `git.checkout` / `unity.refresh` / `git.restore`, no `unity-editor` resource. Steps: `git.worktree`, `git.branch`, loop test (`art-headless` / `map-headless`) <-> fix (`art-fix` / `map-fix`, `fix_from: test`, 2 rounds), PR ready, label `awaiting-merge`, human merge, `done`, `worktree.remove`. The test stage commits and pushes the `.meta` files that `scripts/unity_meta.py` creates (hence `pushes: true`).
-- `game-doc.yaml`: `doc-write`, `doc-review` <-> `doc-fix`; worktree, up to the merge, no Unity.
+Archived flows (`game-code`, `game-bug-code`, `game-test-code`, `game-doc`, `perso-delivery`, `*-opus`, `*-free`, `*-hydrogen` code flows, `game-code-lite-*`) live under `templates/legacy/flows/` and archived pipelines under `templates/legacy/` (ignored by discovery and `validate --all`).
+
+- `game-full-lite-sonnet.yaml`: the code DEV lane. Worktree, claim, `git.worktree`, `git.branch`, `unity-implement-lite-sonnet` (Sonnet `hermes-claude` `medium`), `review_label`, ONE `unity-review-fix-lite-hydrogen` (`fix_from: review`, Gemini 4 hydrogen `hermes-agy` `medium`), comment, then STOP (`ticket.to_test`, `worktree.remove`). Verdict not `clean`/`fixed` labels `blocked` and escalates.
+- `game-test-code-lite-sonnet.yaml`: the code TEST lane (`workspace: project`, Unity Editor open, `unity-editor` resource). `editor-sync.yml` checkout, `verify_loop` (`unity-tests.yml` + `unity-test-lite-sonnet` on Sonnet, `fix` = `unity-review-fix-lite-sonnet` with `fix_from: test` on Sonnet), `merge-review-lite-hydrogen` (Gemini 4 hydrogen, advice only), `editor-sync.yml` restore, `approvals.check`, human/auto merge, `merge-conflict`, `done`.
+- `game-bug-code-lite-sonnet.yaml`: the code BUG lane. Claim, worktree, branch `fix/GH-<bug>` from `origin/feat/GH-<parent>`, `unity-implement-lite-sonnet`, `unity-review-fix-lite-hydrogen` (`fix_from: review`), PR ready, `approvals.check`, auto merge into parent branch (or human gate if `main`/`master`), `gh.issue_close`, `done`, `worktree.remove`. Tested via `game-test-code-lite-sonnet`.
+- `game-doc-lite.yaml`: the DOC lane. Claim, worktree, branch, `doc-write-lite-sonnet` (Sonnet `hermes-claude` `medium`), ONE `doc-review-fix-lite-hydrogen` (Gemini 4 hydrogen `hermes-agy` `medium`, review then fix of blocking findings only), no Unity test, `approvals.check`, human/auto merge, `done`, `worktree.remove`.
+- `game-art.yaml`, `game-map.yaml`: the content DEV lanes (worktree, `art-produce`/`map-produce`, review <-> fix loop, `art-meta` for `game-art`, `ticket.to_test`, `worktree.remove`). `game-bug-art.yaml`, `game-bug-map.yaml`: content bug lanes.
+- `game-test-art.yaml`, `game-test-map.yaml`: the HEADLESS content test lanes (worktree, no Unity Editor, `art-headless`/`map-headless`, `bug-write` + `bug.create` on failure, `merge-review`, `approvals.check`, merge).
+- `game-audio.yaml`: claim, worktree, branch, `audio-produce` (music/loop/sfx via `audio/aidp_audio.py`), no review, human `merge_approval`, `merge_loop`, `done`, `worktree.remove`.
 
 The `game-*` flows share phases (Préparation, Réalisation, Revue, Passage en test, Test Unity, Merge, Nettoyage) and label the issue with `gh.issue_label` (`in-progress`, `review`, `to-test`, `testing`, `awaiting-merge`, `done`, `blocked`). They need the daemon features `gh.issue_label`, `gh.issue_comment`, `gh.pr_ready`, `ticket.to_test`, `unity.refresh` (`game-test-code`), the step key `resource`, the `{{ }}` templates in `with` and the outputs `steps.<id>.outputs.{verdict,passed,...}` (C9); `aidp flow validate` on a daemon without them reports exactly those. `routing.yaml` gives each route a `test_flow:` next to its `flow:`.
 
@@ -51,12 +55,12 @@ skipped steps so the conditions after `step` hold. Every flow declares the entri
 
 | Flow | `review` | `testing` | `merge` |
 |---|---|---|---|
-| `game-code`, `game-art`, `game-map` | `review_loop`, keeps worktree and branch | | |
-| `game-doc`, `game-bug-code`, `game-bug-map` | `review_loop` | | `ready`, keeps worktree and branch |
+| `game-art`, `game-map` | `review_loop`, keeps worktree and branch | | |
+| `game-bug-code-lite-sonnet`, `game-doc-lite` | `review_label`, keeps worktree and branch | | `ready`, keeps worktree and branch |
+| `game-bug-map` | `review_loop` | | `ready`, keeps worktree and branch |
 | `game-bug-art` | `review_loop` | | `ready`, assumes `review.verdict: done` |
-| `game-test-code` | | `test_label`, keeps checkout and refresh with their guards | `ready`, assumes `test.passed: true` |
+| `game-test-code-lite-sonnet` | | `test_label`, keeps sync steps | `merge_review`, assumes `test.passed: true`, `checks.passed: true` |
 | `game-test-art`, `game-test-map` | | `test_label`, keeps worktree and branch | `ready`, assumes `test.passed: true` |
-| `perso-delivery` | `review` | | `ready` |
 
 A new step a condition after an entry reads must get its assumed output in that entry.
 
@@ -77,16 +81,11 @@ The step id stays `merge`, so the ticket goes `done` only on a real merge (`done
 - `game-bug-code.yaml`, `game-bug-art.yaml`, `game-bug-map.yaml`: claim, worktree, branch `fix/GH-<bug>` from `origin/feat/GH-<parent>`, produce/implement, review <-> fix loop (2 rounds), then `gh.pr_ready`, label `awaiting-merge`, the human gate `merge_approval`, which only applies when the PR targets `main`/`master` (a bug PR into `feat/GH-<parent>` merges automatically), `merge_loop` (`gh.merge` into `feat/GH-<parent>`), then `done` and `gh.issue_close` only when `steps.merge.outputs.merged == true`. Review not `done`: `game-bug-code` and `game-bug-map` label `blocked`, run `escalated`, nothing merged; `game-bug-art` comments the open findings and still waits on the human gate.
 - The pipelines (`unity-*`, `art-*`, `map-*`) take the input `base_branch` (filled from the ticket) and pass it as `context.baseBranch`: the PR targets that branch, never `main`.
 - When the bug is closed the parent is free: the dispatcher starts the test flow again. The PR of the parent toward `main` stays a human merge.
-- `game-bug-code-lite-hydrogen.yaml`: `game-bug-code` with `unity-implement-lite-hydrogen` then one `unity-review-fix-lite-hydrogen` (`fix_from: review`, no loop); verdict not `clean`/`fixed`: label `blocked`, run `escalated`. Route `pixelhood-bug-lite-hydrogen: { route: code, flow: game-bug-code-lite-hydrogen, test_flow: game-test-code-lite-hydrogen, track: bug }`. The lite test flows sync the editor on `fix/<key>` (`sync_fix`) when `ticket.github.base_branch` is set, else `feat/<key>` (`sync`).
+- `game-bug-code-lite-sonnet.yaml`: `game-bug-code` with `unity-implement-lite-sonnet` then one `unity-review-fix-lite-hydrogen` (`fix_from: review`, no loop); verdict not `clean`/`fixed`: label `blocked`, run `escalated`. Tested by `game-test-code-lite-sonnet` (which syncs the editor on `fix/<key>` when `ticket.github.base_branch` is set, else `feat/<key>`).
 - `routing.yaml` (Vault, patch by hand): rules at the top `labels: [bug:code] -> pixelhood-bug-code`, `bug:art -> pixelhood-bug-art`, `bug:map -> pixelhood-bug-map`; repos `pixelhood-bug-code: { route: code, flow: game-bug-code, track: bug }`, `pixelhood-bug-art: { route: art, flow: game-bug-art }`, `pixelhood-bug-map: { route: map, flow: game-bug-map }`, without `test_flow`. An existing `pixelhood-bug` entry stays for bugs filed by hand.
 - `game-audio.yaml`: claim, worktree, branch, `audio-produce` (music, loop, sfx composed by code with `audio/aidp_audio.py`), no review (agents cannot listen), then `ready`, `awaiting-merge`, `policy`, human `merge_approval` (the human listens to the audio first), `merge_loop`, `done`, `clean`. Routing: `pixelhood-audio: { route: audio, flow: game-audio }`. The agents `audio-director` and `audio-producer` (`skill/agents/`) must be copied to `~/.claude/agents` like the `pixel-*` agents. Needs the Rust `audio` route.
 - Needs the daemon actions `bug.create` and `gh.issue_close`, and GitHub sub-issues enabled on the repo.
 
-## Benchmark copies (`*-lite-<variant>`)
+## Lite flows (`*-lite-*`)
 
-`game-code-lite-<variant>` and `game-test-code-lite-<variant>` (variants `opus`, `sonnet`, `hydrogen`, `free`)
-are copies of `game-code` / `game-test-code` whose pipelines are the single-stage `unity-*-lite-<variant>`
-versions: one `executor` stage per pipeline, pinned to a provider and a model tier, to compare which main
-agent runs the lane best. Start one with `POST /api/tickets/:key/flow {"flow": "game-code-lite-opus"}`; `routing.yaml`
-is untouched. `unity-implement-lite*` is hand-written; the review, fix and test ones and the flows are generated
-by `scripts/gen_lite_pipelines.py` (`--check` tells when they are stale): edit the original, then regenerate.
+Active lite pipelines and flows are hand-edited (listed in `HAND_EDITED` of `scripts/gen_lite_pipelines.py`; `sonnet` = `hermes-claude` `medium`, `hydrogen` = `hermes-agy` `medium`). Legacy benchmark variants (`*-opus`, `*-free`, `*-hydrogen` code flows, `game-code-lite-*`) are archived under `templates/legacy/`.

@@ -1,198 +1,52 @@
 #!/usr/bin/env python3
-"""Generate the single-stage `*-lite-<variant>` benchmark pipelines from the multi-stage originals.
+"""Generator for single-stage `*-lite-<variant>` pipelines and flows.
 
-Each lite pipeline keeps the original's inputs, settings and output files (so the flows read the
-same `result.json`), but folds prepare / plan / verdict into ONE stage `executor` whose agent is
-the original working agent, pinned to a (provider, model tier) pair. Run from anywhere:
+Active variants are `sonnet` and `hydrogen` (opus/free and multi-stage originals are archived
+under `templates/legacy/`). All remaining active lite pipelines and flows are hand-edited
+(`HAND_EDITED`) so running this script never overwrites them or recreates archived files.
 
     python3 skill/scripts/gen_lite_pipelines.py [--check]
-
-`unity-implement-lite` is hand-written (templates/unity-implement-lite.yaml); its variants are derived from it here.
 """
-import re, sys
+import sys
 from pathlib import Path
-import yaml
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
-# variant -> (provider, model tier, label)
-# The main agent runs on a Hermes provider entry (hermes-claude, hermes-agy, hermes-free of
-# ~/.aidp/config.json); Hermes routes the sub-agents it spawns. Tier maps through that entry's `models`.
 VARIANTS = {
-    "opus": ("hermes-claude", "high", "orchestrator Opus"),
     "sonnet": ("hermes-claude", "medium", "orchestrator Sonnet"),
     "hydrogen": ("hermes-agy", "medium", "orchestrator Gemini 4 hydrogen"),
-    "free": ("hermes-free", "high", "orchestrator FreeLLMAPI"),
-}
-PREAMBLE = 'You are the ORCHESTRATOR of this stage, and the only stage of the pipeline: there is no separate prepare, plan or report stage. Hermes routes the sub-agents you spawn to its own models, you do not pick them. Delegate bounded work to sub-agents with a self-contained brief (goal, files, constraints, expected result): code reading and search, boilerplate, writing tests, mechanical edits, running one check. Keep for yourself: the decisions, the criteria checklist, the verification of what a sub-agent reports (re-read the diff, rerun the check, never trust a report), the verdict and every GitHub write. Sub-agents never write the same files at once, and Unity runs (`unity_lane`, `unity_batch`) go one at a time. Do every phase below in order, without asking anything. '
-EFFORT = "medium"
-
-# source pipeline -> (stages run before the working stage, working stage, stages run after)
-SOURCES = {
-    "unity-review": (["prepare"], "review", ["verdict"]),
-    "unity-fix": (["prepare", "plan"], "fix", []),
-    "unity-test": (["prepare"], "test", []),
 }
 
-DROP_POLICY = ("Read only", "No GitHub write")  # the folded stages are no longer read-only stages
+HAND_EDITED = {
+    "unity-implement-lite-sonnet",
+    "unity-test-lite-sonnet",
+    "unity-review-fix-lite-hydrogen",
+    "unity-review-fix-lite-sonnet",
+    "merge-review-lite-hydrogen",
+    "merge-review-lite-sonnet",
+    "doc-write-lite-sonnet",
+    "doc-review-fix-lite-hydrogen",
+    "flows/game-full-lite-sonnet",
+    "flows/game-test-code-lite-sonnet",
+    "flows/game-bug-code-lite-sonnet",
+    "flows/game-doc-lite",
+}
 
-
-def text_of(stage):
-    return (stage.get("with") or {}).get("instructions") or (stage.get("inputs") or {}).get("instructions") \
-        or (stage.get("inputs") or {}).get("task")
-
-
-def build(src_id, variant):
-    provider, tier, label = VARIANTS[variant]
-    src = yaml.safe_load((TEMPLATES / f"{src_id}.yaml").read_text(encoding="utf-8"))
-    pre_names, main_name, post_names = SOURCES[src_id]
-    by_name = {s["name"]: s for s in src["stages"]}
-    pre = [by_name[n] for n in pre_names]
-    main = by_name[main_name]
-    post = [by_name[n] for n in post_names]
-
-    phases = [PREAMBLE + "What a phase calls `context`, `plan`, `review` or `findings` is your own working notes from an earlier phase (write them in your stage directory when a phase says to write a file), not an input you were given."]
-    n = 1
-    for s in pre:
-        phases.append(f"PHASE {n} ({s['name']}): {text_of(s)}")
-        n += 1
-    phases.append(f"PHASE {n} ({main['name']}): {text_of(main)}")
-    n += 1
-    for s in post:
-        phases.append(f"PHASE {n} ({s['name']}): {text_of(s)}")
-        n += 1
-
-    policy, seen = [], set()
-    for s in pre + [main] + post:
-        for p in s.get("policy", []):
-            if p.startswith(DROP_POLICY) or p in seen:
-                continue
-            seen.add(p)
-            policy.append(p)
-
-    outputs, seen = [], set()
-    for s in [main] + post:
-        for o in s["outputs"]:
-            if o not in seen:
-                seen.add(o)
-                outputs.append(o)
-
-    inputs = {}
-    for s in pre:
-        for k, v in (s.get("inputs") or {}).items():
-            if "{{ inputs." in str(v):
-                inputs[k] = v
-    inputs["task"] = "\n\n".join(phases)
-
-    stage = {
-        "name": "executor",
-        "agent": main["agent"],
-        "model": tier,
-        "provider": provider,
-        "effort": EFFORT,
-    }
-    if main.get("skills"):
-        stage["skills"] = main["skills"]
-    stage["scope"] = main["scope"]
-    stage["policy"] = policy
-    stage["inputs"] = inputs
-    stage["outputs"] = outputs
-
-    return {
-        "version": src["version"],
-        "id": f"{src_id}-lite-{variant}",
-        "description": (
-            f"Benchmark variant ({label}): main agent = provider `{provider}`, tier `{tier}`. "
-            f"Single-stage version of `{src_id}` ({' -> '.join(pre_names + [main_name] + post_names)} folded "
-            f"into one `executor` stage), same inputs and same outputs read by the flows. "
-            f"Generated by scripts/gen_lite_pipelines.py: edit the original, then regenerate.\n\n"
-            + src["description"]
-        ),
-        "inputs": src["inputs"],
-        "settings": src["settings"],
-        "stages": [stage],
-    }
-
-
-def build_implement(variant):
-    provider, tier, label = VARIANTS[variant]
-    t = (TEMPLATES / "unity-implement-lite.yaml").read_text(encoding="utf-8")
-    t = t.replace("id: unity-implement-lite\n", f"id: unity-implement-lite-{variant}\n", 1)
-    t = t.replace("    model: medium\n    provider: hermes-claude\n", f"    model: {tier}\n    provider: {provider}\n", 1)
-    t = t.replace("description: >\n", f"description: >\n  Benchmark variant ({label}): provider `{provider}`, tier `{tier}`.\n", 1)
-    return t
-
-
-def _str(dumper, data):
-    return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|" if "\n" in data else None)
-
-
-yaml.add_representer(str, _str)
-
-
-FLOWS = ["game-code", "game-test-code"]
-HAND_EDITED = {("game-test-code", v) for v in VARIANTS if v != "free"}
-HAND_EDITED_PIPELINES = {"unity-test"}
-PIPELINES = {"unity-implement": "unity-implement", "unity-review": "unity-review",
-             "unity-fix": "unity-fix", "unity-test": "unity-test"}
-
-
-def build_flow(flow_id, variant):
-    text = (TEMPLATES / "flows" / f"{flow_id}.yaml").read_text(encoding="utf-8")
-    text = re.sub(rf"^id: {flow_id}$", f"id: {flow_id}-lite-{variant}", text, flags=re.M)
-    for p in PIPELINES:
-        text = re.sub(rf"(use: ){p}(?=[\s,}}]|$)", rf"\g<1>{p}-lite-{variant}", text, flags=re.M)
-    if flow_id == "game-code":
-        text = re.sub(r"\A(?:#.*\n)+", "# Game code lite lane: claim, worktree, branch, unity-implement, then worktree cleanup. Stops after the draft PR: no to-test, no review loop, no spec steps.\n", text)
-        text = re.sub(r"^# Forced moves.*(?:\n#.*)?\nentries:\n(?:  .*\n)+", "", text, flags=re.M)
-        text = re.sub(r"^  - id: review_loop\n.*?(?=^  - \{ id: to_test)", "", text, flags=re.M | re.S)
-        text = re.sub(r"^  - \{ id: to_test,.*\n", "", text, flags=re.M)
-    note = (f"# BENCHMARK copy of `{flow_id}` ({VARIANTS[variant][2]}): every pipeline is its single-stage "
-            f"`-lite-{variant}` version. Generated by scripts/gen_lite_pipelines.py, edit the original and regenerate.\n")
-    return note + text
+SOURCES = {}
+FLOWS = []
 
 
 def main():
     check = "--check" in sys.argv
-    bad = 0
-    for v in VARIANTS:
-        out = build_implement(v)
-        path = TEMPLATES / f"unity-implement-lite-{v}.yaml"
-        if check:
-            if not path.exists() or path.read_text(encoding="utf-8") != out:
-                print("stale:", path.name)
-                bad += 1
-        else:
-            path.write_text(out, encoding="utf-8")
-            print("wrote", path.name)
-    for flow_id in FLOWS:
-        for v in VARIANTS:
-            if (flow_id, v) in HAND_EDITED:
-                continue
-            out = build_flow(flow_id, v)
-            path = TEMPLATES / "flows" / f"{flow_id}-lite-{v}.yaml"
-            if check:
-                if not path.exists() or path.read_text(encoding="utf-8") != out:
-                    print("stale:", path.name)
-                    bad += 1
-            else:
-                path.write_text(out, encoding="utf-8")
-                print("wrote", path.name)
-    for src_id in SOURCES:
-        if src_id in HAND_EDITED_PIPELINES:
-            continue
-        for v in VARIANTS:
-            doc = build(src_id, v)
-            out = yaml.dump(doc, sort_keys=False, allow_unicode=True, width=110)
-            path = TEMPLATES / f"{doc['id']}.yaml"
-            if check:
-                if not path.exists() or path.read_text(encoding="utf-8") != out:
-                    print("stale:", path.name)
-                    bad += 1
-            else:
-                path.write_text(out, encoding="utf-8")
-                print("wrote", path.name)
-    sys.exit(1 if bad else 0)
+    missing = [name for name in sorted(HAND_EDITED) if not (TEMPLATES / f"{name}.yaml").exists()]
+    if missing:
+        for name in missing:
+            print("missing:", f"{name}.yaml")
+        sys.exit(1)
+    if check:
+        print(f"ok: {len(HAND_EDITED)} hand-edited lite templates present, 0 generated")
+    else:
+        print(f"skipped {len(HAND_EDITED)} hand-edited lite templates; 0 written")
 
 
 if __name__ == "__main__":

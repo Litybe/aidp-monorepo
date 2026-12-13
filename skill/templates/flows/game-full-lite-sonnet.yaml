@@ -1,4 +1,4 @@
-# BENCHMARK dev/review flow (orchestrator Sonnet), every pipeline a single-stage `-lite-sonnet` version.
+# Lite dev/review flow: orchestrator Sonnet for implement (`unity-implement-lite-sonnet`), Gemini hydrogen for the review-fix (`unity-review-fix-lite-hydrogen`, a stage provider is fixed by its pipeline).
 # Game code dev lane: claim, worktree, branch, unity-implement, unity-review-fix (fix_from review), comment, then STOP: the issue
 # gets the `to-test` phase (`ticket.to_test`, same step as `game-code`) and the worktree is removed. A review-fix that is not
 # `clean` nor `fixed`: label `blocked` and the run ends `escalated` (`fail` with kind business), a human decides.
@@ -13,7 +13,7 @@ steps:
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
   - { id: implement, kind: pipeline, use: unity-implement-lite-sonnet, phase: Réalisation, pushes: true }
   - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
-  - { id: review_fix, kind: pipeline, use: unity-review-fix-lite-sonnet, phase: Revue, pushes: true, with: { fix_from: review } }
+  - { id: review_fix, kind: pipeline, use: unity-review-fix-lite-hydrogen, phase: Revue, pushes: true, with: { fix_from: review } }
   - id: review_fix_comment
     kind: action
     use: gh.issue_comment
