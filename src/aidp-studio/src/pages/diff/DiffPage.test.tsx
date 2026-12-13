@@ -80,4 +80,17 @@ describe('DiffPage', () => {
       }),
     )
   })
+
+  it('opens inline composer on a LEFT deleted line in split view', async () => {
+    mockApi({
+      'GET /prs/diff?repo=Litybe%2FPixelHood&number=91': { body: SAMPLE_DIFF },
+      'GET /prs/detail?repo=Litybe%2FPixelHood&number=91': { body: { reviewThreads: [] } },
+    })
+
+    renderPage(DiffPage, { pattern: '/diff', url: '/diff?repo=Litybe%2FPixelHood&number=91' })
+    await screen.findByText('Saut mural du héros')
+    fireEvent.click(screen.getByRole('button', { name: 'Côte à côte' }))
+    fireEvent.click(screen.getByText('float lastContact;'))
+    expect(await screen.findByLabelText('Commentaire sur le diff')).toBeInTheDocument()
+  })
 })

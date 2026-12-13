@@ -109,6 +109,7 @@ function InlineCommentComposer({
         <textarea
           rows={2}
           value={body}
+          aria-label="Commentaire sur le diff"
           onChange={(e) => setBody(e.target.value)}
           placeholder={canPost ? 'Écrire un commentaire sur cette ligne…' : 'Ouvrez la PR associée pour publier un commentaire GitHub.'}
           disabled={!canPost || post.feedback.pending}
@@ -167,7 +168,21 @@ function UnifiedHunks({
                     target ? 'cursor-pointer hover:bg-raised/40' : ''
                   } ${isSelected ? 'shadow-[inset_0_0_0_1px_var(--color-accent)]' : ''}`}
                 >
-                  <span className={`px-1 text-right tabular-nums select-none ${GUTTER_CLS[line.kind]}`}>{line.oldLine ?? ''}</span>
+                  {target ? (
+                    <button
+                      type="button"
+                      aria-label={`Commenter la ligne ${target.line} (${target.side})`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onSelectLine(target)
+                      }}
+                      className={`px-1 text-right tabular-nums select-none hover:underline ${GUTTER_CLS[line.kind]}`}
+                    >
+                      {line.oldLine ?? ''}
+                    </button>
+                  ) : (
+                    <span className={`px-1 text-right tabular-nums select-none ${GUTTER_CLS[line.kind]}`}>{line.oldLine ?? ''}</span>
+                  )}
                   <span className={`px-1 text-right tabular-nums select-none ${GUTTER_CLS[line.kind]}`}>{line.newLine ?? ''}</span>
                   <span className={`text-center select-none ${GUTTER_CLS[line.kind]}`}>{MARK_CHAR[line.kind]}</span>
                   <span className="min-w-0 overflow-x-auto px-1.5 text-ink">{line.text === '' ? ' ' : line.text}</span>
@@ -187,11 +202,13 @@ function UnifiedHunks({
 
 function SplitHunks({
   file,
+  threads,
   selectedTarget,
   onSelectLine,
   composer,
 }: {
   file: DiffFile
+  threads: readonly PrThread[]
   selectedTarget: InlineCommentTarget | null
   onSelectLine: (target: InlineCommentTarget) => void
   composer: (target: InlineCommentTarget) => React.ReactNode
@@ -206,9 +223,14 @@ function SplitHunks({
             {rows.map((row, rIdx) => {
               const rightTarget = row.right ? commentTargetOfLine(row.right) : null
               const leftTarget = row.left ? commentTargetOfLine(row.left) : null
-              const activeTarget = rightTarget ?? leftTarget
-              const isSelected =
-                selectedTarget !== null && activeTarget !== null && selectedTarget.line === activeTarget.line && selectedTarget.side === activeTarget.side
+              const leftSelected =
+                selectedTarget !== null && leftTarget !== null && selectedTarget.line === leftTarget.line && selectedTarget.side === leftTarget.side
+              const rightSelected =
+                selectedTarget !== null && rightTarget !== null && selectedTarget.line === rightTarget.line && selectedTarget.side === rightTarget.side
+              const composerTarget = leftSelected ? leftTarget : rightSelected ? rightTarget : null
+              const rowThreads = threads.filter(
+                (t) => t.line !== null && (t.line === row.left?.oldLine || t.line === row.right?.newLine || t.line === row.right?.oldLine),
+              )
               return (
                 <Fragment key={rIdx}>
                   <div className="grid grid-cols-2 divide-x divide-line whitespace-pre">
@@ -216,11 +238,25 @@ function SplitHunks({
                       onClick={() => leftTarget && onSelectLine(leftTarget)}
                       className={`grid grid-cols-[44px_18px_minmax(0,1fr)] ${row.left ? LINE_BG[row.left.kind] : 'bg-panel/40'} ${
                         leftTarget ? 'cursor-pointer hover:bg-raised/40' : ''
-                      }`}
+                      } ${leftSelected ? 'shadow-[inset_0_0_0_1px_var(--color-accent)]' : ''}`}
                     >
-                      <span className={`px-1 text-right tabular-nums select-none ${row.left ? GUTTER_CLS[row.left.kind] : ''}`}>
-                        {row.left?.oldLine ?? ''}
-                      </span>
+                      {leftTarget ? (
+                        <button
+                          type="button"
+                          aria-label={`Commenter la ligne ${leftTarget.line} (${leftTarget.side})`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onSelectLine(leftTarget)
+                          }}
+                          className={`px-1 text-right tabular-nums select-none hover:underline ${row.left ? GUTTER_CLS[row.left.kind] : ''}`}
+                        >
+                          {row.left?.oldLine ?? ''}
+                        </button>
+                      ) : (
+                        <span className={`px-1 text-right tabular-nums select-none ${row.left ? GUTTER_CLS[row.left.kind] : ''}`}>
+                          {row.left?.oldLine ?? ''}
+                        </span>
+                      )}
                       <span className={`text-center select-none ${row.left ? GUTTER_CLS[row.left.kind] : ''}`}>
                         {row.left ? MARK_CHAR[row.left.kind] : ''}
                       </span>
@@ -230,18 +266,35 @@ function SplitHunks({
                       onClick={() => rightTarget && onSelectLine(rightTarget)}
                       className={`grid grid-cols-[44px_18px_minmax(0,1fr)] ${row.right ? LINE_BG[row.right.kind] : 'bg-panel/40'} ${
                         rightTarget ? 'cursor-pointer hover:bg-raised/40' : ''
-                      }`}
+                      } ${rightSelected ? 'shadow-[inset_0_0_0_1px_var(--color-accent)]' : ''}`}
                     >
-                      <span className={`px-1 text-right tabular-nums select-none ${row.right ? GUTTER_CLS[row.right.kind] : ''}`}>
-                        {row.right?.newLine ?? ''}
-                      </span>
+                      {rightTarget ? (
+                        <button
+                          type="button"
+                          aria-label={`Commenter la ligne ${rightTarget.line} (${rightTarget.side})`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onSelectLine(rightTarget)
+                          }}
+                          className={`px-1 text-right tabular-nums select-none hover:underline ${row.right ? GUTTER_CLS[row.right.kind] : ''}`}
+                        >
+                          {row.right?.newLine ?? ''}
+                        </button>
+                      ) : (
+                        <span className={`px-1 text-right tabular-nums select-none ${row.right ? GUTTER_CLS[row.right.kind] : ''}`}>
+                          {row.right?.newLine ?? ''}
+                        </span>
+                      )}
                       <span className={`text-center select-none ${row.right ? GUTTER_CLS[row.right.kind] : ''}`}>
                         {row.right ? MARK_CHAR[row.right.kind] : ''}
                       </span>
                       <span className="min-w-0 overflow-x-auto px-1.5 text-ink">{row.right?.text ?? ' '}</span>
                     </div>
                   </div>
-                  {isSelected && activeTarget ? composer(activeTarget) : null}
+                  {rowThreads.map((t) => (
+                    <ThreadCard key={t.id} thread={t} />
+                  ))}
+                  {composerTarget ? composer(composerTarget) : null}
                 </Fragment>
               )
             })}
@@ -515,50 +568,40 @@ export default function DiffPage() {
                   <p className="p-4 text-xs text-ink-faint">Fichier binaire.</p>
                 ) : activeFile.hunks.length === 0 ? (
                   <p className="p-4 text-xs text-ink-faint">Aucun hunk texte disponible.</p>
-                ) : viewMode === 'unified' ? (
-                  <UnifiedHunks
-                    file={activeFile}
-                    threads={activeThreads}
-                    selectedTarget={commentLine}
-                    onSelectLine={setCommentLine}
-                    composer={(t) => (
-                      <InlineCommentComposer
-                        repo={effectiveRepo}
-                        number={effectiveNumber}
-                        path={activeFile.path}
-                        target={t}
-                        onClose={() => setCommentLine(null)}
-                        onPosted={() => {
-                          setCommentLine(null)
-                          if (effectiveRepo && effectiveNumber) {
-                            void queryClient.invalidateQueries({ queryKey: diffKeys.detail(effectiveRepo, effectiveNumber) })
-                          }
-                        }}
-                      />
-                    )}
-                  />
-                ) : (
-                  <SplitHunks
-                    file={activeFile}
-                    selectedTarget={commentLine}
-                    onSelectLine={setCommentLine}
-                    composer={(t) => (
-                      <InlineCommentComposer
-                        repo={effectiveRepo}
-                        number={effectiveNumber}
-                        path={activeFile.path}
-                        target={t}
-                        onClose={() => setCommentLine(null)}
-                        onPosted={() => {
-                          setCommentLine(null)
-                          if (effectiveRepo && effectiveNumber) {
-                            void queryClient.invalidateQueries({ queryKey: diffKeys.detail(effectiveRepo, effectiveNumber) })
-                          }
-                        }}
-                      />
-                    )}
-                  />
-                )}
+                ) : (() => {
+                  const renderComposer = (t: InlineCommentTarget) => (
+                    <InlineCommentComposer
+                      repo={effectiveRepo}
+                      number={effectiveNumber}
+                      path={activeFile.path}
+                      target={t}
+                      onClose={() => setCommentLine(null)}
+                      onPosted={() => {
+                        setCommentLine(null)
+                        if (effectiveRepo && effectiveNumber) {
+                          void queryClient.invalidateQueries({ queryKey: diffKeys.detail(effectiveRepo, effectiveNumber) })
+                        }
+                      }}
+                    />
+                  )
+                  return viewMode === 'unified' ? (
+                    <UnifiedHunks
+                      file={activeFile}
+                      threads={activeThreads}
+                      selectedTarget={commentLine}
+                      onSelectLine={setCommentLine}
+                      composer={renderComposer}
+                    />
+                  ) : (
+                    <SplitHunks
+                      file={activeFile}
+                      threads={activeThreads}
+                      selectedTarget={commentLine}
+                      onSelectLine={setCommentLine}
+                      composer={renderComposer}
+                    />
+                  )
+                })()}
               </div>
               <footer className="flex h-[30px] flex-none items-center gap-3 border-t border-line bg-panel px-3 text-xs text-ink-muted">
                 {diff.commitSha ? (

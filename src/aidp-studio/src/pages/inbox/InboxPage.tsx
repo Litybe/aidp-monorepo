@@ -5,7 +5,7 @@ import { useFlow, useInbox, useSession, useTickets } from '../../api/f1queries'
 import type { FlowDecision, InboxEntry, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { GateContext } from '../../components/GateContext'
-import { SBTN_GHOST, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
+import { BUTTON, BUTTON_DANGER, SBTN_GHOST, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
@@ -66,6 +66,7 @@ function DecisionDetail({
   const inbox = useFlow(decision.key).data?.inbox
   const choices = stepChoices(inbox, decision.stepId)
   const gate = [...(inbox ?? [])].reverse().find((item) => item.step === decision.stepId && !item.resolved_at)
+  const [confirmingReject, setConfirmingReject] = useState(false)
   const post = useApiAction((verb: 'approve' | 'reject') => {
     const request = gateDecision(decision.key, decision.stepId, verb === 'approve', choices)
     return apiPost(request.path, request.body)
@@ -76,7 +77,7 @@ function DecisionDetail({
     runRef.current = post.run
     onActions({
       approve: () => runRef.current('approve'),
-      reject: rejectLabel ? () => runRef.current('reject') : undefined,
+      reject: rejectLabel ? () => setConfirmingReject(true) : undefined,
       open: openTicket,
     })
   }, [onActions, rejectLabel, openTicket, post.run])
@@ -99,7 +100,26 @@ function DecisionDetail({
           <kbd className="ml-1 hidden sm:inline">a</kbd>
         </button>
         {rejectLabel ? (
-          <ActionButton label={rejectLabel} tone="danger" confirm={`${rejectLabel} ${decision.key} ?`} onRun={() => post.run('reject')} />
+          confirmingReject ? (
+            <span className="inline-flex flex-wrap items-center gap-1.5 rounded-sm border border-line-strong bg-raised px-2 py-1 text-xs text-ink" role="alert">
+              {`${rejectLabel} ${decision.key} ?`}
+              <button
+                type="button"
+                className={BUTTON_DANGER}
+                onClick={() => {
+                  setConfirmingReject(false)
+                  post.run('reject')
+                }}
+              >
+                Oui, confirmer
+              </button>
+              <button type="button" className={BUTTON} onClick={() => setConfirmingReject(false)}>
+                Non
+              </button>
+            </span>
+          ) : (
+            <ActionButton label={rejectLabel} tone="danger" confirm={`${rejectLabel} ${decision.key} ?`} onRun={() => post.run('reject')} />
+          )
         ) : null}
         {showDiff ? (
           <Link to="/diff" search={{ key: decision.key }} className={`${SBTN_GHOST} ml-auto`}>
@@ -199,7 +219,7 @@ function BlockedDetail({ ticket, reason, onActions }: { ticket: Ticket; reason: 
           <dt className="text-ink-faint">Ticket</dt>
           <dd className="font-mono text-ink">{ticketNumber(ticket)}</dd>
           <dt className="text-ink-faint">Statut</dt>
-          <dd>{reason ? <Pill tone="warn">{reason}</Pill> : <span className="text-ink-muted">{ticket.status}</span>}</dd>
+          <dd>{reason ? <Pill tone="warn">{reason}</Pill> : <span className="text-ink-muted">{ticket.status === 'blocked' ? 'bloqué' : ticket.status}</span>}</dd>
         </dl>
         <FeedbackLine feedback={post.feedback} />
       </div>
