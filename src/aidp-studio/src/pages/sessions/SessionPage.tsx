@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { f1Keys, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
+import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
 import type { RewindMode } from '../../api/generated/RewindMode'
 import type { RewindResponse } from '../../api/generated/RewindResponse'
 import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
@@ -441,6 +442,13 @@ export function SessionConversation({
   const queryClient = useQueryClient()
   const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
   const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(id)))
+  const fork = useApiAction((turn: number) =>
+    apiPost<ForkSessionResponse>(routes.sessionFork(id), { turn }).then((next) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      if (onSwitchSession) onSwitchSession(next.id)
+      else return navigate({ to: '/sessions/$id', params: { id: next.id } })
+    }),
+  )
   const info = useSession(id)
   const git = useSessionGit(id).data
   const checkpoints = useSessionCheckpoints(id).data
@@ -575,17 +583,29 @@ export function SessionConversation({
                   <Fragment key={first?.id ?? index}>
                     {speaks ? <Speaker agent={agent} model={model} /> : null}
                     {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} />}
-                    {isUser && checkpoint ? (
+                    {isUser ? (
                       <li className="mt-1! flex justify-end gap-1.5">
                         <button
                           type="button"
                           className={`${SBTN_SECONDARY} h-7 gap-1 px-2 text-[11px] pointer-coarse:min-h-11`}
-                          title={checkpoints?.canRewind ? `Rembobiner le worktree au tour ${turnNumber} (${checkpoint.sha.slice(0, 7)})` : (checkpoints?.blockedReason ?? 'Rembobiner')}
-                          onClick={() => setRewindTarget(checkpoint)}
+                          disabled={!checkpoints?.canFork || fork.feedback.pending}
+                          title={checkpoints?.canFork ? `Bifurquer ici (tour ${turnNumber})` : (checkpoints?.forkBlockedReason ?? 'Bifurcation non disponible pour ce fournisseur')}
+                          onClick={() => fork.run(turnNumber)}
                         >
-                          <Icon name="undo" size={12} />
-                          <span>Rembobiner</span>
+                          <Icon name="branch" size={12} />
+                          <span>Bifurquer ici</span>
                         </button>
+                        {checkpoint ? (
+                          <button
+                            type="button"
+                            className={`${SBTN_SECONDARY} h-7 gap-1 px-2 text-[11px] pointer-coarse:min-h-11`}
+                            title={checkpoints?.canRewind ? `Rembobiner le worktree au tour ${turnNumber} (${checkpoint.sha.slice(0, 7)})` : (checkpoints?.blockedReason ?? 'Rembobiner')}
+                            onClick={() => setRewindTarget(checkpoint)}
+                          >
+                            <Icon name="undo" size={12} />
+                            <span>Rembobiner</span>
+                          </button>
+                        ) : null}
                       </li>
                     ) : null}
                   </Fragment>
@@ -619,6 +639,7 @@ export function SessionConversation({
         <FeedbackLine feedback={resume.feedback} />
         <FeedbackLine feedback={cancel.feedback} />
         <FeedbackLine feedback={interrupt.feedback} />
+        <FeedbackLine feedback={fork.feedback} />
       </div>
       <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} busy={busy} onStop={() => interrupt.run()} />
         </div>

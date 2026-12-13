@@ -9,4 +9,6 @@ pub struct Capabilities {
     pub structured_output: bool,
     pub resume: bool,
     pub cost_reporting: bool,
+    #[serde(default)]
+    pub fork: bool,
 }

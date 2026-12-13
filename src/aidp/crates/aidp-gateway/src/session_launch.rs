@@ -296,6 +296,7 @@ impl SessionManager {
             permission_mode,
             headless: req.headless,
             resume_session_id,
+            fork_session: req.fork_session,
             max_budget_usd: resolved_max_budget_usd,
             allowed_tools: req.allowed_tools.clone(),
             additional_allowed_tools,

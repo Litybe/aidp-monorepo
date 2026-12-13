@@ -44,6 +44,9 @@ pub struct StartRequest {
     pub automation_run_id: Option<String>,
     /// Gateway session id to resume (resumes the agent session stored on it).
     pub resume_from: Option<String>,
+    /// When true with `resume_from`, forks into a new provider session id (`--fork-session`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fork_session: bool,
     /// End the process after the first completed turn with no pending question. Default: origin != "ui".
     pub auto_close: Option<bool>,
     /// Dispatch priority of a queued launch (descending, ties broken by queuedAt).

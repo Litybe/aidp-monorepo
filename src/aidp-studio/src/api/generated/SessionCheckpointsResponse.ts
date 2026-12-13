@@ -4,4 +4,4 @@ import type { SessionCheckpoint } from "./SessionCheckpoint";
 /**
  * Checkpoints and rewind capability for one session (`GET /api/sessions/:id/checkpoints`).
  */
-export type SessionCheckpointsResponse = { canRewind: boolean, blockedReason?: string | null, providerSupportsConversationRewind: boolean, checkpoints: Array<SessionCheckpoint>, };
+export type SessionCheckpointsResponse = { canRewind: boolean, blockedReason?: string | null, providerSupportsConversationRewind: boolean, canFork: boolean, forkBlockedReason?: string | null, checkpoints: Array<SessionCheckpoint>, };

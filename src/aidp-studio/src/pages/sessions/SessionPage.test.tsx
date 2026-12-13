@@ -67,6 +67,7 @@ describe('SessionPage', () => {
         body: {
           canRewind: true,
           providerSupportsConversationRewind: true,
+          canFork: true,
           checkpoints: [{ turn: 1, sha: 'abc1234def5678', refName: 'refs/aidp/checkpoints/s1/1', createdAt: '2026-12-13T10:00:00Z', label: 'Ajoute un double saut' }],
         },
       },
@@ -85,5 +86,28 @@ describe('SessionPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rembobiner le worktree' }))
     expect(await screen.findByText(/Worktree restauré au tour 1/)).toBeInTheDocument()
     expect(rewound).toBe(true)
+  })
+
+  it('disables fork with tooltip when provider does not support it (S2)', async () => {
+    mockApi({
+      'GET /sessions/s1': { body: { id: 's1', title: 'Saut mural', status: 'done', provider: 'hermes', prompt: 'Teste' } },
+      'GET /sessions/s1/checkpoints': {
+        body: {
+          canRewind: false,
+          blockedReason: 'Worktree principal non isolé',
+          providerSupportsConversationRewind: false,
+          canFork: false,
+          forkBlockedReason: 'Bifurcation non disponible pour ce fournisseur.',
+          checkpoints: [],
+        },
+      },
+      'GET /sessions/s1/git': { body: { branch: 'main', isWorktree: false, worktreeRoot: '', ci: null, pr: null } },
+      'GET /sessions/s1/activity': { body: { total: 0, subagents: [], background: [] } },
+      'GET /sessions/s1/changes': { body: { files: [] } },
+    })
+    renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
+    const forkBtn = await screen.findByRole('button', { name: 'Bifurquer ici' })
+    expect(forkBtn).toBeDisabled()
+    expect(forkBtn).toHaveAttribute('title', 'Bifurcation non disponible pour ce fournisseur.')
   })
 })

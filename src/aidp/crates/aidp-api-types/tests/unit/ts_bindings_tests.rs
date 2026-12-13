@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use aidp_api_types::{
-    DiffFile, DiffHunk, DiffLine, DiffLineKind, LaunchDefaults, ModelChoice, RewindMode,
-    RewindResponse, SessionActivity, SessionBackground, SessionCheckpoint,
+    DiffFile, DiffHunk, DiffLine, DiffLineKind, ForkSessionResponse, LaunchDefaults, ModelChoice,
+    RewindMode, RewindResponse, SessionActivity, SessionBackground, SessionCheckpoint,
     SessionCheckpointsResponse, SessionCi, SessionFileList, SessionGit, SessionPr, SessionPrChecks,
     SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
     SessionSearchResponse, SessionSearchRole, SessionSubagent, StructuredDiff, SubscriptionQuota,
@@ -70,4 +70,5 @@ fn generated_studio_types_are_up_to_date() {
     check::<SessionCheckpoint>();
     check::<SessionCheckpointsResponse>();
     check::<RewindResponse>();
+    check::<ForkSessionResponse>();
 }

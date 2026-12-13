@@ -3711,6 +3711,70 @@ fn route(
         (Method::Post, ["sessions", id, "interrupt"]) => res_reply(app.sessions.interrupt(id)),
         (Method::Post, ["sessions", id, "cancel"]) => res_reply(app.sessions.cancel(id)),
         (Method::Post, ["sessions", id, "resume"]) => resume(app, id, &body),
+        (Method::Post, ["sessions", id, "fork"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let req: crate::models::fork_session_request::ForkSessionRequest =
+                    serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                let supports_fork = app
+                    .sessions
+                    .provider_capabilities(rec.provider.as_deref())
+                    .is_some_and(|c| c.fork);
+                if !supports_fork {
+                    return Ok(err(
+                        HTTP_CONFLICT,
+                        "Bifurcation non disponible pour ce fournisseur.",
+                    ));
+                }
+                if rec.session_id_for_resume().is_none() {
+                    return Ok(err(
+                        HTTP_CONFLICT,
+                        "Identifiant de session fournisseur absent pour bifurquer.",
+                    ));
+                }
+                let prompt = req
+                    .prompt
+                    .filter(|p| !p.trim().is_empty())
+                    .unwrap_or_else(|| match req.turn {
+                        Some(turn) => format!("Bifurcation demandée depuis le tour {turn}. Continue à partir de ce contexte."),
+                        None => "Bifurcation de session. Continue à partir de ce contexte.".to_string(),
+                    });
+                let base_title = rec.title.as_deref().unwrap_or(&rec.id);
+                let start_req = StartRequest {
+                    project_id: rec.project_id.clone(),
+                    engine: Some(ENGINE_PROMPT.to_string()),
+                    prompt: Some(prompt),
+                    permission_mode: Some(rec.permission_mode.clone()),
+                    model: rec.model.clone(),
+                    effort: rec.effort.clone(),
+                    resume_from: Some(rec.id.clone()),
+                    fork_session: true,
+                    workspace: Some(crate::models::WorkspaceRequest {
+                        kind: crate::models::enums::WorkspaceKind::Path,
+                        ticket: None,
+                        name: None,
+                        path: Some(rec.cwd.clone()),
+                    }),
+                    origin: Some(Origin::new(ORIGIN_UI)),
+                    auto_close: Some(false),
+                    title: Some(format!("{base_title} (bifurcation)")),
+                    ..Default::default()
+                };
+                match app.sessions.start(start_req) {
+                    Ok(launched) => Reply::Json(
+                        HTTP_OK,
+                        serde_json::to_value(aidp_api_types::ForkSessionResponse {
+                            id: launched.id().to_string(),
+                            status: launched.status().to_string(),
+                            note: req.turn.map(|turn| {
+                                format!("Bifurcation lancée via --fork-session (tour {turn} ; Claude CLI bifurque depuis l'état complet du transcript).")
+                            }),
+                        })?,
+                    ),
+                    Err(error) => api_err(error),
+                }
+            }
+        },
         (Method::Get, ["sessions", id, "checkpoints"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
@@ -3721,9 +3785,18 @@ fn route(
                     is_worktree,
                     rec.status.is_live(),
                 );
-                let provider_supports_conversation_rewind = rec.provider.as_deref()
-                    == Some(aidp_agents::config::CLAUDE_PROVIDER)
-                    && rec.session_id_for_resume().is_some();
+                let provider_caps = app.sessions.provider_capabilities(rec.provider.as_deref());
+                let supports_fork = provider_caps.is_some_and(|c| c.fork);
+                let has_session_id = rec.session_id_for_resume().is_some();
+                let can_fork = supports_fork && has_session_id;
+                let fork_blocked_reason = if !supports_fork {
+                    Some("Bifurcation non disponible pour ce fournisseur.".to_string())
+                } else if !has_session_id {
+                    Some("Identifiant de session fournisseur absent.".to_string())
+                } else {
+                    None
+                };
+                let provider_supports_conversation_rewind = can_fork;
                 let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
                 Reply::Json(
                     HTTP_OK,
@@ -3731,6 +3804,8 @@ fn route(
                         can_rewind: guard.is_ok(),
                         blocked_reason: guard.err().map(str::to_string),
                         provider_supports_conversation_rewind,
+                        can_fork,
+                        fork_blocked_reason,
                         checkpoints,
                     })?,
                 )
@@ -3778,6 +3853,7 @@ fn route(
                                 model: rec.model.clone(),
                                 effort: rec.effort.clone(),
                                 resume_from: Some(rec.id.clone()),
+                                fork_session: true,
                                 workspace: Some(crate::models::WorkspaceRequest {
                                     kind: crate::models::enums::WorkspaceKind::Path,
                                     ticket: None,
