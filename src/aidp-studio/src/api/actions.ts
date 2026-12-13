@@ -122,6 +122,7 @@ export const routes = {
   sessionResume: (id: string) => `/sessions/${seg(id)}/resume`,
   sessionInterrupt: (id: string) => `/sessions/${seg(id)}/interrupt`,
   sessionCancel: (id: string) => `/sessions/${seg(id)}/cancel`,
+  sessionFork: (id: string) => `/sessions/${seg(id)}/fork`,
   sessionRewind: (id: string) => `/sessions/${seg(id)}/rewind`,
   worktreeCreate: '/worktrees/create',
 }

@@ -8,6 +8,7 @@ pub use models::enums::rewind_mode::RewindMode;
 pub use models::enums::session_search_role::SessionSearchRole;
 pub use models::enums::unity_console_level::UnityConsoleLevel;
 pub use models::enums::usage_level::UsageLevel;
+pub use models::fork_session_response::ForkSessionResponse;
 pub use models::launch_defaults::LaunchDefaults;
 pub use models::model_choice::ModelChoice;
 pub use models::rewind_response::RewindResponse;

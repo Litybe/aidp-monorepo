@@ -10,5 +10,8 @@ pub struct SessionCheckpointsResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_reason: Option<String>,
     pub provider_supports_conversation_rewind: bool,
+    pub can_fork: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_blocked_reason: Option<String>,
     pub checkpoints: Vec<SessionCheckpoint>,
 }

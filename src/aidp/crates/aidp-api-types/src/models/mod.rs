@@ -2,6 +2,7 @@ pub mod diff_file;
 pub mod diff_hunk;
 pub mod diff_line;
 pub mod enums;
+pub mod fork_session_response;
 pub mod launch_defaults;
 pub mod model_choice;
 pub mod rewind_response;
