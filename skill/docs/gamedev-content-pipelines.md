@@ -1,6 +1,6 @@
 # Pipelines de contenu gamedev : art, map, audio, doc
 
-Templates `version: 5` (lite `*-lite-*` en production, anciens multi-stages archivés dans `templates/legacy/`), joués par `aidp` et appelés par les flows `game-art-lite`, `game-map-lite`, `game-audio-lite`, `game-doc-lite` et leurs flows de test (`game-test-art-lite`, `game-test-map-lite`). Les pipelines `unity-*-lite-*` et `issue-refine` sont décrits ailleurs ; le contrat du compile gate C1 et des scénarios C2 est dans `unity-verify.md` (skill `unity-issue-workflow`).
+Templates `version: 5` (lite `*-lite-*` en production ; anciens multi-stages archivés dans `skill/templates/legacy/`, non chargés), joués par `aidp` et appelés par les flows `game-art-lite`, `game-map-lite`, `game-audio-lite`, `game-doc-lite`, `game-bug-art-lite`, `game-bug-map-lite` et les flows de test (`game-test-art-lite`, `game-test-map-lite`). Les pipelines `unity-*-lite-*` et `issue-refine` sont décrits ailleurs ; le contrat du compile gate C1 et des scénarios C2 est dans `unity-verify.md` (skill `unity-issue-workflow`).
 
 | Route | Produire | Revue / Correction | Test |
 |---|---|---|---|
@@ -20,157 +20,112 @@ valeurs dans les `signals` de son enveloppe. Le daemon expose chaque clé de `re
 |---|---|---|
 | `art-produce-lite-hydrogen`, `map-produce-lite-hydrogen`, `audio-produce-lite-hydrogen`, `doc-write-lite-sonnet` | `executor` | `pr` (numéro), `branch`, `summary` |
 | `*-review-fix-lite-*` | `executor` | `verdict` (`clean`, `fixed` ou `blocked`), `pr`, `branch`, `pushed`, `findings`, `fixed`, `open`, `summary` |
-| `art-headless-lite-hydrogen`, `map-headless-lite-hydrogen` | `executor` | `passed` (booléen), `report` (+ `pr`, `failed`, `blocked`) |
+| `art-headless-lite-hydrogen`, `map-headless-lite-hydrogen` | `executor` | `passed` (booléen), `report` (+ `pr`, `failed`, `deferred`, `blocked`, et `rooms` pour `map-headless`) |
+| `art-meta` | `meta` | `created`, `pushed`, `errors`, `skipped` |
 
-Fichiers conservés : `pr.json` (`pr`, `branch`, `summary`, `url`, …), `verdict.json` (`fix_needed`,
-`blocking`, `next`, …), `findings.json` (`findings`, `fix_needed`, `criteria`), `review.md`
-(« ## Revue avocat du diable — verdict : done \| need-fix »), `report.md`. Collision de clé :
-`steps.<id>.outputs.pr` est le numéro de `result.json`, le fichier `pr.json` passe sous `pr_file`.
+Fichiers conservés : `pr.json` (`pr`, `branch`, `summary`, `url`, …), `review-fix.json`, `test.json`, `meta.json`, `report.md`. Collision de clé : `steps.<id>.outputs.pr` est le numéro de `result.json`, le fichier `pr.json` passe sous `pr_file`.
 
-Ids de stage (C5) : `prepare`, `brief`, `generate`, `generate_reference`, `generate_pixellab`, `animate`, `fix`, `import`, `test`, `graph`,
-`rooms`, `write`, `review`, `verdict`, `report`. La politique de modèles du daemon (T5) remplace
-le modèle écrit dans le template ; les valeurs écrites sont les défauts.
+Chaque pipeline lite n'a qu'un seul stage (`executor`, ou `meta` pour `art-meta`) qui délègue le travail borné (lecture, inspection, vérifications mécaniques) à des sous-agents. Correspondance réelle `provider` / `model` : Hydrogen = `hermes-agy` (`model: medium`, `effort: medium`), Sonnet = `hermes-claude` (`model: medium`, `effort: medium`), Haiku = `hermes-claude` (`model: low`, `effort: low`). Les anciens pipelines multi-stages (`prepare`, `brief`, `generate`, `animate`, `graph`, `rooms`, `plan`, `fix`, `report`, etc.) sont archivés dans `skill/templates/legacy/` (non chargés).
 
-## art-produce-lite-hydrogen (legacy : templates/legacy/art-produce.yaml)
+## art-produce-lite-hydrogen (legacy : `skill/templates/legacy/art-produce.yaml`)
 
-Paliers de modele : `low` (type Haiku), `medium` (Sonnet), `high` (Opus), `fabulous` (Fable). Dans cette section, haiku/sonnet/opus se lisent low/medium/high ; chaque provider les mappe sur ses propres modeles dans `~/.aidp/config.json` `providers.<id>.models` (editable dans les reglages Studio/Desk).
+Stage unique `executor` (agent `pixel-artist`, `provider: hermes-agy`, `model: medium`, `effort: medium`, skills `pixellab-pip`, `pixel-art`, `pixel-palette`, `pixel-character`, `pixel-animation`, `pixel-tileset`).
 
-Issu de `pixelart` (conservé). `prepare` (haiku : issue, branche `art/<n>-<slug>`) →
-`brief` (sonnet, `pixel-art-director`) → `generate_reference` (opus, `executor`, MCP Aseprite seul :
-référence dessinée à la main) → `generate_pixellab` (sonnet, `pixel-artist`, Pixellab depuis cette référence) → `animate`
-(opus, `pixel-animator`, passe-plat pour un asset statique) → `verify` (sonnet, `pixel-reviewer`) →
-boucle `correction` (`fix` sonnet `pixel-fixer` + `recheck` sonnet, 2 tours) → `report` (haiku :
-commit, push, PR draft `Closes #n`).
+- `PHASE 1 (prepare)` : inspecte le repo (`gh repo view`), l'issue (`gh issue view`) et `base_branch` (sinon branche par défaut) ; garde la branche courante si différente de la base, sinon crée `art/<issue>-<slug>` ; extrait les critères `CA-n`, les références (`source`, `style_refs`, `existing_sprites`) et les tables `## Pixellab` / `Animation` / VFX.
+- `PHASE 2 (brief)` : fixe la direction artistique : `view`, `size` (depuis `mcp__aseprite__project_profile` si vide), rampes de `palette`, silhouette, point focal, plan d'animation (ms/frame) et plan Pixellab chiffré dans `max_cost`.
+- `PHASE 3 (generate & animate)` : charge `pixellab-pip`, vérifie `get_balance`, génère la base statique en Pixellab v3 depuis les images de référence (`get_upload_url`, `create_character` / outils v3, jamais `skeleton-v3` ni `pixminimax`), verrouille la palette (`reduce_colors` + `save_to_asset`), copie le rendu dans `pixellab.png`, importe dans `.aseprite` (calque `body`, palette `.gpl`). Si `asset_kind` finit par `_animation`, anime via Pixellab v3 (`animate_character` / `animate_object` / `animate_image`) puis finalise dans Aseprite (tags, timings ms, holds, ancre, anti-boil, boucle, export sheet/PNG/JSON). Trace tous les appels dans `pixellab-usage.json` (C6).
+- `PHASE 4 (report & PR)` : commit des seuls fichiers d'asset (`.aseprite`, sheet/PNG/JSON, aperçus ; aucun `.meta` en worktree), push, ouvre/met à jour la PR draft (`gh pr create --draft`, `Closes #<issue>`), écrit `pr.json`, `result.json` (`pr`, `branch`, `summary`) et `knowledge-proposals.json`.
+- Entrées : `issue`, `prompt`, `asset_kind` (défaut `character`), `source`, `style_ref`, `view` (défaut `side`), `size`, `palette` (défaut `rosy-42`), `max_cost` (défaut **15**, réserve de 5 pour review-fix si possible), `base_branch`, `feature`.
+- Sorties (`outputs`) : `pr.json`, `result.json`, `pixellab-usage.json`, `knowledge-proposals.json`.
 
-- Entrées : `issue`, `prompt`, `asset_kind`, `source`, `style_ref`, `view`, `size`, `palette`
-  (`rosy-42`), `max_cost` (défaut **10** générations par issue), `feature`.
-- Rendu final : c'est toujours celui de Pixellab, même si l'issue prescrit une grille ou un dessin à la main. Aseprite sert à la référence et aux retouches mineures ; `scripts/pixellab_fidelity.py` échoue si `fix` s'en écarte trop.
-- Budget Pixellab (C6) : `brief`, `generate_pixellab`, `animate` et `fix` écrivent `pixellab-usage.json`
-  (`balanceBefore`, `balanceAfter`, `generations`, `jobs`, `recordedAt`) ; le plafond de 10
-  générations, tous stages confondus, est rappelé dans leur policy. Le stage `report` additionne
-  les usages dans le corps de PR. Le daemon agrège et applique la réserve ; il n'appelle jamais
-  Pixellab.
-- Sorties : `pr.json`, `result.json`. La boucle lit `stages.verify.outputs.findings.fix_needed`.
+## art-review-fix-lite-sonnet (legacy : `skill/templates/legacy/art-review.yaml`, `art-fix.yaml`)
 
-## art-review-fix-lite-sonnet (legacy : templates/legacy/art-review.yaml, art-fix.yaml)
+Stage unique `executor` (agent `pixel-reviewer`, `provider: hermes-claude`, `model: medium`, `effort: medium`, skills `pixellab-pip`, `pixel-review`, `pixel-art`, `pixel-palette`, `pixel-animation`, `pixel-character`, `pixel-tileset`).
 
-Avocat du diable art, lecture seule. `prepare` (haiku : PR, critères, téléchargement des fichiers de
-la PR dans le dossier de stage) → `review` (sonnet, `pixel-reviewer` : `sprite_inspect`, `tag_list`,
-`lint` avec la palette, `anim_audit` par tag, `unity_validate`, `.meta` lu en texte : 16 PPU, Point,
-sans mipmap, compression none, conformité au brief et à la palette, défauts IA) → `verdict` (haiku).
-Entrées : `issue`, `pr`, `palette`. Sorties : `findings.json`, `review.md`, `verdict.json`, `result.json`.
+- `SETUP` : localise la PR (`pr`, sinon liée à `issue`, sinon PR ouverte de la branche), vérifie l'arbre propre (ignore `*.meta` et fichiers Unity Editor non suivis), `gh pr checkout <pr>`.
+- `fix_from: review` (défaut) :
+  - `PHASE 1 (review)` : lit critères et BIBLE, mesure les assets via Aseprite MCP (`sprite_inspect`, `tag_list`, `lint` avec `palette`, `anim_audit`, `unity_validate`), classe en `bloquant` vs `mineur` (import Unity / `.meta` reportés, jamais bloquants), inclut fils non résolus et commentaires humains.
+  - `PHASE 2 (fix)` : si aucun bloquant, saute phases 2 et 3 (`verdict: clean`, aucun commit/push). Sinon copie le PNG en `baseline.png`, applique la plus petite retouche Aseprite/Pixellab (pas de redessin à la main), vérifie `scripts/pixellab_fidelity.py --base baseline.png --final <png>`. Les mineurs sont listés sans être corrigés.
+  - `PHASE 3 (verify & publish)` : re-mesure Aseprite MCP, commit (`fix(art): ...`, sans `.meta`), push sur la branche de PR, répond/résout les fils corrigés, poste `art-fix-summary` et le commentaire de revue (`review.md`). Verdict `clean`, `fixed` ou `blocked`.
+- `fix_from: test` : lit uniquement les lignes en échec du dernier rapport `art-headless` (`test.json` / `report.md` / commentaire), fils non résolus et checks PR rouges (`gh pr checks`), corrige les défauts d'asset bloquants (jamais `.meta` ni scènes), `pixellab_fidelity.py`, commit, push, poste `art-fix-summary`. Verdict `fixed` ou `blocked` (jamais `clean`).
+- Entrées : `issue`, `pr`, `fix_from` (`review`|`test`), `palette` (`rosy-42`), `base_branch`, `max_cost` (15), `feature`.
+- Sorties (`outputs`) : `review-fix.json`, `result.json` (`verdict`, `pr`, `branch`, `pushed`, `findings`, `fixed`, `open`, `summary`), `pixellab-usage.json`, `knowledge-proposals.json`.
 
-## art-headless-lite-hydrogen (legacy : templates/legacy/art-import.yaml)
+## art-headless-lite-hydrogen et art-meta (legacy : `skill/templates/legacy/art-import.yaml`)
 
-Test Unity d'un asset. `prepare` (haiku) → `import` (sonnet : compile gate C1, `.meta` vérifiés et
-corrigés par le MCP Unity si l'importeur ne les applique pas, sprite placé dans une scène de test
-`Assets/Tests/Playtest/ArtImport.unity`, animation jouée au moins deux boucles, captures,
-console propre) → `report` (haiku). Entrées : `issue`, `pr`, `scene`. Sorties : `import.json`,
-`result.json`, `report.md`. Éditeur absent ou MCP muet : `blocked: unity-mcp`. Le verrou
-`unity-editor` (C3) est porté par l'étape du flow, pas par le template.
+- `art-headless-lite-hydrogen` : stage unique `executor` (agent `executor`, `provider: hermes-agy`, `model: medium`, `effort: medium`, skills `pixel-review`, `pixel-animation`, `pixel-palette`). Exécuté en worktree sans éditeur Unity ni Unity MCP.
+  - `PHASE 1 (prepare)` : vérifie `Assets/`, localise la PR, `git fetch` + `git merge --ff-only` (sinon `blocked: branch-diverged`), lit `CA-n`, liste `deferred` de la dernière revue, `.png`/`.aseprite` et rendus Pixellab.
+  - `PHASE 2 (test & meta)` : vérifie `.png`/`.aseprite` et mesures Aseprite MCP (`sprite_inspect`, `tag_list`, `lint`, `unity_validate`, `palette_get`), `scripts/pixellab_fidelity.py` (exit 1 = `minor`), puis `scripts/unity_meta.py --repo . --base origin/<base>` (`meta.json`) ; commit et push par nom des seuls `.meta` créés (`chore(art): .meta générés sans éditeur`). Critères Unity-only marqués `deferred`.
+  - `PHASE 3 (report)` : écrit `test.json`, `report.md`, `result.json` (`passed`, `pr`, `failed`, `deferred`, `report`, `blocked`), `knowledge-proposals.json`.
+  - Entrées : `issue`, `pr`, `feature`. Sorties (`outputs`) : `test.json`, `meta.json`, `report.md`, `result.json`, `knowledge-proposals.json`.
+- `art-meta` : stage unique `meta` (agent `executor`, `provider: hermes-claude`, `model: low`, `effort: low`), appelé dans `game-art-lite` et `game-bug-art-lite` pour créer et pousser les `.meta` manquants via `scripts/unity_meta.py` sans test ni revue. Entrées : `issue`, `pr`, `base_branch`, `feature`. Sorties (`outputs`) : `result.json` (`created`, `pushed`, `errors`, `skipped`), `meta.json`.
 
-## map-produce-lite-hydrogen (legacy : templates/legacy/map-produce.yaml)
+## map-produce-lite-hydrogen (legacy : `skill/templates/legacy/map-produce.yaml`)
 
-Suit `map-create`. `prepare` (haiku : issue, BIBLE par index, état de départ, branche
-`map/<n>-<slug>`) → `graph` (opus, `map-world-design` : `world_graph.json` étendu,
-`validate_graph.py` à zéro FAIL avant toute géométrie) → `rooms` (opus, `map-room-design` puis
-`ldtk` : un brief par salle, blockout, gameplay, détail, rendu PNG et `room_metrics.py` à chaque
-passe, 3 itérations par salle) → `report` (haiku : `room_metrics.py --all --graph`,
-`validate_graph.py --ldtk`, `ldtk validate`, rendus monde et salles, commit, push, PR draft). Un
-FAIL restant bloque la livraison. Le `.ldtk` n'est modifié que par le CLI du skill `ldtk`. La PR
-liste « À câbler dans Unity » (règles U1 à U6 de `unity-import.md`) et rappelle de rouvrir LDtk et de
-sauver (Ctrl+S). Entrées : `issue`, `prompt`, `ldtk_file`, `graph_file`. Sorties : `graph.json`,
-`rooms.json`, `metrics.txt`, `pr.json`, `result.json`.
+Stage unique `executor` (agent `executor`, `provider: hermes-agy`, `model: medium`, `effort: medium`, skills `map-create`, `map-world-design`, `map-room-design`, `ldtk`, `ldtk-delete`).
 
-## map-review-fix-lite-sonnet (legacy : templates/legacy/map-review.yaml, map-fix.yaml)
+- `SETUP` : vérifie `Assets/` et `ProjectSettings/`, lit `prompt` ou l'issue, lit la BIBLE par index (`00_INDEX`, sections touchées de `01_canon` et `06_maps_biomes`), baseline `ldtk.py summary` et `validate_graph.py`, crée `map/<n>-<slug>` si sur la branche de base.
+- `PHASE 1 (graph)` : `map-world-design` sur `graph_file`, `validate_graph.py` jusqu'à zéro FAIL avant toute géométrie.
+- `PHASE 2 (rooms)` : `map-room-design` + CLI `ldtk.py` (briefs `Docs/MapDesign/briefs/<room>.md`, blockout, gameplay, détail, calibrés sur `map-create/references/constants.md`), `room_metrics.py` et `ldtk.py render <room> --grid` après chaque passe, `r1lint.py` si présent (max 3 itérations/salle).
+- `PHASE 3 (verify, commit, draft PR)` : `room_metrics.py --all --graph`, `validate_graph.py --ldtk`, `ldtk.py validate` dans `metrics.txt` (tout FAIL restant = `blocked` sans PR) ; rendus `--world` et par salle dans `Docs/MapDesign/renders/` ; commit des seuls fichiers map (`feat(map): ...`), push, PR draft (table des salles, « À câbler dans Unity » U1-U6, rappel fermer/rouvrir LDtk + Ctrl+S).
+- Entrées : `issue`, `prompt`, `ldtk_file` (`Assets/MAP_LDTK/Map1.ldtk`), `graph_file` (`Docs/MapDesign/world_graph.json`), `base_branch`, `feature`.
+- Sorties (`outputs`) : `pr.json`, `metrics.txt`, `result.json` (`pr`, `branch`, `summary`), `knowledge-proposals.json`.
 
-Trois axes calculés par script, pas déclarés : solvabilité (`validate_graph.py --ldtk`, pas de
-softlock, verrous vus avant leur clé), sauts calibrés sur le mouvement du joueur (`room_metrics.py`,
-`r1lint.py`, constantes de `map-create/references/constants.md` : saut 6,7 cellules, portée 11,4,
-13,2 avec le coyote, double saut 13,3, dash 8, saut mural 9,6 ; ouvertures de porte de 4 à 8
-cellules), cohérence BIBLE (règle `04_regle_de_conflit`). Puis les critères de l'issue. Sorties :
-`findings.json`, `review.md`, `verdict.json`.
+## map-review-fix-lite-sonnet (legacy : `skill/templates/legacy/map-review.yaml`, `map-fix.yaml`)
 
-## map-headless-lite-hydrogen (legacy : templates/legacy/map-test.yaml)
+Stage unique `executor` (agent `executor`, `provider: hermes-claude`, `model: medium`, `effort: medium`, skills `map-create`, `map-world-design`, `map-room-design`, `ldtk`, `ldtk-delete`).
 
-`prepare` (haiku : salles touchées, chemins critiques calculés depuis `world_graph.json` en
-respectant `requiert`, sondes et commandes du jeu) → `import` (sonnet : compile gate C1, réimport du
-`.ldtk`, salles présentes dans la scène, console) → `test` (sonnet : un scénario C2 par chemin
-critique dans `Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json`, joué par
-`PlaytestBridge.Run`, résultats `.aidp/playtest/results/`) → `report` (haiku : `result.json`,
-commit et push des seuls fichiers de scénario). Une sonde ou commande absente du jeu est « non
-testable » et fait échouer `passed` si elle couvre un critère. Entrées : `issue`, `pr`, `scene`,
-`ldtk_file`, `graph_file`.
+- `SETUP` : vérifie `Assets/` et `ProjectSettings/`, localise la PR, vérifie branche PR et arbre propre (ignore `*.meta` et fichiers Unity Editor non suivis).
+- `fix_from: review` (défaut) :
+  - `PHASE 1 (review)` : lit issue, diff PR, BIBLE (`00_INDEX`, `01_canon`, `06_maps_biomes`), fils non résolus et commentaires. Exécute `validate_graph.py --ldtk`, `room_metrics.py --all --graph`, `ldtk.py validate`, `r1lint.py` (si présent). Contrôle solvabilité, calibration sauts/portes (6,7 / 11,4 / 13,2 / 13,3 / 8 / 9,6 cellules, portes 4-8 cellules), cohérence BIBLE, critères `CA-n`. Classe en `blocking` vs `minor` (`.meta` / import Unity reportés).
+  - `PHASE 2 (fix)` : si aucun bloquant, `verdict: clean` sans commit/push. Sinon corrige chaque bloquant (graphe puis salles via CLI `ldtk`), re-valide (tout FAIL restant = `blocked` sans push), met à jour les rendus PNG, commit (`fix(map): ...`), push, résout les fils, poste `<!-- map-fix-summary -->`. Verdict `fixed` ou `blocked`.
+- `fix_from: test` : lit uniquement les échecs du dernier `map-headless` (`report.md` / `test.json` / commentaire) et checks PR rouges (`gh pr checks`), corrige les fichiers map (sans Unity), re-valide, commit, push, poste `<!-- map-fix-summary -->`. Verdict `fixed` ou `blocked` (jamais `clean`).
+- Entrées : `issue`, `pr`, `fix_from` (`review`|`test`), `base_branch`, `feature`.
+- Sorties (`outputs`) : `review-fix.json`, `result.json` (`verdict`, `pr`, `branch`, `pushed`, `findings`, `fixed`, `open`, `summary`), `knowledge-proposals.json`.
 
-## doc-write-lite-sonnet et doc-review-fix-lite-hydrogen (legacy : templates/legacy/doc-*.yaml)
+## map-headless-lite-hydrogen (legacy : `skill/templates/legacy/map-test.yaml`)
 
-`doc-write` : `prepare` (haiku : plan de lecture par `00_INDEX`) → `write` (sonnet : édition de
-`.claude/BIBLE/`, `Docs/`, ROADMAP ; `01_canon` gagne, puis le document propriétaire ; une
-contradiction est notée dans `99_revue_critique/`, jamais effacée ; section « Questions ouvertes »
-conservée) → `report` (haiku : commit, push, PR draft). `doc-review` : `prepare` → `review` (sonnet :
-canon, conventions d'identifiants et marquages d'état, chiffres, structure, liens, critères) →
-`verdict`. Pas de test Unity.
+Stage unique `executor` (agent `executor`, `provider: hermes-agy`, `model: medium`, `effort: medium`, skills `map-world-design`, `map-room-design`, `ldtk`). Headless en worktree, sans éditeur Unity ni PlaytestDriver.
 
-## Correction lite (*-review-fix-lite-*) et legacy (templates/legacy/*-fix.yaml)
+- `PHASE 1 (prepare & sync)` : vérifie `Assets/`, localise PR, `git fetch` + `git merge --ff-only` (sinon `blocked: branch-diverged`), lit `CA-n`, identifie les salles touchées (`ldtk.py summary` vs `origin/<base>`), repère `graph_file` et `Docs/MapDesign/tools/*.py`.
+- `PHASE 2 (test & meta)` : (1) JSON check + `ldtk.py validate`, (2) `validate_graph.py --ldtk`, (3) `room_metrics.py --level <room> --graph` par salle touchée + `r1lint.py` si présent, (4) rendus PNG (`ldtk.py render --grid`) et `show <room>` (inspection jusqu'à 5 PNG), (5) évaluation `CA-n` (`ok`, `ko`, `deferred` si Unity requis, `minor`), (6) `scripts/unity_meta.py` (`meta.json`), commit et push des `.meta` créés par nom (`chore(map): .meta générés sans éditeur`).
+- `OUTPUT` : écrit `test.json`, `meta.json`, `report.md`, `result.json` (`passed`, `pr`, `rooms`, `failed`, `deferred`, `report`, `blocked`), `knowledge-proposals.json`.
+- Entrées : `issue`, `pr`, `ldtk_file`, `graph_file`, `feature`. Sorties (`outputs`) : `test.json`, `meta.json`, `report.md`, `result.json`, `knowledge-proposals.json`.
 
-Correction d'une PR après une revue `need-fix` (ou un test KO). `prepare` (haiku : PR, branche,
-constats ❌/⚠️ de la dernière revue et fils non résolus, tour de correction, rapport du tour précédent) → `plan` (opus, lecture seule) → `fix` (sonnet) : commit
-sur la branche de la PR, push sans force, réponse sur chaque fil, un commentaire `<route>-fix-summary`.
-Aucun Unity ; la PR reste en draft (`ready` et fusion = le flow). Jamais d'assouplissement d'un critère.
+## audio-produce-lite-hydrogen et audio-review-fix-lite-sonnet
 
-- Entrées : `issue`, `pr`, `feature` ; `fix_from: review|test` (défaut `review`) pour `art-fix` et
-  `map-fix` (`test` = échecs du dernier rapport `art-import` / `map-test`). `doc-fix` : revue seule.
-- `art-fix` (agent `pixel-fixer`) : corrige à la main dans Aseprite, re-mesure (`lint`, `anim_audit`,
-  `unity_validate`), exporte pour Unity ; Pixellab limité aux appels gratuits et aux nettoyages à
-  0,1 génération dans le plafond de 10 ; `pixellab-usage.json` (C6) si Pixellab est appelé.
-- `map-fix` : graphe par `map-world-design` (`validate_graph.py` à zéro FAIL), salles par
-  `map-room-design` et le CLI `ldtk` (`room_metrics.py`, rendus PNG) ; un FAIL restant bloque le push.
-- `doc-fix` : alignement sur `01_canon` puis le document propriétaire, contradiction notée dans
-  `99_revue_critique/`, coherence checks de `doc-write`.
-- Sortie : `result.json` `{pr, branch, summary, pushed}` ; `fix.json` porte le détail. Aucun constat
-  ouvert : `pushed: false`, rien posté.
+- `audio-produce-lite-hydrogen` : stage unique `executor` (agent `audio-producer`, `provider: hermes-agy`, `model: medium`, `effort: medium`). Toolkit local gratuit (`D:/AIDP/skill/audio/aidp_audio.py`), aucun appel Pixellab ; les agents ne peuvent pas écouter (validation humaine à l'oreille au merge). Phases : `(1) PREPARE` (branche `audio/<issue>-<slug>`), `(2) BRIEF` (`audio_kind` `music|music_loop|sfx`, cible `Assets/Audio/Music/<name>.mp3` + `.loop.json` ou `Assets/Audio/SFX/<name>.wav`, `brief.json`, `audio-brief.md`), `(3) GENERATE` (`compose.py` en stage dir, rendu, `aidp_audio.py measure` max 3 rendus : peak <= -1 dBFS, sans clipping, `loop_seam_jump`, `generation.json`, `pixellab-usage.json` à `generations: 0`), `(4) REPORT` (commit des seuls fichiers audio et `.loop.json` sans `.meta`, push, PR draft), `(5) OUTPUT` (`pr.json`, `result.json`, `knowledge-proposals.json`). Entrées : `issue`, `prompt`, `audio_kind`, `style`, `bpm`, `length_s`, `seconds`, `max_cost` (20), `base_branch`, `feature`. Sorties (`outputs`) : `brief.json`, `audio-brief.md`, `compose.py`, `generation.json`, `pixellab-usage.json`, `pr.json`, `result.json`, `knowledge-proposals.json`.
+- `audio-review-fix-lite-sonnet` : stage unique `executor` (agent `executor`, `provider: hermes-claude`, `model: medium`, `effort: medium`, `fix_from: review`). `SETUP` (PR, branche PR, arbre propre), `PHASE 1 (review)` (diff PR, fils/commentaires, `CA-n`, formats, `.loop.json`, absence de `.meta` ou `compose.py` dans le repo, `aidp_audio.py measure`), `PHASE 2 (fix)` (si aucun bloquant -> `verdict: clean` sans commit/push ; sinon corrige via `compose.py` en stage dir, re-mesure max 3 rendus, commit `fix(audio): ...`, push, commentaire `<!-- audio-fix-summary -->`), `OUTPUT` (`review-fix.json`, `result.json`). Entrées : `issue`, `pr`, `fix_from`, `base_branch`, `feature`. Sorties (`outputs`) : `review-fix.json`, `result.json`.
 
-### Étape `plan` (`templates/legacy/art-fix.yaml`, `map-fix.yaml`, `doc-fix.yaml`, `unity-fix.yaml`)
+## doc-write-lite-sonnet et doc-review-fix-lite-hydrogen (legacy : `skill/templates/legacy/doc-*.yaml`)
 
-Entre `prepare` et `fix`, `plan` (opus, agent `planner`, `stage_dir_only`, lecture seule : aucune édition,
-aucun git qui écrit, aucune écriture GitHub) produit `plan.md` et `fix-plan.json`
-`{steps: [{finding_ids, files, change, verification}], risks, out_of_scope}`. Entrées : constats de la
-revue, diff de la PR, issue et critères, mémoire C10 (`--stage plan`) et, dès le 2e tour,
-`context.previous_fix` (dernier commentaire `<route>-fix-summary` et ses lignes ⏸️). Chaque constat
-bloquant ou majeur a au moins une étape (fichier exact, symbole ou asset, changement précis, vérification) ;
-un constat à ne pas corriger (faux positif, hors périmètre) est dans `out_of_scope` avec sa raison. Au
-2e tour le plan explique pourquoi le tour précédent a échoué et change d'approche. Sans constat ouvert,
-plan vide. `art-fix` : le plan ne prévoit que des retouches mineures du rendu Pixellab ; un besoin de
-redessin va dans `out_of_scope`.
+`doc-write` : `prepare` (haiku : plan de lecture par `00_INDEX`) → `write` (sonnet : édition de `.claude/BIBLE/`, `Docs/`, ROADMAP ; `01_canon` gagne, puis le document propriétaire ; une contradiction est notée dans `99_revue_critique/`, jamais effacée ; section « Questions ouvertes » conservée) → `report` (haiku : commit, push, PR draft). `doc-review` : `prepare` → `review` (sonnet : canon, conventions d'identifiants et marquages d'état, chiffres, structure, liens, critères) → `verdict`. Pas de test Unity.
 
-`fix` reçoit le plan (`needs: [prepare, plan]`), le suit étape par étape, sans élargir le périmètre, et
-rend compte de chaque étape dans `fix.json` `plan_steps: [{index, finding_ids, status done|skipped, reason}]`.
-Contrats de sortie (`result.json`, signaux) inchangés.
+## Correction lite (`*-review-fix-lite-*`) et legacy (`skill/templates/legacy/*-fix.yaml`)
+
+En lite (`*-review-fix-lite-*`), un seul stage `executor` enchaîne revue et correction des seuls constats bloquants dans le même run (pas de stages `prepare`, `plan`, `fix` séparés ; aucun Unity ; la PR reste en draft). Les anciens pipelines multi-stages (`prepare` → `plan` lecture seule → `fix`, `skill/templates/legacy/*-fix.yaml`) sont archivés dans `skill/templates/legacy/` et non chargés par le daemon.
 
 ## Flows : qui appelle quoi
 
-Deux voies (contrat C13). **Voie de dev**, en parallèle : `game-full-lite-sonnet`, `game-art-lite`, `game-map-lite` tournent en
-**worktree** (`workspace` par défaut), sans éditeur Unity. Claim (`aidp:in-progress`) → `git.worktree` →
-`git.branch` → produire (`pushes: true`, branche et PR draft poussées) → revue-correction (`aidp:review`, `*-review-fix-lite-*`, `gh.issue_comment` du verdict) →
-**stop** : `ticket.to_test` (label `aidp:to-test` et phase `to-test` du ticket) → `worktree.remove`, le flow
-finit `done`. Les stages de dev ne lancent ni compile gate C1 ni tests C8 (`verification.compile =
-"deferred"`, `unity-verify.md` §0.0).
+Deux voies (contrat C13). **Voie de dev**, en parallèle en **worktree** sans éditeur Unity :
 
-**Voie de test**, une issue à la fois par projet : le dispatcher lance le `test_flow` de la route
-(`routing.yaml`) quand la voie est libre (`dispatcher.test_slots`, 1). `game-test-code-lite-sonnet` (`workspace: project`, éditeur Unity ouvert) et `game-test-art-lite`, `game-test-map-lite` (headless, en worktree). Dans `workspace: project`, `git.checkout` (`checkout`) exige un checkout propre, sinon `blocked: dirty-checkout`. Ensuite : boucle test (`aidp:testing`, test, commentaire, correction avec `fix_from: test` si `passed == false` ou checks PR rouges) → `gh.pr_ready`
-→ `aidp:awaiting-merge` → `merge-review-lite-*` → `merge_approval` humain → `gh.merge` → `aidp:done`.
+- `game-art-lite` et `game-map-lite` : `claim` (`aidp:in-progress`) → `worktree` → `branch` → `produce` (`*-produce-lite-hydrogen`, `pushes: true`, PR draft) → `review_label` (`aidp:review`) → `review_fix` (`*-review-fix-lite-sonnet`, `fix_from: review`) → `review_fix_comment` (verdict ni `clean` ni `fixed` : `aidp:blocked` + `fail` `kind: business`) → `meta` (`art-meta`, route `art` uniquement) → `to_test` (`ticket.to_test`) → `clean` (`worktree.remove`).
+- `game-audio-lite` (pas de voie de test Unity) : après `review_fix` et `review_fix_comment`, `ready` (`gh.pr_ready`) → `checks` (`pr.checks`) → `merge_review` (`merge-review-lite-sonnet`, avis seul posté sur la PR) → `await` (`aidp:awaiting-merge`) → `policy` (`approvals.check`) → `merge_approval` (validation humaine à l'écoute) → `merge_loop` (`merge-conflict` / `gh.merge`) → `done` → `clean`.
 
-**Verrou** : un run `workspace: project` tient la ressource `unity-editor:<projet>` de sa première
-étape (`git.checkout`) jusqu'au retour (`git.restore`, ou fin du run). Un second flow de test reste en
-`waiting_external` (`resource:unity-editor`) sur son `git.checkout`. Les étapes n'ont pas de clé
-`resource:` ; les stages ne changent jamais de branche. `game-doc-lite` reste en worktree jusqu'au merge (pas d'Unity).
+**Voie de test**, une issue à la fois par projet (`dispatcher.test_slots: 1`) : `game-test-code-lite-sonnet` tourne en `workspace: project` (avec verrou `unity-editor` et éditeur Unity), tandis que `game-test-art-lite` et `game-test-map-lite` tournent **headless en worktree** (pas d'`editor-sync`, aucune étape `bug`).
+
+- `game-test-art-lite` et `game-test-map-lite` : `worktree` → `branch` → `test_label` (`aidp:testing`) → boucle `verify_loop` (`max: 5`, `max_fix_rounds: 4`) : `test` (`*-headless-lite-hydrogen`) + `test_comment` → si `passed == true`, `ready` (`gh.pr_ready`) et `checks` (`pr.checks`) → si `passed == false` ou `checks == false`, `fix` (`*-review-fix-lite-sonnet`, `fix_from: test`). Si KO après `max_fix_rounds` ou verdict inconnu : `aidp:blocked` + `fail` `kind: business` (aucune création d'issue bug). Si `passed == true` et `checks == true` : `await` (`aidp:awaiting-merge`) → `merge_review` (`merge-review-lite-sonnet`, avis seul posté sur la PR) → `policy` (`approvals.check`) → `merge_approval` (humain) → `merge_loop` → `done` → `clean`.
+
+**Voie bug** (`game-bug-art-lite`, `game-bug-map-lite`) : branche `fix/` depuis la branche parente `feat/`, `produce` → `review_fix` (`fix_from: review`) → `meta` (`art-meta` pour `art`) → `ready` → `await` → `policy` → `merge_approval` (humain si branche par défaut) → `merge_loop` → `done` → `close` (`gh.issue_close`) → `clean`.
+
+**Verrou** : un run `workspace: project` tient la ressource `unity-editor:<projet>` de sa première étape (`git.checkout`) jusqu'au retour (`git.restore`, ou fin du run). Un second flow de test reste en `waiting_external` (`resource:unity-editor`) sur son `git.checkout`. Les étapes n'ont pas de clé `resource:` ; les stages ne changent jamais de branche. `game-doc-lite` reste en worktree jusqu'au merge (pas d'Unity).
 
 | Voie de dev | Produire | Revue / correction | Fin | Voie de test (`test_flow`) | Test ⇄ correction |
 |---|---|---|---|---|---|
 | `game-full-lite-sonnet` | `unity-implement-lite-sonnet` | `unity-review-fix-lite-hydrogen` | `to-test` | `game-test-code-lite-sonnet` | `unity-test-lite-sonnet` ⇄ `unity-review-fix-lite-sonnet` |
-| `game-art-lite` | `art-produce-lite-hydrogen` | `art-review-fix-lite-sonnet` | `to-test` (+ `art-meta`) | `game-test-art-lite` | `art-headless-lite-hydrogen` ⇄ `art-review-fix-lite-sonnet` (sans éditeur, `.meta` créés par `art-meta` / `scripts/unity_meta.py`) |
-| `game-audio-lite` | `audio-produce-lite-hydrogen` (`audio-director`, `audio-producer`; copier `agents/audio-*.md` dans `~/.claude/agents` comme `pixel-*`) | `audio-review-fix-lite-sonnet` | merge | aucun | aucun |
-| `game-map-lite` | `map-produce-lite-hydrogen` | `map-review-fix-lite-sonnet` | `to-test` | `game-test-map-lite` | `map-headless-lite-hydrogen` ⇄ `map-review-fix-lite-sonnet` (sans éditeur) |
+| `game-art-lite` | `art-produce-lite-hydrogen` | `art-review-fix-lite-sonnet` | `to-test` (+ `art-meta`) | `game-test-art-lite` | `art-headless-lite-hydrogen` ⇄ `art-review-fix-lite-sonnet` (headless, `.meta` créés par `art-meta` / `scripts/unity_meta.py`) |
+| `game-audio-lite` | `audio-produce-lite-hydrogen` (`audio-producer`) | `audio-review-fix-lite-sonnet` | merge | aucun | aucun |
+| `game-map-lite` | `map-produce-lite-hydrogen` | `map-review-fix-lite-sonnet` | `to-test` | `game-test-map-lite` | `map-headless-lite-hydrogen` ⇄ `map-review-fix-lite-sonnet` (headless, `.meta` créés par `scripts/unity_meta.py`) |
 | `game-doc-lite` | `doc-write-lite-sonnet` | `doc-review-fix-lite-hydrogen` | merge | aucun | aucun |
 
 Boucle épuisée : l'`until` de chaque boucle s'arrête aussi à `settings.max_*_rounds` (une boucle arrêtée par `max` seul escalade le run aussitôt et rien ne s'exécute après), puis label `aidp:blocked` et `fail` avec `kind: business` : le run finit `escalated` (sans `kind`, `failed`). Le dernier tour `need-fix` est corrigé mais pas re-revu : issue bloquée, un humain regarde. Le daemon passe `issue`, `track` et `route` aux pipelines (ticket GitHub) : aucun `with: { issue }` dans les flows. Le verrou (C3) est tenu par le run (`workspace: project`), jamais par le template. Les labels sont
