@@ -3,6 +3,7 @@ import { apiGet } from '../../api/client'
 import { f2Keys } from '../../api/f2Keys'
 import { apiSend, retryOptional } from '../../api/send'
 import type { Memory, MemoryPatch, RagHit, ReindexResult } from '../../api/types/memory'
+import { useActiveProjectParam } from '../../components/ProjectSelector'
 import { asList } from '../../lib/format'
 
 export interface MemoryFilter {
@@ -11,62 +12,75 @@ export interface MemoryFilter {
   q: string
 }
 
-function queryString(params: Record<string, string>): string {
+function queryString(params: Record<string, string | null | undefined>): string {
   const search = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) if (value !== '') search.set(key, value)
+  for (const [key, value] of Object.entries(params)) if (value) search.set(key, value)
   const text = search.toString()
   return text === '' ? '' : `?${text}`
 }
 
 /** `GET /api/memory?status=&kind=&q=` (C11, P6). `SSE memory.*` invalidates the `['memory']` family. */
 export function useMemories(filter: MemoryFilter) {
+  const { project, ready } = useActiveProjectParam()
   return useQuery({
-    queryKey: f2Keys.memoryList(filter.status, filter.kind, filter.q),
-    queryFn: ({ signal }) => apiGet<unknown>(`/memory${queryString({ ...filter })}`, signal),
+    queryKey: f2Keys.memoryList(filter.status, filter.kind, filter.q, project),
+    queryFn: ({ signal }) => apiGet<unknown>(`/memory${queryString({ ...filter, project })}`, signal),
     select: (body) => asList<Memory>(body),
+    enabled: ready,
     retry: retryOptional,
   })
 }
 
 /** Number of proposals waiting for approval: the sidebar badge. */
 export function useProposedCount() {
+  const { project, ready } = useActiveProjectParam()
   return useQuery({
-    queryKey: f2Keys.memoryProposed,
-    queryFn: ({ signal }) => apiGet<unknown>('/memory?status=proposed', signal),
+    queryKey: f2Keys.memoryProposed(project),
+    queryFn: ({ signal }) => apiGet<unknown>(`/memory${queryString({ status: 'proposed', project })}`, signal),
     select: (body) => asList<Memory>(body).length,
+    enabled: ready,
     retry: retryOptional,
   })
 }
 
 /** `GET /api/rag/search?q=&source=&budget=`; runs only once a query was submitted. */
 export function useRagSearch(q: string, source: string) {
+  const { project, ready } = useActiveProjectParam()
   return useQuery({
-    queryKey: f2Keys.ragSearch(q, source),
-    queryFn: ({ signal }) => apiGet<unknown>(`/rag/search${queryString({ q, source })}`, signal),
+    queryKey: f2Keys.ragSearch(q, source, project),
+    queryFn: ({ signal }) => apiGet<unknown>(`/rag/search${queryString({ q, source, project })}`, signal),
     select: (body) => ((body as { hits?: RagHit[] } | null)?.hits ?? []),
-    enabled: q.trim() !== '',
+    enabled: ready && q.trim() !== '',
     retry: retryOptional,
   })
 }
 
-function useMemoryMutation<V>(send: (value: V) => Promise<unknown>) {
+function useMemoryMutation<V>(send: (value: V, project: string | null) => Promise<unknown>) {
+  const { project } = useActiveProjectParam()
   const client = useQueryClient()
   return useMutation({
-    mutationFn: send,
+    mutationFn: (value: V) => send(value, project),
     onSuccess: () => client.invalidateQueries({ queryKey: f2Keys.memory }),
   })
 }
 
-export const useApprove = () => useMemoryMutation((id: string) => apiSend('POST', `/memory/${encodeURIComponent(id)}/approve`))
-export const useArchive = () => useMemoryMutation((id: string) => apiSend('POST', `/memory/${encodeURIComponent(id)}/archive`))
+export const useApprove = () =>
+  useMemoryMutation((id: string, project) => apiSend('POST', `/memory/${encodeURIComponent(id)}/approve${queryString({ project })}`))
+export const useArchive = () =>
+  useMemoryMutation((id: string, project) => apiSend('POST', `/memory/${encodeURIComponent(id)}/archive${queryString({ project })}`))
 export const useMerge = () =>
-  useMemoryMutation(({ id, into }: { id: string; into: string }) => apiSend('POST', `/memory/${encodeURIComponent(id)}/merge`, { into }))
+  useMemoryMutation(({ id, into }: { id: string; into: string }, project) =>
+    apiSend('POST', `/memory/${encodeURIComponent(id)}/merge${queryString({ project })}`, { into }),
+  )
 export const useEditMemory = () =>
-  useMemoryMutation(({ id, patch }: { id: string; patch: MemoryPatch }) => apiSend('PATCH', `/memory/${encodeURIComponent(id)}`, patch))
+  useMemoryMutation(({ id, patch }: { id: string; patch: MemoryPatch }, project) =>
+    apiSend('PATCH', `/memory/${encodeURIComponent(id)}${queryString({ project })}`, patch),
+  )
 
 /** `POST /api/rag/reindex`. */
 export function useReindex() {
-  return useMutation({ mutationFn: () => apiSend<ReindexResult | undefined>('POST', '/rag/reindex') })
+  const { project } = useActiveProjectParam()
+  return useMutation({ mutationFn: () => apiSend<ReindexResult | undefined>('POST', `/rag/reindex${queryString({ project })}`) })
 }
 
 /** `path:L12-30`, from `lines` as `[12, 30]` or `"12-30"`; the bare path when there is none. */

@@ -57,6 +57,7 @@ export function useTicket(key: string) {
   return useQuery({
     queryKey: f1Keys.ticket(key),
     queryFn: ({ signal }) => apiGet<TicketDetail>(`/tickets/${encodeURIComponent(key)}`, signal),
+    retry: (failures, error) => !isNotFound(error) && failures < 2,
   })
 }
 

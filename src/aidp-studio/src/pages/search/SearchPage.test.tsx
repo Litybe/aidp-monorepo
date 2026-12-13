@@ -57,4 +57,15 @@ describe('SearchPage', () => {
     expect(screen.getAllByText('time').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByRole('complementary', { name: 'Filtres de recherche' })).toBeInTheDocument()
   })
+
+  it('shows a clear French message when the daemon returns 404', async () => {
+    mockApi({
+      'GET /terminals': { body: { items: [] } },
+      'GET /sessions/search?q=test&limit=20': { status: 404, body: { error: 'session not found' } },
+    })
+    renderPage(SearchPage)
+    const input = await screen.findByRole('searchbox', { name: 'Rechercher dans l’historique des sessions' })
+    fireEvent.change(input, { target: { value: 'test' } })
+    expect(await screen.findByText('Recherche indisponible : daemon à mettre à jour')).toBeInTheDocument()
+  })
 })
