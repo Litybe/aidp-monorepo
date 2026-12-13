@@ -104,9 +104,8 @@ fn an_empty_agent_type_falls_back_to_the_generic_agent() {
 #[test]
 fn an_empty_agent_type_is_silent_outside_a_known_project() {
     let (ws, _) = prepared();
-    let elsewhere = ws.child("elsewhere");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    let output = hook(&ws, &payload(&elsewhere.to_string_lossy(), ""), false);
+    let missing = ws.child("nowhere").to_string_lossy().to_string();
+    let output = hook(&ws, &payload(&missing, ""), false);
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stdout.is_empty());
 }
