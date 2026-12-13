@@ -28,7 +28,7 @@ type Clock = Box<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 /// Creates, reviews and retires the memories of projects.
 pub struct MemoryManager<'a> {
     pub(crate) store: &'a MemoryStore,
-    clock: Clock,
+    pub(crate) clock: Clock,
 }
 
 impl<'a> MemoryManager<'a> {
