@@ -54,7 +54,7 @@ démarrer le Workflow, et vous relayer les questions.
 
 | Terme | Définition |
 |---|---|
-| **Template** | Un fichier YAML dans `templates/` qui décrit une pipeline : ses inputs, ses stages, ses gates. Ex. `dev-unity`, `pixelart`, `dev-aidp`. |
+| **Template** | Un fichier YAML dans `templates/` qui décrit une pipeline : ses inputs, ses stages, ses gates. Ex. `unity-implement-lite-sonnet`, `art-produce-lite-hydrogen`, `dev-aidp`. |
 | **Run** | Une exécution d'un template sur une cible donnée. Identifiée par un `run_id` (`YYYYMMDD-HHMMSS-xxxx`). Ses artefacts vivent dans le vault Obsidian, sous `<vault>/Pipelines/<repo>/<feature>/<run_id>/` — tous les runs d'une même feature sont regroupés sous `<feature>`. |
 | **Vault** | Le vault Obsidian où atterrit **tout** ce que les pipelines produisent (`D:/AIDP/Vault` dans le profil gamedev). Voir §9. |
 | **Stage** | Une étape de la pipeline, exécutée par un sous-agent. Produit des artefacts déclarés (ex. `plan.md`, `findings.json`). |
@@ -109,14 +109,12 @@ attendu (pas de CI dans ce profil).
 La commande principale est **`/run-pipeline-v7 [template] [cible]`** :
 
 ```
-/run-unity-dev-pipeline 42                 # dev-unity, review-unity puis fix-review-unity sur l'issue #42
-/run-pixelart-pipeline 43                  # pixelart sur l'issue d'asset #43
-/run-pipeline-v7 dev-unity 42              # une seule pipeline
-/run-pipeline-v7 knowledge-init .          # amorcer la base de connaissance du projet
-/run-pipeline-v7 dev-aidp                  # faire évoluer aidp (depuis D:\AIDP\src\aidp)
+/run-pipeline-v7 unity-implement-lite-sonnet 42   # implémentation code Unity sur l'issue 42
+/run-pipeline-v7 knowledge-init .                  # amorcer la base de connaissance du projet
+/run-pipeline-v7 dev-aidp                          # faire évoluer aidp (depuis D:\AIDP\src\aidp)
 ```
 
-Les phrases naturelles fonctionnent aussi : *« lance la pipeline v7 dev-unity sur l'issue 42 »*.
+Les phrases naturelles fonctionnent aussi : *« lance la pipeline v7 unity-implement-lite-sonnet sur l'issue 42 »*.
 
 Si vous omettez le template ou la cible, Claude vous les demandera (il ne les devine **jamais**).
 Il vous demandera aussi la valeur des inputs à choix multiples (ex. le `track`), avec le défaut
@@ -162,22 +160,24 @@ périmètre d'écriture.
 
 ### Vue d'ensemble
 
+Les anciens templates et flows archivés vivent dans `templates/legacy/` et `templates/legacy/flows/` (ignorés par la découverte et `validate --all`).
+
 | id | Cible / inputs clés | À utiliser pour | Gates |
 |---|---|---|---|
-| `dev-unity` | `issue?` + `prompt?` + `feature?` + `playtest?` | Plan → implémentation → PR draft → test dans l'éditeur Unity (MCP Unity + computer use) → corrections du playtest. | — |
-| `review-unity` | `issue?` + `pr?` + `feature?` | Review Unity de la PR : toute l'issue est-elle faite (CA, tests, actions manuelles, preuves de playtest), puis le code. Commentaires inline si corrections, sinon rapport de vérification complet. | — |
-| `fix-review-unity` | `issue?` + `pr?` + `feature?` + `playtest?` + `mark_ready?` | Corrige les commentaires de review ouverts, re-teste dans l'éditeur, passe la PR en ready. `/run-unity-dev-pipeline <issue>` enchaîne les trois. | — |
-| `unity-implement` | `issue?` + `prompt?` + `track?` (`standard` / `bug`) + `feature?` | Route code, sans playtest : prepare → (repro, si `bug`) → plan → implement + tests EditMode + compile gate → report. PR draft `Closes #n`. Sorties `pr`, `branch`, `summary`. | — |
-| `unity-review` | `issue?` + `pr?` + `feature?` | Revue avocat du diable : une preuve par `CA-n`, règles `unity-csharp-dev`, lecture seule, sans Unity. Sorties `verdict` (`done` / `need-fix`), `findings`. | — |
-| `unity-fix` | `issue?` + `pr?` + `fix_from?` (`review` / `test`) + `feature?` | Corrige les points ❌/⚠️ de la revue ou les scénarios KO du test, compile gate, push, réponse sur chaque fil. Sorties `pr`, `branch`, `summary`. | — |
-| `unity-test` | `issue?` + `pr?` + `feature?` | Compile gate, EditMode + PlayMode, un scénario PlaytestDriver par `CA-n`, preuves en commentaire de PR. Sorties `passed`, `report`. `needs-feel-check` → `blocked: feel-check` ; MCP muet → `blocked: unity-mcp`. | — |
+| `unity-implement-lite-sonnet` | `issue?` + `prompt?` + `track?` (`standard` / `bug`) + `base_branch?` + `feature?` | Route code/bug (`game-full-lite-sonnet`, `game-bug-code-lite-sonnet`), Sonnet (`hermes-claude` `medium`), sans playtest : prepare → plan → implement + tests EditMode + compile gate → PR draft. | — |
+| `unity-review-fix-lite-hydrogen` / `-sonnet` | `issue?` + `pr?` + `fix_from?` (`review` / `test`) + `base_branch?` + `feature?` | Revue + correction des points bloquants en un stage (`clean` \| `fixed` \| `blocked`) : Gemini 4 Hydrogen (`hermes-agy` `medium`) en dev/bug, Sonnet en boucle test. | — |
+| `unity-test-lite-sonnet` | `issue?` + `pr?` + `feature?` | Route test code (`game-test-code-lite-sonnet`), Sonnet : compile gate, EditMode + PlayMode, scénarios PlaytestDriver, `passed` / `fixable`. | — |
+| `doc-write-lite-sonnet`, `doc-review-fix-lite-hydrogen` | `issue?` + `prompt?` / `pr?` + `feature?` | Route doc (`game-doc-lite`) : rédaction sur Sonnet, revue+fix des bloquants sur Gemini 4 Hydrogen. | — |
+| `art-produce-lite-hydrogen`, `art-review-fix-lite-sonnet`, `art-headless-lite-hydrogen`, `art-meta` | `issue?` + `pr?` + `base_branch?` + `feature?` | Route art (`game-art-lite`, `game-bug-art-lite`, `game-test-art-lite`) : production et test headless sur Gemini 4 Hydrogen, revue+fix sur Sonnet, `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`). | — |
+| `map-produce-lite-hydrogen`, `map-review-fix-lite-sonnet`, `map-headless-lite-hydrogen` | `issue?` + `pr?` + `base_branch?` + `feature?` | Route map (`game-map-lite`, `game-bug-map-lite`, `game-test-map-lite`) : production LDtk et test headless sur Gemini 4 Hydrogen, revue+fix sur Sonnet. | — |
+| `audio-produce-lite-hydrogen`, `audio-review-fix-lite-sonnet` | `issue?` + `pr?` + `feature?` | Route audio (`game-audio-lite`) : composition locale (`audio/aidp_audio.py`) sur Gemini 4 Hydrogen, revue+fix sur Sonnet ; l'humain écoute au merge. | — |
+| `merge-review-lite-hydrogen`, `merge-review-lite-sonnet` | `issue?` + `pr?` + `base_branch?` + `feature?` | Avis seul avant merge (`prepare`/`verdict` sur Haiku `hermes-claude` `low`) : Hydrogen pour code, Sonnet pour art/map/audio. | — |
+| `merge-conflict` | `pr` + `base_branch` | Résolution de conflit PR en worktree temporaire (Sonnet `low`). | — |
 | `issue-refine` | `issue` + `repo?` + `feature?` | Affine une issue étiquetée `aidp:triage` (sans critères `CA-n`) : réécrit son corps avec le skill `github-issue-ticket`, le publie avec `gh issue edit`, remplace le label `aidp:triage` par `aidp:ready` et commente. Lancé par le bouton « Affiner » d'aidp-studio. | — |
 | `flow-doctor` | `incident` + `bundle` + `feature?` | Lancé par le daemon seul (docteur de pipelines, jamais à la main) : lit le bundle de preuves d'un flow ou d'un run cassé, écrit `diagnosis.json` (catégorie, cause, preuves, confiance, action proposée parmi la liste blanche) et `report.md`. Le daemon valide l'action, l'exécute au plus une fois et commente l'issue. Aucune écriture GitHub, Unity, jeu ou harness. | — |
-| `pixelart` | `prompt` + `asset_kind?` + `source?` + `view?` + `size?` + `palette?` + `feature?` | Brief de direction artistique → génération Pixellab → animation → revue notée → retouche → export Unity. `/run-pixelart-pipeline <issue>` construit le `prompt` depuis l'issue. | — |
 | `dev-aidp` | `prompt` + `feature` + `track` | Développe `aidp` lui-même (workspace Rust, schémas, docs), selon l'`AGENTS.md` du dépôt. La demande est toujours en texte libre. **Plan-driven.** | — |
 | `dev-studio` | `prompt` + `feature` + `workspace?` + `track` | Développe `aidp-studio`, le front du daemon (Vite, React, TypeScript strict, Tailwind, TanStack Query/Router). Le front affiche, le daemon décide. **Plan-driven.** | — |
 | `knowledge-init` | `.` ou un chemin de projet | Amorce la base de connaissance d'un projet depuis zéro (6 balayages en parallèle) — à lancer une fois. | write_knowledge |
-| `dev-exemple` | `prompt` + `feature` | Démo minimale (contexte, plan, implémentation), sans skill ni gate. | — |
 
 > Pour corriger seulement quelques threads choisis, sans pipeline : `aidp gh pr-fix <repo> <n> --threads <ids> [--points <ids>] [--note-file -]` lance une session autonome libre via le daemon. Elle corrige, répond sur chaque thread et pousse sur la branche de la PR.
 
@@ -523,7 +523,7 @@ des échecs (`--force` pour passer outre) et ne déplace que : `<vault>/TODO/`, 
 les `flow/state.json`, `flow/runtime.json`, `flow/journal.jsonl`, les notes générées d'autrefois (`_<run>.md`, `_<stage>.md`,
 `_<repo>.md`, `_Pipelines.md`, `_flow.md`, reconnues à leur frontmatter `aidp:` et à leur pied de page, jamais un document
 écrit par un humain ou un agent) et, côté état, `sessions/*.json`, `flows/index.json`, `native-runs/index.json`,
-`memory/vault-index.sqlite*`, `dispatcher.json`. Les `state.json` produits par un stage (`dev-unity`, `fix-review-unity`) sont
+`memory/vault-index.sqlite*`, `dispatcher.json`. Les `state.json` produits par un stage sont
 des documents : ils restent. Relancée, elle ne fait rien. `--state-dir` désigne le dossier du daemon
 (par défaut `$AIDP_GATEWAY_DIR`, ici `D:\AIDP\gateway`).
 
@@ -574,8 +574,6 @@ Toutes les commandes sont propres à v7 (suffixe `-v7`) :
 | Commande | Usage |
 |---|---|
 | `/run-pipeline-v7 [template] [cible]` | Lancer une pipeline v7. |
-| `/run-unity-dev-pipeline <issue>` | Enchaîner `dev-unity`, `review-unity` et `fix-review-unity` sur une issue. |
-| `/run-pixelart-pipeline <issue>` | Lancer `pixelart` sur une issue d'asset. |
 | `/pipeline-status-v7` | Lister les runs v7 du workspace. |
 | `/pipeline-resume-v7 [run_id]` | Reprendre un run v7 en pause. |
 | `/pipeline-setup-gamedev-v7 [projet] [vault]` | Setup du profil gamedev (`setup-gamedev.ps1`) : variables, hook Stop, config, agents et commandes du projet, doctor. |
@@ -702,11 +700,7 @@ Le système applique une défense en profondeur :
 
 ### Livraison par flow
 
-Le flow `perso-delivery` enchaîne worktree, branche, `dev-unity`, `review-unity`, `fix-review-unity`,
-PR ready et merge humain, sans bloc CI : `POST /api/tickets/:key/flow` avec le corps
-`{"flow": "perso-delivery"}`. Nommez toujours le flow : celui que le daemon démarre quand la requête
-n'en nomme aucun (`ticket-delivery`, aussi utilisé par `dispatcher.launch: flow`) n'est plus dans ce
-skill. Détail dans `docs/flows.md` du dépôt aidp.
+Les flows `game-*-lite*` (voir `templates/flows/README.md`) enchaînent worktree, branche, implémentation/production, revue+fix, test et merge : `POST /api/tickets/:key/flow` avec par exemple `{"flow": "game-full-lite-sonnet"}`. Nommez toujours le flow : celui que le daemon démarre quand la requête n'en nomme aucun (`ticket-delivery`, aussi utilisé par `dispatcher.launch: flow`) n'est plus dans ce skill. Détail dans `docs/flows.md` du dépôt aidp.
 
 ---
 
@@ -895,4 +889,4 @@ pipelines), `schema/` (les schémas JSON), `agents/` (les 4 sous-agents).*
 
 ## Bugs automatiques après un test en échec
 
-Quand un test de jeu (`game-test-code`, `game-test-art`, `game-test-map`) échoue, aidp ouvre lui-même une issue `fix(GH-n): ...` (label `bug`, sous-issue du ticket) et le ticket attend sa correction en phase `to-test`. Le bug est corrigé sur `fix/GH-<bug>` depuis `feat/GH-<n>` et fusionné automatiquement dans `feat/GH-<n>` si la revue valide ; sinon il reste `blocked`. Le ticket repasse en test à la fermeture du bug. Maximum 3 bugs par ticket, puis `blocked`. La PR vers `main` reste à fusionner par vous.
+Quand un test de jeu (`game-test-code-lite-sonnet`, `game-test-art-lite`, `game-test-map-lite`) échoue, aidp ouvre lui-même une issue `fix(GH-n): ...` (label `bug`, sous-issue du ticket) et le ticket attend sa correction en phase `to-test`. Le bug est corrigé sur `fix/GH-<bug>` depuis `feat/GH-<n>` et fusionné automatiquement dans `feat/GH-<n>` si la revue valide ; sinon il reste `blocked`. Le ticket repasse en test à la fermeture du bug. Maximum 3 bugs par ticket, puis `blocked`. La PR vers `main` reste à fusionner par vous.
