@@ -2,8 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use aidp_api_types::{
-    LaunchDefaults, ModelChoice, SessionActivity, SessionBackground, SessionCi, SessionGit,
-    SessionPr, SessionPrChecks, SessionSubagent, SubscriptionQuota, SubscriptionWindow, UsageLevel,
+    DiffFile, DiffHunk, DiffLine, DiffLineKind, LaunchDefaults, ModelChoice, SessionActivity,
+    SessionBackground, SessionCi, SessionGit, SessionPr, SessionPrChecks, SessionSubagent,
+    StructuredDiff, SubscriptionQuota, SubscriptionWindow, UsageLevel,
 };
 use ts_rs::{Config, TS};
 
@@ -47,4 +48,9 @@ fn generated_studio_types_are_up_to_date() {
     check::<SessionGit>();
     check::<ModelChoice>();
     check::<LaunchDefaults>();
+    check::<DiffLineKind>();
+    check::<DiffLine>();
+    check::<DiffHunk>();
+    check::<DiffFile>();
+    check::<StructuredDiff>();
 }

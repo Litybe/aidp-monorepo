@@ -3683,6 +3683,14 @@ fn route(
                 }
             }
         },
+        (Method::Get, ["sessions", id, "diff"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let cwd = std::path::Path::new(&rec.cwd);
+                let diff = crate::changes::build_structured_diff(cwd, rec.start_sha.as_deref());
+                Reply::Json(HTTP_OK, serde_json::to_value(diff)?)
+            }
+        },
         (Method::Get, ["sessions", id, "activity"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) if !rec.status.is_live() => Reply::Json(
@@ -4519,6 +4527,9 @@ fn route(
         }
         (Method::Get, ["prs", "file-diff"]) => {
             pr_detail_call(app, pr_query(&q), |c, v| prd::handle_file_diff(c, &v))
+        }
+        (Method::Get, ["prs", "diff"]) => {
+            pr_detail_call(app, pr_query(&q), |c, v| prd::handle_diff(c, &v))
         }
         (Method::Post, ["prs", "comments"]) => {
             pr_detail_call(app, pr_body(body), prd::handle_comment_create)

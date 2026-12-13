@@ -55,5 +55,6 @@ export const MORE_ITEMS = NAV_ITEMS.filter((item) => !TAB_ITEMS.includes(item))
 export function pageTitle(pathname: string): string {
   if (pathname.startsWith('/issue/')) return 'Issue'
   if (pathname.startsWith('/sessions/')) return 'Session'
+  if (pathname.startsWith('/diff')) return 'Diff'
   return NAV_ITEMS.find((item) => item.to === pathname)?.label ?? 'aidp-studio'
 }

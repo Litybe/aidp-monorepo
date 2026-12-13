@@ -7,6 +7,7 @@ import { Icon } from '../../components/ui/Icon'
 import { stepIconStatus } from '../../lib/status'
 import { buildJobs } from '../issue/flowJobs'
 import { columnOf, COLUMNS, displayTitle, ticketNumber } from './columns'
+import { prRepoFromUrl } from '../diff/diffModel'
 import { CardActions, costLabel } from './TicketCard'
 import { ticketIconStatus } from './ticketStatus'
 
@@ -117,10 +118,17 @@ export function TicketPanel({ ticket, queue, onClose }: TicketPanelProps) {
         <Link to="/issue/$key" params={{ key: ticket.key }} className={`${BUTTON_PRIMARY} flex-1 justify-center`}>
           Ouvrir la session
         </Link>
-        <button type="button" disabled title="Disponible à l'étape C1" className={BUTTON}>
+        <Link
+          to="/diff"
+          search={{
+            key: ticket.key,
+            ...(pr?.number && prRepoFromUrl(pr.url) ? { repo: prRepoFromUrl(pr.url) ?? undefined, number: pr.number } : {}),
+          }}
+          className={BUTTON}
+        >
           <Icon name="pr" size={13} />
           Voir le diff
-        </button>
+        </Link>
       </div>
     </aside>
   )
