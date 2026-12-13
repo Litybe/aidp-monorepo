@@ -4,7 +4,7 @@ import { f2Keys } from '../api/f2Keys'
 import { statusQuery } from '../api/queries'
 import { isMemoryModel, MEMORY_MODEL_EVENT } from '../api/types/memoryModel'
 import { Ticker } from '../lib/ticker'
-import { notifyFromEvent } from '../lib/notifications'
+import { notifyFromEvent, suppressNotificationBurst } from '../lib/notifications'
 import { documentVisibility, type VisibilitySource } from '../lib/visibility'
 import { EventStream } from './events'
 import { InvalidationBatcher, keysForEvent } from './invalidation'
@@ -36,6 +36,7 @@ export function createRealtime(queryClient: QueryClient, visibility: VisibilityS
     },
     onResync: () => batcher.add([EVERY_QUERY]),
     onOpen: () => {
+      suppressNotificationBurst()
       const failed = queryClient
         .getQueryCache()
         .findAll({ predicate: (query) => query.state.status === 'error' })

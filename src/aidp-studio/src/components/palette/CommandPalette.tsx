@@ -35,6 +35,7 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const tickets = useTickets().data ?? NO_DATA
   const chats = useChatSessions().data ?? NO_DATA
@@ -111,6 +112,19 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
     } else if (event.key === 'Enter') {
       event.preventDefault()
       pick(active)
+    } else if (event.key === 'Tab' && dialogRef.current) {
+      const focusables = [...dialogRef.current.querySelectorAll<HTMLElement>('input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      if (focusables.length === 0) return
+      const first = focusables[0]!
+      const last = focusables[focusables.length - 1]!
+      const current = document.activeElement as HTMLElement | null
+      if (event.shiftKey && (current === first || !dialogRef.current.contains(current))) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (current === last || !dialogRef.current.contains(current))) {
+        event.preventDefault()
+        first.focus()
+      }
     } else if (event.key === 'Escape') {
       event.preventDefault()
       onClose()
@@ -119,7 +133,7 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--color-scrim)] p-4 pt-[12vh]" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label="Rechercher ou agir" className="w-full max-w-[660px] overflow-hidden rounded-card border border-line-strong bg-panel shadow-[var(--shadow-popover)]">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Rechercher ou agir" onKeyDown={onKeyDown} className="w-full max-w-[660px] overflow-hidden rounded-card border border-line-strong bg-panel shadow-[var(--shadow-popover)]">
         <div className="flex h-[46px] items-center gap-2.5 border-b border-line px-3.5">
           <Icon name="search" size={16} className="text-ink-faint" />
           <input
@@ -139,7 +153,6 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
               setQuery(event.target.value)
               setIndex(0)
             }}
-            onKeyDown={onKeyDown}
           />
           <kbd aria-hidden="true">Esc</kbd>
         </div>
@@ -176,7 +189,7 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
             <kbd>↵</kbd> ouvrir
           </span>
           <span>
-            <kbd>g</kbd> puis <kbd>b</kbd> Board, <kbd>i</kbd> Inbox, <kbd>h</kbd> Accueil…
+            <kbd>g</kbd> puis <kbd>b</kbd> Board · <kbd>i</kbd> Inbox · <kbd>h</kbd> Accueil
           </span>
           <span className="ml-auto text-ink-faint">
             <kbd>Ctrl Maj F</kbd> recherche plein texte
