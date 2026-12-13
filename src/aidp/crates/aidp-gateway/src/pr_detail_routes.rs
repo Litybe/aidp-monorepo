@@ -1,7 +1,7 @@
 //! Pull-request page routes: reads, comment and review writes, drafts and viewed marks.
 //! Every write re-reads the PR state, writes through `pr_writes`, then refreshes caches and the bus.
 
-use crate::diff_parser::{is_binary_path, parse_unified_diff};
+use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::constants::pr_detail_events::{
     PR_COMMENT_CREATED, PR_COMMENT_DELETED, PR_COMMENT_UPDATED, PR_REVIEW_SUBMITTED,
 };
@@ -39,6 +39,7 @@ use std::collections::HashMap;
 const FIRST_PAGE: u32 = 1;
 const FILES_PER_PAGE: u32 = 100;
 const MAX_FILE_PAGES: u32 = 30;
+const MAX_FILE_DIFF_FALLBACKS: usize = 10;
 const NO_HEAD_MESSAGE: &str = "pull request status carries no head sha";
 const NOT_YOUR_COMMENT_MESSAGE: &str = "only the author of a comment can change it";
 const OWN_PR_MESSAGE: &str = "cannot approve or request changes on your own pull request";
@@ -275,6 +276,7 @@ pub fn handle_diff(
         .state_and_changes(&query.repo, query.number, &now);
     let mut total_insertions = 0u32;
     let mut total_deletions = 0u32;
+    let mut fallbacks = 0usize;
     let files = listed
         .files
         .into_iter()
@@ -283,20 +285,26 @@ pub fn handle_diff(
             let deletions = u32::try_from(file.deletions).unwrap_or(u32::MAX);
             total_insertions = total_insertions.saturating_add(additions);
             total_deletions = total_deletions.saturating_add(deletions);
-            let binary = is_binary_path(&file.filename);
+            let path_binary = is_binary_path(&file.filename);
             let viewed = states
                 .iter()
                 .any(|state| state.viewed && state.path == file.filename);
-            let patch = if binary || file.too_large {
+            let patch = if path_binary || file.too_large {
                 None
             } else if file.patch.is_some() {
                 file.patch
-            } else if file.additions + file.deletions > 0 {
+            } else if file.additions + file.deletions > 0 && fallbacks < MAX_FILE_DIFF_FALLBACKS {
+                fallbacks += 1;
                 pr_file_diff(ctx.runner, &query.repo, query.number, &file.filename).ok()
             } else {
                 None
             };
-            let hunks = patch.as_deref().map(parse_unified_diff).unwrap_or_default();
+            let binary = path_binary || patch.as_deref().is_some_and(is_binary_patch);
+            let hunks = if binary {
+                Vec::new()
+            } else {
+                patch.as_deref().map(parse_unified_diff).unwrap_or_default()
+            };
             DiffFile {
                 path: file.filename,
                 previous_path: file.previous_filename,

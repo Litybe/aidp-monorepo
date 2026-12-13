@@ -54,3 +54,12 @@ fn detects_binary_paths_case_insensitively() {
     assert!(!is_binary_path("Assets/Scripts/WallJump.cs"));
     assert!(!is_binary_path("Makefile"));
 }
+
+#[test]
+fn detects_binary_patch_markers() {
+    assert!(is_binary_patch(
+        "Binary files a/foo.wasm and b/foo.wasm differ\n"
+    ));
+    assert!(is_binary_patch("GIT binary patch\nliteral 12\n"));
+    assert!(!is_binary_patch(SAMPLE_PATCH));
+}

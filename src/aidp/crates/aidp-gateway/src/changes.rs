@@ -17,12 +17,13 @@
 //! across N projects, so this module shells out to `gh` locally with
 //! `.current_dir(cwd)` instead of widening that shared helper's signature.
 
-use crate::diff_parser::{is_binary_path, parse_unified_diff};
+use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::constants::process::{CAT_FILE, EXISTS_FLAG, GH_PROGRAM, GIT_PROGRAM};
-use aidp_api_types::{DiffFile, StructuredDiff};
+use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::io::Read;
 use std::path::Path;
 
 /// One changed file as reported by `git status --porcelain` merged with
@@ -378,6 +379,58 @@ pub fn latest_commit(cwd: &Path) -> Option<(String, String)> {
     }
 }
 
+const MAX_UNTRACKED_DIFF_BYTES: usize = 256 * 1024;
+
+fn untracked_diff(cwd: &Path, file: &str) -> (bool, Vec<DiffHunk>, u32) {
+    if file.is_empty()
+        || file.contains("..")
+        || file.contains('\0')
+        || Path::new(file).is_absolute()
+    {
+        return (false, Vec::new(), 0);
+    }
+    let Ok(f) = std::fs::File::open(cwd.join(file)) else {
+        return (false, Vec::new(), 0);
+    };
+    let mut buf = Vec::new();
+    if f.take((MAX_UNTRACKED_DIFF_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return (false, Vec::new(), 0);
+    }
+    if buf.contains(&0) {
+        return (true, Vec::new(), 0);
+    }
+    if buf.len() > MAX_UNTRACKED_DIFF_BYTES {
+        buf.truncate(MAX_UNTRACKED_DIFF_BYTES);
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let lines: Vec<DiffLine> = text
+        .lines()
+        .enumerate()
+        .map(|(i, line)| DiffLine {
+            kind: DiffLineKind::Add,
+            old_line: None,
+            new_line: Some((i + 1) as u32),
+            text: line.to_string(),
+        })
+        .collect();
+    let count = u32::try_from(lines.len()).unwrap_or(u32::MAX);
+    if count == 0 {
+        return (false, Vec::new(), 0);
+    }
+    let hunk = DiffHunk {
+        header: format!("@@ -0,0 +1,{count} @@"),
+        old_start: 0,
+        old_count: 0,
+        new_start: 1,
+        new_count: count,
+        lines,
+    };
+    (false, vec![hunk], count)
+}
+
 /// Builds a [`StructuredDiff`] from the session worktree against `start_sha` (or `HEAD`).
 pub fn build_structured_diff(cwd: &Path, start_sha: Option<&str>) -> StructuredDiff {
     let base = start_sha.unwrap_or("HEAD");
@@ -392,22 +445,27 @@ pub fn build_structured_diff(cwd: &Path, start_sha: Option<&str>) -> StructuredD
     let files = merged
         .into_iter()
         .map(|file| {
-            let binary = is_binary_path(&file.path);
-            let hunks = if binary {
-                Vec::new()
+            let trimmed_status = file.status.trim().to_string();
+            let path_binary = is_binary_path(&file.path);
+            let (binary, hunks, untracked_add) = if path_binary {
+                (true, Vec::new(), 0)
+            } else if trimmed_status == "??" {
+                untracked_diff(cwd, &file.path)
             } else {
-                file_diff(cwd, base, &file.path)
-                    .map(|raw| parse_unified_diff(&raw))
-                    .unwrap_or_default()
+                match file_diff(cwd, base, &file.path) {
+                    Some(raw) if is_binary_patch(&raw) => (true, Vec::new(), 0),
+                    Some(raw) => (false, parse_unified_diff(&raw), 0),
+                    None => (false, Vec::new(), 0),
+                }
             };
-            let add = file.insertions.unwrap_or(0);
+            let add = file.insertions.unwrap_or(untracked_add);
             let del = file.deletions.unwrap_or(0);
-            insertions += add;
-            deletions += del;
+            insertions = insertions.saturating_add(add);
+            deletions = deletions.saturating_add(del);
             DiffFile {
                 path: file.path,
                 previous_path: file.orig_path,
-                status: file.status.trim().to_string(),
+                status: trimmed_status,
                 additions: add,
                 deletions: del,
                 viewed: false,

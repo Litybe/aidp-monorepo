@@ -1,8 +1,9 @@
 //! Bounded full-text search across unified session transcripts (`GET /api/sessions/search`).
 
 use crate::models::constants::session_search::{
-    DEFAULT_LIMIT, EXCERPT_LEAD_CHARS, MAX_EXCERPT_CHARS, MAX_HITS_PER_SESSION, MAX_LIMIT,
-    MAX_SCAN_MS, MAX_SCAN_SESSIONS, STATUS_DONE,
+    DEFAULT_LIMIT, EXCERPT_LEAD_CHARS, MAX_EVENTS_PER_SESSION, MAX_EXCERPT_CHARS,
+    MAX_HITS_PER_SESSION, MAX_LIMIT, MAX_QUERY_CHARS, MAX_SCAN_MS, MAX_SCAN_SESSIONS,
+    MAX_TEXT_BYTES_PER_SESSION, STATUS_DONE,
 };
 use crate::models::UnifiedSession;
 use crate::projects::Project;
@@ -34,6 +35,9 @@ impl SearchParams {
             self.limit = DEFAULT_LIMIT;
         } else if self.limit > MAX_LIMIT {
             self.limit = MAX_LIMIT;
+        }
+        if self.query.chars().count() > MAX_QUERY_CHARS {
+            self.query = self.query.chars().take(MAX_QUERY_CHARS).collect();
         }
         self.providers = split_csv(&self.providers);
         self.projects = split_csv(&self.projects);
@@ -314,11 +318,21 @@ where
         let mut hits: Vec<SessionSearchHit> = Vec::new();
         let mut hit_count: u32 = 0;
         let mut message_count: u32 = 0;
+        let mut text_bytes: usize = 0;
 
-        for event in &events {
+        for (idx, event) in events.iter().take(MAX_EVENTS_PER_SESSION).enumerate() {
+            if idx % 128 == 0 && start.elapsed().as_millis() >= u128::from(MAX_SCAN_MS) {
+                truncated = true;
+                break;
+            }
             let Some((role, text, ts)) = extract_event_entry(event) else {
                 continue;
             };
+            text_bytes = text_bytes.saturating_add(text.len());
+            if text_bytes > MAX_TEXT_BYTES_PER_SESSION {
+                truncated = true;
+                break;
+            }
             message_count += 1;
             if !matches_all_terms(&text, &terms) {
                 continue;
