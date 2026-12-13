@@ -85,7 +85,7 @@ function NavRow({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
       <Link
         to={item.to}
         {...prefetchProps(item.to, client)}
-        className={`${LINK} ${collapsed ? 'w-10 justify-center px-0' : ''}`}
+        className={`${LINK} ${collapsed ? 'w-10 justify-center px-0 pointer-coarse:w-11 pointer-coarse:min-h-11' : ''}`}
         activeProps={ACTIVE}
         activeOptions={{ exact: item.to === '/' }}
         title={collapsed ? item.label : undefined}
@@ -205,7 +205,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           aria-label={title}
           aria-current={isCurrent ? 'true' : undefined}
           onClick={() => openItem(item.id)}
-          className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card ${isCurrent ? 'bg-raised' : ''}`}
+          className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
         >
           <SessionGlyph status={status} />
         </button>
@@ -272,7 +272,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       <div className={`flex items-center gap-1 ${collapsed ? 'mt-2 flex-col' : ''}`}>
         <button
           type="button"
-          className={`flex h-7 items-center gap-2 rounded-sm border border-line text-ink-faint hover:border-line-strong hover:text-ink-muted ${collapsed ? 'w-10 justify-center px-0' : 'min-w-0 flex-1 px-2'}`}
+          className={`flex h-7 items-center gap-2 rounded-sm border border-line text-ink-faint hover:border-line-strong hover:text-ink-muted ${collapsed ? 'w-10 justify-center px-0 pointer-coarse:w-11 pointer-coarse:min-h-11' : 'min-w-0 flex-1 px-2'}`}
           onClick={onSearch}
           title="Rechercher ou agir (Ctrl K)"
           aria-label="Rechercher ou agir"
@@ -290,7 +290,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           title="Recherche plein texte des sessions (Ctrl Maj F)"
           aria-label="Recherche plein texte des sessions"
           activeProps={{ className: 'border-accent bg-raised text-ink' }}
-          className={`flex h-7 shrink-0 items-center justify-center rounded-sm border border-line text-ink-faint hover:border-line-strong hover:text-ink ${collapsed ? 'w-10' : 'w-7'}`}
+          className={`flex h-7 shrink-0 items-center justify-center rounded-sm border border-line text-ink-faint hover:border-line-strong hover:text-ink ${collapsed ? 'w-10 pointer-coarse:w-11 pointer-coarse:min-h-11' : 'w-7'}`}
         >
           <Icon name="unified" size={13} />
         </Link>
@@ -323,7 +323,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             onClick={() => setCreating(true)}
             aria-label="Nouvelle session"
             title="Nouvelle session"
-            className="mb-1 flex h-[26px] w-10 items-center justify-center rounded-sm bg-accent text-on-accent hover:brightness-105"
+            className="mb-1 flex h-[26px] w-10 items-center justify-center rounded-sm bg-accent text-on-accent hover:brightness-105 pointer-coarse:w-11 pointer-coarse:min-h-11"
           >
             <Icon name="plus" size={14} />
           </button>
@@ -391,7 +391,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                       aria-label={term.title}
                       aria-current={isCurrent ? 'true' : undefined}
                       onClick={() => openItem(tabId)}
-                      className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card ${isCurrent ? 'bg-raised' : ''}`}
+                      className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
                     >
                       <Icon name="terminal" size={12} className="text-ink-muted" />
                     </button>
@@ -504,7 +504,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         {collapsed ? (
           <button
             type="button"
-            className="flex h-[30px] w-10 items-center justify-center rounded-sm text-ink-faint hover:bg-card hover:text-ink"
+            className="flex h-[30px] w-10 items-center justify-center rounded-sm text-ink-faint hover:bg-card hover:text-ink pointer-coarse:w-11 pointer-coarse:min-h-11"
             onClick={toggle}
             aria-pressed={collapsed}
             aria-label="Déplier la navigation"

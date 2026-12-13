@@ -346,8 +346,8 @@ export default function HomePage() {
                       <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
                         {displayTitle(ticket.summary)}
                       </Link>
-                      <span className="w-10 shrink-0 text-right font-mono text-xs text-ink-muted">{ticket.priority ?? ''}</span>
-                      {costStr ? <span className="w-40 shrink-0 whitespace-nowrap text-right font-mono text-xs text-ink-muted tabular-nums">{costStr}</span> : null}
+                      <span className="min-w-10 shrink-0 whitespace-nowrap text-right font-mono text-xs text-ink-muted">{ticket.priority ?? ''}</span>
+                      {costStr ? <span className="hidden w-40 shrink-0 whitespace-nowrap text-right font-mono text-xs text-ink-muted tabular-nums sm:inline">{costStr}</span> : null}
                     </li>
                   )
                 })}
