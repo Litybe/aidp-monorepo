@@ -22,6 +22,8 @@ pub struct AgentSpec {
     pub headless: bool,
     /// The provider session to continue.
     pub resume_session_id: Option<String>,
+    /// When true with `resume_session_id`, branch into a new provider session id.
+    pub fork_session: bool,
     pub max_budget_usd: Option<f64>,
     /// Tool rules in the provider's own syntax, granted without asking.
     pub allowed_tools: Vec<String>,

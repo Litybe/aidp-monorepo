@@ -1,14 +1,16 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { useQueue, useTickets } from '../../api/f1queries'
-import type { TicketRoute } from '../../api/types'
+import type { Ticket, TicketRoute } from '../../api/types'
 import { BUTTON_GHOST, INPUT, SELECT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useIsMobile } from '../../lib/media'
+import { ListView, RoadmapView, SavedViews, useStoredFilters, useStoredView, ViewSwitch } from './BoardViews'
 import { activeFilterCount, buildBoard, COLUMNS, filterOptions, type Filters, kindCounts, NO_FILTERS, ROUTE_ICON } from './columns'
 import { Column } from './Column'
 import { TicketPanel } from './TicketPanel'
 import { KindFilter, Toolbar, useStoredKind } from './Toolbar'
+import { listTickets, type Sort } from './views'
 
 /** The phone view is its own chunk: the desktop never loads it. */
 const BoardMobile = lazy(() => import('./BoardMobile'))
@@ -20,7 +22,9 @@ function BoardDesktop() {
   const tickets = useTickets()
   const queue = useQueue().data ?? NO_QUEUE
   const [kind, setKind] = useStoredKind()
-  const [other, setFilters] = useState<Filters>(NO_FILTERS)
+  const [view, setView] = useStoredView()
+  const [other, setFilters] = useStoredFilters()
+  const [sort, setSort] = useState<Sort>({ key: 'key', dir: 'desc' })
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [runDialog, setRunDialog] = useState(false)
   const filters = useMemo(() => ({ ...other, kind }), [other, kind])
@@ -28,7 +32,8 @@ function BoardDesktop() {
   const options = useMemo(() => filterOptions(data ?? []), [data])
   const board = useMemo(() => buildBoard(data ?? [], filters), [data, filters])
   const counts = useMemo(() => kindCounts(data ?? [], filters), [data, filters])
-  const patch = (change: Partial<Filters>) => setFilters((current) => ({ ...current, ...change }))
+  const patch = (change: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...change }))
+  const select = (ticket: Ticket) => setSelectedKey((cur) => (cur === ticket.key ? null : ticket.key))
   const filtering = activeFilterCount(filters) + (filters.route ? 1 : 0) + (kind === 'all' ? 0 : 1) > 0
   const selectedTicket = useMemo(() => (selectedKey ? data?.find((t) => t.key === selectedKey) ?? null : null), [data, selectedKey])
 
@@ -36,6 +41,7 @@ function BoardDesktop() {
     <section className="flex h-full min-h-0 flex-col">
       <PageHeader title="Board" />
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-2">
+        <ViewSwitch value={view} onChange={setView} />
         <label className="relative flex items-center">
           <Icon name="search" size={13} className="pointer-events-none absolute left-2 text-ink-faint" />
           <input
@@ -85,6 +91,15 @@ function BoardDesktop() {
             Effacer
           </button>
         ) : null}
+        <SavedViews
+          view={view}
+          filters={filters}
+          onApply={(saved) => {
+            setView(saved.view)
+            setFilters(saved.filters)
+            setKind(saved.filters.kind)
+          }}
+        />
         <div className="ml-auto">
           <Toolbar showDispatcher={false} />
         </div>
@@ -93,20 +108,32 @@ function BoardDesktop() {
       {tickets.isError ? <p className="px-3 py-2 text-err">Tickets illisibles : {tickets.error.message}</p> : null}
       {data ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="flex min-w-0 flex-1 snap-x overflow-x-auto" role="group" aria-label="Colonnes du board">
-            {COLUMNS.map((column) => (
-              <Column
-                key={column.id}
-                id={column.id}
-                label={column.label}
-                tickets={board[column.id]}
-                queue={queue}
-                selectedKey={selectedKey}
-                onSelect={(ticket) => setSelectedKey((cur) => (cur === ticket.key ? null : ticket.key))}
-                onAdd={() => setRunDialog(true)}
-              />
-            ))}
-          </div>
+          {view === 'kanban' ? (
+            <div className="flex min-w-0 flex-1 snap-x overflow-x-auto" role="group" aria-label="Colonnes du board">
+              {COLUMNS.map((column) => (
+                <Column
+                  key={column.id}
+                  id={column.id}
+                  label={column.label}
+                  tickets={board[column.id]}
+                  queue={queue}
+                  selectedKey={selectedKey}
+                  onSelect={select}
+                  onAdd={() => setRunDialog(true)}
+                />
+              ))}
+            </div>
+          ) : view === 'list' ? (
+            <ListView
+              tickets={listTickets(data, filters, sort)}
+              sort={sort}
+              onSort={(key) => setSort((s) => ({ key, dir: s.key === key && s.dir === 'asc' ? 'desc' : 'asc' }))}
+              selectedKey={selectedKey}
+              onSelect={select}
+            />
+          ) : (
+            <RoadmapView tickets={data} filters={filters} selectedKey={selectedKey} onSelect={select} />
+          )}
           {selectedTicket ? <TicketPanel ticket={selectedTicket} queue={queue} onClose={() => setSelectedKey(null)} /> : null}
         </div>
       ) : null}

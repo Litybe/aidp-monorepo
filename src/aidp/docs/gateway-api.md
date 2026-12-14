@@ -930,6 +930,26 @@ Response `SessionGit` (`aidp-api-types`): `{branch?, isWorktree, worktreeRoot?, 
 
 What runs inside a live session (`session_activity.rs`), computed from its events. `404` on an unknown id; an empty activity when the session is not live. Response `SessionActivity` (`aidp-api-types`): `{subagents: [{id, kind (task|delegate), label, startedAt?, parentId?}], background: [{runId, label, status, progress?}], total}`. Sub-agents are Claude `Task`/`Agent` and Hermes `delegate_task` tool uses (one entry per `tasks[]` item) without a tool result yet; `background` lists workflow runs launched by the session with an agent still `started`. Background `Bash` (`run_in_background`) is not listed: its tool result returns at once and nothing marks its end.
 
+### `GET /api/sessions/:id/checkpoints`
+
+Lists git worktree checkpoints (`refs/aidp/checkpoints/<session>/<turn>`) captured before each user turn, plus `canRewind`, `blockedReason`, and `providerSupportsConversationRewind`. Refuses rewind (`409`) on a non-isolated main checkout or while the session is live.
+
+### `POST /api/sessions/:id/rewind`
+
+Body: `{ "turn": number, "mode": "code_only" | "code_and_conversation" }`. Restores worktree files to the checkpoint (`git restore --source=<sha> --worktree -- .` + `git clean -fd`) without moving the working branch. When `mode` is `code_and_conversation` and the provider is `claude` with a stored session id, launches a new resumed session (`--resume`, noting the CLI limitation that Claude resumes from the end of the source transcript); otherwise returns `conversationRewound: false` with a French `note`.
+
+### `POST /api/sessions/:id/fork`
+
+Body: `{ "turn"?: number, "prompt"?: string }`. Forks the session into a new gateway session using `--resume <id> --fork-session` when the provider supports `capabilities().fork` (`claude`). Refuses (`409`) for providers without native fork support (e.g. Hermes, Gemini, Antigravity).
+
+### `POST /api/sessions/:id/mode`
+
+Body: `{ "mode": "plan" | "build" | PermissionMode, "prompt"?: string }`. Switches the session between Plan (`plan`, read-only `--permission-mode plan`) and Build (`accept_edits`) by resuming from the provider session id into a new gateway session with the requested mode. Refuses (`409`) when the provider does not support `plan` (e.g. Hermes, Antigravity) or has no stored provider session id to resume.
+
+### `GET /api/sessions/:id/files/list[?q=][&limit=]`
+
+Returns a bounded list of relative file paths in the session's `cwd` (worktree or project checkout), skipping heavy/VCS directories (`.git`, `node_modules`, `target`, `Library`, `Temp`, `Logs`, `obj`, `Build`, `Builds`, `.vs`, `.idea`, `dist`, `dist-desk`). Optional `q` filters case-insensitively (filename matches first); `limit` defaults to `50` (max `100`). Response: `{ "files": ["Assets/Scripts/Player.cs"], "truncated": false }`.
+
 ### `GET /api/sessions/:id/files?path=<abs>`
 
 Serves one local image of a session chat (`session_images.rs`), with its content type (`png jpg jpeg gif webp`). Confined: the path must be absolute, free of `..`, an image extension, an existing regular file (≤ 20 MB) under the session's images folder (`<sessions dir>/<id>.images/`), the session `cwd`, the vault, its worktrees root or a registered project. `400` relative path, `403` `..`, non-image or outside the roots, `404` unknown session or file, `413` too large.
@@ -1442,6 +1462,7 @@ Gains `sessions.queued` — the total queue depth across every project — along
 | `GET /api/tickets/:key` | `{ ticket, body }`; `ticket` has the same fields as a list element. |
 | `POST /api/tickets/sync?source=github` | Mirrors the open issues of `github.repos` now: the work of `aidp ticket sync`. Optional `repo=owner/name`, `limit=N`, `dry_run=1`. `200` the report `{source, repos, created, updated, cancelled, unrouted, triaged, unchanged, labels_pushed, errors, labels_seen, dry_run, duration_ms}`; `400` an unknown `source` or no configured repository; `503` no vault. The daemon also runs it every `github.sync_minutes` and writes the state labels back after each dispatcher tick. |
 | `POST /api/tickets` | Create a local ticket — the body of `aidp ticket new`. |
+| `PUT /api/tickets/:key/links` | `{ parent?, blockedBy? }` — replaces the local links (ticket keys; omitted or empty clears), see [tickets.md](tickets.md#links-parent-and-blocked-by). `200` the ticket view with `parent`, `blockedBy` (`[{key, status, done}]`) and `links`. `400` unknown key or self-link, `404` unknown ticket, `409` a cycle. Local only: nothing is written to GitHub. `GET /api/tickets` and `/api/tickets/:key` carry `parent` and `blockedBy` (the GitHub ones too); the detail also lists `children`. |
 | `POST /api/tickets/:key/start` | `{ force? }` — manual start: sets `manual_priority`, queues the ticket, ticks. |
 | `POST /api/tickets/:key/cancel` / `/route` | The CLI verbs of the same names, over HTTP. |
 | `POST /api/tickets/:key/status` | `{ status, phase?, reason?, force? }` — a manual transition, journaled with actor `human`. `phase` (`dev`, `to-test`, `testing`) also sets the ticket phase and, for a GitHub mirror, the label (`aidp:to-test`, `aidp:testing`): "send to test". A `status` equal to the current one with a `phase` only sets the phase. `400` an unknown `phase`. `200 {key, from, to, path, phase?}`. `409` when the transition is not allowed from the current status (the message lists the allowed targets), or when it leaves `in-progress` without `force`. |
@@ -2316,8 +2337,8 @@ choices are in `docs/adr/loc-81-pr-detail-transport.md`. All routes take `repo` 
 | `GET /api/prs/detail?repo=&number=` | PR header, body, reviews, issue comments, review threads and the merge gate. |
 | `GET /api/prs/files?repo=&number=&page=` | `{page, perPage, hasMore, files[], sinceLastReview[]}`. Each file carries status, additions, deletions, blob sha and `viewed` (true only while its blob equals the one marked). `sinceLastReview` lists the marked paths of the page whose blob changed since the mark. |
 | `GET /api/prs/file-diff?repo=&number=&path=` | The patch of one file, with the line numbers that accept a review comment. |
-| `GET /api/prs/diff?repo=&number=&page=` | `StructuredDiff` (`title`, `branch`, `baseBranch`, `headSha`, `state`, `insertions`, `deletions`, `files[]` with parsed `hunks[]` and `lines[]`). |
-| `GET /api/sessions/:id/diff` | `StructuredDiff` for a session worktree against `startSha` (or `HEAD`). |
+| `GET /api/prs/diff?repo=&number=&page=` | `StructuredDiff` (`title`, `branch`, `baseBranch`, `headSha`, `state`, `insertions`, `deletions`, `files[]` with parsed `hunks[]` and `lines[]`, `alerts[]`). |
+| `GET /api/sessions/:id/diff` | `StructuredDiff` for a session worktree against `startSha` (or `HEAD`). `alerts[]` (`{path, kind}`, `kind` in `missingMeta`, `orphanMeta`, `conflictMarker`, `duplicateGuid`) flags Unity hazards under `Assets/`: asset added/removed/renamed without its `.meta` (or the reverse, skipped when `hasMore`), `<<<<<<<`/`>>>>>>>` in added lines of `.unity`/`.prefab`/`.asset`/`.meta`, same `guid:` in two added `.meta`. Same field on `/api/prs/diff`. |
 
 ### Comment routes
 
@@ -3031,6 +3052,50 @@ Both routes work on one registered project: `?project=<id or name>` (or `"projec
 - `editor.heartbeat` is `<project>/.aidp/editor/heartbeat.json` as the playtest package writes it every two seconds (`state`: `idle`, `compiling`, `importing`, `compile-failed`, `entering-play`, `playing`, `paused`, `reloading`, `quitting`), `null` when the file is absent. An `at` older than `staleAfterSeconds` with `editor.running` true and a state other than `reloading` means the editor's main thread is stuck (dialog box, freeze); `aidp flow unity-refresh` reports it as `blocked` on that basis.
 - `lock.holder` is `null` when the lock is free; `lock.waiting` lists the run keys queued, first served first.
 - `lastCompile` is the newest `*.json` under `<project>/.aidp/compile/results/`, as written by the compile gate. `lastPlaytest` is `{id, passed, finishedAt}` from the newest `*.json` under `<project>/.aidp/playtest/results/`; `finishedAt` is the file's own field when present, else its write time. Both are `null` when there is no readable result.
+
+### `GET /api/unity/playtest/captures[?project=]`
+
+The PNG and GIF the latest playtest left in `<project>/.aidp/playtest/results/<id>/` (`id` and `passed` come from `lastPlaytest`; `kind` is `png` or `gif`; `path` is relative to the results folder). With no playtest: `{ "id": null, "passed": null, "files": [] }`.
+
+```json
+{ "id": "issue-214-ca2", "passed": true,
+  "files": [ { "path": "issue-214-ca2/after-dash.png", "size": 4096, "kind": "png" },
+             { "path": "issue-214-ca2/issue-214-ca2.gif", "size": 91200, "kind": "gif" } ] }
+```
+
+### `GET /api/unity/playtest/files/*path[?project=]`
+
+Serves one file of `<project>/.aidp/playtest/results/` with its content type (same rules as `GET /api/runs/:id/files/*path`: percent-encoded segments, 404 on `..`, links, directories or a missing file, 413 above 20 MiB). The GIF is only produced when `ffmpeg` is found by the Editor package (`GifEncoder`); otherwise only PNG exist.
+
+### `GET /api/unity/console[?project=][&level=][&limit=]`
+
+Returns recent Unity console entries (`error`, `warning`, `log`) from the latest compile gate, editor heartbeat `lastError`, and tail of `Editor.log` (or `AIDP_UNITY_EDITOR_LOG`), filtered by optional `level` (`all`, `error`, `warning`, `log`) and bounded by `limit` (default `200`, max `500`).
+
+```json
+{
+  "project": "p1",
+  "editorLogPath": "C:/Users/.../AppData/Local/Unity/Editor/Editor.log",
+  "entries": [
+    {
+      "id": "compile-0",
+      "level": "error",
+      "message": "CS1002: ; expected",
+      "stack": null,
+      "file": "Assets/Scripts/Player.cs",
+      "line": 42,
+      "source": "compile"
+    }
+  ]
+}
+```
+
+### `POST /api/unity/tests[?project=]`
+
+Asks the editor (via the `Aidp.Playtest.Editor.TestGate` file bridge, same as `skill/scripts/unity_tests.py`) to run tests. Body: `{ "mode": "EditMode" | "PlayMode", "filter": "A.B;C.D" }` (`filter` optional: `;`-separated string or array of full test names; empty = whole suite). Writes `<project>/.aidp/test-results/requests/<id>-<mode>.json` and answers `202 { "id": "ut-…", "mode": "EditMode" }`. `400` on a bad mode, `409` when the `unity-editor` lock is held by a run. Mutating: refused in read-only mode. PlayMode needs the editor in the foreground (not done by the daemon). Entering/leaving Play Mode alone is not offered: no bridge exists.
+
+### `GET /api/unity/tests/result?id=&mode=[&project=]`
+
+`{ "pending": true }` until the bridge wrote `<project>/.aidp/test-results/<id>-<mode>.json`, then `{ "pending": false, "result": { "total", "passed", "failed", "skipped", "failures": [{ "name", "message" }], "error"? } }`. `400` on an `id` not minted by `POST /api/unity/tests`.
 
 ### `POST /api/unity/lock/release[?project=]`
 

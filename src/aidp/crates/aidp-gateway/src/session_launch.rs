@@ -296,6 +296,7 @@ impl SessionManager {
             permission_mode,
             headless: req.headless,
             resume_session_id,
+            fork_session: req.fork_session,
             max_budget_usd: resolved_max_budget_usd,
             allowed_tools: req.allowed_tools.clone(),
             additional_allowed_tools,
@@ -556,6 +557,11 @@ impl SessionManager {
         self.bus.emit(EVENT_STARTED, Self::summary(&rec));
 
         if resuming.is_none() {
+            if let Err(error) =
+                crate::session_checkpoints::create_checkpoint(&workspace.path, &id, 1, &prompt)
+            {
+                warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot create initial checkpoint");
+            }
             self.send_initial_prompt(&id, &live, &prompt);
         }
         {

@@ -95,6 +95,7 @@ impl AgentProvider for HermesProvider {
             structured_output: false,
             resume: true,
             cost_reporting: false,
+            fork: false,
         }
     }
 

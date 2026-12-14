@@ -1,8 +1,12 @@
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { TestMode, TestRunReply } from './testRun'
 import { f2Keys } from '../../api/f2Keys'
 import { apiGet } from '../../api/client'
 import { apiSend, retryOptional } from '../../api/send'
-import type { UnityStatus } from '../../api/types/unity'
+import type { UnityConsoleResponse } from '../../api/generated/UnityConsoleResponse'
+import type { UnityCaptures, UnityStatus } from '../../api/types/unity'
+import { apiBase } from '../../api/base'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
 
 function projectQuery(project: string | null): string {
@@ -20,6 +24,38 @@ export function useUnityStatus() {
   })
 }
 
+/** `GET /api/unity/playtest/captures`: PNG and GIF of the latest playtest. A 404 means an older daemon. */
+export function useUnityCaptures() {
+  const { project, ready } = useActiveProjectParam()
+  return useQuery({
+    queryKey: f2Keys.unityCaptures(project),
+    queryFn: ({ signal }) => apiGet<UnityCaptures>(`/unity/playtest/captures${projectQuery(project)}`, signal),
+    enabled: ready,
+    retry: retryOptional,
+  })
+}
+
+/** URL of a playtest capture, for `<img src>`; `path` is as the listing gives it. */
+export function unityCaptureUrl(project: string | null, path: string): string {
+  const encoded = path.split('/').map(encodeURIComponent).join('/')
+  return `${apiBase()}/unity/playtest/files/${encoded}${projectQuery(project)}`
+}
+
+/** `GET /api/unity/console`: live console entries from compile, heartbeat and Editor.log. */
+export function useUnityConsole(level: string) {
+  const { project, ready } = useActiveProjectParam()
+  const params = new URLSearchParams()
+  if (project) params.set('project', project)
+  if (level && level !== 'all') params.set('level', level)
+  const qs = params.toString()
+  return useQuery({
+    queryKey: f2Keys.unityConsole(project, level),
+    queryFn: ({ signal }) => apiGet<UnityConsoleResponse>(`/unity/console${qs ? `?${qs}` : ''}`, signal),
+    enabled: ready,
+    retry: retryOptional,
+  })
+}
+
 /** `POST /api/unity/lock/release`: frees an orphan lock. */
 export function useReleaseLock() {
   const { project } = useActiveProjectParam()
@@ -28,6 +64,29 @@ export function useReleaseLock() {
     mutationFn: () => apiSend<unknown>('POST', `/unity/lock/release${projectQuery(project)}`),
     onSuccess: () => client.invalidateQueries({ queryKey: f2Keys.unity }),
   })
+}
+
+/** `POST /api/unity/tests` (409 when a run holds the editor) then polls `GET /api/unity/tests/result`. */
+export function useUnityTestRun() {
+  const { project } = useActiveProjectParam()
+  const [started, setStarted] = useState<{ id: string; mode: TestMode } | null>(null)
+  const start = useMutation({
+    mutationFn: (input: { mode: TestMode; filter: string }) =>
+      apiSend<{ id: string; mode: TestMode }>('POST', `/unity/tests${projectQuery(project)}`, input),
+    onSuccess: (data) => setStarted({ id: data.id, mode: data.mode }),
+  })
+  const result = useQuery({
+    queryKey: ['unity', 'tests', project ?? '', started?.id ?? ''],
+    queryFn: ({ signal }) =>
+      apiGet<TestRunReply>(
+        `/unity/tests/result?id=${started?.id}&mode=${started?.mode}${project ? `&project=${encodeURIComponent(project)}` : ''}`,
+        signal,
+      ),
+    enabled: started !== null,
+    // eslint-disable-next-line no-restricted-syntax -- the bridge's result file raises no daemon event
+    refetchInterval: (query) => (query.state.data?.pending === false ? false : 3000),
+  })
+  return { start, result, started }
 }
 
 /** `GH-214` becomes `#214`; anything else is kept as is. */

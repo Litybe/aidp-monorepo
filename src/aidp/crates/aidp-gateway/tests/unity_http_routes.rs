@@ -235,3 +235,120 @@ fn test_checkout_is_set_read_back_and_cleared_over_http() {
     assert!(body.get("testCheckout").is_none());
     booted.handle.stop();
 }
+
+#[test]
+fn console_route_returns_compile_errors_over_http() {
+    let vault = TempWorkspace::new("gw-unity-console-vault");
+    let project = TempWorkspace::new("gw-unity-console-proj");
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    write_result(
+        project.path(),
+        "compile",
+        "c1.json",
+        &json!({
+            "id": "c1",
+            "ok": false,
+            "errors": [{ "file": "Assets/Player.cs", "line": 12, "message": "CS1002: ; expected" }]
+        }),
+    );
+    let booted = boot(
+        vault.path(),
+        vec![project_entry("p1", "game", project.path())],
+    );
+    let (status, body) = get(booted.port, "/api/unity/console?project=p1&level=error");
+    assert_eq!(status, STATUS_OK, "{body}");
+    assert_eq!(body["project"], "p1");
+    assert_eq!(body["entries"][0]["file"], "Assets/Player.cs");
+    booted.handle.stop();
+}
+
+#[test]
+fn tests_route_writes_a_bridge_request_and_reads_the_result() {
+    let vault = TempWorkspace::new("gw-unity-tests-vault");
+    let project = TempWorkspace::new("gw-unity-tests-proj");
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    let booted = boot(
+        vault.path(),
+        vec![project_entry("p1", "game", project.path())],
+    );
+    let tests = "/api/unity/tests";
+
+    let (bad, _) = post(booted.port, tests, json!({ "mode": "Nope" }));
+    assert_eq!(bad, STATUS_BAD_REQUEST);
+    let (status, body) = post(
+        booted.port,
+        tests,
+        json!({ "mode": "EditMode", "filter": "A.B; C.D ;" }),
+    );
+    assert_eq!(status, 202, "{body}");
+    let id = body["id"].as_str().unwrap().to_string();
+    let request = project
+        .path()
+        .join(format!(".aidp/test-results/requests/{id}-EditMode.json"));
+    let sent: Value = serde_json::from_str(&fs::read_to_string(request).unwrap()).unwrap();
+    assert_eq!(sent, json!({ "filter": ["A.B", "C.D"] }));
+
+    let path = format!("/api/unity/tests/result?id={id}&mode=EditMode");
+    let (_, pending) = get(booted.port, &path);
+    assert_eq!(pending["pending"], true);
+    fs::write(
+        project
+            .path()
+            .join(format!(".aidp/test-results/{id}-EditMode.json")),
+        json!({ "total": 3, "passed": 3, "failed": 0 }).to_string(),
+    )
+    .unwrap();
+    let (_, done) = get(booted.port, &path);
+    assert_eq!(done["pending"], false);
+    assert_eq!(done["result"]["total"], 3);
+    let (traversal, _) = get(
+        booted.port,
+        "/api/unity/tests/result?id=..%2Fx&mode=EditMode",
+    );
+    assert_eq!(traversal, STATUS_BAD_REQUEST);
+    booted.handle.stop();
+}
+
+#[test]
+fn playtest_captures_are_listed_and_served_inside_the_results_folder() {
+    let vault = TempWorkspace::new("gw-unity-cap-vault");
+    let project = TempWorkspace::new("gw-unity-cap-proj");
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    write_result(
+        project.path(),
+        "playtest",
+        "issue-2-ca1.json",
+        &json!({ "id": "issue-2-ca1", "passed": false }),
+    );
+    let shots = project.path().join(".aidp/playtest/results/issue-2-ca1");
+    fs::create_dir_all(&shots).unwrap();
+    fs::write(shots.join("after.png"), b"png-bytes").unwrap();
+    fs::write(project.path().join("secret.txt"), "outside").unwrap();
+    let booted = boot(
+        vault.path(),
+        vec![project_entry("p1", "game", project.path())],
+    );
+
+    let (status, body) = get(booted.port, "/api/unity/playtest/captures");
+    assert_eq!(status, STATUS_OK, "{body}");
+    assert_eq!(body["files"][0]["path"], "issue-2-ca1/after.png");
+    assert_eq!(body["files"][0]["kind"], "png");
+
+    let served = ureq::get(&url(
+        booted.port,
+        "/api/unity/playtest/files/issue-2-ca1/after.png",
+    ))
+    .call()
+    .unwrap();
+    assert_eq!(served.content_type(), "image/png");
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut served.into_reader(), &mut bytes).unwrap();
+    assert_eq!(bytes, b"png-bytes");
+
+    let (escape, _) = get(
+        booted.port,
+        "/api/unity/playtest/files/..%2F..%2F..%2Fsecret.txt",
+    );
+    assert_eq!(escape, STATUS_NOT_FOUND);
+    booted.handle.stop();
+}

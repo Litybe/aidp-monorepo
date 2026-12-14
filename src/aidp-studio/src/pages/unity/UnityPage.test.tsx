@@ -20,6 +20,9 @@ const STATUS: UnityStatus = {
   lastPlaytest: { id: 'p1', passed: true, finishedAt: '2026-11-06T16:10:00Z' },
 }
 
+const navigate = vi.fn()
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Unity', () => {
@@ -44,11 +47,24 @@ describe('Unity', () => {
     renderPage(<UnityPage />)
     expect(await screen.findByText('Assets/Player.cs:12')).toBeInTheDocument()
     expect(screen.getByText('implement')).toBeInTheDocument()
-    expect(screen.getByText(/bibliothèque de scénarios/i)).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Captures du dernier playtest' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Libérer' }))
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: 'Confirmer la libération' }))
     await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/unity/lock/release')).toBe(true))
+  })
+
+  it('shows the captures of the latest playtest, GIF first, through the daemon route', async () => {
+    mockFetch({
+      'GET /unity/status': { body: STATUS },
+      'GET /unity/playtest/captures': {
+        body: { id: 'p1', passed: true, files: [{ path: 'p1/after dash.png', size: 9, kind: 'png' }, { path: 'p1/p1.gif', size: 90, kind: 'gif' }] },
+      },
+    })
+    renderPage(<UnityPage />)
+    const images = await screen.findAllByRole('img', { name: /Capture :/ })
+    expect(images.map((img) => img.getAttribute('alt'))).toEqual(['Capture : p1/p1.gif', 'Capture : p1/after dash.png'])
+    expect(images[1]).toHaveAttribute('src', '/api/unity/playtest/files/p1/after%20dash.png')
   })
 
   it('shows a discreet « bientôt disponible » on 404', async () => {
@@ -65,5 +81,31 @@ describe('Unity', () => {
     renderPage(<UnityPage />)
     expect(await screen.findByText('Assets/Player.cs:12')).toBeInTheDocument()
     expect(calls.some((c) => c.path === '/unity/status?project=PixelHood')).toBe(true)
+  })
+
+  it('filters console entries and queues formatted error into chosen session composer without sending', async () => {
+    window.sessionStorage.clear()
+    const calls = mockFetch({
+      'GET /unity/status': { body: STATUS },
+      'GET /unity/console': {
+        body: {
+          project: 'PixelHood',
+          editorLogPath: null,
+          entries: [
+            { id: 'e1', level: 'error', message: 'NullReferenceException', stack: 'at Player.cs:42', file: 'Assets/Player.cs', line: 42, source: 'editor_log' },
+            { id: 'w1', level: 'warning', message: 'Unused variable', stack: null, file: 'Assets/Enemy.cs', line: 10, source: 'editor_log' },
+          ],
+        },
+      },
+      'GET /sessions/unified': { body: [{ session: { id: 's-live', title: 'Fix player', status: 'running' } }] },
+    })
+    renderPage(<UnityPage />)
+    expect(await screen.findByText('NullReferenceException')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Filtrer la console Unity'), 'NullRef')
+    expect(screen.queryByText('Unused variable')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: "Envoyer à l'agent" }))
+    expect(window.sessionStorage.getItem('aidp.composerDraft:s-live')).toContain('NullReferenceException')
+    expect(navigate).toHaveBeenCalledWith({ to: '/sessions/$id', params: { id: 's-live' } })
+    expect(calls.some((c) => c.method === 'POST' && c.path.includes('/reply'))).toBe(false)
   })
 })

@@ -54,13 +54,15 @@ export function AgentInfo({ session, stream }: { session: SessionInfo; stream: P
   ]
   return (
     <details className="shrink-0 text-xs text-ink-muted" aria-label="Agent principal">
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 font-mono [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 pointer-coarse:min-h-11 font-mono [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 truncate">{[session.provider || 'claude', model, effort].filter(Boolean).join(' · ')}</span>
         {context?.percent != null ? (
           <>
             <ContextBar percent={context.percent} />
-            <span className="shrink-0 tabular-nums">{context.percent} %</span>
+            <span className="shrink-0 tabular-nums">{context.text}</span>
           </>
+        ) : context ? (
+          <span className="shrink-0 tabular-nums">{context.text}</span>
         ) : null}
         <Icon name="chevronDown" size={12} className="ml-auto text-ink-faint" />
       </summary>
