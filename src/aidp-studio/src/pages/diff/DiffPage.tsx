@@ -234,7 +234,7 @@ function SplitHunks({
               )
               return (
                 <Fragment key={rIdx}>
-                  <div className="grid grid-cols-2 divide-x divide-line whitespace-pre">
+                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x divide-line whitespace-pre">
                     <div
                       onClick={() => leftTarget && onSelectLine(leftTarget)}
                       className={`grid grid-cols-[44px_18px_minmax(0,1fr)] ${row.left ? LINE_BG[row.left.kind] : 'bg-panel/40'} ${
@@ -261,7 +261,7 @@ function SplitHunks({
                       <span className={`text-center select-none ${row.left ? GUTTER_CLS[row.left.kind] : ''}`}>
                         {row.left ? MARK_CHAR[row.left.kind] : ''}
                       </span>
-                      <span className="min-w-0 overflow-x-auto px-1.5 text-ink">{row.left?.text ?? ' '}</span>
+                      <span className="min-w-0 px-1.5 break-all whitespace-pre-wrap text-ink">{row.left?.text ?? ' '}</span>
                     </div>
                     <div
                       onClick={() => rightTarget && onSelectLine(rightTarget)}
@@ -289,7 +289,7 @@ function SplitHunks({
                       <span className={`text-center select-none ${row.right ? GUTTER_CLS[row.right.kind] : ''}`}>
                         {row.right ? MARK_CHAR[row.right.kind] : ''}
                       </span>
-                      <span className="min-w-0 overflow-x-auto px-1.5 text-ink">{row.right?.text ?? ' '}</span>
+                      <span className="min-w-0 px-1.5 break-all whitespace-pre-wrap text-ink">{row.right?.text ?? ' '}</span>
                     </div>
                   </div>
                   {rowThreads.map((t) => (
