@@ -4,7 +4,7 @@ use crate::embedder::Embedder;
 use crate::embedding_index::embedding_text;
 use crate::error::Result;
 use crate::manager::MemoryManager;
-use crate::models::constants::schema::MEMORY_CHUNK_PREFIX;
+use crate::models::constants::schema::{MEMORY_CHUNK_PREFIX, MEMORY_ID_PREFIX};
 use crate::models::duplicate_verdict::DuplicateVerdict;
 use crate::models::enums::Source;
 use crate::models::new_memory::NewMemory;
@@ -23,9 +23,16 @@ impl MemoryManager<'_> {
         let query_norm = norm(query);
         let mut scores = self.store.read(|connection| {
             let mut statement = connection.prepare(
-                "SELECT c.id, v.vector FROM chunk_vectors v JOIN chunks c ON c.rowid = v.chunk_id                  WHERE c.source = ?1 AND v.model = ?2 AND c.project IN (?3, ?4)",
+                "SELECT c.id, v.vector FROM chunk_vectors v JOIN chunks c ON c.rowid = v.chunk_id                  WHERE c.source = ?1 AND v.model = ?2 AND c.project IN (?3, ?4) \
+                 AND c.id IN (SELECT ?5 || m.num FROM memories m WHERE m.project = c.project AND m.status = 'active')",
             )?;
-            let mut rows = statement.query(params![Source::Memory.as_str(), model, project, also])?;
+            let mut rows = statement.query(params![
+                Source::Memory.as_str(),
+                model,
+                project,
+                also,
+                format!("{MEMORY_CHUNK_PREFIX}{MEMORY_ID_PREFIX}")
+            ])?;
             let mut scores = Vec::new();
             while let Some(row) = rows.next()? {
                 let chunk: String = row.get(0)?;
