@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { consumeComposerDraft, formatConsoleErrorForAgent, queueComposerDraft } from './unityConsole'
+import { clearComposerDraft, formatConsoleErrorForAgent, queueComposerDraft, readComposerDraft } from './unityConsole'
 
 describe('unityConsole', () => {
   it('formats error with file:line and stack trace', () => {
@@ -17,11 +17,13 @@ describe('unityConsole', () => {
     expect(text).toContain('at Player.Update()')
   })
 
-  it('queues and consumes composer drafts in sessionStorage without auto-sending', () => {
+  it('reads drafts idempotently and clears them explicitly', () => {
     window.sessionStorage.clear()
     queueComposerDraft('s1', 'first')
     queueComposerDraft('s1', 'second')
-    expect(consumeComposerDraft('s1')).toBe('first\n\nsecond')
-    expect(consumeComposerDraft('s1')).toBeNull()
+    expect(readComposerDraft('s1')).toBe('first\n\nsecond')
+    expect(readComposerDraft('s1')).toBe('first\n\nsecond')
+    clearComposerDraft('s1')
+    expect(readComposerDraft('s1')).toBeNull()
   })
 })

@@ -382,7 +382,7 @@ export default function DiffPage() {
     )
   }
 
-  if (diffQuery.isPending || (target.key && ticketPr.isPending)) {
+  if (diffQuery.isPending || (target.key && ticketPr.isLoading)) {
     return <p className="p-4 text-ink-faint">Chargement du diff…</p>
   }
 

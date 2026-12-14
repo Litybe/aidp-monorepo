@@ -32,7 +32,7 @@ function BoardDesktop() {
   const options = useMemo(() => filterOptions(data ?? []), [data])
   const board = useMemo(() => buildBoard(data ?? [], filters), [data, filters])
   const counts = useMemo(() => kindCounts(data ?? [], filters), [data, filters])
-  const patch = (change: Partial<Filters>) => setFilters({ ...other, ...change })
+  const patch = (change: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...change }))
   const select = (ticket: Ticket) => setSelectedKey((cur) => (cur === ticket.key ? null : ticket.key))
   const filtering = activeFilterCount(filters) + (filters.route ? 1 : 0) + (kind === 'all' ? 0 : 1) > 0
   const selectedTicket = useMemo(() => (selectedKey ? data?.find((t) => t.key === selectedKey) ?? null : null), [data, selectedKey])

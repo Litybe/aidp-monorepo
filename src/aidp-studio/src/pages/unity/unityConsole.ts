@@ -24,10 +24,19 @@ export function queueComposerDraft(sessionId: string, snippet: string): void {
   window.sessionStorage.setItem(key, next)
 }
 
-/** Reads and clears any pending composer draft for `sessionId`. */
-export function consumeComposerDraft(sessionId: string): string | null {
-  const key = composerDraftKey(sessionId)
-  const value = window.sessionStorage.getItem(key)
-  if (value !== null) window.sessionStorage.removeItem(key)
-  return value
+/** Reads (without clearing: idempotent under StrictMode) the pending composer draft for `sessionId`. */
+export function readComposerDraft(sessionId: string): string | null {
+  try {
+    return window.sessionStorage.getItem(composerDraftKey(sessionId))
+  } catch {
+    return null
+  }
+}
+
+export function clearComposerDraft(sessionId: string): void {
+  try {
+    window.sessionStorage.removeItem(composerDraftKey(sessionId))
+  } catch {
+    // Blocked storage: nothing to clear.
+  }
 }

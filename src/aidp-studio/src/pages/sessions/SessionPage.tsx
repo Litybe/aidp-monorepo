@@ -32,7 +32,7 @@ import { SessionSidePanel, SidePanelToggle, useSidePanelOpen } from './SessionSi
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 import { insertMention, mentionTokenAt } from './mentionFiles'
-import { consumeComposerDraft } from '../unity/unityConsole'
+import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
 const PERMISSION_QUESTION = /^Allow this .+ action\?$/
@@ -184,7 +184,8 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
       }
     }),
   )
-  const [text, setText] = useState(() => consumeComposerDraft(sessionId) ?? '')
+  const [text, setText] = useState(() => readComposerDraft(sessionId) ?? '')
+  useEffect(() => clearComposerDraft(sessionId), [sessionId])
   const box = useRef<HTMLTextAreaElement>(null)
   const [cursor, setCursor] = useState(0)
   const [active, setActive] = useState(0)
@@ -617,7 +618,7 @@ export function SessionConversation({
         <div className="flex min-w-0 flex-1 flex-col">
       <div className={`${COLUMN} shrink-0`}>
         <AgentInfo session={session} stream={stream} />
-        {compact && plan ? (
+        {(compact || !panelOpen) && plan ? (
           <details open className="mb-2 rounded-sm border border-line bg-card px-3 py-2" aria-label="Plan">
             <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted">
               Plan ({plan.filter((todo) => todo.status === 'completed').length}/{plan.length})
