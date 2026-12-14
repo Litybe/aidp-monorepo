@@ -105,11 +105,11 @@ export const UnityConsoleCard = memo(function UnityConsoleCard() {
               {visible.map((entry) => (
                 <li key={entry.id} className="rounded-sm border border-line bg-canvas p-2.5 text-xs">
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="flex items-center gap-2 font-mono text-ink">
+                    <div className="min-w-[min(100%,14rem)] flex-1 space-y-1">
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-ink">
                         <StatusDot tone={toneOf(entry.level)} />
                         {entry.file ? (
-                          <span className="text-accent">
+                          <span className="break-all text-accent">
                             {entry.file}
                             {entry.line != null ? `:${entry.line}` : ''}
                           </span>

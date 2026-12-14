@@ -54,7 +54,7 @@ export function AgentInfo({ session, stream }: { session: SessionInfo; stream: P
   ]
   return (
     <details className="shrink-0 text-xs text-ink-muted" aria-label="Agent principal">
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 font-mono [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 pointer-coarse:min-h-11 font-mono [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 truncate">{[session.provider || 'claude', model, effort].filter(Boolean).join(' · ')}</span>
         {context?.percent != null ? (
           <>

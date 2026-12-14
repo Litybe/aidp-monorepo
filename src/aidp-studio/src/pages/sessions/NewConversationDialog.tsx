@@ -288,7 +288,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             <button
               type="button"
               aria-pressed={effectiveMode !== 'plan'}
-              className={`min-h-10 flex-1 rounded-xs px-3 text-xs font-medium transition-colors ${effectiveMode !== 'plan' ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'}`}
+              className={`min-h-10 pointer-coarse:min-h-11 flex-1 rounded-xs px-3 text-xs font-medium transition-colors ${effectiveMode !== 'plan' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
               onClick={() => {
                 if (effectiveMode === 'plan') {
                   const fallback = offered.includes('default') ? 'default' : (offered.find((m) => m !== 'plan') ?? 'default')
@@ -303,7 +303,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
               aria-pressed={effectiveMode === 'plan'}
               disabled={!offered.includes('plan')}
               title={offered.includes('plan') ? 'Planifier sans modifier les fichiers (--permission-mode plan)' : 'Mode Plan non disponible pour ce fournisseur'}
-              className={`min-h-10 flex-1 rounded-xs px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${effectiveMode === 'plan' ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'}`}
+              className={`min-h-10 pointer-coarse:min-h-11 flex-1 rounded-xs px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${effectiveMode === 'plan' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
               onClick={() => setMode('plan')}
             >
               Plan

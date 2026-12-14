@@ -232,7 +232,7 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
   const stopping = replyable && busy && text.trim() === ''
   return (
     <form
-      className="shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5"
+      className="@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5"
       onSubmit={(event) => {
         event.preventDefault()
         if (replyable && text.trim() !== '') {
@@ -344,7 +344,7 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
                 type="button"
                 aria-pressed={!isPlan}
                 disabled={busy || switchMode.feedback.pending}
-                className={`h-6 rounded-xs px-2 text-[11px] font-medium pointer-coarse:h-10 ${!isPlan ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'}`}
+                className={`h-6 rounded-xs px-2 text-[11px] font-medium pointer-coarse:h-10 pointer-coarse:min-w-11 ${!isPlan ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
                 onClick={() => {
                   if (isPlan) switchMode.run('build')
                 }}
@@ -356,7 +356,7 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
                 aria-pressed={isPlan}
                 disabled={!canPlan || busy || switchMode.feedback.pending}
                 title={canPlan ? 'Planifier sans modifier les fichiers' : 'Mode Plan non disponible pour ce fournisseur'}
-                className={`h-6 rounded-xs px-2 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:h-10 ${isPlan ? 'bg-accent text-accent-ink' : 'text-ink-muted hover:text-ink'}`}
+                className={`h-6 rounded-xs px-2 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:h-10 pointer-coarse:min-w-11 ${isPlan ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
                 onClick={() => {
                   if (!isPlan) switchMode.run('plan')
                 }}
@@ -364,14 +364,14 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
                 Plan
               </button>
             </div>
-            <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint max-[900px]:hidden pointer-coarse:hidden">
+            <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint @max-[56rem]:hidden pointer-coarse:hidden">
               <span><kbd>⏎</kbd> envoyer</span>
               <span><kbd>⇧⏎</kbd> ligne</span>
               <span><kbd>/</kbd> commandes</span>
               <span><kbd>@</kbd> fichiers</span>
             </span>
             {stopping ? (
-              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_SECONDARY} size-8 border-line-strong px-0 pointer-coarse:size-11 max-[900px]:ml-auto`} onClick={onStop}>
+              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_SECONDARY} size-8 border-line-strong px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`} onClick={onStop}>
                 <Icon name="stop" size={16} className="fill-current" />
               </button>
             ) : (
@@ -379,7 +379,7 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
                 type="submit"
                 aria-label="Envoyer"
                 title="Envoyer"
-                className={`${SBTN_PRIMARY} size-8 px-0 pointer-coarse:size-11 max-[900px]:ml-auto`}
+                className={`${SBTN_PRIMARY} size-8 px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`}
                 disabled={!replyable || text.trim() === '' || reply.feedback.pending}
               >
                 <Icon name="arrowUp" size={16} />
@@ -620,7 +620,7 @@ export function SessionConversation({
         <AgentInfo session={session} stream={stream} />
         {(compact || !panelOpen) && plan ? (
           <details open className="mb-2 rounded-sm border border-line bg-card px-3 py-2" aria-label="Plan">
-            <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted">
+            <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted pointer-coarse:py-3.5">
               Plan ({plan.filter((todo) => todo.status === 'completed').length}/{plan.length})
             </summary>
             <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto text-xs text-ink-soft">

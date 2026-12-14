@@ -26,7 +26,7 @@ export function DiffCaptures({ ticketKey }: { ticketKey: string }) {
         <span className="rounded-xs border border-line px-1 font-mono text-[11px] text-ink-faint tabular-nums">{items.length}</span>
       </button>
       {open ? (
-        <div className="max-h-[50vh] overflow-y-auto pb-2">
+        <div className="max-h-[32vh] overflow-y-auto pb-2">
           <CaptureGrid items={items} />
         </div>
       ) : null}

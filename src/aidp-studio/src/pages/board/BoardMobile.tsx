@@ -83,7 +83,7 @@ const MobileCard = memo(function MobileCard({ ticket, onMenu }: { ticket: Ticket
   const step = flow?.stepId ?? flow?.phase ?? null
   return (
     <article className="flex h-[52px] items-center border-b border-line pl-1" data-testid={`card-${ticket.key}`}>
-      <Link to="/issue/$key" params={{ key: ticket.key }} className="flex min-h-10 min-w-0 flex-1 items-center gap-2 pr-1">
+      <Link to="/issue/$key" params={{ key: ticket.key }} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 pr-1">
         <StatusIcon status={ticketIconStatus(ticket)} size={18} />
         <span className="flex min-w-0 flex-1 flex-col justify-center">
           <span className="truncate text-ink">
