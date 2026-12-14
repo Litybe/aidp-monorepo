@@ -5,6 +5,7 @@ pub mod cli;
 pub mod gateway;
 pub mod github;
 pub mod lane;
+pub mod links;
 pub mod messages;
 pub mod sql;
 pub mod state_keys;

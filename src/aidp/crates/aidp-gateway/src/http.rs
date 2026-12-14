@@ -4654,6 +4654,7 @@ fn route(
                 .map(crate::ticket_sync::ticket_view)
                 .collect();
             let mut views = json!(views);
+            crate::ticket_links::attach_list(&store, &tickets, &mut views);
             crate::ticket_flow_summary::attach_list(app.flows.as_ref(), &mut views);
             Reply::Json(HTTP_OK, views)
         }
@@ -5015,8 +5016,9 @@ fn route(
         (Method::Get, ["tickets", key]) => {
             let store = ticket_store_or_503!(app);
             match store.get(key) {
-                Ok((ticket, ticket_body, _extra)) => {
-                    let mut ticket = crate::ticket_sync::ticket_view(&ticket);
+                Ok((stored, ticket_body, _extra)) => {
+                    let mut ticket = crate::ticket_sync::ticket_view(&stored);
+                    crate::ticket_links::attach_one(&store, &stored, &mut ticket);
                     if store.detail_purged(key) {
                         ticket[DETAIL_PURGED_FIELD] = Value::Bool(true);
                     }
@@ -5024,6 +5026,21 @@ fn route(
                     Reply::Json(HTTP_OK, json!({ "ticket": ticket, "body": ticket_body }))
                 }
                 Err(e) => err(HTTP_NOT_FOUND, e),
+            }
+        }
+        (Method::Put, ["tickets", key, crate::routes::TICKET_LINKS_SEGMENT]) => {
+            let store = ticket_store_or_503!(app);
+            let request = match serde_json::from_value(body) {
+                Ok(request) => request,
+                Err(e) => return Ok(err(HTTP_BAD_REQUEST, e)),
+            };
+            match crate::ticket_links::put(&store, key, request) {
+                Ok(view) => Reply::Json(HTTP_OK, view),
+                Err(e) => match e.downcast_ref::<aidp_tickets::models::enums::LinksError>() {
+                    Some(aidp_tickets::models::enums::LinksError::Cycle) => err(HTTP_CONFLICT, e),
+                    Some(_) => err(HTTP_BAD_REQUEST, e),
+                    None => api_err(&e),
+                },
             }
         }
         (Method::Post, ["tickets", key, "start"]) => {
