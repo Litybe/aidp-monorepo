@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession } from '../../api/f1queries'
+import { useRunDetail, useSession } from '../../api/f1queries'
 import type { FlowRun, SessionInfo } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
 import { BUTTON_SOFT, INPUT } from '../../components/ui/classes'
@@ -41,8 +41,20 @@ export interface Activity {
   awaitingReply: boolean
 }
 
+/** Native run id (`YYYYMMDD-HHMMSS-xxxx`), as stored in `flow.sessions`: not a session id. */
+const RUN_ID = /^\d{8}-\d{6}-[0-9a-f]{4}$/
+
+/** `flow.sessions` holds run ids for native pipelines: resolves them to the newest session of the run (null while unknown). */
+export function useResolvedSessionId(id: string | null): string | null {
+  const isRun = id !== null && RUN_ID.test(id)
+  const run = useRunDetail(id ?? '', isRun)
+  if (!isRun) return id
+  return (run.data?.stages ?? []).flatMap((stage) => stage.sessionIds ?? []).at(-1) ?? null
+}
+
 /** Session record + SSE stream of one session. The stream opens only while the session runs (or when `forceStream`). */
-export function useSessionActivity(sessionId: string | null, forceStream = false): Activity {
+export function useSessionActivity(refId: string | null, forceStream = false): Activity {
+  const sessionId = useResolvedSessionId(refId)
   const query = useSession(sessionId)
   const running = isLive(query.data?.status)
   const stream = useSessionStream(sessionId, query.data !== undefined && (running || forceStream))
@@ -194,9 +206,9 @@ export function SessionCard({ session, activity, current }: { session: SessionRe
       ) : null}
       {activity.unavailable ? <p className="text-xs text-ink-faint">Session indisponible (run natif ou route absente).</p> : null}
       {info?.pendingQuestion ? (
-        <QuestionForm sessionId={session.id} questions={info.pendingQuestion.questions} />
+        <QuestionForm sessionId={info.id} questions={info.pendingQuestion.questions} />
       ) : activity.awaitingReply ? (
-        <ReplyBox sessionId={session.id} />
+        <ReplyBox sessionId={info?.id ?? session.id} />
       ) : null}
       {stream.status === 'unavailable' ? <p className="text-xs text-ink-faint">Flux indisponible.</p> : null}
       {info && stream.status !== 'idle' ? <Feed lines={stream.lines} /> : null}
