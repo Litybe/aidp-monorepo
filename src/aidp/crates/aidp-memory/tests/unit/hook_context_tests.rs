@@ -243,3 +243,23 @@ fn an_unrelated_prompt_recalls_nothing_even_with_an_embedder() {
     assert_eq!(block, "");
     assert_eq!(manager.get(PROJECT, "M-1").unwrap().uses, 0);
 }
+
+#[test]
+fn a_short_prompt_still_recalls_by_vector() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let manager = MemoryManager::new(&store);
+    active(
+        &manager,
+        PROJECT,
+        MemoryKind::Gotcha,
+        "Saut du joueur",
+        "Limiter le saut.",
+    );
+    let embedder = HashEmbedder::new("hash");
+    embed_memories(&store, &embedder);
+    let block = manager
+        .prompt_recall(PROJECT, "saut", Some(&embedder))
+        .unwrap();
+    assert!(block.contains("Saut du joueur"));
+    assert_eq!(manager.prompt_recall(PROJECT, "saut", None).unwrap(), "");
+}

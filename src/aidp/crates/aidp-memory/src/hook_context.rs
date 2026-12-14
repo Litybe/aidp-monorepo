@@ -66,13 +66,13 @@ impl MemoryManager<'_> {
         embedder: Option<&dyn Embedder>,
     ) -> Result<String> {
         let terms = word_set(prompt);
-        if terms.len() < PROMPT_MIN_SHARED_WORDS {
-            return Ok(String::new());
-        }
         let memories = self.active_with_global(project)?;
-        let mut relevance = self.relevance(project, prompt)?;
-        if project != GLOBAL_PROJECT {
-            relevance.extend(self.relevance(GLOBAL_PROJECT, prompt)?);
+        let mut relevance = HashMap::new();
+        if terms.len() >= PROMPT_MIN_SHARED_WORDS {
+            relevance = self.relevance(project, prompt)?;
+            if project != GLOBAL_PROJECT {
+                relevance.extend(self.relevance(GLOBAL_PROJECT, prompt)?);
+            }
         }
         let mut lexical: Vec<&Memory> = memories
             .iter()
@@ -92,8 +92,8 @@ impl MemoryManager<'_> {
             .collect();
         nearest.sort_by(|left, right| vector[&right.id].total_cmp(&vector[&left.id]));
         let fused = rrf_fuse(
-            lexical.iter().map(|memory| recall_hit(memory)).collect(),
-            nearest.iter().map(|memory| recall_hit(memory)).collect(),
+            lexical.iter().copied().map(recall_hit).collect(),
+            nearest.iter().copied().map(recall_hit).collect(),
         );
         let kept: Vec<Memory> = fused
             .iter()

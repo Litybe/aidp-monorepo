@@ -501,3 +501,17 @@ fn gc_respects_the_days_override() {
         2
     );
 }
+
+#[test]
+fn an_active_vector_twin_is_refused_but_a_close_one_is_flagged() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let embedder = HashEmbedder::new(FAKE_MODEL);
+    let manager = seeded_embedded(&store, &embedder, "alpha beta gamma delta");
+    let mut twin = near("sauter", "alpha beta gamma delta");
+    twin.status = MemoryStatus::Active;
+    assert!(manager.add_checked(twin, Some(&embedder)).is_err());
+    let mut close = near("sauter", "alpha beta gamma epsilon");
+    close.status = MemoryStatus::Active;
+    let outcome = manager.add_checked(close, Some(&embedder)).unwrap();
+    assert_eq!(outcome.similar.as_deref(), Some("M-1"));
+}

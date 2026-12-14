@@ -68,11 +68,16 @@ impl<'a> MemoryManager<'a> {
         }
         let now = self.now();
         let verdict = match embedder {
-            Some(embedder) if new.status == MemoryStatus::Proposed => {
-                self.vector_verdict(embedder, &new)
-            }
-            _ => DuplicateVerdict::Fresh,
+            Some(embedder) => self.vector_verdict(embedder, &new),
+            None => DuplicateVerdict::Fresh,
         };
+        if let (MemoryStatus::Active, None, DuplicateVerdict::Same(id)) =
+            (new.status, &new.supersedes, &verdict)
+        {
+            return Err(MemoryError::Invalid(format!(
+                "{id} says the same thing; use --force to add anyway"
+            )));
+        }
         let outcome = self.store.write(|connection| {
             let supersedes = match &new.supersedes {
                 Some(raw) => {
@@ -321,18 +326,21 @@ impl<'a> MemoryManager<'a> {
     ) -> Result<Vec<Memory>> {
         let cutoff = format_time((self.clock)() - Duration::days(days));
         let now = self.now();
-        self.store.write(|connection| {
+        let select = |connection: &Connection| -> Result<Vec<Memory>> {
             let mut statement = connection.prepare(&format!(
                 "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = 'active' \
                  AND MAX(COALESCE(m.last_used_at, ''), m.updated_at) < ?2 ORDER BY m.num"
             ))?;
             let rows = statement.query_map(params![project, cutoff], row_to_memory)?;
             let mut stale = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-            drop(statement);
             stale.retain(|memory| kind.is_none_or(|wanted| memory.kind == wanted));
-            if dry_run {
-                return Ok(stale);
-            }
+            Ok(stale)
+        };
+        if dry_run {
+            return self.store.read(select);
+        }
+        self.store.write(|connection| {
+            let mut stale = select(connection)?;
             for memory in &mut stale {
                 memory.status = MemoryStatus::Stale;
                 memory.updated_at = now.clone();
