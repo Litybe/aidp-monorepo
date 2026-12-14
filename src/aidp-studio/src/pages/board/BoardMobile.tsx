@@ -17,7 +17,6 @@ import {
   groupByState,
   isStateId,
   kindCounts,
-  NO_FILTERS,
   ROUTE_ICON,
   routeInfo,
   routeOf,
@@ -27,6 +26,8 @@ import {
   ticketNumber,
 } from './columns'
 import { VIRTUALIZE_ABOVE } from './Column'
+import { ListView, RoadmapView, SavedViews, useStoredFilters, useStoredView, ViewSwitch } from './BoardViews'
+import { listTickets, type Sort } from './views'
 import { ticketIconStatus } from './ticketStatus'
 import { ACTIVE_FLOW, CardActions, ElapsedLabel } from './TicketCard'
 import { KindFilter, Toolbar, useStoredKind } from './Toolbar'
@@ -227,7 +228,8 @@ export default function BoardMobile() {
   const navigate = useNavigate()
   const search = useSearch({ strict: false }) as { s?: unknown }
   const [kind, setKind] = useStoredKind()
-  const [other, setFilters] = useState<Filters>(NO_FILTERS)
+  const [view, setView] = useStoredView()
+  const [other, setFilters] = useStoredFilters()
   const filters = useMemo(() => ({ ...other, kind }), [other, kind])
   const [sheet, setSheet] = useState<'filters' | 'menu' | null>(null)
   const [cardMenu, setCardMenu] = useState<Ticket | null>(null)
@@ -236,7 +238,9 @@ export default function BoardMobile() {
   const counts = useMemo(() => kindCounts(data ?? [], filters), [data, filters])
   const grouped = useMemo(() => groupByState(buildBoard(data ?? [], filters)), [data, filters])
   const active: StateId = isStateId(search.s) ? search.s : defaultState(grouped)
-  const patch = (change: Partial<Filters>) => setFilters((current) => ({ ...current, ...change }))
+  const patch = (change: Partial<Filters>) => setFilters({ ...other, ...change })
+  const [sort, setSort] = useState<Sort>({ key: 'key', dir: 'desc' })
+  const open = (ticket: Ticket) => void navigate({ to: '/issue/$key', params: { key: ticket.key } })
   // The state lives in the URL (`?s=`), one history entry per choice, so Back returns to the previous one.
   const chooseState = (id: StateId) =>
     void navigate({ to: '.', search: ((previous: Record<string, unknown>) => ({ ...previous, s: id })) as never })
@@ -253,7 +257,7 @@ export default function BoardMobile() {
     <section className="flex h-full flex-col gap-2">
       <h1 className="sr-only">Board</h1>
       <div className="-mx-3 -mt-3 flex shrink-0 items-center gap-1 border-b border-line bg-canvas px-3 py-1.5">
-        <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none]" role="group" aria-label="État">
+        <div className={`min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] ${view === 'kanban' ? 'flex' : 'hidden'}`} role="group" aria-label="État">
           {shown.map((state) => (
             <button
               key={state.id}
@@ -274,10 +278,32 @@ export default function BoardMobile() {
           ⋯
         </button>
       </div>
-      <KindFilter value={kind} counts={counts} onChange={setKind} />
+      <div className="flex flex-wrap items-center gap-2">
+        <ViewSwitch value={view} onChange={setView} />
+        <KindFilter value={kind} counts={counts} onChange={setKind} />
+      </div>
+      <SavedViews
+        view={view}
+        filters={filters}
+        onApply={(saved) => {
+          setView(saved.view)
+          setFilters(saved.filters)
+          setKind(saved.filters.kind)
+        }}
+      />
       {tickets.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
       {tickets.isError ? <p className="text-err">Tickets illisibles : {tickets.error.message}</p> : null}
-      {data ? (
+      {data && view === 'list' ? (
+        <ListView
+          tickets={listTickets(data, filters, sort)}
+          sort={sort}
+          onSort={(key) => setSort((s) => ({ key, dir: s.key === key && s.dir === 'asc' ? 'desc' : 'asc' }))}
+          selectedKey={null}
+          onSelect={open}
+        />
+      ) : null}
+      {data && view === 'roadmap' ? <RoadmapView tickets={data} filters={filters} selectedKey={null} onSelect={open} /> : null}
+      {data && view === 'kanban' ? (
         list.length > VIRTUALIZE_ABOVE ? (
           <VirtualList key={active} tickets={list} onMenu={setCardMenu} />
         ) : (
