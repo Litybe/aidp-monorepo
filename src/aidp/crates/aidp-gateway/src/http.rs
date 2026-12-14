@@ -9,6 +9,7 @@ use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::attention_read_response::AttentionReadResponse;
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
+use crate::models::constants::session_checkpoints as ckpt;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
 use crate::models::constants::session_reject::UNKNOWN_SESSION_STATUS;
 use crate::models::enums::static_lookup::StaticLookup;
@@ -2592,6 +2593,24 @@ fn res_reply(r: anyhow::Result<()>) -> Reply {
     }
 }
 
+fn live_sharing_cwd(app: &Arc<App>, id: &str, cwd: &str) -> bool {
+    app.sessions
+        .live()
+        .iter()
+        .any(|other| other.id != id && other.cwd == cwd)
+}
+
+fn wait_until_stopped(app: &Arc<App>, id: &str) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_millis(ckpt::MODE_WAIT_MS);
+    while std::time::Instant::now() < deadline {
+        if !app.sessions.get(id).is_some_and(|rec| rec.status.is_live()) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(ckpt::MODE_POLL_MS));
+    }
+    false
+}
+
 fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
     let Some(parent) = app.sessions.get(id) else {
         return err(HTTP_NOT_FOUND, SESSION_NOT_FOUND);
@@ -3728,7 +3747,7 @@ fn route(
                     "build" => aidp_agents::PermissionMode::AcceptEdits,
                     other => match aidp_agents::PermissionMode::parse(other) {
                         Some(mode) => mode,
-                        None => return Ok(err(HTTP_BAD_REQUEST, "mode attendu : plan ou build")),
+                        None => return Ok(err(HTTP_BAD_REQUEST, ckpt::MODE_EXPECTED)),
                     },
                 };
                 let runner = crate::provider_settings::current_view(app)
@@ -3741,10 +3760,7 @@ fn route(
                 if target == aidp_agents::PermissionMode::Plan
                     && !crate::launch_defaults::supports_plan(runner)
                 {
-                    return Ok(err(
-                        HTTP_CONFLICT,
-                        "Mode Plan non disponible pour ce fournisseur.",
-                    ));
+                    return Ok(err(HTTP_CONFLICT, ckpt::MODE_PLAN_UNAVAILABLE));
                 }
                 let custom_prompt = req.prompt.filter(|p| !p.trim().is_empty());
                 if rec.permission_mode == target.as_wire_str() && custom_prompt.is_none() {
@@ -3759,17 +3775,21 @@ fn route(
                     ));
                 }
                 if rec.session_id_for_resume().is_none() {
-                    return Ok(err(
-                        HTTP_CONFLICT,
-                        "Impossible de changer de mode en cours de session : aucun identifiant de reprise fournisseur disponible.",
-                    ));
+                    return Ok(err(HTTP_CONFLICT, ckpt::MODE_NO_RESUME_ID));
                 }
-                let _ = app.sessions.cancel(id);
+                if rec.status.is_live() {
+                    if let Err(error) = app.sessions.cancel(id) {
+                        return Ok(api_err(error));
+                    }
+                    if !wait_until_stopped(app, id) {
+                        return Ok(err(HTTP_CONFLICT, ckpt::MODE_STOP_TIMEOUT));
+                    }
+                }
                 let prompt = custom_prompt.unwrap_or_else(|| {
                     if target == aidp_agents::PermissionMode::Plan {
-                        "Passe en mode Plan (lecture seule) et propose un plan sans modifier les fichiers.".to_string()
+                        ckpt::MODE_PROMPT_PLAN.to_string()
                     } else {
-                        "Plan validé. Passe en mode Build et implémente les modifications.".to_string()
+                        ckpt::MODE_PROMPT_BUILD.to_string()
                     }
                 });
                 let start_req = StartRequest {
@@ -3801,14 +3821,14 @@ fn route(
                             session_id: launched.id().to_string(),
                             permission_mode: target.as_wire_str().to_string(),
                             switched: true,
-                            note: Some(format!(
-                                "Session reprise en mode {}.",
+                            note: Some(
                                 if target == aidp_agents::PermissionMode::Plan {
-                                    "Plan"
+                                    ckpt::MODE_NOTE_PLAN
                                 } else {
-                                    "Build"
+                                    ckpt::MODE_NOTE_BUILD
                                 }
-                            )),
+                                .to_string(),
+                            ),
                         })?,
                     ),
                     Err(error) => api_err(error),
@@ -3825,23 +3845,20 @@ fn route(
                     .provider_capabilities(rec.provider.as_deref())
                     .is_some_and(|c| c.fork);
                 if !supports_fork {
-                    return Ok(err(
-                        HTTP_CONFLICT,
-                        "Bifurcation non disponible pour ce fournisseur.",
-                    ));
+                    return Ok(err(HTTP_CONFLICT, ckpt::FORK_UNAVAILABLE));
                 }
                 if rec.session_id_for_resume().is_none() {
-                    return Ok(err(
-                        HTTP_CONFLICT,
-                        "Identifiant de session fournisseur absent pour bifurquer.",
-                    ));
+                    return Ok(err(HTTP_CONFLICT, ckpt::FORK_NO_RESUME_ID));
+                }
+                if rec.status.is_live() || live_sharing_cwd(app, id, &rec.cwd) {
+                    return Ok(err(HTTP_CONFLICT, ckpt::BLOCKED_FORK_LIVE_SOURCE));
                 }
                 let prompt = req
                     .prompt
                     .filter(|p| !p.trim().is_empty())
                     .unwrap_or_else(|| match req.turn {
                         Some(turn) => format!("Bifurcation demandée depuis le tour {turn}. Continue à partir de ce contexte."),
-                        None => "Bifurcation de session. Continue à partir de ce contexte.".to_string(),
+                        None => ckpt::FORK_PROMPT_DEFAULT.to_string(),
                     });
                 let base_title = rec.title.as_deref().unwrap_or(&rec.id);
                 let start_req = StartRequest {
@@ -3851,6 +3868,7 @@ fn route(
                     permission_mode: Some(rec.permission_mode.clone()),
                     model: rec.model.clone(),
                     effort: rec.effort.clone(),
+                    max_budget_usd: rec.max_budget_usd,
                     resume_from: Some(rec.id.clone()),
                     fork_session: true,
                     workspace: Some(crate::models::WorkspaceRequest {
@@ -3861,7 +3879,9 @@ fn route(
                     }),
                     origin: Some(Origin::new(ORIGIN_UI)),
                     auto_close: Some(false),
-                    title: Some(format!("{base_title} (bifurcation)")),
+                    title: Some(format!("{base_title} {}", ckpt::FORK_TITLE_SUFFIX)),
+                    provider: rec.provider.clone(),
+                    mcp_config_id: rec.mcp_config_id.clone(),
                     ..Default::default()
                 };
                 match app.sessions.start(start_req) {
@@ -3929,14 +3949,24 @@ fn route(
                 ) {
                     return Ok(err(HTTP_CONFLICT, reason));
                 }
+                if live_sharing_cwd(app, id, &rec.cwd) {
+                    return Ok(err(HTTP_CONFLICT, ckpt::BLOCKED_SHARED_CWD));
+                }
                 let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
-                let Some(ckpt) = checkpoints.into_iter().find(|c| c.turn == req.turn) else {
-                    return Ok(err(
-                        HTTP_NOT_FOUND,
-                        crate::models::constants::session_checkpoints::CHECKPOINT_NOT_FOUND,
-                    ));
+                let Some(ckpt_found) = checkpoints.into_iter().find(|c| c.turn == req.turn) else {
+                    return Ok(err(HTTP_NOT_FOUND, ckpt::CHECKPOINT_NOT_FOUND));
                 };
-                if let Err(error) = crate::session_checkpoints::restore_worktree(cwd, &ckpt.sha) {
+                if let Err(error) = crate::session_checkpoints::create_checkpoint(
+                    cwd,
+                    id,
+                    ckpt::SAFETY_TURN,
+                    ckpt::SAFETY_LABEL,
+                ) {
+                    return Ok(api_err(error));
+                }
+                if let Err(error) =
+                    crate::session_checkpoints::restore_worktree(cwd, &ckpt_found.sha)
+                {
                     return Ok(api_err(error));
                 }
                 let (conversation_rewound, new_session_id, note) = match req.mode {
@@ -3950,12 +3980,14 @@ fn route(
                                 project_id: rec.project_id.clone(),
                                 engine: Some(ENGINE_PROMPT.to_string()),
                                 prompt: Some(format!(
-                                    "Worktree restauré au checkpoint du tour {}.",
+                                    "{} {}.",
+                                    ckpt::REWIND_FORK_PROMPT_PREFIX,
                                     req.turn
                                 )),
                                 permission_mode: Some(rec.permission_mode.clone()),
                                 model: rec.model.clone(),
                                 effort: rec.effort.clone(),
+                                max_budget_usd: rec.max_budget_usd,
                                 resume_from: Some(rec.id.clone()),
                                 fork_session: true,
                                 workspace: Some(crate::models::WorkspaceRequest {
@@ -3966,13 +3998,15 @@ fn route(
                                 }),
                                 origin: Some(Origin::new(ORIGIN_UI)),
                                 auto_close: Some(false),
+                                provider: rec.provider.clone(),
+                                mcp_config_id: rec.mcp_config_id.clone(),
                                 ..Default::default()
                             };
                             match app.sessions.start(start_req) {
                                 Ok(launched) => (
                                     true,
                                     Some(launched.id().to_string()),
-                                    Some(crate::models::constants::session_checkpoints::NOTE_CLAUDE_FORK_LIMIT.to_string()),
+                                    Some(ckpt::NOTE_CLAUDE_FORK_LIMIT.to_string()),
                                 ),
                                 Err(error) => return Ok(api_err(error)),
                             }
@@ -3980,7 +4014,7 @@ fn route(
                             (
                                 false,
                                 None,
-                                Some(crate::models::constants::session_checkpoints::NOTE_CONVERSATION_NOT_REWOUND.to_string()),
+                                Some(ckpt::NOTE_CONVERSATION_NOT_REWOUND.to_string()),
                             )
                         }
                     }
@@ -3990,7 +4024,7 @@ fn route(
                     serde_json::to_value(aidp_api_types::RewindResponse {
                         ok: true,
                         turn: req.turn,
-                        sha: ckpt.sha,
+                        sha: ckpt_found.sha,
                         conversation_rewound,
                         new_session_id,
                         note,

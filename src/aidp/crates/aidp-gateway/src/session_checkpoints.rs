@@ -2,12 +2,15 @@
 
 use crate::models::constants::process::GIT_PROGRAM;
 use crate::models::constants::session_checkpoints::{
-    BLOCKED_LIVE_SESSION, BLOCKED_MAIN_WORKTREE, BLOCKED_NOT_GIT, REF_PREFIX,
+    BLOCKED_LIVE_SESSION, BLOCKED_MAIN_WORKTREE, BLOCKED_NOT_GIT, GIT_SEPARATOR, MAX_SHA_CHARS,
+    MIN_SHA_CHARS, REF_PREFIX,
 };
+use crate::models::temp_index::TempIndex;
 use aidp_api_types::SessionCheckpoint;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
 use anyhow::{anyhow, bail, Context};
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::path::Path;
 
 const MAX_LABEL_CHARS: usize = 60;
 const ENV_GIT_INDEX_FILE: &str = "GIT_INDEX_FILE";
@@ -18,34 +21,33 @@ const ENV_GIT_COMMITTER_EMAIL: &str = "GIT_COMMITTER_EMAIL";
 const CHECKPOINT_AUTHOR: &str = "aidp";
 const CHECKPOINT_EMAIL: &str = "aidp@local";
 
-/// Pure: private git ref storing the snapshot of `session_id` before `turn`.
-pub fn checkpoint_ref(session_id: &str, turn: u32) -> String {
+/// Pure: session id reduced to `[A-Za-z0-9_-]`, safe in a ref name and a file name.
+pub fn sanitize_session_id(session_id: &str) -> String {
     let safe: String = session_id
         .chars()
         .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
                 c
             } else {
                 '_'
             }
         })
         .collect();
-    format!("{REF_PREFIX}/{safe}/{turn}")
+    if safe.is_empty() {
+        "_".to_string()
+    } else {
+        safe
+    }
+}
+
+/// Pure: private git ref storing the snapshot of `session_id` before `turn`.
+pub fn checkpoint_ref(session_id: &str, turn: u32) -> String {
+    format!("{REF_PREFIX}/{}/{turn}", sanitize_session_id(session_id))
 }
 
 /// Pure: ref prefix listing every checkpoint of `session_id`.
 pub fn checkpoint_ref_prefix(session_id: &str) -> String {
-    let safe: String = session_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!("{REF_PREFIX}/{safe}/")
+    format!("{REF_PREFIX}/{}/", sanitize_session_id(session_id))
 }
 
 /// Pure: parse `git for-each-ref` lines (`ref\tsha\tiso\tsubject`) sorted by turn ascending.
@@ -126,13 +128,6 @@ fn run_git(cwd: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> anyhow::Res
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
-struct TempIndex(PathBuf);
-impl Drop for TempIndex {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 /// Captures the current worktree (tracked + untracked, excluding gitignored) onto a private ref
 /// without modifying the user's branch or `.git/index`.
 pub fn create_checkpoint(
@@ -146,7 +141,8 @@ pub fn create_checkpoint(
     }
     let head_sha = run_git(cwd, &["rev-parse", "--verify", "HEAD"], &[]).ok();
     let idx_path = std::env::temp_dir().join(format!(
-        "aidp-ckpt-{session_id}-{turn}-{}.idx",
+        "aidp-ckpt-{}-{turn}-{}.idx",
+        sanitize_session_id(session_id),
         std::process::id()
     ));
     let _cleanup = TempIndex(idx_path.clone());
@@ -210,17 +206,61 @@ pub fn list_checkpoints(cwd: &Path, session_id: &str) -> Vec<SessionCheckpoint> 
     parse_checkpoints(&raw)
 }
 
-/// Restores the worktree files to `sha` without moving HEAD or the working branch.
+/// Pure: whether `sha` looks like a git object id (hex, 7 to 64 chars).
+pub fn is_valid_sha(sha: &str) -> bool {
+    (MIN_SHA_CHARS..=MAX_SHA_CHARS).contains(&sha.len())
+        && sha.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Makes the worktree and index equal to the tree of `sha` without moving HEAD: files absent
+/// from that tree are deleted (gitignored files are left alone), then every path is restored.
+/// The caller takes a safety checkpoint of the current state first.
 pub fn restore_worktree(cwd: &Path, sha: &str) -> anyhow::Result<()> {
-    if sha.trim().is_empty() {
-        return Err(anyhow!("empty checkpoint sha"));
+    if !is_valid_sha(sha) {
+        return Err(anyhow!("invalid checkpoint sha"));
+    }
+    let wanted: HashSet<String> = run_git(
+        cwd,
+        &["ls-tree", "-r", "-z", "--name-only", sha, GIT_SEPARATOR],
+        &[],
+    )?
+    .split('\0')
+    .filter(|path| !path.is_empty())
+    .map(str::to_string)
+    .collect();
+    let present = run_git(
+        cwd,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+        &[],
+    )?;
+    for path in present.split('\0').filter(|p| !p.is_empty()) {
+        if wanted.contains(path) {
+            continue;
+        }
+        match std::fs::remove_file(cwd.join(path)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(anyhow!("cannot remove {path}: {error}")),
+        }
     }
     run_git(
         cwd,
-        &["restore", &format!("--source={sha}"), "--worktree", "."],
+        &[
+            "restore",
+            &format!("--source={sha}"),
+            "--staged",
+            "--worktree",
+            GIT_SEPARATOR,
+            ".",
+        ],
         &[],
     )?;
-    run_git(cwd, &["clean", "-fd"], &[])?;
     Ok(())
 }
 

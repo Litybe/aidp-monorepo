@@ -42,6 +42,7 @@ mod run_files_http;
 mod scope_guard_task_writes;
 mod session_aidp_bin;
 mod session_process_runner;
+mod session_rewind;
 mod session_start_validation;
 mod settings_http;
 mod static_ui;
