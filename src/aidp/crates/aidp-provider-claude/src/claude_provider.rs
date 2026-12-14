@@ -62,6 +62,7 @@ const MODEL_FLAG: &str = "--model";
 const EFFORT_FLAG: &str = "--effort";
 const MAX_BUDGET_FLAG: &str = "--max-budget-usd";
 const RESUME_FLAG: &str = "--resume";
+const FORK_SESSION_FLAG: &str = "--fork-session";
 const SESSION_ID_FLAG: &str = "--session-id";
 
 /// When an owned session started, as an RFC 3339 instant.
@@ -270,6 +271,9 @@ pub(crate) fn claude_tail(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     }
     if let Some(resume) = &spec.resume_session_id {
         tail.extend([RESUME_FLAG.to_string(), resume.clone()]);
+        if spec.fork_session {
+            tail.push(FORK_SESSION_FLAG.to_string());
+        }
     }
     if spec.autonomous {
         tail = crate::claude_profile::autonomous_tail(
@@ -747,6 +751,7 @@ impl AgentProvider for ClaudeCodeProvider {
             structured_output: true,
             resume: true,
             cost_reporting: true,
+            fork: true,
         }
     }
 

@@ -15,6 +15,8 @@ import { registerContextActions } from '../../lib/contextActions'
 import { useTicker } from '../../realtime/context'
 import { blockedReason, canSendToTest, columnOf, displayTitle, isBug, routeOf, ticketNumber } from './columns'
 import { BugBadge } from './BugBadge'
+import { BlockedByBadge } from './BlockedByBadge'
+import { openBlockerCount } from './ticketLinks'
 import { RecoveryButtons, factsOfSummary } from '../issue/Unblock'
 import { RouteBadge } from './RouteBadge'
 import { ticketIconStatus } from './ticketStatus'
@@ -162,6 +164,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
   const pill = flow ? flowPillOf(flow.status, flow.stepReason) : undefined
   const live = flow?.startedAt && ACTIVE_FLOW.has(flow.status)
   const bug = isBug(ticket)
+  const blockedCount = openBlockerCount(ticket)
   const flowKey = flow?.flowKey
   const flowStatus = flow?.status
   useEffect(() => {
@@ -219,6 +222,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
         </button>
       </header>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-[18px] font-mono text-[10.5px] text-ink-faint">
+        {blockedCount > 0 ? <BlockedByBadge count={blockedCount} /> : null}
         {reason ? (
           <Pill tone="warn">{reason}</Pill>
         ) : pill ? (

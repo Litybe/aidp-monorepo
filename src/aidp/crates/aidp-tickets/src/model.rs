@@ -506,6 +506,12 @@ pub struct Autopilot {
     /// When the ticket entered its current phase: orders the test lane (oldest first).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase_at: Option<DateTime<Utc>>,
+    /// Local parent and blockers: the dispatcher holds the ticket back while a blocker is open.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::models::ticket_links::TicketLinks::is_empty"
+    )]
+    pub links: crate::models::ticket_links::TicketLinks,
 }
 
 impl Autopilot {

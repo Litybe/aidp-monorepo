@@ -90,13 +90,19 @@ export function modelOfEvent(data: unknown): string | null {
   return event?.['kind'] === 'system' && event['subtype'] === 'init' ? stringOf(event['model']) || null : null
 }
 
-/** The checklist of a `TodoWrite` input; undefined for any other tool. */
+/** The checklist of a `TodoWrite` or Hermes `todo`/`todo_list` input; undefined for any other tool. */
 export function todosOf(name: string, input: unknown): StreamLine['todos'] {
-  const list = name === 'TodoWrite' && typeof input === 'object' && input !== null ? (input as Record<string, unknown>)['todos'] : undefined
+  const isTodoTool = name === 'TodoWrite' || name === 'todo' || name === 'todo_list'
+  if (!isTodoTool || typeof input !== 'object' || input === null) return undefined
+  const rec = input as Record<string, unknown>
+  const list = rec['todos'] ?? rec['tasks'] ?? rec['items']
   if (!Array.isArray(list)) return undefined
   return list.map((item) => {
     const todo = asRecord(item)
-    return { content: stringOf(todo?.['content']), status: stringOf(todo?.['status']) }
+    return {
+      content: stringOf(todo?.['content']) || stringOf(todo?.['subject']) || stringOf(todo?.['title']),
+      status: stringOf(todo?.['status']) || 'pending',
+    }
   })
 }
 

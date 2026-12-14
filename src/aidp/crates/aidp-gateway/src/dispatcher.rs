@@ -1307,6 +1307,7 @@ impl Dispatcher {
             .as_ref()
             .map(|engine| engine.lane_load_with_bugs(&|| store.bug_keys()))
             .unwrap_or_default();
+        let statuses = store.statuses_of(&aidp_tickets::links::blocker_keys(&candidates));
         let mut dispatch_plan = plan::plan_with_lanes(
             &candidates,
             &running_slots,
@@ -1320,6 +1321,7 @@ impl Dispatcher {
                 test_flows,
                 bug_flows,
                 bug_keys,
+                statuses,
             },
         );
         dispatch_plan.skipped.extend(

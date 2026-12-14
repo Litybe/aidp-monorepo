@@ -79,6 +79,15 @@ produce. Nothing enumerates ticket files; there are none.
   transaction, so the daemon and several CLI processes never overwrite each other. `save` is only for
   creating a ticket.
 
+## Links: parent and blocked by
+
+`autopilot.links` holds `parent` (a ticket key) and `blockedBy` (ticket keys), set with
+`PUT /api/tickets/:key/links`. Keys must exist, no self-link, no cycle (`parent` and `blockedBy`
+edges together). Tickets saved before have no field and read as no links. The planner treats a local
+blocker that is not `done` like an open GitHub blocker: the ticket is not dispatched until every
+blocker is done. A cycle blocks nobody forever: it is detected and the ticket stays held. The links are
+never written to GitHub; GitHub `parent` and `blocked_by` are only read and shown.
+
 ## Archived tickets: retention and purge
 
 `tickets.archived_at_ms` is the instant a ticket was archived (`0` when unknown). Triggers set it when

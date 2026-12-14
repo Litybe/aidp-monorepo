@@ -10,6 +10,7 @@ import { columnOf, COLUMNS, displayTitle, ticketNumber } from './columns'
 import { prRepoFromUrl } from '../diff/diffModel'
 import { CardActions, costLabel } from './TicketCard'
 import { ticketIconStatus } from './ticketStatus'
+import { TicketLinksSection } from './TicketLinksSection'
 
 interface TicketPanelProps {
   ticket: Ticket
@@ -112,6 +113,7 @@ export function TicketPanel({ ticket, queue, onClose }: TicketPanelProps) {
         ) : null}
 
         <CardActions ticket={ticket} queue={queue} />
+        <TicketLinksSection ticket={ticket} />
       </div>
 
       <div className="mt-auto flex items-center gap-1.5 border-t border-line px-3.5 py-2.5">

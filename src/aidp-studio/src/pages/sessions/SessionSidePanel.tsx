@@ -53,6 +53,7 @@ export function SessionSidePanel({
   now,
   lines,
   files,
+  todos,
   sessionId,
   drawer = false,
   onClose,
@@ -62,6 +63,7 @@ export function SessionSidePanel({
   now: number
   lines: readonly StreamLine[]
   files: readonly SessionChangedFile[]
+  todos?: readonly { content: string; status: string }[] | undefined
   sessionId: string
   drawer?: boolean
   onClose?: () => void
@@ -79,6 +81,17 @@ export function SessionSidePanel({
   }, [drawer, onClose])
   const sections = (
     <>
+      {todos && todos.length > 0 ? (
+        <Section title="Plan" count={todos.filter((t) => t.status === 'completed').length}>
+          <ul className="max-h-48 space-y-1 overflow-auto" aria-label="Plan de l'agent">
+            {todos.map((todo, index) => (
+              <li key={index} className={todo.status === 'completed' ? 'text-ink-faint line-through' : ''}>
+                {todo.status === 'completed' ? '☑' : todo.status === 'in_progress' ? '▶' : '☐'} {todo.content}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
       <Section title="Git">
         {git?.branch ? (
           <div className="space-y-1.5">

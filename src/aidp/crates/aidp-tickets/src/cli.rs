@@ -602,12 +602,18 @@ pub fn plan(
 
     let (catalog, warnings) = template_catalog(skill_root);
 
-    let dispatch_plan = plan::plan(
+    let statuses = store.statuses_of(&crate::links::blocker_keys(&candidates));
+    let dispatch_plan = plan::plan_with_lanes(
         &candidates,
         &[],
         &plan::Verdict::unconstrained(),
         &catalog,
         &store.config().dispatcher,
+        &std::collections::HashMap::new(),
+        &plan::LaneLoad {
+            statuses,
+            ..plan::LaneLoad::default()
+        },
     );
 
     let text = match fmt {

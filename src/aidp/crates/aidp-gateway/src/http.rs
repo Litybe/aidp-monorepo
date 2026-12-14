@@ -9,6 +9,7 @@ use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::attention_read_response::AttentionReadResponse;
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
+use crate::models::constants::session_checkpoints as ckpt;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
 use crate::models::constants::session_reject::UNKNOWN_SESSION_STATUS;
 use crate::models::enums::static_lookup::StaticLookup;
@@ -2592,6 +2593,24 @@ fn res_reply(r: anyhow::Result<()>) -> Reply {
     }
 }
 
+fn live_sharing_cwd(app: &Arc<App>, id: &str, cwd: &str) -> bool {
+    app.sessions
+        .live()
+        .iter()
+        .any(|other| other.id != id && other.cwd == cwd)
+}
+
+fn wait_until_stopped(app: &Arc<App>, id: &str) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_millis(ckpt::MODE_WAIT_MS);
+    while std::time::Instant::now() < deadline {
+        if !app.sessions.get(id).is_some_and(|rec| rec.status.is_live()) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(ckpt::MODE_POLL_MS));
+    }
+    false
+}
+
 fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
     let Some(parent) = app.sessions.get(id) else {
         return err(HTTP_NOT_FOUND, SESSION_NOT_FOUND);
@@ -3399,6 +3418,13 @@ fn route(
     if let Some((status, reply)) = crate::unity_routes::handle(app, m, path, &q, &body) {
         return Ok(Reply::Json(status, reply));
     }
+    if let Some(reply) = crate::unity_captures::handle(app, m, path, &q) {
+        return Ok(match reply {
+            crate::run_files::RunFilesReply::Json(status, value) => Reply::Json(status, value),
+            crate::run_files::RunFilesReply::File(file) => Reply::Static(file),
+            crate::run_files::RunFilesReply::Error(status, message) => err(status, message),
+        });
+    }
     if let Some((status, reply)) = crate::manual_run::handle(app, m, path, &body) {
         return Ok(Reply::Json(status, reply));
     }
@@ -3687,7 +3713,11 @@ fn route(
                     local_app_data: local.as_deref(),
                     registered_servers,
                 };
-                let items = crate::slash_commands::collect(&app.sessions.events(id), &sources);
+                let items = crate::slash_commands::collect_for_provider(
+                    &app.sessions.events(id),
+                    &sources,
+                    rec.provider.as_deref(),
+                );
                 Reply::Json(
                     HTTP_OK,
                     serde_json::to_value(crate::models::slash_command_list::SlashCommandList {
@@ -3707,6 +3737,301 @@ fn route(
         (Method::Post, ["sessions", id, "interrupt"]) => res_reply(app.sessions.interrupt(id)),
         (Method::Post, ["sessions", id, "cancel"]) => res_reply(app.sessions.cancel(id)),
         (Method::Post, ["sessions", id, "resume"]) => resume(app, id, &body),
+        (Method::Post, ["sessions", id, "mode"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let req: crate::models::set_mode_request::SetModeRequest =
+                    serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                let target = match req.mode.trim() {
+                    "plan" => aidp_agents::PermissionMode::Plan,
+                    "build" => aidp_agents::PermissionMode::AcceptEdits,
+                    other => match aidp_agents::PermissionMode::parse(other) {
+                        Some(mode) => mode,
+                        None => return Ok(err(HTTP_BAD_REQUEST, ckpt::MODE_EXPECTED)),
+                    },
+                };
+                let runner = crate::provider_settings::current_view(app)
+                    .and_then(|view| {
+                        view.providers
+                            .into_iter()
+                            .find(|p| Some(p.id.as_str()) == rec.provider.as_deref())
+                    })
+                    .and_then(|p| p.runner);
+                if target == aidp_agents::PermissionMode::Plan
+                    && !crate::launch_defaults::supports_plan(runner)
+                {
+                    return Ok(err(HTTP_CONFLICT, ckpt::MODE_PLAN_UNAVAILABLE));
+                }
+                let custom_prompt = req.prompt.filter(|p| !p.trim().is_empty());
+                if rec.permission_mode == target.as_wire_str() && custom_prompt.is_none() {
+                    return Ok(Reply::Json(
+                        HTTP_OK,
+                        serde_json::to_value(aidp_api_types::SetModeResponse {
+                            session_id: id.to_string(),
+                            permission_mode: rec.permission_mode,
+                            switched: false,
+                            note: None,
+                        })?,
+                    ));
+                }
+                if rec.session_id_for_resume().is_none() {
+                    return Ok(err(HTTP_CONFLICT, ckpt::MODE_NO_RESUME_ID));
+                }
+                if rec.status.is_live() {
+                    if let Err(error) = app.sessions.cancel(id) {
+                        return Ok(api_err(error));
+                    }
+                    if !wait_until_stopped(app, id) {
+                        return Ok(err(HTTP_CONFLICT, ckpt::MODE_STOP_TIMEOUT));
+                    }
+                }
+                let prompt = custom_prompt.unwrap_or_else(|| {
+                    if target == aidp_agents::PermissionMode::Plan {
+                        ckpt::MODE_PROMPT_PLAN.to_string()
+                    } else {
+                        ckpt::MODE_PROMPT_BUILD.to_string()
+                    }
+                });
+                let start_req = StartRequest {
+                    project_id: rec.project_id.clone(),
+                    engine: Some(ENGINE_PROMPT.to_string()),
+                    prompt: Some(prompt),
+                    permission_mode: Some(target.as_wire_str().to_string()),
+                    model: rec.model.clone(),
+                    effort: rec.effort.clone(),
+                    max_budget_usd: rec.max_budget_usd,
+                    resume_from: Some(rec.id.clone()),
+                    workspace: Some(crate::models::WorkspaceRequest {
+                        kind: crate::models::enums::WorkspaceKind::Path,
+                        ticket: None,
+                        name: None,
+                        path: Some(rec.cwd.clone()),
+                    }),
+                    origin: Some(rec.origin.clone()),
+                    auto_close: Some(rec.auto_close),
+                    title: rec.title.clone(),
+                    provider: rec.provider.clone(),
+                    mcp_config_id: rec.mcp_config_id.clone(),
+                    ..Default::default()
+                };
+                match app.sessions.start(start_req) {
+                    Ok(launched) => Reply::Json(
+                        HTTP_OK,
+                        serde_json::to_value(aidp_api_types::SetModeResponse {
+                            session_id: launched.id().to_string(),
+                            permission_mode: target.as_wire_str().to_string(),
+                            switched: true,
+                            note: Some(
+                                if target == aidp_agents::PermissionMode::Plan {
+                                    ckpt::MODE_NOTE_PLAN
+                                } else {
+                                    ckpt::MODE_NOTE_BUILD
+                                }
+                                .to_string(),
+                            ),
+                        })?,
+                    ),
+                    Err(error) => api_err(error),
+                }
+            }
+        },
+        (Method::Post, ["sessions", id, "fork"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let req: crate::models::fork_session_request::ForkSessionRequest =
+                    serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                let supports_fork = app
+                    .sessions
+                    .provider_capabilities(rec.provider.as_deref())
+                    .is_some_and(|c| c.fork);
+                if !supports_fork {
+                    return Ok(err(HTTP_CONFLICT, ckpt::FORK_UNAVAILABLE));
+                }
+                if rec.session_id_for_resume().is_none() {
+                    return Ok(err(HTTP_CONFLICT, ckpt::FORK_NO_RESUME_ID));
+                }
+                if rec.status.is_live() || live_sharing_cwd(app, id, &rec.cwd) {
+                    return Ok(err(HTTP_CONFLICT, ckpt::BLOCKED_FORK_LIVE_SOURCE));
+                }
+                let prompt = req
+                    .prompt
+                    .filter(|p| !p.trim().is_empty())
+                    .unwrap_or_else(|| match req.turn {
+                        Some(turn) => format!("Bifurcation demandée depuis le tour {turn}. Continue à partir de ce contexte."),
+                        None => ckpt::FORK_PROMPT_DEFAULT.to_string(),
+                    });
+                let base_title = rec.title.as_deref().unwrap_or(&rec.id);
+                let start_req = StartRequest {
+                    project_id: rec.project_id.clone(),
+                    engine: Some(ENGINE_PROMPT.to_string()),
+                    prompt: Some(prompt),
+                    permission_mode: Some(rec.permission_mode.clone()),
+                    model: rec.model.clone(),
+                    effort: rec.effort.clone(),
+                    max_budget_usd: rec.max_budget_usd,
+                    resume_from: Some(rec.id.clone()),
+                    fork_session: true,
+                    workspace: Some(crate::models::WorkspaceRequest {
+                        kind: crate::models::enums::WorkspaceKind::Path,
+                        ticket: None,
+                        name: None,
+                        path: Some(rec.cwd.clone()),
+                    }),
+                    origin: Some(Origin::new(ORIGIN_UI)),
+                    auto_close: Some(false),
+                    title: Some(format!("{base_title} {}", ckpt::FORK_TITLE_SUFFIX)),
+                    provider: rec.provider.clone(),
+                    mcp_config_id: rec.mcp_config_id.clone(),
+                    ..Default::default()
+                };
+                match app.sessions.start(start_req) {
+                    Ok(launched) => Reply::Json(
+                        HTTP_OK,
+                        serde_json::to_value(aidp_api_types::ForkSessionResponse {
+                            id: launched.id().to_string(),
+                            status: launched.status().to_string(),
+                            note: req.turn.map(|turn| {
+                                format!("Bifurcation lancée via --fork-session (tour {turn} ; Claude CLI bifurque depuis l'état complet du transcript).")
+                            }),
+                        })?,
+                    ),
+                    Err(error) => api_err(error),
+                }
+            }
+        },
+        (Method::Get, ["sessions", id, "checkpoints"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let cwd = std::path::Path::new(&rec.cwd);
+                let (is_worktree, root) = crate::changes::worktree_info(cwd);
+                let guard = crate::session_checkpoints::rewind_guard(
+                    root.is_some(),
+                    is_worktree,
+                    rec.status.is_live(),
+                );
+                let provider_caps = app.sessions.provider_capabilities(rec.provider.as_deref());
+                let supports_fork = provider_caps.is_some_and(|c| c.fork);
+                let has_session_id = rec.session_id_for_resume().is_some();
+                let can_fork = supports_fork && has_session_id;
+                let fork_blocked_reason = if !supports_fork {
+                    Some("Bifurcation non disponible pour ce fournisseur.".to_string())
+                } else if !has_session_id {
+                    Some("Identifiant de session fournisseur absent.".to_string())
+                } else {
+                    None
+                };
+                let provider_supports_conversation_rewind = can_fork;
+                let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
+                Reply::Json(
+                    HTTP_OK,
+                    serde_json::to_value(aidp_api_types::SessionCheckpointsResponse {
+                        can_rewind: guard.is_ok(),
+                        blocked_reason: guard.err().map(str::to_string),
+                        provider_supports_conversation_rewind,
+                        can_fork,
+                        fork_blocked_reason,
+                        checkpoints,
+                    })?,
+                )
+            }
+        },
+        (Method::Post, ["sessions", id, "rewind"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let req: crate::models::rewind_request::RewindRequest =
+                    serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+                let cwd = std::path::Path::new(&rec.cwd);
+                let (is_worktree, root) = crate::changes::worktree_info(cwd);
+                if let Err(reason) = crate::session_checkpoints::rewind_guard(
+                    root.is_some(),
+                    is_worktree,
+                    rec.status.is_live(),
+                ) {
+                    return Ok(err(HTTP_CONFLICT, reason));
+                }
+                if live_sharing_cwd(app, id, &rec.cwd) {
+                    return Ok(err(HTTP_CONFLICT, ckpt::BLOCKED_SHARED_CWD));
+                }
+                let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
+                let Some(ckpt_found) = checkpoints.into_iter().find(|c| c.turn == req.turn) else {
+                    return Ok(err(HTTP_NOT_FOUND, ckpt::CHECKPOINT_NOT_FOUND));
+                };
+                if let Err(error) = crate::session_checkpoints::create_checkpoint(
+                    cwd,
+                    id,
+                    ckpt::SAFETY_TURN,
+                    ckpt::SAFETY_LABEL,
+                ) {
+                    return Ok(api_err(error));
+                }
+                if let Err(error) =
+                    crate::session_checkpoints::restore_worktree(cwd, &ckpt_found.sha)
+                {
+                    return Ok(api_err(error));
+                }
+                let (conversation_rewound, new_session_id, note) = match req.mode {
+                    aidp_api_types::RewindMode::CodeOnly => (false, None, None),
+                    aidp_api_types::RewindMode::CodeAndConversation => {
+                        let can_claude = rec.provider.as_deref()
+                            == Some(aidp_agents::config::CLAUDE_PROVIDER)
+                            && rec.session_id_for_resume().is_some();
+                        if can_claude {
+                            let start_req = StartRequest {
+                                project_id: rec.project_id.clone(),
+                                engine: Some(ENGINE_PROMPT.to_string()),
+                                prompt: Some(format!(
+                                    "{} {}.",
+                                    ckpt::REWIND_FORK_PROMPT_PREFIX,
+                                    req.turn
+                                )),
+                                permission_mode: Some(rec.permission_mode.clone()),
+                                model: rec.model.clone(),
+                                effort: rec.effort.clone(),
+                                max_budget_usd: rec.max_budget_usd,
+                                resume_from: Some(rec.id.clone()),
+                                fork_session: true,
+                                workspace: Some(crate::models::WorkspaceRequest {
+                                    kind: crate::models::enums::WorkspaceKind::Path,
+                                    ticket: None,
+                                    name: None,
+                                    path: Some(rec.cwd.clone()),
+                                }),
+                                origin: Some(Origin::new(ORIGIN_UI)),
+                                auto_close: Some(false),
+                                provider: rec.provider.clone(),
+                                mcp_config_id: rec.mcp_config_id.clone(),
+                                ..Default::default()
+                            };
+                            match app.sessions.start(start_req) {
+                                Ok(launched) => (
+                                    true,
+                                    Some(launched.id().to_string()),
+                                    Some(ckpt::NOTE_CLAUDE_FORK_LIMIT.to_string()),
+                                ),
+                                Err(error) => return Ok(api_err(error)),
+                            }
+                        } else {
+                            (
+                                false,
+                                None,
+                                Some(ckpt::NOTE_CONVERSATION_NOT_REWOUND.to_string()),
+                            )
+                        }
+                    }
+                };
+                Reply::Json(
+                    HTTP_OK,
+                    serde_json::to_value(aidp_api_types::RewindResponse {
+                        ok: true,
+                        turn: req.turn,
+                        sha: ckpt_found.sha,
+                        conversation_rewound,
+                        new_session_id,
+                        note,
+                    })?,
+                )
+            }
+        },
         (Method::Patch, ["sessions", id]) => match app.sessions.patch(id, &body) {
             Some(s) => Reply::Json(HTTP_OK, json!(s)),
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
@@ -3761,6 +4086,22 @@ fn route(
                     &app.sessions.events(id),
                 ))?,
             ),
+        },
+        (Method::Get, ["sessions", id, "files", "list"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let limit = qn(
+                    crate::models::constants::session_files::QUERY_LIMIT,
+                    crate::models::constants::session_files::DEFAULT_FILE_LIMIT,
+                );
+                let filter = qs(crate::models::constants::session_files::QUERY_FILTER);
+                let list = crate::session_files::list_workspace_files(
+                    std::path::Path::new(&rec.cwd),
+                    filter.as_deref(),
+                    limit,
+                );
+                Reply::Json(HTTP_OK, serde_json::to_value(list)?)
+            }
         },
         (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
@@ -4347,6 +4688,7 @@ fn route(
                 .map(crate::ticket_sync::ticket_view)
                 .collect();
             let mut views = json!(views);
+            crate::ticket_links::attach_list(&store, &tickets, &mut views);
             crate::ticket_flow_summary::attach_list(app.flows.as_ref(), &mut views);
             Reply::Json(HTTP_OK, views)
         }
@@ -4708,8 +5050,9 @@ fn route(
         (Method::Get, ["tickets", key]) => {
             let store = ticket_store_or_503!(app);
             match store.get(key) {
-                Ok((ticket, ticket_body, _extra)) => {
-                    let mut ticket = crate::ticket_sync::ticket_view(&ticket);
+                Ok((stored, ticket_body, _extra)) => {
+                    let mut ticket = crate::ticket_sync::ticket_view(&stored);
+                    crate::ticket_links::attach_one(&store, &stored, &mut ticket);
                     if store.detail_purged(key) {
                         ticket[DETAIL_PURGED_FIELD] = Value::Bool(true);
                     }
@@ -4717,6 +5060,21 @@ fn route(
                     Reply::Json(HTTP_OK, json!({ "ticket": ticket, "body": ticket_body }))
                 }
                 Err(e) => err(HTTP_NOT_FOUND, e),
+            }
+        }
+        (Method::Put, ["tickets", key, crate::routes::TICKET_LINKS_SEGMENT]) => {
+            let store = ticket_store_or_503!(app);
+            let request = match serde_json::from_value(body) {
+                Ok(request) => request,
+                Err(e) => return Ok(err(HTTP_BAD_REQUEST, e)),
+            };
+            match crate::ticket_links::put(&store, key, request) {
+                Ok(view) => Reply::Json(HTTP_OK, view),
+                Err(e) => match e.downcast_ref::<aidp_tickets::models::enums::LinksError>() {
+                    Some(aidp_tickets::models::enums::LinksError::Cycle) => err(HTTP_CONFLICT, e),
+                    Some(_) => err(HTTP_BAD_REQUEST, e),
+                    None => api_err(&e),
+                },
             }
         }
         (Method::Post, ["tickets", key, "start"]) => {

@@ -148,3 +148,67 @@ fn waiting_on_wire_form_joins_keys_with_commas() {
     let reason = SkipReason::WaitingOn(vec!["A".to_string(), "B".to_string()]);
     assert_eq!(reason.as_str(), "waiting-on:A,B");
 }
+
+const LOCAL_KEY: &str = "LOC-2";
+const LOCAL_BLOCKER: &str = "LOC-1";
+
+/// A local ticket waiting on `blockers`.
+fn local_ticket(blockers: &[&str]) -> Ticket {
+    Ticket {
+        template: Some(TEMPLATE.to_string()),
+        autopilot: Autopilot {
+            links: crate::models::ticket_links::TicketLinks {
+                parent: None,
+                blocked_by: blockers.iter().map(|key| key.to_string()).collect(),
+            },
+            ..Default::default()
+        },
+        ..ticket(LOCAL_KEY, Source::Local)
+    }
+}
+
+/// Plans one local ticket against the given status of its blocker.
+fn run_local(blockers: &[&str], statuses: &[(&str, Status)]) -> DispatchPlan {
+    let cfg = DispatcherConfig {
+        slots: SLOTS,
+        ..Default::default()
+    };
+    plan_with_lanes(
+        &[local_ticket(blockers)],
+        &[],
+        &Verdict::unconstrained(),
+        &catalog(),
+        &cfg,
+        &HashMap::new(),
+        &LaneLoad {
+            statuses: statuses
+                .iter()
+                .map(|(key, status)| (key.to_string(), *status))
+                .collect(),
+            ..LaneLoad::default()
+        },
+    )
+}
+
+/// A local blocker that is not done holds the ticket back.
+#[test]
+fn local_blocker_in_progress_waits() {
+    let result = run_local(&[LOCAL_BLOCKER], &[(LOCAL_BLOCKER, Status::InProgress)]);
+    assert!(result.launches.is_empty());
+    assert_eq!(result.skipped[0].1.as_str(), "waiting-on:LOC-1");
+}
+
+/// A done or cancelled local blocker releases the ticket.
+#[test]
+fn local_blocker_done_or_cancelled_launches() {
+    for status in [Status::Done, Status::Cancelled] {
+        let result = run_local(&[LOCAL_BLOCKER], &[(LOCAL_BLOCKER, status)]);
+        assert_eq!(result.launches.len(), 1, "{status}");
+    }
+}
+
+/// A blocker no ticket carries any more does not block.
+#[test]
+fn unknown_local_blocker_is_ignored() {
+    assert_eq!(run_local(&[LOCAL_BLOCKER], &[]).launches.len(), 1);
+}

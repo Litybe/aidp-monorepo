@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { DiffFile } from '../../api/generated/DiffFile'
 import type { DiffLine } from '../../api/generated/DiffLine'
-import { baseName, commentTargetOfLine, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows } from './diffModel'
+import { alertsByPath, ALERT_LABELS, baseName, commentTargetOfLine, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows } from './diffModel'
+
+describe('diffModel alerts', () => {
+  it('groups alert kinds by path', () => {
+    const map = alertsByPath([
+      { path: 'a', kind: 'missingMeta' },
+      { path: 'a', kind: 'conflictMarker' },
+    ])
+    expect(map.get('a')).toEqual(['missingMeta', 'conflictMarker'])
+    expect(alertsByPath(undefined).size).toBe(0)
+    expect(ALERT_LABELS.duplicateGuid).toContain('GUID')
+  })
+})
 
 describe('diffModel', () => {
   it('parses search params cleanly', () => {
