@@ -2,7 +2,7 @@
 //!
 //! A hook never fails the session: every error is logged and the hook stays silent.
 
-use super::memory::{hook_retriever, knowledge_dir, open, Opened};
+use super::memory::{hook_embedder, hook_retriever, knowledge_dir, open, Opened};
 use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
@@ -10,8 +10,8 @@ use crate::models::constants::flow_unity::TEMP_EXTENSION;
 use crate::models::constants::memory_hook::{
     DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR, ENV_DISTILLING,
     ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START,
-    EVENT_SUBAGENT_START, GIT_DIR, HOOK_DEADLINE_CAP, NO_PROVIDER, TRANSCRIPT_CURSOR_DIR,
-    TRANSCRIPT_CURSOR_MAX_AGE,
+    EVENT_SUBAGENT_START, GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, NO_PROVIDER,
+    TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
@@ -94,7 +94,11 @@ fn handle(ctx: &Ctx, event: MemoryHookEvent) -> anyhow::Result<Option<(&'static 
         MemoryHookEvent::SessionStart => (EVENT_SESSION_START, manager.session_digest(key)?),
         MemoryHookEvent::Prompt => (
             EVENT_PROMPT_SUBMIT,
-            manager.prompt_recall(key, payload.prompt.as_deref().unwrap_or_default())?,
+            manager.prompt_recall(
+                key,
+                payload.prompt.as_deref().unwrap_or_default(),
+                hook_embedder().as_deref(),
+            )?,
         ),
         MemoryHookEvent::SubagentStart => return Ok(None),
         MemoryHookEvent::Stop => {
@@ -113,13 +117,11 @@ fn subagent_knowledge(
     opened: &Opened,
     payload: &HookPayload,
 ) -> anyhow::Result<Option<(&'static str, String)>> {
-    let Some(agent_type) = payload
+    let agent_type = payload
         .agent_type
         .as_deref()
         .filter(|agent| !agent.trim().is_empty())
-    else {
-        return Ok(None);
-    };
+        .unwrap_or(GENERIC_AGENT_TYPE);
     if !opened.known_root {
         return Ok(None);
     }

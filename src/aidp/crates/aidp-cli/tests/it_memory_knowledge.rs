@@ -233,3 +233,30 @@ fn a_superseded_note_stops_being_retrieved() {
         "{found:?}"
     );
 }
+
+#[test]
+fn a_dry_run_gc_leaves_the_vault_notes_alone() {
+    let ws = workspace();
+    let run = |args: &[&str]| {
+        let output = isolated(&ws).args(["memory"]).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    };
+    run(&[
+        "add",
+        "--project",
+        "demo",
+        "--kind",
+        "lesson",
+        "--title",
+        "Regle",
+        "--text",
+        "Texte.",
+        "--status",
+        "active",
+    ]);
+    let notes = ws.child("vault").join("Knowledge/demo/_memories");
+    assert!(notes.is_dir());
+    std::fs::remove_dir_all(&notes).unwrap();
+    run(&["gc", "--project", "demo", "--days", "0", "--dry-run"]);
+    assert!(!notes.exists());
+}

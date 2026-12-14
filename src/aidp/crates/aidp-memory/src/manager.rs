@@ -1,5 +1,6 @@
 //! The memory manager: CRUD, life cycle, de-duplication, garbage collection.
 
+use crate::embedder::Embedder;
 use crate::error::{MemoryError, Result};
 use crate::models::add_outcome::AddOutcome;
 use crate::models::constants::limits::{
@@ -9,6 +10,7 @@ use crate::models::constants::limits::{
 use crate::models::constants::schema::{
     MEMORY_CHUNK_PREFIX, MEMORY_ID_PREFIX, MEMORY_PATH_PREFIX, MEMORY_WEIGHTS,
 };
+use crate::models::duplicate_verdict::DuplicateVerdict;
 use crate::models::enums::{MemoryKind, MemoryStatus, RefType, Source};
 use crate::models::memory::Memory;
 use crate::models::memory_filter::MemoryFilter;
@@ -28,7 +30,7 @@ type Clock = Box<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 /// Creates, reviews and retires the memories of projects.
 pub struct MemoryManager<'a> {
     pub(crate) store: &'a MemoryStore,
-    clock: Clock,
+    pub(crate) clock: Clock,
 }
 
 impl<'a> MemoryManager<'a> {
@@ -48,6 +50,16 @@ impl<'a> MemoryManager<'a> {
 
     /// Adds a memory, or grows the evidence of the one a proposal repeats.
     pub fn add(&self, new: NewMemory) -> Result<AddOutcome> {
+        self.add_checked(new, None)
+    }
+
+    /// [`Self::add`] that also compares a proposal by vector with the memories of its project.
+    /// A cosine from `MERGE_COSINE` merges it; from `INBOX_COSINE` it is created and flagged `similar`.
+    pub fn add_checked(
+        &self,
+        new: NewMemory,
+        embedder: Option<&dyn Embedder>,
+    ) -> Result<AddOutcome> {
         validate_text(&new.title, &new.text, new.confidence)?;
         if !matches!(new.status, MemoryStatus::Proposed | MemoryStatus::Active) {
             return Err(MemoryError::Invalid(
@@ -55,6 +67,17 @@ impl<'a> MemoryManager<'a> {
             ));
         }
         let now = self.now();
+        let verdict = match embedder {
+            Some(embedder) => self.vector_verdict(embedder, &new),
+            None => DuplicateVerdict::Fresh,
+        };
+        if let (MemoryStatus::Active, None, DuplicateVerdict::Same(id)) =
+            (new.status, &new.supersedes, &verdict)
+        {
+            return Err(MemoryError::Invalid(format!(
+                "{id} says the same thing; use --force to add anyway"
+            )));
+        }
         let outcome = self.store.write(|connection| {
             let supersedes = match &new.supersedes {
                 Some(raw) => {
@@ -65,7 +88,11 @@ impl<'a> MemoryManager<'a> {
                 None => None,
             };
             if new.status == MemoryStatus::Proposed {
-                if let Some(mut existing) = find_duplicate(connection, &new)? {
+                let by_vector = match &verdict {
+                    DuplicateVerdict::Same(id) => load(connection, &new.project, parse_id(id)?).ok(),
+                    _ => None,
+                };
+                if let Some(mut existing) = find_duplicate(connection, &new)?.or(by_vector) {
                     existing.evidence += 1;
                     existing.confidence = existing.confidence.max(new.confidence);
                     merge_refs(&mut existing.refs, &new.refs);
@@ -78,6 +105,7 @@ impl<'a> MemoryManager<'a> {
                         memory: existing,
                         deduplicated: true,
                         activated,
+                        similar: None,
                     });
                 }
             }
@@ -113,6 +141,10 @@ impl<'a> MemoryManager<'a> {
                 activated: memory.status == MemoryStatus::Active,
                 memory,
                 deduplicated: false,
+                similar: match verdict {
+                    DuplicateVerdict::Close(id) => Some(id),
+                    _ => None,
+                },
             })
         })?;
         Ok(outcome)
@@ -281,16 +313,34 @@ impl<'a> MemoryManager<'a> {
 
     /// Marks stale the active memories unused for `days` days; returns them.
     pub fn gc_after(&self, project: &str, days: i64) -> Result<Vec<Memory>> {
+        self.gc_filtered(project, days, None, false)
+    }
+
+    /// [`Self::gc_after`] limited to one `kind`; with `dry_run` it lists the memories without changing them.
+    pub fn gc_filtered(
+        &self,
+        project: &str,
+        days: i64,
+        kind: Option<MemoryKind>,
+        dry_run: bool,
+    ) -> Result<Vec<Memory>> {
         let cutoff = format_time((self.clock)() - Duration::days(days));
         let now = self.now();
-        self.store.write(|connection| {
+        let select = |connection: &Connection| -> Result<Vec<Memory>> {
             let mut statement = connection.prepare(&format!(
                 "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = 'active' \
                  AND MAX(COALESCE(m.last_used_at, ''), m.updated_at) < ?2 ORDER BY m.num"
             ))?;
             let rows = statement.query_map(params![project, cutoff], row_to_memory)?;
             let mut stale = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-            drop(statement);
+            stale.retain(|memory| kind.is_none_or(|wanted| memory.kind == wanted));
+            Ok(stale)
+        };
+        if dry_run {
+            return self.store.read(select);
+        }
+        self.store.write(|connection| {
+            let mut stale = select(connection)?;
             for memory in &mut stale {
                 memory.status = MemoryStatus::Stale;
                 memory.updated_at = now.clone();
