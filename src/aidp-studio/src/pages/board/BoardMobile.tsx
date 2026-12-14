@@ -238,7 +238,7 @@ export default function BoardMobile() {
   const counts = useMemo(() => kindCounts(data ?? [], filters), [data, filters])
   const grouped = useMemo(() => groupByState(buildBoard(data ?? [], filters)), [data, filters])
   const active: StateId = isStateId(search.s) ? search.s : defaultState(grouped)
-  const patch = (change: Partial<Filters>) => setFilters({ ...other, ...change })
+  const patch = (change: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...change }))
   const [sort, setSort] = useState<Sort>({ key: 'key', dir: 'desc' })
   const open = (ticket: Ticket) => void navigate({ to: '/issue/$key', params: { key: ticket.key } })
   // The state lives in the URL (`?s=`), one history entry per choice, so Back returns to the previous one.

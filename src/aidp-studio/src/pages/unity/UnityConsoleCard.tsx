@@ -130,7 +130,7 @@ export const UnityConsoleCard = memo(function UnityConsoleCard() {
                   </div>
                   {entry.stack ? (
                     <details className="mt-1.5">
-                      <summary className="cursor-pointer text-[11px] text-ink-muted">Pile d'appels</summary>
+                      <summary className="inline-flex cursor-pointer items-center text-[11px] pointer-coarse:min-h-11 text-ink-muted">Pile d'appels</summary>
                       <pre className="mt-1 overflow-auto rounded-xs bg-card p-2 font-mono text-[11px] text-ink-faint">{entry.stack}</pre>
                     </details>
                   ) : null}

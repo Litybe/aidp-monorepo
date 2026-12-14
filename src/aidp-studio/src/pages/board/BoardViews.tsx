@@ -21,7 +21,7 @@ import {
 } from './views'
 
 /** A value kept in localStorage (which may be missing or throw); `parse` repairs whatever is stored. */
-export function useStored<T>(key: string, parse: (raw: string | null) => T): [T, (next: T) => void] {
+export function useStored<T>(key: string, parse: (raw: string | null) => T): [T, (next: T | ((prev: T) => T)) => void] {
   const [value, setValue] = useState<T>(() => {
     try {
       return parse(localStorage.getItem(key))
@@ -29,18 +29,21 @@ export function useStored<T>(key: string, parse: (raw: string | null) => T): [T,
       return parse(null)
     }
   })
-  const set = (next: T) => {
-    setValue(next)
-    try {
-      localStorage.setItem(key, JSON.stringify(next))
-    } catch {
-      // Private window or blocked storage: the choice just is not kept.
-    }
+  const set = (next: T | ((prev: T) => T)) => {
+    setValue((prev) => {
+      const resolved = typeof next === 'function' ? (next as (prev: T) => T)(prev) : next
+      try {
+        localStorage.setItem(key, JSON.stringify(resolved))
+      } catch {
+        // Private window or blocked storage: the choice just is not kept.
+      }
+      return resolved
+    })
   }
   return [value, set]
 }
 
-export const useStoredView = () => useStored<ViewId>('aidp.board.view', (raw) => parseView(raw?.replace(/^"|"$/g, '') ?? null))
+export const useStoredView = () => useStored<ViewId>('aidp.board.view', parseView)
 export const useStoredFilters = () => useStored<Filters>('aidp.board.filters', parseFilters)
 const useSavedViews = () => useStored<SavedView[]>('aidp.board.savedViews', parseSavedViews)
 

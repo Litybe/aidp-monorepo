@@ -17,7 +17,8 @@ export function isViewId(value: unknown): value is ViewId {
 
 /** Stored view id; anything unknown falls back to the Kanban. */
 export function parseView(raw: string | null): ViewId {
-  return isViewId(raw) ? raw : 'kanban'
+  const json = parseJson(raw)
+  return isViewId(json) ? json : isViewId(raw) ? raw : 'kanban'
 }
 
 function parseJson(raw: string | null): unknown {

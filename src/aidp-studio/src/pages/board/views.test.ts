@@ -8,6 +8,7 @@ describe('views', () => {
   it('falls back on corrupted stored data', () => {
     expect(parseView('nope')).toBe('kanban')
     expect(parseView('roadmap')).toBe('roadmap')
+    expect(parseView(JSON.stringify('roadmap'))).toBe('roadmap')
     expect(parseFilters('{oops')).toEqual(NO_FILTERS)
     expect(parseFilters('{"route":"bad","kind":"x","label":3,"query":"a"}')).toEqual({ ...NO_FILTERS, query: 'a' })
     expect(parseSavedViews('42')).toEqual([])
