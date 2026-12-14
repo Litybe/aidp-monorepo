@@ -36,12 +36,12 @@ pub fn collect_for_provider(
 ) -> Vec<SlashCommandItem> {
     let mut merged = Merged::new();
     from_events(events, &mut merged);
-    if provider == Some("claude") {
+    if provider == Some(PROVIDER_CLAUDE) {
         add(
             &mut merged,
             SlashCommandKind::Command,
-            "compact",
-            Some("Compacter le contexte de la session"),
+            COMPACT_COMMAND,
+            Some(COMPACT_DESCRIPTION),
         );
     }
     let cwd = sources.cwd;

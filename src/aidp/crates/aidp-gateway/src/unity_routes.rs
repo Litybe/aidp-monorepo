@@ -2,6 +2,7 @@
 
 use crate::flows::FlowEngine;
 use crate::http::App;
+use crate::models::constants::unity_routes::*;
 use crate::models::enums::ApiStatus;
 use crate::projects::Project;
 use crate::unity_lock::resource_key;
@@ -11,14 +12,6 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use tiny_http::Method;
-
-const UNITY_SEGMENT: &str = "unity";
-const QUERY_PROJECT: &str = "project";
-const BODY_PROJECT: &str = "project";
-const STATUS_OK: u16 = 200;
-const STATUS_BAD_REQUEST: u16 = 400;
-const STATUS_NOT_FOUND: u16 = 404;
-const STATUS_UNAVAILABLE: u16 = 503;
 
 static PROCESSES: OnceLock<CachedProcesses> = OnceLock::new();
 
@@ -88,8 +81,13 @@ fn get_console(
     );
     match serde_json::to_value(payload) {
         Ok(value) => (STATUS_OK, value),
-        Err(error) => failure(500, error),
+        Err(error) => internal_failure(&error),
     }
+}
+
+fn internal_failure(error: &dyn std::fmt::Display) -> (u16, Value) {
+    tracing::error!(%error, "unity route failed");
+    failure(STATUS_INTERNAL, INTERNAL_ERROR_MESSAGE)
 }
 
 /// The body of `GET /api/unity/status` for `project`; shared with the doctor's evidence.
@@ -137,26 +135,22 @@ fn release_lock(app: &App, requested: Option<&str>) -> (u16, Value) {
     )
 }
 
-const MODES: [&str; 2] = ["EditMode", "PlayMode"];
-const STATUS_CONFLICT: u16 = 409;
-const STATUS_ACCEPTED: u16 = 202;
-
 fn test_dir(project: &Project) -> std::path::PathBuf {
     std::path::Path::new(project.checkout_path())
-        .join(".aidp")
-        .join("test-results")
+        .join(AIDP_DIR)
+        .join(TEST_RESULTS_DIR)
 }
 
 /// `ut-<digits>`: the only ids the daemon mints, so a result path can never leave the results dir.
 fn valid_request_id(id: &str) -> bool {
-    id.strip_prefix("ut-")
+    id.strip_prefix(REQUEST_ID_PREFIX)
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The filter names of the body: a `;`-separated string or an array; empty means the whole suite.
 fn test_filter(body: &Value) -> Vec<String> {
-    let names: Vec<String> = match body.get("filter") {
-        Some(Value::String(text)) => text.split(';').map(str::to_string).collect(),
+    let names: Vec<String> = match body.get(KEY_FILTER) {
+        Some(Value::String(text)) => text.split(FILTER_SEPARATOR).map(str::to_string).collect(),
         Some(Value::Array(items)) => items
             .iter()
             .filter_map(|v| v.as_str().map(str::to_string))
@@ -177,7 +171,7 @@ fn start_tests(app: &App, requested: Option<&str>, body: &Value) -> (u16, Value)
         Err(reply) => return reply,
     };
     let Some(mode) = body
-        .get("mode")
+        .get(KEY_MODE)
         .and_then(Value::as_str)
         .filter(|m| MODES.contains(m))
     else {
@@ -193,26 +187,26 @@ fn start_tests(app: &App, requested: Option<&str>, body: &Value) -> (u16, Value)
         }
     }
     let id = format!(
-        "ut-{}",
+        "{REQUEST_ID_PREFIX}{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos())
     );
-    let dir = test_dir(&project).join("requests");
+    let dir = test_dir(&project).join(REQUESTS_DIR);
     let file = dir.join(format!("{id}-{mode}.json"));
-    let tmp = dir.join(format!("{id}-{mode}.json.tmp"));
+    let tmp = dir.join(format!("{id}-{mode}.json{TMP_EXTENSION}"));
     let filter = test_filter(body);
     let content = if filter.is_empty() {
         json!({})
     } else {
-        json!({ "filter": filter })
+        json!({ KEY_FILTER: filter })
     };
     let written = std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(&tmp, content.to_string()))
         .and_then(|()| std::fs::rename(&tmp, &file));
     match written {
-        Ok(()) => (STATUS_ACCEPTED, json!({ "id": id, "mode": mode })),
-        Err(error) => failure(500, error),
+        Ok(()) => (STATUS_ACCEPTED, json!({ KEY_ID: id, KEY_MODE: mode })),
+        Err(error) => internal_failure(&error),
     }
 }
 
@@ -226,16 +220,15 @@ fn test_result(
         Ok(project) => project,
         Err(reply) => return reply,
     };
-    let id = query.get("id").map_or("", String::as_str);
-    let mode = query.get("mode").map_or("", String::as_str);
+    let id = query.get(KEY_ID).map_or("", String::as_str);
+    let mode = query.get(KEY_MODE).map_or("", String::as_str);
     if !valid_request_id(id) || !MODES.contains(&mode) {
         return failure(STATUS_BAD_REQUEST, "`id` or `mode` invalid");
     }
     let file = test_dir(&project).join(format!("{id}-{mode}.json"));
     match std::fs::read_to_string(file).map(|t| serde_json::from_str::<Value>(&t)) {
-        Ok(Ok(result)) => (STATUS_OK, json!({ "pending": false, "result": result })),
-        // Absent, or half-written: the bridge writes atomically, so both mean "not yet".
-        _ => (STATUS_OK, json!({ "pending": true })),
+        Ok(Ok(result)) => (STATUS_OK, json!({ KEY_PENDING: false, KEY_RESULT: result })),
+        _ => (STATUS_OK, json!({ KEY_PENDING: true })),
     }
 }
 
@@ -258,13 +251,15 @@ pub fn handle(
         .or_else(|| body.get(BODY_PROJECT).and_then(Value::as_str))
         .filter(|name| !name.is_empty());
     match (method, segments.as_slice()) {
-        (Method::Get, [UNITY_SEGMENT, "status"]) => Some(get_status(app, requested)),
-        (Method::Get, [UNITY_SEGMENT, "console"]) => Some(get_console(app, requested, query)),
-        (Method::Post, [UNITY_SEGMENT, "tests"]) => Some(start_tests(app, requested, body)),
-        (Method::Get, [UNITY_SEGMENT, "tests", "result"]) => {
+        (Method::Get, [UNITY_SEGMENT, STATUS_SEGMENT]) => Some(get_status(app, requested)),
+        (Method::Get, [UNITY_SEGMENT, CONSOLE_SEGMENT]) => Some(get_console(app, requested, query)),
+        (Method::Post, [UNITY_SEGMENT, TESTS_SEGMENT]) => Some(start_tests(app, requested, body)),
+        (Method::Get, [UNITY_SEGMENT, TESTS_SEGMENT, RESULT_SEGMENT]) => {
             Some(test_result(app, requested, query))
         }
-        (Method::Post, [UNITY_SEGMENT, "lock", "release"]) => Some(release_lock(app, requested)),
+        (Method::Post, [UNITY_SEGMENT, LOCK_SEGMENT, RELEASE_SEGMENT]) => {
+            Some(release_lock(app, requested))
+        }
         _ => None,
     }
 }

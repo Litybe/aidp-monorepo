@@ -92,10 +92,11 @@ pub fn check(key: &str, links: &TicketLinks, tickets: &[Ticket]) -> Result<(), L
     let mut graph: BTreeMap<String, Vec<String>> = tickets
         .iter()
         .map(|ticket| {
-            (
-                ticket.key.clone(),
-                ticket.autopilot.links.blocked_by.clone(),
-            )
+            let mut blockers = ticket.autopilot.links.blocked_by.clone();
+            if let Some(github) = &ticket.github {
+                blockers.extend(github.blocked_by.iter().map(|link| link.key.clone()));
+            }
+            (ticket.key.clone(), blockers)
         })
         .collect();
     graph.insert(key.to_string(), links.blocked_by.clone());
@@ -126,14 +127,9 @@ pub fn set(store: &TicketStore, key: &str, mut links: TicketLinks) -> anyhow::Re
         seen.push(blocker.clone());
         fresh
     });
-    if !store.contains(key) {
-        return Err(crate::ticket_error::TicketError::NotFound(
-            crate::models::constants::messages::ticket_not_found(key),
-        )
-        .into());
-    }
-    check(key, &links, &store.list(&ListFilter::default()))?;
-    let (ticket, ()) = store.update_with(key, |ticket, _body, _extra| {
+    let (ticket, ()) = store.update_in_transaction(key, |connection, ticket, _body, _extra| {
+        let tickets = crate::ticket_rows::query(connection, &ListFilter::default(), false)?;
+        check(key, &links, &tickets)?;
         ticket.autopilot.links = links;
         Ok(())
     })?;
