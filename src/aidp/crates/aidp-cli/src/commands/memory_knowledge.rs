@@ -24,11 +24,7 @@ fn vault_root(ctx: &Ctx) -> anyhow::Result<PathBuf> {
 }
 
 fn repo_of(opened: &Opened) -> String {
-    if opened.known_root {
-        aidp_core::vault::repo_segment(&opened.project.root)
-    } else {
-        opened.project.key.clone()
-    }
+    opened.project.key.clone()
 }
 
 fn reindex_knowledge(ctx: &Ctx, opened: &Opened) {

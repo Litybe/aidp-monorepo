@@ -175,10 +175,13 @@ fn synced_project(op: &MemoryOp) -> Option<ProjectArg> {
         | MemoryOp::Approve { project, .. }
         | MemoryOp::Archive { project, .. }
         | MemoryOp::Merge { project, .. }
-        | MemoryOp::Gc { project, .. }
         | MemoryOp::Distill { project, .. }
         | MemoryOp::Ingest { project, .. } => Some(project.clone()),
-        MemoryOp::IngestKnowledge { .. }
+        MemoryOp::Gc {
+            project, dry_run, ..
+        } if !*dry_run => Some(project.clone()),
+        MemoryOp::Gc { .. }
+        | MemoryOp::IngestKnowledge { .. }
         | MemoryOp::Inbox { .. }
         | MemoryOp::List { .. }
         | MemoryOp::Show { .. }
@@ -191,12 +194,7 @@ fn synced_project(op: &MemoryOp) -> Option<ProjectArg> {
 
 pub(super) fn knowledge_dir(ctx: &Ctx, opened: &Opened) -> Option<PathBuf> {
     let vault = ctx.vault_override()?;
-    let repo = if opened.known_root {
-        aidp_core::vault::repo_segment(&opened.project.root)
-    } else {
-        opened.project.key.clone()
-    };
-    Some(vault.knowledge_dir(&repo))
+    Some(vault.knowledge_dir(&opened.project.key))
 }
 
 fn notes_dir(ctx: &Ctx, opened: &Opened) -> Option<PathBuf> {
@@ -364,7 +362,11 @@ fn dispatch_memory(ctx: &Ctx, op: MemoryOp) -> anyhow::Result<CommandOutput> {
                 .map(|raw| parse_ref(raw))
                 .collect::<Result<_, _>>()?;
             new.supersedes = supersedes;
-            let embedder = if force { None } else { remote_embedder() };
+            let embedder = if force {
+                None
+            } else {
+                quiet_remote_embedder(Duration::from_millis(HOOK_EMBED_TIMEOUT_MS))
+            };
             let outcome =
                 MemoryManager::new(&opened.store).add_checked(new, embedder.as_deref())?;
             let json = serde_json::to_value(&outcome)?;
@@ -580,10 +582,10 @@ pub(super) fn extra_roots(ctx: &Ctx, project: &ProjectRef) -> Vec<IndexRoot> {
     let Some(vault) = ctx.vault_override() else {
         return Vec::new();
     };
-    let repo = aidp_core::vault::repo_segment(&project.root);
+    let repo = &project.key;
     vec![IndexRoot {
         source: Source::Knowledge,
-        dir: vault.knowledge_dir(&repo),
+        dir: vault.knowledge_dir(repo),
         prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
     }]
 }
