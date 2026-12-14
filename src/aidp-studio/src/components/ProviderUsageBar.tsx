@@ -92,7 +92,7 @@ export const ProviderUsageBar = memo(function ProviderUsageBar() {
   return (
     <aside
       aria-label="Utilisation des fournisseurs"
-      className="flex shrink-0 items-center gap-3 overflow-x-auto border-t border-line bg-panel px-3 py-1 text-xs whitespace-nowrap"
+      className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-line bg-panel px-3 py-1 text-xs whitespace-nowrap"
     >
       <span className="inline-flex shrink-0 items-center gap-2">
         <span className="text-[0.6875rem] font-medium text-ink-muted">Claude</span>
