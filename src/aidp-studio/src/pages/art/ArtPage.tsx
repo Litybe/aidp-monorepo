@@ -7,7 +7,7 @@ import { Async } from '../../components/Async'
 import { AuthImage } from '../../components/AuthImage'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Pill } from '../../components/ui/Pill'
-import type { Tone } from '../../components/ui/classes'
+import { TOUCH_LINK, type Tone } from '../../components/ui/classes'
 import { formatBytes, formatDateTime } from '../../lib/format'
 import { ticketLabel } from '../unity/queries'
 import { useArtAssets, useArtTickets, type ArtFilters } from './queries'
@@ -60,11 +60,11 @@ const AssetCard = memo(function AssetCard({ run, selected, onSelect }: { run: Ar
       </div>
       <p className="truncate text-xs text-ink-muted" title={run.cover.path}>{nameOf(run.cover.path)}</p>
       <div className="flex items-center justify-between gap-2 text-xs">
-        <button type="button" className="text-accent hover:underline" aria-expanded={selected} onClick={() => onSelect(run.runId)}>
+        <button type="button" className={`text-accent hover:underline ${TOUCH_LINK}`} aria-expanded={selected} onClick={() => onSelect(run.runId)}>
           Détail ({run.images.length})
         </button>
         {run.ticket ? (
-          <Link to="/issue/$key" params={{ key: run.ticket }} className="text-accent hover:underline">
+          <Link to="/issue/$key" params={{ key: run.ticket }} className={`text-accent hover:underline ${TOUCH_LINK}`}>
             Issue
           </Link>
         ) : null}
@@ -88,11 +88,11 @@ function Detail({ run, title, onClose }: { run: ArtAssetRun; title: string; onCl
         <Pill tone={STATUS_TONE[run.status] ?? 'muted'} dot>{STATUS_LABEL[run.status] ?? run.status}</Pill>
         <ScorePill score={run.score} />
         {run.ticket ? (
-          <Link to="/issue/$key" params={{ key: run.ticket }} className="text-xs text-accent hover:underline">
+          <Link to="/issue/$key" params={{ key: run.ticket }} className={`text-xs text-accent hover:underline ${TOUCH_LINK}`}>
             Ouvrir l&apos;issue
           </Link>
         ) : null}
-        <button type="button" className="ml-auto text-xs text-ink-muted hover:text-ink" onClick={onClose}>
+        <button type="button" className={`ml-auto text-xs text-ink-muted hover:text-ink ${TOUCH_LINK}`} onClick={onClose}>
           Fermer
         </button>
       </header>
@@ -180,7 +180,7 @@ export default function ArtPage() {
                     {group.ticket === NO_ISSUE ? (
                       <span className="font-semibold text-ink">Sans issue</span>
                     ) : (
-                      <Link to="/issue/$key" params={{ key: group.ticket }} className="font-semibold text-ink hover:underline">
+                      <Link to="/issue/$key" params={{ key: group.ticket }} className={`font-semibold text-ink hover:underline ${TOUCH_LINK}`}>
                         {ticketLabel(group.ticket)}
                       </Link>
                     )}

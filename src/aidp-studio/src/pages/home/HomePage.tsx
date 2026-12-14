@@ -9,7 +9,7 @@ import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { Async } from '../../components/Async'
 import { StatusDot } from '../../components/StatusDot'
 import { StatusIcon } from '../../components/StatusIcon'
-import { BUTTON } from '../../components/ui/classes'
+import { BUTTON, TOUCH_LINK } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { formatDateTime, formatUsd } from '../../lib/format'
@@ -49,10 +49,10 @@ const ActiveRow = memo(function ActiveRow({ ticket, cost }: { ticket: Ticket; co
   const stepLabel = waiting ? 'décision attendue' : flow.stepId ?? flow.phase ?? flow.status
   return (
     <li className="flex flex-col">
-      <div className="flex h-[38px] items-center gap-3 rounded-sm px-2 hover:bg-card">
+      <div className="flex h-[38px] pointer-coarse:h-11 items-center gap-3 rounded-sm px-2 hover:bg-card">
         <StatusIcon status={waiting ? 'human' : 'running'} size={12} />
         <span className="w-12 shrink-0 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
-        <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
+        <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent pointer-coarse:py-3">
           {displayTitle(ticket.summary)}
         </Link>
         <span className="hidden max-w-40 truncate text-xs text-ink-muted sm:inline">{stepLabel}</span>
@@ -81,7 +81,7 @@ function DecisionRow({ decision, approve, reject }: { decision: FlowDecision; ap
       <div className="flex min-h-[38px] items-center gap-3 rounded-sm px-2 hover:bg-card">
         <StatusIcon status="success" size={12} />
         <span className="w-12 shrink-0 font-mono text-xs text-ink-muted">{decision.key}</span>
-        <Link to="/issue/$key" params={{ key: decision.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
+        <Link to="/issue/$key" params={{ key: decision.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent pointer-coarse:py-3">
           {decision.entry.title}
         </Link>
         <span className="hidden truncate font-mono text-xs text-ink-faint sm:inline">{decision.stepId}</span>
@@ -105,7 +105,7 @@ function BlockedRow({ ticket }: { ticket: Ticket }) {
       <div className="flex min-h-[38px] items-center gap-3 rounded-sm px-2 hover:bg-card">
         <StatusIcon status="failure" size={12} />
         <span className="w-12 shrink-0 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
-        <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
+        <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent pointer-coarse:py-3">
           {displayTitle(ticket.summary)}
         </Link>
         {reason ? <span className="hidden max-w-44 truncate text-xs text-err sm:inline">{reason}</span> : null}
@@ -171,7 +171,7 @@ const QuotasSection = memo(function QuotasSection() {
       <SectionHeader
         title="Quotas"
         right={
-          <Link to="/budget" className="hover:text-accent">
+          <Link to="/budget" className={`hover:text-accent ${TOUCH_LINK}`}>
             Fenêtres glissantes
           </Link>
         }
@@ -236,7 +236,7 @@ const UnitySection = memo(function UnitySection() {
       <SectionHeader
         title="Unity"
         right={
-          <Link to="/unity" className="hover:text-accent">
+          <Link to="/unity" className={`hover:text-accent ${TOUCH_LINK}`}>
             Détail
           </Link>
         }
@@ -317,7 +317,7 @@ export default function HomePage() {
               title="Tickets à valider"
               count={inboxCount}
               right={
-                <Link to="/inbox" className="hover:text-accent">
+                <Link to="/inbox" className={`hover:text-accent ${TOUCH_LINK}`}>
                   {inboxCount > HOME_INBOX_MAX ? `Voir l'inbox (${inboxCount})` : 'Inbox'}
                 </Link>
               }
@@ -340,10 +340,10 @@ export default function HomePage() {
                 {queueTickets.map((ticket) => {
                   const costStr = costLabel(costs?.[ticket.key])
                   return (
-                    <li key={ticket.key} className="flex h-[34px] items-center gap-3 rounded-sm px-2 hover:bg-card">
+                    <li key={ticket.key} className="flex h-[34px] pointer-coarse:h-11 items-center gap-3 rounded-sm px-2 hover:bg-card">
                       <StatusIcon status="pending" size={12} />
                       <span className="w-12 shrink-0 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
-                      <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent">
+                      <Link to="/issue/$key" params={{ key: ticket.key }} className="min-w-0 flex-1 truncate text-ink hover:text-accent pointer-coarse:py-3">
                         {displayTitle(ticket.summary)}
                       </Link>
                       <span className="min-w-10 shrink-0 whitespace-nowrap text-right font-mono text-xs text-ink-muted">{ticket.priority ?? ''}</span>
