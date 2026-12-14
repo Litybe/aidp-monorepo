@@ -12,6 +12,12 @@ fn checkpoint_ref_sanitizes_session_id() {
 }
 
 #[test]
+fn checkpoint_ref_never_contains_dots_or_separators() {
+    assert_eq!(checkpoint_ref("..", 1), "refs/aidp/checkpoints/__/1");
+    assert_eq!(checkpoint_ref("", 1), "refs/aidp/checkpoints/_/1");
+}
+
+#[test]
 fn parse_checkpoints_orders_by_turn_and_strips_prefix() {
     let raw = "refs/aidp/checkpoints/s1/2\taaa111\t2026-12-13T10:00:00Z\taidp checkpoint 2: Fix bug\nrefs/aidp/checkpoints/s1/1\tbbb222\t2026-12-13T09:00:00Z\taidp checkpoint 1: Initial\n";
     let list = parse_checkpoints(raw);

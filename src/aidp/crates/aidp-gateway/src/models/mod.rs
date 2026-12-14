@@ -157,6 +157,7 @@ pub mod task_scope_verdict;
 pub mod task_window;
 pub mod task_worktree;
 pub mod task_write_baseline;
+pub mod temp_index;
 pub mod thread_replied_result;
 pub mod thread_reply_request;
 pub mod threads_resolve_request;
