@@ -165,6 +165,9 @@ pub enum MemoryOp {
         /// Id of the memory this one replaces.
         #[arg(long, value_name = "ID")]
         supersedes: Option<String>,
+        /// Create the memory even when a vector comparison finds a near duplicate.
+        #[arg(long)]
+        force: bool,
     },
     /// List memories.
     List {
@@ -250,11 +253,20 @@ pub enum MemoryOp {
         #[command(flatten)]
         project: ProjectArg,
     },
-    /// Mark stale the active memories unused for 60 days.
+    /// Mark stale the active memories unused for 60 days (or `--days`).
     Gc {
         /// Project of the memories.
         #[command(flatten)]
         project: ProjectArg,
+        /// Days without use after which a memory goes stale; defaults to the setting (60).
+        #[arg(long)]
+        days: Option<i64>,
+        /// Only the memories of this kind, such as incident.
+        #[arg(long)]
+        kind: Option<String>,
+        /// List the memories that would go stale without changing them.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Answer a Claude Code hook: context in, session journal out. Reads the hook JSON on stdin.
     Hook {

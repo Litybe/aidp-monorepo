@@ -1,5 +1,6 @@
 use super::*;
-use crate::models::enums::RefType;
+use crate::models::enums::{RefType, Source};
+use crate::test_support::{HashEmbedder, FAKE_MODEL};
 use std::sync::{Arc, Mutex};
 
 const PROJECT: &str = "pixelhood";
@@ -359,4 +360,158 @@ fn sync_keeps_the_vector_of_an_unchanged_memory() {
         .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?))
         .unwrap();
     assert_eq!((kept, chunks), (1, 2));
+}
+
+fn seeded_embedded<'a>(
+    store: &'a MemoryStore,
+    embedder: &HashEmbedder,
+    text: &str,
+) -> MemoryManager<'a> {
+    let manager = MemoryManager::new(store);
+    let mut first = NewMemory::proposal(PROJECT, MemoryKind::Lesson, "bondir", text);
+    first.status = MemoryStatus::Active;
+    manager.add(first).unwrap();
+    crate::embedding_index::embed_pending(store, embedder, PROJECT, Some(Source::Memory)).unwrap();
+    manager
+}
+
+fn near(title: &str, text: &str) -> NewMemory {
+    NewMemory::proposal(PROJECT, MemoryKind::Lesson, title, text)
+}
+
+#[test]
+fn a_vector_twin_is_deduplicated() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let embedder = HashEmbedder::new(FAKE_MODEL);
+    let manager = seeded_embedded(&store, &embedder, "saut");
+    let outcome = manager
+        .add_checked(near("sauter", "jump"), Some(&embedder))
+        .unwrap();
+    assert!(outcome.deduplicated);
+    assert_eq!(outcome.memory.id, "M-1");
+    assert_eq!(outcome.memory.evidence, 2);
+}
+
+#[test]
+fn without_the_check_the_vector_twin_is_created() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let embedder = HashEmbedder::new(FAKE_MODEL);
+    let manager = seeded_embedded(&store, &embedder, "saut");
+    let outcome = manager.add(near("sauter", "jump")).unwrap();
+    assert!(!outcome.deduplicated);
+    assert_eq!(outcome.similar, None);
+}
+
+#[test]
+fn a_close_vector_is_created_with_a_warning() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let embedder = HashEmbedder::new(FAKE_MODEL);
+    let manager = seeded_embedded(&store, &embedder, "alpha beta gamma delta");
+    let outcome = manager
+        .add_checked(near("sauter", "alpha beta gamma epsilon"), Some(&embedder))
+        .unwrap();
+    assert!(!outcome.deduplicated);
+    assert_eq!(outcome.similar.as_deref(), Some("M-1"));
+}
+
+#[test]
+fn classify_cuts_at_the_cosine_bounds() {
+    use crate::models::constants::knowledge_proposals::{INBOX_COSINE, MERGE_COSINE};
+    use crate::models::duplicate_verdict::DuplicateVerdict;
+    let target = || "M-1".to_string();
+    assert_eq!(
+        DuplicateVerdict::classify(MERGE_COSINE, target()),
+        DuplicateVerdict::Same(target())
+    );
+    assert_eq!(
+        DuplicateVerdict::classify(MERGE_COSINE - 0.001, target()),
+        DuplicateVerdict::Close(target())
+    );
+    assert_eq!(
+        DuplicateVerdict::classify(INBOX_COSINE, target()),
+        DuplicateVerdict::Close(target())
+    );
+    assert_eq!(
+        DuplicateVerdict::classify(INBOX_COSINE - 0.001, target()),
+        DuplicateVerdict::Fresh
+    );
+}
+
+fn two_old_active(manager: &MemoryManager<'_>, now: &Arc<Mutex<DateTime<Utc>>>) {
+    let mut lesson = proposal("Vieille", "mémoire ancienne jamais utilisée", &[], 0.7);
+    lesson.status = MemoryStatus::Active;
+    manager.add(lesson).unwrap();
+    let mut incident = NewMemory::proposal(
+        PROJECT,
+        MemoryKind::Incident,
+        "Panne",
+        "autre sujet complètement différent ici",
+    );
+    incident.status = MemoryStatus::Active;
+    manager.add(incident).unwrap();
+    *now.lock().unwrap() = "2026-03-10T00:00:00Z".parse().unwrap();
+}
+
+#[test]
+fn a_dry_run_gc_lists_without_changing_anything() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let (manager, now) = clocked(&store);
+    two_old_active(&manager, &now);
+    assert_eq!(
+        manager.gc_filtered(PROJECT, 60, None, true).unwrap().len(),
+        2
+    );
+    assert_eq!(
+        manager.get(PROJECT, "M-1").unwrap().status,
+        MemoryStatus::Active
+    );
+    assert_eq!(
+        manager.gc_filtered(PROJECT, 60, None, false).unwrap().len(),
+        2
+    );
+}
+
+#[test]
+fn gc_by_kind_only_touches_that_kind() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let (manager, now) = clocked(&store);
+    two_old_active(&manager, &now);
+    let stale = manager
+        .gc_filtered(PROJECT, 60, Some(MemoryKind::Incident), false)
+        .unwrap();
+    assert_eq!(stale.len(), 1);
+    assert_eq!(stale[0].id, "M-2");
+    assert_eq!(
+        manager.get(PROJECT, "M-1").unwrap().status,
+        MemoryStatus::Active
+    );
+}
+
+#[test]
+fn gc_respects_the_days_override() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let (manager, now) = clocked(&store);
+    two_old_active(&manager, &now);
+    assert!(manager
+        .gc_filtered(PROJECT, 365, None, false)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        manager.gc_filtered(PROJECT, 30, None, false).unwrap().len(),
+        2
+    );
+}
+
+#[test]
+fn an_active_vector_twin_is_refused_but_a_close_one_is_flagged() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let embedder = HashEmbedder::new(FAKE_MODEL);
+    let manager = seeded_embedded(&store, &embedder, "alpha beta gamma delta");
+    let mut twin = near("sauter", "alpha beta gamma delta");
+    twin.status = MemoryStatus::Active;
+    assert!(manager.add_checked(twin, Some(&embedder)).is_err());
+    let mut close = near("sauter", "alpha beta gamma epsilon");
+    close.status = MemoryStatus::Active;
+    let outcome = manager.add_checked(close, Some(&embedder)).unwrap();
+    assert_eq!(outcome.similar.as_deref(), Some("M-1"));
 }

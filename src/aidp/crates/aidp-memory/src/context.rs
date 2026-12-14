@@ -184,7 +184,11 @@ impl MemoryManager<'_> {
             .collect())
     }
 
-    fn relevance(&self, project: &str, query_text: &str) -> Result<HashMap<String, f64>> {
+    pub(crate) fn relevance(
+        &self,
+        project: &str,
+        query_text: &str,
+    ) -> Result<HashMap<String, f64>> {
         let Some(expression) = match_expression(query_text) else {
             return Ok(HashMap::new());
         };

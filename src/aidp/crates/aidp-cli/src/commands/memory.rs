@@ -6,6 +6,7 @@ use crate::models::hit_view::HitView;
 use aidp_core::{ExitStatus, Format};
 use aidp_memory::agent_roles::{narrow_by_route, parse_domains, role_of};
 use aidp_memory::context::safe_issue;
+use aidp_memory::embedder::Embedder;
 use aidp_memory::embedding_index::{embed_pending, lacks_vectors};
 use aidp_memory::glossary;
 use aidp_memory::models::constants::paths::NOTES_DIR;
@@ -174,10 +175,13 @@ fn synced_project(op: &MemoryOp) -> Option<ProjectArg> {
         | MemoryOp::Approve { project, .. }
         | MemoryOp::Archive { project, .. }
         | MemoryOp::Merge { project, .. }
-        | MemoryOp::Gc { project }
         | MemoryOp::Distill { project, .. }
         | MemoryOp::Ingest { project, .. } => Some(project.clone()),
-        MemoryOp::IngestKnowledge { .. }
+        MemoryOp::Gc {
+            project, dry_run, ..
+        } if !*dry_run => Some(project.clone()),
+        MemoryOp::Gc { .. }
+        | MemoryOp::IngestKnowledge { .. }
         | MemoryOp::Inbox { .. }
         | MemoryOp::List { .. }
         | MemoryOp::Show { .. }
@@ -190,12 +194,7 @@ fn synced_project(op: &MemoryOp) -> Option<ProjectArg> {
 
 pub(super) fn knowledge_dir(ctx: &Ctx, opened: &Opened) -> Option<PathBuf> {
     let vault = ctx.vault_override()?;
-    let repo = if opened.known_root {
-        aidp_core::vault::repo_segment(&opened.project.root)
-    } else {
-        opened.project.key.clone()
-    };
-    Some(vault.knowledge_dir(&repo))
+    Some(vault.knowledge_dir(&opened.project.key))
 }
 
 fn notes_dir(ctx: &Ctx, opened: &Opened) -> Option<PathBuf> {
@@ -344,6 +343,7 @@ fn dispatch_memory(ctx: &Ctx, op: MemoryOp) -> anyhow::Result<CommandOutput> {
             status,
             confidence,
             supersedes,
+            force,
         } => {
             let opened = open(ctx, &project, false)?;
             let mut new = NewMemory::proposal(
@@ -362,8 +362,22 @@ fn dispatch_memory(ctx: &Ctx, op: MemoryOp) -> anyhow::Result<CommandOutput> {
                 .map(|raw| parse_ref(raw))
                 .collect::<Result<_, _>>()?;
             new.supersedes = supersedes;
-            let outcome = MemoryManager::new(&opened.store).add(new)?;
-            memory_output(ctx, &outcome.memory, serde_json::to_value(&outcome)?)
+            let embedder = if force {
+                None
+            } else {
+                quiet_remote_embedder(Duration::from_millis(HOOK_EMBED_TIMEOUT_MS))
+            };
+            let outcome =
+                MemoryManager::new(&opened.store).add_checked(new, embedder.as_deref())?;
+            let json = serde_json::to_value(&outcome)?;
+            match &outcome.similar {
+                Some(similar) if !wants_json(ctx) => Ok(CommandOutput::text(format!(
+                    "{} [{}] {}
+proche de {similar} : `aidp memory show {similar}` (--force pour ignorer ce controle)",
+                    outcome.memory.id, outcome.memory.status, outcome.memory.title
+                ))),
+                _ => memory_output(ctx, &outcome.memory, json),
+            }
         }
         MemoryOp::List {
             project,
@@ -440,9 +454,22 @@ fn dispatch_memory(ctx: &Ctx, op: MemoryOp) -> anyhow::Result<CommandOutput> {
                 serde_json::to_value(report)?,
             ))
         }
-        MemoryOp::Gc { project } => {
+        MemoryOp::Gc {
+            project,
+            days,
+            kind,
+            dry_run,
+        } => {
             let opened = open(ctx, &project, false)?;
-            let stale = MemoryManager::new(&opened.store).gc(&opened.project.key)?;
+            let days =
+                days.unwrap_or_else(|| aidp_core::settings::current().memory.stale_after_days());
+            let kind = kind.as_deref().map(MemoryKind::parse).transpose()?;
+            let stale = MemoryManager::new(&opened.store).gc_filtered(
+                &opened.project.key,
+                days,
+                kind,
+                dry_run,
+            )?;
             Ok(list_output(ctx, &stale)?)
         }
         MemoryOp::Ingest { path, project } => {
@@ -517,11 +544,15 @@ pub(super) fn retriever(opened: &Opened, lexical: bool) -> Box<dyn Retriever + '
     build_retriever(&opened.store, root, embedder)
 }
 
+/// The daemon's embedder with the hook timeout, `None` when it does not answer at once.
+pub(super) fn hook_embedder() -> Option<Box<dyn Embedder>> {
+    quiet_remote_embedder(Duration::from_millis(HOOK_EMBED_TIMEOUT_MS))
+}
+
 /// Hybrid retrieval through the running daemon, lexical when it does not answer at once; never warns, never waits long.
 pub(super) fn hook_retriever(opened: &Opened) -> Box<dyn Retriever + '_> {
     let root = opened.known_root.then(|| opened.project.root.clone());
-    let embedder = quiet_remote_embedder(Duration::from_millis(HOOK_EMBED_TIMEOUT_MS));
-    build_retriever(&opened.store, root, embedder)
+    build_retriever(&opened.store, root, hook_embedder())
 }
 
 pub(super) fn wants_json(ctx: &Ctx) -> bool {
@@ -551,10 +582,10 @@ pub(super) fn extra_roots(ctx: &Ctx, project: &ProjectRef) -> Vec<IndexRoot> {
     let Some(vault) = ctx.vault_override() else {
         return Vec::new();
     };
-    let repo = aidp_core::vault::repo_segment(&project.root);
+    let repo = &project.key;
     vec![IndexRoot {
         source: Source::Knowledge,
-        dir: vault.knowledge_dir(&repo),
+        dir: vault.knowledge_dir(repo),
         prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
     }]
 }
