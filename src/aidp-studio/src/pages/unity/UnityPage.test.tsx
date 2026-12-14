@@ -20,6 +20,9 @@ const STATUS: UnityStatus = {
   lastPlaytest: { id: 'p1', passed: true, finishedAt: '2026-11-06T16:10:00Z' },
 }
 
+const navigate = vi.fn()
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Unity', () => {
@@ -102,6 +105,7 @@ describe('Unity', () => {
     expect(screen.queryByText('Unused variable')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: "Envoyer à l'agent" }))
     expect(window.sessionStorage.getItem('aidp.composerDraft:s-live')).toContain('NullReferenceException')
+    expect(navigate).toHaveBeenCalledWith({ to: '/sessions/$id', params: { id: 's-live' } })
     expect(calls.some((c) => c.method === 'POST' && c.path.includes('/reply'))).toBe(false)
   })
 })
