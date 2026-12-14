@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-30T22:15:37Z
-updated: 2026-12-12T10:27:52Z
+updated: 2026-12-13T10:25:39Z
 ---
 
 # Habillage de la map : reprendre le style des premières salles puis étendre à toute la map

@@ -14,9 +14,9 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T19:01:10Z
-updated: 2026-12-07T21:46:12Z
+updated: 2026-12-13T20:46:41Z
 ---
 
 # FreeLLMAPI : quotas restants par fournisseur non accessibles par clé API
 
-Avec la clé FreeLLMAPI, seul /v1/usage répond (requêtes et tokens du mois). Les quotas restants par fournisseur amont (/api/free-tier) exigent une session du tableau de bord, donc ils ne peuvent pas s'afficher dans aidp-desk ou aidp-studio. Ne pas les présenter comme disponibles par clé API.
+Avec la clé FreeLLMAPI, seul /v1/usage répond (requêtes et tokens du mois). Les quotas restants par fournisseur amont (/api/free-tier) exigent une session du tableau de bord. Objectif voulu (M-340) : afficher quotas agy et free LLM dans Desk/Studio. Seul /v1/usage est affichable par clé API : ne pas présenter les quotas restants comme disponibles.

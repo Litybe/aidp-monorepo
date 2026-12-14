@@ -17,9 +17,9 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-26T19:15:20Z
-updated: 2026-12-07T21:46:12Z
+updated: 2026-12-13T20:46:41Z
 ---
 
 # Activer la pipeline audio après merge
 
-Pour activer la pipeline audio : copier skill/agents/audio-director.md et audio-producer.md dans ~/.claude/agents/, ajouter { route: audio, flow: game-audio } dans routing.yaml du repo du jeu, lancer `aidp gh labels-migrate` pour créer le label route:audio, puis rebuild le daemon et le desktop.
+Pour activer la pipeline audio : copier skill/agents/audio-director.md et audio-producer.md dans ~/.claude/agents/, ajouter { route: audio, flow: game-audio } dans routing.yaml du repo du jeu, lancer `aidp gh labels-migrate` pour créer le label route:audio, puis pull main en local. Rebuild du daemon et du desktop seulement sur demande (M-194).

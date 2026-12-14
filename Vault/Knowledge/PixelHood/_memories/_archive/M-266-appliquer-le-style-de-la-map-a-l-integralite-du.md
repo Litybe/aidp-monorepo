@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-30T22:49:40Z
-updated: 2026-12-12T10:27:52Z
+updated: 2026-12-13T10:25:39Z
 ---
 
 # Appliquer le style de la map à l'intégralité du biome

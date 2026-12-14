@@ -15,7 +15,7 @@ refs:
 confidence: 0.9
 evidence: 2
 created: 2026-12-01T22:07:55Z
-updated: 2026-12-12T10:27:52Z
+updated: 2026-12-13T10:25:39Z
 ---
 
 # PixelHood : merger la PR quand la CI est verte
