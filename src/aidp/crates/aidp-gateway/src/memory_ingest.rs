@@ -328,7 +328,7 @@ impl MemoryHub {
         if self.vault_root.as_os_str().is_empty() {
             return Vec::new();
         }
-        let repo = aidp_core::vault::repo_segment(&project.root);
+        let repo = &project.key;
         vec![IndexRoot {
             source: Source::Knowledge,
             dir: self.vault_root.join(KNOWLEDGE_PREFIX).join(&repo),
@@ -356,7 +356,7 @@ impl MemoryHub {
         let dir = self
             .vault_root
             .join(KNOWLEDGE_PREFIX)
-            .join(aidp_core::vault::repo_segment(&project.root))
+            .join(&project.key)
             .join(NOTES_DIR);
         let outcome = self
             .store()
@@ -632,8 +632,8 @@ impl MemoryHub {
             if ledger.contains_key(&signature) {
                 continue;
             }
-            let repo = aidp_core::vault::repo_segment(&project.root);
-            let report = match self.ingest_file(&manager, &repo, &project.key, &bytes, facts) {
+            let report = match self.ingest_file(&manager, &project.key, &project.key, &bytes, facts)
+            {
                 Ok(report) => report,
                 Err(error) => {
                     if dirty {
@@ -695,8 +695,8 @@ impl MemoryHub {
         }
         let store = self.store()?;
         let embedder = self.worker_embedder();
-        let repo = aidp_core::vault::repo_segment(&project.root);
-        let mut ingestor = KnowledgeIngestor::new(&store, &self.vault_root, &repo, &project.key);
+        let mut ingestor =
+            KnowledgeIngestor::new(&store, &self.vault_root, &project.key, &project.key);
         if let Some(model) = embedder.as_deref() {
             ingestor = ingestor.with_embedder(model);
         }

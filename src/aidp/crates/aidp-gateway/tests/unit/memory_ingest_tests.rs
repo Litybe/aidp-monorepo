@@ -245,7 +245,7 @@ fn note_path(vault: &TempWorkspace, project: &ProjectRef) -> PathBuf {
     vault
         .path()
         .join("Knowledge")
-        .join(aidp_core::vault::repo_segment(&project.root))
+        .join(&project.key)
         .join("notes/unity/fixed-update-physics.md")
 }
 
@@ -715,4 +715,23 @@ fn a_purged_run_still_gives_its_issue_and_pull_request() {
     );
     assert!(facts.issue.is_some());
     assert_eq!(facts.pr, Some(7));
+}
+
+#[test]
+fn memory_notes_are_exported_under_the_project_key_not_the_repo_name() {
+    let state = TempWorkspace::new("mem-notes");
+    let vault = TempWorkspace::new("mem-notes");
+    let workspace = TempWorkspace::new("mem-notes");
+    let project = project_in(&workspace);
+    let hub = vault_hub(&state, &vault, false);
+    let mut new = aidp_memory::NewMemory::proposal(
+        "demo",
+        aidp_memory::MemoryKind::Lesson,
+        "Une regle",
+        "Un texte.",
+    );
+    new.status = aidp_memory::MemoryStatus::Active;
+    MemoryManager::new(&hub.store().unwrap()).add(new).unwrap();
+    hub.sync_notes(&project);
+    assert!(vault.path().join("Knowledge/demo/_memories").is_dir());
 }
