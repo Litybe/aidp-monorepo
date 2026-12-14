@@ -13,6 +13,7 @@ use test_support::{github_meta, ticket};
 const FIRST: &str = "LOC-1";
 const SECOND: &str = "LOC-2";
 const THIRD: &str = "LOC-3";
+const MIRROR: &str = "GH-5";
 
 /// A local ticket with the given links.
 fn linked(key: &str, parent: Option<&str>, blocked_by: &[&str]) -> Ticket {
@@ -94,6 +95,22 @@ fn github_parent_and_blockers_are_read() {
     let found = blockers_of(&mirror, &statuses);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].state, IssueState::Closed);
+}
+
+#[test]
+fn github_blocker_closes_a_mixed_cycle() {
+    let mut mirror = ticket(MIRROR, Source::Github);
+    let blocker = BlockerLink {
+        key: FIRST.to_string(),
+        state: IssueState::Open,
+    };
+    mirror.github = Some(github_meta(5, vec![blocker]));
+    let tickets = vec![linked(FIRST, None, &[]), mirror];
+    assert_eq!(
+        check(FIRST, &links(None, &[MIRROR]), &tickets),
+        Err(LinksError::Cycle)
+    );
+    assert_eq!(check(FIRST, &links(None, &[]), &tickets), Ok(()));
 }
 
 #[test]

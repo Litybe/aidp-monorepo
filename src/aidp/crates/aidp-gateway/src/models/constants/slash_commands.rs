@@ -27,4 +27,7 @@ pub const KEY_DESCRIPTION: &str = "description";
 pub const KEY_STATUS: &str = "status";
 pub const KEY_KIND: &str = "kind";
 pub const KIND_SYSTEM: &str = "system";
+pub const PROVIDER_CLAUDE: &str = "claude";
+pub const COMPACT_COMMAND: &str = "compact";
+pub const COMPACT_DESCRIPTION: &str = "Compacter le contexte de la session";
 pub const CWD_REQUIRED: &str = "cwd query parameter is required";

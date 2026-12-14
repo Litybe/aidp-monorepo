@@ -11,3 +11,7 @@ pub const NO_FILE: &str = "file not found";
 pub const FIELD_ID: &str = "id";
 pub const FIELD_PASSED: &str = "passed";
 pub const FIELD_FILES: &str = "files";
+pub const FIELD_PATH: &str = "path";
+pub const FIELD_SIZE: &str = "size";
+pub const FIELD_KIND: &str = "kind";
+pub const STATUS_OK: u16 = 200;

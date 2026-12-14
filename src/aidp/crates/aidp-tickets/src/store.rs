@@ -296,6 +296,21 @@ impl TicketStore {
         key: &str,
         apply: impl FnOnce(&mut Ticket, &mut String, &mut serde_yaml::Mapping) -> anyhow::Result<R>,
     ) -> anyhow::Result<(Ticket, R)> {
+        self.update_in_transaction(key, |_, ticket, body, extra| apply(ticket, body, extra))
+    }
+
+    /// [`Self::update_with`], also handing `apply` the transaction's connection to read the
+    /// other tickets from, so a check and its write see the same state.
+    pub(crate) fn update_in_transaction<R>(
+        &self,
+        key: &str,
+        apply: impl FnOnce(
+            &rusqlite::Connection,
+            &mut Ticket,
+            &mut String,
+            &mut serde_yaml::Mapping,
+        ) -> anyhow::Result<R>,
+    ) -> anyhow::Result<(Ticket, R)> {
         safe_name::check("key", key)?;
         self.database.write(|transaction| {
             let (mut ticket, mut body, mut extra) = ticket_rows::fetch(transaction, key)?
@@ -305,7 +320,7 @@ impl TicketStore {
                     )
                 })?;
             let before = (ticket.clone(), body.clone(), extra.clone());
-            let result = apply(&mut ticket, &mut body, &mut extra)?;
+            let result = apply(transaction, &mut ticket, &mut body, &mut extra)?;
             if before == (ticket.clone(), body.clone(), extra.clone()) {
                 return Ok((ticket, result));
             }

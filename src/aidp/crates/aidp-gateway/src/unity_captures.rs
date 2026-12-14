@@ -3,8 +3,9 @@
 
 use crate::http::App;
 use crate::models::constants::unity_captures::{
-    API_PREFIX, CAPTURES_SEGMENT, FIELD_FILES, FIELD_ID, FIELD_PASSED, FILES_PREFIX, NO_FILE,
-    PLAYTEST_SEGMENT, QUERY_PROJECT, STATUS_NOT_FOUND, UNITY_SEGMENT,
+    API_PREFIX, CAPTURES_SEGMENT, FIELD_FILES, FIELD_ID, FIELD_KIND, FIELD_PASSED, FIELD_PATH,
+    FIELD_SIZE, FILES_PREFIX, NO_FILE, PLAYTEST_SEGMENT, QUERY_PROJECT, STATUS_NOT_FOUND,
+    STATUS_OK, UNITY_SEGMENT,
 };
 use crate::run_files::{kind_of, list_files, read_file, FileKind, RunFilesReply};
 use crate::unity_routes::resolve_project;
@@ -31,7 +32,7 @@ pub fn latest_captures(project: &Path) -> Value {
     let files: Vec<Value> = list_files(&playtest_results_dir(project).join(id))
         .into_iter()
         .filter(|file| matches!(kind_of(&file.path), FileKind::Png | FileKind::Gif))
-        .map(|file| json!({ "path": format!("{id}/{}", file.path), "size": file.size, "kind": file.kind }))
+        .map(|file| json!({ FIELD_PATH: format!("{id}/{}", file.path), FIELD_SIZE: file.size, FIELD_KIND: file.kind }))
         .collect();
     json!({ FIELD_ID: id, FIELD_PASSED: last.get(FIELD_PASSED), FIELD_FILES: files })
 }
@@ -68,7 +69,7 @@ pub fn handle(
     match file {
         Some(raw) if !raw.is_empty() => Some(read_file(&playtest_results_dir(root), raw)),
         Some(_) => Some(RunFilesReply::Error(STATUS_NOT_FOUND, NO_FILE)),
-        None => Some(RunFilesReply::Json(200, latest_captures(root))),
+        None => Some(RunFilesReply::Json(STATUS_OK, latest_captures(root))),
     }
 }
 
