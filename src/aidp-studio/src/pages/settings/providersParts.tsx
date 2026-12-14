@@ -148,7 +148,7 @@ export function ChipInput({ label, value, onChange, suggestions = [], placeholde
           {value.map((item) => (
             <li key={item} className="inline-flex min-h-8 max-w-full items-center gap-1 break-all rounded-full border border-accent-strong/40 bg-accent-soft pl-3 text-xs text-accent">
               {item}
-              <button type="button" disabled={disabled} className="min-h-8 px-2 hover:text-ink disabled:opacity-50" aria-label={`Retirer ${item} (${label})`} onClick={() => onChange(value.filter((other) => other !== item))}>
+              <button type="button" disabled={disabled} className="min-h-8 px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 hover:text-ink disabled:opacity-50" aria-label={`Retirer ${item} (${label})`} onClick={() => onChange(value.filter((other) => other !== item))}>
                 ×
               </button>
             </li>

@@ -270,6 +270,18 @@ describe('ticket tabs', () => {
     expect(await screen.findByText('terminé')).toBeInTheDocument()
   })
 
+  it('resolves a native run id to its session instead of GET /sessions/<runId>', async () => {
+    const calls = mockApi({
+      ...ROUTES,
+      'GET /flows/GH-12': { body: { ...flow, sessions: { 'implement:0:start_pipeline': '20261214-152049-494c' } } },
+      'GET /runs/20261214-152049-494c': { body: { runId: '20261214-152049-494c', stages: [{ name: 'executor', status: 'done', sessionIds: ['sess-1'] }] } },
+      'GET /sessions/sess-1': { body: { id: 'sess-1', status: 'done', model: 'medium', startedAt: '2026-11-06T10:00:00Z' } },
+    })
+    render12('activite')
+    expect(await screen.findByText('modèle medium')).toBeInTheDocument()
+    expect(calls.some((call) => call.path === '/sessions/20261214-152049-494c')).toBe(false)
+  })
+
   it('shows the pending question with its reply form', async () => {
     const calls = mockApi({
       ...ROUTES,

@@ -1,5 +1,5 @@
 import { PageHeader } from '../../components/ui/PageHeader'
-import { CARD, H2 } from '../../components/ui/classes'
+import { CARD, H2, TOUCH_LINK } from '../../components/ui/classes'
 import { Link } from '@tanstack/react-router'
 import { memo, useState } from 'react'
 import { useDispatcherBudget, useLastRateLimit } from '../../api/queries'
@@ -107,7 +107,7 @@ const TopIssues = memo(function TopIssues({ from }: { from: string }) {
                       {bucket.key === 'unknown' ? (
                         'inconnue'
                       ) : (
-                        <Link to="/issue/$key" params={{ key: bucket.key }} className="text-accent hover:underline">
+                        <Link to="/issue/$key" params={{ key: bucket.key }} className={`text-accent hover:underline ${TOUCH_LINK}`}>
                           {ticketLabel(bucket.key)}
                         </Link>
                       )}
