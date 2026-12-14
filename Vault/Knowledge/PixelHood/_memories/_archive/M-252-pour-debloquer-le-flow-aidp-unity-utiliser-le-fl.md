@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-30T16:43:33Z
-updated: 2026-12-12T10:27:52Z
+updated: 2026-12-13T10:25:39Z
 ---
 
 # Pour débloquer le flow aidp Unity, utiliser le flow unity-focus

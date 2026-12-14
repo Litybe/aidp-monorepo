@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T11:32:13Z
-updated: 2026-12-12T10:27:52Z
+updated: 2026-12-13T10:25:39Z
 ---
 
 # Lumière globale B1 fixée à 0,65 après test utilisateur

@@ -12,12 +12,15 @@ tags:
 - settings
 - scriptableobject
 - unity
+- feel
+- tuning
 refs:
 - session:ba8188a5-eef0-41c3-a4f6-c0e0602cdd78
-confidence: 0.7
-evidence: 1
+confidence: 0.9
+evidence: 2
+supersedes: M-323
 created: 2026-12-02T10:42:32Z
-updated: 2026-12-06T20:41:34Z
+updated: 2026-12-13T20:46:46Z
 ---
 
 # Réglages du ressenti combat centralisés dans CombatFeelSettings

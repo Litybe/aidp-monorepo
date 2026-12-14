@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T00:57:59Z
-updated: 2026-12-12T10:27:52Z
+updated: 2026-12-13T10:25:39Z
 ---
 
 # Lumières ponctuelles : cibler la sorting layer Player (D21)

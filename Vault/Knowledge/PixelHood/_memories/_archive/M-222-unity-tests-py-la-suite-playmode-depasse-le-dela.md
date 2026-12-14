@@ -21,7 +21,7 @@ refs:
 confidence: 0.9
 evidence: 3
 created: 2026-11-27T18:49:10Z
-updated: 2026-12-12T10:27:52Z
+updated: 2026-12-13T10:25:39Z
 ---
 
 # unity_tests.py : la suite PlayMode dépasse le délai par défaut de 600 s

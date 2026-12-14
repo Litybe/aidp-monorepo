@@ -9,12 +9,14 @@ tags:
 - daemon
 - mocks
 - performance
+- daemons
 refs:
 - session:68f438ab-28d2-4737-b6d4-58dec41a3645
 confidence: 0.9
-evidence: 1
+evidence: 2
+supersedes: M-74
 created: 2026-11-13T12:58:18Z
-updated: 2026-11-13T12:58:18Z
+updated: 2026-12-12T12:05:50Z
 ---
 
 # Tests : mocker les daemons au lieu de les lancer
