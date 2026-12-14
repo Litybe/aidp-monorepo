@@ -150,7 +150,7 @@ export function BudgetSettingsForm({ settings }: { settings: BudgetSettings }) {
       </label>
       <fieldset className="flex flex-col gap-1">
         <legend className="mb-1 text-xs text-ink-muted">Mode nuit</legend>
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 pointer-coarse:min-h-11">
           <input type="checkbox" checked={night.enabled} onChange={(event) => patchNight({ enabled: event.target.checked })} />
           Mode nuit (runs lourds dans la fenêtre de nuit)
           <Errors messages={errors('dispatcher.night.enabled')} />
@@ -166,7 +166,7 @@ export function BudgetSettingsForm({ settings }: { settings: BudgetSettings }) {
           </label>
           <Errors messages={[...errors('dispatcher.night.start'), ...errors('dispatcher.night.end')]} />
         </div>
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 pointer-coarse:min-h-11">
           <input type="checkbox" checked={night.heavy_after_reset} onChange={(event) => patchNight({ heavy_after_reset: event.target.checked })} />
           Runs lourds seulement juste après un reset de la fenêtre 5 h
           <Errors messages={errors('dispatcher.night.heavy_after_reset')} />
