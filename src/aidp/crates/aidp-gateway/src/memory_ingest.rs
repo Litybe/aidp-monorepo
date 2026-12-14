@@ -331,7 +331,7 @@ impl MemoryHub {
         let repo = &project.key;
         vec![IndexRoot {
             source: Source::Knowledge,
-            dir: self.vault_root.join(KNOWLEDGE_PREFIX).join(&repo),
+            dir: self.vault_root.join(KNOWLEDGE_PREFIX).join(repo),
             prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
         }]
     }
