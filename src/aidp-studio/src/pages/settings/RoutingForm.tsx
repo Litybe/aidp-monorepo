@@ -131,7 +131,7 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-5" aria-label="Routage des issues">
+    <form onSubmit={submit} className="flex min-w-0 flex-col gap-5" aria-label="Routage des issues">
       <div>
         <h3 className="text-sm font-semibold text-ink">Routage des issues vers un flow</h3>
         <p className="text-xs text-ink-faint">Les labels et mots-clés d’une issue décident quel flow la traite.</p>
@@ -148,7 +148,7 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
         </select>
         <Errors messages={fieldErrors(save.error, 'defaults.track')} />
       </label>
-      <fieldset className="flex flex-col gap-1">
+      <fieldset className="flex min-w-0 flex-col gap-1">
         <legend className="mb-1 text-xs text-ink-muted">Cibles : flow, template, route et track de chaque cible</legend>
         {targets.length === 0 ? <p className="text-xs text-ink-faint">Aucune cible : ajoutez les flows connus du daemon.</p> : null}
         {targets.length > 0 ? (
@@ -216,7 +216,7 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
           </button>
         </div>
       </fieldset>
-      <fieldset className="flex flex-col gap-3">
+      <fieldset className="flex min-w-0 flex-col gap-3">
         <legend className="mb-1 text-xs text-ink-muted">Règles (la première qui correspond gagne)</legend>
         {rules.map((rule, index) => (
           <div key={index} className="flex min-w-0 flex-col gap-2 rounded-card border border-line p-3">
