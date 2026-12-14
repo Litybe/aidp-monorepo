@@ -17,12 +17,12 @@ export function UnreachablePage() {
     nextRetryAt === null ? null : Math.max(0, Math.ceil((nextRetryAt - nowMs) / 1000)),
   )
   return (
-    <section className="mx-auto mt-16 max-w-lg rounded-card border border-rose-900/60 bg-rose-950/30 p-6" role="alert">
+    <section className="mx-auto mt-16 max-w-lg rounded-card border border-err/50 bg-err/10 p-6" role="alert">
       <div className="flex items-center gap-3">
-        <span className="flex size-10 items-center justify-center rounded-full bg-rose-900/50 text-rose-300">
+        <span className="flex size-10 items-center justify-center rounded-sm bg-err/15 text-err">
           <Icon name="alert" size={20} />
         </span>
-        <h1 className="text-lg font-semibold text-rose-100">Daemon injoignable</h1>
+        <h1 className="font-serif text-[22px] font-medium text-ink">Daemon injoignable</h1>
       </div>
       <p className="mt-4 text-ink-muted">
         <code className="text-ink">{IS_ANDROID ? (getServerUrl() ?? 'adresse non configurée') : '127.0.0.1:3001'}</code> ne répond pas.

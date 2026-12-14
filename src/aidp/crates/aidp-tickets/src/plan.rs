@@ -242,6 +242,8 @@ pub struct LaneLoad<'a> {
     pub bug_flows: usize,
     /// Keys of the bug tickets: a dispatcher session on one of them uses a bug slot.
     pub bug_keys: HashSet<String>,
+    /// Status of the tickets named by local links: a local blocker blocks until it is done.
+    pub statuses: HashMap<String, Status>,
 }
 
 /// The token-budget guard's verdict for this tick — a STUB for lot 10a,
@@ -597,19 +599,19 @@ pub fn plan_with_worktrees(
     )
 }
 
-/// Open blockers of `ticket` (`waiting-on:GH-<n>`), empty for a local ticket.
-fn open_blockers_of(ticket: &Ticket) -> Vec<String> {
-    match ticket.github.as_ref() {
-        Some(github) => blockers::open(&github.blocked_by),
-        None => Vec::new(),
-    }
+/// Open blockers of `ticket` (`waiting-on:<key>`), GitHub and local.
+fn open_blockers_of(ticket: &Ticket, statuses: &HashMap<String, Status>) -> Vec<String> {
+    blockers::open(&crate::links::blockers_of(ticket, statuses))
 }
 
 /// Open-blocker edges of every candidate, keyed by ticket.
-fn blocker_graph(candidates: &[Ticket]) -> BTreeMap<String, Vec<String>> {
+fn blocker_graph(
+    candidates: &[Ticket],
+    statuses: &HashMap<String, Status>,
+) -> BTreeMap<String, Vec<String>> {
     candidates
         .iter()
-        .map(|t| (t.key.clone(), open_blockers_of(t)))
+        .map(|t| (t.key.clone(), open_blockers_of(t, statuses)))
         .collect()
 }
 
@@ -652,7 +654,7 @@ pub fn plan_with_lanes(
     worktree_holders: &HashMap<String, Vec<String>>,
     lanes: &LaneLoad<'_>,
 ) -> DispatchPlan {
-    let graph = blocker_graph(candidates);
+    let graph = blocker_graph(candidates, &lanes.statuses);
     let cyclic = blockers::cyclic_keys(&graph);
     let bug_sessions = running
         .iter()

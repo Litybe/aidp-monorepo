@@ -64,7 +64,7 @@ function RunRow({ run }: { run: RunCost }) {
         <span className="ml-auto tabular-nums">{`${NUMBER.format(run.totalTokens)} tok`}</span>
         <span className="font-medium text-ink tabular-nums">{formatUsd(run.costUsd)}</span>
         {run.pixellab ? (
-          <Pill tone="violet" title="Générations et crédits Pixellab de ce run">
+          <Pill tone="muted" title="Générations et crédits Pixellab de ce run">
             {`Pixellab ${run.pixellab.generations} gén.${run.pixellab.spent === null ? '' : ` · ${NUMBER.format(run.pixellab.spent)} crédits`}`}
           </Pill>
         ) : null}

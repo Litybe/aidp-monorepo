@@ -20,13 +20,13 @@ export function StatusIcon({ status, size = 16, className = '' }: { status: Icon
       {status === 'success' ? (
         <>
           <circle cx="8" cy="8" r="7" fill="currentColor" />
-          <path d="M4.8 8.3l2.2 2.2 4.2-4.6" {...STROKE} stroke="#0d1117" strokeWidth={1.8} />
+          <path d="M4.8 8.3l2.2 2.2 4.2-4.6" {...STROKE} stroke="var(--color-canvas)" strokeWidth={1.8} />
         </>
       ) : null}
       {status === 'failure' ? (
         <>
           <circle cx="8" cy="8" r="7" fill="currentColor" />
-          <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" {...STROKE} stroke="#0d1117" strokeWidth={1.8} />
+          <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" {...STROKE} stroke="var(--color-canvas)" strokeWidth={1.8} />
         </>
       ) : null}
       {status === 'running' ? (
@@ -50,7 +50,7 @@ export function StatusIcon({ status, size = 16, className = '' }: { status: Icon
       {status === 'human' ? (
         <>
           <circle cx="8" cy="8" r="7" fill="currentColor" />
-          <circle cx="8" cy="8" r="2.2" fill="#0d1117" />
+          <circle cx="8" cy="8" r="2.2" fill="var(--color-canvas)" />
         </>
       ) : null}
     </svg>

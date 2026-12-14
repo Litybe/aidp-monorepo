@@ -34,9 +34,10 @@ export function popRedo(stack: UndoStack): { stack: UndoStack; entry: UndoEntry 
 
 let stack = EMPTY_STACK
 
-/** Registers a reversible action that has just been done. */
+/** Registers a reversible action that has just been done, and offers an inline Undo toast. */
 export function recordUndo(entry: UndoEntry): void {
   stack = pushEntry(stack, entry)
+  showToast(entry.label, { undo: () => void undoLast() })
 }
 
 async function apply(popped: ReturnType<typeof popUndo>, verb: 'Annulé' | 'Rétabli', run: 'undo' | 'redo'): Promise<void> {

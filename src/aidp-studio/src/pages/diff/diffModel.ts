@@ -1,0 +1,134 @@
+import type { DiffAlert } from '../../api/generated/DiffAlert'
+import type { DiffFile } from '../../api/generated/DiffFile'
+import type { DiffLine } from '../../api/generated/DiffLine'
+
+export interface DiffTarget {
+  repo?: string | undefined
+  number?: number | undefined
+  sessionId?: string | undefined
+  key?: string | undefined
+  file?: string | undefined
+}
+
+export interface PrThreadComment {
+  id: string
+  databaseId?: number | null
+  author: string
+  body: string
+  createdAt: string
+  url?: string | null
+}
+
+export interface PrThread {
+  id: string
+  isResolved: boolean
+  isOutdated: boolean
+  path: string
+  line: number | null
+  startLine?: number | null
+  comments: PrThreadComment[]
+}
+
+export interface PrDetailSummary {
+  body?: string
+  reviewThreads?: PrThread[]
+}
+
+export interface FileGroup {
+  dir: string
+  files: DiffFile[]
+}
+
+export interface SplitRow {
+  left: DiffLine | null
+  right: DiffLine | null
+}
+
+export interface InlineCommentTarget {
+  line: number
+  side: 'RIGHT' | 'LEFT'
+}
+
+export function parseDiffSearch(raw: Record<string, unknown>): DiffTarget {
+  const str = (key: string): string | undefined => (typeof raw[key] === 'string' && raw[key].trim() !== '' ? raw[key] : undefined)
+  const numRaw = raw['number']
+  const num = typeof numRaw === 'number' && Number.isFinite(numRaw) ? numRaw : typeof numRaw === 'string' && /^\d+$/.test(numRaw) ? Number(numRaw) : undefined
+  return {
+    repo: str('repo'),
+    number: num,
+    sessionId: str('sessionId'),
+    key: str('key'),
+    file: str('file'),
+  }
+}
+
+/** Extracts `owner/name` from a GitHub PR URL such as `https://github.com/org/repo/pull/91`. */
+export function prRepoFromUrl(url: string | null | undefined): string | null {
+  if (!url) return null
+  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/.exec(url)
+  return match?.[1] ?? null
+}
+
+export function groupFilesByDir(files: readonly DiffFile[]): FileGroup[] {
+  const map = new Map<string, DiffFile[]>()
+  for (const file of files) {
+    const slash = file.path.lastIndexOf('/')
+    const dir = slash > 0 ? file.path.slice(0, slash) : '.'
+    const list = map.get(dir)
+    if (list) list.push(file)
+    else map.set(dir, [file])
+  }
+  return [...map.entries()].map(([dir, group]) => ({ dir, files: group }))
+}
+
+export function baseName(path: string): string {
+  const slash = path.lastIndexOf('/')
+  return slash >= 0 ? path.slice(slash + 1) : path
+}
+
+export function commentTargetOfLine(line: DiffLine): InlineCommentTarget | null {
+  if (line.kind === 'del' && line.oldLine !== null) return { line: line.oldLine, side: 'LEFT' }
+  if ((line.kind === 'add' || line.kind === 'context') && line.newLine !== null) return { line: line.newLine, side: 'RIGHT' }
+  return null
+}
+
+/** Pairs consecutive deletions and additions into side-by-side rows for split view. */
+export function toSplitRows(lines: readonly DiffLine[]): SplitRow[] {
+  const rows: SplitRow[] = []
+  let dels: DiffLine[] = []
+  let adds: DiffLine[] = []
+  const flush = () => {
+    const len = Math.max(dels.length, adds.length)
+    for (let i = 0; i < len; i++) {
+      rows.push({ left: dels[i] ?? null, right: adds[i] ?? null })
+    }
+    dels = []
+    adds = []
+  }
+  for (const line of lines) {
+    if (line.kind === 'del') {
+      dels.push(line)
+    } else if (line.kind === 'add') {
+      adds.push(line)
+    } else {
+      flush()
+      rows.push({ left: line, right: line })
+    }
+  }
+  flush()
+  return rows
+}
+
+export const ALERT_LABELS: Record<DiffAlert['kind'], string> = {
+  missingMeta: 'fichier .meta absent du diff',
+  orphanMeta: '.meta sans son asset dans le diff',
+  conflictMarker: 'marqueurs de conflit <<<<<<< / >>>>>>> ajoutés',
+  duplicateGuid: 'GUID dupliqué avec un autre .meta ajouté',
+}
+
+/** Groups alert kinds by file path. */
+export function alertsByPath(alerts: DiffAlert[] | undefined): Map<string, DiffAlert['kind'][]> {
+  const byPath = new Map<string, DiffAlert['kind'][]>()
+  for (const alert of alerts ?? []) byPath.set(alert.path, [...(byPath.get(alert.path) ?? []), alert.kind])
+  return byPath
+}

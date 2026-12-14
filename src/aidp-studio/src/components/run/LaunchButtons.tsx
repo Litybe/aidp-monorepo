@@ -31,7 +31,7 @@ export function NewRunButton({ compact = false }: { compact?: boolean }) {
     <>
       <button
         type="button"
-        className={compact ? `${BUTTON_PRIMARY} size-9 px-0` : BUTTON_PRIMARY}
+        className={compact ? `${BUTTON_PRIMARY} size-9 px-0 pointer-coarse:size-11` : BUTTON_PRIMARY}
         onClick={() => setOpen(true)}
         aria-label={compact ? 'Nouveau run' : undefined}
         title={compact ? 'Nouveau run' : undefined}

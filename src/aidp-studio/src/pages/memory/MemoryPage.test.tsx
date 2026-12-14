@@ -100,4 +100,14 @@ describe('Mémoire', () => {
     renderPage(<MemoryPage />)
     expect(await screen.findByTestId('coming-soon')).toHaveTextContent('bientôt disponible')
   })
+
+  it('passes ?project= when multiple projects are registered', async () => {
+    const calls = mockFetch({
+      'GET /projects': { body: [{ id: 'PixelHood', name: 'PixelHood' }, { id: 'Other', name: 'Other' }] },
+      'GET /memory': { body: [memory(1, 'active')] },
+    })
+    renderPage(<MemoryPage />)
+    expect(await screen.findByText('Mémoire 1')).toBeInTheDocument()
+    expect(calls.some((c) => c.path.includes('/memory?') && c.path.includes('project=PixelHood'))).toBe(true)
+  })
 })

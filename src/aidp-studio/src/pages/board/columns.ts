@@ -224,13 +224,13 @@ export function activeFilterCount(filters: Filters): number {
   return [filters.milestone, filters.label, filters.query.trim()].filter(Boolean).length
 }
 
-/** Colour family of each column: waiting (accent), working (violet), testing (warn), merge (ok), stuck (danger). */
+/** Colour family of each column: waiting (accent), working (muted), testing (warn), merge (ok), stuck (danger). */
 export const COLUMN_TONE: Record<ColumnId, Tone> = {
   triage: 'muted',
   ready: 'accent',
   queued: 'accent',
-  realisation: 'violet',
-  review: 'violet',
+  realisation: 'muted',
+  review: 'muted',
   'to-test': 'warn',
   test: 'warn',
   merge: 'ok',

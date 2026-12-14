@@ -51,6 +51,10 @@ const PATHS = {
   terminal: 'm4 17 6-6-6-6M12 19h8',
   panel: 'M3 5h18v14H3zM15 5v14',
   edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+  undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+  comment: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  unified: 'M4 6h16M4 12h16M4 18h10',
+  split: 'M12 4v16M4 6h5M4 12h5M4 18h5M15 6h5M15 12h5M15 18h5',
 } as const
 
 export type IconName = keyof typeof PATHS

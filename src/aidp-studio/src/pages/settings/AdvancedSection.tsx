@@ -32,7 +32,7 @@ function RoutingJson({ settings }: { settings: RoutingSettings }) {
     <form onSubmit={submit} className="flex flex-col gap-2" aria-label="Routage JSON">
       <textarea className={`${INPUT} h-64 w-full font-mono text-xs`} aria-label="Routage JSON" spellCheck={false} value={text} onChange={(event) => setText(event.target.value)} />
       {problem !== '' ? (
-        <span role="alert" className="text-xs text-rose-400">
+        <span role="alert" className="text-xs text-err">
           {problem}
         </span>
       ) : null}

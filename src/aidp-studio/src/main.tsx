@@ -30,9 +30,12 @@ import { createQueryClient } from './api/queries'
 import { refreshAfterAction } from './api/targetedRefresh'
 import { installDeskNative } from './desk/native'
 import './index.css'
+import { initTheme } from './lib/theme'
 import { RealtimeContext } from './realtime/context'
 import { createRealtime } from './realtime/runtime'
 import { createAppRouter } from './router'
+
+initTheme()
 
 const deskToken = await initDeskBase()
 if (deskToken) setToken(deskToken, false)

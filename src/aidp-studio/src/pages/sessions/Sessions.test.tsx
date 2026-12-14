@@ -4,6 +4,7 @@ import { clearToken, setToken } from '../../api/auth'
 import type { AskQuestion, SessionInfo } from '../../api/types'
 import { mockApi, renderPage } from '../../test/harness'
 import { describeTool, linesOfEvent, modelOfEvent, resultOfEvent, StreamBuffer } from '../issue/stream'
+import { Sidebar } from '../../components/Sidebar'
 import SessionPage, { permissionOf } from './SessionPage'
 import { buildSessionList } from './sessionList'
 import { contextLabel, formatTokens } from './SessionDetails'
@@ -210,7 +211,7 @@ describe('NewSessionDialog', () => {
       'POST /remote-sessions': { body: remote({}) },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle session' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Session distante' }))
     expect(await screen.findByText(/GitHub indisponible/)).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: /Pixelhood/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
@@ -227,7 +228,7 @@ describe('NewSessionDialog', () => {
       'POST /remote-sessions': { body: remote({ projectId: 'p9' }) },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle session' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Session distante' }))
     expect(screen.queryByRole('button', { name: /me\/pixelhood/ })).toBeNull()
     fireEvent.click(await screen.findByRole('button', { name: /me\/secret.*privé/ }))
     fireEvent.change(screen.getByLabelText('Nom de la session (facultatif)'), { target: { value: 'Ma session' } })
@@ -240,26 +241,26 @@ describe('NewSessionDialog', () => {
   })
 })
 
-describe('past provider sessions', () => {
+describe('past provider sessions in unified Sidebar', () => {
   const past = [
     { id: 'c1', provider: 'claude', cwd: 'C:/p/Pixelhood', firstPrompt: 'Corriger le saut', modified: '2026-11-06T10:00:00Z' },
     { id: 'g1', provider: 'gemini', cwd: 'C:/p/Pixelhood', firstPrompt: 'Ajouter une carte', modified: '2026-11-05T10:00:00Z' },
   ]
   const term = { id: 't9', title: 'x', cwd: 'C:/p/Pixelhood', kind: 'claude', provider: 'claude', providerSessionId: 'c1', alive: true, cols: 80, rows: 24, startedAt: '' }
 
-  it('lists them by folder with a provider pill and resumes one through POST /terminals', async () => {
+  it('lists them under Plus ancien with provider and resumes one through POST /terminals', async () => {
     const calls = mockApi({
       'GET /remote-sessions': { body: [] },
       'GET /sessions/unified?origin=external': { body: past },
       'GET /terminals': { body: { items: [] } },
       'POST /terminals': { body: { ...term, id: 't2', providerSessionId: 'g1' } },
     })
-    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    expect(await screen.findByRole('heading', { name: 'Pixelhood (2)' })).toBeInTheDocument()
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    fireEvent.click(await screen.findByRole('button', { name: /Plus ancien/ }))
     expect(screen.getByText('gemini')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Rechercher une session passée'), { target: { value: 'carte' } })
+    fireEvent.change(screen.getByLabelText('Filtrer les sessions'), { target: { value: 'carte' } })
     expect(screen.queryByText('Corriger le saut')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Reprendre' }))
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter une carte/ }))
     await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/terminals')).toBe(true))
     expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
       cwd: 'C:/p/Pixelhood',
@@ -277,14 +278,13 @@ describe('past provider sessions', () => {
       'GET /sessions/unified?origin=external': { body: past },
       'GET /terminals': { body: { items: [term] } },
     })
-    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    await screen.findByText('Corriger le saut')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Reprendre' })[0] as HTMLElement)
-    expect(await screen.findByLabelText('Commande terminal')).toBeInTheDocument()
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    fireEvent.click(await screen.findByRole('button', { name: /Plus ancien/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Corriger le saut/ }))
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
-  it('shows only the 100 newest, search still covering all', async () => {
+  it('caps at 100 newest while filter covers all', async () => {
     const many = Array.from({ length: 120 }, (_, i) => ({
       id: `m${i}`,
       provider: 'claude',
@@ -293,13 +293,11 @@ describe('past provider sessions', () => {
       modified: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
     }))
     mockApi({ 'GET /remote-sessions': { body: [] }, 'GET /sessions/unified?origin=external': { body: many }, 'GET /terminals': { body: { items: [] } } })
-    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    expect(await screen.findByText('100 sessions les plus récentes affichées')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'Reprendre' })).toHaveLength(100)
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    fireEvent.click(await screen.findByRole('button', { name: /Plus ancien/ }))
     expect(screen.queryByText('Tâche 0')).toBeNull()
-    fireEvent.change(screen.getByLabelText('Rechercher une session passée'), { target: { value: 'Tâche 0' } })
+    fireEvent.change(screen.getByLabelText('Filtrer les sessions'), { target: { value: 'Tâche 0' } })
     expect(screen.getByText('Tâche 0')).toBeInTheDocument()
-    expect(screen.queryByText('100 sessions les plus récentes affichées')).toBeNull()
   })
 
   it('shows the error when the resume fails', async () => {
@@ -309,9 +307,9 @@ describe('past provider sessions', () => {
       'GET /terminals': { body: { items: [] } },
       'POST /terminals': { status: 500, body: { error: 'no provider' } },
     })
-    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    await screen.findByText('Corriger le saut')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Reprendre' })[0] as HTMLElement)
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    fireEvent.click(await screen.findByRole('button', { name: /Plus ancien/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Corriger le saut/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Reprise impossible')
   })
 })

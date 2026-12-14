@@ -46,6 +46,31 @@ export interface Ticket {
   blocked_reason?: string | null
   blockedReason?: string | null
   updated?: string
+  /** G1: parent key (local link, else the GitHub parent issue). */
+  parent?: string | null
+  /** G1: tickets this one waits for, with their state (local and GitHub). */
+  blockedBy?: TicketBlocker[]
+  /** G1: the local links only (what `PUT .../links` replaces). */
+  links?: { parent?: string | null; blockedBy?: string[] }
+  /** G1: sub-tasks; only on `GET /api/tickets/:key`. */
+  children?: TicketChild[]
+}
+
+export interface TicketBlocker {
+  key: string
+  state: 'open' | 'closed'
+}
+
+export interface TicketChild {
+  key: string
+  summary: string
+  status: string
+}
+
+/** Body of `PUT /api/tickets/:key/links`: replaces the local parent and blockers. */
+export interface TicketLinksBody {
+  parent: string | null
+  blockedBy: string[]
 }
 
 /** `GET /api/tickets/:key`. */

@@ -27,8 +27,8 @@ export const QuotasCard = memo(function QuotasCard() {
                         <span className="min-w-0 truncate">{window.label}</span>
                         <span className="shrink-0">{fraction === null ? '—' : percentLabel(fraction)}</span>
                       </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-raised" role="meter" aria-label={window.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-                        <div className={`h-full rounded-full ${percent < 15 ? 'bg-rose-400' : percent < 40 ? 'bg-amber-400' : 'bg-emerald-400'}`} style={{ width: `${percent}%` }} />
+                      <div className="h-1.5 overflow-hidden rounded-xs bg-raised" role="meter" aria-label={window.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                        <div className={`h-full rounded-xs ${percent < 15 ? 'bg-err' : percent < 40 ? 'bg-accent' : 'bg-ink-muted'}`} style={{ width: `${percent}%` }} />
                       </div>
                       <p className="text-xs text-ink-faint">{resetIn(window.resetAt, nowMs)}</p>
                     </div>

@@ -132,6 +132,17 @@ impl SessionManager {
         lock(&self.providers).values().cloned().collect()
     }
 
+    /// Capabilities reported by `provider_id`, or `None` when unknown.
+    pub fn provider_capabilities(
+        &self,
+        provider_id: Option<&str>,
+    ) -> Option<aidp_agents::Capabilities> {
+        let id = provider_id?;
+        lock(&self.providers)
+            .get(id)
+            .map(|provider| provider.capabilities())
+    }
+
     /// The directories the registered providers keep inside a repository or worktree.
     pub fn workspace_dirs(&self) -> Vec<String> {
         let mut dirs: Vec<String> = Vec::new();

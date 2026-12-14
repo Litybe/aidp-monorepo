@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { SessionGit } from '../../api/generated/SessionGit'
@@ -6,6 +7,7 @@ import type { StreamLine } from '../../api/types'
 import { Icon } from '../../components/ui/Icon'
 import { SBTN_ICON } from '../../components/ui/classes'
 import { ChatImage } from './ChatImage'
+import { prRepoFromUrl } from '../diff/diffModel'
 import { activityLines, SessionCiBadge, SessionPrBadge } from './SessionStatus'
 
 const STORAGE_KEY = 'aidp.sessionPanel'
@@ -19,14 +21,12 @@ export function useSidePanelOpen(): [boolean, () => void] {
   return [open, () => setOpen((value) => !value)]
 }
 
-/** The header button that toggles the side panel; hidden below 1280 px where the panel does not exist. */
+/** The header button that toggles the side panel (inline >= 1280px, drawer below). */
 export function SidePanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
-    <span className="hidden min-[1280px]:contents">
-      <button type="button" className={`${SBTN_ICON} ${open ? 'text-accent' : ''}`} aria-label="Panneau de session" aria-pressed={open} title="Panneau de session" onClick={onToggle}>
-        <Icon name="panel" size={16} />
-      </button>
-    </span>
+    <button type="button" className={`${SBTN_ICON} ${open ? 'text-accent' : ''}`} aria-label="Panneau de session" aria-pressed={open} title="Panneau de session" onClick={onToggle}>
+      <Icon name="panel" size={16} />
+    </button>
   )
 }
 
@@ -46,27 +46,52 @@ const NONE = <p className="text-ink-faint">Rien</p>
 
 const sign = (value: number | undefined, mark: string) => (value ? `${mark}${value}` : null)
 
-/** Right panel of a session: git and CI, activity, images, changed files. Same data as the header chips. */
+/** Right panel of a session: git and CI, activity, images, changed files. Inline >= 1280px, drawer below. */
 export function SessionSidePanel({
   git,
   activity,
   now,
   lines,
   files,
+  todos,
   sessionId,
+  drawer = false,
+  onClose,
 }: {
   git: SessionGit | undefined
   activity: SessionActivity | undefined
   now: number
   lines: readonly StreamLine[]
   files: readonly SessionChangedFile[]
+  todos?: readonly { content: string; status: string }[] | undefined
   sessionId: string
+  drawer?: boolean
+  onClose?: () => void
 }) {
   const images = [...new Set(lines.filter((line) => line.kind === 'image').map((line) => line.text))]
   const running = activity ? activityLines(activity, now) : []
   const pr = git?.pr
-  return (
-    <aside aria-label="Panneau de session" className="hidden w-80 shrink-0 overflow-y-auto border-l border-line min-[1280px]:block">
+  useEffect(() => {
+    if (!drawer || !onClose) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drawer, onClose])
+  const sections = (
+    <>
+      {todos && todos.length > 0 ? (
+        <Section title="Plan" count={todos.filter((t) => t.status === 'completed').length}>
+          <ul className="max-h-48 space-y-1 overflow-auto" aria-label="Plan de l'agent">
+            {todos.map((todo, index) => (
+              <li key={index} className={todo.status === 'completed' ? 'text-ink-faint line-through' : ''}>
+                {todo.status === 'completed' ? '☑' : todo.status === 'in_progress' ? '▶' : '☐'} {todo.content}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
       <Section title="Git">
         {git?.branch ? (
           <div className="space-y-1.5">
@@ -76,8 +101,8 @@ export function SessionSidePanel({
               {git.ci ? <SessionCiBadge ci={git.ci} /> : null}
               {pr ? <SessionPrBadge pr={pr} /> : null}
             </div>
-            {git.ci && git.ci.failed.length > 0 ? <p className="text-s-err">Échec : {git.ci.failed.join(', ')}</p> : null}
-            {pr?.blocked ? <p className="text-s-err">Bloquée : {pr.blockedReason ?? pr.mergeStateStatus}</p> : pr?.state === 'open' ? <p className="text-ink-faint">Mergeable : {pr.mergeable}</p> : null}
+            {git.ci && git.ci.failed.length > 0 ? <p className="text-err">Échec : {git.ci.failed.join(', ')}</p> : null}
+            {pr?.blocked ? <p className="text-err">Bloquée : {pr.blockedReason ?? pr.mergeStateStatus}</p> : pr?.state === 'open' ? <p className="text-ink-faint">Mergeable : {pr.mergeable}</p> : null}
           </div>
         ) : (
           NONE
@@ -109,19 +134,70 @@ export function SessionSidePanel({
       </Section>
       <Section title="Fichiers modifiés" count={files.length}>
         {files.length > 0 ? (
-          <ul className="space-y-0.5 font-mono">
-            {files.map((file) => (
-              <li key={file.path} className="flex items-baseline gap-2" title={file.path}>
-                <span className="min-w-0 flex-1 truncate text-ink">{file.path}</span>
-                {sign(file.insertions, '+') ? <span className="text-s-ok tabular-nums">{sign(file.insertions, '+')}</span> : null}
-                {sign(file.deletions, '−') ? <span className="text-s-err tabular-nums">{sign(file.deletions, '−')}</span> : null}
-              </li>
-            ))}
-          </ul>
+          <div className="space-y-1.5">
+            <ul className="space-y-0.5 font-mono">
+              {files.map((file) => (
+                <li key={file.path} title={file.path}>
+                  <Link
+                    to="/diff"
+                    search={{
+                      sessionId,
+                      file: file.path,
+                      ...(pr?.number && prRepoFromUrl(pr.url) ? { repo: prRepoFromUrl(pr.url) ?? undefined, number: pr.number } : {}),
+                    }}
+                    className="flex items-baseline gap-2 rounded-xs px-1 py-0.5 hover:bg-raised"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-ink">{file.path}</span>
+                    {sign(file.insertions, '+') ? <span className="text-ok tabular-nums">{sign(file.insertions, '+')}</span> : null}
+                    {sign(file.deletions, '−') ? <span className="text-err tabular-nums">{sign(file.deletions, '−')}</span> : null}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <Link
+              to="/diff"
+              search={{
+                sessionId,
+                ...(pr?.number && prRepoFromUrl(pr.url) ? { repo: prRepoFromUrl(pr.url) ?? undefined, number: pr.number } : {}),
+              }}
+              className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+            >
+              <Icon name="pr" size={12} />
+              Voir le diff complet
+            </Link>
+          </div>
         ) : (
           NONE
         )}
       </Section>
+    </>
+  )
+  if (drawer) {
+    return (
+      <div
+        className="fixed inset-0 z-40 flex justify-end bg-[var(--color-scrim)]"
+        onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}
+      >
+        <aside
+          role="dialog"
+          aria-modal="true"
+          aria-label="Panneau de session"
+          className="flex h-full w-[340px] max-w-[92vw] flex-col border-l border-line-strong bg-panel shadow-[var(--shadow-popover)]"
+        >
+          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-3.5">
+            <span className="font-serif text-[18px] font-medium text-ink">Panneau</span>
+            <button type="button" className={`${SBTN_ICON} ml-auto`} aria-label="Fermer le panneau" onClick={onClose}>
+              <Icon name="x" size={16} />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">{sections}</div>
+        </aside>
+      </div>
+    )
+  }
+  return (
+    <aside aria-label="Panneau de session" className="w-80 shrink-0 overflow-y-auto border-l border-line">
+      {sections}
     </aside>
   )
 }

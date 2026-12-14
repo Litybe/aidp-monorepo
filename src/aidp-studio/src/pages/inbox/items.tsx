@@ -36,23 +36,14 @@ export const GROUPS: readonly GroupDef[] = [
     icon: 'budget',
     tone: 'danger',
   },
-  { id: 'decisions', title: 'Décisions de flow', icon: 'bolt', tone: 'violet' },
+  { id: 'decisions', title: 'Décisions de flow', icon: 'bolt', tone: 'muted' },
   { id: 'blocked', title: 'Issues bloquées', icon: 'alert', tone: 'warn' },
   { id: 'others', title: 'À consulter', icon: 'inbox', tone: 'muted' },
 ]
 
-const ITEM_BORDER: Record<Tone, string> = {
-  ok: 'border-l-emerald-500',
-  warn: 'border-l-amber-400',
-  danger: 'border-l-rose-500',
-  muted: 'border-l-slate-600',
-  accent: 'border-l-sky-500',
-  violet: 'border-l-violet-500',
-}
-
-/** One inbox row: a card with a coloured left edge, the text on the left and the actions on the right. */
-export function Item({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return <li className={`rounded-card border border-line border-l-[3px] bg-card p-3 ${ITEM_BORDER[tone]}`}>{children}</li>
+/** One inbox row: hairline card, text on the left and actions on the right. */
+export function Item({ children }: { tone?: Tone; children: ReactNode }) {
+  return <li className="rounded-sm border border-line bg-card p-3">{children}</li>
 }
 
 export function DecisionItem({ decision, approve, reject, tone }: { decision: FlowDecision; approve: string; reject?: string; tone: Tone }) {
@@ -156,7 +147,7 @@ export function groupRows(groups: InboxGroups, id: GroupId): ReactNode[] {
     case 'budget':
       return groups.budget.map((item) => <DecisionItem key={keyOf(item)} decision={item} approve="Autoriser" reject="Refuser" tone="danger" />)
     case 'decisions':
-      return groups.decisions.map((item) => <DecisionItem key={keyOf(item)} decision={item} approve="Approuver" reject="Rejeter" tone="violet" />)
+      return groups.decisions.map((item) => <DecisionItem key={keyOf(item)} decision={item} approve="Approuver" reject="Rejeter" tone="muted" />)
     case 'blocked':
       return groups.blocked.map((ticket) => <BlockedItem key={ticket.key} ticket={ticket} />)
     case 'others':
@@ -166,10 +157,10 @@ export function groupRows(groups: InboxGroups, id: GroupId): ReactNode[] {
 
 export function GroupHeading({ group, count }: { group: GroupDef; count: number }) {
   return (
-    <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+    <h2 className="flex items-center gap-2 border-b border-line pb-1.5 text-[13px] font-semibold text-ink">
       <Icon name={group.icon} size={15} className="text-ink-faint" />
       {group.title}
-      <span className="rounded-full bg-raised px-1.5 text-[0.6875rem] font-medium text-ink-muted tabular-nums">{count}</span>
+      <span className="font-pixel text-xs font-medium text-ink-faint tabular-nums">{count}</span>
     </h2>
   )
 }

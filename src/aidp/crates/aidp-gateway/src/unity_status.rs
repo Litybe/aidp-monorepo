@@ -185,6 +185,11 @@ fn results_dir(project: &Path, parts: &[&str; 3]) -> std::path::PathBuf {
         .fold(project.to_path_buf(), |dir, part| dir.join(part))
 }
 
+/// The folder of the playtest results; each scenario keeps its captures in `<id>/` beside `<id>.json`.
+pub fn playtest_results_dir(project: &Path) -> std::path::PathBuf {
+    results_dir(project, &PLAYTEST_RESULTS)
+}
+
 fn iso(time: SystemTime) -> String {
     chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }

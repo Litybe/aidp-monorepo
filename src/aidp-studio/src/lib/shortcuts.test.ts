@@ -23,6 +23,7 @@ describe('resolveShortcut', () => {
     expect(resolveShortcut(key('K', { metaKey: true }), null, 0)).toEqual({ kind: 'palette' })
     expect(resolveShortcut(key('/'), null, 0)).toEqual({ kind: 'palette' })
     expect(resolveShortcut(key('?', { shiftKey: true }), null, 0)).toEqual({ kind: 'palette' })
+    expect(resolveShortcut(key('f', { ctrlKey: true, shiftKey: true }), null, 0)).toEqual({ kind: 'go', to: '/search' })
   })
 
   it('navigates on g then a page key, within the chord window only', () => {

@@ -29,6 +29,10 @@ fn capabilities(runner: Option<ProviderRunner>) -> (Vec<String>, Option<&'static
     }
 }
 
+pub fn supports_plan(runner: Option<ProviderRunner>) -> bool {
+    capabilities(runner).0.iter().any(|mode| mode == MODE_PLAN)
+}
+
 /// The provider a launch targets: `requested` when it is installed and pickable, else the configured default.
 pub fn pick<'a>(
     view: &'a ProviderSettingsView,

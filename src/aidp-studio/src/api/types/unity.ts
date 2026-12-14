@@ -32,3 +32,10 @@ export interface UnityStatus {
   lastCompile: CompileResult | null
   lastPlaytest: { id: string; passed: boolean; finishedAt: string } | null
 }
+
+/** `GET /api/unity/playtest/captures`: PNG and GIF of the latest playtest, `path` relative to the results folder. */
+export interface UnityCaptures {
+  id: string | null
+  passed: boolean | null
+  files: Array<{ path: string; size: number; kind: 'png' | 'gif' }>
+}

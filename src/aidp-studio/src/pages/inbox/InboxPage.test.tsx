@@ -45,12 +45,13 @@ describe('InboxPage', () => {
       'POST /flows/GH-12/steps/merge_gate/approve': { body: { ok: true } },
     })
     renderPage(InboxPage)
-    const merges = await screen.findByRole('region', { name: 'Merges à valider' })
-    fireEvent.click(within(merges).getByRole('button', { name: 'Merger' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/flows/GH-12/steps/merge_gate/approve')).toBe(true))
-    const blockedGroup = screen.getByRole('region', { name: 'Issues bloquées' })
-    expect(within(blockedGroup).getByText('ci-failed')).toBeInTheDocument()
     expect(await screen.findByLabelText('Réponse : Quel style ?')).toBeInTheDocument()
+    const queue = screen.getByRole('list', { name: "File d'approbations" })
+    expect(within(queue).getByText(/ci-failed/)).toBeInTheDocument()
+    fireEvent.click(within(queue).getByRole('button', { name: /Merger la PR de GH-12/ }))
+    const detail = screen.getByRole('region', { name: "Détail de l'élément" })
+    fireEvent.click(await within(detail).findByRole('button', { name: /Merger/ }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/flows/GH-12/steps/merge_gate/approve')).toBe(true))
   })
 
   it('shows the gate context of a decision', async () => {
@@ -118,8 +119,42 @@ describe('InboxPage session questions', () => {
   it('allows a tool permission in one tap', async () => {
     const calls = withQuestion({ question: 'Allow this Claude action?', options: [{ label: 'Allow', description: 'Bash ls' }, { label: 'Deny' }] })
     renderPage(InboxPage)
-    fireEvent.click(await screen.findByRole('button', { name: 'Autoriser' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Autoriser/ }))
     await waitFor(() => expect(answerCalls(calls)).toHaveLength(1))
     expect(answerCalls(calls)[0]?.body).toEqual({ answers: { 'Allow this Claude action?': { answer: 'Allow' } } })
+  })
+
+  it('navigates with j/k and approves with a, but ignores shortcuts while typing (A3)', async () => {
+    const calls = mockApi({
+      'GET /inbox': { body: [question, merge] },
+      'GET /tickets': { body: [] },
+      'GET /sessions/s1': { body: { id: 's1', status: 'running', pendingQuestion: { toolUseId: 't', questions: [{ question: 'Quel style ?' }] } } },
+      'POST /flows/GH-12/steps/merge_gate/approve': { body: { ok: true } },
+    })
+    renderPage(InboxPage)
+    const input = await screen.findByLabelText('Réponse : Quel style ?')
+    // Typing in input must not trigger j/k navigation
+    fireEvent.keyDown(input, { key: 'j' })
+    expect(screen.getByText('1 sur 2')).toBeInTheDocument()
+    // Outside input, j moves to merge item and a approves it
+    fireEvent.keyDown(window, { key: 'j' })
+    expect(await screen.findByText('2 sur 2')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'a' })
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/flows/GH-12/steps/merge_gate/approve')).toBe(true))
+  })
+
+  it('requires confirmation on r shortcut just like ActionButton', async () => {
+    const calls = mockApi({
+      'GET /inbox': { body: [overrun] },
+      'GET /tickets': { body: [] },
+      'POST /flows/GH-13/steps/budget_gate/reject': { body: { ok: true } },
+    })
+    renderPage(InboxPage)
+    await screen.findByRole('button', { name: /Refuser/ })
+    fireEvent.keyDown(window, { key: 'r' })
+    const confirmBtn = await screen.findByRole('button', { name: 'Oui, confirmer' })
+    expect(calls.some((c) => c.path === '/flows/GH-13/steps/budget_gate/reject')).toBe(false)
+    fireEvent.click(confirmBtn)
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/flows/GH-13/steps/budget_gate/reject')).toBe(true))
   })
 })

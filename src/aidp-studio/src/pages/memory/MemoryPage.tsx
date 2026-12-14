@@ -69,12 +69,12 @@ function ReindexButton() {
       </button>
       {reindex.isPending ? <span className="text-ink-muted">indexation…</span> : null}
       {result ? (
-        <span className="text-emerald-400">
+        <span className="text-ok">
           {result.indexed ?? 0} indexés, {result.updated ?? 0} mis à jour, {result.removed ?? 0} retirés
         </span>
       ) : null}
       {reindex.isError ? (
-        <span role="alert" className="text-rose-400">
+        <span role="alert" className="text-err">
           {reindex.error.message}
         </span>
       ) : null}
@@ -90,7 +90,7 @@ export default function MemoryPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const query = useMemories({ status, kind, q })
   return (
-    <section className="flex max-w-5xl flex-col gap-4">
+    <section className="flex w-full flex-col gap-4">
       <PageHeader title="Mémoire" subtitle="Faits, préférences et propositions apprises par les runs.">
         <ReindexButton />
       </PageHeader>

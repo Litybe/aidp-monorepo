@@ -7,11 +7,11 @@ import { BUTTON, BUTTON_PRIMARY, BUTTON_SOFT } from '../../components/ui/classes
 import { useSessionStream } from './stream'
 
 const KIND_STYLE = {
-  user: 'text-sky-300',
+  user: 'text-ink-soft',
   text: 'text-ink',
   tool: 'text-accent',
-  question: 'text-amber-300',
-  result: 'text-emerald-300',
+  question: 'text-accent',
+  result: 'text-ok',
   done: 'text-ink-faint',
   image: 'text-ink-faint',
 } as const
@@ -37,7 +37,7 @@ export function QuestionForm({
   }
   return (
     <form
-      className="space-y-2 rounded-card border border-amber-900/60 bg-amber-950/30 p-3"
+      className="space-y-2 rounded-card border border-accent/50 bg-accent-soft p-3"
       onSubmit={(event) => {
         event.preventDefault()
         reply.run({
@@ -49,7 +49,7 @@ export function QuestionForm({
     >
       {questions.map((question) => (
         <fieldset key={question.question} className="space-y-1">
-          <legend className="text-sm text-amber-200">{question.question}</legend>
+          <legend className="text-sm font-medium text-ink">{question.question}</legend>
           {question.options?.map((option) => {
             const picked = (answers[question.question] ?? '').split(MULTI_SEP).includes(option.label)
             return (

@@ -63,7 +63,7 @@ function MarkdownFile({ file }: { file: RunFileRef }) {
       {open ? (
         <div className="border-t border-line p-3">
           {text.isPending ? <p className="text-xs text-ink-faint">Chargement…</p> : null}
-          {text.isError ? <p className="text-xs text-rose-400">{text.error.message}</p> : null}
+          {text.isError ? <p className="text-xs text-err">{text.error.message}</p> : null}
           {text.data !== undefined ? <Markdown source={text.data} /> : null}
         </div>
       ) : null}
@@ -129,7 +129,7 @@ export const AssumptionsTab = memo(function AssumptionsTab({ runIds }: { runIds:
           {pick(item, 'rejected', 'rejected_alternative') ?? item.rejectedAlternative ? (
             <p className="text-ink-faint">Écarté : {String(pick(item, 'rejected', 'rejected_alternative') ?? item.rejectedAlternative)}</p>
           ) : null}
-          {pick(item, 'auto_answered', 'autoAnswered') === true ? <p className="text-xs text-amber-400">répondu automatiquement</p> : null}
+          {pick(item, 'auto_answered', 'autoAnswered') === true ? <p className="text-xs text-accent">répondu automatiquement</p> : null}
         </li>
       ))}
     </ul>
@@ -142,7 +142,7 @@ export const JOURNAL_MAX = 300
 export const JournalTab = memo(function JournalTab({ flowKey }: { flowKey: string }) {
   const journal = useJournal(flowKey, true)
   if (journal.isPending) return <p className="text-sm text-ink-faint">Chargement…</p>
-  if (journal.isError) return isNotFound(journal.error) ? <Soon what="Journal" /> : <p className="text-sm text-rose-400">{journal.error.message}</p>
+  if (journal.isError) return isNotFound(journal.error) ? <Soon what="Journal" /> : <p className="text-sm text-err">{journal.error.message}</p>
   const lines = journal.data.slice(-JOURNAL_MAX)
   if (lines.length === 0) return <p className="text-sm text-ink-faint">Journal vide.</p>
   return (

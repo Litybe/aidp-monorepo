@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import { isLive } from './sessionState'
 
 export type LocalStatus = 'en_cours' | 'a_reprendre' | 'termine' | 'archive'
@@ -68,10 +69,13 @@ const DEFAULT_WORKSPACE: WorkspaceState = {
   sideOpen: true,
 }
 
-export function loadWorkspace(): WorkspaceState {
+const wsListeners = new Set<() => void>()
+let cachedRaw: string | null | undefined
+let cachedWs: WorkspaceState = DEFAULT_WORKSPACE
+
+function parseWorkspace(raw: string | null): WorkspaceState {
+  if (!raw) return DEFAULT_WORKSPACE
   try {
-    const raw = sessionStorage.getItem(WORKSPACE_KEY)
-    if (!raw) return DEFAULT_WORKSPACE
     const parsed = JSON.parse(raw) as Partial<WorkspaceState>
     const openIds = Array.isArray(parsed.openIds) ? parsed.openIds.filter((id): id is string => typeof id === 'string') : []
     const layout: SessionLayout = parsed.layout === '2' || parsed.layout === 'grid' ? parsed.layout : '1'
@@ -83,12 +87,37 @@ export function loadWorkspace(): WorkspaceState {
   }
 }
 
-export function saveWorkspace(ws: WorkspaceState): void {
+export function loadWorkspace(): WorkspaceState {
   try {
-    sessionStorage.setItem(WORKSPACE_KEY, JSON.stringify(ws))
+    const raw = sessionStorage.getItem(WORKSPACE_KEY)
+    if (raw === cachedRaw) return cachedWs
+    cachedRaw = raw
+    cachedWs = parseWorkspace(raw)
+    return cachedWs
+  } catch {
+    return cachedWs
+  }
+}
+
+export function saveWorkspace(ws: WorkspaceState): void {
+  const raw = JSON.stringify(ws)
+  cachedRaw = raw
+  cachedWs = ws
+  try {
+    sessionStorage.setItem(WORKSPACE_KEY, raw)
   } catch {
     // ignore
   }
+  for (const listener of wsListeners) listener()
+}
+
+const subscribeWorkspace = (listener: () => void) => {
+  wsListeners.add(listener)
+  return () => wsListeners.delete(listener)
+}
+
+export function useWorkspace(): WorkspaceState {
+  return useSyncExternalStore(subscribeWorkspace, loadWorkspace, () => DEFAULT_WORKSPACE)
 }
 
 export function openSessionInWorkspace(id: string): void {

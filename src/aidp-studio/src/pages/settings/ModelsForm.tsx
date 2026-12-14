@@ -109,7 +109,7 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
                         ))}
                       </select>
                       {errors.length > 0 ? (
-                        <span role="alert" className="ml-1 text-rose-400">
+                        <span role="alert" className="ml-1 text-err">
                           {errors.join(' ; ')}
                         </span>
                       ) : null}

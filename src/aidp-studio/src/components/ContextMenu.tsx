@@ -150,7 +150,7 @@ export function ContextMenu() {
     <div
       ref={ref}
       role="menu"
-      className="fixed z-50 w-52 rounded-card border border-line-strong bg-raised py-1 text-xs text-ink shadow-lg"
+      className="fixed z-50 w-52 rounded-card border border-line-strong bg-card py-1 text-xs text-ink shadow-[var(--shadow-popover)]"
       style={{ left: menu.x, top: menu.y }}
       onMouseDown={(event) => event.preventDefault()}
     >

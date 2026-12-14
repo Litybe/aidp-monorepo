@@ -97,7 +97,7 @@ export function UnblockBlock({ ticket, flow }: { ticket: Ticket; flow: FlowRun |
   const { facts, stuck, recovery } = useRecovery(ticket, flow)
   if (!recovery.needed) return null
   return (
-    <section aria-label="Débloquer" className="space-y-2 rounded-md border border-amber-900/60 bg-amber-950/20 p-3">
+    <section aria-label="Débloquer" className="space-y-2 rounded-sm border border-err/50 bg-err/10 p-3">
       <h2 className={H3}>Débloquer</h2>
       <p className="text-xs text-ink-muted">
         Un flow mort empêche le dispatcher de reprendre le ticket tant qu'il existe : annule-le, puis remets le ticket dans la bonne voie.

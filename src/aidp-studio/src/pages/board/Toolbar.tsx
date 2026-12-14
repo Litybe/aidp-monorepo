@@ -7,7 +7,7 @@ import { NewRunButton } from '../../components/run/LaunchButtons'
 import { isKind, type Kind } from './columns'
 
 /** Global board actions: Sync GitHub, dispatcher pause/resume, and « Nouveau run » on request. */
-export function Toolbar({ withNewRun = false }: { withNewRun?: boolean }) {
+export function Toolbar({ withNewRun = false, showDispatcher = true }: { withNewRun?: boolean; showDispatcher?: boolean }) {
   const paused = useDispatcherPaused()
   const sync = useApiAction(() => apiPost(routes.ticketsSync))
   const dispatcher = useApiAction((verb: 'pause' | 'resume') => apiPost(routes.dispatcher(verb), verb === 'pause' ? { paused: true } : undefined))
@@ -21,7 +21,7 @@ export function Toolbar({ withNewRun = false }: { withNewRun?: boolean }) {
         tone={paused ? 'primary' : 'neutral'}
         onRun={() => dispatcher.run(paused ? 'resume' : 'pause')}
       />
-      <DispatcherIndicator onClick={() => dispatcher.run(paused ? 'resume' : 'pause')} />
+      {showDispatcher ? <DispatcherIndicator onClick={() => dispatcher.run(paused ? 'resume' : 'pause')} /> : null}
       <ActionButton label="Lancer un passage" icon="refresh" onRun={() => tick.run()} />
       {withNewRun ? <NewRunButton /> : null}
       <FeedbackLine feedback={sync.feedback} />
@@ -61,16 +61,16 @@ export function useStoredKind(): [Kind, (kind: Kind) => void] {
 
 export function KindFilter({ value, counts, onChange }: { value: Kind; counts: Record<Kind, number>; onChange: (kind: Kind) => void }) {
   return (
-    <div role="group" aria-label="Type de ticket" className="inline-flex overflow-hidden rounded-md border border-line-strong text-sm">
-      {KINDS.map((kind) => (
+    <div role="group" aria-label="Type de ticket" className="inline-flex h-7 overflow-hidden rounded-sm border border-line-strong bg-card text-[12.5px] max-sm:h-auto">
+      {KINDS.map((kind, idx) => (
         <button
           key={kind.id}
           type="button"
           aria-pressed={value === kind.id}
-          className={`px-3 py-1 max-sm:min-h-10 ${value === kind.id ? 'bg-accent-soft text-ink' : 'text-ink-soft hover:bg-raised'}`}
+          className={`px-2.5 max-sm:min-h-11 ${idx > 0 ? 'border-l border-line-strong' : ''} ${value === kind.id ? 'bg-raised font-semibold text-ink' : 'text-ink-muted hover:bg-raised/60 hover:text-ink'}`}
           onClick={() => onChange(kind.id)}
         >
-          {kind.label} <span className="tabular-nums text-ink-muted">{counts[kind.id]}</span>
+          {kind.label} <span className="font-pixel text-[11px] text-ink-faint tabular-nums">{counts[kind.id]}</span>
         </button>
       ))}
     </div>

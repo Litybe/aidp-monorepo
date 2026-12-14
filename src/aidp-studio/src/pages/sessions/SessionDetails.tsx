@@ -6,7 +6,7 @@ import { SBTN_ICON } from '../../components/ui/classes'
 import type { StreamState } from '../issue/stream'
 import { inputRows, resultRows, type ToolRow } from './toolView'
 
-const ROLE_BADGE = { skill: { label: 'Skill', tone: 'violet' }, agent: { label: 'Sous-agent', tone: 'accent' } } as const
+const ROLE_BADGE = { skill: { label: 'Skill', tone: 'muted' }, agent: { label: 'Sous-agent', tone: 'accent' } } as const
 
 /** Above these fills the context bar turns amber, then red. */
 const CONTEXT_WARN_PERCENT = 60
@@ -25,7 +25,7 @@ export function contextLabel(context: NonNullable<SessionInfo['context']>): { te
 }
 
 function ContextBar({ percent }: { percent: number }) {
-  const tone = percent >= CONTEXT_DANGER_PERCENT ? 'bg-s-err' : percent >= CONTEXT_WARN_PERCENT ? 'bg-accent' : 'bg-ink-faint'
+  const tone = percent >= CONTEXT_DANGER_PERCENT ? 'bg-err' : percent >= CONTEXT_WARN_PERCENT ? 'bg-accent' : 'bg-ink-faint'
   return (
     <span role="progressbar" aria-label="Contexte utilisé" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-1.5 w-12 shrink-0 overflow-hidden rounded-xs bg-line">
       <span className={`block h-full ${tone}`} style={{ width: `${percent}%` }} />
@@ -54,13 +54,15 @@ export function AgentInfo({ session, stream }: { session: SessionInfo; stream: P
   ]
   return (
     <details className="shrink-0 text-xs text-ink-muted" aria-label="Agent principal">
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 font-mono [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 pointer-coarse:min-h-11 font-mono [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 truncate">{[session.provider || 'claude', model, effort].filter(Boolean).join(' · ')}</span>
         {context?.percent != null ? (
           <>
             <ContextBar percent={context.percent} />
-            <span className="shrink-0 tabular-nums">{context.percent} %</span>
+            <span className="shrink-0 tabular-nums">{context.text}</span>
           </>
+        ) : context ? (
+          <span className="shrink-0 tabular-nums">{context.text}</span>
         ) : null}
         <Icon name="chevronDown" size={12} className="ml-auto text-ink-faint" />
       </summary>
@@ -100,8 +102,8 @@ const stateOf = (tool: ToolCall): ToolState => (tool.result ? (tool.result.isErr
 
 const STATE_DOT: Record<ToolState, { cls: string; label: string }> = {
   running: { cls: 'bg-accent animate-pulse', label: 'en cours' },
-  ok: { cls: 'bg-s-ok', label: 'réussi' },
-  failed: { cls: 'bg-s-err', label: 'échec' },
+  ok: { cls: 'bg-ok', label: 'réussi' },
+  failed: { cls: 'bg-err', label: 'échec' },
 }
 
 function StateDot({ state }: { state: ToolState }) {
@@ -115,7 +117,7 @@ function targetOf(line: StreamLine, tool: ToolCall): string {
   return line.text.startsWith(prefix) ? line.text.slice(prefix.length) : ''
 }
 
-const ROW_TONE = { ok: 'text-s-ok', err: 'text-s-err' } as const
+const ROW_TONE = { ok: 'text-ok', err: 'text-err' } as const
 
 /** `label → value` lines: a code value in a mono block, a long text wrapped. */
 function Rows({ rows, error }: { rows: ToolRow[]; error?: boolean }) {
@@ -124,7 +126,7 @@ function Rows({ rows, error }: { rows: ToolRow[]; error?: boolean }) {
       {rows.map((row, index) => (
         <div key={index} className="col-span-2 grid grid-cols-subgrid items-baseline">
           <dt className="text-ink-faint empty:hidden">{row.label}</dt>
-          <dd className={`m-0 min-w-0 break-words whitespace-pre-wrap ${row.label ? '' : 'col-span-2'} ${row.code ? 'rounded-sm bg-raised px-2 py-1 text-ink' : 'font-sans text-sm leading-5'} ${row.tone ? ROW_TONE[row.tone] : error ? 'text-s-err' : 'text-ink'}`}>{row.text}</dd>
+          <dd className={`m-0 min-w-0 break-words whitespace-pre-wrap ${row.label ? '' : 'col-span-2'} ${row.code ? 'rounded-sm bg-raised px-2 py-1 text-ink' : 'font-sans text-sm leading-5'} ${row.tone ? ROW_TONE[row.tone] : error ? 'text-err' : 'text-ink'}`}>{row.text}</dd>
         </div>
       ))}
     </dl>
@@ -158,7 +160,7 @@ export function ToolLine({ line, tool }: { line: StreamLine; tool: ToolCall }) {
   const open = asked ?? state === 'failed'
   return (
     <li data-tool className={line.parent ? 'ml-3.5 border-l border-line pl-4' : undefined}>
-      <button type="button" className={`${ROW} ${state === 'failed' ? 'text-s-err' : 'text-ink'}`} aria-expanded={open} aria-controls={panel} onClick={() => setAsked(!open)}>
+      <button type="button" className={`${ROW} ${state === 'failed' ? 'text-err bg-err/8 border-b border-err/40' : 'text-ink'}`} aria-expanded={open} aria-controls={panel} onClick={() => setAsked(!open)}>
         <Icon name="chevronRight" size={12} className={`text-ink-faint transition-transform duration-120 ${open ? 'rotate-90' : ''}`} />
         <Icon name={toolIcon(tool.name)} size={14} />
         <span className={`shrink-0 ${state === 'failed' ? '' : 'text-ink-muted'}`}>{tool.name}</span>
@@ -182,7 +184,7 @@ export function ToolGroup({ lines }: { lines: { line: StreamLine; tool: ToolCall
       <button type="button" className={`${ROW} text-ink-muted`} aria-expanded={open} aria-controls={body} onClick={() => setAsked(!open)}>
         <Icon name="chevronRight" size={12} className={`text-ink-faint transition-transform duration-120 ${open ? 'rotate-90' : ''}`} />
         <span>{lines.length} appels outils</span>
-        <span className={`ml-auto shrink-0 tabular-nums ${failed > 0 ? 'text-s-err' : 'text-ink-faint'}`}>
+        <span className={`ml-auto shrink-0 tabular-nums ${failed > 0 ? 'text-err' : 'text-ink-faint'}`}>
           {failed > 0 ? `${failed} ${failed > 1 ? 'échecs' : 'échec'}` : running > 0 ? `${running} en cours` : ''}
         </span>
       </button>
