@@ -17,10 +17,14 @@
 //! across N projects, so this module shells out to `gh` locally with
 //! `.current_dir(cwd)` instead of widening that shared helper's signature.
 
+use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::constants::process::{CAT_FILE, EXISTS_FLAG, GH_PROGRAM, GIT_PROGRAM};
+use crate::unity_diff_alerts::unity_diff_alerts;
+use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::io::Read;
 use std::path::Path;
 
 /// One changed file as reported by `git status --porcelain` merged with
@@ -363,6 +367,137 @@ pub fn build_response(
     Value::Object(obj)
 }
 
+/// Short SHA and subject of HEAD commit in `cwd`, if available.
+pub fn latest_commit(cwd: &Path) -> Option<(String, String)> {
+    let raw = run_git(cwd, &["log", "-1", "--format=%h%n%s"])?;
+    let mut lines = raw.lines();
+    let sha = lines.next()?.trim().to_string();
+    let msg = lines.next().unwrap_or("").trim().to_string();
+    if sha.is_empty() {
+        None
+    } else {
+        Some((sha, msg))
+    }
+}
+
+const MAX_UNTRACKED_DIFF_BYTES: usize = 256 * 1024;
+
+fn untracked_diff(cwd: &Path, file: &str) -> (bool, Vec<DiffHunk>, u32) {
+    if file.is_empty()
+        || file.contains("..")
+        || file.contains('\0')
+        || Path::new(file).is_absolute()
+    {
+        return (false, Vec::new(), 0);
+    }
+    let Ok(f) = std::fs::File::open(cwd.join(file)) else {
+        return (false, Vec::new(), 0);
+    };
+    let mut buf = Vec::new();
+    if f.take((MAX_UNTRACKED_DIFF_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return (false, Vec::new(), 0);
+    }
+    if buf.contains(&0) {
+        return (true, Vec::new(), 0);
+    }
+    if buf.len() > MAX_UNTRACKED_DIFF_BYTES {
+        buf.truncate(MAX_UNTRACKED_DIFF_BYTES);
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let lines: Vec<DiffLine> = text
+        .lines()
+        .enumerate()
+        .map(|(i, line)| DiffLine {
+            kind: DiffLineKind::Add,
+            old_line: None,
+            new_line: Some((i + 1) as u32),
+            text: line.to_string(),
+        })
+        .collect();
+    let count = u32::try_from(lines.len()).unwrap_or(u32::MAX);
+    if count == 0 {
+        return (false, Vec::new(), 0);
+    }
+    let hunk = DiffHunk {
+        header: format!("@@ -0,0 +1,{count} @@"),
+        old_start: 0,
+        old_count: 0,
+        new_start: 1,
+        new_count: count,
+        lines,
+    };
+    (false, vec![hunk], count)
+}
+
+/// Builds a [`StructuredDiff`] from the session worktree against `start_sha` (or `HEAD`).
+pub fn build_structured_diff(cwd: &Path, start_sha: Option<&str>) -> StructuredDiff {
+    let base = start_sha.unwrap_or("HEAD");
+    let files_status = status(cwd);
+    let stat = diff_stat(cwd, base);
+    let merged = match stat {
+        Some(s) => merge(files_status, s),
+        None => files_status,
+    };
+    let mut insertions = 0u32;
+    let mut deletions = 0u32;
+    let files: Vec<DiffFile> = merged
+        .into_iter()
+        .map(|file| {
+            let trimmed_status = file.status.trim().to_string();
+            let path_binary = is_binary_path(&file.path);
+            let (binary, hunks, untracked_add) = if path_binary {
+                (true, Vec::new(), 0)
+            } else if trimmed_status == "??" {
+                untracked_diff(cwd, &file.path)
+            } else {
+                match file_diff(cwd, base, &file.path) {
+                    Some(raw) if is_binary_patch(&raw) => (true, Vec::new(), 0),
+                    Some(raw) => (false, parse_unified_diff(&raw), 0),
+                    None => (false, Vec::new(), 0),
+                }
+            };
+            let add = file.insertions.unwrap_or(untracked_add);
+            let del = file.deletions.unwrap_or(0);
+            insertions = insertions.saturating_add(add);
+            deletions = deletions.saturating_add(del);
+            DiffFile {
+                path: file.path,
+                previous_path: file.orig_path,
+                status: trimmed_status,
+                additions: add,
+                deletions: del,
+                viewed: false,
+                binary,
+                too_large: false,
+                hunks,
+            }
+        })
+        .collect();
+    let (commit_sha, commit_message) = latest_commit(cwd)
+        .map(|(s, m)| (Some(s), Some(m)))
+        .unwrap_or((None, None));
+    let alerts = unity_diff_alerts(&files, true);
+    StructuredDiff {
+        title: None,
+        branch: current_branch(cwd),
+        base_branch: None,
+        repo: None,
+        number: None,
+        head_sha: head(cwd),
+        state: None,
+        commit_sha,
+        commit_message,
+        insertions,
+        deletions,
+        has_more: false,
+        files,
+        alerts,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,5 +797,29 @@ mod tests {
         assert!(file_diff(dir, "HEAD", "/abs/path.rs").is_none());
         assert!(file_diff(dir, "HEAD", "with\0nul").is_none());
         assert!(file_diff(dir, "HEAD", "").is_none());
+    }
+
+    #[test]
+    fn it_build_structured_diff_parses_hunks_from_repo() {
+        let _ws = tmp_repo("structured-diff");
+        let dir = _ws.path();
+        std::fs::write(dir.join("a.rs"), "let a = 1;\n").unwrap();
+        StdCommand::new("git")
+            .args(["add", "."])
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        StdCommand::new("git")
+            .args(["commit", "-q", "-m", "init"])
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        let sha = head(dir).unwrap();
+        std::fs::write(dir.join("a.rs"), "let a = 2;\nlet b = 3;\n").unwrap();
+        let diff = build_structured_diff(dir, Some(&sha));
+        assert_eq!(diff.files.len(), 1);
+        assert_eq!(diff.files[0].path, "a.rs");
+        assert!(!diff.files[0].hunks.is_empty());
+        assert!(diff.commit_sha.is_some());
     }
 }

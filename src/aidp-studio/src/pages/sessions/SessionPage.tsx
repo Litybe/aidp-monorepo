@@ -2,13 +2,20 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession, useSessionActivity, useSessionChanges, useSessionCommands, useSessionGit } from '../../api/f1queries'
+import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
+import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
+import type { RewindMode } from '../../api/generated/RewindMode'
+import type { RewindResponse } from '../../api/generated/RewindResponse'
+import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
+import type { SessionCheckpointsResponse } from '../../api/generated/SessionCheckpointsResponse'
+import type { SetModeResponse } from '../../api/generated/SetModeResponse'
 import type { AskQuestion, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
+import { Modal } from '../../components/run/Modal'
 import { appendText } from '../../components/useDictation'
 import { DROP_EVENT, quotePath } from '../../desk/native'
-import { BUTTON, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
+import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Markdown, renderInline } from '../issue/markdown'
@@ -20,9 +27,12 @@ import { SessionTerminal } from './SessionTerminal'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
+import { useIsWidePanel } from '../../lib/media'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen } from './SessionSidePanel'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
+import { insertMention, mentionTokenAt } from './mentionFiles'
+import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
 const PERMISSION_QUESTION = /^Allow this .+ action\?$/
@@ -42,7 +52,7 @@ export function permissionOf(questions: readonly AskQuestion[]): { question: str
 export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
   const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
   return (
-    <section className="s-scope space-y-2 rounded-md border border-accent bg-card p-3" aria-label="Demande d'autorisation">
+    <section className="space-y-2 rounded-md border border-accent bg-card p-3" aria-label="Demande d'autorisation">
       <p className="flex items-center gap-2 text-sm font-medium text-ink">
         <Icon name="shield" size={16} className="text-accent" />
         L'agent demande l'autorisation d'utiliser un outil.
@@ -139,27 +149,71 @@ function placeholderOf(status: string): string {
 /** A mouse and keyboard: Enter sends. On a touch screen it adds a line and the button sends. */
 const sendsOnEnter = (): boolean => window.matchMedia?.('(pointer: fine)')?.matches === true
 
+function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean): string | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]
+    if (line?.kind === 'tool' && line.tool?.name === 'ExitPlanMode') {
+      const input = line.tool.input as { plan?: unknown } | undefined
+      if (typeof input?.plan === 'string' && input.plan.trim() !== '') return input.plan
+    }
+  }
+  if (!isPlanMode) return null
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]
+    if (line?.kind === 'text' && line.text.trim() !== '') return line.text
+  }
+  return null
+}
+
 /**
  * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
-function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId: string; status: string; agent: string; model: string | null; busy: boolean; onStop: () => void }) {
+function Composer({ sessionId, status, agent, model, permissionMode, canPlan, busy, onStop, onSwitchSession }: { sessionId: string; status: string; agent: string; model: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined }) {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const replyable = canReply(status)
-  const [text, setText] = useState('')
+  const isPlan = permissionMode === 'plan'
+  const switchMode = useApiAction((mode: 'plan' | 'build') =>
+    apiPost<SetModeResponse>(routes.sessionMode(sessionId), { mode }).then((res) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      void queryClient.invalidateQueries({ queryKey: f1Keys.session(sessionId) })
+      if (res.sessionId !== sessionId) {
+        if (onSwitchSession) onSwitchSession(res.sessionId)
+        else return navigate({ to: '/sessions/$id', params: { id: res.sessionId } })
+      }
+    }),
+  )
+  const [text, setText] = useState(() => readComposerDraft(sessionId) ?? '')
+  useEffect(() => clearComposerDraft(sessionId), [sessionId])
   const box = useRef<HTMLTextAreaElement>(null)
   const [cursor, setCursor] = useState(0)
   const [active, setActive] = useState(0)
   const [closedAt, setClosedAt] = useState<number | null>(null)
   const commands = useSessionCommands(sessionId).data
+  const canCompact = Boolean(commands?.some((c) => c.kind === 'command' && c.name === 'compact'))
   const token = replyable ? slashTokenAt(text, cursor) : null
-  const matches = token && token.start !== closedAt && commands ? filterSlashCommands(commands, token.filter) : []
-  const choice = matches[Math.min(active, matches.length - 1)]
-  const pick = (name: string) => {
-    if (!token) return
-    const next = insertSlashCommand(text, token.start, cursor, name)
-    setText(next.text)
-    setCursor(next.cursor)
-    requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
+  const mentionToken = replyable && !token ? mentionTokenAt(text, cursor) : null
+  const mentionActive = Boolean(mentionToken && mentionToken.start !== closedAt)
+  const workspaceFiles = useSessionWorkspaceFiles(sessionId, mentionToken?.filter ?? '', mentionActive).data?.files ?? []
+  const slashMatches = token && token.start !== closedAt && commands ? filterSlashCommands(commands, token.filter) : []
+  const fileMatches = mentionActive && slashMatches.length === 0 ? workspaceFiles : []
+  const menuKind = slashMatches.length > 0 ? 'slash' : fileMatches.length > 0 ? 'file' : null
+  const matchCount = menuKind === 'slash' ? slashMatches.length : menuKind === 'file' ? fileMatches.length : 0
+  const activeIndex = matchCount > 0 ? Math.min(active, matchCount - 1) : 0
+  const activeTokenStart = menuKind === 'slash' ? token?.start ?? null : menuKind === 'file' ? mentionToken?.start ?? null : null
+  const pick = (value: string) => {
+    if (menuKind === 'slash' && token) {
+      const next = insertSlashCommand(text, token.start, cursor, value)
+      setText(next.text)
+      setCursor(next.cursor)
+      requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
+    } else if (menuKind === 'file' && mentionToken) {
+      const next = insertMention(text, mentionToken.start, cursor, value)
+      setText(next.text)
+      setCursor(next.cursor)
+      requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
+    }
   }
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
   // Desk: files dropped on the window become paths in the message, like the egui Desk.
@@ -178,7 +232,7 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
   const stopping = replyable && busy && text.trim() === ''
   return (
     <form
-      className="shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5"
+      className="@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5"
       onSubmit={(event) => {
         event.preventDefault()
         if (replyable && text.trim() !== '') {
@@ -188,25 +242,41 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
       }}
     >
       <div className="relative mx-auto max-w-[1100px] space-y-1">
-        {choice ? (
-          <ul role="listbox" aria-label="Commandes" className="absolute bottom-full left-0 z-10 mb-1.5 max-h-72 w-[min(100%,26rem)] overflow-auto rounded-md border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.45)]">
-            {matches.map((m, i) => (
-              <li
-                key={`${m.kind}:${m.name}`}
-                role="option"
-                aria-selected={m === choice}
-                className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-[13px] pointer-coarse:min-h-11 ${m === choice ? 'bg-line text-ink' : 'text-ink-muted'}`}
-                onMouseDown={(event) => {
-                  event.preventDefault()
-                  setActive(i)
-                  pick(m.name)
-                }}
-              >
-                <code className={`shrink-0 font-mono font-medium ${m === choice ? 'text-accent' : 'text-ink'}`}>{`/${m.name}`}</code>
-                <span className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-faint">{m.kind === 'command' ? 'cmd' : m.kind}</span>
-                {m.description ? <span className="min-w-0 truncate text-xs text-ink-faint">{m.description}</span> : null}
-              </li>
-            ))}
+        {menuKind ? (
+          <ul role="listbox" aria-label={menuKind === 'slash' ? 'Commandes' : 'Fichiers du projet'} className="absolute bottom-full left-0 z-10 mb-1.5 max-h-72 w-[min(100%,26rem)] overflow-auto rounded-md border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.45)]">
+            {menuKind === 'slash'
+              ? slashMatches.map((m, i) => (
+                  <li
+                    key={`${m.kind}:${m.name}`}
+                    role="option"
+                    aria-selected={i === activeIndex}
+                    className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-[13px] pointer-coarse:min-h-11 ${i === activeIndex ? 'bg-line text-ink' : 'text-ink-muted'}`}
+                    onMouseDown={(event) => {
+                      event.preventDefault()
+                      setActive(i)
+                      pick(m.name)
+                    }}
+                  >
+                    <code className={`shrink-0 font-mono font-medium ${i === activeIndex ? 'text-accent' : 'text-ink'}`}>{`/${m.name}`}</code>
+                    <span className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-faint">{m.kind === 'command' ? 'cmd' : m.kind}</span>
+                    {m.description ? <span className="min-w-0 truncate text-xs text-ink-faint">{m.description}</span> : null}
+                  </li>
+                ))
+              : fileMatches.map((file, i) => (
+                  <li
+                    key={file}
+                    role="option"
+                    aria-selected={i === activeIndex}
+                    className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-[13px] pointer-coarse:min-h-11 ${i === activeIndex ? 'bg-line text-ink' : 'text-ink-muted'}`}
+                    onMouseDown={(event) => {
+                      event.preventDefault()
+                      setActive(i)
+                      pick(file)
+                    }}
+                  >
+                    <code className={`min-w-0 truncate font-mono ${i === activeIndex ? 'text-accent' : 'text-ink'}`}>{file}</code>
+                  </li>
+                ))}
             <li aria-hidden="true" className="mt-1 flex gap-3 border-t border-line px-2 pt-1.5 pb-0.5 text-[11px] text-ink-faint max-sm:hidden">
               <span><kbd>↑</kbd> <kbd>↓</kbd> choisir</span>
               <span><kbd>Tab</kbd> compléter</span>
@@ -218,7 +288,7 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
           <textarea
             ref={box}
             aria-label={`Message à ${agent}`}
-            className="block max-h-[11.5rem] min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base leading-[22px] text-ink outline-none placeholder:text-ink-faint disabled:opacity-60 md:text-sm"
+            className="block max-h-[11.5rem] min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px]"
             rows={1}
             disabled={!replyable}
             placeholder={replyable ? (busy ? 'Ajouter une consigne : elle sera mise en file d’attente' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
@@ -231,16 +301,17 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
             }}
             onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
             onKeyDown={(event) => {
-              if (choice) {
+              if (menuKind && matchCount > 0) {
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   event.preventDefault()
-                  setActive((Math.min(active, matches.length - 1) + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+                  setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : matchCount - 1)) % matchCount)
                 } else if (event.key === 'Enter' || event.key === 'Tab') {
                   event.preventDefault()
-                  pick(choice.name)
-                } else if (event.key === 'Escape' && token) {
+                  const picked = menuKind === 'slash' ? slashMatches[activeIndex]?.name : fileMatches[activeIndex]
+                  if (picked) pick(picked)
+                } else if (event.key === 'Escape' && activeTokenStart !== null) {
                   event.preventDefault()
-                  setClosedAt(token.start)
+                  setClosedAt(activeTokenStart)
                 }
               } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && sendsOnEnter()) {
                 event.preventDefault()
@@ -257,13 +328,50 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
               {model ? <span className="truncate">{model}</span> : null}
             </span>
             {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
-            <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint max-[900px]:hidden pointer-coarse:hidden">
+            {replyable && canCompact ? (
+              <button
+                type="button"
+                className={`${SBTN_SECONDARY} h-7 px-2 font-mono text-xs pointer-coarse:h-11`}
+                title="Compacter le contexte de la session"
+                disabled={reply.feedback.pending}
+                onClick={() => reply.run({ text: '/compact' })}
+              >
+                /compact
+              </button>
+            ) : null}
+            <div role="group" aria-label="Mode Plan ou Build" className="inline-flex rounded-sm border border-line bg-canvas p-0.5">
+              <button
+                type="button"
+                aria-pressed={!isPlan}
+                disabled={busy || switchMode.feedback.pending}
+                className={`h-6 rounded-xs px-2 text-[11px] font-medium pointer-coarse:h-10 pointer-coarse:min-w-11 ${!isPlan ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
+                onClick={() => {
+                  if (isPlan) switchMode.run('build')
+                }}
+              >
+                Build
+              </button>
+              <button
+                type="button"
+                aria-pressed={isPlan}
+                disabled={!canPlan || busy || switchMode.feedback.pending}
+                title={canPlan ? 'Planifier sans modifier les fichiers' : 'Mode Plan non disponible pour ce fournisseur'}
+                className={`h-6 rounded-xs px-2 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:h-10 pointer-coarse:min-w-11 ${isPlan ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
+                onClick={() => {
+                  if (!isPlan) switchMode.run('plan')
+                }}
+              >
+                Plan
+              </button>
+            </div>
+            <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint @max-[56rem]:hidden pointer-coarse:hidden">
               <span><kbd>⏎</kbd> envoyer</span>
               <span><kbd>⇧⏎</kbd> ligne</span>
               <span><kbd>/</kbd> commandes</span>
+              <span><kbd>@</kbd> fichiers</span>
             </span>
             {stopping ? (
-              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_SECONDARY} size-8 border-line-strong px-0 pointer-coarse:size-11 max-[900px]:ml-auto`} onClick={onStop}>
+              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_SECONDARY} size-8 border-line-strong px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`} onClick={onStop}>
                 <Icon name="stop" size={16} className="fill-current" />
               </button>
             ) : (
@@ -271,7 +379,7 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
                 type="submit"
                 aria-label="Envoyer"
                 title="Envoyer"
-                className={`${SBTN_PRIMARY} size-8 px-0 pointer-coarse:size-11 max-[900px]:ml-auto`}
+                className={`${SBTN_PRIMARY} size-8 px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`}
                 disabled={!replyable || text.trim() === '' || reply.feedback.pending}
               >
                 <Icon name="arrowUp" size={16} />
@@ -280,8 +388,87 @@ function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId
           </div>
         </div>
         <FeedbackLine feedback={reply.feedback} />
+        <FeedbackLine feedback={switchMode.feedback} />
       </div>
     </form>
+  )
+}
+
+function RewindModal({
+  sessionId,
+  checkpoint,
+  info,
+  onClose,
+  onDone,
+}: {
+  sessionId: string
+  checkpoint: SessionCheckpoint
+  info: SessionCheckpointsResponse
+  onClose: () => void
+  onDone: (res: RewindResponse) => void
+}) {
+  const [mode, setMode] = useState<RewindMode>('code_only')
+  const rewind = useApiAction((selected: RewindMode) =>
+    apiPost<RewindResponse>(routes.sessionRewind(sessionId), { turn: checkpoint.turn, mode: selected }).then(onDone),
+  )
+  return (
+    <Modal title={`Rembobiner au tour ${checkpoint.turn}`} onClose={onClose}>
+      <div className="space-y-3 text-sm text-ink">
+        <p className="text-xs text-ink-muted">
+          Checkpoint <code className="font-mono text-ink">{checkpoint.sha.slice(0, 7)}</code> — {checkpoint.label}
+        </p>
+        <fieldset className="space-y-2">
+          <legend className="text-xs font-medium text-ink-muted">Portée du rewind</legend>
+          <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-sm border border-line bg-canvas p-2">
+            <input type="radio" name="rewindMode" checked={mode === 'code_only'} onChange={() => setMode('code_only')} className="mt-1" />
+            <span>
+              <span className="block font-medium">Code seul</span>
+              <span className="block text-xs text-ink-faint">Restaure les fichiers du worktree sans modifier la conversation.</span>
+            </span>
+          </label>
+          <label
+            className={`flex min-h-11 items-start gap-2 rounded-sm border border-line bg-canvas p-2 ${info.providerSupportsConversationRewind ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
+            title={info.providerSupportsConversationRewind ? undefined : 'Ce fournisseur ne supporte pas le retour conversationnel à un tour antérieur.'}
+          >
+            <input
+              type="radio"
+              name="rewindMode"
+              disabled={!info.providerSupportsConversationRewind}
+              checked={mode === 'code_and_conversation'}
+              onChange={() => setMode('code_and_conversation')}
+              className="mt-1"
+            />
+            <span>
+              <span className="block font-medium">Code + conversation</span>
+              <span className="block text-xs text-ink-faint">
+                {info.providerSupportsConversationRewind
+                  ? 'Restaure le worktree et ouvre une session Claude reprise (--resume, historique complet conservé).'
+                  : 'Conversation non rembobinée : ce fournisseur ne supporte pas la reprise à un tour.'}
+              </span>
+            </span>
+          </label>
+        </fieldset>
+        {!info.canRewind && info.blockedReason ? (
+          <p className="rounded-sm border border-err/50 bg-err/10 p-2 text-xs text-err" role="alert">
+            {info.blockedReason}
+          </p>
+        ) : null}
+        <FeedbackLine feedback={rewind.feedback} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={`${BUTTON} min-h-11`} onClick={onClose}>
+            Annuler
+          </button>
+          <button
+            type="button"
+            className={`${BUTTON_PRIMARY} min-h-11`}
+            disabled={!info.canRewind || rewind.feedback.pending}
+            onClick={() => rewind.run(mode)}
+          >
+            {rewind.feedback.pending ? 'Restauration…' : 'Rembobiner le worktree'}
+          </button>
+        </div>
+      </div>
+    </Modal>
   )
 }
 
@@ -312,12 +499,40 @@ export function SessionConversation({
   const queryClient = useQueryClient()
   const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
   const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(id)))
+  const fork = useApiAction((turn: number) =>
+    apiPost<ForkSessionResponse>(routes.sessionFork(id), { turn }).then((next) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      if (onSwitchSession) onSwitchSession(next.id)
+      else return navigate({ to: '/sessions/$id', params: { id: next.id } })
+    }),
+  )
+  const approvePlan = useApiAction(() =>
+    apiPost<SetModeResponse>(routes.sessionMode(id), {
+      mode: 'build',
+      prompt: 'Plan validé. Implémente le plan proposé.',
+    }).then((next) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      void queryClient.invalidateQueries({ queryKey: f1Keys.session(id) })
+      if (next.sessionId !== id) {
+        if (onSwitchSession) onSwitchSession(next.sessionId)
+        else return navigate({ to: '/sessions/$id', params: { id: next.sessionId } })
+      }
+    }),
+  )
   const info = useSession(id)
   const git = useSessionGit(id).data
+  const checkpoints = useSessionCheckpoints(id).data
+  const [rewindTarget, setRewindTarget] = useState<SessionCheckpoint | null>(null)
+  const [rewindNote, setRewindNote] = useState<string | null>(null)
   const session = info.data
+  const launchDefaults = useLaunchDefaults(session?.provider || undefined).data
   const activity = useSessionActivity(id, isLive(session?.status))
   const changes = useSessionChanges(id, isLive(session?.status))
-  const [panelOpen, togglePanel] = useSidePanelOpen()
+  const isWidePanel = useIsWidePanel()
+  const [desktopOpen, toggleDesktop] = useSidePanelOpen()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const panelOpen = isWidePanel ? desktopOpen : drawerOpen
+  const togglePanel = () => (isWidePanel ? toggleDesktop() : setDrawerOpen((value) => !value))
   const [now, setNow] = useState(0)
   const hasActivity = (activity.data?.total ?? 0) > 0
   useEffect(() => {
@@ -338,14 +553,18 @@ export function SessionConversation({
   if (session === undefined) return <p className="text-ink-faint">Chargement…</p>
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
-  const plan = stream.lines.findLast((line) => line.todos)?.todos
+  const plan = stream.lines.findLast((line) => line.todos)?.todos ?? (session.tasks?.length ? session.tasks.map((t) => ({ content: t.subject, status: t.status })) : undefined)
   const agent = session.provider || 'Claude'
   const model = stream.model ?? session.model ?? null
   const busy = canReply(session.status) && !questions && !stream.turnEnded
+  const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'
+  const isPlanMode = activeMode === 'plan'
+  const canPlan = launchDefaults ? launchDefaults.permissionModes.includes('plan') : session.provider !== 'hermes' && session.provider !== 'antigravity'
+  const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
   const hasMeta = Boolean(git?.branch || git?.ci || git?.pr) || hasActivity
   const blocks = blocksOf(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...stream.lines] : stream.lines)
   return (
-    <div className={`s-scope flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
+    <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
         {compact ? null : (
           <Link to="/sessions" className={`${SBTN_ICON} -ml-1`} aria-label="Retour aux sessions" title="Retour aux sessions">
@@ -399,9 +618,9 @@ export function SessionConversation({
         <div className="flex min-w-0 flex-1 flex-col">
       <div className={`${COLUMN} shrink-0`}>
         <AgentInfo session={session} stream={stream} />
-        {plan ? (
+        {(compact || !panelOpen) && plan ? (
           <details open className="mb-2 rounded-sm border border-line bg-card px-3 py-2" aria-label="Plan">
-            <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted">
+            <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted pointer-coarse:py-3.5">
               Plan ({plan.filter((todo) => todo.status === 'completed').length}/{plan.length})
             </summary>
             <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto text-xs text-ink-soft">
@@ -426,17 +645,48 @@ export function SessionConversation({
       >
         <div className={`${COLUMN} pt-4 pb-8`}>
           <ol className="flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
-            {blocks.map((block, index) => {
-              const first = firstLine(block)
-              const previous = blocks[index - 1]
-              const speaks = (first?.kind === 'text' || first?.kind === 'tool' || first?.kind === 'image') && (previous === undefined || (previous.type === 'line' && previous.line.kind === 'user'))
-              return (
-                <Fragment key={first?.id ?? index}>
-                  {speaks ? <Speaker agent={agent} model={model} /> : null}
-                  {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} />}
-                </Fragment>
-              )
-            })}
+            {(() => {
+              let userTurn = 0
+              return blocks.map((block, index) => {
+                const first = firstLine(block)
+                const previous = blocks[index - 1]
+                const speaks = (first?.kind === 'text' || first?.kind === 'tool' || first?.kind === 'image') && (previous === undefined || (previous.type === 'line' && previous.line.kind === 'user'))
+                const isUser = block.type === 'line' && block.line.kind === 'user'
+                const turnNumber = isUser ? ++userTurn : 0
+                const checkpoint = isUser ? checkpoints?.checkpoints.find((c) => c.turn === turnNumber) : undefined
+                return (
+                  <Fragment key={first?.id ?? index}>
+                    {speaks ? <Speaker agent={agent} model={model} /> : null}
+                    {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} />}
+                    {isUser ? (
+                      <li className="mt-1! flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          className={`${SBTN_SECONDARY} h-7 gap-1 px-2 text-[11px] pointer-coarse:min-h-11`}
+                          disabled={!checkpoints?.canFork || fork.feedback.pending}
+                          title={checkpoints?.canFork ? `Bifurquer ici (tour ${turnNumber})` : (checkpoints?.forkBlockedReason ?? 'Bifurcation non disponible pour ce fournisseur')}
+                          onClick={() => fork.run(turnNumber)}
+                        >
+                          <Icon name="branch" size={12} />
+                          <span>Bifurquer ici</span>
+                        </button>
+                        {checkpoint ? (
+                          <button
+                            type="button"
+                            className={`${SBTN_SECONDARY} h-7 gap-1 px-2 text-[11px] pointer-coarse:min-h-11`}
+                            title={checkpoints?.canRewind ? `Rembobiner le worktree au tour ${turnNumber} (${checkpoint.sha.slice(0, 7)})` : (checkpoints?.blockedReason ?? 'Rembobiner')}
+                            onClick={() => setRewindTarget(checkpoint)}
+                          >
+                            <Icon name="undo" size={12} />
+                            <span>Rembobiner</span>
+                          </button>
+                        ) : null}
+                      </li>
+                    ) : null}
+                  </Fragment>
+                )
+              })
+            })()}
           </ol>
           {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}
           {busy ? (
@@ -455,14 +705,74 @@ export function SessionConversation({
           <QuestionForm sessionId={id} questions={questions} />
         ) : null}
         {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
+        {isPlanMode && proposedPlan && !busy ? (
+          <section className="space-y-2 rounded-md border border-accent/40 bg-card p-3" aria-label="Plan proposé">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium text-ink">Plan proposé</span>
+                <span className="rounded-xs border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent">Mode Plan</span>
+              </div>
+              <button
+                type="button"
+                className={`${SBTN_PRIMARY} min-h-9 px-3 text-xs pointer-coarse:min-h-11`}
+                disabled={approvePlan.feedback.pending}
+                onClick={() => approvePlan.run()}
+              >
+                {approvePlan.feedback.pending ? 'Validation…' : 'Valider le plan et construire'}
+              </button>
+            </div>
+            <div className="max-h-56 overflow-auto rounded-sm border border-line bg-canvas p-2.5 text-sm">
+              <Markdown source={proposedPlan} chat />
+            </div>
+            <FeedbackLine feedback={approvePlan.feedback} />
+          </section>
+        ) : null}
+        {rewindNote ? (
+          <p className="flex items-center justify-between gap-2 rounded-sm border border-line bg-raised px-3 py-1.5 text-xs text-ink-muted" role="status">
+            <span>{rewindNote}</span>
+            <button type="button" className="text-ink-faint hover:text-ink" onClick={() => setRewindNote(null)} aria-label="Fermer">×</button>
+          </p>
+        ) : null}
         <FeedbackLine feedback={resume.feedback} />
         <FeedbackLine feedback={cancel.feedback} />
         <FeedbackLine feedback={interrupt.feedback} />
+        <FeedbackLine feedback={fork.feedback} />
       </div>
-      <Composer sessionId={id} status={session.status} agent={agent} model={model} busy={busy} onStop={() => interrupt.run()} />
+      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} />
         </div>
-        {compact || !panelOpen ? null : <SessionSidePanel git={git} activity={activity.data} now={now} lines={stream.lines} files={changes.data?.files ?? []} sessionId={id} />}
+        {compact || !panelOpen ? null : (
+          <SessionSidePanel
+            git={git}
+            activity={activity.data}
+            now={now}
+            lines={stream.lines}
+            files={changes.data?.files ?? []}
+            todos={plan}
+            sessionId={id}
+            drawer={!isWidePanel}
+            onClose={() => setDrawerOpen(false)}
+          />
+        )}
       </div>
+      {rewindTarget && checkpoints ? (
+        <RewindModal
+          sessionId={id}
+          checkpoint={rewindTarget}
+          info={checkpoints}
+          onClose={() => setRewindTarget(null)}
+          onDone={(res) => {
+            setRewindTarget(null)
+            setRewindNote(res.note ?? `Worktree restauré au tour ${res.turn} (${res.sha.slice(0, 7)}).`)
+            void queryClient.invalidateQueries({ queryKey: [...f1Keys.session(id), 'changes'] })
+            void queryClient.invalidateQueries({ queryKey: [...f1Keys.session(id), 'git'] })
+            void queryClient.invalidateQueries({ queryKey: [...f1Keys.session(id), 'checkpoints'] })
+            if (res.newSessionId) {
+              if (onSwitchSession) onSwitchSession(res.newSessionId)
+              else void navigate({ to: '/sessions/$id', params: { id: res.newSessionId } })
+            }
+          }}
+        />
+      ) : null}
     </div>
   )
 }

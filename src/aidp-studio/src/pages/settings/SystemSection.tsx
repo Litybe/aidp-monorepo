@@ -101,7 +101,7 @@ function SystemForm({ data }: { data: SystemSettings }) {
             </>
           ) : null}
         </div>
-        {hints.length > 0 ? <p className="text-xs text-amber-400">{hints.join(' · ')}</p> : null}
+        {hints.length > 0 ? <p className="text-xs text-accent">{hints.join(' · ')}</p> : null}
       </Field>
     )
   }
@@ -126,7 +126,7 @@ function SystemForm({ data }: { data: SystemSettings }) {
   const unknown = unknownLine(data.unknown)
   return (
     <form onSubmit={submit} className="flex flex-col gap-4" aria-label="Réglages système">
-      {unknown ? <p className="text-xs text-amber-400">{unknown}</p> : null}
+      {unknown ? <p className="text-xs text-accent">{unknown}</p> : null}
       {SECTION_TITLES.filter(([name]) => draft[name] !== undefined).map(([name, title]) => (
         <Group key={name} title={title}>
           {fields(name, draft[name])}

@@ -52,7 +52,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <section className="flex max-w-5xl flex-col gap-4">
+    <section className="flex w-full flex-col gap-4">
       <PageHeader title="Réglages" subtitle="Configurer AIDP sans toucher au code." />
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:gap-6">
         <label className="md:hidden">
@@ -72,7 +72,7 @@ export default function SettingsPage() {
               type="button"
               aria-current={section.id === current.id ? 'page' : undefined}
               onClick={() => select(section.id)}
-              className={`rounded-md px-3 py-2 text-left text-sm ${section.id === current.id ? 'bg-accent-soft font-medium text-accent' : 'text-ink-muted hover:bg-raised hover:text-ink'}`}
+              className={`rounded-sm px-3 py-1.5 text-left text-[13px] ${section.id === current.id ? 'bg-raised font-semibold text-ink' : 'text-ink-muted hover:bg-card hover:text-ink'}`}
             >
               {section.label}
             </button>

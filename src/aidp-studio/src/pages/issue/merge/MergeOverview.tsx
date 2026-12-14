@@ -51,9 +51,9 @@ export function MergeOverview({ ticket, flow, body }: Props) {
   let main: React.ReactNode
   if (prStatus.isPending) main = <p className="text-sm text-ink-faint">Chargement de la PR…</p>
   else if (!repo || !number || !sha) {
-    main = <p className="text-sm text-rose-400">PR introuvable : le daemon n'a pas donné sa tête (dépôt, numéro, SHA).</p>
+    main = <p className="text-sm text-err">PR introuvable : le daemon n'a pas donné sa tête (dépôt, numéro, SHA).</p>
   } else if (files.isPending) main = <p className="text-sm text-ink-faint">Chargement des fichiers de la PR…</p>
-  else if (files.isError) main = <p className="text-sm text-rose-400">Fichiers de la PR illisibles : {files.error.message}</p>
+  else if (files.isError) main = <p className="text-sm text-err">Fichiers de la PR illisibles : {files.error.message}</p>
   else if (visual) main = <FinalResult repo={repo} sha={sha} files={files.data.files} runIds={runIds} />
   else main = <CodeChanges files={files.data.files} hasMore={files.data.hasMore} repo={repo} number={number} sha={sha} />
 

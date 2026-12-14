@@ -17,7 +17,7 @@ const Row = memo(function Row({ memory, selected, onSelect }: { memory: Memory; 
       <span className="flex gap-2 text-xs text-ink-muted">
         <span>{memory.id}</span>
         <span>{KIND_LABEL[memory.kind] ?? memory.kind}</span>
-        <span className={memory.status === 'proposed' ? 'text-amber-300' : undefined}>{STATUS_LABEL[memory.status] ?? memory.status}</span>
+        <span className={memory.status === 'proposed' ? 'text-accent' : undefined}>{STATUS_LABEL[memory.status] ?? memory.status}</span>
         {memory.evidence ? <span>preuves {memory.evidence}</span> : null}
         {memory.confidence !== undefined ? <span>conf. {Math.round(memory.confidence * 100)}%</span> : null}
       </span>

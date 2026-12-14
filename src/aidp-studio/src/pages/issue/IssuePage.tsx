@@ -205,7 +205,7 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
   return (
     <>
       <Header ticket={ticket} flow={flow} activity={activity} />
-      {flowError ? <p className={`text-sm ${flowError.startsWith('Pas de flow') ? 'text-ink-faint' : 'text-rose-400'}`}>{flowError}</p> : null}
+      {flowError ? <p className={`text-sm ${flowError.startsWith('Pas de flow') ? 'text-ink-faint' : 'text-err'}`}>{flowError}</p> : null}
       {flow ? <GateCard flow={flow} /> : null}
       <TabBar tabs={tabs} selected={selected} onSelect={select} label="Sections de l'issue" idPrefix={PANEL_PREFIX} />
       <TabPanel idPrefix={PANEL_PREFIX} id={selected}>
@@ -239,12 +239,12 @@ export default function IssuePage() {
         <EmptyState icon="alert" title={`Issue ${key} introuvable.`} />
       </div>
     ) : (
-      <p className="text-rose-400">Issue illisible : {ticket.error.message}</p>
+      <p className="text-err">Issue illisible : {ticket.error.message}</p>
     )
   }
   const flowError = flow.isError ? (isNotFound(flow.error) ? 'Pas de flow actif pour cette issue.' : `Flow illisible : ${flow.error.message}`) : null
   return (
-    <section className="mx-auto max-w-7xl space-y-4">
+    <section className="w-full space-y-4">
       <IssueView ticket={ticket.data.ticket} body={ticket.data.body} flow={flow.data} flowError={flowError} />
     </section>
   )

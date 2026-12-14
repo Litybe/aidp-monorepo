@@ -38,7 +38,7 @@ const Picture = memo(function Picture({ runId, image, size }: { runId: string; i
   const hasToken = useHasToken()
   const url = runFileUrl(runId, image.path)
   return (
-    <a {...(hasToken ? {} : { href: url })} target="_blank" rel="noreferrer" className="block rounded-card border border-line bg-canvas p-1">
+    <a {...(hasToken ? {} : { href: url })} target="_blank" rel="noreferrer" className="art-checker block rounded-card border border-line p-1">
       <AuthImage src={url} alt={nameOf(image.path)} width={size} height={size} style={{ imageRendering: 'pixelated', width: size, height: size }} className="object-contain" />
     </a>
   )
@@ -151,7 +151,7 @@ export default function ArtPage() {
   const issueKeys = useMemo(() => [...new Set([...(tickets.data ?? []).map((ticket) => ticket.key), ...(issue ? [issue] : [])])].sort(), [tickets.data, issue])
 
   return (
-    <section className="flex max-w-6xl flex-col gap-3">
+    <section className="flex w-full flex-col gap-3">
       <PageHeader title="Art" />
       <div className="flex flex-wrap items-center gap-2" role="search">
         <input type="search" aria-label="Rechercher" placeholder="Rechercher (issue, run, fichier)" className={`${FIELD} w-64`} value={search} onChange={(event) => setSearch(event.target.value)} />

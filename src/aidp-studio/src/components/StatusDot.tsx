@@ -1,10 +1,10 @@
 export type DotTone = 'ok' | 'warn' | 'danger' | 'muted'
 
 const TONE: Record<DotTone, string> = {
-  ok: 'bg-emerald-400 ring-emerald-400/25',
-  warn: 'bg-amber-400 ring-amber-400/25',
-  danger: 'bg-rose-400 ring-rose-400/25',
-  muted: 'bg-slate-500 ring-slate-500/20',
+  ok: 'bg-ok ring-ok/25',
+  warn: 'bg-accent ring-accent/25',
+  danger: 'bg-err ring-err/25',
+  muted: 'bg-ink-faint ring-ink-faint/20',
 }
 
 /** A static dot with a soft halo: no pulse, no glow, no animation. */

@@ -34,6 +34,7 @@ export function resolveShortcut(
   now: number,
 ): ShortcutResult {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') return { kind: 'palette' }
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') return { kind: 'go', to: '/search' }
   if (event.altKey && !event.ctrlKey && !event.metaKey) {
     if (event.key === 'ArrowLeft') return { kind: 'back' }
     if (event.key === 'ArrowRight') return { kind: 'forward' }
@@ -64,7 +65,8 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers): void {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
       const palette = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k'
-      if (!palette && isEditable(event.target)) return
+      const fullSearch = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f'
+      if (!palette && !fullSearch && isEditable(event.target)) return
       const result = resolveShortcut(event, pendingSince, Date.now())
       pendingSince = result?.kind === 'chord' ? Date.now() : null
       if (!result || result.kind === 'chord') return

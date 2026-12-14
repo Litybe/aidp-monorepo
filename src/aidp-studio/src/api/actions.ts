@@ -29,11 +29,20 @@ async function toError(response: Response): Promise<ApiError> {
 }
 
 /** `POST /api<path>` with an optional JSON body. The answer may be empty. */
-export async function apiPost<T = unknown>(path: string, body?: unknown): Promise<T> {
+export function apiPost<T = unknown>(path: string, body?: unknown): Promise<T> {
+  return apiSend<T>('POST', path, body)
+}
+
+/** `PUT /api<path>` with a JSON body (replaces a resource). */
+export function apiPut<T = unknown>(path: string, body: unknown): Promise<T> {
+  return apiSend<T>('PUT', path, body)
+}
+
+async function apiSend<T>(method: 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
   let response: Response
   try {
     response = await authFetch(`${apiBase()}${path}`, {
-      method: 'POST',
+      method,
       headers: { Accept: JSON_TYPE, ...(body === undefined ? {} : { 'Content-Type': JSON_TYPE }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
@@ -107,6 +116,7 @@ export const routes = {
   ticketCancel: (key: string) => `/tickets/${seg(key)}/cancel`,
   ticketStatus: (key: string) => `/tickets/${seg(key)}/status`,
   ticketForce: (key: string) => `/tickets/${seg(key)}/force`,
+  ticketLinks: (key: string) => `/tickets/${seg(key)}/links`,
   ticketsSync: '/tickets/sync?source=github',
   flowPause: (key: string) => `/flows/${seg(key)}/pause`,
   flowResume: (key: string) => `/flows/${seg(key)}/resume`,
@@ -122,6 +132,9 @@ export const routes = {
   sessionResume: (id: string) => `/sessions/${seg(id)}/resume`,
   sessionInterrupt: (id: string) => `/sessions/${seg(id)}/interrupt`,
   sessionCancel: (id: string) => `/sessions/${seg(id)}/cancel`,
+  sessionFork: (id: string) => `/sessions/${seg(id)}/fork`,
+  sessionMode: (id: string) => `/sessions/${seg(id)}/mode`,
+  sessionRewind: (id: string) => `/sessions/${seg(id)}/rewind`,
   worktreeCreate: '/worktrees/create',
 }
 

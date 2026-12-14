@@ -32,7 +32,7 @@ function Row({ item }: { item: SessionItem }) {
           <RemoteStatusPill status={remote.status} />
         </span>
         <span className="text-xs text-ink-faint">{[item.projectName, remote.startedAt ? formatDateTime(remote.startedAt) : ''].filter(Boolean).join(' · ')}</span>
-        {remote.status === 'failed' && remote.error ? <span className="text-xs text-rose-400">{remote.error}</span> : null}
+        {remote.status === 'failed' && remote.error ? <span className="text-xs text-err">{remote.error}</span> : null}
         {remote.url && /^https?:\/\//i.test(remote.url) ? (
           <span className="flex justify-end">
             <a href={remote.url} target="_blank" rel="noreferrer" className={`${BUTTON_PRIMARY} min-h-11 px-4 text-sm`}>
@@ -97,7 +97,7 @@ export function MobileSessionList() {
               key={f.key}
               type="button"
               aria-pressed={on}
-              className={`${on ? BUTTON_PRIMARY : BUTTON} min-h-11 flex-1 px-3 text-sm ${warn ? 'border-amber-900 bg-amber-950/50 text-amber-300' : ''}`}
+              className={`${on ? BUTTON_PRIMARY : BUTTON} min-h-11 flex-1 px-3 text-sm ${warn ? 'border-accent/60 bg-accent-soft text-accent' : ''}`}
               onClick={() => setFilter(f.key)}
             >
               {f.label} ({n})
@@ -115,7 +115,7 @@ export function MobileSessionList() {
           </select>
         ) : null}
       </div>
-      {sessions.isError ? <p className="text-rose-400">Sessions illisibles : {sessions.error.message}</p> : null}
+      {sessions.isError ? <p className="text-err">Sessions illisibles : {sessions.error.message}</p> : null}
       {sessions.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
       {!sessions.isPending && shown.length === 0 ? <EmptyState icon="sparkles" title={current.empty} hint={filter === 'active' ? 'Démarrez-en une avec le bouton +.' : undefined} /> : null}
       {shown.length > 0 ? (

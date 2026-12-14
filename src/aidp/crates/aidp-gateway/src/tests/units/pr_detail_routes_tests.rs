@@ -288,3 +288,24 @@ fn an_empty_comment_review_is_rejected() {
     assert_eq!(status_of(result), ApiStatus::BadRequest.status());
     assert_eq!(runner.call_count(), 0);
 }
+
+#[test]
+fn handle_diff_returns_structured_hunks_and_lines() {
+    let fixture = fixture();
+    let runner = RecordingRunner::replying(FILES_BODY);
+    let ctx = context(&fixture, &runner);
+    let query = PrDetailQuery {
+        repo: REPO.to_string(),
+        number: NUMBER,
+        page: None,
+        path: None,
+    };
+    let value = handle_diff(&ctx, &query).expect("structured diff");
+    assert_eq!(value["repo"], REPO);
+    assert_eq!(value["number"], NUMBER);
+    assert_eq!(value["insertions"], 1);
+    let files = value["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], FILE_PATH);
+    assert_eq!(files[0]["hunks"][0]["lines"].as_array().unwrap().len(), 3);
+}

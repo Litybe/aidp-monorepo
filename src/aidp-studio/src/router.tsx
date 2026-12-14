@@ -46,6 +46,7 @@ function Layout() {
   const [palette, setPalette] = useState(false)
   const [runDialog, setRunDialog] = useState(false)
   const fullScreen = mobile && /^\/sessions\/[^/]+/.test(pathname)
+  const edgeToEdge = pathname === '/' || pathname === '/board' || pathname === '/diff' || pathname === '/search'
   useEffect(prefetchMainPagesWhenIdle, [])
   useGlobalShortcuts({
     openPalette: () => setPalette(true),
@@ -56,16 +57,17 @@ function Layout() {
     redo: () => void redoLast(),
   })
   useEffect(() => {
-    document.title = `${pageTitle(pathname)} · aidp-studio`
-    if (IS_DESK) setWindowTitle(`${pageTitle(pathname)} · AIDP Desk`)
+    const title = pageTitle(pathname)
+    document.title = title === 'aidp-studio' ? 'aidp-studio' : `${title} · aidp-studio`
+    if (IS_DESK) setWindowTitle(`${title} · AIDP Desk`)
   }, [pathname])
   if (loginRequired) return <LoginPage />
   return (
     <div className="flex h-dvh flex-col bg-canvas pt-[env(safe-area-inset-top)] text-sm text-ink md:flex-row">
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {fullScreen ? null : <TopBar onSearch={() => setPalette(true)} />}
-        <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : 'overflow-auto p-3 md:p-6'}`}>
+        {fullScreen ? null : <TopBar />}
+        <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : edgeToEdge ? 'flex flex-col overflow-auto p-3 md:p-0' : 'overflow-auto p-3 md:p-6'}`}>
           {unreachable ? <UnreachablePage /> : <Outlet />}
         </main>
         <ProviderUsageBar />
@@ -105,12 +107,14 @@ const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFou
 const pages = [
   createRoute({ getParentRoute: () => rootRoute, path: '/', component: lazyRouteComponent(PAGE_LOADERS['/']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/board', component: lazyRouteComponent(PAGE_LOADERS['/board']) }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/diff', component: lazyRouteComponent(PAGE_LOADERS['/diff']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/issue/$key', component: lazyRouteComponent(PAGE_LOADERS['/issue/$key']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/inbox', component: lazyRouteComponent(PAGE_LOADERS['/inbox']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/agents', component: lazyRouteComponent(PAGE_LOADERS['/agents']) }),
   ...(IS_DESK ? [createRoute({ getParentRoute: () => rootRoute, path: '/terminals', component: lazyRouteComponent(PAGE_LOADERS['/terminals']) })] : []),
   createRoute({ getParentRoute: () => rootRoute, path: '/sessions', component: lazyRouteComponent(PAGE_LOADERS['/sessions']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/sessions/$id', component: lazyRouteComponent(PAGE_LOADERS['/sessions/$id']) }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/search', component: lazyRouteComponent(PAGE_LOADERS['/search']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/unity', component: lazyRouteComponent(PAGE_LOADERS['/unity']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/budget', component: lazyRouteComponent(PAGE_LOADERS['/budget']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/memory', component: lazyRouteComponent(PAGE_LOADERS['/memory']) }),

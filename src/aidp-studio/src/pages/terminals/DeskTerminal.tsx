@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getFrame, gridSize, keyAction, runStyle, setActive, subscribeFrame, term } from './deskTerm'
 
-const FONT = "13px 'Cascadia Mono', 'Cascadia Code', Consolas, 'Courier New', monospace"
+const FONT = "12.5px 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace"
 // Box and block glyphs (U+2500-U+259F) fill the whole line only when the line height is the font's cell height.
 const LINE_HEIGHT = 17
 
@@ -66,7 +66,7 @@ export function DeskTerminal({ id, active = true }: { id: number; active?: boole
       role="textbox"
       aria-label="Terminal"
       aria-multiline
-      className={`relative h-full min-h-0 w-full cursor-text select-none overflow-hidden rounded bg-[#0e0e0f] text-[#e4e4e4] outline-none ${focused ? 'ring-1 ring-accent' : ''}`}
+      className={`relative h-full min-h-0 w-full cursor-text select-none overflow-hidden rounded-sm bg-term text-[#efe6d4] outline-none ${focused ? 'ring-1 ring-accent' : ''}`}
       style={{ font: FONT, lineHeight: `${LINE_HEIGHT}px` }}
       onFocus={() => {
         setFocused(true)

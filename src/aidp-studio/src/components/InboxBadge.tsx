@@ -7,7 +7,7 @@ export const InboxBadge = memo(function InboxBadge({ className = '' }: { classNa
   if (count === 0) return null
   return (
     <span
-      className={`inline-flex min-w-5 items-center justify-center rounded-full bg-accent-strong px-1.5 py-px text-[0.6875rem] font-semibold leading-4 text-white tabular-nums ${className}`}
+      className={`inline-flex min-w-5 items-center justify-center rounded-xs bg-accent px-1.5 py-px font-pixel text-[11px] font-medium leading-4 text-on-accent tabular-nums ${className}`}
       aria-label={`${count} en attente`}
     >
       {count}

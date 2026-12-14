@@ -197,7 +197,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
                 ))}
             </optgroup>
           </select>
-          {repos.isError ? <span className="text-rose-300">GitHub indisponible : {repos.error.message}</span> : null}
+          {repos.isError ? <span className="text-err">GitHub indisponible : {repos.error.message}</span> : null}
           <BrowseButton
             className="mt-1 min-h-11"
             onPick={(path) =>
@@ -282,6 +282,34 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             </select>
           </label>
         ) : null}
+        <div className="space-y-1 text-xs text-ink-muted">
+          <span>Mode</span>
+          <div role="group" aria-label="Mode Plan ou Build" className="inline-flex w-full rounded-sm border border-line bg-canvas p-0.5">
+            <button
+              type="button"
+              aria-pressed={effectiveMode !== 'plan'}
+              className={`min-h-10 pointer-coarse:min-h-11 flex-1 rounded-xs px-3 text-xs font-medium transition-colors ${effectiveMode !== 'plan' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
+              onClick={() => {
+                if (effectiveMode === 'plan') {
+                  const fallback = offered.includes('default') ? 'default' : (offered.find((m) => m !== 'plan') ?? 'default')
+                  setMode(fallback)
+                }
+              }}
+            >
+              Build
+            </button>
+            <button
+              type="button"
+              aria-pressed={effectiveMode === 'plan'}
+              disabled={!offered.includes('plan')}
+              title={offered.includes('plan') ? 'Planifier sans modifier les fichiers (--permission-mode plan)' : 'Mode Plan non disponible pour ce fournisseur'}
+              className={`min-h-10 pointer-coarse:min-h-11 flex-1 rounded-xs px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${effectiveMode === 'plan' ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
+              onClick={() => setMode('plan')}
+            >
+              Plan
+            </button>
+          </div>
+        </div>
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Permissions</span>
           <select className={`${SELECT} min-h-11 w-full`} value={effectiveMode} onChange={(event) => setMode(event.target.value as PermissionMode)}>
@@ -291,7 +319,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
               </option>
             ))}
           </select>
-          {defaults?.permissionNote ? <span className="text-amber-300">Note : {defaults.permissionNote}.</span> : null}
+          {defaults?.permissionNote ? <span className="text-accent">Note : {defaults.permissionNote}.</span> : null}
         </label>
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Tâche</span>
@@ -327,7 +355,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           </label>
         ) : null}
         {start.error ? (
-          <p className="rounded-md border border-rose-900/60 bg-rose-950/30 p-2 text-xs text-rose-300" role="alert">
+          <p className="rounded-sm border border-err/50 bg-err/10 p-2 text-xs text-err" role="alert">
             {start.error.message}
           </p>
         ) : null}

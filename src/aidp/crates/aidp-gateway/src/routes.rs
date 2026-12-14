@@ -41,6 +41,8 @@ pub const CLAUDE_SESSIONS_SEGMENT: &str = "claude-sessions";
 pub const EXTERNAL_SESSIONS_SEGMENT: &str = "external-sessions";
 /// Segment of a ticket's flow route, under `/api/tickets/:key/`.
 pub const TICKET_FLOW_SEGMENT: &str = "flow";
+/// Segment of a ticket's links route (parent and blockers), under `/api/tickets/:key/`.
+pub const TICKET_LINKS_SEGMENT: &str = "links";
 /// Flow runs collection route.
 pub const FLOWS: &str = "/api/flows";
 /// Segment of a ticket's cost route, under `/api/tickets/:key/`.

@@ -43,39 +43,36 @@ describe('summarize', () => {
 })
 
 describe('HomePage', () => {
-  it('shows the numbers that matter and the first decisions with their actions', async () => {
+  it('shows active runs, tickets to validate with actions, and queued tickets', async () => {
     const calls = mockApi({
       'GET /tickets': { body: [ready, running, waiting, blocked] },
       'GET /inbox': { body: [merge] },
-      'GET /projects': { body: [{ id: 'p', name: 'PixelHood', path: 'D:\\PixelHood', runsCount: 3 }] },
       'POST /flows/GH-14/steps/merge_gate/approve': { body: { ok: true } },
       'POST /flows/GH-13/pause': { body: { ok: true } },
     })
     renderPage(HomePage)
-    expect(await screen.findByLabelText('À décider : 2')).toBeInTheDocument()
-    expect(screen.getByLabelText('En cours : 2')).toBeInTheDocument()
-    expect(screen.getByLabelText('Bloquées : 1')).toBeInTheDocument()
-    expect(screen.getByLabelText('Prêtes : 1')).toBeInTheDocument()
-    expect(screen.getByText(/PixelHood · 4 tickets suivis/)).toBeInTheDocument()
 
-    const decisions = screen.getByRole('region', { name: 'À décider' })
-    fireEvent.click(within(decisions).getByRole('button', { name: 'Merger' }))
-    await waitFor(() => expect(calls.some((call) => call.path === '/flows/GH-14/steps/merge_gate/approve')).toBe(true))
-    expect(within(decisions).getByText('HUD cassé')).toBeInTheDocument()
-
-    const active = screen.getByRole('region', { name: 'En cours' })
-    expect(within(active).getByText('Sprite du héros')).toBeInTheDocument()
+    const active = await screen.findByRole('region', { name: 'Runs en cours' })
+    expect(await within(active).findByText('Sprite du héros')).toBeInTheDocument()
     expect(within(active).getByText('décision attendue')).toBeInTheDocument()
     expect(within(active).getByText('5 min')).toBeInTheDocument()
     fireEvent.click(within(active).getByRole('button', { name: 'Pause du flow' }))
     await waitFor(() => expect(calls.some((call) => call.path === '/flows/GH-13/pause')).toBe(true))
+
+    const decisions = screen.getByRole('region', { name: 'Tickets à valider' })
+    fireEvent.click(within(decisions).getByRole('button', { name: 'Merger' }))
+    await waitFor(() => expect(calls.some((call) => call.path === '/flows/GH-14/steps/merge_gate/approve')).toBe(true))
+    expect(within(decisions).getByText('HUD cassé')).toBeInTheDocument()
+
+    const queue = screen.getByRole('region', { name: "File d'attente" })
+    expect(within(queue).getByText('Dash en l’air')).toBeInTheDocument()
   })
 
   it('caps the decisions shown and links to the full inbox', async () => {
     const many = Array.from({ length: HOME_INBOX_MAX + 2 }, (_, index) => ({ ...merge, title: `Merge ${index}`, detail: `GH-${index} / merge_gate`, fingerprint: `f${index}` }))
     mockApi({ 'GET /tickets': { body: [] }, 'GET /inbox': { body: many } })
     renderPage(HomePage)
-    expect(await screen.findByRole('link', { name: `Tout voir (${HOME_INBOX_MAX + 2})` })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: `Voir l'inbox (${HOME_INBOX_MAX + 2})` })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Merger' })).toHaveLength(HOME_INBOX_MAX)
     expect(screen.getByText('Aucun flow actif.')).toBeInTheDocument()
   })

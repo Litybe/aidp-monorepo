@@ -12,13 +12,21 @@ interface AsyncProps<T> {
   children: (data: T) => ReactNode
 }
 
+function formatAsyncError(error: unknown): string {
+  if (!(error instanceof Error)) return 'erreur'
+  if (error.message.includes('several projects registered')) {
+    return 'plusieurs projets enregistrés : sélectionnez un projet actif.'
+  }
+  return error.message
+}
+
 /** Loading, error and « not served yet » states of one query; the page keeps rendering around it. */
 export function Async<T>({ query, what, soft400 = false, children }: AsyncProps<T>) {
   if (query.isError) {
     if (soft400 ? isUnsupported(query.error) : isMissing(query.error)) return <ComingSoon what={what} />
     return (
       <p className="text-xs text-rose-400" role="alert">
-        {what} : {query.error instanceof Error ? query.error.message : 'erreur'}
+        {what} : {formatAsyncError(query.error)}
       </p>
     )
   }

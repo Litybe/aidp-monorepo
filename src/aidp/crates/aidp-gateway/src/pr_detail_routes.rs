@@ -1,6 +1,7 @@
 //! Pull-request page routes: reads, comment and review writes, drafts and viewed marks.
 //! Every write re-reads the PR state, writes through `pr_writes`, then refreshes caches and the bus.
 
+use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::constants::pr_detail_events::{
     PR_COMMENT_CREATED, PR_COMMENT_DELETED, PR_COMMENT_UPDATED, PR_REVIEW_SUBMITTED,
 };
@@ -23,6 +24,8 @@ use crate::models::pr_write_state::PrWriteState;
 use crate::models::viewed_file_state::ViewedFileState;
 use crate::models::ApiError;
 use crate::prs::{handle_status, PrRouteError};
+use crate::unity_diff_alerts::unity_diff_alerts;
+use aidp_api_types::{DiffFile, StructuredDiff};
 use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::models::enums::diff_side::DiffSide;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
@@ -37,6 +40,7 @@ use std::collections::HashMap;
 const FIRST_PAGE: u32 = 1;
 const FILES_PER_PAGE: u32 = 100;
 const MAX_FILE_PAGES: u32 = 30;
+const MAX_FILE_DIFF_FALLBACKS: usize = 10;
 const NO_HEAD_MESSAGE: &str = "pull request status carries no head sha";
 const NOT_YOUR_COMMENT_MESSAGE: &str = "only the author of a comment can change it";
 const OWN_PR_MESSAGE: &str = "cannot approve or request changes on your own pull request";
@@ -246,6 +250,98 @@ pub fn handle_file_diff(
     to_value(PrFileDiffResponse {
         path: path.to_string(),
         diff,
+    })
+}
+
+/// Reads the structured diff (files, hunks, lines) of one PR.
+pub fn handle_diff(
+    ctx: &PrDetailContext<'_>,
+    query: &PrDetailQuery,
+) -> Result<Value, PrRouteError> {
+    let status = handle_status(ctx.cache, &query.repo, query.number, false).ok();
+    let page = query.page.unwrap_or(FIRST_PAGE);
+    let listed = pr_files(ctx.runner, &query.repo, query.number, page, FILES_PER_PAGE)
+        .map_err(integration)?;
+    let now: Vec<FileBlob> = listed
+        .files
+        .iter()
+        .filter_map(|file| {
+            file.sha.as_ref().map(|sha| FileBlob {
+                path: file.filename.clone(),
+                sha: sha.clone(),
+            })
+        })
+        .collect();
+    let (states, _) = ctx
+        .viewed
+        .state_and_changes(&query.repo, query.number, &now);
+    let mut total_insertions = 0u32;
+    let mut total_deletions = 0u32;
+    let mut fallbacks = 0usize;
+    let files: Vec<DiffFile> = listed
+        .files
+        .into_iter()
+        .map(|file| {
+            let additions = u32::try_from(file.additions).unwrap_or(u32::MAX);
+            let deletions = u32::try_from(file.deletions).unwrap_or(u32::MAX);
+            total_insertions = total_insertions.saturating_add(additions);
+            total_deletions = total_deletions.saturating_add(deletions);
+            let path_binary = is_binary_path(&file.filename);
+            let viewed = states
+                .iter()
+                .any(|state| state.viewed && state.path == file.filename);
+            let patch = if path_binary || file.too_large {
+                None
+            } else if file.patch.is_some() {
+                file.patch
+            } else if file.additions + file.deletions > 0 && fallbacks < MAX_FILE_DIFF_FALLBACKS {
+                fallbacks += 1;
+                pr_file_diff(ctx.runner, &query.repo, query.number, &file.filename).ok()
+            } else {
+                None
+            };
+            let binary = path_binary || patch.as_deref().is_some_and(is_binary_patch);
+            let hunks = if binary {
+                Vec::new()
+            } else {
+                patch.as_deref().map(parse_unified_diff).unwrap_or_default()
+            };
+            DiffFile {
+                path: file.filename,
+                previous_path: file.previous_filename,
+                status: file.status,
+                additions,
+                deletions,
+                viewed,
+                binary,
+                too_large: file.too_large,
+                hunks,
+            }
+        })
+        .collect();
+    let pointer = |p: &str| {
+        status
+            .as_ref()
+            .and_then(|v| v.pointer(p))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let alerts = unity_diff_alerts(&files, !listed.has_more);
+    to_value(StructuredDiff {
+        title: pointer("/title"),
+        branch: pointer("/head/ref"),
+        base_branch: pointer("/base/ref"),
+        repo: Some(query.repo.clone()),
+        number: u32::try_from(query.number).ok(),
+        head_sha: pointer("/head/sha"),
+        state: pointer("/state"),
+        commit_sha: None,
+        commit_message: None,
+        insertions: total_insertions,
+        deletions: total_deletions,
+        has_more: listed.has_more,
+        files,
+        alerts,
     })
 }
 

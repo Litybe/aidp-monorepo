@@ -84,7 +84,7 @@ function Controls({ model }: { model: MemoryModel }) {
       </div>
       {embed.isSuccess ? <p className="text-xs text-ink-muted">Vectorisation lancée.</p> : null}
       {failure ? (
-        <p role="alert" className="text-xs text-rose-400">
+        <p role="alert" className="text-xs text-err">
           {failure.message}
         </p>
       ) : null}
@@ -111,7 +111,7 @@ function ModelBody({ model }: { model: MemoryModel }) {
           <span className="tabular-nums">
             {chunks.embedded}/{chunks.total}
           </span>
-          {chunks.stale > 0 ? <span className="ml-2 text-amber-300">{chunks.stale} périmés</span> : null}
+          {chunks.stale > 0 ? <span className="ml-2 text-accent">{chunks.stale} périmés</span> : null}
           <div
             role="progressbar"
             aria-label="Chunks vectorisés"
@@ -129,7 +129,7 @@ function ModelBody({ model }: { model: MemoryModel }) {
         {model.loadedAt ? <Row label="Chargé le">{formatDateTime(model.loadedAt)}</Row> : null}
       </dl>
       {model.error ? (
-        <p role="alert" className="text-xs text-rose-400">
+        <p role="alert" className="text-xs text-err">
           {model.error}
         </p>
       ) : null}

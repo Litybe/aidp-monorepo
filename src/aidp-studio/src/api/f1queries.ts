@@ -3,6 +3,8 @@ import { useCallback } from 'react'
 import { isNotFound } from './actions'
 import type { LaunchDefaults } from './generated/LaunchDefaults'
 import type { SessionActivity } from './generated/SessionActivity'
+import type { SessionCheckpointsResponse } from './generated/SessionCheckpointsResponse'
+import type { SessionFileList } from './generated/SessionFileList'
 import type { SessionGit } from './generated/SessionGit'
 import { apiGet } from './client'
 import { countInbox, queryKeys } from './queries'
@@ -57,6 +59,7 @@ export function useTicket(key: string) {
   return useQuery({
     queryKey: f1Keys.ticket(key),
     queryFn: ({ signal }) => apiGet<TicketDetail>(`/tickets/${encodeURIComponent(key)}`, signal),
+    retry: (failures, error) => !isNotFound(error) && failures < 2,
   })
 }
 
@@ -169,6 +172,31 @@ export function useSessionCommands(id: string) {
         (): SlashCommandItem[] => [],
       ),
     staleTime: 60_000,
+    ...NO_RETRY,
+  })
+}
+
+/** Bounded relative file listing of a session's workspace for `@` mentions. */
+export function useSessionWorkspaceFiles(id: string, query: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'files-list', query] as const,
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ limit: '15' })
+      if (query) params.set('q', query)
+      return apiGet<SessionFileList>(`/sessions/${encodeURIComponent(id)}/files/list?${params.toString()}`, signal)
+    },
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    ...NO_RETRY,
+  })
+}
+
+/** Git worktree checkpoints and rewind eligibility for a session. */
+export function useSessionCheckpoints(id: string) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'checkpoints'] as const,
+    queryFn: ({ signal }) => apiGet<SessionCheckpointsResponse>(`/sessions/${encodeURIComponent(id)}/checkpoints`, signal),
     ...NO_RETRY,
   })
 }
@@ -372,6 +400,24 @@ export function useChatSessions() {
       const rows = await apiGet<{ session?: SessionInfo }[]>('/sessions/unified?origin=studio-chat', signal)
       return rows.flatMap((row) => (row.session ? [row.session] : []))
     },
+    ...NO_RETRY,
+  })
+}
+
+export interface WorktreeRow {
+  key: string
+  project?: string
+  path: string
+  branch?: string | null
+  exists?: boolean
+  modified?: boolean
+}
+
+/** Active worktrees managed by the daemon (`GET /worktrees`). */
+export function useWorktrees() {
+  return useQuery({
+    queryKey: queryKeys.worktrees,
+    queryFn: ({ signal }) => apiGet<WorktreeRow[]>('/worktrees', signal),
     ...NO_RETRY,
   })
 }

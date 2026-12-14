@@ -39,6 +39,17 @@ export function useCurrentProject(): string | null {
   return (list.find((project) => project.id === selected) ?? list[0])?.id ?? null
 }
 
+/** Query parameter `?project=<id>` when multiple projects are registered; `ready` avoids firing before `/projects` resolves. */
+export function useActiveProjectParam(): { project: string | null; ready: boolean } {
+  const projects = useProjects()
+  const current = useCurrentProject()
+  const list = projects.data ?? []
+  return {
+    project: list.length > 1 ? current : null,
+    ready: !projects.isPending,
+  }
+}
+
 /** The registered repositories (`GET /api/projects`); a plain label when there is none. */
 export function ProjectSelector({ className = '' }: { className?: string }) {
   const projects = useProjects()
@@ -58,7 +69,7 @@ export function ProjectSelector({ className = '' }: { className?: string }) {
       <Icon name="github" size={14} className="pointer-events-none absolute left-2 text-ink-faint" />
       <select
         aria-label="Projet"
-        className="w-full cursor-pointer rounded-md border border-line bg-canvas py-1 pl-7 pr-7 text-xs font-medium text-ink hover:border-line-strong"
+        className="h-[30px] w-full cursor-pointer rounded-sm border border-line bg-card pl-7 pr-7 text-[13px] font-semibold text-ink hover:border-line-strong"
         value={current?.id ?? ''}
         onChange={(event) => writeStored(event.target.value)}
       >

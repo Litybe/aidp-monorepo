@@ -18,6 +18,7 @@ pub mod github_sync;
 mod import;
 pub mod ledger;
 pub mod lifecycle;
+pub mod links;
 pub mod model;
 pub mod models;
 pub mod night_mode;

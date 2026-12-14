@@ -10,7 +10,7 @@ export const BTN = `${BUTTON} ${TOUCH}`
 
 export function Errors({ messages }: { messages: string[] }) {
   return messages.length === 0 ? null : (
-    <span role="alert" className="block text-xs text-rose-400">
+    <span role="alert" className="block text-xs text-err">
       {messages.join(' ; ')}
     </span>
   )
