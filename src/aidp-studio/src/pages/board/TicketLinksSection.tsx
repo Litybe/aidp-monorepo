@@ -29,7 +29,7 @@ export function TicketLinksSection({ ticket }: { ticket: Ticket }) {
   const candidates = linkCandidates(ticket, all)
 
   return (
-    <section className="flex flex-col gap-1" aria-label="Sous-tâches et dépendances">
+    <section className="flex flex-col gap-2" aria-label="Sous-tâches et dépendances">
       <h3 className="border-b border-line pb-1 text-[13px] font-semibold text-ink">Sous-tâches et dépendances</h3>
       {ticket.parent ? (
         <p className={ROW}>

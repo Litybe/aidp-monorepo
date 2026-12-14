@@ -2,7 +2,7 @@
 export function BlockedByBadge({ count }: { count: number }) {
   return (
     <span
-      className="inline-flex h-5 shrink-0 items-center rounded-xs border border-warn/50 bg-warn/10 px-1.5 font-mono text-[10px] font-semibold text-warn"
+      className="inline-flex h-5 shrink-0 items-center rounded-xs border border-accent/50 bg-accent/10 px-1.5 font-mono text-[10px] font-semibold text-accent"
       title="Le dispatch attend que ces tickets soient terminés"
       aria-label={`Bloqué par ${count}`}
     >

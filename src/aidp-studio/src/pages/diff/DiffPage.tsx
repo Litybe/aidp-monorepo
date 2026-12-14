@@ -460,7 +460,7 @@ export default function DiffPage() {
           <span className="font-medium text-err">
             {alertMap.size} fichier{alertMap.size > 1 ? 's' : ''} Unity à vérifier avant fusion
           </span>
-          <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
+          <ul className="mt-1 max-h-20 space-y-0.5 overflow-y-auto font-mono text-[11px]">
             {[...alertMap].map(([path, kinds]) => (
               <li key={path} className="truncate">
                 {path} · {kinds.map((kind) => ALERT_LABELS[kind]).join(' ; ')}
@@ -539,14 +539,14 @@ export default function DiffPage() {
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
           {activeFile ? (
             <>
-              <div className="flex h-9 flex-none items-center gap-2.5 border-b border-line bg-panel px-3 font-mono text-[12.5px]">
+              <div className="flex min-h-9 flex-none flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-line bg-panel px-3 py-1 font-mono text-[12.5px]">
                 <Icon name="file" size={14} className="text-ink-faint" />
                 <span className="min-w-0 truncate text-ink">{activeFile.path}</span>
                 <span className="flex shrink-0 gap-1.5 text-xs tabular-nums">
                   <span className="text-ok">+{activeFile.additions}</span>
                   <span className="text-err">−{activeFile.deletions}</span>
                 </span>
-                <div className="ml-auto flex items-center gap-2">
+                <div className="ml-auto flex max-w-full flex-wrap items-center gap-2 whitespace-nowrap">
                   <div className="inline-flex rounded-sm border border-line bg-canvas p-0.5" role="group" aria-label="Mode d'affichage">
                     <button
                       type="button"

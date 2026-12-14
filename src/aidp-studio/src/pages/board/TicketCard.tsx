@@ -211,7 +211,6 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
         )}
         <RouteBadge route={routeOf(ticket)} />
         {bug ? <BugBadge /> : null}
-        {blockedCount > 0 ? <BlockedByBadge count={blockedCount} /> : null}
         <button
           type="button"
           className={`-mr-0.5 ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink ${open ? 'bg-raised text-ink' : 'opacity-60 group-hover:opacity-100'}`}
@@ -223,6 +222,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
         </button>
       </header>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-[18px] font-mono text-[10.5px] text-ink-faint">
+        {blockedCount > 0 ? <BlockedByBadge count={blockedCount} /> : null}
         {reason ? (
           <Pill tone="warn">{reason}</Pill>
         ) : pill ? (
