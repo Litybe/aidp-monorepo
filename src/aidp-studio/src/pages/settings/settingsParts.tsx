@@ -136,7 +136,7 @@ interface FooterProps {
 /** Sticky bar of a section: unsaved marker, Annuler, Enregistrer, outcome. Put it inside the section's `<form>`. */
 export function SectionFooter({ dirty, pending, error, saved, onCancel, reload = false, blocked = false }: FooterProps) {
   return (
-    <div className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-1 border-t border-line bg-canvas px-1 py-3">
+    <div className="sticky -bottom-3 z-10 md:-bottom-6 -mx-4 flex flex-col gap-1 border-t border-line bg-card px-4 py-3">
       {reload ? (
         <p className="text-xs text-accent" role="status">
           Redémarrage du daemon requis pour appliquer ces réglages.
