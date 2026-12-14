@@ -14,12 +14,15 @@ export const INPUT =
 export const SELECT = `${INPUT} cursor-pointer pr-8`
 
 const BUTTON_BASE =
-  'inline-flex h-7 items-center justify-center gap-1.5 rounded-sm border px-3 text-[13px] font-medium whitespace-nowrap transition-colors duration-120 disabled:pointer-events-none disabled:opacity-40 disabled:text-ink-faint pointer-coarse:min-h-11'
+  'inline-flex h-7 items-center justify-center gap-1.5 rounded-sm border px-3 text-[13px] font-medium whitespace-nowrap transition-colors duration-120 disabled:pointer-events-none disabled:opacity-40 disabled:text-ink-faint pointer-coarse:min-h-11 pointer-coarse:min-w-11'
 export const BUTTON = `${BUTTON_BASE} border-line-strong bg-card text-ink hover:bg-raised`
 export const BUTTON_PRIMARY = `${BUTTON_BASE} border-accent bg-accent text-on-accent hover:brightness-105 active:brightness-95`
 export const BUTTON_SOFT = `${BUTTON_BASE} border-accent/40 bg-accent-soft text-accent hover:bg-accent/25`
 export const BUTTON_DANGER = `${BUTTON_BASE} border-err/50 bg-err/10 text-err hover:bg-err/20`
 export const BUTTON_GHOST = `${BUTTON_BASE} border-transparent bg-transparent text-ink-muted hover:bg-raised hover:text-ink`
+
+/** Text link: 44 px touch target on a coarse pointer, unchanged with a mouse. */
+export const TOUCH_LINK = 'pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center'
 
 /** A small badge without background or border (glyph + label, Direction C). */
 export const PILL = 'inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap'
