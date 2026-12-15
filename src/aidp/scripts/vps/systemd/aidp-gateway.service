@@ -1,0 +1,20 @@
+# Service utilisateur de la gateway aidp (sessions, tickets, Kanban, flows, mémoire).
+# Installé par install-vps.sh dans ~/.config/systemd/user/. Écoute sur 127.0.0.1:3001 ;
+# Tailscale (`tailscale serve --bg 3001`) la publie en HTTPS pour le desk et l'app Android.
+[Unit]
+Description=aidp gateway daemon
+After=network-online.target unity-xvfb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.aidp/aidp.env
+Environment=DISPLAY=:99
+Environment=PATH=%h/.aidp/bin:%h/.local/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=%h/.aidp/bin/aidp gateway serve --bind 127.0.0.1 --port 3001
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

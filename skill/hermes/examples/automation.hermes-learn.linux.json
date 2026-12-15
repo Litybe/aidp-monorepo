@@ -1,0 +1,14 @@
+{
+  "id": "hermes-learn-on-flow-end",
+  "name": "Hermes self-improvement en fin de flow",
+  "description": "Variante Linux (VPS) de automation.hermes-learn.json : à chaque flow.ended (sauf aborted / flow-doctor), rétrospective Hermes (profil aidp-ro) sur les artefacts Vault du ticket, patchs des skills partagées via skill_manage. Rapport : <vault>/Reports/hermes-learn/. Remplacer /home/aidp par le dossier personnel de l'utilisateur.",
+  "enabled": true,
+  "trigger": { "kind": "event", "on": ["flow.ended"] },
+  "action": {
+    "kind": "command",
+    "program": "python3",
+    "args": ["/home/aidp/AIDP/skill/hermes/aidp_flow_learn.py"],
+    "cwd": "/home/aidp/AIDP/Vault",
+    "timeoutSeconds": 2700
+  }
+}

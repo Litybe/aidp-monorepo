@@ -1,0 +1,13 @@
+# Écran virtuel :99 pour l'éditeur Unity (pas de GPU : rendu OpenGL logiciel Mesa llvmpipe),
+# avec un gestionnaire de fenêtres léger pour que l'éditeur reste utilisable par VNC.
+[Unit]
+Description=Écran virtuel :99 (Xvfb + openbox) pour Unity
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c '/usr/bin/Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp & sleep 2; DISPLAY=:99 exec /usr/bin/openbox'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

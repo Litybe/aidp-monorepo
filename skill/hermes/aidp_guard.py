@@ -102,6 +102,8 @@ def _allowed_ro_roots(cwd: str) -> list[str]:
         os.environ.get("TEMP", ""),
         os.environ.get("TMP", ""),
         os.path.join(home, "AppData", "Local", "hermes", "cache"),
+        os.path.join(os.environ.get("HERMES_HOME", ""), "cache") if os.environ.get("HERMES_HOME") else "",
+        os.path.join(home, ".hermes", "cache"),
         os.path.join(home, "AppData", "Local", "Temp"),
         "/tmp",
     ]

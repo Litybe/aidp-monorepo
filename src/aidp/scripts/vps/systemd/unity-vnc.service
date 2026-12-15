@@ -1,0 +1,12 @@
+# VNC à la demande sur l'écran :99, lié à 127.0.0.1 seulement : on y accède par un tunnel SSH
+# (ssh -L 5900:127.0.0.1:5900 <vps>) ou par Tailscale (tailscale serve --tcp 5900 5900).
+# Démarrer : systemctl --user start unity-vnc ; arrêter : systemctl --user stop unity-vnc.
+[Unit]
+Description=VNC sur l'écran :99 (à la demande)
+After=unity-xvfb.service
+Requires=unity-xvfb.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/x11vnc -display :99 -localhost -rfbport 5900 -rfbauth %h/.vnc/passwd -forever -shared -noxdamage
+Restart=on-failure

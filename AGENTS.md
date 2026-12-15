@@ -33,3 +33,13 @@ Monorepo-level rules only. Each sub-project has its own AGENTS.md, loaded when y
 - The daemon reads `D:\AIDP\skill` after a merge plus `git pull --ff-only` there.
 - On this Windows host, prefix `gh` with `PATH="/d/Program Files/Git/cmd:$PATH"` (otherwise
   `git.exe: Access is denied`).
+
+## Linux VPS
+
+On the Linux VPS (`src/aidp/scripts/vps/README.md`), the Windows paths above do not exist:
+- monorepo `~/AIDP`, skill `~/AIDP/skill`, binary `~/.aidp/bin/aidp`, vault `~/AIDP/Vault`,
+  flow worktrees under `~/wt`, all variables in `~/.aidp/aidp.env`;
+- `gh` and `git` run as they are, with no `PATH` prefix; scripts are bash, never PowerShell;
+- the gateway is the `aidp-gateway` systemd user service (`systemctl --user restart aidp-gateway`);
+- the Unity editor runs on the virtual display `:99` (`unity-editor` service): no `flow unity-focus`
+  and no PlayMode scenario runs there.

@@ -46,6 +46,10 @@ Jira, Confluence, Sonar, CI, Teams, Mongo, SQS, Datadog, deployment, Codex or Co
   `~/.aidp/config.json` (vault, `ci.enabled: false`) stay on C:, because Claude Code and aidp read
   them only there.
 - Setup: `setup-gamedev.ps1` (`/pipeline-setup-gamedev-v7`). It builds and installs nothing.
+- Linux VPS variant: `setup-gamedev.sh`. Paths there: skill `~/AIDP/skill`, binary `~/.aidp/bin`,
+  vault `~/AIDP/Vault`, worktrees `~/wt`; variables in `~/.aidp/aidp.env`, loaded by `~/.bashrc`
+  and the `aidp-gateway` service. On Linux, ignore the `D:\`, `W:/`, `aidp.exe` and PowerShell forms
+  of this skill and use the bash forms (`src/aidp/scripts/vps/README.md`).
 
 ## Prerequisites
 

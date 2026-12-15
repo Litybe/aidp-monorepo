@@ -44,7 +44,16 @@ def _resolve_vault() -> Path:
 VAULT = _resolve_vault()
 PIPELINES = VAULT / "Pipelines"
 REPORT_DIR = VAULT / "Reports" / "hermes-learn"
-LOCK = Path(os.environ.get("LOCALAPPDATA", "C:/Users/Litybe/AppData/Local")) / "hermes" / "cache" / "aidp_flow_learn.lock"
+def _hermes_home() -> Path:
+    """`HERMES_HOME`, sinon `%LOCALAPPDATA%\\hermes` (Windows), sinon `~/.hermes` (Linux, macOS)."""
+    if os.environ.get("HERMES_HOME"):
+        return Path(os.environ["HERMES_HOME"])
+    if os.environ.get("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "hermes"
+    return Path.home() / ".hermes"
+
+
+LOCK = _hermes_home() / "cache" / "aidp_flow_learn.lock"
 LEDGER = REPORT_DIR / "_ledger.jsonl"
 
 PROFILE = os.environ.get("AIDP_LEARN_PROFILE", "aidp-ro")

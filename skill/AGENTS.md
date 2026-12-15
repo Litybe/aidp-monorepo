@@ -30,6 +30,7 @@ Three repositories make the pipeline:
 | `hooks/` | Hook examples merged by `aidp setup merge-hooks` |
 | `docs/agents-reference.md` | The full reference |
 | `setup-gamedev.ps1` | What `/pipeline-setup-gamedev-v7` runs (gamedev profile, Windows) |
+| `setup-gamedev.sh` | The same setup on a Linux VPS (`src/aidp/scripts/vps/README.md`) |
 
 ## Gamedev profile
 

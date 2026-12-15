@@ -8,7 +8,8 @@ Faire tourner les stages AIDP sur Hermes Agent (`runner: hermes`) avec un profil
 | `aidp_flow_learn.py` | Rétrospective Hermes en fin de flow, patch des skills partagées |
 | `examples/hermes-profiles.example.yaml` | Délégation `profile_routes` (default) et `model_map` (workers), hook |
 | `examples/aidp-config.hermes.example.json` | Providers `hermes-*` et règles de routage de `~/.aidp/config.json` |
-| `examples/automation.hermes-learn.json` | Automation gateway `flow.ended` → `aidp_flow_learn.py` |
+| `examples/automation.hermes-learn.json` | Automation gateway `flow.ended` → `aidp_flow_learn.py` (Windows) |
+| `examples/automation.hermes-learn.linux.json` | La même automation sur Linux (VPS) |
 | `test_aidp_guard.py`, `test_aidp_flow_learn.py` | `python skill/hermes/test_<x>.py` |
 
 ## Profils
@@ -72,3 +73,32 @@ Installation : `aidp gateway automations add skill/hermes/examples/automation.he
 Le repli de route ne juge pas la qualité : une règle médiocre rendue proprement par le modèle gratuit est gardée. Relire les rapports du Vault ; annuler via l'historique du curator ou une sauvegarde de `skills/`.
 
 Autres variables : `AIDP_LEARN_PROFILE` (`aidp-ro`), `AIDP_LEARN_REASONING` (`medium`), `AIDP_LEARN_MAX_TURNS` (`40`), `AIDP_LEARN_RUN_BUDGET` (`1200` s), `AIDP_LEARN_SKIP_FLOWS` (`flow-doctor`), `AIDP_HERMES_BIN`.
+
+## Linux (VPS)
+
+Sur un VPS Linux (`src/aidp/scripts/vps/README.md`), seuls les chemins changent :
+
+- `HERMES_HOME` vaut `~/.hermes` par défaut. `aidp_flow_learn.py` y met son verrou (`cache/`) et `aidp_guard.py` autorise l'écriture dans `~/.hermes/cache`.
+- Le garde-fou lit ses racines dans `~/.aidp/aidp.env` (chargé par `~/.bashrc` et par le service `aidp-gateway`), par exemple :
+
+  ```sh
+  AIDP_GUARD_VAULT=/home/<user>/AIDP/Vault
+  AIDP_GUARD_WORKTREE_ROOT=/home/<user>/wt
+  AIDP_GUARD_EDITOR_ROOT=/home/<user>/projects/<jeu>
+  ```
+
+- Dans les profils Hermes, le hook pointe vers le clone Linux : `command: /home/<user>/AIDP/skill/hermes/aidp_guard.py` (et non `D:/AIDP/...`). Le script doit être exécutable (`chmod +x`).
+- Skills partagées : un lien symbolique remplace la jonction Windows.
+
+  ```sh
+  h="${HERMES_HOME:-$HOME/.hermes}"
+  for p in aidp-ro aidp-worktree aidp-editor aidp-art; do
+    mv "$h/profiles/$p/skills" "$h/profiles/$p/skills.bak-pre-link"
+    ln -s "$h/skills" "$h/profiles/$p/skills"
+    hermes -p "$p" config set curator.enabled false
+  done
+  ```
+
+- Automation de fin de flow : `aidp gateway automations add skill/hermes/examples/automation.hermes-learn.linux.json`, après avoir remplacé `/home/aidp` par le dossier personnel.
+- Le profil `aidp-editor` parle à l'éditeur ouvert sur l'écran virtuel `:99` (service `unity-editor`). Les scénarios PlayMode ne se jouent pas sur le VPS : le flow `game-test-code` se lance depuis le PC.
+- Tests des scripts sous Linux : `python3 skill/hermes/test_aidp_guard.py` et `python3 skill/hermes/test_aidp_flow_learn.py`.

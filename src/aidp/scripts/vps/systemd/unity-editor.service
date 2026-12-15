@@ -1,0 +1,20 @@
+# Éditeur Unity ouvert en permanence sur le projet du jeu, sur l'écran virtuel :99.
+# Les chemins viennent de ~/.aidp/aidp.env : UNITY_EDITOR (binaire) et UNITY_PROJECT (projet).
+# Pas de -batchmode : la gateway et le profil Hermes aidp-editor parlent à l'éditeur ouvert
+# (heartbeat, compilation, unity-mcp). Les scénarios PlayMode ne se jouent pas sur le VPS.
+[Unit]
+Description=Éditeur Unity (projet du jeu) sur l'écran :99
+After=unity-xvfb.service
+Requires=unity-xvfb.service
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.aidp/aidp.env
+Environment=DISPLAY=:99
+ExecStart=/bin/sh -c 'exec "$UNITY_EDITOR" -projectPath "$UNITY_PROJECT"'
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

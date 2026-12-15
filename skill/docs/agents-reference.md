@@ -1208,6 +1208,13 @@ the user PATH when missing, merges the Stop hook into `~/.claude/settings.json`,
 `<project>\.claude\` with `-Project`, then runs `aidp validate --all`, `aidp flow validate` and
 `aidp doctor`. Then `/pipeline-doctor-v7`.
 
+**Linux (VPS):** `setup-gamedev.sh [--vault ~/AIDP/Vault] [--project <jeu>] [--aidp-bin ~/.aidp/bin]
+[--worktree-root ~/wt]` does the same six steps. The variables go into `~/.aidp/aidp.env`, which
+`~/.bashrc` and the `aidp-gateway` systemd user service load. The binary is `~/.aidp/bin/aidp`,
+built and installed by `src/aidp/bootstrap.sh`. In the table below, read `~/.aidp/bin` for
+`D:\AIDP\bin` and `setup-gamedev.sh` for `setup-gamedev.ps1`. The whole server setup is in
+`src/aidp/scripts/vps/README.md`.
+
 **Update:** build the aidp repository, copy the new `aidp.exe` into `D:\AIDP\bin`, then open a new
 session. A cargo build alone does not change the `aidp` on PATH. On Windows, an `aidp` still in use
 (another session, the gateway, a hook) makes the copy fail: close it first.
