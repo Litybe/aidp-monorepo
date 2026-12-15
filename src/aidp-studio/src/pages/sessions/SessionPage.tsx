@@ -21,7 +21,7 @@ import { Icon } from '../../components/ui/Icon'
 import { Markdown, renderInline } from '../issue/markdown'
 import { ChatImage } from './ChatImage'
 import { QuestionForm } from '../issue/SessionPanel'
-import { useSessionStream } from '../issue/stream'
+import { groupByParent, groupByProvider, useSessionStream } from '../issue/stream'
 import { useDaemonTerminals } from '../../api/terminals'
 import { SessionTerminal } from './SessionTerminal'
 import { queryKeys } from '../../api/queries'
@@ -107,7 +107,7 @@ export function blocksOf(lines: readonly StreamLine[]): Block[] {
 
 const firstLine = (block: Block): StreamLine | undefined => (block.type === 'line' ? block.line : block.items[0]?.line)
 
-const Message = memo(function Message({ line, sessionId, agent }: { line: StreamLine; sessionId: string; agent: string }) {
+const Message = memo(function Message({ line, sessionId, agent, kids }: { line: StreamLine; sessionId: string; agent: string; kids?: StreamLine[] | undefined }) {
   switch (line.kind) {
     case 'image':
       return (
@@ -124,7 +124,13 @@ const Message = memo(function Message({ line, sessionId, agent }: { line: Stream
         </li>
       )
     case 'tool':
-      if (line.tool?.role === 'agent') return <SubAgentLine line={line} tool={line.tool} agent={agent} />
+      if (line.tool?.role === 'agent') {
+        return (
+          <SubAgentLine line={line} tool={line.tool} agent={agent} sessionId={sessionId}>
+            {kids?.length ? kids.map((kid) => <Message key={kid.id} line={kid} sessionId={sessionId} agent={agent} />) : null}
+          </SubAgentLine>
+        )
+      }
       return line.tool ? <ToolLine line={line} tool={line.tool} /> : <li className="truncate font-mono text-xs text-ink-muted">{`› ${line.text}`}</li>
     case 'question':
       return <li className="text-xs text-accent">{`? ${line.text}`}</li>
@@ -224,6 +230,8 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
   const modelChoices = defaults?.models ?? []
   const currentChoice = modelChoices.find((choice) => choice.id === model)
   const effortChoices = currentChoice?.efforts ?? modelChoices[0]?.efforts ?? []
+  const wantedEffort = effort ?? currentChoice?.defaultEffort ?? ''
+  const shownEffort = effortChoices.includes(wantedEffort) ? wantedEffort : ''
   const changeModel = (patch: { model?: string; effort?: string }) => {
     apiPost(routes.sessionModel(sessionId), patch)
       .then(() => {
@@ -429,11 +437,20 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
                 onChange={(event) => event.target.value && changeModel({ model: event.target.value })}
               >
                 {currentChoice ? null : <option value="">{model ?? 'Modèle par défaut'}</option>}
-                {modelChoices.map((choice) => (
-                  <option key={choice.id} value={choice.id}>
-                    {choice.label || choice.id}
-                  </option>
-                ))}
+                {(groupByProvider(modelChoices) ?? [{ provider: '', choices: modelChoices }]).map((group) => {
+                  const options = group.choices.map((choice) => (
+                    <option key={choice.id} value={choice.id}>
+                      {choice.label || choice.id}
+                    </option>
+                  ))
+                  return group.provider ? (
+                    <optgroup key={group.provider} label={group.provider}>
+                      {options}
+                    </optgroup>
+                  ) : (
+                    options
+                  )
+                })}
               </select>
             ) : null}
             {effortChoices.length > 0 ? (
@@ -442,10 +459,10 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
                 title="Changer l'effort de raisonnement"
                 className="h-7 rounded-sm border border-line bg-canvas px-1 text-xs text-ink-muted pointer-coarse:h-11"
                 disabled={!replyable}
-                value={effort && effortChoices.includes(effort) ? effort : ''}
+                value={shownEffort}
                 onChange={(event) => event.target.value && changeModel({ effort: event.target.value })}
               >
-                {effort && effortChoices.includes(effort) ? null : <option value="">Effort</option>}
+                {shownEffort ? null : <option value="">Effort</option>}
                 {effortChoices.map((level) => (
                   <option key={level} value={level}>
                     {level}
@@ -708,7 +725,8 @@ export function SessionConversation({
   const canPlan = launchDefaults ? launchDefaults.permissionModes.includes('plan') : session.provider !== 'hermes' && session.provider !== 'antigravity'
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
   const hasMeta = Boolean(git?.branch || git?.ci || git?.pr) || hasActivity
-  const blocks = blocksOf(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
+  const grouped = groupByParent(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
+  const blocks = blocksOf(grouped.roots)
   return (
     <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
@@ -803,7 +821,7 @@ export function SessionConversation({
                 return (
                   <Fragment key={first?.id ?? index}>
                     {speaks ? <Speaker agent={agent} model={model} /> : null}
-                    {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} />}
+                    {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} />}
                     {isUser ? (
                       <li className="mt-1! flex justify-end gap-1.5">
                         <button
@@ -884,7 +902,7 @@ export function SessionConversation({
         <FeedbackLine feedback={interrupt.feedback} />
         <FeedbackLine feedback={fork.feedback} />
       </div>
-      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={session.effort ?? null} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel

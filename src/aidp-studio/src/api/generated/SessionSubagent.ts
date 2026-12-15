@@ -27,4 +27,8 @@ model: string | null,
 /**
  * Reasoning effort of the sub-agent, when known.
  */
-effort: string | null, };
+effort: string | null, 
+/**
+ * Live transcript file of the sub-agent (Hermes `live_transcripts`), when known.
+ */
+transcriptPath: string | null, };
