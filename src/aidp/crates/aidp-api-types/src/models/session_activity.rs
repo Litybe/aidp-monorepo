@@ -21,6 +21,9 @@ pub struct SessionSubagent {
     /// Reasoning effort of the sub-agent, when known.
     #[serde(default)]
     pub effort: Option<String>,
+    /// Live transcript file of the sub-agent (Hermes `live_transcripts`), when known.
+    #[serde(default)]
+    pub transcript_path: Option<String>,
 }
 
 /// A workflow run launched by the session that is still running.

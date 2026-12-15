@@ -15,6 +15,7 @@ import { minRemaining, percentLabel } from '../../lib/quotas'
 import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
 import { MODE_LABELS, type PermissionMode } from './chatCapabilities'
+import { groupByProvider } from '../issue/stream'
 import { openSessionInWorkspace } from './sessionMeta'
 
 /** A started session, or a queue entry (`status: "queued"`) when the project is busy. */
@@ -277,11 +278,20 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
               }}
             >
               <option value="">Par défaut</option>
-              {catalog.map((choice) => (
-                <option key={choice.id} value={choice.id}>
-                  {modelLabel(choice)}
-                </option>
-              ))}
+              {(groupByProvider(catalog) ?? [{ provider: '', choices: catalog }]).map((group) => {
+                const options = group.choices.map((choice) => (
+                  <option key={choice.id} value={choice.id}>
+                    {modelLabel(choice)}
+                  </option>
+                ))
+                return group.provider ? (
+                  <optgroup key={group.provider} label={group.provider}>
+                    {options}
+                  </optgroup>
+                ) : (
+                  options
+                )
+              })}
             </select>
           </label>
         ) : null}

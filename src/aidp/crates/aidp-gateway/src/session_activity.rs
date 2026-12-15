@@ -54,6 +54,7 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                         parent_id,
                         model: opt_str(input, "model"),
                         effort: opt_str(input, "effort"),
+                        transcript_path: None,
                     }),
                     "delegate_task" => {
                         let tasks = input.get("tasks").and_then(Value::as_array);
@@ -73,6 +74,7 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                                     .or_else(|| resolved.and_then(|r| r.model.clone())),
                                 effort: opt_str(task, "effort")
                                     .or_else(|| resolved.and_then(|r| r.effort.clone())),
+                                transcript_path: None,
                             });
                         }
                     }
