@@ -21,7 +21,8 @@ import { Icon } from '../../components/ui/Icon'
 import { Markdown, renderInline } from '../issue/markdown'
 import { ChatImage } from './ChatImage'
 import { QuestionForm } from '../issue/SessionPanel'
-import { groupByParent, groupByProvider, useSessionStream } from '../issue/stream'
+import { groupByParent, useSessionStream } from '../issue/stream'
+import { ModelEffortPicker } from './ModelEffortPicker'
 import { useDaemonTerminals } from '../../api/terminals'
 import { SessionTerminal } from './SessionTerminal'
 import { queryKeys } from '../../api/queries'
@@ -432,47 +433,16 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
               {model && !currentChoice ? <span className="truncate">{model}</span> : null}
             </span>
             {modelChoices.length > 0 ? (
-              <select
-                aria-label="Modèle"
-                title="Changer de modèle en cours de conversation"
-                className="h-7 max-w-44 rounded-sm border border-line bg-canvas px-1 text-xs text-ink-muted pointer-coarse:h-11"
+              <ModelEffortPicker
+                choices={modelChoices}
+                modelId={currentChoice ? currentChoice.id : null}
+                fallbackLabel={model ?? 'Modèle par défaut'}
+                efforts={effortChoices}
+                effort={shownEffort}
                 disabled={!replyable}
-                value={currentChoice ? currentChoice.id : ''}
-                onChange={(event) => event.target.value && changeModel({ model: event.target.value })}
-              >
-                {currentChoice ? null : <option value="">{model ?? 'Modèle par défaut'}</option>}
-                {(groupByProvider(modelChoices) ?? [{ provider: '', choices: modelChoices }]).map((group) => {
-                  const options = group.choices.map((choice) => (
-                    <option key={choice.id} value={choice.id}>
-                      {choice.label || choice.id}
-                    </option>
-                  ))
-                  return group.provider ? (
-                    <optgroup key={group.provider} label={group.provider}>
-                      {options}
-                    </optgroup>
-                  ) : (
-                    options
-                  )
-                })}
-              </select>
-            ) : null}
-            {effortChoices.length > 0 ? (
-              <select
-                aria-label="Effort"
-                title="Changer l'effort de raisonnement"
-                className="h-7 rounded-sm border border-line bg-canvas px-1 text-xs text-ink-muted pointer-coarse:h-11"
-                disabled={!replyable}
-                value={shownEffort}
-                onChange={(event) => event.target.value && changeModel({ effort: event.target.value })}
-              >
-                {shownEffort ? null : <option value="">Effort</option>}
-                {effortChoices.map((level) => (
-                  <option key={level} value={level}>
-                    {level}
-                  </option>
-                ))}
-              </select>
+                onChangeModel={(id) => changeModel({ model: id })}
+                onChangeEffort={(level) => changeModel({ effort: level })}
+              />
             ) : null}
             {replyable ? (
               <>

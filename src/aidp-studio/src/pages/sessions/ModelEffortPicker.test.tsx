@@ -1,0 +1,64 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { ModelEffortPicker } from './ModelEffortPicker'
+
+const flat = [
+  { id: 'sonnet', label: 'Sonnet', efforts: ['low', 'high'] },
+  { id: 'opus', label: 'Opus', efforts: ['low', 'high'] },
+]
+const hermes = [
+  { id: 'anthropic:opus', label: 'Opus', efforts: [] },
+  { id: 'openai:gpt', label: 'GPT', efforts: [] },
+]
+
+function setup(choices = flat, efforts: string[] = ['low', 'high']) {
+  const onChangeModel = vi.fn()
+  const onChangeEffort = vi.fn()
+  render(<ModelEffortPicker choices={choices} modelId={choices[0]!.id} efforts={efforts} effort="high" onChangeModel={onChangeModel} onChangeEffort={onChangeEffort} />)
+  const trigger = screen.getByRole('button', { name: "Changer de modèle et d'effort" })
+  return { trigger, onChangeModel, onChangeEffort }
+}
+
+describe('ModelEffortPicker', () => {
+  it('shows model and effort, opens and closes the card', () => {
+    const { trigger } = setup()
+    expect(trigger.textContent).toContain('Sonnet')
+    expect(trigger.textContent).toContain('high')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(trigger)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('selects a model and closes', () => {
+    const { trigger, onChangeModel } = setup()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Opus' }))
+    expect(onChangeModel).toHaveBeenCalledWith('opus')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('selects an effort', () => {
+    const { trigger, onChangeEffort } = setup()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'low' }))
+    expect(onChangeEffort).toHaveBeenCalledWith('low')
+  })
+
+  it('groups Hermes models by provider and hides effort without levels', () => {
+    const { trigger } = setup(hermes, [])
+    fireEvent.click(trigger)
+    expect(screen.getByText('anthropic')).toBeTruthy()
+    expect(screen.getByText('openai')).toBeTruthy()
+    expect(screen.queryByText('Effort')).toBeNull()
+  })
+
+  it('closes on Escape', () => {
+    const { trigger } = setup()
+    fireEvent.click(trigger)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
