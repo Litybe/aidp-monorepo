@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StreamLine } from '../../api/types'
-import { effortOfEvent, groupByParent, groupByProvider, linesOfEvent, liveTranscriptsOf, StreamBuffer } from './stream'
+import { effortOfEvent, groupByParent, groupByProvider, linesOfEvent, liveTranscriptsOf, modelOfEvent, StreamBuffer } from './stream'
 
 const agentLine = (id: number, toolId: string): StreamLine => ({ id, kind: 'tool', text: 'Task', tool: { id: toolId, name: 'Task', role: 'agent', label: '', inputText: '' } })
 
@@ -38,6 +38,14 @@ describe('groupByProvider', () => {
   })
   it('returns null when no id has a provider', () => {
     expect(groupByProvider([{ id: 'opus' }, { id: 'sonnet' }])).toBeNull()
+  })
+})
+
+describe('modelOfEvent', () => {
+  it('reads model from model and init events', () => {
+    expect(modelOfEvent({ event: { kind: 'model', model: 'opus' } })).toBe('opus')
+    expect(modelOfEvent({ event: { kind: 'system', subtype: 'init', model: 'sonnet' } })).toBe('sonnet')
+    expect(modelOfEvent({ event: { kind: 'text', model: 'opus' } })).toBeNull()
   })
 })
 

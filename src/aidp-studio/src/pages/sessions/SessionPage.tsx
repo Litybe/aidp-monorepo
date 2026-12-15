@@ -233,10 +233,14 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
   const wantedEffort = effort ?? currentChoice?.defaultEffort ?? ''
   const shownEffort = effortChoices.includes(wantedEffort) ? wantedEffort : ''
   const changeModel = (patch: { model?: string; effort?: string }) => {
-    apiPost(routes.sessionModel(sessionId), patch)
-      .then(() => {
+    apiPost<{ sessionId?: string }>(routes.sessionModel(sessionId), patch)
+      .then((res) => {
         void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
         void queryClient.invalidateQueries({ queryKey: f1Keys.session(sessionId) })
+        if (res.sessionId && res.sessionId !== sessionId) {
+          if (onSwitchSession) onSwitchSession(res.sessionId)
+          else return navigate({ to: '/sessions/$id', params: { id: res.sessionId } })
+        }
       })
       .catch((error: unknown) => showToast(`Changement de modèle impossible : ${error instanceof Error ? error.message : String(error)}`))
   }
@@ -704,6 +708,7 @@ export function SessionConversation({
   }, [hasActivity])
   const stream = useSessionStream(id, session !== undefined)
   const [pending, setPending] = useState<Pending[]>([])
+  useEffect(() => setPending([]), [id])
   const merged = withPending(stream.lines, pending)
   const streamUsers = stream.lines.filter((line) => line.kind === 'user').length
   const list = useRef<HTMLDivElement>(null)

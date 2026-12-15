@@ -107,8 +107,6 @@ impl SessionManager {
                 text: text.unwrap_or_default().to_string(),
                 attachments: images.len(),
             };
-            // Shown first: the checkpoint and the send can take seconds.
-            self.push_event(id, &live, serde_json::to_value(event)?);
             let inline: Vec<crate::session_images::InlineImage> = images
                 .iter()
                 .map(|image| crate::session_images::InlineImage {
@@ -116,9 +114,6 @@ impl SessionManager {
                     data_base64: image.data_base64.clone(),
                 })
                 .collect();
-            if !inline.is_empty() {
-                self.push_images(id, &live, None, None, &inline, "");
-            }
             if let Err(error) = crate::session_checkpoints::create_checkpoint(
                 Path::new(&rec.cwd),
                 id,
@@ -136,6 +131,11 @@ impl SessionManager {
                     json!({ "kind": SessionEventKind::Error, "text": error.to_string() }),
                 );
                 return Err(error);
+            }
+            // Persisted only after a successful send: no ghost message on error.
+            self.push_event(id, &live, serde_json::to_value(event)?);
+            if !inline.is_empty() {
+                self.push_images(id, &live, None, None, &inline, "");
             }
             return Ok(());
         }

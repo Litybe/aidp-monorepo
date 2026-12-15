@@ -84,10 +84,11 @@ export function resultOfEvent(data: unknown): { id: string; result: NonNullable<
   return { id, result: { text: clip(text, RESULT_CHARS), isError: event['isError'] === true } }
 }
 
-/** Model id of a recorded `system` `init` frame (what the agent really runs, e.g. `claude-sonnet-5-5`), else null. */
+/** Model id of a recorded `system` `init` or `model` frame (what the agent really runs, e.g. `claude-sonnet-5-5`), else null. */
 export function modelOfEvent(data: unknown): string | null {
   const event = asRecord(asRecord(data)?.['event'])
-  return event?.['kind'] === 'system' && event['subtype'] === 'init' ? stringOf(event['model']) || null : null
+  const carries = event?.['kind'] === 'model' || (event?.['kind'] === 'system' && event['subtype'] === 'init')
+  return carries ? stringOf(event?.['model']) || null : null
 }
 
 /** Reasoning effort carried by a recorded `system` `init` or `model` frame, else null. */
