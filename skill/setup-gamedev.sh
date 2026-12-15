@@ -218,7 +218,17 @@ else
     done
     ok "$command_count commande(s) dans $commands_dir"
     for name in $read_only_agents; do backup_file "$agents_dir/$name" agents; done
-    "$aidp" setup agents --dest "$agents_dir" --force >/dev/null || { fail 'aidp setup agents a échoué'; exit 1; }
+    # `aidp setup agents` lit les personas sources dans ~/.claude/agents : on lui donne un HOME
+    # temporaire qui pointe vers les agents du projet, pour ne jamais toucher ~/.claude/agents.
+    persona_home="$(mktemp -d)"
+    mkdir -p "$persona_home/.claude"
+    ln -s "$agents_dir" "$persona_home/.claude/agents"
+    if ! HOME="$persona_home" "$aidp" setup agents --dest "$agents_dir" --force --no-vault >/dev/null; then
+        rm -rf "$persona_home"
+        fail 'aidp setup agents a échoué'
+        exit 1
+    fi
+    rm -rf "$persona_home"
     ok "agents aidp-<role>-ro générés dans $agents_dir"
     if [ "$changed" -gt 0 ]; then
         ok "$changed fichier(s) copié(s) ; les versions remplacées sont dans $backup_dir"
@@ -227,17 +237,40 @@ fi
 
 # 6. Validation et doctor
 section '6/6  Validation et doctor'
-"$aidp" validate --all >/dev/null || { fail 'aidp validate --all a échoué : lance-le pour le détail'; exit 1; }
-ok 'aidp validate --all : tous les templates sont valides'
+# Seuls des providers pas encore déclarés (hermes-* avant la configuration de Hermes) : WARN.
+only_missing_providers() {
+    printf '%s\n' "$1" | grep -v -e '^Error: ' -e '^$' | grep -qv 'unknown provider' && return 1
+    printf '%s' "$1" | grep -q 'unknown provider'
+}
+missing_providers=0
+if validate_output="$("$aidp" validate --all 2>&1)"; then
+    ok 'aidp validate --all : tous les templates sont valides'
+elif only_missing_providers "$validate_output"; then
+    missing_providers=1
+    warn "providers absents de $aidp_config : $(printf '%s' "$validate_output" | grep -o 'unknown provider `[^`]*`' | sort -u | tr '\n' ' ')"
+    warn 'déclare-les (skill/hermes/README.md, examples/aidp-config.hermes.example.json), puis relance ce script'
+else
+    printf '%s\n' "$validate_output"
+    fail 'aidp validate --all a échoué (détail ci-dessus)'
+    exit 1
+fi
 flow_names=''
 for flow in "$skill_root"/templates/flows/*.yaml; do
-    "$aidp" flow validate "$flow" >/dev/null || { fail "flow $(basename "$flow") invalide : lance aidp flow validate dessus pour le détail"; exit 1; }
+    if ! flow_output="$("$aidp" flow validate "$flow" 2>&1)"; then
+        if [ "$missing_providers" -eq 1 ] && only_missing_providers "$flow_output"; then
+            continue
+        fi
+        printf '%s\n' "$flow_output"
+        fail "flow $(basename "$flow") invalide (détail ci-dessus)"
+        exit 1
+    fi
     flow_names="$flow_names $(basename "$flow" .yaml)"
 done
 ok "flows valides :$flow_names"
 doctor_args=(doctor --format json-compact)
 if [ -n "$project" ]; then doctor_args+=(--workspace-root "$project"); fi
-failed_count="$("$aidp" "${doctor_args[@]}" | python3 -c '
+doctor_json="$("$aidp" "${doctor_args[@]}" || true)"
+failed_count="$(printf '%s' "$doctor_json" | python3 -c '
 import json, sys
 ignored = set(sys.argv[1].split())
 failed = 0
@@ -254,11 +287,11 @@ print(failed)
 ' "$ignored_checks")"
 
 printf '\n'
-if [ "$failed_count" = "0" ]; then
+if [ "$failed_count" = "0" ] && [ "$missing_providers" -eq 0 ]; then
     printf 'Setup gamedev terminé. Ouvre un nouveau terminal (source ~/.bashrc) ou une nouvelle session,\n'
     printf 'puis redémarre la gateway : systemctl --user restart aidp-gateway\n'
     exit 0
 fi
-printf 'Setup gamedev terminé avec %s contrôle(s) en échec, listés ci-dessus.\n' "$failed_count"
+printf 'Setup gamedev terminé avec %s contrôle(s) en échec et des providers à déclarer, listés ci-dessus.\n' "$failed_count"
 printf 'Ouvre un nouveau terminal, corrige-les, puis relance ce script.\n'
 exit 1

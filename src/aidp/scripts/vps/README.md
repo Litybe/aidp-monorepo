@@ -61,6 +61,14 @@ Toutes les variables sont dans `~/.aidp/aidp.env` : `AIDP_SKILL_ROOT`, `AIDP_GAT
    Sur le VPS : `DISPLAY=:99 unityhub &`. Connecte-toi et ajoute une licence Personal.
    Si l'installation headless de l'éditeur a échoué, installe la version du projet depuis Unity Hub.
 6. **Éditeur.** Lance `systemctl --user start unity-editor`, puis `systemctl --user stop unity-vnc`.
+7. **Relance `skill/setup-gamedev.sh --project <jeu>`.** Au premier passage, le script signale les providers
+   `hermes-*` pas encore déclarés : ils le sont à l'étape 4. `aidp doctor` signale aussi trois contrôles rouges
+   sur une machine neuve :
+   - `agents` et `agent_toolsets` lisent `~/.claude/agents`, qui est vide. Les agents sont dans
+     `<jeu>/.claude/agents`. Copie-les dans `~/.claude/agents` si tu veux que ces deux contrôles passent au vert.
+   - `providers: claude` signale que le binaire `claude` est introuvable. Installe Claude Code
+     (`npm i -g @anthropic-ai/claude-code`), ou retire le provider `claude` de `~/.aidp/config.json` et
+     des règles de routage si tu n'utilises que Hermes.
 
 ## Exploitation
 
