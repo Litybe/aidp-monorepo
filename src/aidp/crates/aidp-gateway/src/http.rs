@@ -3854,6 +3854,7 @@ fn route(
                 }
                 let rec = app.sessions.get(id).unwrap_or(rec);
                 let mut switched = false;
+                let mut new_id = id.to_string();
                 if rec.status.is_live() && rec.session_id_for_resume().is_some() {
                     if let Err(error) = app.sessions.cancel(id) {
                         return Ok(api_err(error));
@@ -3883,14 +3884,15 @@ fn route(
                         mcp_config_id: rec.mcp_config_id.clone(),
                         ..Default::default()
                     };
-                    if let Err(error) = app.sessions.start(start_req) {
-                        return Ok(api_err(error));
+                    match app.sessions.start(start_req) {
+                        Ok(launched) => new_id = launched.id().to_string(),
+                        Err(error) => return Ok(api_err(error)),
                     }
                     switched = true;
                 }
                 Reply::Json(
                     HTTP_OK,
-                    json!({ "sessionId": id, "model": rec.model, "effort": rec.effort, "restarted": switched }),
+                    json!({ "sessionId": new_id, "model": rec.model, "effort": rec.effort, "restarted": switched }),
                 )
             }
         },
