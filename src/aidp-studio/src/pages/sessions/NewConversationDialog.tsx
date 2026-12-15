@@ -56,6 +56,20 @@ export function defaultBranch(now = new Date()): string {
   return `session/${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`
 }
 
+const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude', antigravity: 'Antigravity', hermes: 'Hermes' }
+
+/** `Claude (CLI claude)`: the provider name and the CLI behind it. */
+function providerLabel(id: string): string {
+  const name = PROVIDER_NAMES[id]
+  return name ? `${name} (CLI ${id})` : id
+}
+
+/** A model id carrying a `provider/model` prefix (Hermes) stays visible next to its label. */
+function modelLabel(choice: { id: string; label: string }): string {
+  if (choice.label && choice.label !== choice.id && choice.id.includes('/') && !choice.label.includes(choice.id)) return `${choice.label} (${choice.id})`
+  return choice.label || choice.id
+}
+
 /** « Nouvelle conversation »: any LLM provider, a first message, then the chat page. */
 export default function NewConversationDialog({ onClose }: { onClose: () => void }) {
   const [last] = useState(recall)
@@ -152,6 +166,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
       if (launched.status === 'queued') setQueued(true)
       else {
         openSessionInWorkspace(launched.id)
+        onClose()
         void navigate({ to: '/sessions/$id', params: { id: launched.id } })
       }
     },
@@ -230,7 +245,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
               const reason = candidate.unavailableReason ?? (candidate.cooldownUntil ? `pause jusqu'à ${candidate.cooldownUntil}` : null)
               return (
                 <option key={candidate.id} value={candidate.id} disabled={reason !== null}>
-                  {candidate.id}
+                  {providerLabel(candidate.id)}
                   {reason ? ` — ${reason}` : ''}
                 </option>
               )
@@ -264,7 +279,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
               <option value="">Par défaut</option>
               {catalog.map((choice) => (
                 <option key={choice.id} value={choice.id}>
-                  {choice.label || choice.id}
+                  {modelLabel(choice)}
                 </option>
               ))}
             </select>

@@ -3835,6 +3835,88 @@ fn route(
                 }
             }
         },
+        (Method::Post, ["sessions", id, "model"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let pick = |name: &str| {
+                    body[name]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                };
+                let (model, effort) = (pick("model"), pick("effort"));
+                if model.is_none() && effort.is_none() {
+                    return Ok(err(HTTP_BAD_REQUEST, "model or effort required"));
+                }
+                if let Err(error) = app.sessions.set_model(id, model, effort) {
+                    return Ok(api_err(error));
+                }
+                let rec = app.sessions.get(id).unwrap_or(rec);
+                let mut switched = false;
+                if rec.status.is_live() && rec.session_id_for_resume().is_some() {
+                    if let Err(error) = app.sessions.cancel(id) {
+                        return Ok(api_err(error));
+                    }
+                    if !wait_until_stopped(app, id) {
+                        return Ok(err(HTTP_CONFLICT, ckpt::MODE_STOP_TIMEOUT));
+                    }
+                    let start_req = StartRequest {
+                        project_id: rec.project_id.clone(),
+                        engine: Some(ENGINE_PROMPT.to_string()),
+                        prompt: Some(ckpt::MODEL_PROMPT.to_string()),
+                        permission_mode: Some(rec.permission_mode.clone()),
+                        model: rec.model.clone(),
+                        effort: rec.effort.clone(),
+                        max_budget_usd: rec.max_budget_usd,
+                        resume_from: Some(rec.id.clone()),
+                        workspace: Some(crate::models::WorkspaceRequest {
+                            kind: crate::models::enums::WorkspaceKind::Path,
+                            ticket: None,
+                            name: None,
+                            path: Some(rec.cwd.clone()),
+                        }),
+                        origin: Some(rec.origin.clone()),
+                        auto_close: Some(rec.auto_close),
+                        title: rec.title.clone(),
+                        provider: rec.provider.clone(),
+                        mcp_config_id: rec.mcp_config_id.clone(),
+                        ..Default::default()
+                    };
+                    if let Err(error) = app.sessions.start(start_req) {
+                        return Ok(api_err(error));
+                    }
+                    switched = true;
+                }
+                Reply::Json(
+                    HTTP_OK,
+                    json!({ "sessionId": id, "model": rec.model, "effort": rec.effort, "restarted": switched }),
+                )
+            }
+        },
+        (Method::Post, ["sessions", id, "files"]) => {
+            let name = body["filename"].as_str().unwrap_or_default();
+            let data = body["dataBase64"].as_str().unwrap_or_default();
+            if name.trim().is_empty() || data.is_empty() {
+                return Ok(err(HTTP_BAD_REQUEST, "filename and dataBase64 required"));
+            }
+            match app.sessions.save_upload(id, name, data) {
+                Ok(path) => Reply::Json(HTTP_OK, json!({ "path": path.to_string_lossy() })),
+                Err(error) => err(HTTP_BAD_REQUEST, error.to_string()),
+            }
+        }
+        (Method::Get, ["sessions", id, "subagent-transcript"]) => {
+            if app.sessions.get(id).is_none() {
+                err(HTTP_NOT_FOUND, SESSION_NOT_FOUND)
+            } else {
+                match aidp_provider_hermes::hermes_config::read_transcript(
+                    &qs("path").unwrap_or_default(),
+                ) {
+                    Some(text) => Reply::Json(HTTP_OK, json!({ "text": text })),
+                    None => err(HTTP_NOT_FOUND, "transcript not found"),
+                }
+            }
+        }
         (Method::Post, ["sessions", id, "fork"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {

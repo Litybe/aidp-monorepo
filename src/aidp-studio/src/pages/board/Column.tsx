@@ -1,9 +1,10 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { memo, useRef } from 'react'
+import { memo, useRef, useState, type DragEvent } from 'react'
 import type { ColumnId, QueueEntry, Ticket } from '../../api/types'
 import { DOT_TONE } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { COLUMN_TONE } from './columns'
+import { DRAG_TYPE } from './dropMove'
 import { TicketCard } from './TicketCard'
 
 /** Above this many cards a column renders only the visible ones. */
@@ -63,18 +64,46 @@ interface ColumnProps {
   selectedKey?: string | null | undefined
   onSelect?: ((ticket: Ticket) => void) | undefined
   onAdd?: (() => void) | undefined
+  onMove?: ((ticketKey: string, column: ColumnId) => void) | undefined
+}
+
+/** Drop target props of a column: highlights while a card is over it, then reports the dropped key. */
+function useDropTarget(id: ColumnId, tickets: readonly Ticket[], onMove: ColumnProps['onMove']) {
+  const [over, setOver] = useState(false)
+  const props = {
+    onDragOver: (event: DragEvent<HTMLElement>) => {
+      if (!onMove || !event.dataTransfer.types.includes(DRAG_TYPE)) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+      setOver(true)
+    },
+    onDragLeave: (event: DragEvent<HTMLElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false)
+    },
+    onDrop: (event: DragEvent<HTMLElement>) => {
+      setOver(false)
+      const key = event.dataTransfer.getData(DRAG_TYPE)
+      if (!onMove || !key) return
+      event.preventDefault()
+      if (!tickets.some((ticket) => ticket.key === key)) onMove(key, id)
+    },
+  }
+  return { over, props }
 }
 
 /** One state of the board: a tinted header with the count, then the cards (virtualised when many). */
-export const Column = memo(function Column({ id, label, tickets, queue, selectedKey, onSelect, onAdd }: ColumnProps) {
+export const Column = memo(function Column({ id, label, tickets, queue, selectedKey, onSelect, onAdd, onMove }: ColumnProps) {
   const dot = DOT_TONE[COLUMN_TONE[id]]
   const empty = tickets.length === 0
+  const { over, props: drop } = useDropTarget(id, tickets, onMove)
+  const ring = over ? 'ring-2 ring-inset ring-accent bg-accent/10' : ''
   // An empty column folds into a thin strip: label and zero, no body.
   if (empty) {
     return (
       <section
-        className="flex w-9 shrink-0 flex-col items-center gap-2 border-r border-line bg-panel/40 py-2.5 text-xs text-ink-faint"
+        className={`flex w-9 shrink-0 flex-col items-center gap-2 border-r border-line bg-panel/40 py-2.5 text-xs text-ink-faint ${ring}`}
         aria-label={label}
+        {...drop}
       >
         <span aria-hidden="true" className={`size-2 rounded-full ${dot}`} />
         <h2 className="font-medium [writing-mode:vertical-rl]">{label}</h2>
@@ -84,8 +113,9 @@ export const Column = memo(function Column({ id, label, tickets, queue, selected
   }
   return (
     <section
-      className="flex min-h-0 w-[256px] flex-1 shrink-0 snap-start flex-col border-r border-line bg-panel"
+      className={`flex min-h-0 w-[256px] flex-1 shrink-0 snap-start flex-col border-r border-line bg-panel ${ring}`}
       aria-label={label}
+      {...drop}
     >
       <h2 className="sticky top-0 z-10 flex h-[34px] shrink-0 items-center gap-2 border-b border-line bg-panel px-2.5 text-[13px] font-semibold text-ink">
         <span aria-hidden="true" className={`size-2 rounded-full ${dot}`} />

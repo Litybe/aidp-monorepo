@@ -33,6 +33,8 @@ import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, 
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 import { insertMention, mentionTokenAt } from './mentionFiles'
 import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
+import { showToast } from '../../lib/toast'
+import { base64Of, isImageFile, readDataUrl, refusalOf, textWithFiles, withPending, type Attached, type Pending } from './composerFiles'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
 const PERMISSION_QUESTION = /^Allow this .+ action\?$/
@@ -40,6 +42,8 @@ const ALLOW = 'Allow'
 const DENY = 'Deny'
 /** The longest tool description (name and JSON input) shown in a permission prompt. */
 const PERMISSION_DETAIL_CHARS = 600
+/** How long a sent message stays shown before the daemon echoes it; after that it is dropped. */
+const PENDING_GRACE_MS = 15_000
 
 /** The prompt of a tool permission, with what the tool wants to do; null for an `AskUserQuestion`. */
 export function permissionOf(questions: readonly AskQuestion[]): { question: string; detail: string } | null {
@@ -108,7 +112,7 @@ const Message = memo(function Message({ line, sessionId, agent }: { line: Stream
     case 'image':
       return (
         <li>
-          <ChatImage sessionId={sessionId} path={line.text} />
+          {line.text.startsWith('data:') ? <img src={line.text} alt="image jointe" className="max-h-64 max-w-64 rounded-card border border-line bg-card p-1 object-contain" /> : <ChatImage sessionId={sessionId} path={line.text} />}
         </li>
       )
     case 'user':
@@ -169,7 +173,7 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
  * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
-function Composer({ sessionId, status, agent, model, permissionMode, canPlan, busy, onStop, onSwitchSession }: { sessionId: string; status: string; agent: string; model: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined }) {
+function Composer({ sessionId, status, agent, model, effort, permissionMode, canPlan, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const replyable = canReply(status)
@@ -216,6 +220,66 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
     }
   }
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
+  const defaults = useLaunchDefaults(agent).data
+  const modelChoices = defaults?.models ?? []
+  const currentChoice = modelChoices.find((choice) => choice.id === model)
+  const effortChoices = currentChoice?.efforts ?? modelChoices[0]?.efforts ?? []
+  const changeModel = (patch: { model?: string; effort?: string }) => {
+    apiPost(routes.sessionModel(sessionId), patch)
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+        void queryClient.invalidateQueries({ queryKey: f1Keys.session(sessionId) })
+      })
+      .catch((error: unknown) => showToast(`Changement de modèle impossible : ${error instanceof Error ? error.message : String(error)}`))
+  }
+  const [files, setFiles] = useState<Attached[]>([])
+  const [dragOver, setDragOver] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const nextId = useRef(1)
+  const attach = (incoming: readonly File[]) => {
+    for (const file of incoming) {
+      const refusal = refusalOf(file)
+      if (refusal) {
+        showToast(refusal)
+        continue
+      }
+      const id = nextId.current++
+      setFiles((current) => [...current, { id, file, preview: null }])
+      if (isImageFile(file)) {
+        void readDataUrl(file).then((preview) => setFiles((current) => current.map((item) => (item.id === id ? { ...item, preview } : item))))
+      }
+    }
+  }
+  const send = () => {
+    const body = text.trim()
+    if (!replyable || (body === '' && files.length === 0)) return
+    const sent = files
+    const images = sent.filter((item) => isImageFile(item.file))
+    const others = sent.filter((item) => !isImageFile(item.file))
+    const id = nextId.current++
+    // Shown at once; the daemon's own `user_message` replaces it.
+    onPending({ id, text: textWithFiles(body, others.map((item) => `📎 ${item.file.name}`)), images: images.flatMap((item) => (item.preview ? [item.preview] : [])) })
+    setText('')
+    setFiles([])
+    void (async () => {
+      try {
+        const paths: string[] = []
+        for (const item of others) {
+          const dataUrl = await readDataUrl(item.file)
+          const saved = await apiPost<{ path: string }>(routes.sessionUpload(sessionId), { filename: item.file.name, dataBase64: base64Of(dataUrl) })
+          paths.push(saved.path)
+        }
+        const attachments = await Promise.all(images.map(async (item) => ({ mediaType: item.file.type, dataBase64: base64Of(item.preview ?? (await readDataUrl(item.file))) })))
+        await apiPost(routes.sessionReply(sessionId), { text: textWithFiles(body, paths), ...(attachments.length ? { attachments } : {}) })
+        window.setTimeout(() => onSettled(id), PENDING_GRACE_MS)
+      } catch (error) {
+        onSettled(id)
+        setText((current) => current || body)
+        setFiles((current) => (current.length ? current : sent))
+        showToast(`Envoi impossible : ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })()
+  }
   // Desk: files dropped on the window become paths in the message, like the egui Desk.
   useEffect(() => {
     if (!replyable) return
@@ -229,16 +293,25 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
     element.style.height = 'auto'
     if (element.scrollHeight > 0) element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
   }, [text])
-  const stopping = replyable && busy && text.trim() === ''
+  const stopping = replyable && busy && text.trim() === '' && files.length === 0
   return (
     <form
-      className="@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5"
+      className={`@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5 ${dragOver ? 'bg-accent/10' : ''}`}
+      onDragOver={(event) => {
+        if (!replyable || !event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        setDragOver(true)
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(event) => {
+        setDragOver(false)
+        if (!replyable || event.dataTransfer.files.length === 0) return
+        event.preventDefault()
+        attach([...event.dataTransfer.files])
+      }}
       onSubmit={(event) => {
         event.preventDefault()
-        if (replyable && text.trim() !== '') {
-          reply.run({ text: text.trim() })
-          setText('')
-        }
+        send()
       }}
     >
       <div className="relative mx-auto max-w-[1100px] space-y-1">
@@ -285,6 +358,19 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
           </ul>
         ) : null}
         <div className="rounded-md border border-line bg-card transition-colors duration-120 focus-within:border-accent">
+          {files.length > 0 ? (
+            <ul className="flex flex-wrap gap-1.5 px-2 pt-2" aria-label="Pièces jointes">
+              {files.map((item) => (
+                <li key={item.id} className="flex items-center gap-1 rounded-sm border border-line bg-canvas py-0.5 pr-1 pl-1 text-xs text-ink-muted">
+                  {item.preview ? <img src={item.preview} alt="" className="size-8 rounded-xs object-cover" /> : <Icon name="file" size={14} />}
+                  <span className="max-w-40 truncate">{item.file.name}</span>
+                  <button type="button" aria-label={`Retirer ${item.file.name}`} className="flex size-5 items-center justify-center rounded-sm hover:bg-raised hover:text-ink" onClick={() => setFiles((current) => current.filter((other) => other.id !== item.id))}>
+                    <Icon name="x" size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <textarea
             ref={box}
             aria-label={`Message à ${agent}`}
@@ -300,6 +386,12 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
               setClosedAt(null)
             }}
             onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+            onPaste={(event) => {
+              const pasted = [...event.clipboardData.files].filter(isImageFile)
+              if (pasted.length === 0) return
+              event.preventDefault()
+              attach(pasted)
+            }}
             onKeyDown={(event) => {
               if (menuKind && matchCount > 0) {
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -325,8 +417,59 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
           <div className="flex flex-wrap items-center gap-1 px-1.5 pb-1.5">
             <span className="flex min-w-0 items-center gap-2 px-2 text-xs text-ink-muted">
               <AgentId id={agent} />
-              {model ? <span className="truncate">{model}</span> : null}
+              {model && !currentChoice ? <span className="truncate">{model}</span> : null}
             </span>
+            {modelChoices.length > 0 ? (
+              <select
+                aria-label="Modèle"
+                title="Changer de modèle en cours de conversation"
+                className="h-7 max-w-44 rounded-sm border border-line bg-canvas px-1 text-xs text-ink-muted pointer-coarse:h-11"
+                disabled={!replyable}
+                value={currentChoice ? currentChoice.id : ''}
+                onChange={(event) => event.target.value && changeModel({ model: event.target.value })}
+              >
+                {currentChoice ? null : <option value="">{model ?? 'Modèle par défaut'}</option>}
+                {modelChoices.map((choice) => (
+                  <option key={choice.id} value={choice.id}>
+                    {choice.label || choice.id}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            {effortChoices.length > 0 ? (
+              <select
+                aria-label="Effort"
+                title="Changer l'effort de raisonnement"
+                className="h-7 rounded-sm border border-line bg-canvas px-1 text-xs text-ink-muted pointer-coarse:h-11"
+                disabled={!replyable}
+                value={effort && effortChoices.includes(effort) ? effort : ''}
+                onChange={(event) => event.target.value && changeModel({ effort: event.target.value })}
+              >
+                {effort && effortChoices.includes(effort) ? null : <option value="">Effort</option>}
+                {effortChoices.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            {replyable ? (
+              <>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    attach([...(event.target.files ?? [])])
+                    event.target.value = ''
+                  }}
+                />
+                <button type="button" aria-label="Joindre un fichier" title="Joindre un fichier ou une image" className={`${SBTN_SECONDARY} size-7 px-0 pointer-coarse:size-11`} onClick={() => fileInput.current?.click()}>
+                  <Icon name="paperclip" size={14} />
+                </button>
+              </>
+            ) : null}
             {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
             {replyable && canCompact ? (
               <button
@@ -380,7 +523,7 @@ function Composer({ sessionId, status, agent, model, permissionMode, canPlan, bu
                 aria-label="Envoyer"
                 title="Envoyer"
                 className={`${SBTN_PRIMARY} size-8 px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`}
-                disabled={!replyable || text.trim() === '' || reply.feedback.pending}
+                disabled={!replyable || (text.trim() === '' && files.length === 0)}
               >
                 <Icon name="arrowUp" size={16} />
               </button>
@@ -543,12 +686,15 @@ export function SessionConversation({
     return () => window.clearInterval(timer)
   }, [hasActivity])
   const stream = useSessionStream(id, session !== undefined)
+  const [pending, setPending] = useState<Pending[]>([])
+  const merged = withPending(stream.lines, pending)
+  const streamUsers = stream.lines.filter((line) => line.kind === 'user').length
   const list = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   useEffect(() => {
     const element = list.current
     if (element && following.current) element.scrollTop = element.scrollHeight
-  }, [stream.lines])
+  }, [stream.lines, pending])
   if (info.isError) return <EmptyState icon="alert" title="Session introuvable." hint={info.error.message} />
   if (session === undefined) return <p className="text-ink-faint">Chargement…</p>
   const questions = session.pendingQuestion?.questions
@@ -562,7 +708,7 @@ export function SessionConversation({
   const canPlan = launchDefaults ? launchDefaults.permissionModes.includes('plan') : session.provider !== 'hermes' && session.provider !== 'antigravity'
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
   const hasMeta = Boolean(git?.branch || git?.ci || git?.pr) || hasActivity
-  const blocks = blocksOf(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...stream.lines] : stream.lines)
+  const blocks = blocksOf(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
   return (
     <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
@@ -738,7 +884,7 @@ export function SessionConversation({
         <FeedbackLine feedback={interrupt.feedback} />
         <FeedbackLine feedback={fork.feedback} />
       </div>
-      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} />
+      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={session.effort ?? null} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel

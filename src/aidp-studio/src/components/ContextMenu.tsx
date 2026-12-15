@@ -109,18 +109,25 @@ function buildItems(target: Element): (Item | 'sep')[] {
   return items
 }
 
+const CLICK_FLASH_MS = 120
+
 /** Desktop right-click menu. Touch devices keep the native long-press menu. */
 export function ContextMenu() {
   const [menu, setMenu] = useState<MenuState | null>(null)
+  const [clicked, setClicked] = useState<number | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const onMenu = (event: MouseEvent) => {
       if (event.defaultPrevented || window.matchMedia('(pointer: coarse)').matches) return
       if (!(event.target instanceof Element) || event.target.closest('.xterm')) return
       event.preventDefault()
+      setClicked(null)
       setMenu({ x: event.clientX, y: event.clientY, items: buildItems(event.target) })
     }
-    const close = () => setMenu(null)
+    const close = () => {
+      setMenu(null)
+      setClicked(null)
+    }
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && close()
     document.addEventListener('contextmenu', onMenu)
     window.addEventListener('click', close)
@@ -163,10 +170,14 @@ export function ContextMenu() {
             type="button"
             role="menuitem"
             disabled={item.disabled}
-            className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-card disabled:opacity-40 disabled:hover:bg-transparent"
-            onClick={() => {
-              setMenu(null)
+            className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left transition-[background-color,transform] hover:bg-accent/15 active:scale-[0.98] active:bg-accent/25 disabled:opacity-40 disabled:hover:bg-transparent disabled:active:scale-100 data-[clicked=true]:bg-accent/30"
+            data-clicked={clicked === index ? 'true' : undefined}
+            onClick={(event) => {
+              // Short flash so the click is seen before the menu closes; the action runs at once.
+              event.stopPropagation()
+              setClicked(index)
               item.run()
+              window.setTimeout(() => setMenu(null), CLICK_FLASH_MS)
             }}
           >
             {item.label}
