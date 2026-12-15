@@ -30,7 +30,7 @@ describe('activityLines', () => {
   it('lists sub-agents with age then background runs', () => {
     const lines = activityLines(
       {
-        subagents: [{ id: 't', kind: 'task', label: 'Explorer', startedAt: 0, parentId: null }],
+        subagents: [{ id: 't', kind: 'task', label: 'Explorer', startedAt: 0, parentId: null, model: null, effort: null }],
         background: [{ runId: 'r', label: 'Lot A', status: 'running', progress: 'dev [build] started' }],
         total: 2,
       },

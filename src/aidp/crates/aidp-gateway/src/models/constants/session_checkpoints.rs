@@ -26,6 +26,7 @@ pub const MODE_PROMPT_PLAN: &str =
     "Passe en mode Plan (lecture seule) et propose un plan sans modifier les fichiers.";
 pub const MODE_PROMPT_BUILD: &str =
     "Plan validé. Passe en mode Build et implémente les modifications.";
+pub const MODEL_PROMPT: &str = "Le modèle ou l'effort a changé. Continue la tâche en cours.";
 pub const MODE_NOTE_PLAN: &str = "Session reprise en mode Plan.";
 pub const MODE_NOTE_BUILD: &str = "Session reprise en mode Build.";
 pub const FORK_UNAVAILABLE: &str = "Bifurcation non disponible pour ce fournisseur.";

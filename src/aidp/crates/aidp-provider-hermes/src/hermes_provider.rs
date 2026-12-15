@@ -135,9 +135,19 @@ impl AgentProvider for HermesProvider {
 
     /// The models the entry maps, each with every reasoning level: Hermes reads its endpoint from its own config.
     fn models(&self) -> Vec<ModelChoice> {
-        aidp_agents::entry_catalog(&self.entry, Vec::new(), |model| {
+        let mut choices = aidp_agents::entry_catalog(&self.entry, Vec::new(), |model| {
             ModelChoice::new(model, &HERMES_EFFORTS)
-        })
+        });
+        let config = crate::hermes_config::read_config().unwrap_or_default();
+        for entry in crate::hermes_config::parse_catalog(&config) {
+            let id = entry.id();
+            if choices.iter().all(|choice| choice.id != id) {
+                let mut choice = ModelChoice::new(&id, &HERMES_EFFORTS);
+                choice.label = format!("{} · {}", entry.provider, entry.model);
+                choices.push(choice);
+            }
+        }
+        choices
     }
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {

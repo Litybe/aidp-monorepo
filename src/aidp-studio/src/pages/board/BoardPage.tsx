@@ -1,6 +1,11 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { apiPost, routes } from '../../api/actions'
+import { queryKeys } from '../../api/queries'
+import { showToast } from '../../lib/toast'
+import { dropMove } from './dropMove'
 import { useQueue, useTickets } from '../../api/f1queries'
-import type { Ticket, TicketRoute } from '../../api/types'
+import type { ColumnId, Ticket, TicketRoute } from '../../api/types'
 import { BUTTON_GHOST, INPUT, SELECT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
@@ -34,6 +39,17 @@ function BoardDesktop() {
   const counts = useMemo(() => kindCounts(data ?? [], filters), [data, filters])
   const patch = (change: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...change }))
   const select = (ticket: Ticket) => setSelectedKey((cur) => (cur === ticket.key ? null : ticket.key))
+  const queryClient = useQueryClient()
+  const move = (ticketKey: string, column: ColumnId) => {
+    const { route, body } = dropMove(column)
+    const path = route === 'force' ? routes.ticketForce(ticketKey) : routes.ticketStatus(ticketKey)
+    apiPost(path, body)
+      .catch((error: unknown) => showToast(`Déplacement impossible : ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.tickets })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.queue })
+      })
+  }
   const filtering = activeFilterCount(filters) + (filters.route ? 1 : 0) + (kind === 'all' ? 0 : 1) > 0
   const selectedTicket = useMemo(() => (selectedKey ? data?.find((t) => t.key === selectedKey) ?? null : null), [data, selectedKey])
 
@@ -120,6 +136,7 @@ function BoardDesktop() {
                   selectedKey={selectedKey}
                   onSelect={select}
                   onAdd={() => setRunDialog(true)}
+                  onMove={move}
                 />
               ))}
             </div>

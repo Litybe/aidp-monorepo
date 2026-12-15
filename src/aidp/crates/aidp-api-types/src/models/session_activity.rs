@@ -15,6 +15,12 @@ pub struct SessionSubagent {
     pub started_at: Option<u64>,
     /// Tool-use id of the sub-agent that launched this one.
     pub parent_id: Option<String>,
+    /// Model the sub-agent runs on, when known.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Reasoning effort of the sub-agent, when known.
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 /// A workflow run launched by the session that is still running.

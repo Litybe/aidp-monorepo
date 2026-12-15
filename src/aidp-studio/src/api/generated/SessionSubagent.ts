@@ -19,4 +19,12 @@ startedAt: number | null,
 /**
  * Tool-use id of the sub-agent that launched this one.
  */
-parentId: string | null, };
+parentId: string | null, 
+/**
+ * Model the sub-agent runs on, when known.
+ */
+model: string | null, 
+/**
+ * Reasoning effort of the sub-agent, when known.
+ */
+effort: string | null, };

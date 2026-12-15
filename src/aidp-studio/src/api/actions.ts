@@ -134,6 +134,9 @@ export const routes = {
   sessionCancel: (id: string) => `/sessions/${seg(id)}/cancel`,
   sessionFork: (id: string) => `/sessions/${seg(id)}/fork`,
   sessionMode: (id: string) => `/sessions/${seg(id)}/mode`,
+  sessionModel: (id: string) => `/sessions/${seg(id)}/model`,
+  sessionUpload: (id: string) => `/sessions/${seg(id)}/files`,
+  subagentTranscript: (id: string, path: string) => `/sessions/${seg(id)}/subagent-transcript?path=${seg(path)}`,
   sessionRewind: (id: string) => `/sessions/${seg(id)}/rewind`,
   worktreeCreate: '/worktrees/create',
 }

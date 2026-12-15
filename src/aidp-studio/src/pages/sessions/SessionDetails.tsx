@@ -213,6 +213,14 @@ export function SubAgentLine({ line, tool, agent }: { line: StreamLine; tool: To
           <span className="mr-1.5 font-mono text-[11px] text-ink-faint">{tool.name}</span>
           {targetOf(line, tool)}
         </span>
+        {(['model', 'effort'] as const).map((field) => {
+          const value = (tool.input as Record<string, unknown> | null | undefined)?.[field]
+          return typeof value === 'string' && value ? (
+            <span key={field} className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-muted" title={field === 'model' ? 'Modèle du sous-agent' : 'Effort du sous-agent'}>
+              {value}
+            </span>
+          ) : null
+        })}
         <button type="button" className={`${SBTN_ICON} h-7 w-7 pointer-coarse:h-11`} aria-expanded={open} aria-controls={panel} aria-label={open ? 'Replier le détail du sous-agent' : 'Déplier le détail du sous-agent'} onClick={() => setOpen(!open)}>
           <Icon name="chevronDown" size={16} className={`transition-transform duration-120 ${open ? 'rotate-180' : ''}`} />
         </button>
