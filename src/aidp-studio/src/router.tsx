@@ -20,6 +20,7 @@ import { ProviderUsageBar } from './components/ProviderUsageBar'
 import { TabBar } from './components/TabBar'
 import { Toaster } from './components/Toaster'
 import { TopBar } from './components/TopBar'
+import { UpdateBanner } from './components/UpdateBanner'
 import { BUTTON } from './components/ui/classes'
 import { EmptyState } from './components/ui/EmptyState'
 import { UnreachablePage } from './components/UnreachablePage'
@@ -66,6 +67,7 @@ function Layout() {
     <div className="flex h-dvh flex-col bg-canvas pt-[env(safe-area-inset-top)] text-sm text-ink md:flex-row">
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {fullScreen ? null : <UpdateBanner />}
         {fullScreen ? null : <TopBar />}
         <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : edgeToEdge ? 'flex flex-col overflow-auto p-3 md:p-0' : 'overflow-auto p-3 md:p-6'}`}>
           {unreachable ? <UnreachablePage /> : <Outlet />}
