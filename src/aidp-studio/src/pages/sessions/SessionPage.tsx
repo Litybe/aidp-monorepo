@@ -121,6 +121,18 @@ const Message = memo(function Message({ line, sessionId, agent, kids }: { line: 
           {line.text.startsWith('data:') ? <img src={line.text} alt="image jointe" className="max-h-64 max-w-64 rounded-card border border-line bg-card p-1 object-contain" /> : <ChatImage sessionId={sessionId} path={line.text} />}
         </li>
       )
+    case 'review':
+      return (
+        <li className="flex items-center gap-2 text-xs" aria-label="Self-improvement review">
+          <Icon name="bulb" size={13} className="shrink-0 text-[#d9a441]" />
+          <span className="shrink-0 font-medium text-transparent bg-clip-text" style={{ backgroundImage: 'linear-gradient(90deg, #d9a441, #a78bfa)' }}>
+            Self-improvement review
+          </span>
+          <span className="min-w-0 truncate text-ink-faint" title={line.text}>
+            {line.text}
+          </span>
+        </li>
+      )
     case 'user':
       return <li className="ml-auto max-w-[80%] max-h-96 overflow-auto rounded-md border border-line bg-raised px-3 py-2 leading-[22px] break-words whitespace-pre-wrap text-ink">{renderInline(line.text)}</li>
     case 'text':
