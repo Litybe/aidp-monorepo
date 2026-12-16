@@ -2,7 +2,15 @@ import { useSyncExternalStore } from 'react'
 import { apiGet } from './client'
 import { apiSend } from './send'
 
-export type SessionGroupMode = 'status' | 'project'
+export type SessionGroupMode = 'date' | 'status' | 'project'
+
+export const SIDEBAR_MIN = 200
+export const SIDEBAR_MAX = 420
+export const SIDEBAR_DEFAULT = 264
+
+/** Sidebar width kept inside [SIDEBAR_MIN, SIDEBAR_MAX]; the default for anything not a number. */
+export const clampSidebarWidth = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(value))) : SIDEBAR_DEFAULT
 
 export interface SessionAppearance {
   color?: string | undefined
@@ -17,6 +25,10 @@ export interface UiPrefs {
   sessionAppearance: Record<string, SessionAppearance>
   /** Model ids pinned to the top of their provider group. */
   favoriteModels: string[]
+  /** Left sidebar width in px (local to the device). */
+  sidebarWidth: number
+  /** Explicit fold state per sidebar section key (`true` = folded); absent = the section's default. */
+  collapsedSections: Record<string, boolean>
 }
 
 /** The prefs the daemon keeps (`GET`/`PATCH /api/ui-prefs`); `localStorage` is the optimistic cache. */
@@ -47,7 +59,7 @@ export const localUiPrefsStorage: UiPrefsStorage = {
   },
 }
 
-const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'status', sessionAppearance: {}, favoriteModels: [] }
+const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'date', sessionAppearance: {}, favoriteModels: [], sidebarWidth: SIDEBAR_DEFAULT, collapsedSections: {} }
 
 let storage: UiPrefsStorage = localUiPrefsStorage
 let current: UiPrefs | null = null
@@ -57,9 +69,11 @@ function normalize(raw: Partial<UiPrefs>): UiPrefs {
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
   return {
     projectOrder: strings(raw.projectOrder),
-    sessionGroupMode: raw.sessionGroupMode === 'project' ? 'project' : 'status',
+    sessionGroupMode: raw.sessionGroupMode === 'project' || raw.sessionGroupMode === 'status' ? raw.sessionGroupMode : 'date',
     sessionAppearance: raw.sessionAppearance && typeof raw.sessionAppearance === 'object' ? raw.sessionAppearance : {},
     favoriteModels: strings(raw.favoriteModels),
+    sidebarWidth: clampSidebarWidth(raw.sidebarWidth),
+    collapsedSections: raw.collapsedSections && typeof raw.collapsedSections === 'object' ? raw.collapsedSections : {},
   }
 }
 
@@ -88,7 +102,7 @@ export async function syncUiPrefs(): Promise<void> {
     if (known.length === 0) {
       const local = getUiPrefs()
       const seed = { projectOrder: local.projectOrder, sessionGroupMode: local.sessionGroupMode, favoriteModels: local.favoriteModels }
-      if (local.projectOrder.length || local.favoriteModels.length || local.sessionGroupMode !== 'status') await apiSend('PATCH', '/ui-prefs', seed)
+      if (local.projectOrder.length || local.favoriteModels.length || local.sessionGroupMode !== 'date') await apiSend('PATCH', '/ui-prefs', seed)
       return
     }
     commit(normalize({ ...getUiPrefs(), ...Object.fromEntries(known.map((key) => [key, remote[key]])) }))
@@ -132,6 +146,10 @@ export function resetUiPrefs(): void {
 export const useUiPrefs = (): UiPrefs => useSyncExternalStore(subscribeUiPrefs, getUiPrefs, () => DEFAULTS)
 
 export const setSessionGroupMode = (mode: SessionGroupMode): void => update({ sessionGroupMode: mode })
+
+export const setSidebarWidth = (width: number): void => update({ sidebarWidth: clampSidebarWidth(width) })
+
+export const setSectionFolded = (key: string, folded: boolean): void => update({ collapsedSections: { ...getUiPrefs().collapsedSections, [key]: folded } })
 
 export function toggleFavoriteModel(id: string): void {
   const favorites = getUiPrefs().favoriteModels

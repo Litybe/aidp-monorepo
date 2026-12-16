@@ -25,6 +25,8 @@ function setup() {
 beforeEach(() => {
   localStorage.clear()
   resetUiPrefs()
+  localStorage.setItem('aidp-studio.uiPrefs', JSON.stringify({ sessionGroupMode: 'status' }))
+  resetUiPrefs()
 })
 
 describe('Sidebar', () => {
@@ -47,7 +49,7 @@ describe('Sidebar', () => {
   it('groups by project, reorders projects and keeps the choice', async () => {
     setup()
     await screen.findByText('Alpha')
-    fireEvent.click(screen.getByRole('button', { name: 'Par projet' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Projet' }))
     expect(getUiPrefs().sessionGroupMode).toBe('project')
     fireEvent.click(await screen.findByRole('button', { name: 'Descendre le projet Pixelhood' }))
     expect(getUiPrefs().projectOrder).toEqual(['p2', 'p1'])
