@@ -82,24 +82,18 @@ foreach ($d in 'src/aidp', 'src/aidp-launcher', 'src/aidp-desk-web/src-tauri') {
   Run "cargo metadata ($d)" { cargo metadata --format-version 1 --manifest-path "$Wt/$d/Cargo.toml" | Out-Null }
 }
 
+$Branch = "release/$Tag"
 if ($DryRun) {
   $Commit = Out 'git rev-parse' { git rev-parse HEAD }
 } else {
-  $Branch = "release/$Tag"
-  Run "branche $Branch" { git checkout -b $Branch }
+  # commit local seulement : rien de distant avant build réussi. -B : relance possible.
+  Run "branche $Branch" { git checkout -B $Branch }
   Run 'git add' {
     git add src/aidp/Cargo.toml src/aidp/Cargo.lock src/aidp-launcher/Cargo.toml src/aidp-launcher/Cargo.lock `
       src/aidp-desk-web/src-tauri/Cargo.toml src/aidp-desk-web/src-tauri/Cargo.lock `
       src/aidp-desk-web/src-tauri/tauri.conf.json src/aidp-studio/package.json src/aidp-studio/package-lock.json
   }
   Run 'git commit' { git commit -m "chore(release): $Tag" }
-  Run 'git push' { git push -u origin $Branch }
-  Run 'gh pr create' { gh pr create --repo $Repo --base main --head $Branch --title "chore(release): $Tag" --body "Bump de version $Ver." }
-  Run 'gh pr merge' { gh pr merge $Branch --repo $Repo --merge }
-  Run 'git fetch' { git fetch origin }
-  Run 'checkout du commit de merge' { git checkout -f --detach origin/main }
-  $Commit = Out 'git rev-parse' { git rev-parse HEAD }
-  # le build part du commit de merge : le bump y est déjà.
 }
 
 # --- c. build ---
@@ -120,6 +114,17 @@ if (-not $SkipBuild) {
 }
 foreach ($p in $exe.Values) { if (-not (Test-Path $p)) { throw "Binaire manquant : $p" } }
 if (-not (Test-Path "$Studio/dist/index.html")) { throw "Studio dist manquant : $Studio/dist" }
+
+# --- c2. merge (hors DryRun, seulement après build réussi) ---
+if (-not $DryRun) {
+  Run 'git push' { git push -u origin $Branch }
+  Run 'gh pr create' { gh pr create --repo $Repo --base main --head $Branch --title "chore(release): $Tag" --body "Bump de version $Ver." }
+  Run 'gh pr merge' { gh pr merge $Branch --repo $Repo --merge }
+  Run 'git fetch' { git fetch origin }
+  Run 'checkout origin/main' { git checkout -f --detach origin/main }
+  # manifest.commit = sha du commit de merge sur main (le tag pointe dessus).
+  $Commit = Out 'git rev-parse origin/main' { git rev-parse origin/main }
+}
 
 # --- d. paquet ---
 $Out = "$Wt/out"

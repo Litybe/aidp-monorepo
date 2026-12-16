@@ -5,11 +5,13 @@ Version unique = `version` de `src/aidp/Cargo.toml`. Le script aligne aussi `aid
 ```powershell
 # depuis le clone du monorepo (git + gh authentifié)
 .\scripts\release.ps1 [-Bump patch|minor|major] [-DryRun] [-SkipBuild]
+# ou, sans dépendre de la politique d'exécution locale :
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1 [-Bump minor] [-DryRun]
 ```
 
 - Worktree persistant `W:/wt/aidp/release` (`target/` conservé), calé sur `origin/main`.
-- Hors `-DryRun` : branche `release/vX.Y.Z`, commit `chore(release): vX.Y.Z`, push, PR, merge, build du commit de merge, tag annoté, `gh release create --generate-notes`.
-- `-DryRun` : bump local + build + zip dans `W:/wt/aidp/release/out/`, rien de distant.
+- Hors `-DryRun` : branche `release/vX.Y.Z` (commit local `chore(release): vX.Y.Z`, sans push), puis build + paquet, puis push, PR, merge, et seulement alors tag annoté + `gh release create --generate-notes`. Si le build échoue, rien n'est poussé : `main` ne porte pas de bump orphelin.
+- `-DryRun` : bump local + build + zip dans `W:/wt/aidp/release/out/`, pas de commit, rien de distant.
 - `-SkipBuild` : réutilise les binaires/dist déjà construits (erreur s'ils manquent).
 - Aucune CI : tout se construit en local. Ne touche pas à `D:/AIDP/bin`.
 
