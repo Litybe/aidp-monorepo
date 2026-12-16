@@ -1,0 +1,151 @@
+import { useId, useState } from 'react'
+import type { SessionActivity } from '../../api/generated/SessionActivity'
+import type { StreamLine } from '../../api/types'
+import { Icon } from '../../components/ui/Icon'
+import { liveTranscriptsOf } from '../issue/stream'
+import { TranscriptView } from './SessionDetails'
+
+export type SubagentState = 'running' | 'done' | 'blocked' | 'failed'
+
+export interface SubagentRow {
+  id: string
+  label: string
+  state: SubagentState
+  transcript: string | null
+  result: string | null
+  startedAt: number | null
+  /** Last tool or message of the sub-agent, when the feed carries it. */
+  activity: string | null
+}
+
+const BLOCKED = /bloqu|blocked/i
+
+/** One row per sub-agent: those of the feed (`tool.role === 'agent'`), plus running ones only the activity endpoint knows. */
+export function subagentRows(lines: readonly StreamLine[], activity: SessionActivity | undefined): SubagentRow[] {
+  const known = new Map((activity?.subagents ?? []).map((s) => [s.id, s]))
+  const rows: SubagentRow[] = []
+  for (const line of lines) {
+    const tool = line.tool
+    if (tool?.role !== 'agent') continue
+    const id = tool.id ?? String(line.id)
+    const state: SubagentState = !tool.result ? 'running' : !tool.result.isError ? 'done' : BLOCKED.test(tool.result.text) ? 'blocked' : 'failed'
+    const last = lines.findLast((child) => child.parent === id)
+    rows.push({ id, label: tool.label || tool.name, state, startedAt: known.get(id)?.startedAt ?? null, activity: last?.text ?? null, transcript: known.get(id)?.transcriptPath ?? (tool.result ? liveTranscriptsOf(tool.result.text)[0] ?? null : null), result: tool.result?.text ?? null })
+  }
+  const seen = new Set(rows.map((row) => row.id))
+  for (const s of activity?.subagents ?? []) if (!seen.has(s.id)) rows.push({ id: s.id, label: s.label, state: 'running', transcript: s.transcriptPath, result: null, startedAt: s.startedAt, activity: null })
+  return rows
+}
+
+const STATE_LABEL: Record<SubagentState, string> = { running: 'En cours', done: 'Terminé', blocked: 'Bloqué', failed: 'Échec' }
+const STATE_TEXT: Record<SubagentState, string> = { running: 'text-accent', done: 'text-ok', blocked: 'text-err', failed: 'text-err' }
+
+function StateIcon({ state, size = 14 }: { state: SubagentState; size?: number }) {
+  if (state === 'running') return <span aria-hidden="true" style={{ width: size, height: size }} className="shrink-0 animate-spin rounded-full border-2 border-line-strong border-t-accent" />
+  if (state === 'done') return <Icon name="check" size={size} className="shrink-0 text-ok" />
+  return <Icon name={state === 'blocked' ? 'alert' : 'x'} size={size} className={`shrink-0 ${STATE_TEXT[state]}`} />
+}
+
+const plural = (n: number) => (n > 1 ? 's' : '')
+
+/** `N sous-agents`; the state is the worst one still relevant (running, else blocked/failed, else done). */
+export function subagentsSummary(rows: readonly SubagentRow[]): { state: SubagentState; text: string } {
+  const has = (state: SubagentState) => rows.some((row) => row.state === state)
+  const state: SubagentState = has('running') ? 'running' : has('failed') ? 'failed' : has('blocked') ? 'blocked' : 'done'
+  return { state, text: `${rows.length} sous-agent${plural(rows.length)}` }
+}
+
+function duration(from: number | null, now: number): string {
+  if (from === null || now < from) return ''
+  const s = Math.floor((now - from) / 1000)
+  return s >= 60 ? `${Math.floor(s / 60)} : ${String(s % 60).padStart(2, '0')}` : `${s} s`
+}
+
+const DRAWER = 'mx-auto w-full max-w-[1100px] text-xs'
+const DRAWER_HEAD = 'flex min-h-8 w-full items-center gap-2 px-1 text-left text-[13px] text-ink-muted hover:text-ink pointer-coarse:min-h-11'
+
+/** Collapsible `N sous-agents` drawer: a row shows its state, goal, status/duration and last activity; it opens the transcript (or result). */
+export function SubagentsStatusPanel({ rows, sessionId, now = Date.now() }: { rows: readonly SubagentRow[]; sessionId: string; now?: number }) {
+  const [open, setOpen] = useState(true)
+  const [selected, setSelected] = useState<string | null>(null)
+  const list = useId()
+  if (rows.length === 0) return null
+  const summary = subagentsSummary(rows)
+  return (
+    <section aria-label="Sous-agents" className={DRAWER}>
+      <button type="button" className={DRAWER_HEAD} aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)}>
+        <Icon name="chevronDown" size={14} className={`shrink-0 text-ink-faint transition-transform duration-120 ${open ? '' : '-rotate-90'}`} />
+        <Icon name="bot" size={14} className="shrink-0" />
+        <span className="min-w-0 truncate">{summary.text}</span>
+        {summary.state === 'running' ? <span aria-hidden="true" className="size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" /> : null}
+      </button>
+      {open ? (
+        <ul id={list} className="max-h-44 space-y-0.5 overflow-auto pb-1">
+          {rows.map((row) => (
+            <li key={row.id}>
+              <button type="button" title={row.label} className="flex w-full items-start gap-2 rounded-sm px-2 py-1 text-left hover:bg-raised pointer-coarse:min-h-11" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? null : row.id)}>
+                <span className="mt-0.5"><StateIcon state={row.state} size={12} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-ink">{row.label || row.id}</span>
+                  {row.activity ? <span className="block truncate text-ink-faint">{row.activity}</span> : null}
+                </span>
+                <span className={`shrink-0 whitespace-nowrap font-mono text-[11px] ${STATE_TEXT[row.state]}`}>
+                  {STATE_LABEL[row.state]}
+                  {row.state === 'running' && duration(row.startedAt, now) ? <span className="text-ink-faint"> · {duration(row.startedAt, now)}</span> : null}
+                </span>
+              </button>
+              {selected === row.id ? (
+                row.transcript ? (
+                  <TranscriptView sessionId={sessionId} path={row.transcript} />
+                ) : (
+                  <pre className="m-0 max-h-48 overflow-auto border-t border-line px-3 py-1.5 break-words whitespace-pre-wrap text-ink">{row.result || 'Pas encore de résultat.'}</pre>
+                )
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  )
+}
+
+export interface BackgroundRow {
+  id: string
+  label: string
+}
+
+/** Background work: workflow runs of the activity endpoint plus tools of the feed still awaiting their result (sub-agents excluded). */
+export function backgroundRows(lines: readonly StreamLine[], activity: SessionActivity | undefined): BackgroundRow[] {
+  const rows: BackgroundRow[] = (activity?.background ?? []).map((run) => ({ id: run.runId, label: run.progress || run.label }))
+  for (const line of lines) {
+    const tool = line.tool
+    if (tool && tool.role !== 'agent' && !tool.result && tool.name !== 'TodoWrite') rows.push({ id: tool.id ?? String(line.id), label: line.text })
+  }
+  return rows
+}
+
+/** Collapsible `N arrière-plan` drawer, one compact line per command. */
+export function BackgroundPanel({ rows }: { rows: readonly BackgroundRow[] }) {
+  const [open, setOpen] = useState(true)
+  const list = useId()
+  if (rows.length === 0) return null
+  return (
+    <section aria-label="Arrière-plan" className={DRAWER}>
+      <button type="button" className={DRAWER_HEAD} aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)}>
+        <Icon name="chevronDown" size={14} className={`shrink-0 text-ink-faint transition-transform duration-120 ${open ? '' : '-rotate-90'}`} />
+        <Icon name="terminal" size={14} className="shrink-0" />
+        <span className="min-w-0 truncate">{rows.length} arrière-plan</span>
+      </button>
+      {open ? (
+        <ul id={list} className="max-h-28 overflow-auto pb-1">
+          {rows.map((row) => (
+            <li key={row.id} title={row.label} className="flex min-h-7 items-center gap-2 px-2 font-mono text-[12px] text-ink-muted">
+              <span aria-hidden="true" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" />
+              <span className="min-w-0 truncate">{row.label}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  )
+}

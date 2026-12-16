@@ -487,10 +487,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           onClick={() => setCreating(true)}
           aria-label="Nouvelle discussion"
           title="Nouvelle discussion"
-          className={`flex h-[30px] items-center gap-2 rounded-sm bg-accent text-[12.5px] font-semibold whitespace-nowrap text-on-accent hover:brightness-105 ${collapsed ? 'w-10 justify-center pointer-coarse:w-11 pointer-coarse:min-h-11' : 'px-2.5'}`}
+          className={`flex h-[30px] items-center justify-center rounded-sm bg-accent text-on-accent hover:brightness-105 ${collapsed ? 'w-10 pointer-coarse:w-11 pointer-coarse:min-h-11' : 'w-[30px] self-start pointer-coarse:size-11'}`}
         >
           <Icon name="plus" size={14} />
-          {collapsed ? null : 'Nouvelle discussion'}
         </button>
         <button
           type="button"

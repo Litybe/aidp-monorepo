@@ -1,0 +1,47 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import type { StreamLine } from '../../api/types'
+import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel, subagentsSummary } from './SubagentsStatusPanel'
+
+const agent = (id: string, label: string, result?: { text: string; isError: boolean }): StreamLine => ({
+  id: Math.random(),
+  kind: 'tool',
+  text: label,
+  tool: { id, name: 'Task', role: 'agent', label, inputText: '', result },
+})
+
+describe('SubagentsStatusPanel', () => {
+  it('summarises running sub-agents and lists one row per sub-agent with its state', () => {
+    const rows = subagentRows([agent('sa-0', 'LECTURE'), agent('sa-1', 'RECHERCHE'), agent('sa-2', 'REVUE', { text: 'ok', isError: false })], undefined)
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" />)
+    expect(screen.getByText('3 sous-agents')).toBeInTheDocument()
+    expect(screen.getAllByText('En cours')).toHaveLength(2)
+    expect(screen.getByText('Terminé')).toBeInTheDocument()
+  })
+
+  it('reports finished and blocked tallies, and folds on header click', () => {
+    const rows = subagentRows([agent('a', 'X', { text: 'ok', isError: false }), agent('b', 'Y', { text: 'task blocked by policy', isError: true })], undefined)
+    expect(subagentsSummary(rows).text).toBe('2 sous-agents')
+    expect(subagentsSummary(subagentRows([agent('a', 'X', { text: 'ok', isError: false })], undefined)).text).toBe('1 sous-agent')
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" />)
+    expect(screen.getByText('Bloqué')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /2 sous-agents/ }))
+    expect(screen.queryByText('Bloqué')).not.toBeInTheDocument()
+  })
+
+  it('opens the result of a row without transcript, and adds running sub-agents known only by the activity', () => {
+    const rows = subagentRows([agent('b', 'Y', { text: 'résultat Y', isError: false })], { total: 1, background: [], subagents: [{ id: 'c', kind: 'task', label: 'Z', startedAt: null, parentId: null, model: null, effort: null, transcriptPath: null }] })
+    expect(rows.map((row) => row.id)).toEqual(['b', 'c'])
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" />)
+    fireEvent.click(screen.getByRole('button', { name: /^Y/ }))
+    expect(screen.getByText('résultat Y')).toBeInTheDocument()
+  })
+
+  it('lists background runs and running tools under a foldable header', () => {
+    const tool: StreamLine = { id: 9, kind: 'tool', text: 'Bash · vite --port 4179', tool: { id: 't', name: 'Bash', role: 'tool', label: '', inputText: '' } }
+    const rows = backgroundRows([tool, agent('x', 'A')], { total: 1, subagents: [], background: [{ runId: 'r', label: 'wf', status: 'running', progress: 'dev [build] en cours' }] })
+    expect(rows.map((row) => row.label)).toEqual(['dev [build] en cours', 'Bash · vite --port 4179'])
+    render(<BackgroundPanel rows={rows} />)
+    fireEvent.click(screen.getByRole('button', { name: /2 arrière-plan/ }))
+    expect(screen.queryByText('Bash · vite --port 4179')).not.toBeInTheDocument()
+  })
+})

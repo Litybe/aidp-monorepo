@@ -106,7 +106,7 @@ describe('SessionPage', () => {
       'GET /sessions/s1/changes': { body: { files: [] } },
     })
     renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
-    const forkBtn = await screen.findByRole('button', { name: 'Bifurquer ici' })
+    const forkBtn = await screen.findByRole('button', { name: 'Bifurquer' })
     expect(forkBtn).toBeDisabled()
     expect(forkBtn).toHaveAttribute('title', 'Bifurcation non disponible pour ce fournisseur.')
   })

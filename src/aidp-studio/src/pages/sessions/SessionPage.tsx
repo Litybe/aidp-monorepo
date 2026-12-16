@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
 import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
 import type { RewindMode } from '../../api/generated/RewindMode'
 import type { RewindResponse } from '../../api/generated/RewindResponse'
+import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
 import type { SessionCheckpointsResponse } from '../../api/generated/SessionCheckpointsResponse'
 import type { SetModeResponse } from '../../api/generated/SetModeResponse'
@@ -30,6 +31,7 @@ import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
 import { useIsWidePanel } from '../../lib/media'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen } from './SessionSidePanel'
+import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel } from './SubagentsStatusPanel'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 import { insertMention, mentionTokenAt } from './mentionFiles'
@@ -181,7 +183,7 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
  * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
-function Composer({ sessionId, status, agent, model, effort, permissionMode, canPlan, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
+function Composer({ git, sessionId, status, agent, model, effort, permissionMode, canPlan, busy, onStop, onSwitchSession, onPending, onSettled }: { git: SessionGit | undefined; sessionId: string; status: string; agent: string; model: string | null; effort: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const replyable = canReply(status)
@@ -228,7 +230,8 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
     }
   }
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
-  const defaults = useLaunchDefaults(agent).data
+  // `agent` is the display name (`Hermes`); the daemon matches provider ids exactly (`hermes`).
+  const defaults = useLaunchDefaults(agent.toLowerCase()).data
   const modelChoices = defaults?.models ?? []
   const currentChoice = modelChoices.find((choice) => choice.id === model)
   const effortChoices = currentChoice?.efforts ?? modelChoices[0]?.efforts ?? []
@@ -406,7 +409,14 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
             </li>
           </ul>
         ) : null}
-        <div className="rounded-md border border-line bg-card transition-colors duration-120 focus-within:border-accent">
+        {git?.branch || git?.pr ? (
+          <div aria-label="Contexte git" className="flex min-w-0 items-center gap-2 px-2 pb-0.5 text-xs text-ink-muted">
+            <Icon name="branch" size={14} className="shrink-0 text-ok" />
+            {git.branch ? <span className="min-w-0 truncate font-medium text-ink">{git.branch}</span> : null}
+            {git.pr ? <span className="shrink-0 font-mono text-accent">#{git.pr.number}</span> : null}
+          </div>
+        ) : null}
+        <div className="rounded-2xl border border-line bg-card transition-colors duration-120 focus-within:border-accent">
           {files.length > 0 || links.length > 0 ? (
             <ul className="flex flex-wrap gap-1.5 px-2 pt-2" aria-label="Pièces jointes">
               {links.map((url) => (
@@ -429,68 +439,9 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
               ))}
             </ul>
           ) : null}
-          <textarea
-            ref={box}
-            aria-label={`Message à ${agent}`}
-            className="block max-h-[11.5rem] min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px]"
-            rows={1}
-            disabled={!replyable}
-            placeholder={replyable ? (busy ? 'Ajouter une consigne : elle sera mise en file d’attente' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value)
-              setCursor(event.target.selectionStart)
-              setActive(0)
-              setClosedAt(null)
-            }}
-            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
-            onPaste={(event) => {
-              const pasted = [...event.clipboardData.files].filter(isImageFile)
-              if (pasted.length === 0) return
-              event.preventDefault()
-              attach(pasted)
-            }}
-            onKeyDown={(event) => {
-              if (menuKind && matchCount > 0) {
-                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                  event.preventDefault()
-                  setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : matchCount - 1)) % matchCount)
-                } else if (event.key === 'Enter' || event.key === 'Tab') {
-                  event.preventDefault()
-                  const picked = menuKind === 'slash' ? slashMatches[activeIndex]?.name : fileMatches[activeIndex]
-                  if (picked) pick(picked)
-                } else if (event.key === 'Escape' && activeTokenStart !== null) {
-                  event.preventDefault()
-                  setClosedAt(activeTokenStart)
-                }
-              } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && sendsOnEnter()) {
-                event.preventDefault()
-                event.currentTarget.form?.requestSubmit()
-              } else if (event.key === 'Escape' && busy) {
-                event.preventDefault()
-                onStop()
-              }
-            }}
-          />
-          <div className="flex flex-wrap items-center gap-1 px-1.5 pb-1.5">
-            <span className="flex min-w-0 items-center gap-2 px-2 text-xs text-ink-muted">
-              <AgentId id={agent} />
-              {model && !currentChoice ? <span className="truncate">{model}</span> : null}
-            </span>
-            {modelChoices.length > 0 ? (
-              <ModelEffortPicker
-                choices={modelChoices}
-                modelId={currentChoice ? currentChoice.id : null}
-                fallbackLabel={model ?? 'Modèle par défaut'}
-                efforts={effortChoices}
-                effort={shownEffort}
-                disabled={!replyable}
-                onChangeModel={(id) => changeModel({ model: id })}
-                onChangeEffort={(level) => changeModel({ effort: level })}
-              />
-            ) : null}
+          <div className="flex flex-wrap items-end gap-1.5 px-1.5 py-1.5">
             {replyable ? (
-              <div ref={attachRoot} className="relative">
+              <div ref={attachRoot} className="relative shrink-0">
                 <input
                   ref={imageInput}
                   type="file"
@@ -514,17 +465,17 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
                 />
                 <button
                   type="button"
-                  aria-label="Joindre un fichier"
+                  aria-label="Ajouter"
                   aria-haspopup="menu"
                   aria-expanded={attachOpen}
-                  title="Joindre une image, un fichier ou un lien"
-                  className={`${SBTN_SECONDARY} size-7 px-0 pointer-coarse:size-11`}
+                  title="Ajouter une image, un fichier ou un lien"
+                  className="flex size-9 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-raised hover:text-ink pointer-coarse:size-11"
                   onClick={() => {
                     setAttachOpen((value) => !value)
                     setLinkMode(false)
                   }}
                 >
-                  <Icon name="paperclip" size={14} />
+                  <Icon name="plus" size={20} />
                 </button>
                 {attachOpen ? (
                   <div role="menu" aria-label="Joindre" className="absolute bottom-full left-0 z-40 mb-2 w-60 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
@@ -573,11 +524,89 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
                 ) : null}
               </div>
             ) : null}
-            {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
+          <textarea
+            ref={box}
+            aria-label={`Message à ${agent}`}
+            className="block max-h-[11.5rem] min-h-9 min-w-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px]"
+            rows={1}
+            disabled={!replyable}
+            placeholder={replyable ? (busy ? 'Ajouter une consigne : elle sera mise en file d’attente' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
+            value={text}
+            onChange={(event) => {
+              setText(event.target.value)
+              setCursor(event.target.selectionStart)
+              setActive(0)
+              setClosedAt(null)
+            }}
+            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+            onPaste={(event) => {
+              const pasted = [...event.clipboardData.files].filter(isImageFile)
+              if (pasted.length === 0) return
+              event.preventDefault()
+              attach(pasted)
+            }}
+            onKeyDown={(event) => {
+              if (menuKind && matchCount > 0) {
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : matchCount - 1)) % matchCount)
+                } else if (event.key === 'Enter' || event.key === 'Tab') {
+                  event.preventDefault()
+                  const picked = menuKind === 'slash' ? slashMatches[activeIndex]?.name : fileMatches[activeIndex]
+                  if (picked) pick(picked)
+                } else if (event.key === 'Escape' && activeTokenStart !== null) {
+                  event.preventDefault()
+                  setClosedAt(activeTokenStart)
+                }
+              } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && sendsOnEnter()) {
+                event.preventDefault()
+                event.currentTarget.form?.requestSubmit()
+              } else if (event.key === 'Escape' && busy) {
+                event.preventDefault()
+                onStop()
+              }
+            }}
+          />
+            <div className="ml-auto flex max-w-full min-w-0 items-center gap-1 pb-0.5">
+            {modelChoices.length > 0 ? (
+              <ModelEffortPicker
+                choices={modelChoices}
+                modelId={currentChoice ? currentChoice.id : null}
+                fallbackLabel={model ?? 'Modèle par défaut'}
+                efforts={effortChoices}
+                effort={shownEffort}
+                disabled={!replyable}
+                onChangeModel={(id) => changeModel({ model: id })}
+                onChangeEffort={(level) => changeModel({ effort: level })}
+              />
+            ) : null}
+              {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
+            {stopping ? (
+              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 pointer-coarse:size-11`} onClick={onStop}>
+                <Icon name="stop" size={16} className="fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                aria-label="Envoyer"
+                title="Envoyer"
+                className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 pointer-coarse:size-11`}
+                disabled={!replyable || (text.trim() === '' && files.length === 0 && links.length === 0)}
+              >
+                <Icon name="arrowUp" size={16} />
+              </button>
+            )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-1">
+            <span className="flex min-w-0 items-center gap-2 px-1 text-xs text-ink-muted">
+              <AgentId id={agent} />
+              {model && !currentChoice ? <span className="truncate">{model}</span> : null}
+            </span>
             {replyable && canCompact ? (
               <button
                 type="button"
-                className={`${SBTN_SECONDARY} h-7 px-2 font-mono text-xs pointer-coarse:h-11`}
+                className={`${SBTN_SECONDARY} h-6 px-2 font-mono text-[11px] pointer-coarse:h-11`}
                 title="Compacter le contexte de la session"
                 disabled={reply.feedback.pending}
                 onClick={() => reply.run({ text: '/compact' })}
@@ -616,21 +645,6 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
               <span><kbd>/</kbd> commandes</span>
               <span><kbd>@</kbd> fichiers</span>
             </span>
-            {stopping ? (
-              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_SECONDARY} size-8 border-line-strong px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`} onClick={onStop}>
-                <Icon name="stop" size={16} className="fill-current" />
-              </button>
-            ) : (
-              <button
-                type="submit"
-                aria-label="Envoyer"
-                title="Envoyer"
-                className={`${SBTN_PRIMARY} size-8 px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`}
-                disabled={!replyable || (text.trim() === '' && files.length === 0 && links.length === 0)}
-              >
-                <Icon name="arrowUp" size={16} />
-              </button>
-            )}
           </div>
         </div>
         <FeedbackLine feedback={reply.feedback} />
@@ -789,6 +803,8 @@ export function SessionConversation({
     return () => window.clearInterval(timer)
   }, [hasActivity])
   const stream = useSessionStream(id, session !== undefined)
+  const subagents = useMemo(() => subagentRows(stream.lines, activity.data), [stream.lines, activity.data])
+  const background = useMemo(() => backgroundRows(stream.lines, activity.data), [stream.lines, activity.data])
   const [pending, setPending] = useState<Pending[]>([])
   useEffect(() => setPending([]), [id])
   const merged = withPending(stream.lines, pending)
@@ -910,26 +926,35 @@ export function SessionConversation({
                     {speaks ? <Speaker agent={agent} model={model} /> : null}
                     {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} />}
                     {isUser ? (
-                      <li className="mt-1! flex justify-end gap-1.5">
+                      <li className="group mt-1! flex justify-end gap-1 opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 [*:hover+&]:opacity-100">
                         <button
                           type="button"
-                          className={`${SBTN_SECONDARY} h-7 gap-1 px-2 text-[11px] pointer-coarse:min-h-11`}
+                          className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:size-11"
                           disabled={!checkpoints?.canFork || fork.feedback.pending}
-                          title={checkpoints?.canFork ? `Bifurquer ici (tour ${turnNumber})` : (checkpoints?.forkBlockedReason ?? 'Bifurcation non disponible pour ce fournisseur')}
+                          title={checkpoints?.canFork ? 'Bifurquer' : (checkpoints?.forkBlockedReason ?? 'Bifurcation non disponible pour ce fournisseur')}
+                          aria-label="Bifurquer"
                           onClick={() => fork.run(turnNumber)}
                         >
-                          <Icon name="branch" size={12} />
-                          <span>Bifurquer ici</span>
+                          <Icon name="branch" size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink pointer-coarse:size-11"
+                          title="Copier"
+                          aria-label="Copier"
+                          onClick={() => void navigator.clipboard?.writeText(block.type === 'line' ? block.line.text : '')}
+                        >
+                          <Icon name="copy" size={14} />
                         </button>
                         {checkpoint ? (
                           <button
                             type="button"
-                            className={`${SBTN_SECONDARY} h-7 gap-1 px-2 text-[11px] pointer-coarse:min-h-11`}
-                            title={checkpoints?.canRewind ? `Rembobiner le worktree au tour ${turnNumber} (${checkpoint.sha.slice(0, 7)})` : (checkpoints?.blockedReason ?? 'Rembobiner')}
+                            className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink pointer-coarse:size-11"
+                            title={checkpoints?.canRewind ? 'Rembobiner' : (checkpoints?.blockedReason ?? 'Rembobiner')}
+                            aria-label="Rembobiner"
                             onClick={() => setRewindTarget(checkpoint)}
                           >
-                            <Icon name="undo" size={12} />
-                            <span>Rembobiner</span>
+                            <Icon name="undo" size={14} />
                           </button>
                         ) : null}
                       </li>
@@ -989,7 +1014,13 @@ export function SessionConversation({
         <FeedbackLine feedback={interrupt.feedback} />
         <FeedbackLine feedback={fork.feedback} />
       </div>
-      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      {subagents.length > 0 || background.length > 0 ? (
+        <div className="shrink-0 space-y-0.5 px-4 pt-1 min-[900px]:px-5">
+          <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} />
+          <BackgroundPanel rows={background} />
+        </div>
+      ) : null}
+      <Composer key={id} git={git} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel

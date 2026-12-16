@@ -170,9 +170,17 @@ export function Markdown({ source, chat = false }: { source: string; chat?: bool
             const Tag = block.ordered ? 'ol' : 'ul'
             return (
               <Tag key={index} className={`${block.ordered ? 'list-decimal' : 'list-disc'} pl-5 marker:text-ink-faint ${chat ? 'flex flex-col gap-1 pl-[18px]' : 'space-y-0.5'}`}>
-                {block.items.map((item, itemIndex) => (
-                  <li key={itemIndex}>{renderInline(item)}</li>
-                ))}
+                {block.items.map((item, itemIndex) => {
+                  const task = /^\[([ xX])\]\s+(.*)$/.exec(item)
+                  if (!task) return <li key={itemIndex}>{renderInline(item)}</li>
+                  const done = task[1] !== ' '
+                  return (
+                    <li key={itemIndex} className="-ml-5 flex list-none items-baseline gap-2">
+                      <input type="checkbox" disabled checked={done} readOnly aria-label={done ? 'Fait' : 'À faire'} className="translate-y-0.5" />
+                      <span className={done ? 'text-ink-faint line-through' : ''}>{renderInline(task[2] ?? '')}</span>
+                    </li>
+                  )
+                })}
               </Tag>
             )
           }
