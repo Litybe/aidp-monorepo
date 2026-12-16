@@ -82,8 +82,9 @@ impl Changes {
         self.aidp || self.studio
     }
 
+    /// The desk shell loads the UI the daemon serves: a new studio or a restarted daemon only reloads its page (see `reloadIfStale` in Studio).
     pub fn restart_desk(&self) -> bool {
-        self.desk || self.restart_daemon()
+        self.desk
     }
 }
 
@@ -533,7 +534,13 @@ mod tests {
             desk: false,
             studio: true,
         };
-        assert!(studio.restart_daemon() && studio.restart_desk());
+        assert!(studio.restart_daemon() && !studio.restart_desk());
+        let daemon = Changes {
+            aidp: true,
+            desk: false,
+            studio: false,
+        };
+        assert!(daemon.restart_daemon() && !daemon.restart_desk());
     }
 
     #[test]
