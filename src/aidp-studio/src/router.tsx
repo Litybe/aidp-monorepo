@@ -19,6 +19,7 @@ import { setWindowTitle } from './desk/native'
 import { ProviderUsageBar } from './components/ProviderUsageBar'
 import { TabBar } from './components/TabBar'
 import { Toaster } from './components/Toaster'
+import { DeskFrame } from './components/DeskTitleBar'
 import { TopBar } from './components/TopBar'
 import { BUTTON } from './components/ui/classes'
 import { EmptyState } from './components/ui/EmptyState'
@@ -63,6 +64,7 @@ function Layout() {
   }, [pathname])
   if (loginRequired) return <LoginPage />
   return (
+    <DeskFrame>
     <div className="flex h-dvh flex-col bg-canvas pt-[env(safe-area-inset-top)] text-sm text-ink md:flex-row">
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -86,6 +88,7 @@ function Layout() {
         </Suspense>
       ) : null}
     </div>
+    </DeskFrame>
   )
 }
 
