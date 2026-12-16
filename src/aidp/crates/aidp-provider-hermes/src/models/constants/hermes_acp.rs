@@ -92,3 +92,13 @@ pub const KEY_TOTAL_TOKENS: &str = "totalTokens";
 pub const KEY_OPTIONS: &str = "options";
 pub const KEY_VALUE: &str = "value";
 pub const MODEL_PROVIDER_JOINER: char = '-';
+
+/// How long a probed model catalog is reused before `hermes acp` is asked again.
+pub const CATALOG_TTL: Duration = Duration::from_secs(300);
+/// How long the catalog probe waits for `hermes acp` before it gives up.
+pub const CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+pub const KEY_NAME: &str = "name";
+pub const KEY_ID: &str = "id";
+pub const KEY_RESULT: &str = "result";
+pub const PROBE_INITIALIZE_ID: u64 = 1;
+pub const PROBE_SESSION_ID: u64 = 2;

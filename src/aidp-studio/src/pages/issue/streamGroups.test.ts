@@ -36,6 +36,10 @@ describe('groupByProvider', () => {
     const groups = groupByProvider([{ id: 'openai:gpt' }, { id: 'anthropic:opus' }, { id: 'openai:o3' }])
     expect(groups?.map((group) => [group.provider, group.choices.length])).toEqual([['openai', 2], ['anthropic', 1]])
   })
+  it('keeps the name of a custom provider in its group', () => {
+    const groups = groupByProvider([{ id: 'custom:freellm:a' }, { id: 'custom:freellm:b' }, { id: 'custom:other:a' }, { id: 'nous:x:y' }])
+    expect(groups?.map((group) => [group.provider, group.choices.length])).toEqual([['custom:freellm', 2], ['custom:other', 1], ['nous', 1]])
+  })
   it('returns null when no id has a provider', () => {
     expect(groupByProvider([{ id: 'opus' }, { id: 'sonnet' }])).toBeNull()
   })
