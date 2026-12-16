@@ -57,6 +57,8 @@ fn session_started_at(started_at: &str) -> SessionRecord {
         pinned: false,
         archived: false,
         unread: false,
+        color: None,
+        icon: None,
         context_from: None,
         chain_depth: None,
         workspace: None,

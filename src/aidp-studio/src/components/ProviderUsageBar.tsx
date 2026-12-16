@@ -2,6 +2,7 @@ import { memo } from 'react'
 import { useDispatcherBudget, useLastRateLimit, useSubscriptionQuotas } from '../api/queries'
 import type { DispatcherBudget } from '../api/types'
 import { computeGauge, gaugeInputs, resetLabel, RESET_PASSED, type GaugeLevel } from '../lib/gauge'
+import { QuotaBar, quotaTextClass } from './QuotaBar'
 import type { SubscriptionQuota } from '../api/generated/SubscriptionQuota'
 import type { SubscriptionWindow } from '../api/generated/SubscriptionWindow'
 import type { UsageLevel } from '../api/generated/UsageLevel'
@@ -10,29 +11,7 @@ import { useTicker } from '../realtime/context'
 
 const selectBudget = (budget: DispatcherBudget) => budget
 
-const BAR_COLOR: Record<GaugeLevel, string> = {
-  ok: 'bg-ink-muted',
-  warn: 'bg-accent',
-  danger: 'bg-err',
-  unknown: 'bg-line-strong',
-}
-
-const TEXT_COLOR: Record<GaugeLevel, string> = {
-  ok: 'text-ink',
-  warn: 'text-accent',
-  danger: 'text-err',
-  unknown: 'text-ink-faint',
-}
-
 const LEVEL: Record<UsageLevel, GaugeLevel> = { ok: 'ok', warn: 'warn', critical: 'danger' }
-
-function MiniMeter({ percent, level }: { percent: number | null; level: GaugeLevel }) {
-  return (
-    <span className="relative inline-block h-1.5 w-9 overflow-hidden rounded-full bg-raised" aria-hidden="true">
-      <span className={`block h-full rounded-full ${BAR_COLOR[level]}`} style={{ width: `${percent ?? 0}%` }} />
-    </span>
-  )
-}
 
 function ClaudeWindow({ label, utilization, resetsAtMs, limit }: { label: string; utilization: number | null; resetsAtMs: number | null; limit: number }) {
   const reset = useTicker((nowMs) => resetLabel(resetsAtMs, nowMs))
@@ -41,8 +20,8 @@ function ClaudeWindow({ label, utilization, resetsAtMs, limit }: { label: string
   return (
     <span className="inline-flex items-center gap-1" title={`Claude ${label} : ${pct} · ${reset}`}>
       <span className="text-[0.6875rem] text-ink-faint">{label}</span>
-      <MiniMeter percent={model.percent} level={model.level} />
-      <span className={`text-[0.6875rem] tabular-nums ${TEXT_COLOR[model.level]}`}>{pct}</span>
+      <QuotaBar compact provider="claude" percent={model.percent} level={model.level} label={`Claude ${label}`} />
+      <span className={`text-[0.6875rem] tabular-nums ${quotaTextClass(model.level)}`}>{pct}</span>
     </span>
   )
 }
@@ -70,8 +49,8 @@ function SubscriptionItem({ quota, nowMs }: { quota: SubscriptionQuota; nowMs: n
         return (
           <span key={suffix} className="inline-flex items-center gap-1" title={`${window.label} (${window.window}) : ${window.usedPercent}% · ${resetIn(window.resetsAt, nowMs)}`}>
             <span className="text-[0.6875rem] text-ink-faint">{suffix}</span>
-            <MiniMeter percent={window.usedPercent} level={level} />
-            <span className={`text-[0.6875rem] tabular-nums ${TEXT_COLOR[level]}`}>{window.usedPercent}%</span>
+            <QuotaBar compact provider={quota.subscription} percent={window.usedPercent} level={level} label={`${label} ${suffix}`} />
+            <span className={`text-[0.6875rem] tabular-nums ${quotaTextClass(level)}`}>{window.usedPercent}%</span>
           </span>
         )
       })}

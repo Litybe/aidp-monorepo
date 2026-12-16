@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 
 use super::{
-    hermes_args, hermes_process_spec, hermes_prompt, unenforced_restrictions, validate_launch,
-    with_denied_mcp_note,
+    hermes_args, hermes_process_spec, hermes_prompt, split_provider_model, unenforced_restrictions,
+    validate_launch, with_denied_mcp_note,
 };
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
@@ -301,4 +301,49 @@ fn the_silence_threshold_is_two_hours() {
         crate::models::constants::hermes_launch::INACTIVITY_TIMEOUT,
         std::time::Duration::from_secs(7200)
     );
+}
+
+fn argv_for(model: &str, fixed: &[&str]) -> Vec<String> {
+    let mut launch = spec(PermissionMode::Bypass);
+    launch.model = Some(model.to_string());
+    let fixed: Vec<String> = fixed.iter().map(ToString::to_string).collect();
+    hermes_args(&launch, &fixed, None)[9..].to_vec()
+}
+
+/// A provider prefix of the model becomes `--provider`, and replaces the entry's own `--provider`.
+#[test]
+fn provider_prefix_becomes_the_provider_flag_and_overrides_fixed_arguments() {
+    assert_eq!(
+        argv_for("custom:work:gpt-x", &[]),
+        ["--provider", "custom:work", "-m", "gpt-x"]
+    );
+    assert_eq!(
+        argv_for(
+            "anthropic:claude-sonnet-5-5",
+            &["--provider", "nous", "--debug"]
+        ),
+        [
+            "--provider",
+            "anthropic",
+            "-m",
+            "claude-sonnet-5-5",
+            "--debug"
+        ]
+    );
+    assert_eq!(
+        argv_for("nous:m", &["--provider=anthropic"]),
+        ["--provider", "nous", "-m", "m"]
+    );
+    assert_eq!(
+        argv_for("pro", &["--provider", "anthropic"]),
+        ["-m", "pro", "--provider", "anthropic"]
+    );
+}
+
+#[test]
+fn split_provider_model_handles_custom_and_bare() {
+    assert_eq!(split_provider_model("custom:a:b"), Some(("custom:a", "b")));
+    assert_eq!(split_provider_model("x:y"), Some(("x", "y")));
+    assert_eq!(split_provider_model("pro"), None);
+    assert_eq!(split_provider_model("custom:a"), None);
 }

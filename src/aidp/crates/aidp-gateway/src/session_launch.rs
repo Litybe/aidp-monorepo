@@ -379,6 +379,8 @@ impl SessionManager {
             pinned: false,
             archived: false,
             unread: false,
+            color: None,
+            icon: None,
             start_sha,
             context_from: req.context_from.clone(),
             chain_depth,

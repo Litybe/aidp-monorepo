@@ -17,6 +17,7 @@ import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/class
 import { MODE_LABELS, type PermissionMode } from './chatCapabilities'
 import { ModelEffortPicker } from './ModelEffortPicker'
 import { openSessionInWorkspace } from './sessionMeta'
+import { providerName } from '../../lib/providerLabel'
 
 /** A started session, or a queue entry (`status: "queued"`) when the project is busy. */
 interface Launched {
@@ -62,7 +63,7 @@ const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude', antigravity: 
 /** `Claude (CLI claude)`: the provider name and the CLI behind it. */
 function providerLabel(id: string): string {
   const name = PROVIDER_NAMES[id]
-  return name ? `${name} (CLI ${id})` : id
+  return name ? `${name} (CLI ${id})` : providerName(id)
 }
 
 /** « Nouvelle conversation »: any LLM provider, a first message, then the chat page. */

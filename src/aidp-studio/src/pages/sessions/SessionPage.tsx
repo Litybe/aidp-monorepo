@@ -36,6 +36,7 @@ import { insertMention, mentionTokenAt } from './mentionFiles'
 import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 import { showToast } from '../../lib/toast'
 import { base64Of, isImageFile, normalizeUrl, readDataUrl, refusalOf, textWithFiles, textWithLinks, withPending, type Attached, type Pending } from './composerFiles'
+import { providerName } from '../../lib/providerLabel'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
 const PERMISSION_QUESTION = /^Allow this .+ action\?$/
@@ -803,7 +804,7 @@ export function SessionConversation({
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
   const plan = stream.lines.findLast((line) => line.todos)?.todos ?? (session.tasks?.length ? session.tasks.map((t) => ({ content: t.subject, status: t.status })) : undefined)
-  const agent = session.provider || 'Claude'
+  const agent = providerName(session.provider || 'Claude')
   const model = stream.model ?? session.model ?? null
   const busy = canReply(session.status) && !questions && !stream.turnEnded
   const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'

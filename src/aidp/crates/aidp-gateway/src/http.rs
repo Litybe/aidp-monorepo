@@ -4251,6 +4251,28 @@ fn route(
                 Reply::Json(HTTP_OK, serde_json::to_value(git)?)
             }
         },
+        (Method::Get, ["ui-prefs"]) => {
+            match aidp_state::StateDb::shared(&aidp_state::db_path(&app.state_dir))
+                .and_then(|database| aidp_state::ui_prefs::all(&database))
+            {
+                Ok(prefs) => Reply::Json(HTTP_OK, json!(prefs)),
+                Err(error) => err(HTTP_INTERNAL_ERROR, format!("{error:#}")),
+            }
+        }
+        (Method::Patch, ["ui-prefs"]) => match body.as_object() {
+            None => err(HTTP_BAD_REQUEST, "ui-prefs body must be a JSON object"),
+            Some(changes) => {
+                match aidp_state::StateDb::shared(&aidp_state::db_path(&app.state_dir)).and_then(
+                    |database| {
+                        aidp_state::ui_prefs::patch(&database, changes)?;
+                        aidp_state::ui_prefs::all(&database)
+                    },
+                ) {
+                    Ok(prefs) => Reply::Json(HTTP_OK, json!(prefs)),
+                    Err(error) => err(HTTP_INTERNAL_ERROR, format!("{error:#}")),
+                }
+            }
+        },
         (Method::Delete, ["sessions", id]) => {
             if app.sessions.delete(id) {
                 ok()
@@ -5227,6 +5249,24 @@ fn route(
             let template = body["template"].as_str();
             match route_ticket_http(&store, key, service, template) {
                 Ok(v) => Reply::Json(HTTP_OK, v),
+                Err(e) => api_err(e),
+            }
+        }
+        (Method::Post, ["tickets", key, "complexity"]) => {
+            let store = ticket_store_or_503!(app);
+            let size = body["complexity"].as_str();
+            if size.is_some_and(|size| {
+                !aidp_tickets::models::constants::complexity::COMPLEXITY_SIZES.contains(&size)
+            }) {
+                return Ok(err(
+                    HTTP_BAD_REQUEST,
+                    "complexity must be small, medium or large",
+                ));
+            }
+            match store.update_with(key, |ticket, _, _| {
+                aidp_tickets::complexity::set(ticket, size)
+            }) {
+                Ok((ticket, ())) => Reply::Json(HTTP_OK, json!(ticket)),
                 Err(e) => api_err(e),
             }
         }

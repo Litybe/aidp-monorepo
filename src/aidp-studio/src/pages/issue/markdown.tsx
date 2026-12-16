@@ -162,14 +162,14 @@ export function Markdown({ source, chat = false }: { source: string; chat?: bool
             return chat ? (
               <ChatCode key={index} text={block.text} />
             ) : (
-              <pre key={index} className="overflow-auto rounded bg-card p-2 font-mono text-xs">
+              <pre key={index} className="overflow-auto rounded border border-line bg-raised p-2 font-mono text-xs text-ink">
                 {block.text}
               </pre>
             )
           case 'list': {
             const Tag = block.ordered ? 'ol' : 'ul'
             return (
-              <Tag key={index} className={`${block.ordered ? 'list-decimal' : 'list-disc'} pl-5 ${chat ? 'flex flex-col gap-1 pl-[18px] marker:text-ink-faint' : ''}`}>
+              <Tag key={index} className={`${block.ordered ? 'list-decimal' : 'list-disc'} pl-5 marker:text-ink-faint ${chat ? 'flex flex-col gap-1 pl-[18px]' : 'space-y-0.5'}`}>
                 {block.items.map((item, itemIndex) => (
                   <li key={itemIndex}>{renderInline(item)}</li>
                 ))}
@@ -178,7 +178,7 @@ export function Markdown({ source, chat = false }: { source: string; chat?: bool
           }
           case 'quote':
             return (
-              <blockquote key={index} className="border-l-2 border-line-strong pl-3 text-ink-muted">
+              <blockquote key={index} className="border-l-2 border-accent/60 pl-3 text-ink-muted italic">
                 {renderInline(block.text)}
               </blockquote>
             )

@@ -3,13 +3,15 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { IS_DESK } from '../api/base'
 import { useChatSessions, useRemoteSessions } from '../api/f1queries'
-import { useProjects } from '../api/queries'
+import { apiSend } from '../api/send'
+import { queryKeys, useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
-import { moveProject, orderProjects, setProjectOrder, setSessionAppearance, setSessionGroupMode, shiftProject, useUiPrefs } from '../api/uiPrefs'
+import { hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSessionAppearance, setSessionGroupMode, shiftProject, syncUiPrefs, useUiPrefs } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
 import { useIsTablet } from '../lib/media'
+import { providerName } from '../lib/providerLabel'
 import { useTicker } from '../realtime/context'
 import { DaemonIndicator } from './DaemonIndicator'
 import { InboxBadge } from './InboxBadge'
@@ -88,6 +90,43 @@ function AppearancePopover({ sessionId, onClose }: { sessionId: string; onClose:
       </div>
       <button type="button" onClick={() => setSessionAppearance(sessionId, {})} className="mt-2 w-full rounded-sm px-1 py-1 text-left text-xs text-ink-faint hover:bg-raised hover:text-ink">
         Réinitialiser
+      </button>
+    </div>
+  )
+}
+
+/** Right-click / `…` menu of a session: appearance, archive, delete. */
+function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: () => void; onAppearance: () => void; onArchive: () => void; onDelete: () => void }) {
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onDown = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) onClose()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
+  const item = 'block w-full rounded-sm px-2 py-1 text-left text-xs hover:bg-raised'
+  const run = (action: () => void) => () => {
+    onClose()
+    action()
+  }
+  return (
+    <div ref={root} role="menu" aria-label="Actions de la session" className="absolute top-full right-0 z-40 mt-1 w-40 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
+      <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onAppearance)}>
+        Apparence
+      </button>
+      <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onArchive)}>
+        Archiver
+      </button>
+      <button type="button" role="menuitem" className={`${item} text-err`} onClick={run(onDelete)}>
+        Supprimer
       </button>
     </div>
   )
@@ -180,6 +219,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const [creating, setCreating] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [appearanceFor, setAppearanceFor] = useState<string | null>(null)
+  const [menuFor, setMenuFor] = useState<string | null>(null)
   const [dragProject, setDragProject] = useState<string | null>(null)
   const prefs = useUiPrefs()
   const byProject = prefs.sessionGroupMode === 'project'
@@ -195,6 +235,23 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const providerSessions = useProviderSessions()
   const metas = useMemo(() => loadMetas(), [])
 
+  useEffect(() => {
+    void syncUiPrefs()
+  }, [])
+  useEffect(() => {
+    hydrateSessionAppearance(allChats)
+  }, [allChats])
+
+  const sessionAction = useMutation({
+    retry: false,
+    mutationFn: async ({ id, action }: { id: string; action: 'archive' | 'delete' }) =>
+      action === 'archive' ? apiSend('PATCH', `/sessions/${encodeURIComponent(id)}`, { archived: true }) : apiSend('DELETE', `/sessions/${encodeURIComponent(id)}`),
+    onSuccess: (_data, { id }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      if (pathname === `/sessions/${id}`) void navigate({ to: '/sessions' })
+    },
+  })
+
   const resume = useMutation({
     retry: false,
     mutationFn: async (target: ProviderSession) =>
@@ -208,14 +265,20 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
 
   const openItem = (id: string) => {
     openSessionInWorkspace(id)
-    if (pathname !== '/sessions') void navigate({ to: '/sessions' })
+    if (id.startsWith('term:')) {
+      if (pathname !== '/sessions') void navigate({ to: '/sessions' })
+    } else void navigate({ to: '/sessions/$id', params: { id } })
   }
 
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
   const q = filter.trim().toLowerCase()
 
   const { allItems, activeItems, todayItems, yesterdayItems, olderItems: statusOlder, pastExternal } = useMemo(() => {
-    const unified = buildSessionList(allChats, remotes, projectNames)
+    const unified = buildSessionList(
+      allChats.filter((chat) => !chat.archived),
+      remotes,
+      projectNames,
+    )
     const nameOf = (item: SessionItem) =>
       item.kind === 'chat' ? metas[item.id]?.title || item.chat.title || item.chat.prompt || item.id : item.remote.name
     const providerOf = (item: SessionItem) => (item.kind === 'chat' ? item.chat.provider ?? '' : 'remote')
@@ -285,7 +348,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const title = item.kind === 'chat' ? metas[item.id]?.title || item.chat.title || item.chat.prompt || item.id : item.remote.name
     const status = item.kind === 'chat' ? item.chat.status : item.remote.status
     const provider = item.kind === 'chat' ? item.chat.provider ?? '' : 'remote'
-    const isCurrent = pathname === '/sessions' && ws.activeId === item.id
+    const isCurrent = pathname === `/sessions/${item.id}` || (pathname === '/sessions' && ws.activeId === item.id)
     const look = prefs.sessionAppearance[item.id]
     const tint = look?.color ? SESSION_COLORS[look.color] : undefined
     const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} style={tint ? { color: tint } : undefined} className={tint ? '' : 'text-ink-muted'} /> : <SessionGlyph status={status} />
@@ -306,7 +369,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       )
     }
     return (
-      <div key={item.id} className="group/row relative" onContextMenu={(event) => { event.preventDefault(); setAppearanceFor(item.id) }}>
+      <div key={item.id} className="group/row relative" onContextMenu={(event) => {
+        event.preventDefault()
+        if (item.kind === 'chat') setMenuFor(item.id)
+      }}>
         <button
           type="button"
           title={title}
@@ -319,20 +385,30 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <span className="min-w-0">
             <span className="block truncate text-[13.5px] leading-snug text-ink">{title}</span>
             <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-              {provider ? <span className="truncate">{provider}</span> : null}
+              {provider ? <span className="truncate">{providerName(provider)}</span> : null}
               <span className="ml-auto shrink-0">{shortAge(item.at, nowMs)}</span>
             </span>
           </span>
         </button>
         <button
           type="button"
-          aria-label={`Apparence de ${title}`}
-          title="Couleur et icône"
-          onClick={() => setAppearanceFor(appearanceFor === item.id ? null : item.id)}
+          aria-label={`Actions de ${title}`}
+          title="Actions"
+          onClick={() => setMenuFor(menuFor === item.id ? null : item.id)}
           className="absolute top-1 right-1 grid size-5 place-items-center rounded-sm text-ink-faint opacity-0 hover:bg-raised hover:text-ink focus:opacity-100 group-hover/row:opacity-100"
         >
           <Icon name="dots" size={12} />
         </button>
+        {menuFor === item.id ? (
+          <SessionMenu
+            onClose={() => setMenuFor(null)}
+            onAppearance={() => setAppearanceFor(item.id)}
+            onArchive={() => sessionAction.mutate({ id: item.id, action: 'archive' })}
+            onDelete={() => {
+              if (window.confirm(`Supprimer « ${title} » définitivement ?`)) sessionAction.mutate({ id: item.id, action: 'delete' })
+            }}
+          />
+        ) : null}
         {appearanceFor === item.id ? <AppearancePopover sessionId={item.id} onClose={() => setAppearanceFor(null)} /> : null}
       </div>
     )
@@ -557,7 +633,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                     <span className="min-w-0">
                       <span className="block truncate font-mono text-xs leading-snug text-ink">{term.title}</span>
                       <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-                        <span className="truncate">{term.provider || 'local'}</span>
+                        <span className="truncate">{term.provider ? providerName(term.provider) : 'local'}</span>
                         <span className="ml-auto shrink-0">{term.startedAt ? shortAge(Date.parse(term.startedAt), nowMs) : ''}</span>
                       </span>
                     </span>
@@ -628,7 +704,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                         <span className="min-w-0">
                           <span className="block truncate text-[13.5px] leading-snug text-ink">{label}</span>
                           <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-                            <span className="truncate">{p.provider}</span>
+                            <span className="truncate">{providerName(p.provider)}</span>
                             <span className="ml-auto shrink-0">{shortAge(Date.parse(p.modified), nowMs)}</span>
                           </span>
                         </span>

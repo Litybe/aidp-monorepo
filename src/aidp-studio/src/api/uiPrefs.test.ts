@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { favoritesFirst, getUiPrefs, moveProject, orderProjects, resetUiPrefs, setProjectOrder, setSessionAppearance, setSessionGroupMode, shiftProject, toggleFavoriteModel } from './uiPrefs'
+import { mockApi } from '../test/harness'
+import { favoritesFirst, getUiPrefs, hydrateSessionAppearance, syncUiPrefs, moveProject, orderProjects, resetUiPrefs, setProjectOrder, setSessionAppearance, setSessionGroupMode, shiftProject, toggleFavoriteModel } from './uiPrefs'
 
 beforeEach(() => {
   localStorage.clear()
@@ -54,5 +55,24 @@ describe('project order helpers', () => {
 describe('favoritesFirst', () => {
   it('lifts favourites to the top', () => {
     expect(favoritesFirst([{ id: 'a' }, { id: 'b' }, { id: 'c' }], ['c']).map((item) => item.id)).toEqual(['c', 'a', 'b'])
+  })
+})
+
+describe('daemon sync', () => {
+  it('loads the daemon prefs over the local ones, and pushes a change', async () => {
+    const calls = mockApi({
+      'GET /ui-prefs': { body: { projectOrder: ['b', 'a'], sessionGroupMode: 'project' } },
+      'PATCH /ui-prefs': { body: {} },
+    })
+    await syncUiPrefs()
+    expect(getUiPrefs().projectOrder).toEqual(['b', 'a'])
+    expect(getUiPrefs().sessionGroupMode).toBe('project')
+    toggleFavoriteModel('opus')
+    expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ favoriteModels: ['opus'] })
+  })
+
+  it('hydrates the session look from the daemon list', () => {
+    hydrateSessionAppearance([{ id: 's1', color: 'rose', icon: null }, { id: 's2' }])
+    expect(getUiPrefs().sessionAppearance).toEqual({ s1: { color: 'rose' } })
   })
 })

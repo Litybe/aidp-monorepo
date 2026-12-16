@@ -13,11 +13,12 @@ import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
 const NewSessionDialog = lazy(() => import('./NewSessionDialog'))
 const NewConversationDialog = lazy(() => import('./NewConversationDialog'))
 
-type Filter = 'active' | 'input' | 'done'
+type Filter = 'active' | 'input' | 'done' | 'archived'
 const FILTERS: { key: Filter; label: string; buckets: Bucket[]; empty: string }[] = [
   { key: 'active', label: 'Actives', buckets: ['input', 'active'], empty: 'Aucune session en cours.' },
   { key: 'input', label: 'À répondre', buckets: ['input'], empty: 'Rien à répondre.' },
   { key: 'done', label: 'Terminées', buckets: ['done'], empty: 'Aucune session terminée.' },
+  { key: 'archived', label: 'Archivées', buckets: ['input', 'active', 'done'], empty: 'Aucune session archivée.' },
 ]
 const DONE_CAP = 30
 const ROW = 'flex flex-col gap-1 rounded-card border border-line bg-card px-3 py-2.5'
@@ -58,7 +59,7 @@ function Row({ item }: { item: SessionItem }) {
   )
 }
 
-/** Phone Sessions home: studio conversations and Remote Control sessions in one flat list (Actives, À répondre, Terminées), nothing else. */
+/** Sessions home: studio conversations and Remote Control sessions in one flat list (Actives, À répondre, Terminées, Archivées); a conversation opens on `/sessions/$id`. */
 export function MobileSessionList() {
   const sessions = useRemoteSessions()
   const projects = useProjects().data
@@ -72,9 +73,11 @@ export function MobileSessionList() {
     return buildSessionList(chatList ?? [], sessions.data ?? [], names)
   }, [chatList, sessions.data, projects])
   const projectOptions = useMemo(() => [...new Map(items.filter((item) => item.projectId).map((item) => [item.projectId, item.projectName])).entries()], [items])
-  const inProject = items.filter((item) => !project || item.projectId === project)
+  const isArchived = (item: SessionItem) => item.kind === 'chat' && item.chat.archived === true
+  const inProject = items.filter((item) => (!project || item.projectId === project) && (filter === 'archived') === isArchived(item))
+  const archivedCount = items.filter((item) => (!project || item.projectId === project) && isArchived(item)).length
   const current = FILTERS.find((f) => f.key === filter) ?? FILTERS[0]!
-  const count = (buckets: Bucket[]) => inProject.filter((item) => buckets.includes(item.bucket)).length
+  const count = (key: Filter, buckets: Bucket[]) => (key === 'archived' ? archivedCount : items.filter((item) => (!project || item.projectId === project) && !isArchived(item) && buckets.includes(item.bucket)).length)
   const shown = inProject.filter((item) => current.buckets.includes(item.bucket)).slice(0, filter === 'done' ? DONE_CAP : undefined)
   return (
     <div className="space-y-3">
@@ -89,7 +92,7 @@ export function MobileSessionList() {
       </header>
       <div className="flex flex-wrap items-center gap-2">
         {FILTERS.map((f) => {
-          const n = count(f.buckets)
+          const n = count(f.key, f.buckets)
           const on = f.key === filter
           const warn = f.key === 'input' && n > 0 && !on
           return (

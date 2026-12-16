@@ -19,6 +19,7 @@ import { BugBadge } from './BugBadge'
 import { BlockedByBadge } from './BlockedByBadge'
 import { openBlockerCount } from './ticketLinks'
 import { RecoveryButtons, factsOfSummary } from '../issue/Unblock'
+import { ComplexitySelect } from './ComplexitySelect'
 import { RouteBadge } from './RouteBadge'
 import { ticketIconStatus } from './ticketStatus'
 
@@ -243,6 +244,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
         {live && flow.startedAt ? <ElapsedLabel startedAt={flow.startedAt} /> : null}
         <CostChip ticketKey={ticket.key} />
         <TurnsChip ticket={ticket} />
+        <ComplexitySelect ticket={ticket} />
       </div>
       {open ? <CardActions ticket={ticket} queue={queue} /> : null}
     </article>
