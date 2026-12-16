@@ -35,7 +35,7 @@ import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCo
 import { insertMention, mentionTokenAt } from './mentionFiles'
 import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 import { showToast } from '../../lib/toast'
-import { base64Of, isImageFile, readDataUrl, refusalOf, textWithFiles, withPending, type Attached, type Pending } from './composerFiles'
+import { base64Of, isImageFile, normalizeUrl, readDataUrl, refusalOf, textWithFiles, textWithLinks, withPending, type Attached, type Pending } from './composerFiles'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
 const PERMISSION_QUESTION = /^Allow this .+ action\?$/
@@ -248,6 +248,38 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
   const [files, setFiles] = useState<Attached[]>([])
   const [dragOver, setDragOver] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const attachRoot = useRef<HTMLDivElement>(null)
+  const [attachOpen, setAttachOpen] = useState(false)
+  const [linkMode, setLinkMode] = useState(false)
+  const [linkDraft, setLinkDraft] = useState('')
+  const [links, setLinks] = useState<string[]>([])
+  useEffect(() => {
+    if (!attachOpen) return
+    const onDown = (event: MouseEvent) => {
+      if (!attachRoot.current?.contains(event.target as Node)) setAttachOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAttachOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [attachOpen])
+  const addLink = () => {
+    const url = normalizeUrl(linkDraft)
+    if (!url) {
+      showToast('Lien invalide : une adresse http(s) est attendue')
+      return
+    }
+    setLinks((current) => (current.includes(url) ? current : [...current, url]))
+    setLinkDraft('')
+    setLinkMode(false)
+    setAttachOpen(false)
+  }
   const nextId = useRef(1)
   const attach = (incoming: readonly File[]) => {
     for (const file of incoming) {
@@ -265,15 +297,17 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
   }
   const send = () => {
     const body = text.trim()
-    if (!replyable || (body === '' && files.length === 0)) return
+    if (!replyable || (body === '' && files.length === 0 && links.length === 0)) return
     const sent = files
+    const sentLinks = links
     const images = sent.filter((item) => isImageFile(item.file))
     const others = sent.filter((item) => !isImageFile(item.file))
     const id = nextId.current++
     // Shown at once; the daemon's own `user_message` replaces it.
-    onPending({ id, text: textWithFiles(body, others.map((item) => `📎 ${item.file.name}`)), images: images.flatMap((item) => (item.preview ? [item.preview] : [])) })
+    onPending({ id, text: textWithLinks(textWithFiles(body, others.map((item) => `📎 ${item.file.name}`)), sentLinks), images: images.flatMap((item) => (item.preview ? [item.preview] : [])) })
     setText('')
     setFiles([])
+    setLinks([])
     void (async () => {
       try {
         const paths: string[] = []
@@ -283,12 +317,13 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
           paths.push(saved.path)
         }
         const attachments = await Promise.all(images.map(async (item) => ({ mediaType: item.file.type, dataBase64: base64Of(item.preview ?? (await readDataUrl(item.file))) })))
-        await apiPost(routes.sessionReply(sessionId), { text: textWithFiles(body, paths), ...(attachments.length ? { attachments } : {}) })
+        await apiPost(routes.sessionReply(sessionId), { text: textWithLinks(textWithFiles(body, paths), sentLinks), ...(attachments.length ? { attachments } : {}) })
         window.setTimeout(() => onSettled(id), PENDING_GRACE_MS)
       } catch (error) {
         onSettled(id)
         setText((current) => current || body)
         setFiles((current) => (current.length ? current : sent))
+        setLinks((current) => (current.length ? current : sentLinks))
         showToast(`Envoi impossible : ${error instanceof Error ? error.message : String(error)}`)
       }
     })()
@@ -306,7 +341,7 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
     element.style.height = 'auto'
     if (element.scrollHeight > 0) element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
   }, [text])
-  const stopping = replyable && busy && text.trim() === '' && files.length === 0
+  const stopping = replyable && busy && text.trim() === '' && files.length === 0 && links.length === 0
   return (
     <form
       className={`@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5 ${dragOver ? 'bg-accent/10' : ''}`}
@@ -371,8 +406,17 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
           </ul>
         ) : null}
         <div className="rounded-md border border-line bg-card transition-colors duration-120 focus-within:border-accent">
-          {files.length > 0 ? (
+          {files.length > 0 || links.length > 0 ? (
             <ul className="flex flex-wrap gap-1.5 px-2 pt-2" aria-label="Pièces jointes">
+              {links.map((url) => (
+                <li key={url} className="flex items-center gap-1 rounded-sm border border-line bg-canvas py-0.5 pr-1 pl-1.5 text-xs text-ink-muted">
+                  <Icon name="external" size={14} />
+                  <span className="max-w-56 truncate">{url}</span>
+                  <button type="button" aria-label={`Retirer ${url}`} className="flex size-5 items-center justify-center rounded-sm hover:bg-raised hover:text-ink" onClick={() => setLinks((current) => current.filter((other) => other !== url))}>
+                    <Icon name="x" size={12} />
+                  </button>
+                </li>
+              ))}
               {files.map((item) => (
                 <li key={item.id} className="flex items-center gap-1 rounded-sm border border-line bg-canvas py-0.5 pr-1 pl-1 text-xs text-ink-muted">
                   {item.preview ? <img src={item.preview} alt="" className="size-8 rounded-xs object-cover" /> : <Icon name="file" size={14} />}
@@ -445,7 +489,18 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
               />
             ) : null}
             {replyable ? (
-              <>
+              <div ref={attachRoot} className="relative">
+                <input
+                  ref={imageInput}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    attach([...(event.target.files ?? [])])
+                    event.target.value = ''
+                  }}
+                />
                 <input
                   ref={fileInput}
                   type="file"
@@ -456,10 +511,66 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
                     event.target.value = ''
                   }}
                 />
-                <button type="button" aria-label="Joindre un fichier" title="Joindre un fichier ou une image" className={`${SBTN_SECONDARY} size-7 px-0 pointer-coarse:size-11`} onClick={() => fileInput.current?.click()}>
+                <button
+                  type="button"
+                  aria-label="Joindre un fichier"
+                  aria-haspopup="menu"
+                  aria-expanded={attachOpen}
+                  title="Joindre une image, un fichier ou un lien"
+                  className={`${SBTN_SECONDARY} size-7 px-0 pointer-coarse:size-11`}
+                  onClick={() => {
+                    setAttachOpen((value) => !value)
+                    setLinkMode(false)
+                  }}
+                >
                   <Icon name="paperclip" size={14} />
                 </button>
-              </>
+                {attachOpen ? (
+                  <div role="menu" aria-label="Joindre" className="absolute bottom-full left-0 z-40 mb-2 w-60 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
+                    {linkMode ? (
+                      <div className="flex items-center gap-1 p-1">
+                        <input
+                          autoFocus
+                          type="url"
+                          aria-label="Adresse du lien"
+                          placeholder="https://…"
+                          value={linkDraft}
+                          onChange={(event) => setLinkDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'Enter') return
+                            event.preventDefault()
+                            addLink()
+                          }}
+                          className="h-8 min-w-0 flex-1 rounded-sm border border-line bg-canvas px-2 text-xs text-ink outline-none focus:border-accent"
+                        />
+                        <button type="button" className={`${SBTN_PRIMARY} h-8 px-2 text-xs`} onClick={addLink}>
+                          Ajouter
+                        </button>
+                      </div>
+                    ) : (
+                      [
+                        { label: 'Image', icon: 'image' as const, run: () => imageInput.current?.click() },
+                        { label: 'Fichier', icon: 'file' as const, run: () => fileInput.current?.click() },
+                        { label: 'Lien externe', icon: 'external' as const, run: () => setLinkMode(true) },
+                      ].map((entry) => (
+                        <button
+                          key={entry.label}
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-ink-muted hover:bg-accent/10 hover:text-ink pointer-coarse:min-h-11"
+                          onClick={() => {
+                            entry.run()
+                            if (entry.label !== 'Lien externe') setAttachOpen(false)
+                          }}
+                        >
+                          <Icon name={entry.icon} size={14} />
+                          {entry.label}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                ) : null}
+              </div>
             ) : null}
             {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
             {replyable && canCompact ? (
@@ -514,7 +625,7 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
                 aria-label="Envoyer"
                 title="Envoyer"
                 className={`${SBTN_PRIMARY} size-8 px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`}
-                disabled={!replyable || (text.trim() === '' && files.length === 0)}
+                disabled={!replyable || (text.trim() === '' && files.length === 0 && links.length === 0)}
               >
                 <Icon name="arrowUp" size={16} />
               </button>

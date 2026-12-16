@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import type { StreamLine } from '../../api/types'
-import { refusalOf, textWithFiles, withPending } from './composerFiles'
+import { normalizeUrl, refusalOf, textWithFiles, textWithLinks, withPending } from './composerFiles'
 
 const user = (id: number, text: string): StreamLine => ({ id, kind: 'user', text })
+
+describe('links', () => {
+  it('normalizes http(s) URLs and rejects the rest', () => {
+    expect(normalizeUrl(' example.com/a ')).toBe('https://example.com/a')
+    expect(normalizeUrl('http://example.com')).toBe('http://example.com/')
+    expect(normalizeUrl('javascript://x.y')).toBeNull()
+    expect(normalizeUrl('two words.com')).toBeNull()
+    expect(normalizeUrl('')).toBeNull()
+  })
+  it('appends links to the message', () => {
+    expect(textWithLinks('salut', ['https://a.io/'])).toBe('salut\n\nLiens :\n- https://a.io/')
+    expect(textWithLinks('salut', [])).toBe('salut')
+  })
+})
 
 describe('withPending', () => {
   it('shows a sent message at once, with its thumbnails', () => {
