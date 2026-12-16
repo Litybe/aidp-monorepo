@@ -88,6 +88,8 @@ export interface SessionInfo {
   /** Context fill of the main agent's latest message; the daemon only fills it for Claude-stream providers (claude, free). */
   context?: { tokens: number; window: number; percent: number; compactions?: number } | null
   tasks?: { id: string; subject: string; status: string }[]
+  /** Sub-agents running right now (daemon, live sessions only; absent when none). */
+  activeSubagents?: number
   origin?: { kind: string } | null
   workspace?: { kind: string; path: string; branch?: string | null } | null
   pendingQuestion?: { toolUseId: string; questions: AskQuestion[] } | null

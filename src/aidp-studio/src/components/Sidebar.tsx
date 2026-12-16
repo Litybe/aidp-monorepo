@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { IS_DESK } from '../api/base'
+import { requestOpenTab } from '../desk/tabs'
 import { useChatSessions, useRemoteSessions } from '../api/f1queries'
 import { apiSend } from '../api/send'
 import { queryKeys, useProjects } from '../api/queries'
@@ -156,6 +157,17 @@ function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: 
 
 const STATUS_LABEL: Record<string, string> = { queued: 'En attente', starting: 'Démarrage', running: 'En cours', waiting_user: 'À répondre', cancelling: 'Arrêt en cours', done: 'Terminée', completed: 'Terminée', failed: 'Échec', orphaned: 'Interrompue', exited: 'Terminée' }
 
+/** Compact « bot + count » marker of a session with running sub-agents. `corner` pins it on a rail icon. */
+function SubagentBadge({ count, corner }: { count: number; corner?: boolean }) {
+  if (count <= 0) return null
+  return (
+    <span data-testid="subagent-badge" title={`${count} sous-agent${count > 1 ? 's' : ''} actif${count > 1 ? 's' : ''}`} aria-label={`${count} sous-agents actifs`} className={`inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent/15 px-1 font-mono text-[10px] leading-4 text-accent ${corner ? 'pointer-events-none absolute -right-0.5 -top-0.5' : ''}`}>
+      <Icon name="bot" size={10} className="animate-pulse" />
+      {count}
+    </span>
+  )
+}
+
 /** Compact fixed card shown next to a hovered or focused session row; never takes the pointer. */
 function SessionHoverCard({ item, title, rect, nowMs }: { item: SessionItem; title: string; rect: DOMRect; nowMs: number }) {
   const WIDTH = 256
@@ -166,6 +178,7 @@ function SessionHoverCard({ item, title, rect, nowMs }: { item: SessionItem; tit
   const branch = chat?.workspace?.branch
   const model = [chat?.provider ? providerName(chat.provider) : item.kind === 'remote' ? 'remote' : '', chat?.model].filter(Boolean).join(' · ')
   const activeTasks = (chat?.tasks ?? []).filter((task) => task.status === 'in_progress')
+  const activeSubagents = chat?.activeSubagents ?? 0
   const row = (label: string, value: string | undefined | null) => (value ? <div className="flex gap-2"><dt className="w-14 shrink-0 text-ink-faint">{label}</dt><dd className="min-w-0 flex-1 break-words text-ink-soft">{value}</dd></div> : null)
   return (
     <div role="tooltip" data-testid="session-hover" style={{ position: 'fixed', top, left, width: WIDTH, maxHeight: window.innerHeight - 16 }} className="pointer-events-none z-50 overflow-hidden rounded-card border border-line-strong bg-card p-2.5 text-xs shadow-[var(--shadow-popover)]">
@@ -176,6 +189,7 @@ function SessionHoverCard({ item, title, rect, nowMs }: { item: SessionItem; tit
         {row('Branche', branch)}
         {row('Modèle', model)}
         {row('Âge', shortAge(item.at, nowMs))}
+        {row('Sous-agents', activeSubagents > 0 ? `${activeSubagents} actif${activeSubagents > 1 ? 's' : ''}` : null)}
       </dl>
       {activeTasks.length > 0 ? (
         <div data-slot="subagents" className="mt-1.5 border-t border-line pt-1.5 text-ink-soft">
@@ -377,7 +391,11 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     },
   })
 
-  const openItem = (id: string) => {
+  const openItem = (id: string, event?: React.MouseEvent) => {
+    if (IS_DESK && event && !id.startsWith('term:') && (event.ctrlKey || event.metaKey || event.button === 1)) {
+      requestOpenTab(`/sessions/${id}`)
+      return
+    }
     openSessionInWorkspace(id)
     if (id.startsWith('term:')) {
       if (pathname !== '/sessions') void navigate({ to: '/sessions' })
@@ -442,6 +460,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const provider = item.kind === 'chat' ? item.chat.provider ?? '' : 'remote'
     const isCurrent = pathname === `/sessions/${item.id}` || (pathname === '/sessions' && ws.activeId === item.id)
     const look = prefs.sessionAppearance[item.id]
+    const subagents = item.kind === 'chat' ? item.chat.activeSubagents ?? 0 : 0
     const tint = look?.color ? SESSION_COLORS[look.color] : undefined
     const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} style={tint ? { color: tint } : undefined} className={tint ? '' : 'text-ink-muted'} /> : <SessionGlyph status={status} />
     const hoverProps = {
@@ -468,12 +487,14 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             title={title}
             aria-label={title}
             aria-current={isCurrent ? 'true' : undefined}
-            onClick={() => openItem(item.id)}
+            onClick={(event) => openItem(item.id, event)}
+            onAuxClick={(event) => event.button === 1 && openItem(item.id, event)}
             className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
             style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
           >
             {glyph}
           </button>
+          <SubagentBadge count={subagents} corner />
           {menuFor === item.id ? (
             <SessionMenu
               onClose={() => setMenuFor(null)}
@@ -498,7 +519,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           type="button"
           title={title}
           aria-current={isCurrent ? 'true' : undefined}
-          onClick={() => openItem(item.id)}
+          onClick={(event) => openItem(item.id, event)}
+            onAuxClick={(event) => event.button === 1 && openItem(item.id, event)}
           className={`grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
           style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
         >
@@ -507,6 +529,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <span className="block truncate text-[13.5px] leading-snug text-ink">{title}</span>
             <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
               {provider ? <span className="truncate">{providerName(provider)}</span> : null}
+              <SubagentBadge count={subagents} />
               <span className="ml-auto shrink-0">{shortAge(item.at, nowMs)}</span>
             </span>
           </span>
@@ -708,8 +731,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         <button
           type="button"
           onClick={() => setCreating(true)}
-          aria-label="Nouvelle discussion"
-          title="Nouvelle discussion"
+          aria-label="Nouvelle conversation"
+          title="Nouvelle conversation"
           className={`flex h-[30px] items-center justify-center rounded-sm bg-accent text-on-accent hover:brightness-105 ${collapsed ? 'w-10 pointer-coarse:w-11 pointer-coarse:min-h-11' : 'w-[30px] self-start pointer-coarse:size-11'}`}
         >
           <Icon name="plus" size={14} />
