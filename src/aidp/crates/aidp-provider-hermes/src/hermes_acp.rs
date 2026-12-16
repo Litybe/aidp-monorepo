@@ -862,7 +862,19 @@ impl AgentControl for HermesAcpControl {
                 return Ok(());
             }
         }
-        session.write_frame(&session.cancel_frame()?)
+        session.write_frame(&session.cancel_frame()?)?;
+        let (state, _) = session
+            .changed
+            .wait_timeout_while(lock(&session.state), CANCEL_EXIT_WAIT, |state| {
+                state.translator.prompt_in_flight() && !state.ended
+            })
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stopped = !state.translator.prompt_in_flight() || state.ended;
+        drop(state);
+        if !stopped {
+            session.kill_child();
+        }
+        Ok(())
     }
 
     fn answer_question(&self, id: &str, answers: &[AgentAnswer]) -> Result<(), AgentError> {
