@@ -81,6 +81,33 @@ pub fn verify_package(dir: &Path) -> anyhow::Result<UpdateManifest> {
     Ok(manifest)
 }
 
+fn collect_files(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_files(root, &path, found)?;
+        } else if let Ok(relative) = path.strip_prefix(root) {
+            found.push(relative.to_path_buf());
+        }
+    }
+    Ok(())
+}
+
+/// Refuses an extracted package holding a file the manifest does not list (the manifest itself aside).
+pub fn ensure_only_listed(dir: &Path, manifest: &UpdateManifest) -> anyhow::Result<()> {
+    let mut found = Vec::new();
+    collect_files(dir, dir, &mut found)?;
+    for relative in found {
+        let listed = relative == Path::new(MANIFEST_FILE)
+            || manifest
+                .files
+                .iter()
+                .any(|file| Path::new(&file.path) == relative);
+        anyhow::ensure!(listed, "{UNLISTED_FILE_MESSAGE}: {}", relative.display());
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Inner {
     latest_tag: Option<String>,
@@ -96,6 +123,17 @@ pub struct Updater {
     current: String,
     ttl: Duration,
     inner: Mutex<Inner>,
+}
+
+/// Releases `busy` and `downloading` however `refresh` ends, panic included.
+struct BusyGuard<'a>(&'a Updater);
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        let mut inner = lock(&self.0.inner);
+        inner.busy = false;
+        inner.downloading = false;
+    }
 }
 
 impl Updater {
@@ -147,6 +185,7 @@ impl Updater {
 
     /// Checks the latest release and downloads its package when newer and not yet on disk.
     pub fn refresh(&self) {
+        let _release = BusyGuard(self);
         lock(&self.inner).busy = true;
         let result = self.source.latest_tag();
         let mut inner = lock(&self.inner);
@@ -167,15 +206,16 @@ impl Updater {
         }
         drop(inner);
         let outcome = todo.map(|(version, tag)| self.download(&version, &tag));
-        let mut inner = lock(&self.inner);
-        inner.downloading = false;
         if let Some(Err(error)) = outcome {
-            inner.error = Some(error.to_string());
+            lock(&self.inner).error = Some(error.to_string());
         }
-        inner.busy = false;
     }
 
     fn download(&self, version: &str, tag: &str) -> anyhow::Result<()> {
+        let applying: Option<UpdateApplyFile> = self.read_json(APPLY_FILE);
+        if applying.is_some_and(|file| file.version == version) {
+            return Ok(());
+        }
         let target = self.dir.join(version);
         let temp = self.dir.join(format!("{version}{TEMP_SUFFIX}"));
         let _ = std::fs::remove_dir_all(&temp);
@@ -184,6 +224,7 @@ impl Updater {
             self.source.fetch(tag, &temp)?;
             let manifest = verify_package(&temp)?;
             anyhow::ensure!(manifest.version == version, VERSION_MISMATCH_MESSAGE);
+            ensure_only_listed(&temp, &manifest)?;
             std::fs::rename(&temp, &target)?;
             Ok(())
         })();
@@ -239,6 +280,9 @@ impl Updater {
 
     /// Writes `apply.json` for the verified package of the latest release.
     pub fn request_apply(&self, when: UpdateWhen) -> anyhow::Result<()> {
+        let running: Option<UpdateApplyFile> = self.read_json(APPLY_FILE);
+        anyhow::ensure!(!running.is_some_and(|file| file.applying), APPLYING_MESSAGE);
+        anyhow::ensure!(!lock(&self.inner).downloading, DOWNLOADING_MESSAGE);
         let (version, dir) = self
             .ready_package()
             .filter(|(version, _)| is_newer(version, &self.current))

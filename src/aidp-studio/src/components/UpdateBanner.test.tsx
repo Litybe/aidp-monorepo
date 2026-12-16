@@ -52,4 +52,10 @@ describe('UpdateBanner', () => {
     expect(await screen.findByText('Mise à jour impossible : sha256 mismatch')).toBeInTheDocument()
     expect(screen.getByText('Réessayer')).toBeInTheDocument()
   })
+
+  it('offers a retry on a failed check even when no newer version is known', async () => {
+    mockApi({ 'GET /update': { body: { ...BASE, available: false, latest: null, state: 'error', error: 'spawn failed' } } })
+    renderPage(UpdateBanner)
+    expect(await screen.findByText('Réessayer')).toBeInTheDocument()
+  })
 })

@@ -213,3 +213,67 @@ fn a_launcher_failure_shows_as_error_until_a_new_apply() {
     updater.request_apply(UpdateWhen::Now).unwrap();
     assert!(!path.exists());
 }
+
+fn mark_applying(state: &Path) -> PathBuf {
+    let path = state.join(UPDATES_DIR).join(APPLY_FILE);
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("false", "true");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn a_second_apply_is_refused_while_the_launcher_installs() {
+    let state = tempfile::tempdir().unwrap();
+    let updater = Updater::with_current(state.path(), fake(NEWER_TAG, false), OLDER);
+    updater.refresh();
+    updater.request_apply(UpdateWhen::Idle).unwrap();
+    mark_applying(state.path());
+    let error = updater.request_apply(UpdateWhen::Now).unwrap_err();
+    assert_eq!(error.to_string(), APPLYING_MESSAGE);
+}
+
+#[test]
+fn apply_is_refused_during_a_download() {
+    let state = tempfile::tempdir().unwrap();
+    let updater = Updater::with_current(state.path(), fake(NEWER_TAG, false), OLDER);
+    updater.refresh();
+    lock(&updater.inner).downloading = true;
+    let error = updater.request_apply(UpdateWhen::Now).unwrap_err();
+    assert_eq!(error.to_string(), DOWNLOADING_MESSAGE);
+}
+
+#[test]
+fn a_download_leaves_the_folder_an_apply_file_points_at() {
+    let state = tempfile::tempdir().unwrap();
+    let source = fake(NEWER_TAG, false);
+    let updater = Updater::with_current(state.path(), source.clone(), OLDER);
+    updater.refresh();
+    updater.request_apply(UpdateWhen::Idle).unwrap();
+    let target = state.path().join(UPDATES_DIR).join(NEWER);
+    std::fs::write(target.join(BIN_PATH), b"tampered").unwrap();
+    updater.refresh();
+    assert_eq!(std::fs::read(target.join(BIN_PATH)).unwrap(), b"tampered");
+    assert_eq!(source.fetches.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_file_outside_the_manifest_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    write_package(dir.path(), NEWER, &good_sha(), true);
+    let manifest = verify_package(dir.path()).unwrap();
+    assert!(ensure_only_listed(dir.path(), &manifest).is_ok());
+    std::fs::write(dir.path().join("bin/extra.exe"), b"x").unwrap();
+    let error = ensure_only_listed(dir.path(), &manifest).unwrap_err();
+    assert!(error.to_string().contains(UNLISTED_FILE_MESSAGE));
+}
+
+#[test]
+fn busy_is_released_after_a_failed_refresh() {
+    let state = tempfile::tempdir().unwrap();
+    let updater = Updater::with_current(state.path(), fake(NEWER_TAG, true), OLDER);
+    updater.refresh();
+    let inner = lock(&updater.inner);
+    assert!(!inner.busy && !inner.downloading);
+}

@@ -122,13 +122,18 @@ pub fn swap_dir(source: &Path, target: &Path) -> io::Result<Option<Undo>> {
     }
     remove_any(&old)?;
     let had_target = target.exists();
-    if had_target {
-        fs::rename(target, &old)?;
-    }
-    if let Err(error) = fs::rename(&fresh, target) {
+    let installed = (|| {
         if had_target {
-            let _ = fs::rename(&old, target);
+            fs::rename(target, &old)?;
         }
+        fs::rename(&fresh, target).inspect_err(|_| {
+            if had_target {
+                let _ = fs::rename(&old, target);
+            }
+        })
+    })();
+    if let Err(error) = installed {
+        let _ = remove_any(&fresh);
         return Err(error);
     }
     Ok(Some(Undo {
@@ -188,6 +193,21 @@ mod tests {
         undo.apply().unwrap();
         assert_eq!(read(&target), "v1");
         assert!(!with_suffix(&target, OLD_SUFFIX).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn swap_dir_removes_the_new_folder_when_the_rename_fails() {
+        let dir = scratch();
+        let (source, target) = (dir.join("src"), dir.join("dist"));
+        put(&source.join("a.js"), "v2");
+        put(&target.join("a.js"), "v1");
+        let held = fs::File::open(target.join("a.js")).unwrap();
+        assert!(swap_dir(&source, &target).is_err());
+        drop(held);
+        assert!(!with_suffix(&target, NEW_SUFFIX).exists());
+        assert_eq!(read(&target.join("a.js")), "v1");
         fs::remove_dir_all(dir).unwrap();
     }
 
