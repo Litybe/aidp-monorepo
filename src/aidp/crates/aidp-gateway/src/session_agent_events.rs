@@ -405,7 +405,7 @@ impl SessionManager {
     }
 
     /// Emits one `image` event per inline image and per existing image file `text` cites.
-    fn push_images(
+    pub(super) fn push_images(
         &self,
         id: &str,
         live: &Live,
@@ -420,7 +420,11 @@ impl SessionManager {
             .iter()
             .map(|project| PathBuf::from(&project.path))
             .collect();
-        let allowed = crate::workspace_resolver::image_base_roots(&project_paths, None);
+        let vault = self.configured_vault().ok().flatten();
+        let allowed = crate::workspace_resolver::image_base_roots(
+            &project_paths,
+            vault.as_ref().map(|vault| vault.root.as_path()),
+        );
         let cwd = self
             .snapshot(id)
             .map(|record| record.cwd)

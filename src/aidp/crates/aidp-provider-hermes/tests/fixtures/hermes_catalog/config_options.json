@@ -1,0 +1,11 @@
+[
+  {"id": "model", "currentValue": "anthropic:claude-opus", "options": [
+    {"value": "custom:freellm:auto", "name": "auto (freellm)"},
+    {"value": "anthropic:claude-opus"},
+    {"value": "anthropic:claude-opus", "name": "dup"},
+    {"value": "nous:hermes-4", "name": "Hermes 4"}
+  ]},
+  {"id": "reasoning_effort", "currentValue": "medium", "options": [
+    {"value": "none"}, {"value": "low"}, {"value": "medium"}, {"value": "high"}
+  ]}
+]

@@ -33,6 +33,7 @@ export function AuthImage({ src, alt, ...rest }: Props) {
   const ref = useRef<HTMLImageElement>(null)
   const [visible, setVisible] = useState(false)
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     if (!hasToken) return
@@ -63,13 +64,17 @@ export function AuthImage({ src, alt, ...rest }: Props) {
         // A timer, not AbortSignal.any/timeout: iOS Safari before 17.4 lacks AbortSignal.any.
         timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS)
         const response = await authFetch(src, { signal: controller.signal })
-        if (!response.ok) return
+        if (!response.ok) {
+          setFailed(true)
+          return
+        }
         const blob = await response.blob()
         if (controller.signal.aborted) return
         url = URL.createObjectURL(blob)
         setBlobUrl(url)
       } catch {
-        // Aborted or unreachable: the placeholder stays.
+        // Aborted or unreachable: the placeholder stays, flagged unless the effect was cancelled.
+        if (!controller.signal.aborted) setFailed(true)
       } finally {
         clearTimeout(timer)
         release()
@@ -83,6 +88,7 @@ export function AuthImage({ src, alt, ...rest }: Props) {
     }
   }, [hasToken, visible, src])
 
-  if (!hasToken) return <img src={src} alt={alt} loading="lazy" decoding="async" {...rest} />
+  if (failed) return <span className="inline-flex items-center rounded-sm border border-line px-2 py-1 text-xs text-ink-faint" role="img" aria-label={alt ?? 'image'}>Image indisponible</span>
+  if (!hasToken) return <img src={src} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} {...rest} />
   return <img ref={ref} {...(blobUrl ? { src: blobUrl } : {})} alt={alt} decoding="async" {...rest} />
 }

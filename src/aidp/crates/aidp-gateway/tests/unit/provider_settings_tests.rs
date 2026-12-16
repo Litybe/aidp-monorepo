@@ -141,12 +141,12 @@ fn only_found_providers_of_the_closed_set_are_session_pickable() {
             .session_pickable
     };
     assert!(pickable("claude"));
-    assert!(pickable("free"));
+    assert!(!pickable("free"));
     assert!(!pickable("hermes-ro-x"));
     let missing = build_view(
         &config,
         &status(&[]),
-        &[probe("free", false)],
+        &[probe("claude", false)],
         true,
         &nothing_defined,
     );
