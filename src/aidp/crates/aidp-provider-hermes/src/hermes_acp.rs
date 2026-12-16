@@ -18,17 +18,19 @@ use aidp_core::sync::lock;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::hermes_acp_events::{model_of, resolve_model, strip_provider, turn_ended};
+use crate::hermes_acp_events::{
+    model_of, resolve_model, review_events, strip_provider, turn_ended,
+};
 use crate::hermes_launch::{
     hermes_first_persona, hermes_process_spec, hermes_prompt, with_denied_mcp_note,
 };
-use crate::hermes_turns::{collect_stderr, read_lines};
+use crate::hermes_turns::{collect_stderr_lines, read_lines};
 use crate::models::constants::hermes_acp::{
     ACP_COMMAND, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL, CLIENT_NAME,
     CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, KEY_CONFIG_OPTIONS,
     METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE, METHOD_NOT_FOUND_MESSAGE,
     METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SET_CONFIG,
-    MODEL_OPTION_ID, PROTOCOL_VERSION, TEXT_BLOCK_TYPE, YOLO_ENV, YOLO_ENV_VALUE,
+    MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, TEXT_BLOCK_TYPE, YOLO_ENV, YOLO_ENV_VALUE,
 };
 use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{CLOSE_GRACE, EXIT_GRACE, HERMES_EFFORTS, PUMP_POLL};
@@ -92,14 +94,23 @@ impl HermesProvider {
             &spec.env_remove,
         );
         let mut child = self.runner.spawn(&process)?;
-        let stderr = child
-            .take_stderr()
-            .map(|stderr| collect_stderr(stderr, secrets.clone()));
+        let (events, receiver) = mpsc::channel();
+        let review_events_out = events.clone();
+        let review_secrets = secrets.clone();
+        let mut review_count = 0u32;
+        let stderr = child.take_stderr().map(|stderr| {
+            collect_stderr_lines(stderr, secrets.clone(), move |line| {
+                review_count += 1;
+                let id = format!("{REVIEW_ID_PREFIX}{review_count}");
+                for event in review_events(line, &id) {
+                    let _ = review_events_out.send(redact_event(&review_secrets, event));
+                }
+            })
+        });
         let (Some(stdout), Some(stdin)) = (child.take_stdout(), child.take_stdin()) else {
             let _ = child.kill();
             return Err(AgentError::Spawn(NO_STDOUT_MESSAGE.to_string()));
         };
-        let (events, receiver) = mpsc::channel();
         let session = Arc::new(HermesAcpSession {
             spec,
             events,

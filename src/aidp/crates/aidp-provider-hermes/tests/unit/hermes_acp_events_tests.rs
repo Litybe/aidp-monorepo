@@ -1,7 +1,7 @@
 use aidp_agents::{AgentEvent, TokenUsage};
 use serde_json::{json, Value};
 
-use super::{resolve_model, strip_provider};
+use super::{resolve_model, review_events, strip_provider};
 use crate::models::enums::AcpAgentRequest;
 use crate::models::HermesAcpTranslator;
 
@@ -299,4 +299,33 @@ fn tool_output_keeps_image_blocks_next_to_the_text() {
     assert_eq!(output[1]["source"]["data"], "AAAA");
     let text_only = json!([{"type": "content", "content": {"type": "text", "text": "x"}}]);
     assert_eq!(super::tool_output(&text_only), json!("x"));
+}
+
+const REVIEW_LINE: &str = "\u{1b}[2m  \u{1f4be} Self-improvement review: Skill 'git-rebase' patched \u{b7} Memory updated\u{1b}[0m";
+
+#[test]
+fn review_line_becomes_a_tool_call_and_its_result() {
+    let events = review_events(REVIEW_LINE, "review-1");
+    let summary = "Skill 'git-rebase' patched \u{b7} Memory updated";
+    assert_eq!(
+        events,
+        vec![
+            AgentEvent::ToolUse {
+                id: "review-1".to_string(),
+                name: "self_improvement_review".to_string(),
+                input: json!({ "summary": summary }),
+            },
+            AgentEvent::ToolResult {
+                id: "review-1".to_string(),
+                output: json!(summary),
+                is_error: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn other_stderr_lines_are_not_reviews() {
+    assert!(review_events("2026-12-16 [INFO] agent: started", "review-2").is_empty());
+    assert!(review_events("Self-improvement review:   ", "review-3").is_empty());
 }

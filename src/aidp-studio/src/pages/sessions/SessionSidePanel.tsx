@@ -7,6 +7,8 @@ import type { StreamLine } from '../../api/types'
 import { Icon } from '../../components/ui/Icon'
 import { SBTN_ICON } from '../../components/ui/classes'
 import { ChatImage } from './ChatImage'
+import { SessionBrowserPane } from './SessionBrowserPane'
+import { SessionTerminalPane } from './SessionTerminalPane'
 import { prRepoFromUrl } from '../diff/diffModel'
 import { activityLines, SessionCiBadge, SessionPrBadge } from './SessionStatus'
 
@@ -42,6 +44,14 @@ function Section({ title, count, children }: { title: string; count?: number; ch
   )
 }
 
+export type PanelTab = 'details' | 'terminal' | 'browser'
+
+const TABS: readonly { id: PanelTab; label: string }[] = [
+  { id: 'details', label: 'Détails' },
+  { id: 'terminal', label: 'Terminal' },
+  { id: 'browser', label: 'Navigateur' },
+]
+
 const NONE = <p className="text-ink-faint">Rien</p>
 
 const sign = (value: number | undefined, mark: string) => (value ? `${mark}${value}` : null)
@@ -55,6 +65,9 @@ export function SessionSidePanel({
   files,
   todos,
   sessionId,
+  cwd,
+  tab = 'details',
+  onTab,
   drawer = false,
   onClose,
 }: {
@@ -65,6 +78,10 @@ export function SessionSidePanel({
   files: readonly SessionChangedFile[]
   todos?: readonly { content: string; status: string }[] | undefined
   sessionId: string
+  /** Folder of the session (repo or worktree): where the Terminal tab opens its shell. */
+  cwd?: string | undefined
+  tab?: PanelTab
+  onTab?: (tab: PanelTab) => void
   drawer?: boolean
   onClose?: () => void
 }) {
@@ -79,6 +96,15 @@ export function SessionSidePanel({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [drawer, onClose])
+  const tabs = onTab ? (
+    <div role="tablist" aria-label="Onglets du panneau" className="flex shrink-0 gap-1 border-b border-line px-2 pt-1">
+      {TABS.map((item) => (
+        <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => onTab(item.id)} className={`-mb-px border-b-2 px-2 py-1.5 text-xs font-medium ${tab === item.id ? 'border-accent text-ink' : 'border-transparent text-ink-faint hover:text-ink'}`}>
+          {item.label}
+        </button>
+      ))}
+    </div>
+  ) : null
   const sections = (
     <>
       {todos && todos.length > 0 ? (
@@ -172,6 +198,7 @@ export function SessionSidePanel({
       </Section>
     </>
   )
+  const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} /></div> : tab === 'browser' ? <SessionBrowserPane /> : sections
   if (drawer) {
     return (
       <div
@@ -190,14 +217,16 @@ export function SessionSidePanel({
               <Icon name="x" size={16} />
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">{sections}</div>
+          {tabs}
+          <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
         </aside>
       </div>
     )
   }
   return (
-    <aside aria-label="Panneau de session" className="w-80 shrink-0 overflow-y-auto border-l border-line">
-      {sections}
+    <aside aria-label="Panneau de session" className={`flex shrink-0 flex-col border-l border-line ${tab === 'details' ? 'w-80' : 'w-[34rem]'}`}>
+      {tabs}
+      <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
     </aside>
   )
 }

@@ -12,6 +12,7 @@ import {
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLoginRequired } from './api/auth'
 import { IS_DESK } from './api/base'
+import { syncUiPrefs } from './api/uiPrefs'
 import { LoginPage } from './components/LoginPage'
 import { pageTitle } from './components/nav'
 import { Sidebar } from './components/Sidebar'
@@ -19,6 +20,7 @@ import { setWindowTitle } from './desk/native'
 import { ProviderUsageBar } from './components/ProviderUsageBar'
 import { TabBar } from './components/TabBar'
 import { Toaster } from './components/Toaster'
+import { DeskFrame } from './components/DeskTitleBar'
 import { TopBar } from './components/TopBar'
 import { UpdateBanner } from './components/UpdateBanner'
 import { BUTTON } from './components/ui/classes'
@@ -49,6 +51,10 @@ function Layout() {
   const fullScreen = mobile && /^\/sessions\/[^/]+/.test(pathname)
   const edgeToEdge = pathname === '/' || pathname === '/board' || pathname === '/diff' || pathname === '/search'
   useEffect(prefetchMainPagesWhenIdle, [])
+  // Here, not in the Sidebar: the phone layout has none, yet its model picker reads the favourites.
+  useEffect(() => {
+    if (!loginRequired) void syncUiPrefs()
+  }, [loginRequired])
   useGlobalShortcuts({
     openPalette: () => setPalette(true),
     go: (to) => void navigate({ to }),
@@ -64,6 +70,7 @@ function Layout() {
   }, [pathname])
   if (loginRequired) return <LoginPage />
   return (
+    <DeskFrame>
     <div className="flex h-dvh flex-col bg-canvas pt-[env(safe-area-inset-top)] text-sm text-ink md:flex-row">
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -88,6 +95,7 @@ function Layout() {
         </Suspense>
       ) : null}
     </div>
+    </DeskFrame>
   )
 }
 

@@ -8,7 +8,16 @@ export interface Tauri {
     Channel: new <T>() => Channel<T>
   }
   event?: { listen<T>(name: string, handler: (event: { payload: T }) => void): Promise<() => void> }
-  window?: { getCurrentWindow(): { setTitle(title: string): Promise<void> } }
+  window?: {
+    getCurrentWindow(): {
+      setTitle(title: string): Promise<void>
+      minimize(): Promise<void>
+      toggleMaximize(): Promise<void>
+      close(): Promise<void>
+      isMaximized(): Promise<boolean>
+      onResized(handler: () => void): Promise<() => void>
+    }
+  }
 }
 /** The one typed access to the shell's global API: the Desk shell, whichever build it loads (embedded `desk` or the daemon's web build). Never the APK, a Tauri shell too. (No import of `api/base`: it uses this.) */
 export const tauri = (): Tauri | undefined => (import.meta.env.MODE === 'android' ? undefined : (window as unknown as { __TAURI__?: Tauri }).__TAURI__)
@@ -37,6 +46,9 @@ export async function pickFolder(): Promise<string | null> {
 export async function openInNewWindow(route: string): Promise<void> {
   await tauri()?.core?.invoke('open_window', { route })
 }
+
+/** The Desk window's own controls (the OS title bar is hidden); undefined outside the Desk. */
+export const deskWindow = () => tauri()?.window?.getCurrentWindow()
 
 export function setWindowTitle(title: string): void {
   void tauri()?.window?.getCurrentWindow().setTitle(title).catch(() => undefined)

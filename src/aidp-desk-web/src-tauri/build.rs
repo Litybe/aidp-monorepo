@@ -1,7 +1,11 @@
-/// Every `#[tauri::command]` of `main.rs` / `term/`: the page may be served by the daemon (a remote origin), where Tauri only runs commands a capability allows.
+/// Every `#[tauri::command]` of `main.rs` / `browser.rs` / `term/`: the page may be served by the daemon (a remote origin), where Tauri only runs commands a capability allows.
 const COMMANDS: &[&str] = &[
     "desk_info",
     "open_window",
+    "browser_open",
+    "browser_navigate",
+    "browser_resize",
+    "browser_close",
     "term_close_all",
     "term_open_local",
     "term_open_remote",
