@@ -269,6 +269,28 @@ fn a_file_outside_the_manifest_is_refused() {
     assert!(error.to_string().contains(UNLISTED_FILE_MESSAGE));
 }
 
+struct NoReleaseSource;
+
+impl ReleaseSource for NoReleaseSource {
+    fn latest_tag(&self) -> anyhow::Result<String> {
+        anyhow::bail!("release not found")
+    }
+
+    fn fetch(&self, _tag: &str, _dest: &Path) -> anyhow::Result<()> {
+        unreachable!("nothing to download")
+    }
+}
+
+#[test]
+fn a_repo_without_release_is_calm() {
+    let state = tempfile::tempdir().unwrap();
+    let updater = Updater::with_current(state.path(), Arc::new(NoReleaseSource), OLDER);
+    updater.refresh();
+    let status = updater.status(true);
+    assert!(!status.available && status.error.is_none() && status.latest.is_none());
+    assert!(matches!(status.state, UpdateState::Idle));
+}
+
 #[test]
 fn busy_is_released_after_a_failed_refresh() {
     let state = tempfile::tempdir().unwrap();
