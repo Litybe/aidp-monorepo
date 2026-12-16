@@ -8,7 +8,7 @@ use aidp_api_types::{
     SessionPr, SessionPrChecks, SessionSearchFacet, SessionSearchFacets, SessionSearchGroup,
     SessionSearchHit, SessionSearchResponse, SessionSearchRole, SessionSubagent, SetModeResponse,
     StructuredDiff, SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel,
-    UnityConsoleResponse, UsageLevel,
+    UnityConsoleResponse, UpdateState, UpdateStatus, UpdateWhen, UsageLevel,
 };
 use ts_rs::{Config, TS};
 
@@ -75,4 +75,7 @@ fn generated_studio_types_are_up_to_date() {
     check::<RewindResponse>();
     check::<ForkSessionResponse>();
     check::<SetModeResponse>();
+    check::<UpdateState>();
+    check::<UpdateWhen>();
+    check::<UpdateStatus>();
 }

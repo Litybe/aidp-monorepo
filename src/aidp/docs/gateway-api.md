@@ -305,6 +305,27 @@ stopped and their threads joined. The process exits with the Ctrl+C exit code (`
 
 `aidp gateway stop [--url <daemon>]` calls it.
 
+## Update routes — `/api/update`
+
+The daemon detects, downloads and verifies the update; the launcher applies it (the daemon never
+replaces its own files). State lives in `<state dir>/updates/`.
+
+- `GET /api/update` answers `{current, latest, latestTag, available, state, error, pendingWhen, idle}`
+  (`UpdateStatus`, generated for Studio). `state` is `idle`, `downloading`, `downloaded`, `pending`
+  (`apply.json` written, not started), `applying` (the launcher set `applying` in `apply.json`) or
+  `error` (download or verification failed, or the launcher wrote `last-error.json`). `idle` is true
+  when no session runs and none is queued. The latest GitHub release is read through the `gh` CLI,
+  cached for one hour, on a thread (the request never waits for the network). A newer version starts
+  its download at once.
+- `POST /api/update/download` forces a new check and download; answers `202` with the status.
+- `POST /api/update/apply {"when": "idle" | "now"}` requires a downloaded package, re-verifies it
+  (size and sha256 of every file of its `manifest.json`), and writes `updates/apply.json`
+  `{version, dir, when, applying}`; answers `200` with the status, `409` with no verified package,
+  `400` on a bad body. It also clears `last-error.json`.
+- Both `POST` routes are loopback only (`403` otherwise), like shutdown.
+- Package: `updates/<version>/` holds the extracted zip; it is built in `<version>.tmp`, verified,
+  then renamed, so a failed download leaves nothing.
+
 ## Request body bound — LOC-25
 
 `http.rs::handle()` bounds what it reads from a request before it routes it. The limit is
