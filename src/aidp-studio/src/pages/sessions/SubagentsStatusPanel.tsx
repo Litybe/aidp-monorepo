@@ -22,7 +22,10 @@ const BLOCKED = /bloqu|blocked/i
 
 /** One row per sub-agent: those of the feed (`tool.role === 'agent'`), plus running ones only the activity endpoint knows. */
 export function subagentRows(lines: readonly StreamLine[], activity: SessionActivity | undefined): SubagentRow[] {
-  const known = new Map((activity?.subagents ?? []).map((s) => [s.id, s]))
+  const subagents = activity?.subagents ?? []
+  const known = new Map(subagents.map((s) => [s.id, s]))
+  const byPath = new Map(subagents.filter((s) => s.transcriptPath).map((s) => [normalizePath(s.transcriptPath!), s]))
+  const claimed = new Set<string>()
   const rows: SubagentRow[] = []
   for (const line of lines) {
     const tool = line.tool
@@ -30,11 +33,27 @@ export function subagentRows(lines: readonly StreamLine[], activity: SessionActi
     const id = tool.id ?? String(line.id)
     const state: SubagentState = !tool.result ? 'running' : !tool.result.isError ? 'done' : BLOCKED.test(tool.result.text) ? 'blocked' : 'failed'
     const last = lines.findLast((child) => child.parent === id)
-    rows.push({ id, label: tool.label || tool.name, state, startedAt: known.get(id)?.startedAt ?? null, activity: last?.text ?? null, transcript: known.get(id)?.transcriptPath ?? (tool.result ? liveTranscriptsOf(tool.result.text)[0] ?? null : null), result: tool.result?.text ?? null })
+    const label = tool.label || tool.name
+    const fromResult = tool.result ? liveTranscriptsOf(tool.result.text)[0] ?? null : null
+    const match = known.get(id) ?? (fromResult ? byPath.get(normalizePath(fromResult)) : undefined) ?? (state === 'running' ? subagents.find((s) => !claimed.has(s.id) && sameLabel(s.label, label)) : undefined)
+    if (match) claimed.add(match.id)
+    rows.push({ id, label, state, startedAt: match?.startedAt ?? null, activity: last?.text ?? null, transcript: match?.transcriptPath ?? fromResult, result: tool.result?.text ?? null })
   }
   const seen = new Set(rows.map((row) => row.id))
-  for (const s of activity?.subagents ?? []) if (!seen.has(s.id)) rows.push({ id: s.id, label: s.label, state: 'running', transcript: s.transcriptPath, result: null, startedAt: s.startedAt, activity: null })
+  const paths = new Set(rows.flatMap((row) => (row.transcript ? [normalizePath(row.transcript)] : [])))
+  for (const s of subagents) {
+    if (seen.has(s.id) || claimed.has(s.id) || (s.transcriptPath && paths.has(normalizePath(s.transcriptPath)))) continue
+    rows.push({ id: s.id, label: s.label, state: 'running', transcript: s.transcriptPath, result: null, startedAt: s.startedAt, activity: null })
+  }
   return rows
+}
+
+const normalizePath = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+
+/** Same label, or one is the start of the other (a goal cut at a different length). */
+function sameLabel(a: string, b: string): boolean {
+  const [x, y] = [a.trim().toLowerCase(), b.trim().toLowerCase()]
+  return x !== '' && y !== '' && (x.startsWith(y) || y.startsWith(x))
 }
 
 const STATE_LABEL: Record<SubagentState, string> = { running: 'En cours', done: 'Terminé', blocked: 'Bloqué', failed: 'Échec' }

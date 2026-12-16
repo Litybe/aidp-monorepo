@@ -36,6 +36,16 @@ describe('SubagentsStatusPanel', () => {
     expect(screen.getByText('résultat Y')).toBeInTheDocument()
   })
 
+  it('merges an activity sub-agent with a stream row of another id (same transcript or same running label)', () => {
+    const sa = (id: string, label: string, transcriptPath: string | null) => ({ id, kind: 'task', label, startedAt: 42, parentId: null, model: null, effort: null, transcriptPath })
+    const byLabel = subagentRows([agent('call_1', 'LECTURE api')], { total: 1, background: [], subagents: [sa('sa-0-x', 'LECTURE', 'C:\\t\\a.jsonl')] })
+    expect(byLabel).toHaveLength(1)
+    expect(byLabel[0]).toMatchObject({ id: 'call_1', startedAt: 42, transcript: 'C:\\t\\a.jsonl' })
+    const done = agent('call_2', 'AUTRE', { text: JSON.stringify({ live_transcripts: ['C:\\T\\b.jsonl'] }), isError: false })
+    const byPath = subagentRows([done], { total: 2, background: [], subagents: [sa('sa-1-y', 'zzz', null), sa('sa-2-z', 'yyy', 'c:/t/b.jsonl/')] })
+    expect(byPath.map((row) => row.id)).toEqual(['call_2', 'sa-1-y'])
+  })
+
   it('lists background runs and running tools under a foldable header', () => {
     const tool: StreamLine = { id: 9, kind: 'tool', text: 'Bash · vite --port 4179', tool: { id: 't', name: 'Bash', role: 'tool', label: '', inputText: '' } }
     const rows = backgroundRows([tool, agent('x', 'A')], { total: 1, subagents: [], background: [{ runId: 'r', label: 'wf', status: 'running', progress: 'dev [build] en cours' }] })
