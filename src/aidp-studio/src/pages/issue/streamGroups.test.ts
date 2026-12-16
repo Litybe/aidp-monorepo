@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StreamLine } from '../../api/types'
-import { effortOfEvent, groupByParent, groupByProvider, linesOfEvent, liveTranscriptsOf, modelOfEvent, StreamBuffer } from './stream'
+import { effortOfEvent, groupByParent, groupByProvider, linesOfEvent, liveTranscriptsOf, modelOfEvent, shortModelLabel, StreamBuffer } from './stream'
 
 const agentLine = (id: number, toolId: string): StreamLine => ({ id, kind: 'tool', text: 'Task', tool: { id: toolId, name: 'Task', role: 'agent', label: '', inputText: '' } })
 
@@ -28,6 +28,13 @@ describe('liveTranscriptsOf', () => {
   it('is empty for plain text or other JSON', () => {
     expect(liveTranscriptsOf('done')).toEqual([])
     expect(liveTranscriptsOf('{"a":1}')).toEqual([])
+  })
+})
+
+describe('shortModelLabel', () => {
+  it('drops the repeated provider prefix', () => {
+    expect(shortModelLabel('Antigravity Subscription DirectSDK · Gemini 3 Pro')).toBe('Gemini 3 Pro')
+    expect(shortModelLabel('Opus')).toBe('Opus')
   })
 })
 

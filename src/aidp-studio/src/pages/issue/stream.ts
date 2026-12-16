@@ -128,6 +128,13 @@ function providerOf(id: string): string {
   return end < 0 ? id.slice(0, colon) : id.slice(0, end)
 }
 
+/** Hermes labels repeat the provider (`Antigravity Subscription DirectSDK · Gemini 3 Pro`): keep only the model part. */
+export function shortModelLabel(label: string): string {
+  const cut = label.lastIndexOf(' · ')
+  const short = cut >= 0 ? label.slice(cut + 3).trim() : label
+  return short || label
+}
+
 /** Models `provider:model` (Hermes) grouped by provider for `<optgroup>`s; null when no id carries a provider. */
 export function groupByProvider<T extends { id: string }>(choices: readonly T[]): { provider: string; choices: T[] }[] | null {
   if (!choices.some((choice) => choice.id.includes(':'))) return null
