@@ -1,6 +1,7 @@
 // Prevents an extra console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser;
 mod term;
 
 use serde::Serialize;
@@ -150,6 +151,10 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            browser::browser_close,
+            browser::browser_navigate,
+            browser::browser_open,
+            browser::browser_resize,
             desk_info,
             open_window,
             term::term_close_all,

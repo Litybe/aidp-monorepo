@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useMemo, useState } from 'react'
+import { createContext, Fragment, type ReactNode, useContext, useMemo, useState } from 'react'
 import { Icon } from '../../components/ui/Icon'
 import { SBTN_ICON } from '../../components/ui/classes'
 
@@ -53,7 +53,7 @@ export function renderInline(text: string): ReactNode[] {
 
 type Block =
   | { type: 'heading'; level: number; text: string }
-  | { type: 'code'; text: string }
+  | { type: 'code'; text: string; lang?: string }
   | { type: 'list'; ordered: boolean; items: string[] }
   | { type: 'quote'; text: string }
   | { type: 'paragraph'; text: string }
@@ -73,6 +73,7 @@ export function parseMarkdown(source: string): Block[] {
       continue
     }
     if (line.trimStart().startsWith('```')) {
+      const lang = line.trimStart().slice(3).trim().split(/\s+/)[0]?.toLowerCase() ?? ''
       const body: string[] = []
       index += 1
       while (index < lines.length && !(lines[index] ?? '').trimStart().startsWith('```')) {
@@ -80,7 +81,7 @@ export function parseMarkdown(source: string): Block[] {
         index += 1
       }
       index += 1
-      blocks.push({ type: 'code', text: body.join('\n') })
+      blocks.push({ type: 'code', text: body.join('\n'), ...(lang ? { lang } : {}) })
       continue
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
@@ -120,11 +121,20 @@ export function parseMarkdown(source: string): Block[] {
   return blocks
 }
 
+/** Languages of a fenced block that a shell can run. */
+const SHELL_LANGS = new Set(['bash', 'sh', 'zsh', 'shell', 'powershell', 'ps1', 'cmd'])
+export const isShellLang = (lang: string | undefined): boolean => lang !== undefined && SHELL_LANGS.has(lang.toLowerCase())
+
+/** Set by a session page that can run a command in its terminal: shell blocks then get an « Exécuter » button. */
+export const RunCommandContext = createContext<((command: string) => void) | null>(null)
+
 const HEADING = ['text-lg', 'text-base', 'text-sm', 'text-sm', 'text-xs', 'text-xs']
 
 /** A fenced block of a chat answer: the code on the surface tone, a copy button shown on hover or focus (always on touch screens). */
-function ChatCode({ text }: { text: string }) {
+function ChatCode({ text, lang }: { text: string; lang?: string | undefined }) {
   const [copied, setCopied] = useState(false)
+  const run = useContext(RunCommandContext)
+  const runnable = run !== null && isShellLang(lang)
   return (
     <div className="group relative rounded-sm border border-line bg-card">
       <button
@@ -136,7 +146,18 @@ function ChatCode({ text }: { text: string }) {
       >
         <Icon name={copied ? 'check' : 'copy'} size={14} />
       </button>
-      <pre className="overflow-auto px-3 py-2 pr-9 font-mono text-[0.8125rem] leading-5 text-ink">{text}</pre>
+      {runnable ? (
+        <button
+          type="button"
+          aria-label="Exécuter dans le terminal"
+          title="Exécuter dans le terminal de la session"
+          className={`${SBTN_ICON} absolute top-1 right-8 size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100 pointer-coarse:right-12`}
+          onClick={() => run(text)}
+        >
+          <Icon name="play" size={14} />
+        </button>
+      ) : null}
+      <pre className="overflow-auto px-3 py-2 pr-16 font-mono text-[0.8125rem] leading-5 text-ink">{text}</pre>
     </div>
   )
 }
@@ -160,7 +181,7 @@ export function Markdown({ source, chat = false }: { source: string; chat?: bool
             )
           case 'code':
             return chat ? (
-              <ChatCode key={index} text={block.text} />
+              <ChatCode key={index} text={block.text} lang={block.lang} />
             ) : (
               <pre key={index} className="overflow-auto rounded border border-line bg-raised p-2 font-mono text-xs text-ink">
                 {block.text}
