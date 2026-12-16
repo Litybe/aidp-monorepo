@@ -12,8 +12,8 @@ use tauri_plugin_opener::OpenerExt;
 
 const DEFAULT_URL: &str = "http://127.0.0.1:3001";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const FOLLOW_SECS: u64 = 10;
-const FOLLOW_STEP: Duration = Duration::from_millis(500);
+const FOLLOW_FIRST: Duration = Duration::from_secs(1);
+const FOLLOW_MAX: Duration = Duration::from_secs(15);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,31 +106,36 @@ fn live_daemon() -> Option<Url> {
     (matches!(url.scheme(), "http" | "https") && daemon_answers(&url)).then_some(url)
 }
 
-/// First `Some` of `probe`, retried every `step` until `limit` has passed.
-fn poll_until<T>(
-    limit: Duration,
-    step: Duration,
-    mut probe: impl FnMut() -> Option<T>,
-) -> Option<T> {
-    let deadline = std::time::Instant::now() + limit;
+/// First `Some` of `probe`, retried with a delay that starts at `first` and doubles up to `max`; never gives up.
+fn poll_backoff<T>(first: Duration, max: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
+    let mut delay = first;
     loop {
         if let Some(found) = probe() {
-            return Some(found);
+            return found;
         }
-        if std::time::Instant::now() >= deadline {
-            return None;
-        }
-        std::thread::sleep(step);
+        std::thread::sleep(delay);
+        delay = (delay * 2).min(max);
     }
 }
 
-/// Embedded fallback: probes the daemon for `FOLLOW_SECS` and navigates the window to its UI as soon as it answers.
+/// Embedded fallback: probes the daemon with backoff and navigates the window to its UI as soon as it answers, however late.
 fn follow_daemon_when_up(window: tauri::WebviewWindow) {
     std::thread::spawn(move || {
-        if let Some(url) = poll_until(Duration::from_secs(FOLLOW_SECS), FOLLOW_STEP, live_daemon) {
-            let _ = window.navigate(url);
-        }
+        poll_backoff(FOLLOW_FIRST, FOLLOW_MAX, || {
+            window.navigate(live_daemon()?).ok()
+        });
     });
+}
+
+/// The embedded capability (`capabilities/default.json`) re-targeted at the exact origin of `daemon`, remote only: no loopback wildcard, so no other local page (or iframe) reaches the IPC.
+fn daemon_capability(daemon: &Url) -> String {
+    let mut cap: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/default.json"))
+            .expect("capabilities/default.json");
+    cap["identifier"] = "daemon".into();
+    cap["local"] = false.into();
+    cap["remote"] = serde_json::json!({ "urls": [daemon.origin().ascii_serialization()] });
+    cap.to_string()
 }
 
 #[tauri::command]
@@ -219,6 +224,14 @@ fn main() {
         .setup(|app| {
             // Built here (not in tauri.conf.json) to carry the navigation guard. The daemon's UI when it answers, else the embedded build.
             let daemon = live_daemon();
+            // IPC only for the exact daemon origin (set before any window loads it).
+            if let Some(origin) = daemon_url()
+                .parse::<Url>()
+                .ok()
+                .filter(|u| matches!(u.scheme(), "http" | "https"))
+            {
+                app.add_capability(daemon_capability(&origin))?;
+            }
             let embedded = daemon.is_none();
             let target = daemon
                 .clone()
@@ -318,15 +331,31 @@ mod tests {
     }
 
     #[test]
-    fn poll_until_retries_then_gives_up() {
+    fn backoff_retries_then_returns() {
         let (step, mut calls) = (std::time::Duration::from_millis(1), 0);
-        let found = super::poll_until(std::time::Duration::from_secs(5), step, || {
+        let found = super::poll_backoff(step, step * 4, || {
             calls += 1;
-            (calls == 3).then_some(calls)
+            (calls == 5).then_some(calls)
         });
-        assert_eq!(found, Some(3));
-        let never = super::poll_until(std::time::Duration::from_millis(20), step, || None::<u8>);
-        assert_eq!(never, None);
+        assert_eq!(found, 5);
+    }
+
+    #[test]
+    fn capability_targets_exact_daemon_origin() {
+        let daemon: super::Url = "http://127.0.0.1:5174/some/path?q=1".parse().unwrap();
+        let cap: serde_json::Value =
+            serde_json::from_str(&super::daemon_capability(&daemon)).unwrap();
+        assert_eq!(
+            cap["remote"]["urls"],
+            serde_json::json!(["http://127.0.0.1:5174"])
+        );
+        assert_eq!(cap["local"], false);
+        assert_eq!(cap["windows"], serde_json::json!(["main", "detached-*"]));
+        assert!(cap["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "allow-term-input"));
     }
 
     #[test]
