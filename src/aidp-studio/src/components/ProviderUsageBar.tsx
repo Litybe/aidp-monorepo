@@ -80,7 +80,7 @@ export const ProviderUsageBar = memo(function ProviderUsageBar() {
       </span>
       {providers.map((quota) => (
         <span key={quota.subscription} className="inline-flex shrink-0 items-center gap-3">
-          <span aria-hidden="true" className="h-3 w-px bg-line" />
+          <span aria-hidden="true" className="h-3 w-px bg-line max-sm:hidden" />
           <SubscriptionItem quota={quota} nowMs={nowMs} />
         </span>
       ))}
