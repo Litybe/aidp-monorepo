@@ -48,10 +48,14 @@ function precompress(): Plugin {
 const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'"
 
+/** Tauri IPC from a page it loads over http (the Desk shell on the daemon's web build): `ipc:` and WebView2's `http://ipc.localhost`. */
+const TAURI_IPC = 'ipc: http://ipc.localhost'
+
 /** The policy forbids Vite's inline HMR preamble and ws:, so it only lands in the built page. */
 function csp(mode: string): Plugin {
   // The APK talks to a daemon on the LAN, whose address is typed by the user.
-  const policy = mode === 'android' || mode === 'desk' ? CSP.replace('img-src \'self\'', 'img-src \'self\' http: https:').replace('connect-src \'self\'', 'connect-src \'self\' http: https:') : CSP
+  const open = mode === 'android' || mode === 'desk'
+  const policy = open ? CSP.replace('img-src \'self\'', 'img-src \'self\' http: https:').replace('connect-src \'self\'', 'connect-src \'self\' http: https:') : CSP.replace('connect-src \'self\'', `connect-src 'self' ${TAURI_IPC}`)
   return {
     name: 'aidp-csp',
     apply: 'build',
@@ -61,7 +65,10 @@ function csp(mode: string): Plugin {
   }
 }
 
+const APP_VERSION = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version
+
 export default defineConfig(({ mode }) => ({
+  define: { __APP_VERSION__: JSON.stringify(APP_VERSION) },
   plugins: [react(), tailwindcss(), csp(mode), precompress()],
   build: {
     target: 'es2022',
