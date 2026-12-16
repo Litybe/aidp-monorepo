@@ -14,6 +14,7 @@ const KIND_STYLE = {
   result: 'text-ok',
   done: 'text-ink-faint',
   image: 'text-ink-faint',
+  review: 'text-ink-faint',
 } as const
 
 /** Multi-select answers are the picked labels joined with this. */

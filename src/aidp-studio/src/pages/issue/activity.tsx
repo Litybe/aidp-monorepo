@@ -101,6 +101,7 @@ const LINE_STYLE = {
   result: 'text-ok',
   done: 'text-ink-faint',
   image: 'text-ink-faint',
+  review: 'text-ink-faint',
 } as const
 
 function Feed({ lines }: { lines: StreamState['lines'] }) {

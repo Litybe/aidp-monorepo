@@ -48,13 +48,13 @@ describe('NewConversationDialog worktree', () => {
     const select = (await screen.findByText('Projet')).parentElement?.querySelector('select') as HTMLSelectElement
     await screen.findByRole('option', { name: 'Pixelhood' })
     fireEvent.change(select, { target: { value: 'p1' } })
-    fireEvent.change(await screen.findByLabelText('Niveau'), { target: { value: 'high' } })
+    expect(screen.queryByLabelText('Niveau')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Review PR' }))
     fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     const body = calls.find((call) => call.path === '/sessions')?.body
-    expect(body).toMatchObject({ projectId: 'p1', provider: 'hermes', model: 'high', permissionMode: 'bypass', prompt: 'Fais la review de la PR #', workspace: { kind: 'path', path: 'C:/p/wt' } })
-    expect(JSON.parse(window.localStorage.getItem('aidp.quickLaunch') ?? '{}')).toMatchObject({ projectId: 'p1', providerId: 'hermes', tier: 'high', worktree: true })
+    expect(body).toMatchObject({ projectId: 'p1', provider: 'hermes', permissionMode: 'bypass', prompt: 'Fais la review de la PR #', workspace: { kind: 'path', path: 'C:/p/wt' } })
+    expect(JSON.parse(window.localStorage.getItem('aidp.quickLaunch') ?? '{}')).toMatchObject({ projectId: 'p1', providerId: 'hermes', worktree: true })
   })
 
   it('creates the worktree, then starts the session in its path', async () => {
@@ -120,7 +120,7 @@ describe('NewConversationDialog worktree', () => {
     expect(screen.getByRole('button', { name: 'Démarrer' })).toBeDisabled()
   })
 
-  it('sends no provider when "Par défaut" is chosen, and only the tiers of the chosen provider', async () => {
+  it('sends no provider when "Par défaut" is chosen and offers no tier field', async () => {
     const calls = mockApi({
       ...base,
       'GET /settings/providers': { body: twoProviders },
@@ -132,10 +132,9 @@ describe('NewConversationDialog worktree', () => {
     renderPage(() => <NewConversationDialog onClose={() => {}} />, { pattern: '/sessions', url: '/sessions' })
     const provider = (await screen.findByText('Fournisseur')).parentElement?.querySelector('select') as HTMLSelectElement
     await waitFor(() => expect(provider.value).toBe('hermes'))
-    expect(screen.getAllByRole('option', { name: 'medium' })).toHaveLength(1)
+    expect(screen.queryByRole('option', { name: 'medium' })).toBeNull()
     fireEvent.change(provider, { target: { value: 'claude' } })
-    expect(await screen.findByRole('option', { name: 'high' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByRole('option', { name: 'medium' })).toBeNull())
+    expect(screen.queryByLabelText('Niveau')).toBeNull()
     fireEvent.change(provider, { target: { value: '' } })
     const select = screen.getByText('Projet').parentElement?.querySelector('select') as HTMLSelectElement
     await screen.findByRole('option', { name: 'Pixelhood' })

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ModelChoice } from '../../api/generated/ModelChoice'
 import { favoritesFirst, toggleFavoriteModel, useUiPrefs } from '../../api/uiPrefs'
+import { SELECT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
-import { groupByProvider } from '../issue/stream'
+import { groupByProvider, shortModelLabel } from '../issue/stream'
 
 type Props = {
   choices: readonly ModelChoice[]
@@ -17,12 +18,14 @@ type Props = {
   allowDefault?: boolean
   onChangeModel: (id: string) => void
   onChangeEffort: (level: string) => void
+  /** `field`: full-width form control matching the neighbouring `<select>`s (default `pill` = compact composer trigger). */
+  variant?: 'pill' | 'field'
 }
 
-const labelOf = (choice: ModelChoice) => choice.label || choice.id
+const labelOf = (choice: ModelChoice) => shortModelLabel(choice.label || choice.id)
 
 /** Pill trigger + popover card (model list, effort pills) replacing the composer's two native selects. */
-export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, effort, disabled, allowDefault, onChangeModel, onChangeEffort }: Props) {
+export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, effort, disabled, allowDefault, onChangeModel, onChangeEffort, variant = 'pill' }: Props) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -42,7 +45,7 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
   }, [open])
 
   const current = choices.find((choice) => choice.id === modelId)
-  const name = current ? labelOf(current) : (fallbackLabel ?? 'Modèle')
+  const name = current ? labelOf(current) : shortModelLabel(fallbackLabel ?? 'Modèle')
   const groups = groupByProvider(choices) ?? [{ provider: '', choices: [...choices] }]
   const favorites = useUiPrefs().favoriteModels
   // Without an explicit fold, only the group of the active model (or the only group) is open.
@@ -50,7 +53,7 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
   const isOpen = (group: { provider: string; choices: readonly ModelChoice[] }) =>
     folds[group.provider] ?? (groups.length === 1 || group.choices.some((choice) => choice.id === modelId))
   return (
-    <div ref={root} className="relative">
+    <div ref={root} className={`relative ${variant === 'field' ? 'w-full' : ''}`}>
       <button
         type="button"
         aria-label="Changer de modèle et d'effort"
@@ -58,9 +61,9 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen((value) => !value)}
-        className="flex h-7 max-w-56 items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 text-xs text-ink-muted hover:bg-accent/10 hover:text-ink aria-expanded:bg-accent/15 aria-expanded:text-ink disabled:opacity-50 disabled:hover:bg-canvas pointer-coarse:h-11"
+        className={variant === 'field' ? `${SELECT} flex min-h-11 w-full items-center gap-1.5 text-left` : 'flex h-7 max-w-56 items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 text-xs text-ink-muted hover:bg-accent/10 hover:text-ink aria-expanded:bg-accent/15 aria-expanded:text-ink disabled:opacity-50 disabled:hover:bg-canvas pointer-coarse:h-11'}
       >
-        <span className="truncate">{name}</span>
+        <span className={`truncate ${variant === 'field' ? 'min-w-0 flex-1' : ''}`}>{name}</span>
         {effort ? (
           <>
             <span aria-hidden className="text-ink-faint">·</span>
@@ -72,7 +75,7 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
         </svg>
       </button>
       {open ? (
-        <div role="dialog" aria-label="Modèle et effort" className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-card border border-line-strong bg-card p-2 shadow-[var(--shadow-popover)]">
+        <div role="dialog" aria-label="Modèle et effort" className={`absolute left-0 z-40 w-72 ${variant === 'field' ? 'top-full mt-1 max-w-full' : 'bottom-full mb-2'} rounded-card border border-line-strong bg-card p-2 shadow-[var(--shadow-popover)]`}>
           <div className="px-1 pb-1 text-[10px] uppercase text-ink-faint">Modèle</div>
           <div className="max-h-60 overflow-y-auto">
             {allowDefault ? (

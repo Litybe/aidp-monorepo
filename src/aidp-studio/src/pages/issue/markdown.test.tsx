@@ -1,6 +1,6 @@
-import { render } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import { isLocalPath, Markdown, renderInline } from './markdown'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { isLocalPath, isShellLang, Markdown, parseMarkdown, renderInline, RunCommandContext } from './markdown'
 
 function hrefs(text: string): string[] {
   const { container } = render(<p>{renderInline(text)}</p>)
@@ -39,5 +39,29 @@ describe('Markdown task lists', () => {
     expect(boxes.map((box) => box.checked)).toEqual([false, true])
     expect(boxes.every((box) => box.disabled)).toBe(true)
     expect(container.textContent).toBe('DétecterAnimersimple')
+  })
+})
+
+describe('shell blocks', () => {
+  const source = ['```bash', 'ls -la', '```', '', '```ts', 'const a = 1', '```'].join('\n')
+  it('keeps the language of a fence', () => {
+    expect(parseMarkdown(source).map((b) => (b.type === 'code' ? b.lang : null))).toEqual(['bash', 'ts'])
+    expect(['bash', 'PS1', 'cmd', 'zsh'].every(isShellLang)).toBe(true)
+    expect(isShellLang('ts')).toBe(false)
+    expect(isShellLang(undefined)).toBe(false)
+  })
+  it('offers « Exécuter » only on shell blocks, and only with a callback', () => {
+    const run = vi.fn()
+    const { unmount } = render(<Markdown source={source} chat />)
+    expect(screen.queryByRole('button', { name: 'Exécuter dans le terminal' })).toBeNull()
+    unmount()
+    render(
+      <RunCommandContext.Provider value={run}>
+        <Markdown source={source} chat />
+      </RunCommandContext.Provider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Exécuter dans le terminal' }))
+    expect(run).toHaveBeenCalledWith('ls -la')
+    expect(screen.getAllByRole('button', { name: 'Copier le code' })).toHaveLength(2)
   })
 })

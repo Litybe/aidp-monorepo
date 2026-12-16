@@ -43,7 +43,8 @@ const GaugesCard = memo(function GaugesCard() {
   const verdict = budget.data?.verdict
   return (
     <section className={CARD} aria-label="Fenêtres et verdict">
-      <h2 className={H2}>Fenêtres 5 h et 7 j</h2>
+      <h2 className={H2}>Quotas : Claude, Antigravity et fournisseurs</h2>
+      <p className="mb-2 text-xs text-ink-muted">Claude : fenêtres 5 h et 7 j</p>
       <div className="grid gap-6 sm:grid-cols-2">
         <Gauge label="5h" source={inputs.source} large {...inputs.fiveHour} />
         <Gauge label="7j" source={inputs.source} large {...inputs.sevenDay} />
@@ -62,6 +63,7 @@ const GaugesCard = memo(function GaugesCard() {
           <dd>{verdict.maxLaunches}</dd>
         </dl>
       ) : null}
+      <QuotasCard embedded />
     </section>
   )
 })
@@ -199,7 +201,6 @@ export default function BudgetPage() {
     <section className="flex w-full flex-col gap-4">
       <PageHeader title="Budget" />
       <GaugesCard />
-      <QuotasCard />
       <ChartCard title="Tokens par jour" groupBy="day" from={from} bars={dayItems} />
       <div className="grid gap-4 md:grid-cols-3">
         <ChartCard title="Par route" groupBy="route" from={from} bars={defaultItems} />

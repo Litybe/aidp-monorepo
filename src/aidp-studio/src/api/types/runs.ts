@@ -93,7 +93,8 @@ export interface SessionInfo {
   pendingQuestion?: { toolUseId: string; questions: AskQuestion[] } | null
 }
 
-export type StreamLineKind = 'user' | 'text' | 'tool' | 'question' | 'result' | 'done' | 'image'
+/** `review`: a Hermes background self-improvement review (`text` = what it changed). */
+export type StreamLineKind = 'user' | 'text' | 'tool' | 'question' | 'result' | 'done' | 'image' | 'review'
 
 /** `skill`: a skill loaded (`Skill`, `skill_view`, or a read of `skills/<name>/SKILL.md`); `agent`: a sub-agent started (`Task`, `Agent`, `delegate_task`). */
 export type ToolRole = 'tool' | 'skill' | 'agent'
