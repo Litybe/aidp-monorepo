@@ -1,6 +1,6 @@
 [package]
 name = "aidp-desk-web"
-version = "0.1.0"
+version = "8.4.0"
 edition = "2021"
 publish = false
 
