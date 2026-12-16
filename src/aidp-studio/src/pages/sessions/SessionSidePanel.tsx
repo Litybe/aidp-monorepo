@@ -5,6 +5,7 @@ import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionChangedFile } from '../../api/f1queries'
 import type { StreamLine } from '../../api/types'
 import { Icon } from '../../components/ui/Icon'
+import { clampPanelWidth, PANEL_MAX, PANEL_MIN, setSessionPanelWidth, useUiPrefs } from '../../api/uiPrefs'
 import { SBTN_ICON } from '../../components/ui/classes'
 import { ChatImage } from './ChatImage'
 import { SessionBrowserPane } from './SessionBrowserPane'
@@ -88,6 +89,9 @@ export function SessionSidePanel({
   const images = [...new Set(lines.filter((line) => line.kind === 'image').map((line) => line.text))]
   const running = activity ? activityLines(activity, now) : []
   const pr = git?.pr
+  const prefs = useUiPrefs()
+  const [dragWidth, setDragWidth] = useState<number | null>(null)
+  const width = dragWidth ?? prefs.sessionPanelWidth ?? (tab === 'details' ? 320 : 544)
   useEffect(() => {
     if (!drawer || !onClose) return
     const onKey = (event: KeyboardEvent) => {
@@ -224,7 +228,43 @@ export function SessionSidePanel({
     )
   }
   return (
-    <aside aria-label="Panneau de session" className={`flex shrink-0 flex-col border-l border-line ${tab === 'details' ? 'w-80' : 'w-[34rem]'}`}>
+    <aside aria-label="Panneau de session" style={{ width }} className="relative flex shrink-0 flex-col border-l border-line">
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Redimensionner le panneau de session"
+        aria-valuemin={PANEL_MIN}
+        aria-valuemax={PANEL_MAX}
+        aria-valuenow={width}
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') setSessionPanelWidth(width + (event.key === 'ArrowLeft' ? 16 : -16))
+        }}
+        onPointerDown={(event) => {
+          event.preventDefault()
+          const target = event.currentTarget
+          target.setPointerCapture?.(event.pointerId)
+          const startX = event.clientX
+          const startWidth = width
+          let last = startWidth
+          const move = (e: PointerEvent) => {
+            last = clampPanelWidth(startWidth - (e.clientX - startX)) ?? startWidth
+            setDragWidth(last)
+          }
+          const up = (e: PointerEvent) => {
+            window.removeEventListener('pointermove', move)
+            window.removeEventListener('pointerup', up)
+            window.removeEventListener('pointercancel', up)
+            if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId)
+            setSessionPanelWidth(last)
+            setDragWidth(null)
+          }
+          window.addEventListener('pointermove', move)
+          window.addEventListener('pointerup', up)
+          window.addEventListener('pointercancel', up)
+        }}
+        className="absolute top-0 left-0 z-30 h-full w-2 -translate-x-1/2 cursor-col-resize hover:bg-accent/40 focus-visible:bg-accent/40"
+      />
       {tabs}
       <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
     </aside>
