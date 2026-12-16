@@ -238,7 +238,7 @@ fn required<'a>(value: &'a Option<String>, name: &str) -> Result<&'a str, String
 
 fn safe<'a>(value: &'a str, name: &str) -> Result<&'a str, String> {
     let allowed = |character: char| character.is_ascii_alphanumeric() || "._:-".contains(character);
-    if !value.is_empty() && value.chars().all(allowed) {
+    if !value.is_empty() && value.chars().all(allowed) && !value.contains("..") && value != "." {
         Ok(value)
     } else {
         Err(format!(
