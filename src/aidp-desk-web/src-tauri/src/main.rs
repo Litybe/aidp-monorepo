@@ -12,6 +12,8 @@ use tauri_plugin_opener::OpenerExt;
 
 const DEFAULT_URL: &str = "http://127.0.0.1:3001";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const FOLLOW_SECS: u64 = 10;
+const FOLLOW_STEP: Duration = Duration::from_millis(500);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,6 +106,33 @@ fn live_daemon() -> Option<Url> {
     (matches!(url.scheme(), "http" | "https") && daemon_answers(&url)).then_some(url)
 }
 
+/// First `Some` of `probe`, retried every `step` until `limit` has passed.
+fn poll_until<T>(
+    limit: Duration,
+    step: Duration,
+    mut probe: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        if let Some(found) = probe() {
+            return Some(found);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(step);
+    }
+}
+
+/// Embedded fallback: probes the daemon for `FOLLOW_SECS` and navigates the window to its UI as soon as it answers.
+fn follow_daemon_when_up(window: tauri::WebviewWindow) {
+    std::thread::spawn(move || {
+        if let Some(url) = poll_until(Duration::from_secs(FOLLOW_SECS), FOLLOW_STEP, live_daemon) {
+            let _ = window.navigate(url);
+        }
+    });
+}
+
 #[tauri::command]
 fn desk_info() -> DeskInfo {
     let (_, token) = read_config();
@@ -190,15 +219,23 @@ fn main() {
         .setup(|app| {
             // Built here (not in tauri.conf.json) to carry the navigation guard. The daemon's UI when it answers, else the embedded build.
             let daemon = live_daemon();
+            let embedded = daemon.is_none();
             let target = daemon
                 .clone()
                 .map_or_else(WebviewUrl::default, WebviewUrl::External);
-            WebviewWindowBuilder::new(app, "main", target)
+            let window = WebviewWindowBuilder::new(app, "main", target)
                 .title("AIDP Desk")
                 .inner_size(1400.0, 900.0)
                 .disable_drag_drop_handler()
-                .on_navigation(nav_guard(app.handle().clone(), daemon))
+                // The guard also lets the embedded window follow the daemon once it comes up.
+                .on_navigation(nav_guard(
+                    app.handle().clone(),
+                    daemon.or_else(|| daemon_url().parse().ok()),
+                ))
                 .build()?;
+            if embedded {
+                follow_daemon_when_up(window);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -278,6 +315,18 @@ mod tests {
             parse_config(r#"{"url":"","token":""}"#),
             ("http://127.0.0.1:3001".into(), None)
         );
+    }
+
+    #[test]
+    fn poll_until_retries_then_gives_up() {
+        let (step, mut calls) = (std::time::Duration::from_millis(1), 0);
+        let found = super::poll_until(std::time::Duration::from_secs(5), step, || {
+            calls += 1;
+            (calls == 3).then_some(calls)
+        });
+        assert_eq!(found, Some(3));
+        let never = super::poll_until(std::time::Duration::from_millis(20), step, || None::<u8>);
+        assert_eq!(never, None);
     }
 
     #[test]
