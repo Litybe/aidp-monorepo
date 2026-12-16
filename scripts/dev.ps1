@@ -5,12 +5,14 @@
 .PARAMETER Path   worktree déjà existant (alternative à -Name)
 .PARAMETER Stop   arrête les processus de l'instance (ceux de .aidp-dev/dev.json seulement)
 .PARAMETER Status état des processus et des ports
+.PARAMETER Smoke  lance scripts/smoke.mjs sur l'instance en cours (captures dans .aidp-dev/smoke, résumé JSON sur stdout)
 #>
 param(
   [string]$Name,
   [string]$Path,
   [switch]$Stop,
-  [switch]$Status
+  [switch]$Status,
+  [switch]$Smoke
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -76,6 +78,13 @@ if ($Status) {
   foreach ($k in 'daemon', 'vite', 'desk') { Write-Host ("  {0,-7} pid {1,-7} {2}" -f $k, $info.pids.$k, $(if ($alive[$k]) { 'actif' } else { 'arrêté' })) }
   foreach ($k in $Ports.Keys) { Write-Host ("  port {0,-6} {1} {2}" -f $k, $Ports[$k], $(if (Listening $Ports[$k]) { 'écoute' } else { 'libre' })) }
   exit 0
+}
+
+if ($Smoke) {
+  $info = ReadInfo
+  if (-not $info) { throw "Aucune instance dev pour $Wt : lancer d'abord dev.ps1 sans option." }
+  & node (Join-Path $PSScriptRoot 'smoke.mjs') --port $Ports.cdp --out (Join-Path $DevDir 'smoke')
+  exit $LASTEXITCODE
 }
 
 if ($Stop) {

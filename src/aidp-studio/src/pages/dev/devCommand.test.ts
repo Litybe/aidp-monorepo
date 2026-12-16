@@ -8,6 +8,7 @@ describe('devCommand', () => {
     expect(devCommand('D:\\AIDP', 'start', 'smoke')).toBe(`${PS} "D:\\AIDP\\scripts\\dev.ps1" -Name smoke`)
     expect(devCommand('D:\\AIDP\\', 'stop', 'W:/wt/x y')).toBe(`${PS} "D:\\AIDP\\scripts\\dev.ps1" -Path "W:/wt/x y" -Stop`)
     expect(devCommand('D:\\AIDP', 'status', 'smoke')).toMatch(/-Name smoke -Status$/)
+    expect(devCommand('D:\\AIDP', 'smoke', 'smoke')).toMatch(/-Name smoke -Smoke$/)
   })
 
   it('builds the release line with the bump', () => {

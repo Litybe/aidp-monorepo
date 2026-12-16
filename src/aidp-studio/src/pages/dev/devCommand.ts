@@ -1,4 +1,4 @@
-export type DevAction = 'start' | 'stop' | 'status' | 'release'
+export type DevAction = 'start' | 'stop' | 'status' | 'smoke' | 'release'
 export type Bump = 'patch' | 'minor' | 'major'
 
 export const BUMPS: readonly { id: Bump; label: string }[] = [
@@ -26,5 +26,6 @@ export function devCommand(repo: string, action: DevAction, target: string, bump
   if (action === 'release') return run('release.ps1', `-Bump ${bump}`)
   const who = targetArgs(target)
   if (!who) return null
-  return run('dev.ps1', `${who}${action === 'stop' ? ' -Stop' : action === 'status' ? ' -Status' : ''}`)
+  const flag = { start: '', stop: ' -Stop', status: ' -Status', smoke: ' -Smoke' }[action]
+  return run('dev.ps1', `${who}${flag}`)
 }

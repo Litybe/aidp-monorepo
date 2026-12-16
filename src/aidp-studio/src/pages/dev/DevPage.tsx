@@ -25,7 +25,7 @@ const write = (key: string, value: string) => {
   }
 }
 
-const TITLES: Record<DevAction, string> = { start: 'Dev : démarrer', stop: 'Dev : arrêter', status: 'Dev : statut', release: 'Release' }
+const TITLES: Record<DevAction, string> = { start: 'Dev : démarrer', stop: 'Dev : arrêter', status: 'Dev : statut', smoke: 'Dev : smoke test', release: 'Release' }
 
 /** Desk only: each button opens a Desk terminal that runs scripts/dev.ps1 or scripts/release.ps1. No logic here. */
 export default function DevPage() {
@@ -75,6 +75,9 @@ export default function DevPage() {
           </button>
           <button type="button" className={`${BUTTON} px-3 py-1 text-xs`} disabled={!targetOk || !repoOk} onClick={() => run('status')}>
             Statut
+          </button>
+          <button type="button" className={`${BUTTON} px-3 py-1 text-xs`} disabled={!targetOk || !repoOk} onClick={() => run('smoke')}>
+            Smoke test
           </button>
         </div>
       </section>
