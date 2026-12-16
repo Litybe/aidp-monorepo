@@ -3361,6 +3361,42 @@ fn manual_start_ticket(
     Ok(StartOutcome::Ok(report))
 }
 
+/// Resolves the `.mcp.json` scope (a project, else the daemon directory) and runs `handle` on it.
+fn mcp_servers_reply(
+    app: &Arc<App>,
+    project_id: Option<String>,
+    handle: impl FnOnce(&std::path::Path, &str, &str) -> anyhow::Result<Reply>,
+) -> Reply {
+    use crate::models::constants::mcp_servers as mcp;
+    let (root, scope, source) = match project_id {
+        Some(id) => match app.projects.get(&id) {
+            Some(project) => (
+                PathBuf::from(&project.path),
+                project.id,
+                mcp::SOURCE_PROJECT,
+            ),
+            None => return err(HTTP_NOT_FOUND, mcp::UNKNOWN_PROJECT),
+        },
+        None => match std::env::current_dir() {
+            Ok(root) => (
+                root,
+                mcp::WORKSPACE_REGISTRY_KEY.to_string(),
+                mcp::SOURCE_WORKSPACE,
+            ),
+            Err(error) => return api_err(anyhow::Error::from(error)),
+        },
+    };
+    match handle(&root, &scope, source) {
+        Ok(reply) => reply,
+        Err(error) => {
+            match error.downcast_ref::<crate::models::mcp_server_invalid::McpServerInvalid>() {
+                Some(invalid) => err(HTTP_BAD_REQUEST, invalid.0),
+                None => api_err(error),
+            }
+        }
+    }
+}
+
 fn route(
     app: &Arc<App>,
     m: &Method,
@@ -3465,6 +3501,72 @@ fn route(
                 Err(_) => err(HTTP_BAD_REQUEST, crate::models::constants::mcp_configuration::INVALID_REQUEST),
             }
         }
+        (
+            Method::Get,
+            [crate::models::constants::mcp_servers::MCP_SEGMENT, crate::models::constants::mcp_servers::SERVERS_SEGMENT],
+        ) => mcp_servers_reply(
+            app,
+            qs(crate::models::constants::mcp_servers::PROJECT_QUERY),
+            |root, _, source| {
+                let servers = crate::mcp_servers::list_servers(
+                    root,
+                    source,
+                    app.sessions.mcp_configurations(),
+                )?;
+                Ok(Reply::Json(HTTP_OK, serde_json::to_value(servers)?))
+            },
+        ),
+        (
+            Method::Put,
+            [crate::models::constants::mcp_servers::MCP_SEGMENT, crate::models::constants::mcp_servers::SERVERS_SEGMENT, name],
+        ) => {
+            let Ok(request) = serde_json::from_value::<
+                crate::models::mcp_server_upsert_request::McpServerUpsertRequest,
+            >(body) else {
+                return Ok(err(
+                    HTTP_BAD_REQUEST,
+                    crate::models::constants::mcp_configuration::INVALID_REQUEST,
+                ));
+            };
+            mcp_servers_reply(
+                app,
+                qs(crate::models::constants::mcp_servers::PROJECT_QUERY),
+                |root, scope, source| {
+                    let summary = crate::mcp_servers::upsert_server(root, name, request, source)?;
+                    if let Err(error) = crate::mcp_servers::sync_registry(
+                        app.sessions.mcp_configurations(),
+                        scope,
+                        root,
+                    ) {
+                        tracing::warn!(%error, "cannot sync MCP registry");
+                    }
+                    Ok(Reply::Json(HTTP_OK, serde_json::to_value(summary)?))
+                },
+            )
+        }
+        (
+            Method::Delete,
+            [crate::models::constants::mcp_servers::MCP_SEGMENT, crate::models::constants::mcp_servers::SERVERS_SEGMENT, name],
+        ) => mcp_servers_reply(
+            app,
+            qs(crate::models::constants::mcp_servers::PROJECT_QUERY),
+            |root, scope, _| {
+                if !crate::mcp_servers::delete_server(root, name)? {
+                    return Ok(err(
+                        HTTP_NOT_FOUND,
+                        crate::models::constants::mcp_servers::UNKNOWN_SERVER,
+                    ));
+                }
+                if let Err(error) = crate::mcp_servers::sync_registry(
+                    app.sessions.mcp_configurations(),
+                    scope,
+                    root,
+                ) {
+                    tracing::warn!(%error, "cannot sync MCP registry");
+                }
+                Ok(ok())
+            },
+        ),
         (Method::Get, ["gateway", "status"]) => Reply::Json(HTTP_OK, status_json(app)),
 
         (Method::Get, ["health"]) => Reply::Json(HTTP_OK, liveness_payload(app)),

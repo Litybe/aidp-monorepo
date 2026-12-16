@@ -1,0 +1,265 @@
+use crate::models::constants::mcp_servers::*;
+use crate::models::mcp_configuration_registry::McpConfigurationRegistry;
+use crate::models::mcp_server_invalid::McpServerInvalid;
+use crate::models::mcp_server_summary::McpServerSummary;
+use crate::models::mcp_server_upsert_request::McpServerUpsertRequest;
+use crate::sync::lock;
+use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+fn read_document(root: &Path) -> anyhow::Result<Map<String, Value>> {
+    match std::fs::read_to_string(root.join(MCP_FILE)) {
+        Ok(text) => match serde_json::from_str::<Value>(&text)? {
+            Value::Object(document) => Ok(document),
+            _ => Err(McpServerInvalid(INVALID_FILE).into()),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn write_document(root: &Path, document: Map<String, Value>) -> anyhow::Result<()> {
+    let text = serde_json::to_string_pretty(&Value::Object(document))?;
+    Ok(std::fs::write(root.join(MCP_FILE), text)?)
+}
+
+fn servers_of(document: &mut Map<String, Value>) -> &mut Map<String, Value> {
+    let entry = document
+        .entry(KEY_SERVERS)
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !entry.is_object() {
+        *entry = Value::Object(Map::new());
+    }
+    entry.as_object_mut().expect("object ensured above")
+}
+
+fn string_map(value: Option<&Value>) -> BTreeMap<String, String> {
+    value
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn text_of(entry: &Value, key: &str) -> Option<String> {
+    entry.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn summary_of(name: &str, entry: &Value, source: &str) -> McpServerSummary {
+    let url = text_of(entry, KEY_URL);
+    let transport = match text_of(entry, KEY_TYPE).as_deref() {
+        Some("http" | "sse") => McpTransport::Http,
+        Some(_) => McpTransport::Stdio,
+        None if url.is_some() => McpTransport::Http,
+        None => McpTransport::Stdio,
+    };
+    McpServerSummary {
+        name: name.to_string(),
+        transport,
+        command: text_of(entry, KEY_COMMAND),
+        args: entry
+            .get(KEY_ARGS)
+            .and_then(Value::as_array)
+            .map(|args| {
+                args.iter()
+                    .filter_map(|arg| arg.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        url,
+        env_keys: string_map(entry.get(KEY_ENV)).into_keys().collect(),
+        header_keys: string_map(entry.get(KEY_HEADERS)).into_keys().collect(),
+        enabled: !entry
+            .get(KEY_DISABLED)
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        source: source.to_string(),
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
+        })
+}
+
+fn merged_secrets(
+    requested: Option<&BTreeMap<String, String>>,
+    stored: &Value,
+    key: &str,
+) -> Option<Value> {
+    let requested = requested?;
+    let existing = string_map(stored.get(key));
+    let merged: Map<String, Value> = requested
+        .iter()
+        .map(|(name, value)| {
+            let kept = if value.is_empty() {
+                existing.get(name).cloned().unwrap_or_default()
+            } else {
+                value.clone()
+            };
+            (name.clone(), Value::String(kept))
+        })
+        .collect();
+    Some(Value::Object(merged))
+}
+
+/// Servers declared in the `.mcp.json` of `root`, then runtime-only ones from the registry.
+pub fn list_servers(
+    root: &Path,
+    source: &str,
+    registry: &McpConfigurationRegistry,
+) -> anyhow::Result<Vec<McpServerSummary>> {
+    let mut document = read_document(root)?;
+    let mut summaries: Vec<McpServerSummary> = servers_of(&mut document)
+        .iter()
+        .map(|(name, entry)| summary_of(name, entry, source))
+        .collect();
+    let runtime = lock(&registry.configurations);
+    for configuration in runtime.values() {
+        for server in &configuration.servers {
+            if summaries.iter().all(|known| known.name != server.name) {
+                summaries.push(McpServerSummary {
+                    name: server.name.clone(),
+                    transport: server.transport,
+                    command: server.command.clone(),
+                    args: server.args.clone(),
+                    url: server.url.clone(),
+                    env_keys: server.env.keys().cloned().collect(),
+                    header_keys: server.headers.keys().cloned().collect(),
+                    enabled: true,
+                    source: SOURCE_RUNTIME.to_string(),
+                });
+            }
+        }
+    }
+    Ok(summaries)
+}
+
+/// Creates or updates one server in `.mcp.json`, keeping unchanged secret values and unknown fields.
+pub fn upsert_server(
+    root: &Path,
+    name: &str,
+    request: McpServerUpsertRequest,
+    source: &str,
+) -> anyhow::Result<McpServerSummary> {
+    if !valid_name(name) {
+        return Err(McpServerInvalid(INVALID_NAME).into());
+    }
+    let mut document = read_document(root)?;
+    let servers = servers_of(&mut document);
+    let stored = servers.get(name).cloned().unwrap_or_else(|| json!({}));
+    let transport = request
+        .transport
+        .or_else(|| {
+            servers
+                .contains_key(name)
+                .then(|| summary_of(name, &stored, source).transport)
+        })
+        .ok_or(McpServerInvalid(MISSING_TRANSPORT))?;
+    let mut entry = stored.as_object().cloned().unwrap_or_default();
+    match transport {
+        McpTransport::Stdio => {
+            let command = request.command.or_else(|| text_of(&stored, KEY_COMMAND));
+            let command = command.filter(|command| !command.trim().is_empty());
+            entry.insert(
+                KEY_COMMAND.to_string(),
+                Value::String(command.ok_or(McpServerInvalid(STDIO_NEEDS_COMMAND))?),
+            );
+            entry.remove(KEY_URL);
+            entry.remove(KEY_HEADERS);
+            entry.remove(KEY_TYPE);
+            if let Some(args) = request.args {
+                entry.insert(KEY_ARGS.to_string(), json!(args));
+            }
+            if let Some(env) = merged_secrets(request.env.as_ref(), &stored, KEY_ENV) {
+                entry.insert(KEY_ENV.to_string(), env);
+            }
+        }
+        McpTransport::Http => {
+            let url = request.url.or_else(|| text_of(&stored, KEY_URL));
+            let url =
+                url.filter(|url| url.starts_with(HTTP_SCHEME) || url.starts_with(HTTPS_SCHEME));
+            entry.insert(
+                KEY_URL.to_string(),
+                Value::String(url.ok_or(McpServerInvalid(HTTP_NEEDS_URL))?),
+            );
+            entry.insert(KEY_TYPE.to_string(), json!("http"));
+            for key in [KEY_COMMAND, KEY_ARGS, KEY_ENV] {
+                entry.remove(key);
+            }
+            if let Some(headers) = merged_secrets(request.headers.as_ref(), &stored, KEY_HEADERS) {
+                entry.insert(KEY_HEADERS.to_string(), headers);
+            }
+        }
+    }
+    if let Some(enabled) = request.enabled {
+        if enabled {
+            entry.remove(KEY_DISABLED);
+        } else {
+            entry.insert(KEY_DISABLED.to_string(), Value::Bool(true));
+        }
+    }
+    let entry = Value::Object(entry);
+    let summary = summary_of(name, &entry, source);
+    servers.insert(name.to_string(), entry);
+    write_document(root, document)?;
+    Ok(summary)
+}
+
+/// Removes one server from `.mcp.json`; false when it was not declared there.
+pub fn delete_server(root: &Path, name: &str) -> anyhow::Result<bool> {
+    let mut document = read_document(root)?;
+    let removed = servers_of(&mut document).remove(name).is_some();
+    if removed {
+        write_document(root, document)?;
+    }
+    Ok(removed)
+}
+
+/// Replaces the registry entry of one scope with the enabled servers of its `.mcp.json`.
+pub fn sync_registry(
+    registry: &McpConfigurationRegistry,
+    scope: &str,
+    root: &Path,
+) -> anyhow::Result<()> {
+    let mut document = read_document(root)?;
+    let servers = servers_of(&mut document)
+        .iter()
+        .filter(|(_, entry)| {
+            !entry
+                .get(KEY_DISABLED)
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .map(|(name, entry)| {
+            let summary = summary_of(name, entry, SOURCE_RUNTIME);
+            McpServerConfig {
+                name: name.clone(),
+                transport: summary.transport,
+                url: summary.url,
+                headers: string_map(entry.get(KEY_HEADERS)),
+                command: summary.command,
+                args: summary.args,
+                env: string_map(entry.get(KEY_ENV)),
+            }
+        })
+        .collect();
+    registry.upsert(
+        format!("{REGISTRY_ID_PREFIX}{scope}"),
+        McpConfiguration {
+            servers,
+            environment: BTreeMap::new(),
+        },
+    )
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/mcp_servers_tests.rs"]
+mod tests;

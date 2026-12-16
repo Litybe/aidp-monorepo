@@ -16,6 +16,7 @@ import { LivenessChip, useLiveness, useSessionActivity } from '../issue/activity
 import { agoLabel, type Liveness } from '../issue/liveness'
 import { isCancellable, isLive } from '../sessions/sessionState'
 import { AGENT_GROUPS, groupOf, isVisible, rank } from './agents'
+import { McpServersSection } from './McpServersSection'
 
 /** Group of a session before its stream is read: the stream only refines the label of each row. */
 function coarseLiveness(session: SessionInfo): Liveness {
@@ -114,6 +115,7 @@ export default function AgentsPage() {
           </section>
         )
       })}
+      <McpServersSection />
     </div>
   )
 }
