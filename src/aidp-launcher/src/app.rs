@@ -94,6 +94,7 @@ impl App {
         app.services.attach_all(&cfg, &app.tx);
         app.status = app.services.all_status();
         app.refresh_git();
+        crate::update_watch::spawn(app.cfg.clone(), app.services.clone(), app.tx.clone());
         let a = cfg.autostart.clone();
         app.job("Autostart", move |c, s, tx| {
             let mut first = true;
