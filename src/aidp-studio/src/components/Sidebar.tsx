@@ -6,7 +6,7 @@ import { useChatSessions, useRemoteSessions } from '../api/f1queries'
 import { apiSend } from '../api/send'
 import { queryKeys, useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
-import { clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSectionFolded, setSessionAppearance, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, syncUiPrefs, useUiPrefs } from '../api/uiPrefs'
+import { clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSectionFolded, setSessionAppearance, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
@@ -286,9 +286,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const providerSessions = useProviderSessions()
   const metas = useMemo(() => loadMetas(), [])
 
-  useEffect(() => {
-    void syncUiPrefs()
-  }, [])
   useEffect(() => {
     hydrateSessionAppearance(allChats)
   }, [allChats])
