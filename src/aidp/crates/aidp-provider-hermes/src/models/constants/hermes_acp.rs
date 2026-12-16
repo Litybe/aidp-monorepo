@@ -36,6 +36,12 @@ pub const OPTION_SKIP: &str = "skip";
 pub const OUTCOME_SELECTED: &str = "selected";
 pub const JSON_RPC_VERSION: &str = "2.0";
 
+pub const REVIEW_MARKER: &str = "Self-improvement review:";
+pub const REVIEW_TOOL: &str = "self_improvement_review";
+pub const REVIEW_ID_PREFIX: &str = "review-";
+pub const KEY_REVIEW_SUMMARY: &str = "summary";
+pub const ANSI_ESCAPE: char = '\u{1b}';
+
 pub const SKILL_VIEW_TOOL: &str = "skill_view";
 pub const DELEGATE_TOOL: &str = "delegate_task";
 pub const SKILL_LOADING_PREFIX: &str = "Loading skill '";

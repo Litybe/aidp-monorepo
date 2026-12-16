@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StreamLine } from '../../api/types'
-import { effortOfEvent, groupByParent, groupByProvider, linesOfEvent, liveTranscriptsOf, modelOfEvent, shortModelLabel, StreamBuffer } from './stream'
+import { effortOfEvent, groupByParent, groupByProvider, linesOfEvent, liveTranscriptsOf, modelOfEvent, reviewDetail, shortModelLabel, StreamBuffer } from './stream'
 
 const agentLine = (id: number, toolId: string): StreamLine => ({ id, kind: 'tool', text: 'Task', tool: { id: toolId, name: 'Task', role: 'agent', label: '', inputText: '' } })
 
@@ -28,6 +28,14 @@ describe('liveTranscriptsOf', () => {
   it('is empty for plain text or other JSON', () => {
     expect(liveTranscriptsOf('done')).toEqual([])
     expect(liveTranscriptsOf('{"a":1}')).toEqual([])
+  })
+})
+
+describe('self-improvement review', () => {
+  it('turns the Hermes review tool call into a review line in French', () => {
+    const [line] = linesOfEvent({ type: 'event', event: { kind: 'tool_use', name: 'self_improvement_review', toolUseId: 'review-1', input: { summary: "Skill 'git-rebase' patched · Memory updated" } } })
+    expect(line).toMatchObject({ kind: 'review', text: 'Skill « git-rebase » modifié · Mémoire mise à jour' })
+    expect(reviewDetail('User profile updated')).toBe('Profil utilisateur mis à jour')
   })
 })
 
