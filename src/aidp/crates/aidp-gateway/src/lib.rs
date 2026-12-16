@@ -130,6 +130,8 @@ pub mod unity_diff_alerts;
 pub mod unity_lock;
 pub mod unity_routes;
 pub mod unity_status;
+pub mod update;
+pub mod update_source;
 pub mod usage;
 pub mod workspace_resolver;
 pub mod worktrees;

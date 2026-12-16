@@ -25,6 +25,7 @@ Monorepo-level rules only. Each sub-project has its own AGENTS.md, loaded when y
 - Failed or blocked flow `GH-<n>`: `aidp-flow-triage`.
 - Fronts `src/aidp-studio`, `src/aidp-android`, `src/aidp-desk`: `aidp-frontends-dev`.
 - SQLite memory and Vault: `aidp-memory-maintenance`.
+- Agents driving and testing AIDP (MCP control, dev instance, CDP, smoke): `docs/agents.md`.
 
 ## Git
 

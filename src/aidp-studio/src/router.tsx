@@ -22,6 +22,7 @@ import { TabBar } from './components/TabBar'
 import { Toaster } from './components/Toaster'
 import { DeskFrame } from './components/DeskTitleBar'
 import { TopBar } from './components/TopBar'
+import { UpdateBanner } from './components/UpdateBanner'
 import { BUTTON } from './components/ui/classes'
 import { EmptyState } from './components/ui/EmptyState'
 import { UnreachablePage } from './components/UnreachablePage'
@@ -73,6 +74,7 @@ function Layout() {
     <div className="flex h-dvh flex-col bg-canvas pt-[env(safe-area-inset-top)] text-sm text-ink md:flex-row">
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {fullScreen ? null : <UpdateBanner />}
         {fullScreen ? null : <TopBar />}
         <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : edgeToEdge ? 'flex flex-col overflow-auto p-3 md:p-0' : 'overflow-auto p-3 md:p-6'}`}>
           {unreachable ? <UnreachablePage /> : <Outlet />}
@@ -120,6 +122,7 @@ const pages = [
   createRoute({ getParentRoute: () => rootRoute, path: '/inbox', component: lazyRouteComponent(PAGE_LOADERS['/inbox']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/agents', component: lazyRouteComponent(PAGE_LOADERS['/agents']) }),
   ...(IS_DESK ? [createRoute({ getParentRoute: () => rootRoute, path: '/terminals', component: lazyRouteComponent(PAGE_LOADERS['/terminals']) })] : []),
+  ...(IS_DESK ? [createRoute({ getParentRoute: () => rootRoute, path: '/dev', component: lazyRouteComponent(PAGE_LOADERS['/dev']) })] : []),
   createRoute({ getParentRoute: () => rootRoute, path: '/sessions', component: lazyRouteComponent(PAGE_LOADERS['/sessions']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/sessions/$id', component: lazyRouteComponent(PAGE_LOADERS['/sessions/$id']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/search', component: lazyRouteComponent(PAGE_LOADERS['/search']) }),

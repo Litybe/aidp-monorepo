@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-desk-web"
-version = "0.1.0"
+version = "8.4.0"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",

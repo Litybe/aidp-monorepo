@@ -13,4 +13,10 @@ pub enum McpOp {
         #[arg(long, value_name = "URL")]
         daemon_url: Option<String>,
     },
+    /// Serve the AIDP control tools (health, update, sessions, runs, tickets, flows) over MCP on stdio.
+    Control {
+        /// Daemon base URL; `AIDP_GATEWAY_URL`, then the local default, when omitted.
+        #[arg(long, value_name = "URL")]
+        daemon_url: Option<String>,
+    },
 }
