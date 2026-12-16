@@ -15,7 +15,8 @@ How an agent drives AIDP, and how it develops and tests it.
 ## Developing and testing
 
 1. `scripts/dev.ps1 -Name NAME` (or `-Path WORKTREE`) starts an isolated instance from the worktree: daemon
-   `:3002`, Vite HMR `:5174`, Desk dev with CDP on `:9222`. `-Status`, `-Stop`; state in `.aidp-dev/dev.json`.
+   `:3002`, Vite HMR `:5174`, Desk dev with CDP on `:9222` (override with `-DaemonPort`, `-VitePort`, `-CdpPort`;
+   recorded in `.aidp-dev/dev.json`, reused by `-Status` and `-Smoke`). `-Status`, `-Stop`; state in `.aidp-dev/dev.json`.
    The same actions are buttons on the Desk `/dev` page.
 2. Point `AIDP_GATEWAY_URL=http://127.0.0.1:3002` to aim `aidp-control` at the dev daemon.
 3. **chrome-devtools-mcp** (declared in `.mcp.json`, `--browserUrl http://127.0.0.1:9222`) drives the Desk dev:
