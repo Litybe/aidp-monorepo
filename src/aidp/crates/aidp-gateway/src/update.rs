@@ -195,6 +195,15 @@ impl Updater {
                 inner.latest_tag = Some(tag);
                 inner.error = None;
             }
+            // A repo without any release is a calm state, not a failure.
+            Err(error)
+                if [NO_RELEASE_MESSAGE, GH_NO_RELEASE_STDERR]
+                    .iter()
+                    .any(|quiet| error.to_string().contains(quiet)) =>
+            {
+                inner.latest_tag = None;
+                inner.error = None;
+            }
             Err(error) => inner.error = Some(error.to_string()),
         }
         let wanted = Self::latest_version(&inner)

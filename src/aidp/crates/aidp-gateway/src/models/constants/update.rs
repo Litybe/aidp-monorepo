@@ -36,6 +36,8 @@ pub const HTTP_CONFLICT: u16 = 409;
 pub const NOT_LOOPBACK_MESSAGE: &str = "update actions are accepted from the loopback address only";
 pub const NO_PACKAGE_MESSAGE: &str = "no verified update package is downloaded";
 pub const NO_RELEASE_MESSAGE: &str = "no release was found yet";
+/// What `gh release view` prints when the repo has no release at all.
+pub const GH_NO_RELEASE_STDERR: &str = "release not found";
 pub const BAD_BODY_MESSAGE: &str = "body must be {\"when\": \"idle\" | \"now\"}";
 pub const UNSAFE_PATH_MESSAGE: &str = "manifest path escapes the package";
 pub const VERSION_MISMATCH_MESSAGE: &str = "manifest version differs from the release";
