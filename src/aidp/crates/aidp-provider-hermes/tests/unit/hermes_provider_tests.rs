@@ -189,6 +189,13 @@ fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::Interacti
 /// Each mapped model takes every reasoning level; a chosen pair reaches `-m` and `--reasoning`.
 #[test]
 fn interactive_command_opens_on_the_chosen_model_and_reasoning() {
+    let workspace = TempWorkspace::new("hermes_provider_interactive");
+    let home = workspace.path().to_str().unwrap();
+    let _env = EnvGuard::with(&[
+        ("LOCALAPPDATA", Some(home)),
+        ("USERPROFILE", Some(home)),
+        ("HOME", Some(home)),
+    ]);
     let entry = ProviderEntry {
         models: BTreeMap::from([("medium".to_string(), "auto".to_string())]),
         ..ProviderEntry::default()
