@@ -65,8 +65,29 @@ export function describeTool(name: string, input: unknown): { role: ToolRole; la
   return { role: 'tool', label: '' }
 }
 
+/** Tool name under which the Hermes provider relays a background self-improvement review. */
+export const REVIEW_TOOL = 'self_improvement_review'
+
+const REVIEW_WORDS: Record<string, string> = { patched: 'modifié', created: 'créé', written: 'écrit', removed: 'retiré', deleted: 'supprimé', updated: 'mis à jour' }
+const REVIEW_LABELS: Record<string, string> = { Memory: 'Mémoire', 'User profile': 'Profil utilisateur' }
+
+/** Hermes' English summary (`Skill 'x' patched · Memory updated`) in French: `Skill « x » modifié · Mémoire mise à jour`. */
+export function reviewDetail(summary: string): string {
+  return summary
+    .split(' · ')
+    .map((part) => {
+      const skill = /^(?:📝\s*)?Skill '(.+)' (\w+)/.exec(part)
+      if (skill) return `Skill « ${skill[1]} » ${REVIEW_WORDS[skill[2] ?? ''] ?? skill[2]}`
+      const labelled = /^(Memory|User profile) (\w+)$/.exec(part)
+      if (labelled) return `${REVIEW_LABELS[labelled[1] ?? '']} ${labelled[2] === 'updated' ? (labelled[1] === 'Memory' ? 'mise à jour' : 'mis à jour') : (REVIEW_WORDS[labelled[2] ?? ''] ?? labelled[2])}`
+      return part
+    })
+    .join(' · ')
+}
+
 /** A `tool` line: the one-line summary and what the expanded view shows. */
 export function toolLine(name: string, input: unknown, id?: string, parent?: string): Omit<StreamLine, 'id'> {
+  if (name === REVIEW_TOOL) return { kind: 'review', text: reviewDetail(stringOf(asRecord(input)?.['summary'])), parent }
   const { role, label } = describeTool(name, input)
   const text = role === 'tool' ? summariseTool(name, input) : `${name} · ${label}`
   const json = JSON.stringify(input ?? null, null, 2) ?? ''
@@ -126,6 +147,13 @@ function providerOf(id: string): string {
   if (colon < 0) return ''
   const end = id.startsWith('custom:') ? id.indexOf(':', colon + 1) : colon
   return end < 0 ? id.slice(0, colon) : id.slice(0, end)
+}
+
+/** Hermes labels repeat the provider (`Antigravity Subscription DirectSDK · Gemini 3 Pro`): keep only the model part. */
+export function shortModelLabel(label: string): string {
+  const cut = label.lastIndexOf(' · ')
+  const short = cut >= 0 ? label.slice(cut + 3).trim() : label
+  return short || label
 }
 
 /** Models `provider:model` (Hermes) grouped by provider for `<optgroup>`s; null when no id carries a provider. */

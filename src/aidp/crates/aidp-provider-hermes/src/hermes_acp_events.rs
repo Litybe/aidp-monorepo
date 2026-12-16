@@ -5,23 +5,57 @@ use aidp_agents::{AgentEvent, TokenUsage};
 use serde_json::{json, Value};
 
 use crate::models::constants::hermes_acp::{
-    CLARIFY_PREFIX, CONTENT_SEPARATOR, CUSTOM_PROVIDER_PREFIX, DELEGATE_TOOL, EDIT_APPROVAL_PREFIX,
-    KEY_AVAILABLE_COMMANDS, KEY_CACHED_READ_TOKENS, KEY_CONFIG_OPTIONS, KEY_CURRENT_VALUE,
-    KEY_INPUT_TOKENS, KEY_MESSAGE_ID, KEY_OPTIONS, KEY_OPTION_ID, KEY_OUTPUT_TOKENS,
-    KEY_SESSION_ID, KEY_SESSION_UPDATE, KEY_STOP_REASON, KEY_TOOL_CALL, KEY_TOOL_CALL_ID,
-    KEY_TOTAL_TOKENS, KEY_VALUE, METHOD_REQUEST_PERMISSION, METHOD_SESSION_LOAD,
-    METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SESSION_UPDATE, MODEL_OPTION_ID,
-    MODEL_PROVIDER_JOINER, NUMBER_SEPARATOR, OPTION_ALLOW_ONCE, OPTION_KIND_ALLOW_PREFIX,
-    OPTION_SKIP, PROVIDER_SEPARATOR, SKILL_LOADING_PREFIX, SKILL_NAME_END, SKILL_VIEW_TOOL,
-    STATUS_COMPLETED, STATUS_FAILED, STOP_CANCELLED, STOP_MAX_TOKENS, STOP_REFUSAL,
-    TITLE_SEPARATOR, UPDATE_COMMANDS, UPDATE_CONFIG_OPTION, UPDATE_MESSAGE_CHUNK,
-    UPDATE_THOUGHT_CHUNK, UPDATE_TOOL_CALL, UPDATE_TOOL_CALL_UPDATE, UPDATE_USAGE,
+    ANSI_ESCAPE, CLARIFY_PREFIX, CONTENT_SEPARATOR, CUSTOM_PROVIDER_PREFIX, DELEGATE_TOOL,
+    EDIT_APPROVAL_PREFIX, KEY_AVAILABLE_COMMANDS, KEY_CACHED_READ_TOKENS, KEY_CONFIG_OPTIONS,
+    KEY_CURRENT_VALUE, KEY_INPUT_TOKENS, KEY_MESSAGE_ID, KEY_OPTIONS, KEY_OPTION_ID,
+    KEY_OUTPUT_TOKENS, KEY_REVIEW_SUMMARY, KEY_SESSION_ID, KEY_SESSION_UPDATE, KEY_STOP_REASON,
+    KEY_TOOL_CALL, KEY_TOOL_CALL_ID, KEY_TOTAL_TOKENS, KEY_VALUE, METHOD_REQUEST_PERMISSION,
+    METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SESSION_UPDATE,
+    MODEL_OPTION_ID, MODEL_PROVIDER_JOINER, NUMBER_SEPARATOR, OPTION_ALLOW_ONCE,
+    OPTION_KIND_ALLOW_PREFIX, OPTION_SKIP, PROVIDER_SEPARATOR, REVIEW_MARKER, REVIEW_TOOL,
+    SKILL_LOADING_PREFIX, SKILL_NAME_END, SKILL_VIEW_TOOL, STATUS_COMPLETED, STATUS_FAILED,
+    STOP_CANCELLED, STOP_MAX_TOKENS, STOP_REFUSAL, TITLE_SEPARATOR, UPDATE_COMMANDS,
+    UPDATE_CONFIG_OPTION, UPDATE_MESSAGE_CHUNK, UPDATE_THOUGHT_CHUNK, UPDATE_TOOL_CALL,
+    UPDATE_TOOL_CALL_UPDATE, UPDATE_USAGE,
 };
 use crate::models::constants::hermes_stream::{
     ERROR_SUBTYPE, INTERRUPTED_SUBTYPE, SUCCESS_SUBTYPE,
 };
 use crate::models::enums::AcpAgentRequest;
 use crate::models::{selected_reply, HermesAcpTranslator, ModelResolution, PendingClarify};
+
+/// A background self-improvement review line of Hermes (printed on stderr in ACP) as a tool call and its result under `id`; none for any other line.
+pub(crate) fn review_events(line: &str, id: &str) -> Vec<AgentEvent> {
+    let mut plain = String::new();
+    let mut in_escape = false;
+    for character in line.chars() {
+        match (in_escape, character) {
+            (_, ANSI_ESCAPE) => in_escape = true,
+            (true, letter) if letter.is_ascii_alphabetic() => in_escape = false,
+            (true, _) => {}
+            (false, other) => plain.push(other),
+        }
+    }
+    let Some((_, summary)) = plain.split_once(REVIEW_MARKER) else {
+        return Vec::new();
+    };
+    let summary = summary.trim();
+    if summary.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        AgentEvent::ToolUse {
+            id: id.to_string(),
+            name: REVIEW_TOOL.to_string(),
+            input: json!({ KEY_REVIEW_SUMMARY: summary }),
+        },
+        AgentEvent::ToolResult {
+            id: id.to_string(),
+            output: Value::String(summary.to_string()),
+            is_error: false,
+        },
+    ]
+}
 
 /// A model id without its provider prefix: `anthropic:x` gives `x`, `custom:a:b:c` gives `b:c`.
 pub fn strip_provider(value: &str) -> String {

@@ -1,6 +1,7 @@
 // Prevents an extra console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser;
 mod term;
 
 use serde::Serialize;
@@ -200,6 +201,7 @@ async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String>
     let label = format!("detached-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title("AIDP Desk")
+        .decorations(false)
         .inner_size(1100.0, 800.0)
         .disable_drag_drop_handler()
         .on_navigation(nav_guard(app.clone(), daemon))
@@ -238,6 +240,7 @@ fn main() {
                 .map_or_else(WebviewUrl::default, WebviewUrl::External);
             let window = WebviewWindowBuilder::new(app, "main", target)
                 .title("AIDP Desk")
+                .decorations(false)
                 .inner_size(1400.0, 900.0)
                 .disable_drag_drop_handler()
                 // The guard also lets the embedded window follow the daemon once it comes up.
@@ -257,6 +260,10 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            browser::browser_close,
+            browser::browser_navigate,
+            browser::browser_open,
+            browser::browser_resize,
             desk_info,
             open_window,
             term::term_close_all,
