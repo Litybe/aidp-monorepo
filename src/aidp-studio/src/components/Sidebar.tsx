@@ -1,18 +1,19 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { IS_DESK } from '../api/base'
 import { useChatSessions, useRemoteSessions } from '../api/f1queries'
 import { apiSend } from '../api/send'
 import { queryKeys, useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
-import { hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSessionAppearance, setSessionGroupMode, shiftProject, syncUiPrefs, useUiPrefs } from '../api/uiPrefs'
+import { clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSectionFolded, setSessionAppearance, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, syncUiPrefs, useUiPrefs } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
 import { useIsTablet } from '../lib/media'
 import { providerName } from '../lib/providerLabel'
 import { useTicker } from '../realtime/context'
+import { groupByDate, groupByStatus, type SessionSectionData } from './sessionGroups'
 import { DaemonIndicator } from './DaemonIndicator'
 import { InboxBadge } from './InboxBadge'
 import { MemoryBadge } from './MemoryBadge'
@@ -176,12 +177,6 @@ function shortAge(ms: number, nowMs: number): string {
   return `${Math.floor(hours / 24)} j`
 }
 
-function dayBucket(atMs: number, todayStart: number, yesterdayStart: number): 'today' | 'yesterday' | 'older' {
-  if (atMs >= todayStart) return 'today'
-  if (atMs >= yesterdayStart) return 'yesterday'
-  return 'older'
-}
-
 function SessionGlyph({ status }: { status: string }) {
   if (status === 'failed' || status === 'cancelled' || status === 'orphaned' || status === 'exited') {
     return <Icon name="x" size={12} className="text-err" />
@@ -227,20 +222,58 @@ function NavRow({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
   )
 }
 
+/** One foldable section of the session list (header = chevron + label + count), shared by the date, status and project modes. */
+function SessionSection({ label, count, folded, railMode, onToggle, children, actions, draggable, dragging, onDragStart, onDragEnd, onDragOver, onDrop }: {
+  label: string
+  count: number
+  folded: boolean
+  railMode: boolean
+  onToggle: () => void
+  children: ReactNode
+  actions?: ReactNode
+  draggable?: boolean
+  dragging?: boolean
+  onDragStart?: () => void
+  onDragEnd?: () => void
+  onDragOver?: (event: DragEvent) => void
+  onDrop?: () => void
+}) {
+  return (
+    <div onDragOver={onDragOver as React.DragEventHandler | undefined} onDrop={onDrop}>
+      {railMode ? null : (
+        <div
+          draggable={draggable}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
+          className={`group/project mt-1 flex h-6 items-center gap-1 px-1 font-serif text-[13.5px] font-medium italic text-ink-faint hover:text-ink ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
+        >
+          <button type="button" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+            <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={12} className="shrink-0 not-italic" />
+            <span className="truncate">{label}</span>
+            <span className="font-pixel text-[11px] not-italic">{count}</span>
+          </button>
+          {actions ? <span className="flex opacity-0 group-hover/project:opacity-100 focus-within:opacity-100">{actions}</span> : null}
+        </div>
+      )}
+      {folded && !railMode ? null : children}
+    </div>
+  )
+}
+
 /** Unified desktop sidebar: logo, project, search, Pilotage & Projet nav, extensible Sessions list, Settings & daemon. */
 export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const [manualCollapsed, setManualCollapsed] = useState(readCollapsed)
   const isTablet = useIsTablet()
   const collapsed = manualCollapsed || isTablet
   const [filter, setFilter] = useState('')
-  const [olderOpen, setOlderOpen] = useState(false)
+  const [dragWidth, setDragWidth] = useState<number | null>(null)
   const [creating, setCreating] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [appearanceFor, setAppearanceFor] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [dragProject, setDragProject] = useState<string | null>(null)
   const prefs = useUiPrefs()
-  const byProject = prefs.sessionGroupMode === 'project'
+  const mode = prefs.sessionGroupMode
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
@@ -291,7 +324,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
   const q = filter.trim().toLowerCase()
 
-  const { allItems, activeItems, todayItems, yesterdayItems, olderItems: statusOlder, pastExternal } = useMemo(() => {
+  const { allItems, pastExternal } = useMemo(() => {
     const unified = buildSessionList(
       allChats.filter((chat) => !chat.archived),
       remotes,
@@ -302,58 +335,36 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const providerOf = (item: SessionItem) => (item.kind === 'chat' ? item.chat.provider ?? '' : 'remote')
     const matchesFilter = (item: SessionItem) =>
       !q || nameOf(item).toLowerCase().includes(q) || providerOf(item).toLowerCase().includes(q) || item.projectName.toLowerCase().includes(q)
-
-    const d = new Date(nowMs)
-    const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-    const yesterdayStart = todayStart - 86_400_000
-
-    const active: SessionItem[] = []
-    const today: SessionItem[] = []
-    const yesterday: SessionItem[] = []
-    const older: SessionItem[] = []
-
-    const all: SessionItem[] = []
-
-    for (const item of unified) {
-      if (!matchesFilter(item)) continue
-      all.push(item)
-      if (item.bucket === 'input' || item.bucket === 'active') {
-        active.push(item)
-      } else {
-        const b = dayBucket(item.at, todayStart, yesterdayStart)
-        if (b === 'today') today.push(item)
-        else if (b === 'yesterday') yesterday.push(item)
-        else older.push(item)
-      }
-    }
-
     const external = (providerSessions.data ?? [])
       .filter((p) => !q || [p.firstPrompt, p.provider, p.cwd].some((v) => v.toLowerCase().includes(q)))
       .sort((a, b) => b.modified.localeCompare(a.modified))
       .slice(0, PAST_LIMIT)
-
-    return { allItems: all, activeItems: active, todayItems: today, yesterdayItems: yesterday, olderItems: older, pastExternal: external }
-  }, [allChats, remotes, projectNames, metas, q, nowMs, providerSessions.data])
+    return { allItems: unified.filter(matchesFilter), pastExternal: external }
+  }, [allChats, remotes, projectNames, metas, q, providerSessions.data])
 
   const filteredTerminals = useMemo(() => {
     if (!IS_DESK) return []
     return daemonTerminals.filter((t) => !q || t.title.toLowerCase().includes(q) || (t.provider ?? '').toLowerCase().includes(q))
   }, [daemonTerminals, q])
 
-  const olderItems = byProject ? EMPTY : statusOlder
-  const projectGroups = useMemo(() => {
-    const groups = new Map<string, { id: string; name: string; items: SessionItem[] }>()
-    for (const item of allItems) {
-      const group = groups.get(item.projectId) ?? { id: item.projectId, name: item.projectName || 'Sans projet', items: [] }
-      group.items.push(item)
-      groups.set(item.projectId, group)
-    }
-    return orderProjects([...groups.keys()], prefs.projectOrder).map((id) => groups.get(id)!)
-  }, [allItems, prefs.projectOrder])
-  const projectIds = projectGroups.map((group) => group.id)
+  const projectIds = useMemo(() => orderProjects([...new Set(allItems.map((item) => item.projectId))], prefs.projectOrder), [allItems, prefs.projectOrder])
+  const sections = useMemo((): SessionSectionData[] => {
+    if (mode === 'date') return groupByDate(allItems, nowMs)
+    if (mode === 'status') return groupByStatus(allItems)
+    return projectIds.map((id) => {
+      const items = allItems.filter((item) => item.projectId === id)
+      return { key: `project:${id}`, label: items[0]?.projectName || 'Sans projet', items }
+    })
+  }, [mode, allItems, nowMs, projectIds])
+  // Provider sessions of the PC that can be resumed: listed in « Plus ancien » (date mode), else in their own section.
+  const externalKey = mode === 'date' ? 'date:older' : 'external'
+  const shownSections = useMemo(() => {
+    if (pastExternal.length === 0 || sections.some((section) => section.key === externalKey)) return sections
+    return [...sections, { key: externalKey, label: mode === 'date' ? 'Plus ancien' : 'Sessions du PC', items: [] }]
+  }, [sections, pastExternal.length, externalKey, mode])
+  const isFolded = (key: string) => (q.length > 0 ? false : (prefs.collapsedSections[key] ?? (key === 'date:older' || key === 'external')))
 
-  const totalSessions = (byProject ? allItems.length : activeItems.length + todayItems.length + yesterdayItems.length) + filteredTerminals.length + olderItems.length + pastExternal.length
-  const showOlder = olderOpen || q.length > 0
+  const totalSessions = allItems.length + filteredTerminals.length + pastExternal.length
 
   const toggle = () => {
     setManualCollapsed((value) => {
@@ -451,17 +462,114 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     )
   }
 
+  const renderTerminal = (term: (typeof filteredTerminals)[number]) => {
+      const tabId = `term:${term.id}`
+      const isCurrent = pathname === '/sessions' && ws.activeId === tabId
+      if (collapsed) {
+        return (
+          <button
+            key={tabId}
+            type="button"
+            title={term.title}
+            aria-label={term.title}
+            aria-current={isCurrent ? 'true' : undefined}
+            onClick={() => openItem(tabId)}
+            className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
+          >
+            <Icon name="terminal" size={12} className="text-ink-muted" />
+          </button>
+        )
+      }
+      return (
+        <button
+          key={tabId}
+          type="button"
+          title={term.title}
+          aria-current={isCurrent ? 'true' : undefined}
+          onClick={() => openItem(tabId)}
+          className={`grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
+        >
+          <span className="mt-1 flex items-center justify-center">
+            <Icon name="terminal" size={12} className="text-ink-muted" />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate font-mono text-xs leading-snug text-ink">{term.title}</span>
+            <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
+              <span className="truncate">{term.provider ? providerName(term.provider) : 'local'}</span>
+              <span className="ml-auto shrink-0">{term.startedAt ? shortAge(Date.parse(term.startedAt), nowMs) : ''}</span>
+            </span>
+          </span>
+        </button>
+      )
+  }
+
+  const renderExternal = (p: ProviderSession) => {
+        const label = p.firstPrompt || p.id
+        return (
+          <button
+            key={`${p.provider}:${p.id}`}
+            type="button"
+            title={label}
+            disabled={resume.isPending}
+            onClick={() => resume.mutate(p)}
+            className="grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card"
+          >
+            <span className="mt-1 flex items-center justify-center">
+              <SessionGlyph status="done" />
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-[13.5px] leading-snug text-ink">{label}</span>
+              <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
+                <span className="truncate">{providerName(p.provider)}</span>
+                <span className="ml-auto shrink-0">{shortAge(Date.parse(p.modified), nowMs)}</span>
+              </span>
+            </span>
+          </button>
+        )
+  }
+
   return (
     <nav
-      className={`sb-binding relative flex shrink-0 flex-col border-r border-line bg-panel ${collapsed ? 'w-14 items-center px-1.5 py-2.5' : 'w-[264px] py-2.5 pr-2 pl-2.5'}`}
+      className={`sb-binding relative flex shrink-0 flex-col border-r border-line bg-panel ${collapsed ? 'w-14 items-center px-1.5 py-2.5' : 'py-2.5 pr-2 pl-2.5'}`}
+      style={collapsed ? undefined : { width: dragWidth ?? prefs.sidebarWidth }}
       aria-label="Navigation"
       data-collapsed={collapsed}
     >
+      {collapsed ? null : (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Redimensionner la barre latérale"
+          aria-valuemin={SIDEBAR_MIN}
+          aria-valuemax={SIDEBAR_MAX}
+          aria-valuenow={dragWidth ?? prefs.sidebarWidth}
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') setSidebarWidth(prefs.sidebarWidth + (event.key === 'ArrowRight' ? 16 : -16))
+          }}
+          onPointerDown={(event) => {
+            event.preventDefault()
+            const startX = event.clientX
+            const startWidth = prefs.sidebarWidth
+            let last = startWidth
+            const move = (e: PointerEvent) => {
+              last = clampSidebarWidth(startWidth + e.clientX - startX)
+              setDragWidth(last)
+            }
+            const up = () => {
+              window.removeEventListener('pointermove', move)
+              window.removeEventListener('pointerup', up)
+              setSidebarWidth(last)
+              setDragWidth(null)
+            }
+            window.addEventListener('pointermove', move)
+            window.addEventListener('pointerup', up)
+          }}
+          className="absolute top-0 right-0 z-20 h-full w-1.5 translate-x-1/2 cursor-col-resize hover:bg-accent/40 focus-visible:bg-accent/40"
+        />
+      )}
       <div className={`flex h-7 items-center gap-2 ${collapsed ? 'justify-center' : 'px-1.5'}`}>
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0">
-          <path fill="var(--color-accent)" d="M3 1h10v14H3z" />
-          <path fill="var(--color-on-accent)" d="M5 4h6v1H5zM5 7h6v1H5zM5 10h4v1H5z" />
-        </svg>
+        <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width={18} height={18} aria-hidden="true" className="shrink-0 [image-rendering:pixelated]" />
         {collapsed ? null : (
           <>
             <span className="font-pixel text-sm font-medium tracking-[0.04em] text-ink">AIDP</span>
@@ -562,15 +670,15 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               <span className="font-pixel text-xs font-medium text-ink-faint">{totalSessions}</span>
               <span className="flex-1" />
               <div role="group" aria-label="Groupement des sessions" className="inline-flex rounded-sm border border-line p-px text-[11px] font-medium">
-                {(['status', 'project'] as const).map((mode) => (
+                {(['date', 'status', 'project'] as const).map((m) => (
                   <button
-                    key={mode}
+                    key={m}
                     type="button"
-                    aria-pressed={prefs.sessionGroupMode === mode}
-                    onClick={() => setSessionGroupMode(mode)}
-                    className={`rounded-xs px-1.5 py-0.5 ${prefs.sessionGroupMode === mode ? 'bg-raised text-ink' : 'text-ink-faint hover:text-ink'}`}
+                    aria-pressed={mode === m}
+                    onClick={() => setSessionGroupMode(m)}
+                    className={`rounded-xs px-1.5 py-0.5 ${mode === m ? 'bg-raised text-ink' : 'text-ink-faint hover:text-ink'}`}
                   >
-                    {mode === 'status' ? 'Par statut' : 'Par projet'}
+                    {m === 'date' ? 'Date' : m === 'status' ? 'Statut' : 'Projet'}
                   </button>
                 ))}
               </div>
@@ -590,166 +698,58 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         )}
 
         <div className={`min-h-0 flex-1 overflow-y-auto ${collapsed ? 'flex flex-col items-center' : '-mr-1 pr-1'}`}>
-          {byProject ? (
-            projectGroups.map((group, index) => (
-              <div key={group.id || 'none'} onDragOver={(event) => dragProject !== null && event.preventDefault()} onDrop={() => { if (dragProject !== null && dragProject !== group.id) setProjectOrder(moveProject(projectIds, dragProject, group.id)); setDragProject(null) }}>
-                {collapsed ? null : (
-                  <div
-                    draggable
-                    onDragStart={() => setDragProject(group.id)}
-                    onDragEnd={() => setDragProject(null)}
-                    className={`group/project mt-1 flex h-6 cursor-grab items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint ${dragProject === group.id ? 'opacity-50' : ''}`}
-                  >
-                    <span className="truncate">{group.name}</span>
-                    <span className="font-pixel text-[11px] not-italic">{group.items.length}</span>
-                    <span className="ml-auto flex opacity-0 group-hover/project:opacity-100 focus-within:opacity-100">
-                      <button type="button" aria-label={`Monter le projet ${group.name}`} disabled={index === 0} onClick={() => setProjectOrder(shiftProject(projectIds, group.id, -1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
-                        <Icon name="arrowUp" size={11} />
-                      </button>
-                      <button type="button" aria-label={`Descendre le projet ${group.name}`} disabled={index === projectGroups.length - 1} onClick={() => setProjectOrder(shiftProject(projectIds, group.id, 1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
-                        <Icon name="arrowUp" size={11} className="rotate-180" />
-                      </button>
-                    </span>
-                  </div>
-                )}
-                {group.items.map(renderSessionRow)}
-              </div>
-            ))
+          {resume.isError && !collapsed ? (
+            <p className="px-2 py-1 text-xs text-err" role="alert">
+              Reprise impossible : {resume.error.message}
+            </p>
           ) : null}
-          {!byProject && activeItems.length > 0 ? (
-            <>
-              {collapsed ? null : (
-                <div className="mt-1 flex h-6 items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint">
-                  <span>En cours</span>
-                  <span className="font-pixel text-[11px] not-italic">{activeItems.length}</span>
-                </div>
-              )}
-              {activeItems.map(renderSessionRow)}
-            </>
-          ) : null}
-
-          {IS_DESK && filteredTerminals.length > 0 ? (
-            <>
-              {collapsed ? null : (
-                <div className="mt-1 flex h-6 items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint">
-                  <span>Terminaux</span>
-                  <span className="font-pixel text-[11px] not-italic">{filteredTerminals.length}</span>
-                </div>
-              )}
-              {filteredTerminals.map((term) => {
-                const tabId = `term:${term.id}`
-                const isCurrent = pathname === '/sessions' && ws.activeId === tabId
-                if (collapsed) {
-                  return (
-                    <button
-                      key={tabId}
-                      type="button"
-                      title={term.title}
-                      aria-label={term.title}
-                      aria-current={isCurrent ? 'true' : undefined}
-                      onClick={() => openItem(tabId)}
-                      className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
-                    >
-                      <Icon name="terminal" size={12} className="text-ink-muted" />
-                    </button>
-                  )
-                }
-                return (
-                  <button
-                    key={tabId}
-                    type="button"
-                    title={term.title}
-                    aria-current={isCurrent ? 'true' : undefined}
-                    onClick={() => openItem(tabId)}
-                    className={`grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
-                  >
-                    <span className="mt-1 flex items-center justify-center">
-                      <Icon name="terminal" size={12} className="text-ink-muted" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate font-mono text-xs leading-snug text-ink">{term.title}</span>
-                      <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-                        <span className="truncate">{term.provider ? providerName(term.provider) : 'local'}</span>
-                        <span className="ml-auto shrink-0">{term.startedAt ? shortAge(Date.parse(term.startedAt), nowMs) : ''}</span>
-                      </span>
-                    </span>
-                  </button>
-                )
-              })}
-            </>
-          ) : null}
-
-          {!byProject && todayItems.length > 0 ? (
-            <>
-              {collapsed ? null : (
-                <div className="mt-1 flex h-6 items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint">
-                  <span>Aujourd&apos;hui</span>
-                  <span className="font-pixel text-[11px] not-italic">{todayItems.length}</span>
-                </div>
-              )}
-              {todayItems.map(renderSessionRow)}
-            </>
-          ) : null}
-
-          {!byProject && yesterdayItems.length > 0 ? (
-            <>
-              {collapsed ? null : (
-                <div className="mt-1 flex h-6 items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint">
-                  <span>Hier</span>
-                  <span className="font-pixel text-[11px] not-italic">{yesterdayItems.length}</span>
-                </div>
-              )}
-              {yesterdayItems.map(renderSessionRow)}
-            </>
-          ) : null}
-
-          {olderItems.length + pastExternal.length > 0 && !collapsed ? (
-            <>
-              <button
-                type="button"
-                aria-expanded={showOlder}
-                onClick={() => setOlderOpen((v) => !v)}
-                className="mt-1 flex h-6 w-full items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint hover:text-ink"
+          {shownSections.map((section, index) => {
+            const isProject = section.key.startsWith('project:')
+            const isExternal = section.key === externalKey
+            const count = section.items.length + (isExternal ? pastExternal.length : 0)
+            return (
+              <SessionSection
+                key={section.key}
+                label={section.label}
+                count={count}
+                folded={isFolded(section.key)}
+                railMode={collapsed}
+                onToggle={() => setSectionFolded(section.key, !isFolded(section.key))}
+                {...(isProject
+                  ? {
+                      draggable: true,
+                      dragging: dragProject === section.key,
+                      onDragStart: () => setDragProject(section.key),
+                      onDragEnd: () => setDragProject(null),
+                      onDragOver: (event: DragEvent) => dragProject !== null && event.preventDefault(),
+                      onDrop: () => {
+                        const from = dragProject?.slice('project:'.length)
+                        const to = section.key.slice('project:'.length)
+                        if (from !== undefined && from !== to) setProjectOrder(moveProject(projectIds, from, to))
+                        setDragProject(null)
+                      },
+                      actions: (
+                        <>
+                          <button type="button" aria-label={`Monter le projet ${section.label}`} disabled={index === 0} onClick={() => setProjectOrder(shiftProject(projectIds, section.key.slice(8), -1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
+                            <Icon name="arrowUp" size={11} />
+                          </button>
+                          <button type="button" aria-label={`Descendre le projet ${section.label}`} disabled={index === shownSections.length - 1} onClick={() => setProjectOrder(shiftProject(projectIds, section.key.slice(8), 1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
+                            <Icon name="arrowUp" size={11} className="rotate-180" />
+                          </button>
+                        </>
+                      ),
+                    }
+                  : {})}
               >
-                <span>Plus ancien</span>
-                <span className="font-pixel text-[11px] not-italic">{olderItems.length + pastExternal.length}</span>
-                <Icon name={showOlder ? 'chevronDown' : 'chevronRight'} size={12} className="ml-auto" />
-              </button>
-              {showOlder ? (
-                <>
-                  {resume.isError ? (
-                    <p className="px-2 py-1 text-xs text-err" role="alert">
-                      Reprise impossible : {resume.error.message}
-                    </p>
-                  ) : null}
-                  {olderItems.map(renderSessionRow)}
-                  {pastExternal.map((p) => {
-                    const label = p.firstPrompt || p.id
-                    return (
-                      <button
-                        key={`${p.provider}:${p.id}`}
-                        type="button"
-                        title={label}
-                        disabled={resume.isPending}
-                        onClick={() => resume.mutate(p)}
-                        className="grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card"
-                      >
-                        <span className="mt-1 flex items-center justify-center">
-                          <SessionGlyph status="done" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-[13.5px] leading-snug text-ink">{label}</span>
-                          <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-                            <span className="truncate">{providerName(p.provider)}</span>
-                            <span className="ml-auto shrink-0">{shortAge(Date.parse(p.modified), nowMs)}</span>
-                          </span>
-                        </span>
-                      </button>
-                    )
-                  })}
-                </>
-              ) : null}
-            </>
+                {section.items.map(renderSessionRow)}
+                {isExternal ? pastExternal.map(renderExternal) : null}
+              </SessionSection>
+            )
+          })}
+          {IS_DESK && filteredTerminals.length > 0 ? (
+            <SessionSection label="Terminaux" count={filteredTerminals.length} folded={isFolded('terminals')} railMode={collapsed} onToggle={() => setSectionFolded('terminals', !isFolded('terminals'))}>
+              {filteredTerminals.map(renderTerminal)}
+            </SessionSection>
           ) : null}
         </div>
       </section>
