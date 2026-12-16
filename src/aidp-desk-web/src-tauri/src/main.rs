@@ -6,10 +6,12 @@ mod term;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 const DEFAULT_URL: &str = "http://127.0.0.1:3001";
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,13 +51,63 @@ fn read_config() -> (String, Option<String>) {
     parse_config(&std::fs::read_to_string(dir.join("aidp-desk.json")).unwrap_or_default())
 }
 
+/// `--url <daemon>` (the launcher passes it) wins over `aidp-desk.json`.
+fn arg_url() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let value = match arg.strip_prefix("--url=") {
+            Some(v) => Some(v.to_string()),
+            None if arg == "--url" => args.next(),
+            None => continue,
+        };
+        return value
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty());
+    }
+    None
+}
+
 fn daemon_url() -> String {
-    read_config().0
+    arg_url().unwrap_or_else(|| read_config().0)
+}
+
+/// True when the daemon at `url` answers `GET /api/health` within `PROBE_TIMEOUT` (any non-5xx reply: a token wall is still a daemon).
+fn daemon_answers(url: &Url) -> bool {
+    use std::io::{Read, Write};
+    use std::net::{TcpStream, ToSocketAddrs};
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return false;
+    };
+    let Some(addr) = (host, port)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.next())
+    else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(PROBE_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(PROBE_TIMEOUT));
+    let request = format!("GET /api/health HTTP/1.0\r\nHost: {host}:{port}\r\n\r\n");
+    let mut head = [0u8; 12];
+    stream.write_all(request.as_bytes()).is_ok()
+        && stream.read_exact(&mut head).is_ok()
+        && head.starts_with(b"HTTP/1.")
+        && matches!(head[9], b'1'..=b'4')
+}
+
+/// The daemon's origin when it answers: the window then loads the UI it serves, else the embedded build.
+fn live_daemon() -> Option<Url> {
+    let url: Url = daemon_url().parse().ok()?;
+    (matches!(url.scheme(), "http" | "https") && daemon_answers(&url)).then_some(url)
 }
 
 #[tauri::command]
 fn desk_info() -> DeskInfo {
-    let (daemon_url, token) = read_config();
+    let (_, token) = read_config();
+    let daemon_url = daemon_url();
     DeskInfo {
         version: env!("CARGO_PKG_VERSION"),
         daemon_url,
@@ -73,8 +125,11 @@ fn safe_route(route: &str) -> Option<&str> {
     .then_some(route)
 }
 
-/// The app's own origin: `tauri.localhost` (`tauri://localhost` off Windows), the Vite dev server in debug.
-fn is_app_origin(url: &Url) -> bool {
+/// The app's own origin: `tauri.localhost` (`tauri://localhost` off Windows), the Vite dev server in debug, the daemon the window loaded.
+fn is_app_origin(url: &Url, daemon: Option<&Url>) -> bool {
+    if daemon.is_some_and(|d| d.origin() == url.origin()) {
+        return true;
+    }
     match (url.scheme(), url.host_str()) {
         ("tauri", Some("localhost")) => true,
         ("http" | "https", Some("tauri.localhost")) => true,
@@ -84,9 +139,9 @@ fn is_app_origin(url: &Url) -> bool {
 }
 
 /// `on_navigation` guard: the app stays in its origin, http(s) elsewhere goes to the system browser, the rest is refused.
-fn nav_guard(app: tauri::AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
+fn nav_guard(app: tauri::AppHandle, daemon: Option<Url>) -> impl Fn(&Url) -> bool + Send + 'static {
     move |url| {
-        if is_app_origin(url) {
+        if is_app_origin(url, daemon.as_ref()) {
             return true;
         }
         if matches!(url.scheme(), "http" | "https") {
@@ -101,19 +156,19 @@ fn nav_guard(app: tauri::AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
 async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String> {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let route = safe_route(&route).ok_or("route invalide")?;
-    let url = app
+    let main = app
         .get_webview_window("main")
-        .ok_or("fenêtre principale absente")?
-        .url()
-        .map_err(|e| e.to_string())?
-        .join(route)
-        .map_err(|e| e.to_string())?;
+        .ok_or("fenêtre principale absente")?;
+    let current = main.url().map_err(|e| e.to_string())?;
+    let url = current.join(route).map_err(|e| e.to_string())?;
+    let daemon = (current.scheme() != "tauri" && current.host_str() != Some("tauri.localhost"))
+        .then_some(current);
     let label = format!("detached-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title("AIDP Desk")
         .inner_size(1100.0, 800.0)
         .disable_drag_drop_handler()
-        .on_navigation(nav_guard(app.clone()))
+        .on_navigation(nav_guard(app.clone(), daemon))
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -133,12 +188,16 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(term::Terms::default())
         .setup(|app| {
-            // Built here (not in tauri.conf.json) to carry the navigation guard.
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+            // Built here (not in tauri.conf.json) to carry the navigation guard. The daemon's UI when it answers, else the embedded build.
+            let daemon = live_daemon();
+            let target = daemon
+                .clone()
+                .map_or_else(WebviewUrl::default, WebviewUrl::External);
+            WebviewWindowBuilder::new(app, "main", target)
                 .title("AIDP Desk")
                 .inner_size(1400.0, 900.0)
                 .disable_drag_drop_handler()
-                .on_navigation(nav_guard(app.handle().clone()))
+                .on_navigation(nav_guard(app.handle().clone(), daemon))
                 .build()?;
             Ok(())
         })
@@ -172,13 +231,40 @@ mod tests {
 
     #[test]
     fn navigation_stays_in_app_origin() {
-        let ok = |u: &str| is_app_origin(&u.parse().unwrap());
+        let ok = |u: &str| is_app_origin(&u.parse().unwrap(), None);
         assert!(ok("http://tauri.localhost/terminals"));
         assert!(ok("tauri://localhost/"));
         assert!(!ok("https://evil.com/"));
         assert!(!ok("http://tauri.localhost.evil.com/"));
         assert!(!ok("file:///c:/x"));
         assert!(!ok("http://127.0.0.1:3001/"));
+    }
+
+    #[test]
+    fn navigation_follows_the_daemon_origin_only() {
+        let daemon: super::Url = "http://127.0.0.1:3001".parse().unwrap();
+        let ok = |u: &str| is_app_origin(&u.parse().unwrap(), Some(&daemon));
+        assert!(ok("http://127.0.0.1:3001/sessions"));
+        assert!(!ok("http://127.0.0.1:3002/"));
+        assert!(!ok("http://localhost:3001/"));
+        assert!(!ok("https://127.0.0.1:3001/"));
+    }
+
+    #[test]
+    fn probe_needs_a_listening_daemon() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: super::Url = format!("http://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0u8; 256]);
+            s.write_all(b"HTTP/1.1 200 OK\r\n\r\n{}").unwrap();
+        });
+        assert!(super::daemon_answers(&url));
+        server.join().unwrap();
+        assert!(!super::daemon_answers(&url));
     }
 
     #[test]

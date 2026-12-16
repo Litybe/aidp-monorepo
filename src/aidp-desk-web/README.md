@@ -8,6 +8,7 @@ AIDP Desk : coquille desktop Tauri v2 (binaire `aidp-desk.exe`) qui embarque le 
 - `src-tauri/src/term/` : terminaux natifs (PTY local, distant), commandes `term_*`.
 - Studio en mode `desk` (`IS_DESK`) appelle les commandes via `window.__TAURI__` (sans `@tauri-apps/api`).
 - `desk_info` -> `{ version, daemonUrl, token }`, lu dans `aidp-desk.json` (clés `url`, `token` ; dossier `$AIDP_DESK_DIR`, sinon à côté de l'exe). Défaut : `http://127.0.0.1:3001`. Le `token`, s'il est présent, sert de Bearer.
+- Fenêtre : au démarrage, sonde `<url>/api/health` (≤ 2 s, `--url` sinon `aidp-desk.json`) ; si le daemon répond, la fenêtre charge l'UI qu'il sert (IPC Tauri autorisée par `capabilities/default.json` `remote.urls`, loopback seulement), sinon le build embarqué (`dist-desk`).
 - CORS : l'origine WebView2 est `http://tauri.localhost`. À ajouter dans `~/.aidp/config.json` -> `daemon.allowed_origins` (ou env `AIDP_ALLOWED_ORIGINS`) si absente.
 
 ## Dev
