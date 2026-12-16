@@ -14,7 +14,9 @@ mod process_handle;
 mod services;
 mod spec;
 mod startup;
+mod swap;
 mod tail_gate;
+mod update_watch;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

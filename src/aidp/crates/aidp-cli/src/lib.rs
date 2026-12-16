@@ -313,7 +313,13 @@ fn dispatch(ctx: &Ctx, cmd: Cmd) -> anyhow::Result<CommandOutput> {
         Cmd::Gateway { op } => commands::gateway::run(ctx, op),
         Cmd::Flow { op } => commands::flow::run(ctx, op),
         Cmd::Rag { op } => commands::memory::run_rag(ctx, op),
-        Cmd::Mcp { op } => commands::mcp_rag::run(ctx, op),
+        Cmd::Mcp { op } => match op {
+            args::mcp::McpOp::Rag {
+                project,
+                daemon_url,
+            } => commands::mcp_rag::run(ctx, project, daemon_url),
+            args::mcp::McpOp::Control { daemon_url } => commands::mcp_control::run(daemon_url),
+        },
         Cmd::Memory { op } => commands::memory::run_memory(ctx, op),
         Cmd::Ticket { op } => commands::ticket::run(ctx, ticket_loc(ctx), op),
         Cmd::Doctor => commands::doctor::run(

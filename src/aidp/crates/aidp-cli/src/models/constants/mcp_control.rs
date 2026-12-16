@@ -1,0 +1,117 @@
+//! Names, routes, limits and texts of the `aidp mcp control` server.
+
+use crate::models::tool_spec::ToolSpec;
+
+pub const SERVER_NAME: &str = "aidp-control";
+pub const TOOL_HEALTH: &str = "aidp_health";
+pub const TOOL_UPDATE_STATUS: &str = "aidp_update_status";
+pub const TOOL_UPDATE_APPLY: &str = "aidp_update_apply";
+pub const TOOL_SESSIONS_LIST: &str = "aidp_sessions_list";
+pub const TOOL_SESSION_GET: &str = "aidp_session_get";
+pub const TOOL_SESSION_START: &str = "aidp_session_start";
+pub const TOOL_SESSION_SEND: &str = "aidp_session_send";
+pub const TOOL_RUNS_LIST: &str = "aidp_runs_list";
+pub const TOOL_RUN_GET: &str = "aidp_run_get";
+pub const TOOL_TICKETS_LIST: &str = "aidp_tickets_list";
+pub const TOOL_FLOWS_LIST: &str = "aidp_flows_list";
+pub const TOOL_DIAGNOSTICS: &str = "aidp_diagnostics";
+pub const UNKNOWN_TOOL: &str = "unknown tool";
+
+pub const METHOD_GET: &str = "GET";
+pub const METHOD_POST: &str = "POST";
+pub const HEALTH_PATH: &str = "/api/health";
+pub const UPDATE_PATH: &str = "/api/update";
+pub const UPDATE_APPLY_PATH: &str = "/api/update/apply";
+pub const SESSIONS_PATH: &str = "/api/sessions";
+pub const PROJECTS_PATH: &str = "/api/projects";
+pub const RUNS_PATH: &str = "/api/runs";
+pub const TICKETS_PATH: &str = "/api/tickets";
+pub const FLOWS_PATH: &str = "/api/flows";
+pub const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
+pub const EVENTS_SEGMENT: &str = "events";
+pub const REPLY_SEGMENT: &str = "reply";
+pub const ENGINE_PROMPT: &str = "prompt";
+pub const WHEN_VALUES: [&str; 2] = ["idle", "now"];
+
+pub const DEFAULT_LIMIT: usize = 20;
+pub const MAX_LIMIT: usize = 200;
+pub const EVENTS_TAIL: usize = 20;
+pub const MAX_TEXT_CHARS: usize = 24_000;
+pub const MAX_ERROR_BYTES: u64 = 4096;
+pub const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
+pub const READ_TIMEOUT_SECS: u64 = 30;
+pub const CONNECT_TIMEOUT_MS: u64 = 1000;
+pub const TRUNCATED_MARKER: &str = "\n... [truncated, ";
+pub const ENTRIES_KEY: &str = "entries";
+
+const SCHEMA_NONE: &str = r#"{"type":"object","properties":{},"additionalProperties":false}"#;
+const SCHEMA_LIMIT_STATUS: &str = r#"{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":200,"description":"Maximum entries returned (default 20)."},"status":{"type":"string","description":"Keep only this status."}},"additionalProperties":false}"#;
+const SCHEMA_TICKETS: &str = r#"{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":200,"description":"Maximum entries returned (default 20)."},"state":{"type":"string","description":"Ticket status to keep, for example ready, in-progress, done."}},"additionalProperties":false}"#;
+const SCHEMA_LIMIT: &str = r#"{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":200,"description":"Maximum entries returned (default 20)."}},"additionalProperties":false}"#;
+const SCHEMA_ID: &str = r#"{"type":"object","properties":{"id":{"type":"string","description":"The identifier."}},"required":["id"],"additionalProperties":false}"#;
+const SCHEMA_UPDATE_APPLY: &str = r#"{"type":"object","properties":{"when":{"type":"string","enum":["idle","now"],"description":"idle: apply once no session runs; now: apply immediately."}},"required":["when"],"additionalProperties":false}"#;
+const SCHEMA_SESSION_START: &str = r#"{"type":"object","properties":{"cwd":{"type":"string","description":"Checkout path of a project registered in AIDP."},"prompt":{"type":"string","description":"The first message of the session."},"provider":{"type":"string","description":"Agent provider id; the daemon default when omitted."},"model":{"type":"string","description":"Model id; the provider default when omitted."}},"required":["cwd","prompt"],"additionalProperties":false}"#;
+const SCHEMA_SESSION_SEND: &str = r#"{"type":"object","properties":{"id":{"type":"string","description":"Session id."},"prompt":{"type":"string","description":"The follow-up message."}},"required":["id","prompt"],"additionalProperties":false}"#;
+
+pub const TOOLS: [ToolSpec; 12] = [
+    ToolSpec {
+        name: TOOL_HEALTH,
+        description: "Liveness of the AIDP daemon: ok, version, startedAt and uptime.",
+        schema: SCHEMA_NONE,
+    },
+    ToolSpec {
+        name: TOOL_UPDATE_STATUS,
+        description: "AIDP update status: current and latest version, state (idle, downloading, downloaded, pending, applying, error), pending apply time and whether the daemon is idle.",
+        schema: SCHEMA_NONE,
+    },
+    ToolSpec {
+        name: TOOL_UPDATE_APPLY,
+        description: "Ask the launcher to apply an already downloaded update, when the daemon is idle or immediately. Interrupts running work when `now`. Fails with 409 when no verified package exists.",
+        schema: SCHEMA_UPDATE_APPLY,
+    },
+    ToolSpec {
+        name: TOOL_SESSIONS_LIST,
+        description: "List agent sessions, newest first, with their status, project, provider and cost.",
+        schema: SCHEMA_LIMIT_STATUS,
+    },
+    ToolSpec {
+        name: TOOL_SESSION_GET,
+        description: "One session: its record and its most recent events (the tail only).",
+        schema: SCHEMA_ID,
+    },
+    ToolSpec {
+        name: TOOL_SESSION_START,
+        description: "Start an autonomous agent session with a prompt in the registered project whose checkout is `cwd`. Returns the new session record.",
+        schema: SCHEMA_SESSION_START,
+    },
+    ToolSpec {
+        name: TOOL_SESSION_SEND,
+        description: "Send a follow-up message to a running session.",
+        schema: SCHEMA_SESSION_SEND,
+    },
+    ToolSpec {
+        name: TOOL_RUNS_LIST,
+        description: "List native pipeline runs with their status and stages.",
+        schema: SCHEMA_LIMIT,
+    },
+    ToolSpec {
+        name: TOOL_RUN_GET,
+        description: "One native pipeline run: status, stages, current gate, assumptions.",
+        schema: SCHEMA_ID,
+    },
+    ToolSpec {
+        name: TOOL_TICKETS_LIST,
+        description: "List tickets in dequeue order, without done or cancelled ones unless `state` names them.",
+        schema: SCHEMA_TICKETS,
+    },
+    ToolSpec {
+        name: TOOL_FLOWS_LIST,
+        description: "List flow runs (ticket key, flow, current step, status).",
+        schema: SCHEMA_LIMIT,
+    },
+    ToolSpec {
+        name: TOOL_DIAGNOSTICS,
+        description: "One-shot rollup of the daemon health: disk, sessions, queue and configuration problems.",
+        schema: SCHEMA_NONE,
+    },
+];

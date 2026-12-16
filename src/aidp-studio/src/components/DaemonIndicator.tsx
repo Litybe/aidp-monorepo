@@ -2,6 +2,7 @@ import { apiBase } from '../api/base'
 import { useConnection } from '../realtime/context'
 import type { ConnectionPhase, ConnectionState } from '../realtime/events'
 import { StatusDot, type DotTone } from './StatusDot'
+import { useUpdateStatus } from '../api/update'
 
 const PHASE: Record<ConnectionPhase, { tone: DotTone; label: string }> = {
   connecting: { tone: 'muted', label: 'connexion…' },
@@ -27,11 +28,13 @@ export function DaemonIndicator({ className = '' }: { className?: string }) {
   const phase = useConnection(selectPhase)
   const { tone, label } = PHASE[phase]
   const port = phase === 'open' ? daemonPort() : ''
+  const current = useUpdateStatus().data?.current
   return (
     <span className={`flex items-center gap-2 ${className}`} data-testid="daemon-indicator" data-phase={phase}>
       <StatusDot tone={tone} />
       <span className="truncate text-ink-muted">{label}</span>
-      {port ? <span className="ml-auto font-mono text-[11px] text-ink-faint">:{port}</span> : null}
+      {current ? <span className="ml-auto font-mono text-[11px] text-ink-faint">v{current}</span> : null}
+      {port ? <span className={`${current ? '' : 'ml-auto '}font-mono text-[11px] text-ink-faint`}>:{port}</span> : null}
     </span>
   )
 }

@@ -274,6 +274,8 @@ pub struct App {
     pub stop_requests: Sender<()>,
     /// Set by the first stop request, so a repeated one is answered as already stopping.
     pub stopping: AtomicBool,
+    /// Release check, package download and install request of the suite.
+    pub updater: Arc<crate::update::Updater>,
 }
 
 impl App {
@@ -1223,6 +1225,10 @@ fn serve_locked(
     memory.model().start_if_autostart();
     memory.spawn_listener(native_runs.clone(), projects.clone());
     memory.spawn_catch_up(projects.clone());
+    let updater = crate::update::Updater::new(
+        &config.state_dir,
+        Arc::new(crate::update_source::GhReleaseSource),
+    );
     let app = Arc::new(App {
         remote_sessions: crate::remote_sessions::RemoteSessions::default(),
         terminals: crate::terminals::TerminalManager::default(),
@@ -1267,6 +1273,7 @@ fn serve_locked(
         route_caches: crate::route_caches::RouteCaches::default(),
         stop_requests,
         stopping: AtomicBool::new(false),
+        updater,
     });
     spawn_cache_invalidator(&app);
     let server =
@@ -3441,6 +3448,9 @@ fn route(
         }
     }
 
+    if let Some((status, reply)) = crate::update::handle(app, m, path, &body, creds.peer) {
+        return Ok(Reply::Json(status, reply));
+    }
     if let Some((status, reply)) = crate::provider_settings::handle(app, m, path, &body, creds.peer)
     {
         return Ok(Reply::Json(status, reply));
