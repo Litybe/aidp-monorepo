@@ -12,6 +12,7 @@ import {
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLoginRequired } from './api/auth'
 import { IS_DESK } from './api/base'
+import { syncUiPrefs } from './api/uiPrefs'
 import { LoginPage } from './components/LoginPage'
 import { pageTitle } from './components/nav'
 import { Sidebar } from './components/Sidebar'
@@ -49,6 +50,10 @@ function Layout() {
   const fullScreen = mobile && /^\/sessions\/[^/]+/.test(pathname)
   const edgeToEdge = pathname === '/' || pathname === '/board' || pathname === '/diff' || pathname === '/search'
   useEffect(prefetchMainPagesWhenIdle, [])
+  // Here, not in the Sidebar: the phone layout has none, yet its model picker reads the favourites.
+  useEffect(() => {
+    if (!loginRequired) void syncUiPrefs()
+  }, [loginRequired])
   useGlobalShortcuts({
     openPalette: () => setPalette(true),
     go: (to) => void navigate({ to }),
