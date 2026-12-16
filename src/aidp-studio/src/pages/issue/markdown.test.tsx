@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { isLocalPath, renderInline } from './markdown'
+import { isLocalPath, Markdown, renderInline } from './markdown'
 
 function hrefs(text: string): string[] {
   const { container } = render(<p>{renderInline(text)}</p>)
@@ -29,5 +29,15 @@ describe('isLocalPath', () => {
   it('hides local markdown images', () => {
     const { container } = render(<p>{renderInline('![t](W:/x/t.png)')}</p>)
     expect(container.textContent).toBe('')
+  })
+})
+
+describe('Markdown task lists', () => {
+  it('renders `- [ ]` and `- [x]` items as disabled checkboxes', () => {
+    const { container } = render(<Markdown source={['- [ ] Détecter', '- [x] Animer', '- simple'].join(String.fromCharCode(10))} />)
+    const boxes = [...container.querySelectorAll('input[type=checkbox]')] as HTMLInputElement[]
+    expect(boxes.map((box) => box.checked)).toEqual([false, true])
+    expect(boxes.every((box) => box.disabled)).toBe(true)
+    expect(container.textContent).toBe('DétecterAnimersimple')
   })
 })

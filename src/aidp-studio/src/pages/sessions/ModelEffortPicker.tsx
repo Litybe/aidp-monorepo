@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ModelChoice } from '../../api/generated/ModelChoice'
+import { favoritesFirst, toggleFavoriteModel, useUiPrefs } from '../../api/uiPrefs'
+import { Icon } from '../../components/ui/Icon'
 import { groupByProvider } from '../issue/stream'
 
 type Props = {
@@ -11,6 +13,8 @@ type Props = {
   efforts: readonly string[]
   effort: string
   disabled?: boolean
+  /** Offers a « Par défaut » row: `onChangeModel('')` clears the choice. */
+  allowDefault?: boolean
   onChangeModel: (id: string) => void
   onChangeEffort: (level: string) => void
 }
@@ -18,7 +22,7 @@ type Props = {
 const labelOf = (choice: ModelChoice) => choice.label || choice.id
 
 /** Pill trigger + popover card (model list, effort pills) replacing the composer's two native selects. */
-export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, effort, disabled, onChangeModel, onChangeEffort }: Props) {
+export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, effort, disabled, allowDefault, onChangeModel, onChangeEffort }: Props) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -40,6 +44,11 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
   const current = choices.find((choice) => choice.id === modelId)
   const name = current ? labelOf(current) : (fallbackLabel ?? 'Modèle')
   const groups = groupByProvider(choices) ?? [{ provider: '', choices: [...choices] }]
+  const favorites = useUiPrefs().favoriteModels
+  // Without an explicit fold, only the group of the active model (or the only group) is open.
+  const [folds, setFolds] = useState<Record<string, boolean>>({})
+  const isOpen = (group: { provider: string; choices: readonly ModelChoice[] }) =>
+    folds[group.provider] ?? (groups.length === 1 || group.choices.some((choice) => choice.id === modelId))
   return (
     <div ref={root} className="relative">
       <button
@@ -66,29 +75,70 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
         <div role="dialog" aria-label="Modèle et effort" className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-card border border-line-strong bg-card p-2 shadow-[var(--shadow-popover)]">
           <div className="px-1 pb-1 text-[10px] uppercase text-ink-faint">Modèle</div>
           <div className="max-h-60 overflow-y-auto">
-            {groups.map((group) => (
-              <div key={group.provider}>
-                {group.provider ? <div className="px-2 pt-1 text-[10px] uppercase text-ink-faint">{group.provider}</div> : null}
-                {group.choices.map((choice) => {
-                  const active = choice.id === modelId
-                  return (
+            {allowDefault ? (
+              <button
+                type="button"
+                aria-pressed={modelId === null}
+                onClick={() => {
+                  onChangeModel('')
+                  setOpen(false)
+                }}
+                className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/10 ${modelId === null ? 'bg-accent/15 font-medium text-ink' : 'text-ink-muted'}`}
+              >
+                Par défaut
+              </button>
+            ) : null}
+            {groups.map((group) => {
+              const folded = group.provider !== '' && !isOpen(group)
+              return (
+                <div key={group.provider}>
+                  {group.provider ? (
                     <button
-                      key={choice.id}
                       type="button"
-                      aria-pressed={active}
-                      onClick={() => {
-                        onChangeModel(choice.id)
-                        setOpen(false)
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/10 ${active ? 'bg-accent/15 font-medium text-ink' : 'text-ink-muted'}`}
+                      aria-expanded={!folded}
+                      onClick={() => setFolds((current) => ({ ...current, [group.provider]: !isOpen(group) }))}
+                      className="flex w-full items-center gap-1 rounded-md px-2 pt-1 text-left text-[10px] uppercase text-ink-faint hover:text-ink"
                     >
-                      <span className="truncate">{labelOf(choice)}</span>
-                      {active ? <span aria-hidden>✓</span> : null}
+                      <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={10} />
+                      <span>{group.provider}</span>
+                      <span className="ml-auto">{group.choices.length}</span>
                     </button>
-                  )
-                })}
-              </div>
-            ))}
+                  ) : null}
+                  {folded
+                    ? null
+                    : favoritesFirst(group.choices, favorites).map((choice) => {
+                        const active = choice.id === modelId
+                        const starred = favorites.includes(choice.id)
+                        return (
+                          <div key={choice.id} className={`flex items-center rounded-md hover:bg-accent/10 ${active ? 'bg-accent/15' : ''}`}>
+                            <button
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                onChangeModel(choice.id)
+                                setOpen(false)
+                              }}
+                              className={`flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-1.5 text-left text-xs ${active ? 'font-medium text-ink' : 'text-ink-muted'}`}
+                            >
+                              <span className="truncate">{labelOf(choice)}</span>
+                              {active ? <span aria-hidden>✓</span> : null}
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={starred}
+                              aria-label={starred ? `Retirer ${labelOf(choice)} des favoris` : `Ajouter ${labelOf(choice)} aux favoris`}
+                              title={starred ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+                              onClick={() => toggleFavoriteModel(choice.id)}
+                              className={`px-2 py-1.5 text-xs ${starred ? 'text-accent' : 'text-ink-faint hover:text-ink'}`}
+                            >
+                              {starred ? '★' : '☆'}
+                            </button>
+                          </div>
+                        )
+                      })}
+                </div>
+              )
+            })}
           </div>
           {efforts.length > 0 ? (
             <>

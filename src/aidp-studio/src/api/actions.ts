@@ -116,6 +116,7 @@ export const routes = {
   ticketCancel: (key: string) => `/tickets/${seg(key)}/cancel`,
   ticketStatus: (key: string) => `/tickets/${seg(key)}/status`,
   ticketForce: (key: string) => `/tickets/${seg(key)}/force`,
+  ticketComplexity: (key: string) => `/tickets/${seg(key)}/complexity`,
   ticketLinks: (key: string) => `/tickets/${seg(key)}/links`,
   ticketsSync: '/tickets/sync?source=github',
   flowPause: (key: string) => `/flows/${seg(key)}/pause`,

@@ -48,6 +48,11 @@ const EXTRA_NAV_ITEMS: readonly NavItem[] = [
 
 export const NAV_ITEMS: readonly NavItem[] = [...NAV_GROUPS.flatMap((group) => group.items), ...EXTRA_NAV_ITEMS]
 
+/** Sidebar, always visible: Accueil then Board. */
+export const SIDEBAR_PRIMARY_ITEMS = NAV_ITEMS.filter((item) => item.to === '/' || item.to === '/board')
+/** Sidebar, behind « Plus d'options »: every other page. */
+export const SIDEBAR_MORE_ITEMS = NAV_ITEMS.filter((item) => !SIDEBAR_PRIMARY_ITEMS.includes(item))
+
 /** The three routes + « Plus… » of the phone tab bar (4 entries); the rest sits behind « Plus… ». */
 export const TAB_ITEMS = NAV_ITEMS.filter((item) => ['/', '/sessions', '/inbox'].includes(item.to))
 export const MORE_ITEMS = NAV_ITEMS.filter((item) => !TAB_ITEMS.includes(item))

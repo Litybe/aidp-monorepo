@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ModelEffortPicker } from './ModelEffortPicker'
+import { getUiPrefs, resetUiPrefs } from '../../api/uiPrefs'
 
 const flat = [
   { id: 'sonnet', label: 'Sonnet', efforts: ['low', 'high'] },
@@ -60,5 +61,28 @@ describe('ModelEffortPicker', () => {
     fireEvent.click(trigger)
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('folds and unfolds a provider group from its header', () => {
+    const { trigger } = setup(hermes, [])
+    fireEvent.click(trigger)
+    expect(screen.queryByRole('button', { name: 'GPT' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /openai/ }))
+    expect(screen.getByRole('button', { name: 'GPT' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /anthropic/ }))
+    expect(screen.queryByRole('button', { name: 'Opus' })).toBeNull()
+  })
+
+  it('stars a model: favourites go first in their provider and persist', () => {
+    localStorage.clear()
+    resetUiPrefs()
+    const { trigger } = setup()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter Opus aux favoris' }))
+    expect(getUiPrefs().favoriteModels).toEqual(['opus'])
+    const names = screen.getAllByRole('button', { name: /^(Sonnet|Opus)$/ }).map((b) => b.textContent)
+    expect(names[0]).toContain('Opus')
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer Opus des favoris' }))
+    expect(getUiPrefs().favoriteModels).toEqual([])
   })
 })

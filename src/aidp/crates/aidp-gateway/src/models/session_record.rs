@@ -86,6 +86,12 @@ pub struct SessionRecord {
     pub archived: bool,
     #[serde(default)]
     pub unread: bool,
+    /// Accent colour the user gave the session in the Studio sidebar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Icon the user gave the session in the Studio sidebar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Git HEAD of the session cwd at start; the base `GET /api/sessions/:id/changes` diffs against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_sha: Option<String>,

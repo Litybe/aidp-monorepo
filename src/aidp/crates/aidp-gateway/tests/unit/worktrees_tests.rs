@@ -318,12 +318,14 @@ fn remove_retries_every_attempt_then_reports_locked() {
 
 #[test]
 fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
+    let workspace = aidp_testkit::TempWorkspace::new("worktrees-stale");
+    let gone = workspace.child("gone");
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
-        .rule("worktree remove", 128, "fatal: '/wt' is not a working tree");
+        .rule("worktree remove", 128, "fatal: gone is not a working tree");
     let sleeps = Mutex::new(0);
     let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
-    remove(&runner, &sleeper, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap();
+    remove(&runner, &sleeper, &nowhere(), &gone, "K-1", &[]).unwrap();
     assert_eq!(runner.count("worktree remove"), 1);
     assert_eq!(runner.count("worktree prune"), 1);
     assert_eq!(*sleeps.lock().unwrap(), 0);

@@ -3529,3 +3529,9 @@ indexed before it finished loading get their vectors with `embed-pending`. In re
 | `memory.model` | the status body of `GET /api/memory/model`, on every state change of the model and on a change of `autostart` |
 | `rag.reindexed` | `{ok, project, trigger: "api"|"merge"|"run"|"catch-up"|"embed-pending", indexed, updated, removed, unchanged, chunks, embedded, durationMs}`;|"merge"\|"run"\|"catch-up", indexed, updated, removed, unchanged, chunks, durationMs}`; on failure `{ok: false, project, trigger, error}` |
 | `flow.merged` | `{key, repo}`, internal trigger of the post-merge re-index |
+
+## Studio preferences and ticket complexity
+
+- `GET /api/ui-prefs` returns the interface preferences as one JSON object (`projectOrder`, `sessionGroupMode`, `favoriteModels`), kept in the `ui_prefs` table of the state database. `PATCH /api/ui-prefs` takes an object of keys to store; a `null` value removes its key. It answers with the stored object.
+- `PATCH /api/sessions/:id` also accepts `color` and `icon` (strings; `null` or empty clears). `DELETE /api/sessions/:id` removes a session and its cold, queue and journal rows.
+- `POST /api/tickets/:key/complexity` with `{"complexity": "small"|"medium"|"large"|null}` stores the size as a `complexity:<size>` label and answers with the ticket; any other size is a `400`.

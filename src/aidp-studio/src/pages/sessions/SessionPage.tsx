@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
 import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
 import type { RewindMode } from '../../api/generated/RewindMode'
 import type { RewindResponse } from '../../api/generated/RewindResponse'
+import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
 import type { SessionCheckpointsResponse } from '../../api/generated/SessionCheckpointsResponse'
 import type { SetModeResponse } from '../../api/generated/SetModeResponse'
@@ -30,12 +31,14 @@ import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
 import { useIsWidePanel } from '../../lib/media'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen } from './SessionSidePanel'
+import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel } from './SubagentsStatusPanel'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 import { insertMention, mentionTokenAt } from './mentionFiles'
 import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 import { showToast } from '../../lib/toast'
-import { base64Of, isImageFile, readDataUrl, refusalOf, textWithFiles, withPending, type Attached, type Pending } from './composerFiles'
+import { base64Of, isImageFile, normalizeUrl, readDataUrl, refusalOf, textWithFiles, textWithLinks, withPending, type Attached, type Pending } from './composerFiles'
+import { providerName } from '../../lib/providerLabel'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
 const PERMISSION_QUESTION = /^Allow this .+ action\?$/
@@ -180,7 +183,7 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
  * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
-function Composer({ sessionId, status, agent, model, effort, permissionMode, canPlan, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
+function Composer({ git, sessionId, status, agent, model, effort, permissionMode, canPlan, busy, onStop, onSwitchSession, onPending, onSettled }: { git: SessionGit | undefined; sessionId: string; status: string; agent: string; model: string | null; effort: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const replyable = canReply(status)
@@ -227,7 +230,8 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
     }
   }
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
-  const defaults = useLaunchDefaults(agent).data
+  // `agent` is the display name (`Hermes`); the daemon matches provider ids exactly (`hermes`).
+  const defaults = useLaunchDefaults(agent.toLowerCase()).data
   const modelChoices = defaults?.models ?? []
   const currentChoice = modelChoices.find((choice) => choice.id === model)
   const effortChoices = currentChoice?.efforts ?? modelChoices[0]?.efforts ?? []
@@ -248,6 +252,38 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
   const [files, setFiles] = useState<Attached[]>([])
   const [dragOver, setDragOver] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const attachRoot = useRef<HTMLDivElement>(null)
+  const [attachOpen, setAttachOpen] = useState(false)
+  const [linkMode, setLinkMode] = useState(false)
+  const [linkDraft, setLinkDraft] = useState('')
+  const [links, setLinks] = useState<string[]>([])
+  useEffect(() => {
+    if (!attachOpen) return
+    const onDown = (event: MouseEvent) => {
+      if (!attachRoot.current?.contains(event.target as Node)) setAttachOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAttachOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [attachOpen])
+  const addLink = () => {
+    const url = normalizeUrl(linkDraft)
+    if (!url) {
+      showToast('Lien invalide : une adresse http(s) est attendue')
+      return
+    }
+    setLinks((current) => (current.includes(url) ? current : [...current, url]))
+    setLinkDraft('')
+    setLinkMode(false)
+    setAttachOpen(false)
+  }
   const nextId = useRef(1)
   const attach = (incoming: readonly File[]) => {
     for (const file of incoming) {
@@ -265,15 +301,17 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
   }
   const send = () => {
     const body = text.trim()
-    if (!replyable || (body === '' && files.length === 0)) return
+    if (!replyable || (body === '' && files.length === 0 && links.length === 0)) return
     const sent = files
+    const sentLinks = links
     const images = sent.filter((item) => isImageFile(item.file))
     const others = sent.filter((item) => !isImageFile(item.file))
     const id = nextId.current++
     // Shown at once; the daemon's own `user_message` replaces it.
-    onPending({ id, text: textWithFiles(body, others.map((item) => `📎 ${item.file.name}`)), images: images.flatMap((item) => (item.preview ? [item.preview] : [])) })
+    onPending({ id, text: textWithLinks(textWithFiles(body, others.map((item) => `📎 ${item.file.name}`)), sentLinks), images: images.flatMap((item) => (item.preview ? [item.preview] : [])) })
     setText('')
     setFiles([])
+    setLinks([])
     void (async () => {
       try {
         const paths: string[] = []
@@ -283,12 +321,13 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
           paths.push(saved.path)
         }
         const attachments = await Promise.all(images.map(async (item) => ({ mediaType: item.file.type, dataBase64: base64Of(item.preview ?? (await readDataUrl(item.file))) })))
-        await apiPost(routes.sessionReply(sessionId), { text: textWithFiles(body, paths), ...(attachments.length ? { attachments } : {}) })
+        await apiPost(routes.sessionReply(sessionId), { text: textWithLinks(textWithFiles(body, paths), sentLinks), ...(attachments.length ? { attachments } : {}) })
         window.setTimeout(() => onSettled(id), PENDING_GRACE_MS)
       } catch (error) {
         onSettled(id)
         setText((current) => current || body)
         setFiles((current) => (current.length ? current : sent))
+        setLinks((current) => (current.length ? current : sentLinks))
         showToast(`Envoi impossible : ${error instanceof Error ? error.message : String(error)}`)
       }
     })()
@@ -306,7 +345,7 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
     element.style.height = 'auto'
     if (element.scrollHeight > 0) element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
   }, [text])
-  const stopping = replyable && busy && text.trim() === '' && files.length === 0
+  const stopping = replyable && busy && text.trim() === '' && files.length === 0 && links.length === 0
   return (
     <form
       className={`@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5 ${dragOver ? 'bg-accent/10' : ''}`}
@@ -370,9 +409,25 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
             </li>
           </ul>
         ) : null}
-        <div className="rounded-md border border-line bg-card transition-colors duration-120 focus-within:border-accent">
-          {files.length > 0 ? (
+        {git?.branch || git?.pr ? (
+          <div aria-label="Contexte git" className="flex min-w-0 items-center gap-2 px-2 pb-0.5 text-xs text-ink-muted">
+            <Icon name="branch" size={14} className="shrink-0 text-ok" />
+            {git.branch ? <span className="min-w-0 truncate font-medium text-ink">{git.branch}</span> : null}
+            {git.pr ? <span className="shrink-0 font-mono text-accent">#{git.pr.number}</span> : null}
+          </div>
+        ) : null}
+        <div className="rounded-2xl border border-line bg-card transition-colors duration-120 focus-within:border-accent">
+          {files.length > 0 || links.length > 0 ? (
             <ul className="flex flex-wrap gap-1.5 px-2 pt-2" aria-label="Pièces jointes">
+              {links.map((url) => (
+                <li key={url} className="flex items-center gap-1 rounded-sm border border-line bg-canvas py-0.5 pr-1 pl-1.5 text-xs text-ink-muted">
+                  <Icon name="external" size={14} />
+                  <span className="max-w-56 truncate">{url}</span>
+                  <button type="button" aria-label={`Retirer ${url}`} className="flex size-5 items-center justify-center rounded-sm hover:bg-raised hover:text-ink" onClick={() => setLinks((current) => current.filter((other) => other !== url))}>
+                    <Icon name="x" size={12} />
+                  </button>
+                </li>
+              ))}
               {files.map((item) => (
                 <li key={item.id} className="flex items-center gap-1 rounded-sm border border-line bg-canvas py-0.5 pr-1 pl-1 text-xs text-ink-muted">
                   {item.preview ? <img src={item.preview} alt="" className="size-8 rounded-xs object-cover" /> : <Icon name="file" size={14} />}
@@ -384,10 +439,95 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
               ))}
             </ul>
           ) : null}
+          <div className="flex flex-wrap items-end gap-1.5 px-1.5 py-1.5">
+            {replyable ? (
+              <div ref={attachRoot} className="relative shrink-0">
+                <input
+                  ref={imageInput}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    attach([...(event.target.files ?? [])])
+                    event.target.value = ''
+                  }}
+                />
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    attach([...(event.target.files ?? [])])
+                    event.target.value = ''
+                  }}
+                />
+                <button
+                  type="button"
+                  aria-label="Ajouter"
+                  aria-haspopup="menu"
+                  aria-expanded={attachOpen}
+                  title="Ajouter une image, un fichier ou un lien"
+                  className="flex size-9 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-raised hover:text-ink pointer-coarse:size-11"
+                  onClick={() => {
+                    setAttachOpen((value) => !value)
+                    setLinkMode(false)
+                  }}
+                >
+                  <Icon name="plus" size={20} />
+                </button>
+                {attachOpen ? (
+                  <div role="menu" aria-label="Joindre" className="absolute bottom-full left-0 z-40 mb-2 w-60 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
+                    {linkMode ? (
+                      <div className="flex items-center gap-1 p-1">
+                        <input
+                          autoFocus
+                          type="url"
+                          aria-label="Adresse du lien"
+                          placeholder="https://…"
+                          value={linkDraft}
+                          onChange={(event) => setLinkDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'Enter') return
+                            event.preventDefault()
+                            addLink()
+                          }}
+                          className="h-8 min-w-0 flex-1 rounded-sm border border-line bg-canvas px-2 text-xs text-ink outline-none focus:border-accent"
+                        />
+                        <button type="button" className={`${SBTN_PRIMARY} h-8 px-2 text-xs`} onClick={addLink}>
+                          Ajouter
+                        </button>
+                      </div>
+                    ) : (
+                      [
+                        { label: 'Image', icon: 'image' as const, run: () => imageInput.current?.click() },
+                        { label: 'Fichier', icon: 'file' as const, run: () => fileInput.current?.click() },
+                        { label: 'Lien externe', icon: 'external' as const, run: () => setLinkMode(true) },
+                      ].map((entry) => (
+                        <button
+                          key={entry.label}
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-ink-muted hover:bg-accent/10 hover:text-ink pointer-coarse:min-h-11"
+                          onClick={() => {
+                            entry.run()
+                            if (entry.label !== 'Lien externe') setAttachOpen(false)
+                          }}
+                        >
+                          <Icon name={entry.icon} size={14} />
+                          {entry.label}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           <textarea
             ref={box}
             aria-label={`Message à ${agent}`}
-            className="block max-h-[11.5rem] min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px]"
+            className="block max-h-[11.5rem] min-h-9 min-w-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px]"
             rows={1}
             disabled={!replyable}
             placeholder={replyable ? (busy ? 'Ajouter une consigne : elle sera mise en file d’attente' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
@@ -427,11 +567,7 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
               }
             }}
           />
-          <div className="flex flex-wrap items-center gap-1 px-1.5 pb-1.5">
-            <span className="flex min-w-0 items-center gap-2 px-2 text-xs text-ink-muted">
-              <AgentId id={agent} />
-              {model && !currentChoice ? <span className="truncate">{model}</span> : null}
-            </span>
+            <div className="ml-auto flex max-w-full min-w-0 items-center gap-1 pb-0.5">
             {modelChoices.length > 0 ? (
               <ModelEffortPicker
                 choices={modelChoices}
@@ -444,28 +580,33 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
                 onChangeEffort={(level) => changeModel({ effort: level })}
               />
             ) : null}
-            {replyable ? (
-              <>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(event) => {
-                    attach([...(event.target.files ?? [])])
-                    event.target.value = ''
-                  }}
-                />
-                <button type="button" aria-label="Joindre un fichier" title="Joindre un fichier ou une image" className={`${SBTN_SECONDARY} size-7 px-0 pointer-coarse:size-11`} onClick={() => fileInput.current?.click()}>
-                  <Icon name="paperclip" size={14} />
-                </button>
-              </>
-            ) : null}
-            {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
+              {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
+            {stopping ? (
+              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 pointer-coarse:size-11`} onClick={onStop}>
+                <Icon name="stop" size={16} className="fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                aria-label="Envoyer"
+                title="Envoyer"
+                className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 pointer-coarse:size-11`}
+                disabled={!replyable || (text.trim() === '' && files.length === 0 && links.length === 0)}
+              >
+                <Icon name="arrowUp" size={16} />
+              </button>
+            )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-1">
+            <span className="flex min-w-0 items-center gap-2 px-1 text-xs text-ink-muted">
+              <AgentId id={agent} />
+              {model && !currentChoice ? <span className="truncate">{model}</span> : null}
+            </span>
             {replyable && canCompact ? (
               <button
                 type="button"
-                className={`${SBTN_SECONDARY} h-7 px-2 font-mono text-xs pointer-coarse:h-11`}
+                className={`${SBTN_SECONDARY} h-6 px-2 font-mono text-[11px] pointer-coarse:h-11`}
                 title="Compacter le contexte de la session"
                 disabled={reply.feedback.pending}
                 onClick={() => reply.run({ text: '/compact' })}
@@ -504,21 +645,6 @@ function Composer({ sessionId, status, agent, model, effort, permissionMode, can
               <span><kbd>/</kbd> commandes</span>
               <span><kbd>@</kbd> fichiers</span>
             </span>
-            {stopping ? (
-              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_SECONDARY} size-8 border-line-strong px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`} onClick={onStop}>
-                <Icon name="stop" size={16} className="fill-current" />
-              </button>
-            ) : (
-              <button
-                type="submit"
-                aria-label="Envoyer"
-                title="Envoyer"
-                className={`${SBTN_PRIMARY} size-8 px-0 pointer-coarse:size-11 @max-[56rem]:ml-auto`}
-                disabled={!replyable || (text.trim() === '' && files.length === 0)}
-              >
-                <Icon name="arrowUp" size={16} />
-              </button>
-            )}
           </div>
         </div>
         <FeedbackLine feedback={reply.feedback} />
@@ -677,6 +803,8 @@ export function SessionConversation({
     return () => window.clearInterval(timer)
   }, [hasActivity])
   const stream = useSessionStream(id, session !== undefined)
+  const subagents = useMemo(() => subagentRows(stream.lines, activity.data), [stream.lines, activity.data])
+  const background = useMemo(() => backgroundRows(stream.lines, activity.data), [stream.lines, activity.data])
   const [pending, setPending] = useState<Pending[]>([])
   useEffect(() => setPending([]), [id])
   const merged = withPending(stream.lines, pending)
@@ -692,7 +820,7 @@ export function SessionConversation({
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
   const plan = stream.lines.findLast((line) => line.todos)?.todos ?? (session.tasks?.length ? session.tasks.map((t) => ({ content: t.subject, status: t.status })) : undefined)
-  const agent = session.provider || 'Claude'
+  const agent = providerName(session.provider || 'Claude')
   const model = stream.model ?? session.model ?? null
   const busy = canReply(session.status) && !questions && !stream.turnEnded
   const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'
@@ -798,26 +926,35 @@ export function SessionConversation({
                     {speaks ? <Speaker agent={agent} model={model} /> : null}
                     {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} />}
                     {isUser ? (
-                      <li className="mt-1! flex justify-end gap-1.5">
+                      <li className="group mt-1! flex justify-end gap-1 opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 [*:hover+&]:opacity-100">
                         <button
                           type="button"
-                          className={`${SBTN_SECONDARY} h-7 gap-1 px-2 text-[11px] pointer-coarse:min-h-11`}
+                          className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:size-11"
                           disabled={!checkpoints?.canFork || fork.feedback.pending}
-                          title={checkpoints?.canFork ? `Bifurquer ici (tour ${turnNumber})` : (checkpoints?.forkBlockedReason ?? 'Bifurcation non disponible pour ce fournisseur')}
+                          title={checkpoints?.canFork ? 'Bifurquer' : (checkpoints?.forkBlockedReason ?? 'Bifurcation non disponible pour ce fournisseur')}
+                          aria-label="Bifurquer"
                           onClick={() => fork.run(turnNumber)}
                         >
-                          <Icon name="branch" size={12} />
-                          <span>Bifurquer ici</span>
+                          <Icon name="branch" size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink pointer-coarse:size-11"
+                          title="Copier"
+                          aria-label="Copier"
+                          onClick={() => void navigator.clipboard?.writeText(block.type === 'line' ? block.line.text : '')}
+                        >
+                          <Icon name="copy" size={14} />
                         </button>
                         {checkpoint ? (
                           <button
                             type="button"
-                            className={`${SBTN_SECONDARY} h-7 gap-1 px-2 text-[11px] pointer-coarse:min-h-11`}
-                            title={checkpoints?.canRewind ? `Rembobiner le worktree au tour ${turnNumber} (${checkpoint.sha.slice(0, 7)})` : (checkpoints?.blockedReason ?? 'Rembobiner')}
+                            className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink pointer-coarse:size-11"
+                            title={checkpoints?.canRewind ? 'Rembobiner' : (checkpoints?.blockedReason ?? 'Rembobiner')}
+                            aria-label="Rembobiner"
                             onClick={() => setRewindTarget(checkpoint)}
                           >
-                            <Icon name="undo" size={12} />
-                            <span>Rembobiner</span>
+                            <Icon name="undo" size={14} />
                           </button>
                         ) : null}
                       </li>
@@ -877,7 +1014,13 @@ export function SessionConversation({
         <FeedbackLine feedback={interrupt.feedback} />
         <FeedbackLine feedback={fork.feedback} />
       </div>
-      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      {subagents.length > 0 || background.length > 0 ? (
+        <div className="shrink-0 space-y-0.5 px-4 pt-1 min-[900px]:px-5">
+          <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} />
+          <BackgroundPanel rows={background} />
+        </div>
+      ) : null}
+      <Composer key={id} git={git} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel

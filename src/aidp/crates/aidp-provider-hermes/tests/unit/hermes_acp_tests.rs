@@ -496,6 +496,25 @@ fn an_interrupt_cancels_the_turn_without_killing_the_process() {
 }
 
 #[test]
+fn an_interrupt_ignored_by_hermes_kills_the_process() {
+    let mut acp = start(
+        "hermes_acp_interrupt_ignored",
+        silent_prompt(groups_of(TOOL_CALL)),
+        spec_with(Some(MODEL)),
+        &[PROVIDER_FLAG, PROVIDER],
+    );
+    let events = acp.handle().take_events();
+    acp.handle().send_prompt(PROMPT).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !acp.methods().iter().any(|method| method == METHOD_PROMPT) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    acp.handle().interrupt().unwrap();
+    assert!(acp.runner.kills.load(Ordering::SeqCst) >= 1);
+    until(&events, exited);
+}
+
+#[test]
 fn an_edit_permission_is_accepted_once_on_the_wire() {
     let mut acp = start(
         "hermes_acp_permission",

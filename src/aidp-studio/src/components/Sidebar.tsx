@@ -1,27 +1,136 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { IS_DESK } from '../api/base'
 import { useChatSessions, useRemoteSessions } from '../api/f1queries'
-import { useProjects } from '../api/queries'
+import { apiSend } from '../api/send'
+import { queryKeys, useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
+import { hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSessionAppearance, setSessionGroupMode, shiftProject, syncUiPrefs, useUiPrefs } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
 import { useIsTablet } from '../lib/media'
+import { providerName } from '../lib/providerLabel'
 import { useTicker } from '../realtime/context'
 import { DaemonIndicator } from './DaemonIndicator'
 import { InboxBadge } from './InboxBadge'
 import { MemoryBadge } from './MemoryBadge'
-import { NAV_GROUPS, type NavItem } from './nav'
+import { SIDEBAR_MORE_ITEMS, SIDEBAR_PRIMARY_ITEMS, type NavItem } from './nav'
 import { ProjectSelector } from './ProjectSelector'
-import { Icon } from './ui/Icon'
+import { Icon, type IconName } from './ui/Icon'
 
 const NewConversationDialog = lazy(() => import('../pages/sessions/NewConversationDialog'))
 
 const STORAGE_KEY = 'aidp-studio.sidebar'
 const PAST_LIMIT = 100
 const EMPTY: never[] = []
+
+/** Session colours, a calm palette that reads on both themes. */
+export const SESSION_COLORS: Record<string, string> = {
+  rose: '#e5738a',
+  orange: '#e8985a',
+  amber: '#d9b44a',
+  green: '#6fbf73',
+  teal: '#4fb3a9',
+  blue: '#5b9bd5',
+  violet: '#9a7fd6',
+  slate: '#8b95a5',
+}
+export const SESSION_ICONS: readonly IconName[] = ['chat', 'code', 'bolt', 'sparkles', 'doc', 'alert', 'map', 'art', 'terminal', 'branch', 'bot', 'shield']
+
+/** Small popover: pick the colour and the icon of a session. */
+function AppearancePopover({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+  const root = useRef<HTMLDivElement>(null)
+  const appearance = useUiPrefs().sessionAppearance[sessionId] ?? {}
+  useEffect(() => {
+    const onDown = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) onClose()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
+  return (
+    <div ref={root} role="dialog" aria-label="Apparence de la session" className="absolute top-full right-0 z-40 mt-1 w-48 rounded-card border border-line-strong bg-card p-2 shadow-[var(--shadow-popover)]">
+      <div className="px-0.5 pb-1 text-[10px] uppercase text-ink-faint">Couleur</div>
+      <div className="flex flex-wrap gap-1.5">
+        {Object.entries(SESSION_COLORS).map(([name, hex]) => (
+          <button
+            key={name}
+            type="button"
+            aria-label={`Couleur ${name}`}
+            aria-pressed={appearance.color === name}
+            onClick={() => setSessionAppearance(sessionId, { ...appearance, color: appearance.color === name ? undefined : name })}
+            className={`size-5 rounded-full border-2 ${appearance.color === name ? 'border-ink' : 'border-transparent'}`}
+            style={{ backgroundColor: hex }}
+          />
+        ))}
+      </div>
+      <div className="px-0.5 pt-2 pb-1 text-[10px] uppercase text-ink-faint">Icône</div>
+      <div className="flex flex-wrap gap-1">
+        {SESSION_ICONS.map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-label={`Icône ${name}`}
+            aria-pressed={appearance.icon === name}
+            onClick={() => setSessionAppearance(sessionId, { ...appearance, icon: appearance.icon === name ? undefined : name })}
+            className={`grid size-7 place-items-center rounded-sm text-ink-muted hover:bg-raised hover:text-ink ${appearance.icon === name ? 'bg-raised text-ink' : ''}`}
+          >
+            <Icon name={name} size={14} />
+          </button>
+        ))}
+      </div>
+      <button type="button" onClick={() => setSessionAppearance(sessionId, {})} className="mt-2 w-full rounded-sm px-1 py-1 text-left text-xs text-ink-faint hover:bg-raised hover:text-ink">
+        Réinitialiser
+      </button>
+    </div>
+  )
+}
+
+/** Right-click / `…` menu of a session: appearance, archive, delete. */
+function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: () => void; onAppearance: () => void; onArchive: () => void; onDelete: () => void }) {
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onDown = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) onClose()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
+  const item = 'block w-full rounded-sm px-2 py-1 text-left text-xs hover:bg-raised'
+  const run = (action: () => void) => () => {
+    onClose()
+    action()
+  }
+  return (
+    <div ref={root} role="menu" aria-label="Actions de la session" className="absolute top-full right-0 z-40 mt-1 w-40 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
+      <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onAppearance)}>
+        Apparence
+      </button>
+      <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onArchive)}>
+        Archiver
+      </button>
+      <button type="button" role="menuitem" className={`${item} text-err`} onClick={run(onDelete)}>
+        Supprimer
+      </button>
+    </div>
+  )
+}
 
 function readCollapsed(): boolean {
   try {
@@ -108,6 +217,12 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const [filter, setFilter] = useState('')
   const [olderOpen, setOlderOpen] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [appearanceFor, setAppearanceFor] = useState<string | null>(null)
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [dragProject, setDragProject] = useState<string | null>(null)
+  const prefs = useUiPrefs()
+  const byProject = prefs.sessionGroupMode === 'project'
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
@@ -119,6 +234,23 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const daemonTerminals = useDaemonTerminals().data ?? EMPTY
   const providerSessions = useProviderSessions()
   const metas = useMemo(() => loadMetas(), [])
+
+  useEffect(() => {
+    void syncUiPrefs()
+  }, [])
+  useEffect(() => {
+    hydrateSessionAppearance(allChats)
+  }, [allChats])
+
+  const sessionAction = useMutation({
+    retry: false,
+    mutationFn: async ({ id, action }: { id: string; action: 'archive' | 'delete' }) =>
+      action === 'archive' ? apiSend('PATCH', `/sessions/${encodeURIComponent(id)}`, { archived: true }) : apiSend('DELETE', `/sessions/${encodeURIComponent(id)}`),
+    onSuccess: (_data, { id }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      if (pathname === `/sessions/${id}`) void navigate({ to: '/sessions' })
+    },
+  })
 
   const resume = useMutation({
     retry: false,
@@ -133,14 +265,20 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
 
   const openItem = (id: string) => {
     openSessionInWorkspace(id)
-    if (pathname !== '/sessions') void navigate({ to: '/sessions' })
+    if (id.startsWith('term:')) {
+      if (pathname !== '/sessions') void navigate({ to: '/sessions' })
+    } else void navigate({ to: '/sessions/$id', params: { id } })
   }
 
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
   const q = filter.trim().toLowerCase()
 
-  const { activeItems, todayItems, yesterdayItems, olderItems, pastExternal } = useMemo(() => {
-    const unified = buildSessionList(allChats, remotes, projectNames)
+  const { allItems, activeItems, todayItems, yesterdayItems, olderItems: statusOlder, pastExternal } = useMemo(() => {
+    const unified = buildSessionList(
+      allChats.filter((chat) => !chat.archived),
+      remotes,
+      projectNames,
+    )
     const nameOf = (item: SessionItem) =>
       item.kind === 'chat' ? metas[item.id]?.title || item.chat.title || item.chat.prompt || item.id : item.remote.name
     const providerOf = (item: SessionItem) => (item.kind === 'chat' ? item.chat.provider ?? '' : 'remote')
@@ -156,8 +294,11 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const yesterday: SessionItem[] = []
     const older: SessionItem[] = []
 
+    const all: SessionItem[] = []
+
     for (const item of unified) {
       if (!matchesFilter(item)) continue
+      all.push(item)
       if (item.bucket === 'input' || item.bucket === 'active') {
         active.push(item)
       } else {
@@ -173,7 +314,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       .sort((a, b) => b.modified.localeCompare(a.modified))
       .slice(0, PAST_LIMIT)
 
-    return { activeItems: active, todayItems: today, yesterdayItems: yesterday, olderItems: older, pastExternal: external }
+    return { allItems: all, activeItems: active, todayItems: today, yesterdayItems: yesterday, olderItems: older, pastExternal: external }
   }, [allChats, remotes, projectNames, metas, q, nowMs, providerSessions.data])
 
   const filteredTerminals = useMemo(() => {
@@ -181,7 +322,19 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     return daemonTerminals.filter((t) => !q || t.title.toLowerCase().includes(q) || (t.provider ?? '').toLowerCase().includes(q))
   }, [daemonTerminals, q])
 
-  const totalSessions = activeItems.length + filteredTerminals.length + todayItems.length + yesterdayItems.length + olderItems.length + pastExternal.length
+  const olderItems = byProject ? EMPTY : statusOlder
+  const projectGroups = useMemo(() => {
+    const groups = new Map<string, { id: string; name: string; items: SessionItem[] }>()
+    for (const item of allItems) {
+      const group = groups.get(item.projectId) ?? { id: item.projectId, name: item.projectName || 'Sans projet', items: [] }
+      group.items.push(item)
+      groups.set(item.projectId, group)
+    }
+    return orderProjects([...groups.keys()], prefs.projectOrder).map((id) => groups.get(id)!)
+  }, [allItems, prefs.projectOrder])
+  const projectIds = projectGroups.map((group) => group.id)
+
+  const totalSessions = (byProject ? allItems.length : activeItems.length + todayItems.length + yesterdayItems.length) + filteredTerminals.length + olderItems.length + pastExternal.length
   const showOlder = olderOpen || q.length > 0
 
   const toggle = () => {
@@ -195,7 +348,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const title = item.kind === 'chat' ? metas[item.id]?.title || item.chat.title || item.chat.prompt || item.id : item.remote.name
     const status = item.kind === 'chat' ? item.chat.status : item.remote.status
     const provider = item.kind === 'chat' ? item.chat.provider ?? '' : 'remote'
-    const isCurrent = pathname === '/sessions' && ws.activeId === item.id
+    const isCurrent = pathname === `/sessions/${item.id}` || (pathname === '/sessions' && ws.activeId === item.id)
+    const look = prefs.sessionAppearance[item.id]
+    const tint = look?.color ? SESSION_COLORS[look.color] : undefined
+    const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} style={tint ? { color: tint } : undefined} className={tint ? '' : 'text-ink-muted'} /> : <SessionGlyph status={status} />
     if (collapsed) {
       return (
         <button
@@ -206,31 +362,55 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           aria-current={isCurrent ? 'true' : undefined}
           onClick={() => openItem(item.id)}
           className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
+          style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
         >
-          <SessionGlyph status={status} />
+          {glyph}
         </button>
       )
     }
     return (
-      <button
-        key={item.id}
-        type="button"
-        title={title}
-        aria-current={isCurrent ? 'true' : undefined}
-        onClick={() => openItem(item.id)}
-        className={`grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
-      >
-        <span className="mt-1 flex items-center justify-center">
-          <SessionGlyph status={status} />
-        </span>
-        <span className="min-w-0">
-          <span className="block truncate text-[13.5px] leading-snug text-ink">{title}</span>
-          <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-            {provider ? <span className="truncate">{provider}</span> : null}
-            <span className="ml-auto shrink-0">{shortAge(item.at, nowMs)}</span>
+      <div key={item.id} className="group/row relative" onContextMenu={(event) => {
+        event.preventDefault()
+        if (item.kind === 'chat') setMenuFor(item.id)
+      }}>
+        <button
+          type="button"
+          title={title}
+          aria-current={isCurrent ? 'true' : undefined}
+          onClick={() => openItem(item.id)}
+          className={`grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
+          style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
+        >
+          <span className="mt-1 flex items-center justify-center">{glyph}</span>
+          <span className="min-w-0">
+            <span className="block truncate text-[13.5px] leading-snug text-ink">{title}</span>
+            <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
+              {provider ? <span className="truncate">{providerName(provider)}</span> : null}
+              <span className="ml-auto shrink-0">{shortAge(item.at, nowMs)}</span>
+            </span>
           </span>
-        </span>
-      </button>
+        </button>
+        <button
+          type="button"
+          aria-label={`Actions de ${title}`}
+          title="Actions"
+          onClick={() => setMenuFor(menuFor === item.id ? null : item.id)}
+          className="absolute top-1 right-1 grid size-5 place-items-center rounded-sm text-ink-faint opacity-0 hover:bg-raised hover:text-ink focus:opacity-100 group-hover/row:opacity-100"
+        >
+          <Icon name="dots" size={12} />
+        </button>
+        {menuFor === item.id ? (
+          <SessionMenu
+            onClose={() => setMenuFor(null)}
+            onAppearance={() => setAppearanceFor(item.id)}
+            onArchive={() => sessionAction.mutate({ id: item.id, action: 'archive' })}
+            onDelete={() => {
+              if (window.confirm(`Supprimer « ${title} » définitivement ?`)) sessionAction.mutate({ id: item.id, action: 'delete' })
+            }}
+          />
+        ) : null}
+        {appearanceFor === item.id ? <AppearancePopover sessionId={item.id} onClose={() => setAppearanceFor(null)} /> : null}
+      </div>
     )
   }
 
@@ -296,38 +476,47 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         </Link>
       </div>
 
-      <div className={`mt-2 flex flex-col gap-1.5 ${collapsed ? 'items-center' : ''}`}>
-        {NAV_GROUPS.map((group, idx) => (
-          <div key={group.label} className={collapsed && idx > 0 ? 'border-t border-dotted border-line-strong pt-1' : ''}>
-            {collapsed ? null : (
-              <h6 className="flex h-[22px] items-center border-t border-dotted border-line-strong px-2 pt-0.5 text-[11.5px] font-medium text-ink-faint">
-                {group.label}
-              </h6>
-            )}
-            <ul className="flex flex-col">
-              {group.items.map((item) => (
-                <NavRow key={item.to} item={item} collapsed={collapsed} />
-              ))}
-            </ul>
-          </div>
-        ))}
+      <div className={`mt-2 flex flex-col gap-1 ${collapsed ? 'items-center' : ''}`}>
+        <ul className="flex flex-col">
+          {SIDEBAR_PRIMARY_ITEMS.map((item) => (
+            <NavRow key={item.to} item={item} collapsed={collapsed} />
+          ))}
+        </ul>
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          aria-label="Nouvelle discussion"
+          title="Nouvelle discussion"
+          className={`flex h-[30px] items-center justify-center rounded-sm bg-accent text-on-accent hover:brightness-105 ${collapsed ? 'w-10 pointer-coarse:w-11 pointer-coarse:min-h-11' : 'w-[30px] self-start pointer-coarse:size-11'}`}
+        >
+          <Icon name="plus" size={14} />
+        </button>
+        <button
+          type="button"
+          aria-expanded={moreOpen}
+          aria-controls="sidebar-more"
+          onClick={() => setMoreOpen((value) => !value)}
+          title="Plus d'options"
+          aria-label={collapsed ? "Plus d'options" : undefined}
+          className={`flex h-[30px] items-center gap-2 rounded-sm text-ink-muted hover:bg-card hover:text-ink ${collapsed ? 'w-10 justify-center pointer-coarse:w-11 pointer-coarse:min-h-11' : 'px-2'}`}
+        >
+          <Icon name={collapsed ? 'dots' : moreOpen ? 'chevronDown' : 'chevronRight'} size={16} className="text-ink-faint" />
+          {collapsed ? null : <span className="truncate">Plus d'options</span>}
+        </button>
+        {moreOpen ? (
+          <ul id="sidebar-more" className="flex flex-col">
+            {SIDEBAR_MORE_ITEMS.map((item) => (
+              <NavRow key={item.to} item={item} collapsed={collapsed} />
+            ))}
+          </ul>
+        ) : null}
       </div>
 
       <section
         aria-label="Sessions"
         className={`mt-2 flex min-h-0 flex-1 flex-col border-t border-dotted border-line-strong pt-1 ${collapsed ? 'w-full items-center' : ''}`}
       >
-        {collapsed ? (
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            aria-label="Nouvelle session"
-            title="Nouvelle session"
-            className="mb-1 flex h-[26px] w-10 items-center justify-center rounded-sm bg-accent text-on-accent hover:brightness-105 pointer-coarse:w-11 pointer-coarse:min-h-11"
-          >
-            <Icon name="plus" size={14} />
-          </button>
-        ) : (
+        {collapsed ? null : (
           <>
             <div className="flex h-[26px] items-center gap-1.5 px-1 pl-2 font-semibold text-ink">
               <Link to="/sessions" className="hover:text-accent">
@@ -335,14 +524,19 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               </Link>
               <span className="font-pixel text-xs font-medium text-ink-faint">{totalSessions}</span>
               <span className="flex-1" />
-              <button
-                type="button"
-                onClick={() => setCreating(true)}
-                className="flex h-[26px] items-center gap-1.5 rounded-sm bg-accent px-2.5 text-[12.5px] font-semibold whitespace-nowrap text-on-accent hover:brightness-105"
-              >
-                <Icon name="plus" size={14} />
-                Nouvelle session
-              </button>
+              <div role="group" aria-label="Groupement des sessions" className="inline-flex rounded-sm border border-line p-px text-[11px] font-medium">
+                {(['status', 'project'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={prefs.sessionGroupMode === mode}
+                    onClick={() => setSessionGroupMode(mode)}
+                    className={`rounded-xs px-1.5 py-0.5 ${prefs.sessionGroupMode === mode ? 'bg-raised text-ink' : 'text-ink-faint hover:text-ink'}`}
+                  >
+                    {mode === 'status' ? 'Par statut' : 'Par projet'}
+                  </button>
+                ))}
+              </div>
             </div>
             <label className="mb-0.5 flex h-[26px] items-center gap-2 border-b border-line px-2 text-[12.5px] text-ink-faint">
               <Icon name="filter" size={13} />
@@ -359,7 +553,33 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         )}
 
         <div className={`min-h-0 flex-1 overflow-y-auto ${collapsed ? 'flex flex-col items-center' : '-mr-1 pr-1'}`}>
-          {activeItems.length > 0 ? (
+          {byProject ? (
+            projectGroups.map((group, index) => (
+              <div key={group.id || 'none'} onDragOver={(event) => dragProject !== null && event.preventDefault()} onDrop={() => { if (dragProject !== null && dragProject !== group.id) setProjectOrder(moveProject(projectIds, dragProject, group.id)); setDragProject(null) }}>
+                {collapsed ? null : (
+                  <div
+                    draggable
+                    onDragStart={() => setDragProject(group.id)}
+                    onDragEnd={() => setDragProject(null)}
+                    className={`group/project mt-1 flex h-6 cursor-grab items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint ${dragProject === group.id ? 'opacity-50' : ''}`}
+                  >
+                    <span className="truncate">{group.name}</span>
+                    <span className="font-pixel text-[11px] not-italic">{group.items.length}</span>
+                    <span className="ml-auto flex opacity-0 group-hover/project:opacity-100 focus-within:opacity-100">
+                      <button type="button" aria-label={`Monter le projet ${group.name}`} disabled={index === 0} onClick={() => setProjectOrder(shiftProject(projectIds, group.id, -1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
+                        <Icon name="arrowUp" size={11} />
+                      </button>
+                      <button type="button" aria-label={`Descendre le projet ${group.name}`} disabled={index === projectGroups.length - 1} onClick={() => setProjectOrder(shiftProject(projectIds, group.id, 1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
+                        <Icon name="arrowUp" size={11} className="rotate-180" />
+                      </button>
+                    </span>
+                  </div>
+                )}
+                {group.items.map(renderSessionRow)}
+              </div>
+            ))
+          ) : null}
+          {!byProject && activeItems.length > 0 ? (
             <>
               {collapsed ? null : (
                 <div className="mt-1 flex h-6 items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint">
@@ -412,7 +632,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                     <span className="min-w-0">
                       <span className="block truncate font-mono text-xs leading-snug text-ink">{term.title}</span>
                       <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-                        <span className="truncate">{term.provider || 'local'}</span>
+                        <span className="truncate">{term.provider ? providerName(term.provider) : 'local'}</span>
                         <span className="ml-auto shrink-0">{term.startedAt ? shortAge(Date.parse(term.startedAt), nowMs) : ''}</span>
                       </span>
                     </span>
@@ -422,7 +642,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             </>
           ) : null}
 
-          {todayItems.length > 0 ? (
+          {!byProject && todayItems.length > 0 ? (
             <>
               {collapsed ? null : (
                 <div className="mt-1 flex h-6 items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint">
@@ -434,7 +654,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             </>
           ) : null}
 
-          {yesterdayItems.length > 0 ? (
+          {!byProject && yesterdayItems.length > 0 ? (
             <>
               {collapsed ? null : (
                 <div className="mt-1 flex h-6 items-center gap-1.5 px-1.5 font-serif text-[13.5px] font-medium italic text-ink-faint">
@@ -483,7 +703,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                         <span className="min-w-0">
                           <span className="block truncate text-[13.5px] leading-snug text-ink">{label}</span>
                           <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-                            <span className="truncate">{p.provider}</span>
+                            <span className="truncate">{providerName(p.provider)}</span>
                             <span className="ml-auto shrink-0">{shortAge(Date.parse(p.modified), nowMs)}</span>
                           </span>
                         </span>
@@ -498,9 +718,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       </section>
 
       <div className={`mt-1.5 flex flex-col gap-0.5 border-t border-dotted border-line-strong pt-1.5 text-xs ${collapsed ? 'items-center' : ''}`}>
-        <ul className="flex flex-col">
-          <NavRow item={{ to: '/settings', label: 'Réglages', icon: 'settings', key: 's' }} collapsed={collapsed} />
-        </ul>
         {collapsed ? (
           <button
             type="button"

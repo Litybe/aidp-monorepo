@@ -1,0 +1,182 @@
+import { useSyncExternalStore } from 'react'
+import { apiGet } from './client'
+import { apiSend } from './send'
+
+export type SessionGroupMode = 'status' | 'project'
+
+export interface SessionAppearance {
+  color?: string | undefined
+  icon?: string | undefined
+}
+
+/** UI preferences kept per user: sidebar layout, session look, favourite models. */
+export interface UiPrefs {
+  /** Project ids, top to bottom (« Par projet » grouping). Unknown projects go last. */
+  projectOrder: string[]
+  sessionGroupMode: SessionGroupMode
+  sessionAppearance: Record<string, SessionAppearance>
+  /** Model ids pinned to the top of their provider group. */
+  favoriteModels: string[]
+}
+
+/** The prefs the daemon keeps (`GET`/`PATCH /api/ui-prefs`); `localStorage` is the optimistic cache. */
+const SYNCED_KEYS = ['projectOrder', 'sessionGroupMode', 'favoriteModels'] as const
+
+/** Where the local copy lives; swap it with `setUiPrefsStorage` (tests). */
+export interface UiPrefsStorage {
+  load(): Partial<UiPrefs>
+  save(prefs: UiPrefs): void
+}
+
+const KEY = 'aidp-studio.uiPrefs'
+
+export const localUiPrefsStorage: UiPrefsStorage = {
+  load() {
+    try {
+      return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiPrefs>
+    } catch {
+      return {}
+    }
+  },
+  save(prefs) {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(prefs))
+    } catch {
+      // Storage disabled: the choice lasts for this page only.
+    }
+  },
+}
+
+const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'status', sessionAppearance: {}, favoriteModels: [] }
+
+let storage: UiPrefsStorage = localUiPrefsStorage
+let current: UiPrefs | null = null
+const listeners = new Set<() => void>()
+
+function normalize(raw: Partial<UiPrefs>): UiPrefs {
+  const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
+  return {
+    projectOrder: strings(raw.projectOrder),
+    sessionGroupMode: raw.sessionGroupMode === 'project' ? 'project' : 'status',
+    sessionAppearance: raw.sessionAppearance && typeof raw.sessionAppearance === 'object' ? raw.sessionAppearance : {},
+    favoriteModels: strings(raw.favoriteModels),
+  }
+}
+
+export function getUiPrefs(): UiPrefs {
+  current ??= normalize(storage.load())
+  return current
+}
+
+function commit(next: UiPrefs): void {
+  current = next
+  storage.save(current)
+  listeners.forEach((listener) => listener())
+}
+
+function update(patch: Partial<UiPrefs>): void {
+  commit({ ...getUiPrefs(), ...patch })
+  const synced = Object.fromEntries(SYNCED_KEYS.filter((key) => key in patch).map((key) => [key, patch[key]]))
+  if (Object.keys(synced).length) void apiSend('PATCH', '/ui-prefs', synced).catch(() => {})
+}
+
+/** Loads the daemon's prefs over the local copy; a daemon with none yet receives the local ones. Failures keep the local copy. */
+export async function syncUiPrefs(): Promise<void> {
+  try {
+    const remote = await apiGet<Partial<UiPrefs>>('/ui-prefs')
+    const known = SYNCED_KEYS.filter((key) => key in remote)
+    if (known.length === 0) {
+      const local = getUiPrefs()
+      const seed = { projectOrder: local.projectOrder, sessionGroupMode: local.sessionGroupMode, favoriteModels: local.favoriteModels }
+      if (local.projectOrder.length || local.favoriteModels.length || local.sessionGroupMode !== 'status') await apiSend('PATCH', '/ui-prefs', seed)
+      return
+    }
+    commit(normalize({ ...getUiPrefs(), ...Object.fromEntries(known.map((key) => [key, remote[key]])) }))
+  } catch {
+    // Daemon unreachable or older: the local copy stays.
+  }
+}
+
+/** Takes the colour and icon the daemon holds for sessions over the local ones; never pushes back. */
+export function hydrateSessionAppearance(sessions: readonly { id: string; color?: string | null | undefined; icon?: string | null | undefined }[]): void {
+  const known = getUiPrefs().sessionAppearance
+  let next: Record<string, SessionAppearance> | null = null
+  for (const { id, color, icon } of sessions) {
+    if (!color && !icon) continue
+    const look = { ...(color ? { color } : {}), ...(icon ? { icon } : {}) }
+    if (known[id]?.color === look.color && known[id]?.icon === look.icon) continue
+    next ??= { ...known }
+    next[id] = look
+  }
+  if (next) commit({ ...getUiPrefs(), sessionAppearance: next })
+}
+
+export function subscribeUiPrefs(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+/** Replaces the backing store and reloads from it. */
+export function setUiPrefsStorage(next: UiPrefsStorage): void {
+  storage = next
+  current = null
+  listeners.forEach((listener) => listener())
+}
+
+/** Drops the in-memory copy (tests). */
+export function resetUiPrefs(): void {
+  current = null
+  listeners.forEach((listener) => listener())
+}
+
+export const useUiPrefs = (): UiPrefs => useSyncExternalStore(subscribeUiPrefs, getUiPrefs, () => DEFAULTS)
+
+export const setSessionGroupMode = (mode: SessionGroupMode): void => update({ sessionGroupMode: mode })
+
+export function toggleFavoriteModel(id: string): void {
+  const favorites = getUiPrefs().favoriteModels
+  update({ favoriteModels: favorites.includes(id) ? favorites.filter((item) => item !== id) : [...favorites, id] })
+}
+
+export function setSessionAppearance(sessionId: string, appearance: SessionAppearance): void {
+  const { [sessionId]: _old, ...rest } = getUiPrefs().sessionAppearance
+  const clean = Object.fromEntries(Object.entries(appearance).filter(([, value]) => value)) as SessionAppearance
+  commit({ ...getUiPrefs(), sessionAppearance: Object.keys(clean).length ? { ...rest, [sessionId]: clean } : rest })
+  void apiSend('PATCH', `/sessions/${encodeURIComponent(sessionId)}`, { color: clean.color ?? null, icon: clean.icon ?? null }).catch(() => {})
+}
+
+export const setProjectOrder = (order: string[]): void => update({ projectOrder: order })
+
+/** `ids` sorted by `order`; ids missing from `order` keep their relative position, after the known ones. */
+export function orderProjects(ids: readonly string[], order: readonly string[]): string[] {
+  const rank = (id: string) => {
+    const at = order.indexOf(id)
+    return at < 0 ? order.length : at
+  }
+  return [...ids].sort((a, b) => rank(a) - rank(b))
+}
+
+/** `ids` with `from` moved to the position of `to`. */
+export function moveProject(ids: readonly string[], from: string, to: string): string[] {
+  const list = ids.filter((id) => id !== from)
+  const at = list.indexOf(to)
+  if (at < 0 || !ids.includes(from)) return [...ids]
+  const target = ids.indexOf(from) < ids.indexOf(to) ? at + 1 : at
+  list.splice(target, 0, from)
+  return list
+}
+
+/** `ids` with `id` moved one step up (-1) or down (+1). */
+export function shiftProject(ids: readonly string[], id: string, step: -1 | 1): string[] {
+  const at = ids.indexOf(id)
+  const to = at + step
+  if (at < 0 || to < 0 || to >= ids.length) return [...ids]
+  const list = [...ids]
+  ;[list[at], list[to]] = [list[to]!, list[at]!]
+  return list
+}
+
+/** Favourites first, each side keeping its order. */
+export function favoritesFirst<T extends { id: string }>(choices: readonly T[], favorites: readonly string[]): T[] {
+  return [...choices.filter((choice) => favorites.includes(choice.id)), ...choices.filter((choice) => !favorites.includes(choice.id))]
+}

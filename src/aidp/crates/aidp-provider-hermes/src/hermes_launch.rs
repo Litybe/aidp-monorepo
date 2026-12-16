@@ -6,6 +6,7 @@ use std::path::Path;
 use aidp_agents::{AgentError, AgentSpec, UnenforcedRules};
 use aidp_core::process_runner::ProcessSpec;
 
+use crate::models::constants::hermes_acp::{CUSTOM_PROVIDER_PREFIX, PROVIDER_SEPARATOR};
 use crate::models::constants::hermes_launch::{
     CHAT_COMMAND, FORMAT_FLAG, MODEL_FLAG, ONESHOT_FLAG, PERSONA_SEPARATOR, QUERY_FILE_FLAG,
     REASONING_FLAG, RESUME_FLAG, SESSION_ID_MAX_LENGTH, SOURCE_FLAG, SOURCE_TOOL, STDIN_FILE,
@@ -17,6 +18,7 @@ use crate::models::constants::hermes_messages::{
     UNENFORCED_REFUSAL_HEAD, UNENFORCED_REFUSAL_TAIL, UNSUPPORTED_DENY_RULES_MESSAGE,
     UNSUPPORTED_MCP_MESSAGE,
 };
+use crate::models::constants::hermes_usage::{PROVIDER_FLAG, PROVIDER_FLAG_PREFIX};
 
 /// The persona of a first turn; the working method comes from Hermes itself, never from aidp.
 pub fn hermes_first_persona(spec: &AgentSpec) -> Option<String> {
@@ -133,8 +135,15 @@ pub fn hermes_args(spec: &AgentSpec, fixed_args: &[String], resume: Option<&str>
     ]
     .map(str::to_string)
     .to_vec();
+    let mut provider_chosen = false;
     if let Some(model) = spec.model.as_deref().filter(|model| !model.is_empty()) {
-        args.extend([MODEL_FLAG.to_string(), model.to_string()]);
+        if let Some((provider, bare)) = split_provider_model(model) {
+            args.extend([PROVIDER_FLAG.to_string(), provider.to_string()]);
+            args.extend([MODEL_FLAG.to_string(), bare.to_string()]);
+            provider_chosen = true;
+        } else {
+            args.extend([MODEL_FLAG.to_string(), model.to_string()]);
+        }
     }
     if let Some(effort) = spec.effort.as_deref().filter(|effort| !effort.is_empty()) {
         args.extend([REASONING_FLAG.to_string(), effort.to_string()]);
@@ -142,8 +151,31 @@ pub fn hermes_args(spec: &AgentSpec, fixed_args: &[String], resume: Option<&str>
     if let Some(resume) = resume.filter(|id| !id.is_empty()) {
         args.extend([RESUME_FLAG.to_string(), resume.to_string()]);
     }
-    args.extend(fixed_args.iter().cloned());
+    let mut fixed = fixed_args.iter();
+    while let Some(arg) = fixed.next() {
+        if provider_chosen && arg == PROVIDER_FLAG {
+            fixed.next();
+        } else if !(provider_chosen && arg.starts_with(PROVIDER_FLAG_PREFIX)) {
+            args.push(arg.clone());
+        }
+    }
     args
+}
+
+/// `custom:<name>:<model>` is `("custom:<name>", model)`, `<provider>:<model>` is `(provider, model)`;
+/// `None` for a model with no provider prefix.
+pub fn split_provider_model(model: &str) -> Option<(&str, &str)> {
+    let split_at = if model.starts_with(CUSTOM_PROVIDER_PREFIX) {
+        let name_start = CUSTOM_PROVIDER_PREFIX.len();
+        name_start + model[name_start..].find(PROVIDER_SEPARATOR)?
+    } else {
+        model.find(PROVIDER_SEPARATOR)?
+    };
+    let (provider, bare) = (&model[..split_at], &model[split_at + 1..]);
+    (!provider.is_empty()
+        && provider != CUSTOM_PROVIDER_PREFIX.trim_end_matches(PROVIDER_SEPARATOR)
+        && !bare.is_empty())
+    .then_some((provider, bare))
 }
 
 /// The stdin text: the persona, when there is one, then the message.
