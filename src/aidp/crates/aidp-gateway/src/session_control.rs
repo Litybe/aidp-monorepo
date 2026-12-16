@@ -102,6 +102,18 @@ impl SessionManager {
         let text = body["text"].as_str().filter(|t| !t.trim().is_empty());
         if text.is_some() || !images.is_empty() {
             let turn = rec.turns.saturating_add(1);
+            let event = UserMessageEvent {
+                kind: SessionEventKind::UserMessage,
+                text: text.unwrap_or_default().to_string(),
+                attachments: images.len(),
+            };
+            let inline: Vec<crate::session_images::InlineImage> = images
+                .iter()
+                .map(|image| crate::session_images::InlineImage {
+                    media_type: image.media_type.clone(),
+                    data_base64: image.data_base64.clone(),
+                })
+                .collect();
             if let Err(error) = crate::session_checkpoints::create_checkpoint(
                 Path::new(&rec.cwd),
                 id,
@@ -110,18 +122,75 @@ impl SessionManager {
             ) {
                 warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot create turn checkpoint");
             }
-            Self::with_agent(&live, |handle| {
+            if let Err(error) = Self::with_agent(&live, |handle| {
                 handle.send_message(text.unwrap_or_default(), &images)
-            })?;
-            let event = UserMessageEvent {
-                kind: SessionEventKind::UserMessage,
-                text: text.unwrap_or_default().to_string(),
-                attachments: images.len(),
-            };
+            }) {
+                self.push_event(
+                    id,
+                    &live,
+                    json!({ "kind": SessionEventKind::Error, "text": error.to_string() }),
+                );
+                return Err(error);
+            }
+            // Persisted only after a successful send: no ghost message on error.
             self.push_event(id, &live, serde_json::to_value(event)?);
+            if !inline.is_empty() {
+                self.push_images(id, &live, None, None, &inline, "");
+            }
             return Ok(());
         }
         bail!("text or answers required")
+    }
+
+    /// Stores the model and effort of session `id`; the event updates the stream.
+    pub fn set_model(
+        &self,
+        id: &str,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> anyhow::Result<()> {
+        self.update(id, |record| {
+            if model.is_some() {
+                record.model = model.clone();
+            }
+            if effort.is_some() {
+                record.effort = effort.clone();
+            }
+        })
+        .ok_or_else(|| anyhow!("session not found"))?;
+        if let Ok(live) = self.live_of(id) {
+            self.push_event(
+                id,
+                &live,
+                json!({ "kind": "model", "model": model, "effort": effort }),
+            );
+        }
+        self.emit_updated(id);
+        Ok(())
+    }
+
+    /// Saves an uploaded non-image file under `<id>.uploads/` and returns its path.
+    pub fn save_upload(
+        &self,
+        id: &str,
+        filename: &str,
+        data_base64: &str,
+    ) -> anyhow::Result<PathBuf> {
+        use base64::Engine;
+        self.snapshot(id)
+            .ok_or_else(|| anyhow!("session not found"))?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data_base64.as_bytes())
+            .map_err(|_| anyhow!("dataBase64 is not valid base64"))?;
+        anyhow::ensure!(
+            bytes.len() <= MAX_UPLOAD_BYTES,
+            "file exceeds {MAX_UPLOAD_BYTES} bytes"
+        );
+        let dir = self.dir.join(format!("{id}.uploads"));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(sanitize_filename(filename));
+        std::fs::write(&path, bytes)?;
+        Ok(path)
     }
 
     /// Interrupt the current turn, keeping the session alive.
@@ -351,4 +420,41 @@ fn kills_agent(effects: &[SessionEffect]) -> bool {
         SessionEffect::KillAgent => true,
         SessionEffect::SpawnAgent | SessionEffect::NotifyEnded(_) => false,
     })
+}
+
+/// Most decoded bytes of an uploaded file.
+pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
+
+/// A bare file name: no directory part, no reserved character, never empty.
+pub fn sanitize_filename(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = base
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let clean = clean.trim().trim_start_matches('.').to_string();
+    if clean.is_empty() {
+        "file".to_string()
+    } else {
+        clean
+    }
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use super::sanitize_filename;
+
+    #[test]
+    fn upload_names_cannot_traverse() {
+        assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_filename("..\\x\\a:b.txt"), "a_b.txt");
+        assert_eq!(sanitize_filename(".."), "file");
+        assert_eq!(sanitize_filename("ok.png"), "ok.png");
+    }
 }

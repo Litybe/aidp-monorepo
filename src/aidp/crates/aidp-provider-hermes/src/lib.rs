@@ -5,6 +5,8 @@
 
 pub mod hermes_acp;
 pub mod hermes_acp_events;
+pub mod hermes_catalog;
+pub mod hermes_config;
 pub mod hermes_cost;
 pub mod hermes_events;
 pub mod hermes_launch;

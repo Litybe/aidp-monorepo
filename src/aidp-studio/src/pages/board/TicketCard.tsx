@@ -14,6 +14,7 @@ import { elapsedLabel, formatTokens, formatUsd } from '../../lib/format'
 import { registerContextActions } from '../../lib/contextActions'
 import { useTicker } from '../../realtime/context'
 import { blockedReason, canSendToTest, columnOf, displayTitle, isBug, routeOf, ticketNumber } from './columns'
+import { DRAG_TYPE } from './dropMove'
 import { BugBadge } from './BugBadge'
 import { BlockedByBadge } from './BlockedByBadge'
 import { openBlockerCount } from './ticketLinks'
@@ -158,6 +159,7 @@ export function CardActions({ ticket, queue }: CardProps) {
 
 export const TicketCard = memo(function TicketCard({ ticket, queue, selected = false, onSelect }: CardProps) {
   const [open, setOpen] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const flow = ticket.flowSummary ?? null
   const reason = columnOf(ticket) === 'blocked' ? blockedReason(ticket) : null
   const step = flow?.stepId ?? flow?.phase ?? null
@@ -179,7 +181,14 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
   }, [ticket.key, flowKey, flowStatus])
   return (
     <article
-      className={`group rounded-[3px] border bg-canvas px-2 py-1.5 transition-colors hover:border-line-strong hover:bg-card ${selected ? 'border-accent bg-card' : open ? 'border-line-strong' : 'border-line'}`}
+      className={`group cursor-grab rounded-[3px] border bg-canvas px-2 py-1.5 transition-colors hover:border-line-strong hover:bg-card active:cursor-grabbing ${dragging ? 'opacity-50' : ''} ${selected ? 'border-accent bg-card' : open ? 'border-line-strong' : 'border-line'}`}
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.setData(DRAG_TYPE, ticket.key)
+        event.dataTransfer.effectAllowed = 'move'
+        setDragging(true)
+      }}
+      onDragEnd={() => setDragging(false)}
       data-testid={`card-${ticket.key}`}
       data-ctx-id={ticket.key}
       data-ctx-title={displayTitle(ticket.summary)}

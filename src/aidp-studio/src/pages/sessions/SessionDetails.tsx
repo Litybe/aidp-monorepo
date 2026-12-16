@@ -1,9 +1,12 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { routes } from '../../api/actions'
+import { apiGet } from '../../api/client'
 import type { SessionInfo, StreamLine, ToolCall } from '../../api/types'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { SBTN_ICON } from '../../components/ui/classes'
-import type { StreamState } from '../issue/stream'
+import { liveTranscriptsOf, type StreamState } from '../issue/stream'
 import { inputRows, resultRows, type ToolRow } from './toolView'
 
 const ROLE_BADGE = { skill: { label: 'Skill', tone: 'muted' }, agent: { label: 'Sous-agent', tone: 'accent' } } as const
@@ -199,11 +202,28 @@ export function ToolGroup({ lines }: { lines: { line: StreamLine; tool: ToolCall
   )
 }
 
-/** A sub-agent the main agent started: one 36 px line (state, id, task); its own calls follow, nested under a thin rule. */
-export function SubAgentLine({ line, tool, agent }: { line: StreamLine; tool: ToolCall; agent: string }) {
+/** A Hermes sub-agent's live transcript file, fetched when opened; the button reloads it. */
+function TranscriptView({ sessionId, path }: { sessionId: string; path: string }) {
+  const transcript = useQuery({ queryKey: ['subagent-transcript', sessionId, path], queryFn: () => apiGet<{ text: string }>(routes.subagentTranscript(sessionId, path)) })
+  return (
+    <div className="border-t border-line">
+      <div className="flex items-center gap-2 px-3 py-1 text-ink-faint">
+        <span className="min-w-0 flex-1 truncate" title={path}>Transcript · {path}</span>
+        <button type="button" className="rounded-sm border border-line px-1.5 hover:bg-raised" onClick={() => void transcript.refetch()} disabled={transcript.isFetching}>
+          Rafraîchir
+        </button>
+      </div>
+      <pre className="m-0 max-h-72 overflow-auto px-3 py-1.5 break-words whitespace-pre-wrap text-ink">{transcript.isError ? 'Transcript introuvable.' : transcript.data ? transcript.data.text || '(vide)' : 'Chargement…'}</pre>
+    </div>
+  )
+}
+
+/** A sub-agent the main agent started: one 36 px line (state, id, task, model, effort); opened, its input, its own conversation (`children`), its Hermes transcripts and its result. */
+export function SubAgentLine({ line, tool, agent, sessionId, children }: { line: StreamLine; tool: ToolCall; agent: string; sessionId?: string; children?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const panel = useId()
   const state = stateOf(tool)
+  const transcripts = tool.result ? liveTranscriptsOf(tool.result.text) : []
   return (
     <li data-tool>
       <div className="flex min-h-9 items-center gap-2 rounded-sm border border-line bg-card px-2">
@@ -213,11 +233,25 @@ export function SubAgentLine({ line, tool, agent }: { line: StreamLine; tool: To
           <span className="mr-1.5 font-mono text-[11px] text-ink-faint">{tool.name}</span>
           {targetOf(line, tool)}
         </span>
+        {(['model', 'effort'] as const).map((field) => {
+          const value = (tool.input as Record<string, unknown> | null | undefined)?.[field]
+          return typeof value === 'string' && value ? (
+            <span key={field} className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-muted" title={field === 'model' ? 'Modèle du sous-agent' : 'Effort du sous-agent'}>
+              {value}
+            </span>
+          ) : null
+        })}
         <button type="button" className={`${SBTN_ICON} h-7 w-7 pointer-coarse:h-11`} aria-expanded={open} aria-controls={panel} aria-label={open ? 'Replier le détail du sous-agent' : 'Déplier le détail du sous-agent'} onClick={() => setOpen(!open)}>
           <Icon name="chevronDown" size={16} className={`transition-transform duration-120 ${open ? 'rotate-180' : ''}`} />
         </button>
       </div>
-      {open ? <ToolPanel id={panel} tool={tool} /> : null}
+      {open ? (
+        <div id={panel}>
+          <ToolPanel id={`${panel}-tool`} tool={tool} />
+          {children ? <ul className="my-1 ml-5 flex flex-col gap-1 border-l border-line pl-3">{children}</ul> : null}
+          {sessionId ? transcripts.map((path) => <TranscriptView key={path} sessionId={sessionId} path={path} />) : null}
+        </div>
+      ) : null}
     </li>
   )
 }

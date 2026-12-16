@@ -84,10 +84,59 @@ export function resultOfEvent(data: unknown): { id: string; result: NonNullable<
   return { id, result: { text: clip(text, RESULT_CHARS), isError: event['isError'] === true } }
 }
 
-/** Model id of a recorded `system` `init` frame (what the agent really runs, e.g. `claude-sonnet-5-5`), else null. */
+/** Model id of a recorded `system` `init` or `model` frame (what the agent really runs, e.g. `claude-sonnet-5-5`), else null. */
 export function modelOfEvent(data: unknown): string | null {
   const event = asRecord(asRecord(data)?.['event'])
-  return event?.['kind'] === 'system' && event['subtype'] === 'init' ? stringOf(event['model']) || null : null
+  const carries = event?.['kind'] === 'model' || (event?.['kind'] === 'system' && event['subtype'] === 'init')
+  return carries ? stringOf(event?.['model']) || null : null
+}
+
+/** Reasoning effort carried by a recorded `system` `init` or `model` frame, else null. */
+export function effortOfEvent(data: unknown): string | null {
+  const event = asRecord(asRecord(data)?.['event'])
+  const carries = event?.['kind'] === 'model' || (event?.['kind'] === 'system' && event['subtype'] === 'init')
+  return carries ? stringOf(event?.['effort']) || null : null
+}
+
+/** Sub-agent lines (`parent` = the tool use that started them) grouped under their agent line; `roots` is what stays in the main feed. */
+export function groupByParent(lines: readonly StreamLine[]): { roots: StreamLine[]; children: Map<string, StreamLine[]> } {
+  const owners = new Set(lines.filter((line) => line.tool?.role === 'agent' && line.tool.id).map((line) => line.tool?.id))
+  const roots: StreamLine[] = []
+  const children = new Map<string, StreamLine[]>()
+  for (const line of lines) {
+    if (line.parent && owners.has(line.parent)) children.set(line.parent, [...(children.get(line.parent) ?? []), line])
+    else roots.push(line)
+  }
+  return { roots, children }
+}
+
+/** Transcript files listed by a Hermes `delegate_task` result (`live_transcripts: [...]`); [] when the text is no such JSON. */
+export function liveTranscriptsOf(resultText: string): string[] {
+  try {
+    const list = asRecord(JSON.parse(resultText))?.['live_transcripts']
+    return Array.isArray(list) ? list.filter((path): path is string => typeof path === 'string' && path !== '') : []
+  } catch {
+    return []
+  }
+}
+
+/** Provider of a `provider:model` id; `custom:<name>:model` keeps both parts. */
+function providerOf(id: string): string {
+  const colon = id.indexOf(':')
+  if (colon < 0) return ''
+  const end = id.startsWith('custom:') ? id.indexOf(':', colon + 1) : colon
+  return end < 0 ? id.slice(0, colon) : id.slice(0, end)
+}
+
+/** Models `provider:model` (Hermes) grouped by provider for `<optgroup>`s; null when no id carries a provider. */
+export function groupByProvider<T extends { id: string }>(choices: readonly T[]): { provider: string; choices: T[] }[] | null {
+  if (!choices.some((choice) => choice.id.includes(':'))) return null
+  const groups = new Map<string, T[]>()
+  for (const choice of choices) {
+    const provider = providerOf(choice.id)
+    groups.set(provider, [...(groups.get(provider) ?? []), choice])
+  }
+  return [...groups].map(([provider, list]) => ({ provider, choices: list }))
 }
 
 /** The checklist of a `TodoWrite` or Hermes `todo`/`todo_list` input; undefined for any other tool. */
@@ -153,7 +202,7 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
   const type = event['type']
   if (type === 'event') {
     const recorded = asRecord(event['event'])
-    return recorded ? linesOfRecorded(recorded) : []
+    return recorded ? linesOfRecorded(recorded).map((line) => (line.parent || !stringOf(recorded['parentToolUseId']) ? line : { ...line, parent: stringOf(recorded['parentToolUseId']) })) : []
   }
   if (type === 'done') return [{ kind: 'done', text: `session terminée (${String(event['status'] ?? '?')})` }]
   if (type === 'result') {
@@ -185,7 +234,7 @@ export class StreamBuffer {
     for (const line of lines) {
       // Hermes streams text in chunks cut mid-word: glue consecutive `text` lines into one bubble (new object, memoised rows redraw).
       const prev = this.ring.last()
-      if (line.kind === 'text' && prev?.kind === 'text') {
+      if (line.kind === 'text' && prev?.kind === 'text' && prev.parent === line.parent) {
         this.ring.replaceLast(() => true, (p) => ({ ...p, text: p.text + line.text }))
         continue
       }
@@ -241,6 +290,8 @@ export interface StreamState {
   turnEnded: boolean
   /** Model the main agent runs, from the last `init` event (null before it, or when the provider sends none). */
   model: string | null
+  /** Reasoning effort from the last event that carries one (null before it). */
+  effort: string | null
   /** Distinct skills loaded and sub-agents started since the stream opened (the line ring only keeps the last ones). */
   skills: string[]
   agents: number
@@ -255,7 +306,7 @@ const FLUSH_MS = 300
  * tab reopens it (the daemon replays what was recorded). No reconnect loop on error.
  */
 export function useSessionStream(sessionId: string | null, enabled: boolean): StreamState {
-  const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, turnEnded: false, model: null, skills: [], agents: 0, status: 'idle' })
+  const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, turnEnded: false, model: null, effort: null, skills: [], agents: 0, status: 'idle' })
 
   useEffect(() => {
     if (!enabled || sessionId === null) return undefined
@@ -267,12 +318,13 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     let lastKind: StreamLineKind | null = null
     let turnEnded = false
     let model: string | null = null
+    let effort: string | null = null
     let skills = new Set<string>()
     let agents = 0
 
     const publish = () => {
       timer = null
-      setState({ lines: buffer.snapshot(), lastEventAt, lastKind, turnEnded, model, skills: [...skills], agents, status })
+      setState({ lines: buffer.snapshot(), lastEventAt, lastKind, turnEnded, model, effort, skills: [...skills], agents, status })
     }
     const schedule = () => {
       timer ??= setTimeout(publish, FLUSH_MS)
@@ -291,6 +343,7 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
         const outcome = resultOfEvent(data)
         if (outcome) buffer.attach(outcome.id, outcome.result)
         model = modelOfEvent(data) ?? model
+        effort = effortOfEvent(data) ?? effort
         for (const line of lines) {
           if (line.tool?.role === 'skill') skills.add(line.tool.label)
           else if (line.tool?.role === 'agent') agents += 1
@@ -340,6 +393,7 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
       lastKind = null
       turnEnded = false
       model = null
+      effort = null
       skills = new Set()
       agents = 0
       status = 'open'

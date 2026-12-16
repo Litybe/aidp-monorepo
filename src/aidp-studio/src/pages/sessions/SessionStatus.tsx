@@ -114,7 +114,7 @@ export function elapsedText(startedAt: number, now: number): string {
 /** One line per running sub-agent and background run. */
 export function activityLines(activity: SessionActivity, now: number): string[] {
   const agents = activity.subagents.map(
-    (s) => `${s.parentId ? '  ' : ''}${s.label}${s.startedAt === null ? '' : ` · ${elapsedText(s.startedAt, now)}`}`,
+    (s) => `${s.parentId ? '  ' : ''}${s.label}${s.model ? ` · ${s.model}` : ''}${s.effort ? ` (${s.effort})` : ''}${s.startedAt === null ? '' : ` · ${elapsedText(s.startedAt, now)}`}`,
   )
   const runs = activity.background.map((b) => `${b.label} (${b.status})${b.progress ? ` · ${b.progress}` : ''}`)
   return [...agents, ...runs]
