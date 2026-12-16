@@ -701,6 +701,8 @@ fn pr_fix_transcript_tail_keeps_assistant_text_and_turn_results() {
 #[test]
 fn the_session_host_refuses_a_head_branch_the_provider_may_not_push() {
     let workspace = aidp_testkit::TempWorkspace::new("pr-fix-branch");
+    let home = workspace.path().to_str().unwrap();
+    let _env = aidp_testkit::EnvGuard::with(&[("USERPROFILE", Some(home)), ("HOME", Some(home))]);
     let sessions = crate::sessions::SessionManager::load(
         workspace.path(),
         Arc::new(crate::bus::Bus::new()),
