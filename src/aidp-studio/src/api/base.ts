@@ -36,12 +36,14 @@ export function setServerUrl(url: string): void {
 
 /** Every route goes through the same origin (the daemon, or the Vite proxy in dev); in android mode, through the stored daemon address. */
 export function apiBase(): string {
-  if (IS_DESK) return `${deskDaemonUrl}/api`
+  if (IS_DESK && EMBEDDED) return `${deskDaemonUrl}/api`
   return IS_ANDROID ? `${memory ?? getServerUrl() ?? ''}/api` : '/api'
 }
 
-/** Build mode `desk` (Tauri shell): the daemon address comes from the shell's `desk_info` command. */
-export const IS_DESK = import.meta.env.MODE === 'desk'
+/** Build mode `desk` (embedded in the shell, own origin): the daemon address comes from the shell's `desk_info` command. */
+const EMBEDDED = import.meta.env.MODE === 'desk'
+/** Inside the Desk shell: the embedded build, or the daemon's web build loaded by the shell (detected at runtime, same-origin API). */
+export const IS_DESK = EMBEDDED || tauri() !== undefined
 let deskDaemonUrl = 'http://127.0.0.1:3001'
 const DESK_INFO_TIMEOUT_MS = 2000
 
