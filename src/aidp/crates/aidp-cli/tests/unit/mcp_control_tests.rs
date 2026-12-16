@@ -214,8 +214,10 @@ fn session_send_posts_the_reply_text() {
 #[test]
 fn path_injection_in_an_id_is_refused() {
     let backend = fake(vec![]);
-    let reply = call(&backend, "aidp_run_get", json!({ "id": "../sessions" }));
-    assert_eq!(reply["result"]["isError"], true);
+    for id in ["../sessions", ".", "..", "a..b"] {
+        let reply = call(&backend, "aidp_run_get", json!({ "id": id }));
+        assert_eq!(reply["result"]["isError"], true, "{id}");
+    }
     assert!(backend.seen.lock().unwrap().is_empty());
 }
 
