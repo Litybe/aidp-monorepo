@@ -114,6 +114,7 @@ const pages = [
   createRoute({ getParentRoute: () => rootRoute, path: '/inbox', component: lazyRouteComponent(PAGE_LOADERS['/inbox']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/agents', component: lazyRouteComponent(PAGE_LOADERS['/agents']) }),
   ...(IS_DESK ? [createRoute({ getParentRoute: () => rootRoute, path: '/terminals', component: lazyRouteComponent(PAGE_LOADERS['/terminals']) })] : []),
+  ...(IS_DESK ? [createRoute({ getParentRoute: () => rootRoute, path: '/dev', component: lazyRouteComponent(PAGE_LOADERS['/dev']) })] : []),
   createRoute({ getParentRoute: () => rootRoute, path: '/sessions', component: lazyRouteComponent(PAGE_LOADERS['/sessions']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/sessions/$id', component: lazyRouteComponent(PAGE_LOADERS['/sessions/$id']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/search', component: lazyRouteComponent(PAGE_LOADERS['/search']) }),

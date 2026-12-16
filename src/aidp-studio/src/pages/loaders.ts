@@ -12,6 +12,7 @@ export const PAGE_LOADERS = {
   '/inbox': () => import('./inbox/InboxPage'),
   '/agents': () => import('./agents/AgentsPage'),
   '/terminals': IS_DESK ? () => import('./terminals/TerminalsPage') : () => Promise.reject(new Error('Terminaux : Desk uniquement')),
+  '/dev': IS_DESK ? () => import('./dev/DevPage') : () => Promise.reject(new Error('Dev : Desk uniquement')),
   '/sessions': () => import('./sessions/SessionsPage'),
   '/sessions/$id': () => import('./sessions/SessionPage'),
   '/search': () => import('./search/SearchPage'),

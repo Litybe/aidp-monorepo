@@ -195,6 +195,12 @@ export async function openShell(cwd: string, title = 'Shell'): Promise<number> {
   return id
 }
 
+/** Opens a shell tab in `cwd` and types `command` into it. */
+export async function runInShell(cwd: string, title: string, command: string): Promise<void> {
+  const id = await openShell(cwd, title)
+  await term('term_input', { id, data: `${command}\r` })
+}
+
 /** Starts a daemon terminal (`POST /terminals`) and follows it. */
 export async function openSession(body: Record<string, unknown>, title: string): Promise<number> {
   const { channel, bind } = frameChannel()
