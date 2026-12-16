@@ -7,7 +7,7 @@ impl SessionManager {
         self.snapshot(id)
     }
 
-    /// Shallow update of `title`, `pinned`, `archived`, `unread`; unknown keys are ignored.
+    /// Shallow update of `title`, `pinned`, `archived`, `unread`, `color`, `icon`; unknown keys are ignored.
     /// A null or empty `title` clears it; `None` means unknown id.
     pub fn patch(&self, id: &str, body: &Value) -> Option<SessionRecord> {
         let was_archived = self.snapshot(id).map(|record| record.archived);
@@ -26,6 +26,14 @@ impl SessionManager {
             }
             if let Some(b) = body.get("unread").and_then(Value::as_bool) {
                 r.unread = b;
+            }
+            for (key, field) in [("color", &mut r.color), ("icon", &mut r.icon)] {
+                if let Some(v) = body.get(key) {
+                    *field = v
+                        .as_str()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                }
             }
             r.clone()
         })?;

@@ -294,6 +294,8 @@ fn doctor_summary_serializes_expected_keys_and_types() {
 fn health_json_body_carries_a_threads_object() {
     let workspace = TempWorkspace::new("health-threads");
     let state_dir = workspace.path();
+    let home = state_dir.to_str().unwrap();
+    let _env = aidp_testkit::EnvGuard::with(&[("USERPROFILE", Some(home)), ("HOME", Some(home))]);
     std::fs::create_dir_all(state_dir).unwrap();
     let bus = Arc::new(crate::bus::Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(state_dir));

@@ -66,6 +66,7 @@ pub mod ticket_text;
 pub mod general_settings;
 pub mod git_lock;
 pub mod mcp_configuration;
+pub mod mcp_servers;
 pub mod model_service;
 pub mod provider_models;
 pub mod provider_settings;

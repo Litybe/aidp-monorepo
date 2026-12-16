@@ -490,12 +490,12 @@ impl HermesAcpSession {
         deadline: Instant,
     ) -> Result<Option<String>, AgentError> {
         let choices = lock(&self.state).translator.model_choices().to_vec();
-        let resolution = resolve_model(
-            &choices,
-            crate::hermes_usage::provider_flag(fixed_args),
-            requested,
-            &HERMES_EFFORTS,
-        );
+        let (provider, bare_request) = crate::hermes_launch::split_provider_model(requested)
+            .map_or_else(
+                || (crate::hermes_usage::provider_flag(fixed_args), requested),
+                |(provider, bare)| (Some(provider), bare),
+            );
+        let resolution = resolve_model(&choices, provider, bare_request, &HERMES_EFFORTS);
         let reply = self.set_config(MODEL_OPTION_ID, resolution.value.clone(), deadline)?;
         let actual = model_of(&reply["result"][KEY_CONFIG_OPTIONS])
             .or_else(|| lock(&self.state).translator.model().map(str::to_string));
@@ -862,7 +862,19 @@ impl AgentControl for HermesAcpControl {
                 return Ok(());
             }
         }
-        session.write_frame(&session.cancel_frame()?)
+        session.write_frame(&session.cancel_frame()?)?;
+        let (state, _) = session
+            .changed
+            .wait_timeout_while(lock(&session.state), CANCEL_EXIT_WAIT, |state| {
+                state.translator.prompt_in_flight() && !state.ended
+            })
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stopped = !state.translator.prompt_in_flight() || state.ended;
+        drop(state);
+        if !stopped {
+            session.kill_child();
+        }
+        Ok(())
     }
 
     fn answer_question(&self, id: &str, answers: &[AgentAnswer]) -> Result<(), AgentError> {

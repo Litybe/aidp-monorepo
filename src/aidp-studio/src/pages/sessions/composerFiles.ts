@@ -47,6 +47,24 @@ export function textWithFiles(text: string, paths: readonly string[]): string {
   return `${text}${text ? '\n\n' : ''}Fichiers joints :\n${paths.map((path) => `- ${path}`).join('\n')}`
 }
 
+/** The message text with external links appended. */
+export function textWithLinks(text: string, urls: readonly string[]): string {
+  if (urls.length === 0) return text
+  return `${text}${text ? '\n\n' : ''}Liens :\n${urls.map((url) => `- ${url}`).join('\n')}`
+}
+
+/** A valid http(s) URL (`https://` is added when the scheme is missing), or null. */
+export function normalizeUrl(raw: string): string | null {
+  const value = raw.trim()
+  if (!value || /\s/.test(value)) return null
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname.includes('.') ? url.href : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * The stream lines plus the sent messages the daemon has not echoed yet. A pending message is echoed once the stream
  * holds more user lines than when it was sent (the n-th pending needs `base + n` of them).

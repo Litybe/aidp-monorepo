@@ -112,6 +112,7 @@ async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String>
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title("AIDP Desk")
         .inner_size(1100.0, 800.0)
+        .disable_drag_drop_handler()
         .on_navigation(nav_guard(app.clone()))
         .build()
         .map_err(|e| e.to_string())?;
@@ -136,6 +137,7 @@ fn main() {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("AIDP Desk")
                 .inner_size(1400.0, 900.0)
+                .disable_drag_drop_handler()
                 .on_navigation(nav_guard(app.handle().clone()))
                 .build()?;
             Ok(())

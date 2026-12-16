@@ -14,6 +14,7 @@ pub mod session_paths_migration;
 #[cfg(feature = "statement-trace")]
 pub mod statement_trace;
 pub mod text_decode;
+pub mod ui_prefs;
 pub mod vault_binding;
 
 pub use db::{checkpoint_open_databases, checkpoint_written_databases, StateDb};

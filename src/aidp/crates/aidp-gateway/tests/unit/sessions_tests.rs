@@ -2722,3 +2722,19 @@ fn a_rate_limit_without_a_window_keeps_the_current_one_until_it_resets() {
     manager.on_rate_limit(after_reset);
     assert!(manager.rate_limit().expect("snapshot").seven_day.is_none());
 }
+
+#[test]
+fn patch_sets_and_clears_color_and_icon() {
+    let (_workspace, manager, project_id, _runner) = held_manager("gw-patch-look");
+    scratch_session(&manager, &project_id, "sess-look");
+    let set = manager
+        .patch("sess-look", &json!({ "color": "#ff8800", "icon": "star" }))
+        .expect("known session");
+    assert_eq!(set.color.as_deref(), Some("#ff8800"));
+    assert_eq!(set.icon.as_deref(), Some("star"));
+    let cleared = manager
+        .patch("sess-look", &json!({ "color": null }))
+        .expect("known session");
+    assert_eq!(cleared.color, None);
+    assert_eq!(cleared.icon.as_deref(), Some("star"));
+}

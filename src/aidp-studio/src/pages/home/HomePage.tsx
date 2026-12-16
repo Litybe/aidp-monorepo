@@ -22,6 +22,7 @@ import { groupInbox, inboxTotal } from '../inbox/groups'
 import { keyOf, QuestionItem } from '../inbox/items'
 import { ticketLabel, useUnityStatus } from '../unity/queries'
 import { summarize } from './summary'
+import { QuotaBar, quotaTextClass } from '../../components/QuotaBar'
 
 const NO_TICKETS: never[] = []
 const NO_ENTRIES: never[] = []
@@ -126,26 +127,17 @@ function OtherRow({ entry }: { entry: InboxEntry }) {
   )
 }
 
-function QuotaMeter({ label, percent, level, sub }: { label: string; percent: number | null; level: GaugeLevel; sub: string }) {
-  const hi = level === 'warn' || level === 'danger'
-  const value = percent ?? 0
+function QuotaMeter({ provider, label, percent, level, sub }: { provider: string; label: string; percent: number | null; level: GaugeLevel; sub: string }) {
   return (
-    <div className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-0.5 py-1.5">
+    <div className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 py-1.5">
       <span className="text-[12.5px] text-ink">{label}</span>
-      <span className="text-right font-mono text-xs text-ink tabular-nums">
+      <span className={`text-right font-mono text-xs tabular-nums ${quotaTextClass(level)}`}>
         {percent === null ? '—' : `${percent} % utilisé`}
         {level === 'danger' ? ' · attention' : ''}
       </span>
-      <div
-        className="col-span-2 relative h-1.5 overflow-hidden rounded-xs bg-raised"
-        role="meter"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={value}
-      >
-        <div className={`h-full rounded-xs ${hi ? 'bg-accent' : 'bg-ink-muted'}`} style={{ width: `${value}%` }} />
-      </div>
+      <span className="col-span-2">
+        <QuotaBar provider={provider} percent={percent} level={level} label={label} />
+      </span>
       <span className="col-span-2 text-[11.5px] text-ink-faint">{sub}</span>
     </div>
   )
@@ -154,7 +146,7 @@ function QuotaMeter({ label, percent, level, sub }: { label: string; percent: nu
 function ClaudeQuotaRow({ label, utilization, resetsAtMs, limit }: { label: string; utilization: number | null; resetsAtMs: number | null; limit: number }) {
   const reset = useTicker((nowMs) => resetLabel(resetsAtMs, nowMs))
   const model = computeGauge({ utilization, resetsAtMs, limit }, reset === RESET_PASSED)
-  return <QuotaMeter label={label} percent={model.percent} level={model.level} sub={reset} />
+  return <QuotaMeter provider="claude" label={label} percent={model.percent} level={model.level} sub={reset} />
 }
 
 const QuotasSection = memo(function QuotasSection() {
@@ -187,6 +179,7 @@ const QuotasSection = memo(function QuotasSection() {
         return rows.map(({ suffix, win }) => (
           <QuotaMeter
             key={`${quota.subscription}-${suffix}`}
+            provider={quota.subscription}
             label={`${name} · ${suffix}`}
             percent={win.usedPercent}
             level={win.level === 'critical' ? 'danger' : win.level}

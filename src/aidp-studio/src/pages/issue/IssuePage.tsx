@@ -12,6 +12,7 @@ import { formatDateTime } from '../../lib/format'
 import { FLOW_LABEL, flowIconStatus } from '../../lib/status'
 import { safeUrl } from '../../lib/safeUrl'
 import { COLUMN_TONE, COLUMNS, columnOf, routeOf, ticketNumber } from '../board/columns'
+import { ComplexitySelect } from '../board/ComplexitySelect'
 import { ForceMove } from '../board/ForceMove'
 import { RouteBadge } from '../board/RouteBadge'
 import { costLabel, flowPillOf } from '../board/TicketCard'
@@ -21,6 +22,7 @@ import { CostSection } from './CostSection'
 import { DoctorPanel } from './DoctorPanel'
 import { runIdsOf } from './flowTimeline'
 import { IssueActions } from './IssueActions'
+import { Markdown } from './markdown'
 import { NEEDS_ATTENTION } from './liveness'
 import { isMergePending, MergeOverview } from './merge/MergeOverview'
 import { MergeStateBadge } from './MergeStateBadge'
@@ -159,13 +161,19 @@ function Summary({ ticket, body, flow }: { ticket: Ticket; body: string | undefi
           </span>
         ) : null}
       </div>
+      <div className="flex items-center gap-2 text-xs text-ink-muted">
+        <span>Complexité</span>
+        <ComplexitySelect ticket={ticket} className="h-6 text-xs" />
+      </div>
       <UnblockBlock ticket={ticket} flow={flow} />
       <ForceMove ticket={ticket} />
       {flow && (isMergePending(flow) || columnOf(ticket) === 'merge') ? <MergeOverview ticket={ticket} flow={flow} body={body ?? ""} /> : null}
       {body ? (
         <section aria-label="Description de l'issue" className="rounded-card border border-line bg-card text-sm text-ink-muted">
           <h2 className="px-4 pt-2 text-sm font-medium text-ink">Description de l'issue</h2>
-          <pre className="px-4 py-3 text-xs whitespace-pre-wrap">{body}</pre>
+          <div className="px-4 py-3">
+            <Markdown source={body} />
+          </div>
         </section>
       ) : null}
     </>
