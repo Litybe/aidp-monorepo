@@ -170,7 +170,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
 
   if (queued)
     return (
-      <Modal title="Nouvelle session" onClose={onClose}>
+      <Modal title="Nouvelle conversation" onClose={onClose}>
         <p className="text-sm text-ink">Projet occupé : la conversation est en file d'attente.</p>
         <button type="button" className={`${BUTTON} mt-3 min-h-11`} onClick={onClose}>
           Fermer
@@ -178,7 +178,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
       </Modal>
     )
   return (
-    <Modal title="Nouvelle session" onClose={onClose}>
+    <Modal title="Nouvelle conversation" onClose={onClose}>
       <form
         className="space-y-3"
         onSubmit={(event) => {

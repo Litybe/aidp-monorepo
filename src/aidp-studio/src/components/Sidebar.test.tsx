@@ -30,12 +30,12 @@ beforeEach(() => {
 })
 
 describe('Sidebar', () => {
-  it('shows Accueil, Board, Nouvelle discussion, then hides the other pages behind « Plus d\'options »', async () => {
+  it('shows Accueil, Board, Nouvelle conversation, then hides the other pages behind « Plus d\'options »', async () => {
     setup()
     const nav = await screen.findByRole('navigation', { name: 'Navigation' })
     expect(within(nav).getByRole('link', { name: 'Accueil' })).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'Board' })).toBeInTheDocument()
-    expect(within(nav).getByRole('button', { name: 'Nouvelle discussion' })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: 'Nouvelle conversation' })).toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: 'Inbox' })).toBeNull()
     const more = within(nav).getByRole('button', { name: "Plus d'options" })
     fireEvent.click(more)
@@ -101,6 +101,43 @@ describe('Sidebar', () => {
     expect(getUiPrefs().projectAppearance['p1']).toEqual({ color: 'blue', icon: 'code' })
     expect(getUiPrefs().sessionAppearance['p1']).toBeUndefined()
     expect(screen.getByRole('button', { name: 'Pixelhood, 1' }).parentElement).toHaveStyle({ color: '#5b9bd5' })
+  })
+
+  it('shows active sub-agents as a badge on the row and in the hover card', async () => {
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', activeSubagents: 2 }) }, { session: chat({ id: 's2', title: 'Beta' }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const row = (await screen.findByText('Alpha')).closest('div.group\\/row') as HTMLElement
+    expect(screen.getAllByTestId('subagent-badge')).toHaveLength(1)
+    expect(within(row).getByTestId('subagent-badge')).toHaveTextContent('2')
+    vi.useFakeTimers()
+    try {
+      fireEvent.mouseEnter(row)
+      act(() => {
+        vi.advanceTimersByTime(260)
+      })
+      expect(within(screen.getByTestId('session-hover')).getByText('2 actifs')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the sub-agent badge on the collapsed rail too', async () => {
+    localStorage.setItem('aidp-studio.sidebar', 'collapsed')
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', activeSubagents: 3 }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByTestId('subagent-badge')).toHaveTextContent('3')
   })
 
   it('shows a hover card after a short delay, and closes it on click', async () => {

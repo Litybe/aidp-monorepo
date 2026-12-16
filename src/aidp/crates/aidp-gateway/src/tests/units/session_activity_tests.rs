@@ -59,3 +59,23 @@ fn a_run_is_background_while_an_agent_is_started() {
     let done = [running[0].clone(), progress("r1", "dev", "completed")];
     assert_eq!(activity_from_events(&done).total, 0);
 }
+
+#[test]
+fn tagging_adds_active_subagents_only_when_some_are_open() {
+    let mut open = json!({"id": "s1"});
+    let events = vec![
+        tool_use("t1", "Task", json!({})),
+        tool_use("t2", "Agent", json!({})),
+    ];
+    tag_active_subagents(&mut open, Some(events));
+    assert_eq!(open["activeSubagents"], 2);
+    let mut cold = json!({"id": "s2"});
+    tag_active_subagents(&mut cold, None);
+    assert!(cold.get("activeSubagents").is_none());
+    let mut done = json!({"id": "s3"});
+    tag_active_subagents(
+        &mut done,
+        Some(vec![tool_use("t1", "Task", json!({})), tool_result("t1")]),
+    );
+    assert!(done.get("activeSubagents").is_none());
+}

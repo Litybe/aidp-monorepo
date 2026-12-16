@@ -3726,14 +3726,20 @@ fn route(
                     Ok(files) => files,
                     Err(error) => return Ok(api_err(error)),
                 };
-            Reply::Json(
-                HTTP_OK,
-                json!(crate::unified_sessions::merge(
-                    files,
-                    records,
-                    qs(QUERY_ORIGIN).as_deref()
-                )),
-            )
+            let mut body = json!(crate::unified_sessions::merge(
+                files,
+                records,
+                qs(QUERY_ORIGIN).as_deref()
+            ));
+            for row in body.as_array_mut().into_iter().flatten() {
+                let events = row["daemonId"]
+                    .as_str()
+                    .and_then(|id| app.sessions.live_events(id));
+                if let Some(session) = row.get_mut("session") {
+                    crate::session_activity::tag_active_subagents(session, events);
+                }
+            }
+            Reply::Json(HTTP_OK, body)
         }
         (Method::Get, ["sessions"]) => {
             let want = Some(qn(QUERY_LIMIT, 200)).filter(|n| *n > 0).unwrap_or(200);
@@ -3750,7 +3756,16 @@ fn route(
                 qs(QUERY_TEXT).as_deref(),
                 want,
             );
-            Reply::Json(HTTP_OK, json!(found))
+            let mut body = json!(found);
+            for (value, record) in body.as_array_mut().into_iter().flatten().zip(&found) {
+                if record.status.is_live() {
+                    crate::session_activity::tag_active_subagents(
+                        value,
+                        app.sessions.live_events(&record.id),
+                    );
+                }
+            }
+            Reply::Json(HTTP_OK, body)
         }
         (Method::Post, ["sessions"]) => {
             let mut r =
