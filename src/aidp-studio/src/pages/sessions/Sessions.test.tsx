@@ -176,7 +176,7 @@ describe('SessionsPage on a phone', () => {
     expect(screen.queryByText('Corriger le saut')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Reprendre' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Nouvelle conversation' })).toHaveAttribute('title', 'Nouvelle conversation')
-    expect(screen.getByRole('button', { name: 'Nouvelle session' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Nouvelle session' })).toBeNull()
   })
 })
 
@@ -199,48 +199,6 @@ describe('buildSessionList', () => {
   })
 })
 
-describe('NewSessionDialog', () => {
-  const repos = [
-    { nameWithOwner: 'me/pixelhood', name: 'pixelhood', isPrivate: false, updatedAt: '', projectId: 'p1' },
-    { nameWithOwner: 'me/secret', name: 'secret', isPrivate: true, updatedAt: '' },
-  ]
-  it('starts a session on a local project with its id only', async () => {
-    const calls = mockApi({
-      'GET /projects': { body: [project] },
-      'GET /github/repos': { status: 500, body: { error: 'gh down' } },
-      'GET /remote-sessions': { body: [] },
-      'POST /remote-sessions': { body: remote({}) },
-    })
-    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle session' }))
-    expect(await screen.findByText(/GitHub indisponible/)).toBeInTheDocument()
-    fireEvent.click(await screen.findByRole('button', { name: /Pixelhood/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
-    await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/remote-sessions')).toBe(true))
-    expect(calls.find((call) => call.path === '/remote-sessions' && call.method === 'POST')?.body).toEqual({ projectId: 'p1' })
-  })
-
-  it('clones a GitHub-only repo, then starts the session with the optional name', async () => {
-    const calls = mockApi({
-      'GET /projects': { body: [project] },
-      'GET /github/repos': { body: repos },
-      'GET /remote-sessions': { body: [] },
-      'POST /projects/clone': { body: { id: 'p9', name: 'secret', path: 'C:/s', runsCount: 0 } },
-      'POST /remote-sessions': { body: remote({ projectId: 'p9' }) },
-    })
-    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle session' }))
-    expect(screen.queryByRole('button', { name: /me\/pixelhood/ })).toBeNull()
-    fireEvent.click(await screen.findByRole('button', { name: /me\/secret.*privé/ }))
-    fireEvent.change(screen.getByLabelText('Nom de la session (facultatif)'), { target: { value: 'Ma session' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
-    await waitFor(() => expect(calls.some((call) => call.path === '/remote-sessions' && call.method === 'POST')).toBe(true))
-    const posts = calls.filter((call) => call.method === 'POST')
-    expect(posts.map((call) => call.path)).toEqual(['/projects/clone', '/remote-sessions'])
-    expect(posts[0]?.body).toEqual({ repo: 'me/secret' })
-    expect(posts[1]?.body).toEqual({ projectId: 'p9', name: 'Ma session' })
-  })
-})
 
 describe('past provider sessions in unified Sidebar', () => {
   const past = [

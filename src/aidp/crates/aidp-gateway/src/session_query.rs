@@ -178,6 +178,13 @@ impl SessionManager {
         lock(&self.live).contains_key(id)
     }
 
+    /// The in-memory events of a live session while nothing was evicted; never touches the disk.
+    pub fn live_events(&self, id: &str) -> Option<Vec<Value>> {
+        let l = lock(&self.live).get(id).cloned()?;
+        let window = lock(&l.events);
+        (window.first_index() == 0).then(|| window.snapshot())
+    }
+
     /// The events of a session: everything in memory while nothing was evicted, else the tail of
     /// the JSONL log (at most [`MAX_SCAN_BYTES`] of it). Readers that follow a session page
     /// through [`SessionManager::events_page`] instead.

@@ -37,7 +37,7 @@ export function TabBar() {
               }}
             >
               <Icon name="plus" size={17} />
-              <span>Nouvelle session</span>
+              <span>Nouvelle conversation</span>
             </button>
           </li>
           {MORE_ITEMS.map((item) => (

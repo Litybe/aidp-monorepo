@@ -2,11 +2,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { IS_DESK } from '../api/base'
+import { requestOpenTab } from '../desk/tabs'
 import { useChatSessions, useRemoteSessions } from '../api/f1queries'
 import { apiSend } from '../api/send'
 import { queryKeys, useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
-import { clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSectionFolded, setSessionAppearance, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs } from '../api/uiPrefs'
+import { clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectAppearance, setProjectOrder, setSectionFolded, setSessionAppearance, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs, type SessionAppearance } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
@@ -56,10 +57,13 @@ function useAnchoredPlacement(root: RefObject<HTMLDivElement | null>): CSSProper
   return style
 }
 
-/** Small popover: pick the colour and the icon of a session. */
-function AppearancePopover({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+/** Small popover: pick the colour and the icon of a session or of a project. */
+function AppearancePopover({ id, scope = 'session', onClose }: { id: string; scope?: 'session' | 'project'; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null)
-  const appearance = useUiPrefs().sessionAppearance[sessionId] ?? {}
+  const prefs = useUiPrefs()
+  const isProject = scope === 'project'
+  const appearance = (isProject ? prefs.projectAppearance : prefs.sessionAppearance)[id] ?? {}
+  const apply = (next: SessionAppearance) => (isProject ? setProjectAppearance(id, next) : setSessionAppearance(id, next))
   const placement = useAnchoredPlacement(root)
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
@@ -76,7 +80,7 @@ function AppearancePopover({ sessionId, onClose }: { sessionId: string; onClose:
     }
   }, [onClose])
   return (
-    <div ref={root} role="dialog" aria-label="Apparence de la session" style={placement} className="z-40 w-48 rounded-card border border-line-strong bg-card p-2 shadow-[var(--shadow-popover)]">
+    <div ref={root} role="dialog" aria-label={isProject ? 'Apparence du projet' : 'Apparence de la session'} style={placement} className="z-40 w-48 rounded-card border border-line-strong bg-card p-2 font-sans text-ink not-italic shadow-[var(--shadow-popover)]">
       <div className="px-0.5 pb-1 text-[10px] uppercase text-ink-faint">Couleur</div>
       <div className="flex flex-wrap gap-1.5">
         {Object.entries(SESSION_COLORS).map(([name, hex]) => (
@@ -85,7 +89,7 @@ function AppearancePopover({ sessionId, onClose }: { sessionId: string; onClose:
             type="button"
             aria-label={`Couleur ${name}`}
             aria-pressed={appearance.color === name}
-            onClick={() => setSessionAppearance(sessionId, { ...appearance, color: appearance.color === name ? undefined : name })}
+            onClick={() => apply({ ...appearance, color: appearance.color === name ? undefined : name })}
             className={`size-5 rounded-full border-2 ${appearance.color === name ? 'border-ink' : 'border-transparent'}`}
             style={{ backgroundColor: hex }}
           />
@@ -99,14 +103,14 @@ function AppearancePopover({ sessionId, onClose }: { sessionId: string; onClose:
             type="button"
             aria-label={`Icône ${name}`}
             aria-pressed={appearance.icon === name}
-            onClick={() => setSessionAppearance(sessionId, { ...appearance, icon: appearance.icon === name ? undefined : name })}
+            onClick={() => apply({ ...appearance, icon: appearance.icon === name ? undefined : name })}
             className={`grid size-7 place-items-center rounded-sm text-ink-muted hover:bg-raised hover:text-ink ${appearance.icon === name ? 'bg-raised text-ink' : ''}`}
           >
             <Icon name={name} size={14} />
           </button>
         ))}
       </div>
-      <button type="button" onClick={() => setSessionAppearance(sessionId, {})} className="mt-2 w-full rounded-sm px-1 py-1 text-left text-xs text-ink-faint hover:bg-raised hover:text-ink">
+      <button type="button" onClick={() => apply({})} className="mt-2 w-full rounded-sm px-1 py-1 text-left text-xs text-ink-faint hover:bg-raised hover:text-ink">
         Réinitialiser
       </button>
     </div>
@@ -147,6 +151,52 @@ function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: 
       <button type="button" role="menuitem" className={`${item} text-err`} onClick={run(onDelete)}>
         Supprimer
       </button>
+    </div>
+  )
+}
+
+const STATUS_LABEL: Record<string, string> = { queued: 'En attente', starting: 'Démarrage', running: 'En cours', waiting_user: 'À répondre', cancelling: 'Arrêt en cours', done: 'Terminée', completed: 'Terminée', failed: 'Échec', orphaned: 'Interrompue', exited: 'Terminée' }
+
+/** Compact « bot + count » marker of a session with running sub-agents. `corner` pins it on a rail icon. */
+function SubagentBadge({ count, corner }: { count: number; corner?: boolean }) {
+  if (count <= 0) return null
+  return (
+    <span data-testid="subagent-badge" title={`${count} sous-agent${count > 1 ? 's' : ''} actif${count > 1 ? 's' : ''}`} aria-label={`${count} sous-agents actifs`} className={`inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent/15 px-1 font-mono text-[10px] leading-4 text-accent ${corner ? 'pointer-events-none absolute -right-0.5 -top-0.5' : ''}`}>
+      <Icon name="bot" size={10} className="animate-pulse" />
+      {count}
+    </span>
+  )
+}
+
+/** Compact fixed card shown next to a hovered or focused session row; never takes the pointer. */
+function SessionHoverCard({ item, title, rect, nowMs }: { item: SessionItem; title: string; rect: DOMRect; nowMs: number }) {
+  const WIDTH = 256
+  const chat = item.kind === 'chat' ? item.chat : null
+  const status = chat ? chat.status : item.kind === 'remote' ? item.remote.status : ''
+  const left = rect.right + 8 + WIDTH <= window.innerWidth - 8 ? rect.right + 8 : Math.max(8, Math.min(rect.left - WIDTH - 8, window.innerWidth - WIDTH - 8))
+  const top = Math.max(8, Math.min(rect.top, window.innerHeight - 200))
+  const branch = chat?.workspace?.branch
+  const model = [chat?.provider ? providerName(chat.provider) : item.kind === 'remote' ? 'remote' : '', chat?.model].filter(Boolean).join(' · ')
+  const activeTasks = (chat?.tasks ?? []).filter((task) => task.status === 'in_progress')
+  const activeSubagents = chat?.activeSubagents ?? 0
+  const row = (label: string, value: string | undefined | null) => (value ? <div className="flex gap-2"><dt className="w-14 shrink-0 text-ink-faint">{label}</dt><dd className="min-w-0 flex-1 break-words text-ink-soft">{value}</dd></div> : null)
+  return (
+    <div role="tooltip" data-testid="session-hover" style={{ position: 'fixed', top, left, width: WIDTH, maxHeight: window.innerHeight - 16 }} className="pointer-events-none z-50 overflow-hidden rounded-card border border-line-strong bg-card p-2.5 text-xs shadow-[var(--shadow-popover)]">
+      <p className="mb-1.5 line-clamp-3 text-[13px] font-medium break-words text-ink">{title}</p>
+      <dl className="space-y-0.5">
+        {row('Statut', STATUS_LABEL[status] ?? status)}
+        {row('Projet', item.projectName)}
+        {row('Branche', branch)}
+        {row('Modèle', model)}
+        {row('Âge', shortAge(item.at, nowMs))}
+        {row('Sous-agents', activeSubagents > 0 ? `${activeSubagents} actif${activeSubagents > 1 ? 's' : ''}` : null)}
+      </dl>
+      {activeTasks.length > 0 ? (
+        <div data-slot="subagents" className="mt-1.5 border-t border-line pt-1.5 text-ink-soft">
+          <p className="text-ink-faint">Actifs ({activeTasks.length})</p>
+          <ul className="list-disc pl-4">{activeTasks.slice(0, 3).map((task) => <li key={task.id} className="truncate">{task.subject}</li>)}</ul>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -223,7 +273,7 @@ function NavRow({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
 }
 
 /** One foldable section of the session list (header = chevron + label + count), shared by the date, status and project modes. */
-function SessionSection({ label, count, folded, railMode, onToggle, children, actions, draggable, dragging, onDragStart, onDragEnd, onDragOver, onDrop }: {
+function SessionSection({ label, count, folded, railMode, onToggle, children, actions, draggable, dragging, onDragStart, onDragEnd, onDragOver, onDrop, look, onAppearance, popover }: {
   label: string
   count: number
   folded: boolean
@@ -237,7 +287,13 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
   onDragEnd?: () => void
   onDragOver?: (event: DragEvent) => void
   onDrop?: () => void
+  /** Project colour and icon, with the handler that opens their popover (right-click or `…` button). */
+  look?: SessionAppearance | undefined
+  onAppearance?: () => void
+  popover?: ReactNode
 }) {
+  const tint = look?.color ? SESSION_COLORS[look.color] : undefined
+  const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} className="shrink-0 not-italic" /> : null
   return (
     <div onDragOver={onDragOver as React.DragEventHandler | undefined} onDrop={onDrop}>
       {railMode ? null : (
@@ -245,14 +301,27 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
           draggable={draggable}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
-          className={`group/project mt-1 flex h-6 items-center gap-1 px-1 font-serif text-[13.5px] font-medium italic text-ink-faint hover:text-ink ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
+          onContextMenu={onAppearance ? (event) => { event.preventDefault(); onAppearance() } : undefined}
+          style={tint ? { color: tint } : undefined}
+          className={`group/project mt-1 flex h-6 items-center gap-1 px-1 font-serif text-[13.5px] font-medium italic ${tint ? '' : 'text-ink-faint hover:text-ink'} ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
         >
           <button type="button" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
             <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={12} className="shrink-0 not-italic" />
+            {glyph}
             <span className="truncate">{label}</span>
             <span className="font-pixel text-[11px] not-italic">{count}</span>
           </button>
-          {actions ? <span className="flex opacity-0 group-hover/project:opacity-100 focus-within:opacity-100">{actions}</span> : null}
+          {actions || onAppearance ? (
+            <span className="flex opacity-0 group-hover/project:opacity-100 focus-within:opacity-100">
+              {onAppearance ? (
+                <button type="button" aria-label={`Apparence du projet ${label}`} title="Apparence" onClick={onAppearance} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink">
+                  <Icon name="art" size={11} />
+                </button>
+              ) : null}
+              {actions}
+            </span>
+          ) : null}
+          {popover}
         </div>
       )}
       {folded && !railMode ? null : children}
@@ -272,6 +341,17 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const [appearanceFor, setAppearanceFor] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [dragProject, setDragProject] = useState<string | null>(null)
+  const [hover, setHover] = useState<{ item: SessionItem; title: string; rect: DOMRect } | null>(null)
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const hideHover = () => {
+    clearTimeout(hoverTimer.current)
+    setHover(null)
+  }
+  const showHover = (item: SessionItem, title: string, el: HTMLElement) => {
+    clearTimeout(hoverTimer.current)
+    hoverTimer.current = setTimeout(() => setHover({ item, title, rect: el.getBoundingClientRect() }), 250)
+  }
+  useEffect(() => () => clearTimeout(hoverTimer.current), [])
   const prefs = useUiPrefs()
   const mode = prefs.sessionGroupMode
   const navigate = useNavigate()
@@ -311,7 +391,11 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     },
   })
 
-  const openItem = (id: string) => {
+  const openItem = (id: string, event?: React.MouseEvent) => {
+    if (IS_DESK && event && !id.startsWith('term:') && (event.ctrlKey || event.metaKey || event.button === 1)) {
+      requestOpenTab(`/sessions/${id}`)
+      return
+    }
     openSessionInWorkspace(id)
     if (id.startsWith('term:')) {
       if (pathname !== '/sessions') void navigate({ to: '/sessions' })
@@ -376,15 +460,25 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const provider = item.kind === 'chat' ? item.chat.provider ?? '' : 'remote'
     const isCurrent = pathname === `/sessions/${item.id}` || (pathname === '/sessions' && ws.activeId === item.id)
     const look = prefs.sessionAppearance[item.id]
+    const subagents = item.kind === 'chat' ? item.chat.activeSubagents ?? 0 : 0
     const tint = look?.color ? SESSION_COLORS[look.color] : undefined
     const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} style={tint ? { color: tint } : undefined} className={tint ? '' : 'text-ink-muted'} /> : <SessionGlyph status={status} />
+    const hoverProps = {
+      onMouseEnter: (event: React.MouseEvent<HTMLElement>) => showHover(item, title, event.currentTarget),
+      onMouseLeave: hideHover,
+      onFocus: (event: React.FocusEvent<HTMLElement>) => showHover(item, title, event.currentTarget),
+      onBlur: hideHover,
+      onClickCapture: hideHover,
+    }
     if (collapsed) {
       return (
         <div
           key={item.id}
           className="relative"
+          {...hoverProps}
           onContextMenu={(event) => {
             event.preventDefault()
+            hideHover()
             if (item.kind === 'chat') setMenuFor(item.id)
           }}
         >
@@ -393,12 +487,14 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             title={title}
             aria-label={title}
             aria-current={isCurrent ? 'true' : undefined}
-            onClick={() => openItem(item.id)}
+            onClick={(event) => openItem(item.id, event)}
+            onAuxClick={(event) => event.button === 1 && openItem(item.id, event)}
             className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
             style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
           >
             {glyph}
           </button>
+          <SubagentBadge count={subagents} corner />
           {menuFor === item.id ? (
             <SessionMenu
               onClose={() => setMenuFor(null)}
@@ -409,20 +505,22 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               }}
             />
           ) : null}
-          {appearanceFor === item.id ? <AppearancePopover sessionId={item.id} onClose={() => setAppearanceFor(null)} /> : null}
+          {appearanceFor === item.id ? <AppearancePopover id={item.id} onClose={() => setAppearanceFor(null)} /> : null}
         </div>
       )
     }
     return (
-      <div key={item.id} className="group/row relative" onContextMenu={(event) => {
+      <div key={item.id} className="group/row relative" {...hoverProps} onContextMenu={(event) => {
         event.preventDefault()
+        hideHover()
         if (item.kind === 'chat') setMenuFor(item.id)
       }}>
         <button
           type="button"
           title={title}
           aria-current={isCurrent ? 'true' : undefined}
-          onClick={() => openItem(item.id)}
+          onClick={(event) => openItem(item.id, event)}
+            onAuxClick={(event) => event.button === 1 && openItem(item.id, event)}
           className={`grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
           style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
         >
@@ -431,6 +529,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <span className="block truncate text-[13.5px] leading-snug text-ink">{title}</span>
             <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
               {provider ? <span className="truncate">{providerName(provider)}</span> : null}
+              <SubagentBadge count={subagents} />
               <span className="ml-auto shrink-0">{shortAge(item.at, nowMs)}</span>
             </span>
           </span>
@@ -454,7 +553,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             }}
           />
         ) : null}
-        {appearanceFor === item.id ? <AppearancePopover sessionId={item.id} onClose={() => setAppearanceFor(null)} /> : null}
+        {appearanceFor === item.id ? <AppearancePopover id={item.id} onClose={() => setAppearanceFor(null)} /> : null}
       </div>
     )
   }
@@ -546,6 +645,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           }}
           onPointerDown={(event) => {
             event.preventDefault()
+            const target = event.currentTarget
+            target.setPointerCapture?.(event.pointerId)
             const startX = event.clientX
             const startWidth = prefs.sidebarWidth
             let last = startWidth
@@ -553,16 +654,19 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               last = clampSidebarWidth(startWidth + e.clientX - startX)
               setDragWidth(last)
             }
-            const up = () => {
+            const up = (e: PointerEvent) => {
               window.removeEventListener('pointermove', move)
               window.removeEventListener('pointerup', up)
+              window.removeEventListener('pointercancel', up)
+              if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId)
               setSidebarWidth(last)
               setDragWidth(null)
             }
             window.addEventListener('pointermove', move)
             window.addEventListener('pointerup', up)
+            window.addEventListener('pointercancel', up)
           }}
-          className="absolute top-0 right-0 z-20 h-full w-1.5 translate-x-1/2 cursor-col-resize hover:bg-accent/40 focus-visible:bg-accent/40"
+          className="absolute top-0 right-0 z-30 h-full w-2 translate-x-1/2 cursor-col-resize hover:bg-accent/40 focus-visible:bg-accent/40"
         />
       )}
       <div className={`flex h-7 items-center gap-2 ${collapsed ? 'justify-center' : 'px-1.5'}`}>
@@ -627,8 +731,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         <button
           type="button"
           onClick={() => setCreating(true)}
-          aria-label="Nouvelle discussion"
-          title="Nouvelle discussion"
+          aria-label="Nouvelle conversation"
+          title="Nouvelle conversation"
           className={`flex h-[30px] items-center justify-center rounded-sm bg-accent text-on-accent hover:brightness-105 ${collapsed ? 'w-10 pointer-coarse:w-11 pointer-coarse:min-h-11' : 'w-[30px] self-start pointer-coarse:size-11'}`}
         >
           <Icon name="plus" size={14} />
@@ -725,6 +829,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                         if (from !== undefined && from !== to) setProjectOrder(moveProject(projectIds, from, to))
                         setDragProject(null)
                       },
+                      look: prefs.projectAppearance[section.key.slice(8)],
+                      onAppearance: () => setAppearanceFor(section.key),
+                      popover: appearanceFor === section.key ? <AppearancePopover id={section.key.slice(8)} scope="project" onClose={() => setAppearanceFor(null)} /> : null,
                       actions: (
                         <>
                           <button type="button" aria-label={`Monter le projet ${section.label}`} disabled={index === 0} onClick={() => setProjectOrder(shiftProject(projectIds, section.key.slice(8), -1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
@@ -773,6 +880,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <NewConversationDialog onClose={() => setCreating(false)} />
         </Suspense>
       ) : null}
+      {hover && menuFor === null && appearanceFor === null ? <SessionHoverCard item={hover.item} title={hover.title} rect={hover.rect} nowMs={nowMs} /> : null}
     </nav>
   )
 }

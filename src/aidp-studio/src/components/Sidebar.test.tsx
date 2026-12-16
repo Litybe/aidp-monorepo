@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getUiPrefs, resetUiPrefs } from '../api/uiPrefs'
 import type { SessionInfo } from '../api/types'
@@ -30,12 +30,12 @@ beforeEach(() => {
 })
 
 describe('Sidebar', () => {
-  it('shows Accueil, Board, Nouvelle discussion, then hides the other pages behind « Plus d\'options »', async () => {
+  it('shows Accueil, Board, Nouvelle conversation, then hides the other pages behind « Plus d\'options »', async () => {
     setup()
     const nav = await screen.findByRole('navigation', { name: 'Navigation' })
     expect(within(nav).getByRole('link', { name: 'Accueil' })).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'Board' })).toBeInTheDocument()
-    expect(within(nav).getByRole('button', { name: 'Nouvelle discussion' })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: 'Nouvelle conversation' })).toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: 'Inbox' })).toBeNull()
     const more = within(nav).getByRole('button', { name: "Plus d'options" })
     fireEvent.click(more)
@@ -87,5 +87,83 @@ describe('Sidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Couleur rose' }))
     fireEvent.click(screen.getByRole('button', { name: 'Icône bolt' }))
     expect(getUiPrefs().sessionAppearance['s1']).toEqual({ color: 'rose', icon: 'bolt' })
+  })
+
+  it('sets the colour and the icon of a project from its header, in project mode', async () => {
+    localStorage.setItem('aidp-studio.uiPrefs', JSON.stringify({ sessionGroupMode: 'project' }))
+    resetUiPrefs()
+    setup()
+    await screen.findByText('Alpha')
+    fireEvent.click(screen.getByRole('button', { name: 'Apparence du projet Pixelhood' }))
+    expect(screen.getByRole('dialog', { name: 'Apparence du projet' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Couleur blue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Icône code' }))
+    expect(getUiPrefs().projectAppearance['p1']).toEqual({ color: 'blue', icon: 'code' })
+    expect(getUiPrefs().sessionAppearance['p1']).toBeUndefined()
+    expect(screen.getByRole('button', { name: 'Pixelhood, 1' }).parentElement).toHaveStyle({ color: '#5b9bd5' })
+  })
+
+  it('shows active sub-agents as a badge on the row and in the hover card', async () => {
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', activeSubagents: 2 }) }, { session: chat({ id: 's2', title: 'Beta' }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const row = (await screen.findByText('Alpha')).closest('div.group\\/row') as HTMLElement
+    expect(screen.getAllByTestId('subagent-badge')).toHaveLength(1)
+    expect(within(row).getByTestId('subagent-badge')).toHaveTextContent('2')
+    vi.useFakeTimers()
+    try {
+      fireEvent.mouseEnter(row)
+      act(() => {
+        vi.advanceTimersByTime(260)
+      })
+      expect(within(screen.getByTestId('session-hover')).getByText('2 actifs')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the sub-agent badge on the collapsed rail too', async () => {
+    localStorage.setItem('aidp-studio.sidebar', 'collapsed')
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', activeSubagents: 3 }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByTestId('subagent-badge')).toHaveTextContent('3')
+  })
+
+  it('shows a hover card after a short delay, and closes it on click', async () => {
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha très long titre', projectId: 'p1', provider: 'claude', model: 'opus', workspace: { kind: 'worktree', path: 'C:/w', branch: 'feat/x' } }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const row = (await screen.findByText('Alpha très long titre')).closest('div.group\\/row') as HTMLElement
+    vi.useFakeTimers()
+    try {
+      fireEvent.mouseEnter(row)
+      expect(screen.queryByTestId('session-hover')).toBeNull()
+      act(() => {
+        vi.advanceTimersByTime(260)
+      })
+      const card = screen.getByTestId('session-hover')
+      expect(card).toHaveClass('pointer-events-none')
+      for (const text of ['En cours', 'Pixelhood', 'feat/x', 'opus']) expect(within(card).getByText(new RegExp(text))).toBeInTheDocument()
+      fireEvent.click(row.querySelector('button')!)
+      expect(screen.queryByTestId('session-hover')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

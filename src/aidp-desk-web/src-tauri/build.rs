@@ -2,6 +2,9 @@
 const COMMANDS: &[&str] = &[
     "desk_info",
     "open_window",
+    "list_desk_windows",
+    "transfer_tab",
+    "drop_tab_at_cursor",
     "browser_open",
     "browser_navigate",
     "browser_resize",

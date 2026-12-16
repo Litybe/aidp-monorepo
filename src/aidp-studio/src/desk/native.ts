@@ -50,6 +50,32 @@ export async function openInNewWindow(route: string): Promise<void> {
 /** The Desk window's own controls (the OS title bar is hidden); undefined outside the Desk. */
 export const deskWindow = () => tauri()?.window?.getCurrentWindow()
 
+export interface DeskWindowInfo {
+  label: string
+  title: string
+}
+
+/** The other Desk windows; empty outside the Desk. */
+export async function listDeskWindows(): Promise<DeskWindowInfo[]> {
+  return (await tauri()?.core?.invoke<DeskWindowInfo[]>('list_desk_windows')) ?? []
+}
+
+/** Moves a tab into another Desk window, which opens it and takes focus. */
+export async function transferTab(targetLabel: string, path: string, title: string): Promise<void> {
+  await tauri()?.core?.invoke('transfer_tab', { targetLabel, path, title })
+}
+
+/** A tab dropped at the cursor: into the Desk window under it, else a new window there. Resolves to the receiving window label ('' for a new one). */
+export async function dropTabAtCursor(path: string, title: string): Promise<string> {
+  return (await tauri()?.core?.invoke<string>('drop_tab_at_cursor', { path, title })) ?? ''
+}
+
+/** Calls `handler` for each tab another window moves here; returns the unsubscribe. */
+export async function onTabAttach(handler: (tab: { path: string; title: string }) => void): Promise<() => void> {
+  const off = await tauri()?.event?.listen<{ path: string; title: string }>('aidp://tab-attach', (event) => handler(event.payload))
+  return off ?? (() => undefined)
+}
+
 export function setWindowTitle(title: string): void {
   void tauri()?.window?.getCurrentWindow().setTitle(title).catch(() => undefined)
 }
