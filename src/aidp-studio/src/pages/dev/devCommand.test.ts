@@ -12,6 +12,8 @@ describe('devCommand', () => {
   })
 
   it('builds the release line with the bump', () => {
+    expect(devCommand('D:\\AIDP', 'start', 'W:\\wt\\x y\\')).toMatch(/-Path "W:\\wt\\x y"$/)
+    expect(devCommand('D:\\AIDP', 'start', 'W:/wt/x//')).toMatch(/-Path "W:\/wt\/x"$/)
     expect(devCommand('D:\\AIDP', 'release', '', 'minor')).toBe(`${PS} "D:\\AIDP\\scripts\\release.ps1" -Bump minor`)
   })
 

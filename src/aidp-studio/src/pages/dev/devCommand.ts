@@ -13,9 +13,9 @@ const WIN_PATH = /^[A-Za-z]:[\\/][^"'`$;&|<>%^\r\n]*$/
 
 /** `-Name x` for a bare name, `-Path "p"` for a path, null for anything else. */
 function targetArgs(target: string): string | null {
-  const t = target.trim()
+  const t = target.trim().replace(/[\\/]+$/, '')
   if (NAME.test(t)) return `-Name ${t}`
-  return WIN_PATH.test(t) ? `-Path "${t}"` : null
+  return WIN_PATH.test(`${t}\\`) ? `-Path "${t}"` : null
 }
 
 /** The line typed into the Desk terminal; null when the repo or the target is not safe to quote. The scripts hold all the logic. */
