@@ -70,6 +70,9 @@ export interface SessionInfo {
   projectId?: string
   prompt?: string
   title?: string
+  archived?: boolean
+  color?: string | null
+  icon?: string | null
   model?: string | null
   templateId?: string | null
   startedAt?: string | null

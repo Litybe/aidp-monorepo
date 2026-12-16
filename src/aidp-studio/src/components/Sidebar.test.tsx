@@ -1,5 +1,5 @@
-import { fireEvent, screen, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getUiPrefs, resetUiPrefs } from '../api/uiPrefs'
 import type { SessionInfo } from '../api/types'
 import { mockApi, renderPage } from '../test/harness'
@@ -55,10 +55,33 @@ describe('Sidebar', () => {
     expect(titles).toEqual(['Beta', 'Alpha'])
   })
 
+  it('archives and deletes a session from its right-click menu, and hides archived ones', async () => {
+    const calls = mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha' }) }, { session: chat({ id: 's2', title: 'Beta' }) }, { session: chat({ id: 's3', title: 'Gamma', archived: true }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+      'PATCH /sessions/s1': { body: {} },
+      'DELETE /sessions/s2': { body: { ok: true } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    await screen.findByText('Alpha')
+    expect(screen.queryByText('Gamma')).toBeNull()
+    fireEvent.contextMenu(screen.getByText('Alpha'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Archiver' }))
+    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH' && call.path === '/sessions/s1')?.body).toEqual({ archived: true }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.contextMenu(screen.getByText('Beta'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' }))
+    await waitFor(() => expect(calls.some((call) => call.method === 'DELETE' && call.path === '/sessions/s2')).toBe(true))
+  })
+
   it('sets the colour and the icon of a session', async () => {
     setup()
     await screen.findByText('Alpha')
-    fireEvent.click(screen.getByRole('button', { name: 'Apparence de Alpha' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Actions de Alpha' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Apparence' }))
     fireEvent.click(screen.getByRole('button', { name: 'Couleur rose' }))
     fireEvent.click(screen.getByRole('button', { name: 'Icône bolt' }))
     expect(getUiPrefs().sessionAppearance['s1']).toEqual({ color: 'rose', icon: 'bolt' })

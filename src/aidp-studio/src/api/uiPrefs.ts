@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { apiGet } from './client'
+import { apiSend } from './send'
 
 export type SessionGroupMode = 'status' | 'project'
 
@@ -17,7 +19,10 @@ export interface UiPrefs {
   favoriteModels: string[]
 }
 
-/** Where the prefs live. `localStorage` today; swap it with `setUiPrefsStorage` for a daemon-backed one. */
+/** The prefs the daemon keeps (`GET`/`PATCH /api/ui-prefs`); `localStorage` is the optimistic cache. */
+const SYNCED_KEYS = ['projectOrder', 'sessionGroupMode', 'favoriteModels'] as const
+
+/** Where the local copy lives; swap it with `setUiPrefsStorage` (tests). */
 export interface UiPrefsStorage {
   load(): Partial<UiPrefs>
   save(prefs: UiPrefs): void
@@ -63,10 +68,47 @@ export function getUiPrefs(): UiPrefs {
   return current
 }
 
-function update(patch: Partial<UiPrefs>): void {
-  current = { ...getUiPrefs(), ...patch }
+function commit(next: UiPrefs): void {
+  current = next
   storage.save(current)
   listeners.forEach((listener) => listener())
+}
+
+function update(patch: Partial<UiPrefs>): void {
+  commit({ ...getUiPrefs(), ...patch })
+  const synced = Object.fromEntries(SYNCED_KEYS.filter((key) => key in patch).map((key) => [key, patch[key]]))
+  if (Object.keys(synced).length) void apiSend('PATCH', '/ui-prefs', synced).catch(() => {})
+}
+
+/** Loads the daemon's prefs over the local copy; a daemon with none yet receives the local ones. Failures keep the local copy. */
+export async function syncUiPrefs(): Promise<void> {
+  try {
+    const remote = await apiGet<Partial<UiPrefs>>('/ui-prefs')
+    const known = SYNCED_KEYS.filter((key) => key in remote)
+    if (known.length === 0) {
+      const local = getUiPrefs()
+      const seed = { projectOrder: local.projectOrder, sessionGroupMode: local.sessionGroupMode, favoriteModels: local.favoriteModels }
+      if (local.projectOrder.length || local.favoriteModels.length || local.sessionGroupMode !== 'status') await apiSend('PATCH', '/ui-prefs', seed)
+      return
+    }
+    commit(normalize({ ...getUiPrefs(), ...Object.fromEntries(known.map((key) => [key, remote[key]])) }))
+  } catch {
+    // Daemon unreachable or older: the local copy stays.
+  }
+}
+
+/** Takes the colour and icon the daemon holds for sessions over the local ones; never pushes back. */
+export function hydrateSessionAppearance(sessions: readonly { id: string; color?: string | null | undefined; icon?: string | null | undefined }[]): void {
+  const known = getUiPrefs().sessionAppearance
+  let next: Record<string, SessionAppearance> | null = null
+  for (const { id, color, icon } of sessions) {
+    if (!color && !icon) continue
+    const look = { ...(color ? { color } : {}), ...(icon ? { icon } : {}) }
+    if (known[id]?.color === look.color && known[id]?.icon === look.icon) continue
+    next ??= { ...known }
+    next[id] = look
+  }
+  if (next) commit({ ...getUiPrefs(), sessionAppearance: next })
 }
 
 export function subscribeUiPrefs(listener: () => void): () => void {
@@ -99,7 +141,8 @@ export function toggleFavoriteModel(id: string): void {
 export function setSessionAppearance(sessionId: string, appearance: SessionAppearance): void {
   const { [sessionId]: _old, ...rest } = getUiPrefs().sessionAppearance
   const clean = Object.fromEntries(Object.entries(appearance).filter(([, value]) => value)) as SessionAppearance
-  update({ sessionAppearance: Object.keys(clean).length ? { ...rest, [sessionId]: clean } : rest })
+  commit({ ...getUiPrefs(), sessionAppearance: Object.keys(clean).length ? { ...rest, [sessionId]: clean } : rest })
+  void apiSend('PATCH', `/sessions/${encodeURIComponent(sessionId)}`, { color: clean.color ?? null, icon: clean.icon ?? null }).catch(() => {})
 }
 
 export const setProjectOrder = (order: string[]): void => update({ projectOrder: order })

@@ -54,3 +54,39 @@ export function usageLabel(usage: NonNullable<ProviderQuota['usage']>): string {
   const tok = `${compact(usage.tokens)}${usage.tokenCap ? ` / ${compact(usage.tokenCap)}` : ''} tokens`
   return `${req} · ${tok} ce mois`
 }
+
+export type QuotaLevel = 'ok' | 'warn' | 'danger' | 'unknown'
+
+/** One cheerful colour per provider, mid-tone so it reads on the dark and the light theme. */
+const PROVIDER_COLORS: Record<string, string> = {
+  claude: '#e8895a',
+  anthropic: '#e8895a',
+  antigravity: '#4fa3e8',
+  gemini: '#7b8cf0',
+  hermes: '#a46fe0',
+  free: '#4fb98a',
+  openai: '#3fb5a3',
+}
+const FALLBACK_COLOR = '#5bb0d6'
+const WARN_COLOR = '#e8a33a'
+const DANGER_COLOR = 'var(--color-err)'
+
+export function providerColor(provider: string): string {
+  const key = provider.toLowerCase()
+  const found = Object.keys(PROVIDER_COLORS).find((name) => key === name || key.startsWith(`${name}-`) || key.startsWith(`${name}:`))
+  return found ? PROVIDER_COLORS[found]! : FALLBACK_COLOR
+}
+
+/** Bar fill: the provider colour while all is well, amber then red as the quota runs low. */
+export function quotaFill(provider: string, level: QuotaLevel): string {
+  if (level === 'danger') return DANGER_COLOR
+  if (level === 'warn') return WARN_COLOR
+  return level === 'unknown' ? 'var(--color-line-strong)' : providerColor(provider)
+}
+
+/** Level of a window by what is left of it (`remainingFraction`, 0..1); `unknown` without a value. */
+export function levelOfRemaining(fraction: number | null): QuotaLevel {
+  if (fraction === null) return 'unknown'
+  if (fraction < 0.15) return 'danger'
+  return fraction < 0.4 ? 'warn' : 'ok'
+}

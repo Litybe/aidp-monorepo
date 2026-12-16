@@ -490,12 +490,12 @@ impl HermesAcpSession {
         deadline: Instant,
     ) -> Result<Option<String>, AgentError> {
         let choices = lock(&self.state).translator.model_choices().to_vec();
-        let resolution = resolve_model(
-            &choices,
-            crate::hermes_usage::provider_flag(fixed_args),
-            requested,
-            &HERMES_EFFORTS,
-        );
+        let (provider, bare_request) = crate::hermes_launch::split_provider_model(requested)
+            .map_or_else(
+                || (crate::hermes_usage::provider_flag(fixed_args), requested),
+                |(provider, bare)| (Some(provider), bare),
+            );
+        let resolution = resolve_model(&choices, provider, bare_request, &HERMES_EFFORTS);
         let reply = self.set_config(MODEL_OPTION_ID, resolution.value.clone(), deadline)?;
         let actual = model_of(&reply["result"][KEY_CONFIG_OPTIONS])
             .or_else(|| lock(&self.state).translator.model().map(str::to_string));

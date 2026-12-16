@@ -1,7 +1,8 @@
 import { memo } from 'react'
 import { useProviderQuotas } from '../api/queries'
-import { percentLabel, resetIn, usageLabel } from '../lib/quotas'
+import { levelOfRemaining, percentLabel, resetIn, usageLabel } from '../lib/quotas'
 import { useTicker } from '../realtime/context'
+import { QuotaBar } from './QuotaBar'
 import { Card } from './ui/Card'
 
 export const QuotasCard = memo(function QuotasCard() {
@@ -27,9 +28,7 @@ export const QuotasCard = memo(function QuotasCard() {
                         <span className="min-w-0 truncate">{window.label}</span>
                         <span className="shrink-0">{fraction === null ? '—' : percentLabel(fraction)}</span>
                       </div>
-                      <div className="h-1.5 overflow-hidden rounded-xs bg-raised" role="meter" aria-label={window.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-                        <div className={`h-full rounded-xs ${percent < 15 ? 'bg-err' : percent < 40 ? 'bg-accent' : 'bg-ink-muted'}`} style={{ width: `${percent}%` }} />
-                      </div>
+                      <QuotaBar provider={quota.provider} percent={percent} level={levelOfRemaining(fraction)} label={window.label} />
                       <p className="text-xs text-ink-faint">{resetIn(window.resetAt, nowMs)}</p>
                     </div>
                   )
