@@ -56,7 +56,7 @@ export function UpdateBanner() {
           </button>
         </span>
       ) : null}
-      {data.state === 'error' && data.available ? (
+      {data.state === 'error' ? (
         <button type="button" className={`${BUTTON} ml-auto`} disabled={retry.isPending} onClick={() => retry.mutate()}>
           Réessayer
         </button>
