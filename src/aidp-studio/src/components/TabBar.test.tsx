@@ -1,6 +1,6 @@
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { RealtimeContext } from '../realtime/context'
 import { createAppRouter } from '../router'
 import { Ticker } from '../lib/ticker'
@@ -59,6 +59,7 @@ describe('navigation by width', () => {
     await renderApp()
     const nav = screen.getByRole('navigation', { name: 'Navigation' })
     expect(nav).toHaveTextContent('Accueil')
+    fireEvent.click(screen.getByRole('button', { name: "Plus d'options" }))
     expect(nav).toHaveTextContent('Budget')
     expect(nav).toHaveTextContent('Réglages')
     expect(nav).not.toHaveTextContent('Plus…')

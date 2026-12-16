@@ -15,7 +15,7 @@ import { minRemaining, percentLabel } from '../../lib/quotas'
 import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
 import { MODE_LABELS, type PermissionMode } from './chatCapabilities'
-import { groupByProvider } from '../issue/stream'
+import { ModelEffortPicker } from './ModelEffortPicker'
 import { openSessionInWorkspace } from './sessionMeta'
 
 /** A started session, or a queue entry (`status: "queued"`) when the project is busy. */
@@ -63,12 +63,6 @@ const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude', antigravity: 
 function providerLabel(id: string): string {
   const name = PROVIDER_NAMES[id]
   return name ? `${name} (CLI ${id})` : id
-}
-
-/** A model id carrying a `provider/model` prefix (Hermes) stays visible next to its label. */
-function modelLabel(choice: { id: string; label: string }): string {
-  if (choice.label && choice.label !== choice.id && choice.id.includes('/') && !choice.label.includes(choice.id)) return `${choice.label} (${choice.id})`
-  return choice.label || choice.id
 }
 
 /** « Nouvelle conversation »: any LLM provider, a first message, then the chat page. */
@@ -267,45 +261,24 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           </label>
         ) : null}
         {catalog.length > 0 && !tier ? (
-          <label className="block space-y-1 text-xs text-ink-muted">
-            <span>Modèle</span>
-            <select
-              className={`${SELECT} min-h-11 w-full`}
-              value={chosen?.id ?? ''}
-              onChange={(event) => {
-                setModel(event.target.value)
-                setEffort(catalog.find((choice) => choice.id === event.target.value)?.defaultEffort ?? '')
-              }}
-            >
-              <option value="">Par défaut</option>
-              {(groupByProvider(catalog) ?? [{ provider: '', choices: catalog }]).map((group) => {
-                const options = group.choices.map((choice) => (
-                  <option key={choice.id} value={choice.id}>
-                    {modelLabel(choice)}
-                  </option>
-                ))
-                return group.provider ? (
-                  <optgroup key={group.provider} label={group.provider}>
-                    {options}
-                  </optgroup>
-                ) : (
-                  options
-                )
-              })}
-            </select>
-          </label>
-        ) : null}
-        {!tier && chosen && chosen.efforts.length > 0 ? (
-          <label className="block space-y-1 text-xs text-ink-muted">
-            <span>Effort</span>
-            <select className={`${SELECT} min-h-11 w-full`} value={chosenEffort} onChange={(event) => setEffort(event.target.value)}>
-              {chosen.efforts.map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="space-y-1 text-xs text-ink-muted">
+            <span>Modèle et effort</span>
+            <div>
+              <ModelEffortPicker
+                choices={catalog}
+                modelId={chosen?.id ?? null}
+                fallbackLabel="Par défaut"
+                efforts={chosen?.efforts ?? []}
+                effort={chosenEffort}
+                allowDefault
+                onChangeModel={(id) => {
+                  setModel(id)
+                  setEffort(catalog.find((choice) => choice.id === id)?.defaultEffort ?? '')
+                }}
+                onChangeEffort={setEffort}
+              />
+            </div>
+          </div>
         ) : null}
         <div className="space-y-1 text-xs text-ink-muted">
           <span>Mode</span>
