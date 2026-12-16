@@ -120,12 +120,20 @@ export function liveTranscriptsOf(resultText: string): string[] {
   }
 }
 
+/** Provider of a `provider:model` id; `custom:<name>:model` keeps both parts. */
+function providerOf(id: string): string {
+  const colon = id.indexOf(':')
+  if (colon < 0) return ''
+  const end = id.startsWith('custom:') ? id.indexOf(':', colon + 1) : colon
+  return end < 0 ? id.slice(0, colon) : id.slice(0, end)
+}
+
 /** Models `provider:model` (Hermes) grouped by provider for `<optgroup>`s; null when no id carries a provider. */
 export function groupByProvider<T extends { id: string }>(choices: readonly T[]): { provider: string; choices: T[] }[] | null {
   if (!choices.some((choice) => choice.id.includes(':'))) return null
   const groups = new Map<string, T[]>()
   for (const choice of choices) {
-    const provider = choice.id.includes(':') ? choice.id.slice(0, choice.id.indexOf(':')) : ''
+    const provider = providerOf(choice.id)
     groups.set(provider, [...(groups.get(provider) ?? []), choice])
   }
   return [...groups].map(([provider, list]) => ({ provider, choices: list }))

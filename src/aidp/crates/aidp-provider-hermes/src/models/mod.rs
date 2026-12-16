@@ -1,4 +1,5 @@
 pub mod acp_cancel_params;
+pub mod acp_catalog;
 pub mod acp_client_capabilities;
 pub mod acp_client_info;
 pub mod acp_config_params;
@@ -35,6 +36,7 @@ pub mod model_resolution;
 pub mod pending_clarify;
 
 pub use acp_cancel_params::AcpCancelParams;
+pub use acp_catalog::AcpCatalog;
 pub use acp_client_capabilities::AcpClientCapabilities;
 pub use acp_client_info::AcpClientInfo;
 pub use acp_config_params::AcpConfigParams;

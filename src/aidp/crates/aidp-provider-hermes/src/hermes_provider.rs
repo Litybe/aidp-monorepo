@@ -25,6 +25,13 @@ pub use crate::models::HermesProvider;
 use crate::models::{HermesControl, HermesSession};
 
 impl HermesProvider {
+    /// The catalog `hermes acp` reports (cached), `None` when Hermes cannot be probed.
+    fn acp_catalog(&self) -> Option<crate::models::AcpCatalog> {
+        let program = self.executable().ok()?;
+        let env: Vec<_> = self.provider_env().ok()?.into_iter().collect();
+        crate::hermes_catalog::acp_catalog(&program, &env)
+    }
+
     /// A provider of the configured `id` running `program` with the entry's arguments, environment and rules.
     pub fn new(
         runner: Arc<dyn ProcessRunner>,
@@ -138,13 +145,32 @@ impl AgentProvider for HermesProvider {
         let mut choices = aidp_agents::entry_catalog(&self.entry, Vec::new(), |model| {
             ModelChoice::new(model, &HERMES_EFFORTS)
         });
-        let config = crate::hermes_config::read_config().unwrap_or_default();
-        for entry in crate::hermes_config::parse_catalog(&config) {
-            let id = entry.id();
-            if choices.iter().all(|choice| choice.id != id) {
-                let mut choice = ModelChoice::new(&id, &HERMES_EFFORTS);
-                choice.label = format!("{} · {}", entry.provider, entry.model);
-                choices.push(choice);
+        if let Some(catalog) = self.acp_catalog() {
+            for (value, label) in &catalog.models {
+                if choices.iter().all(|choice| &choice.id != value) {
+                    let mut choice = ModelChoice::new(value, &[]);
+                    choice.label.clone_from(label);
+                    choice.efforts = if catalog.efforts.is_empty() {
+                        HERMES_EFFORTS
+                            .iter()
+                            .map(|effort| (*effort).to_string())
+                            .collect()
+                    } else {
+                        catalog.efforts.clone()
+                    };
+                    choice.default_effort.clone_from(&catalog.default_effort);
+                    choices.push(choice);
+                }
+            }
+        } else {
+            let config = crate::hermes_config::read_config().unwrap_or_default();
+            for entry in crate::hermes_config::parse_catalog(&config) {
+                let id = entry.id();
+                if choices.iter().all(|choice| choice.id != id) {
+                    let mut choice = ModelChoice::new(&id, &HERMES_EFFORTS);
+                    choice.label = format!("{} · {}", entry.provider, entry.model);
+                    choices.push(choice);
+                }
             }
         }
         choices
