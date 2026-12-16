@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { IS_DESK } from '../api/base'
 import { useChatSessions, useRemoteSessions } from '../api/f1queries'
 import { apiSend } from '../api/send'
@@ -39,10 +39,27 @@ export const SESSION_COLORS: Record<string, string> = {
 }
 export const SESSION_ICONS: readonly IconName[] = ['chat', 'code', 'bolt', 'sparkles', 'doc', 'alert', 'map', 'art', 'terminal', 'branch', 'bot', 'shield']
 
+/** Places a popover (`position: fixed`) under its parent, right-aligned, shifted into the viewport; right of it when that would leave the screen (collapsed rail). The session list scrolls and clips an absolute popover. */
+function useAnchoredPlacement(root: RefObject<HTMLDivElement | null>): CSSProperties {
+  const [style, setStyle] = useState<CSSProperties>({ position: 'fixed', visibility: 'hidden' })
+  useLayoutEffect(() => {
+    const el = root.current
+    const anchor = el?.parentElement
+    if (!el || !anchor) return
+    const a = anchor.getBoundingClientRect()
+    const left = a.right - el.offsetWidth >= 8 ? a.right - el.offsetWidth : a.right + 4
+    const below = a.bottom + 4
+    const top = below + el.offsetHeight <= window.innerHeight - 8 ? below : Math.max(8, window.innerHeight - el.offsetHeight - 8)
+    setStyle({ position: 'fixed', top, left })
+  }, [root])
+  return style
+}
+
 /** Small popover: pick the colour and the icon of a session. */
 function AppearancePopover({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null)
   const appearance = useUiPrefs().sessionAppearance[sessionId] ?? {}
+  const placement = useAnchoredPlacement(root)
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) onClose()
@@ -58,7 +75,7 @@ function AppearancePopover({ sessionId, onClose }: { sessionId: string; onClose:
     }
   }, [onClose])
   return (
-    <div ref={root} role="dialog" aria-label="Apparence de la session" className="absolute top-full right-0 z-40 mt-1 w-48 rounded-card border border-line-strong bg-card p-2 shadow-[var(--shadow-popover)]">
+    <div ref={root} role="dialog" aria-label="Apparence de la session" style={placement} className="z-40 w-48 rounded-card border border-line-strong bg-card p-2 shadow-[var(--shadow-popover)]">
       <div className="px-0.5 pb-1 text-[10px] uppercase text-ink-faint">Couleur</div>
       <div className="flex flex-wrap gap-1.5">
         {Object.entries(SESSION_COLORS).map(([name, hex]) => (
@@ -98,6 +115,7 @@ function AppearancePopover({ sessionId, onClose }: { sessionId: string; onClose:
 /** Right-click / `…` menu of a session: appearance, archive, delete. */
 function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: () => void; onAppearance: () => void; onArchive: () => void; onDelete: () => void }) {
   const root = useRef<HTMLDivElement>(null)
+  const placement = useAnchoredPlacement(root)
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) onClose()
@@ -118,7 +136,7 @@ function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: 
     action()
   }
   return (
-    <div ref={root} role="menu" aria-label="Actions de la session" className="absolute top-full right-0 z-40 mt-1 w-40 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
+    <div ref={root} role="menu" aria-label="Actions de la session" style={placement} className="z-40 w-40 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
       <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onAppearance)}>
         Apparence
       </button>
@@ -354,18 +372,37 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} style={tint ? { color: tint } : undefined} className={tint ? '' : 'text-ink-muted'} /> : <SessionGlyph status={status} />
     if (collapsed) {
       return (
-        <button
+        <div
           key={item.id}
-          type="button"
-          title={title}
-          aria-label={title}
-          aria-current={isCurrent ? 'true' : undefined}
-          onClick={() => openItem(item.id)}
-          className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
-          style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
+          className="relative"
+          onContextMenu={(event) => {
+            event.preventDefault()
+            if (item.kind === 'chat') setMenuFor(item.id)
+          }}
         >
-          {glyph}
-        </button>
+          <button
+            type="button"
+            title={title}
+            aria-label={title}
+            aria-current={isCurrent ? 'true' : undefined}
+            onClick={() => openItem(item.id)}
+            className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
+            style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
+          >
+            {glyph}
+          </button>
+          {menuFor === item.id ? (
+            <SessionMenu
+              onClose={() => setMenuFor(null)}
+              onAppearance={() => setAppearanceFor(item.id)}
+              onArchive={() => sessionAction.mutate({ id: item.id, action: 'archive' })}
+              onDelete={() => {
+                if (window.confirm(`Supprimer « ${title} » définitivement ?`)) sessionAction.mutate({ id: item.id, action: 'delete' })
+              }}
+            />
+          ) : null}
+          {appearanceFor === item.id ? <AppearancePopover sessionId={item.id} onClose={() => setAppearanceFor(null)} /> : null}
+        </div>
       )
     }
     return (

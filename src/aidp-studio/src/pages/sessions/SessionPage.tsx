@@ -838,7 +838,7 @@ export function SessionConversation({
             <Icon name="chevronLeft" size={16} />
           </Link>
         )}
-        <h1 className="max-w-full min-w-0 flex-1 truncate text-base leading-6 font-semibold text-ink min-[900px]:max-w-[34ch] min-[900px]:flex-none min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
+        <h1 className="max-w-full min-w-0 flex-1 truncate max-sm:min-w-[14ch] text-base leading-6 font-semibold text-ink min-[900px]:max-w-[34ch] min-[900px]:flex-none min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
         {hasMeta ? (
           <div className="order-last flex min-h-7 min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-3 pb-1 min-[900px]:order-none min-[900px]:flex-1 min-[900px]:basis-auto min-[900px]:pb-0">
             {git?.branch ? <SessionGitChips git={git} /> : null}
