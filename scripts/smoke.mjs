@@ -14,6 +14,7 @@ const ROUTES = ['/', '/board', '/diff', '/inbox', '/agents', '/terminals', '/dev
 const SETTLE_MS = 1500
 const LOAD_TIMEOUT_MS = 20000
 const CALL_TIMEOUT_MS = 15000
+const SELF_BLOCKED = 'ERR_BLOCKED_BY_CLIENT'
 const WORKTREE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 function option(name, fallback) {
@@ -84,9 +85,10 @@ async function main() {
       const details = params.exceptionDetails
       errors.push({ kind: 'exception', text: details.exception?.description ?? details.text })
     } else if (method === 'Log.entryAdded' && params.entry.level === 'error') {
-      errors.push({ kind: 'console', text: params.entry.text })
+      if (!params.entry.text.includes(SELF_BLOCKED)) errors.push({ kind: 'console', text: params.entry.text })
     } else if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
-      errors.push({ kind: 'console', text: params.args.map((arg) => arg.value ?? arg.description ?? '').join(' ') })
+      const text = params.args.map((arg) => arg.value ?? arg.description ?? '').join(' ')
+      if (!text.includes(SELF_BLOCKED)) errors.push({ kind: 'console', text })
     } else if (method === 'Page.loadEventFired') {
       loaded()
     } else if (method === 'Fetch.requestPaused') {
