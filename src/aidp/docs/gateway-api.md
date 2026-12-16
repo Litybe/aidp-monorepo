@@ -326,6 +326,29 @@ replaces its own files). State lives in `<state dir>/updates/`.
 - Package: `updates/<version>/` holds the extracted zip; it is built in `<version>.tmp`, verified,
   then renamed, so a failed download leaves nothing.
 
+## Agent control server — `aidp mcp control`
+
+`aidp mcp control [--daemon-url URL]` is a stdio MCP server (same JSON-RPC lines as `aidp mcp rag`;
+URL: flag, then `AIDP_GATEWAY_URL`, then `http://127.0.0.1:3001`; `AIDP_UI_TOKEN` as Bearer). Each tool is one
+daemon call, the answer cut to 24 000 characters; an HTTP error is a tool result with `isError` and
+`HTTP <status>: <message>`. There is no destructive tool (no delete, stop or cancel).
+
+| Tool | Route |
+|---|---|
+| `aidp_health` | `GET /api/health` |
+| `aidp_update_status`, `aidp_update_apply {when}` | `GET /api/update`, `POST /api/update/apply` |
+| `aidp_sessions_list {limit, status?}` | `GET /api/sessions` |
+| `aidp_session_get {id}` | `GET /api/sessions/:id` + `GET /api/sessions/:id/events` (last 20 events) |
+| `aidp_session_start {cwd, prompt, provider?, model?}` | `GET /api/projects` (project whose `path` is `cwd`), `POST /api/sessions` (`engine: prompt`) |
+| `aidp_session_send {id, prompt}` | `POST /api/sessions/:id/reply {text}` |
+| `aidp_runs_list {limit}`, `aidp_run_get {id}` | `GET /api/runs`, `GET /api/runs/:id` |
+| `aidp_tickets_list {state?, limit}` | `GET /api/tickets?status=&limit=` |
+| `aidp_flows_list {limit}` | `GET /api/flows` |
+| `aidp_diagnostics` | `GET /api/diagnostics` |
+
+`GET /api/runs` and `GET /api/flows` ignore `limit` and answer `{entries: [...]}`: the server keeps the first
+`limit` entries (default 20, at most 200).
+
 ## Request body bound — LOC-25
 
 `http.rs::handle()` bounds what it reads from a request before it routes it. The limit is
