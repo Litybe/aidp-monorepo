@@ -17,22 +17,33 @@ export interface SessionAppearance {
   icon?: string | undefined
 }
 
+export const PANEL_MIN = 260
+export const PANEL_MAX = 640
+
+/** Session side panel width kept inside [PANEL_MIN, PANEL_MAX]; `null` (the per-tab default) for anything not a number. */
+export const clampPanelWidth = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.min(PANEL_MAX, Math.max(PANEL_MIN, Math.round(value))) : null
+
 /** UI preferences kept per user: sidebar layout, session look, favourite models. */
 export interface UiPrefs {
   /** Project ids, top to bottom (« Par projet » grouping). Unknown projects go last. */
   projectOrder: string[]
   sessionGroupMode: SessionGroupMode
   sessionAppearance: Record<string, SessionAppearance>
+  /** Colour and icon per project id (header of the « Par projet » groups). */
+  projectAppearance: Record<string, SessionAppearance>
   /** Model ids pinned to the top of their provider group. */
   favoriteModels: string[]
   /** Left sidebar width in px (local to the device). */
   sidebarWidth: number
+  /** Right session panel width in px; `null` = the default of the open tab. */
+  sessionPanelWidth: number | null
   /** Explicit fold state per sidebar section key (`true` = folded); absent = the section's default. */
   collapsedSections: Record<string, boolean>
 }
 
 /** The prefs the daemon keeps (`GET`/`PATCH /api/ui-prefs`); `localStorage` is the optimistic cache. */
-const SYNCED_KEYS = ['projectOrder', 'sessionGroupMode', 'favoriteModels'] as const
+const SYNCED_KEYS = ['projectOrder', 'sessionGroupMode', 'favoriteModels', 'projectAppearance', 'sessionPanelWidth'] as const
 
 /** Where the local copy lives; swap it with `setUiPrefsStorage` (tests). */
 export interface UiPrefsStorage {
@@ -59,7 +70,7 @@ export const localUiPrefsStorage: UiPrefsStorage = {
   },
 }
 
-const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'date', sessionAppearance: {}, favoriteModels: [], sidebarWidth: SIDEBAR_DEFAULT, collapsedSections: {} }
+const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'date', sessionAppearance: {}, projectAppearance: {}, favoriteModels: [], sidebarWidth: SIDEBAR_DEFAULT, sessionPanelWidth: null, collapsedSections: {} }
 
 let storage: UiPrefsStorage = localUiPrefsStorage
 let current: UiPrefs | null = null
@@ -72,7 +83,9 @@ function normalize(raw: Partial<UiPrefs>): UiPrefs {
     sessionGroupMode: raw.sessionGroupMode === 'project' || raw.sessionGroupMode === 'status' ? raw.sessionGroupMode : 'date',
     sessionAppearance: raw.sessionAppearance && typeof raw.sessionAppearance === 'object' ? raw.sessionAppearance : {},
     favoriteModels: strings(raw.favoriteModels),
+    projectAppearance: raw.projectAppearance && typeof raw.projectAppearance === 'object' ? raw.projectAppearance : {},
     sidebarWidth: clampSidebarWidth(raw.sidebarWidth),
+    sessionPanelWidth: clampPanelWidth(raw.sessionPanelWidth),
     collapsedSections: raw.collapsedSections && typeof raw.collapsedSections === 'object' ? raw.collapsedSections : {},
   }
 }
@@ -148,6 +161,14 @@ export const useUiPrefs = (): UiPrefs => useSyncExternalStore(subscribeUiPrefs, 
 export const setSessionGroupMode = (mode: SessionGroupMode): void => update({ sessionGroupMode: mode })
 
 export const setSidebarWidth = (width: number): void => update({ sidebarWidth: clampSidebarWidth(width) })
+
+export const setSessionPanelWidth = (width: number): void => update({ sessionPanelWidth: clampPanelWidth(width) })
+
+export function setProjectAppearance(projectId: string, patch: SessionAppearance): void {
+  const { [projectId]: _old, ...rest } = getUiPrefs().projectAppearance
+  const clean = Object.fromEntries(Object.entries(patch).filter(([, value]) => value)) as SessionAppearance
+  update({ projectAppearance: Object.keys(clean).length ? { ...rest, [projectId]: clean } : rest })
+}
 
 export const setSectionFolded = (key: string, folded: boolean): void => update({ collapsedSections: { ...getUiPrefs().collapsedSections, [key]: folded } })
 

@@ -10,7 +10,6 @@ import { formatDateTime } from '../../lib/format'
 import { buildSessionList, type Bucket, type SessionItem } from './sessionList'
 import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
 
-const NewSessionDialog = lazy(() => import('./NewSessionDialog'))
 const NewConversationDialog = lazy(() => import('./NewConversationDialog'))
 
 type Filter = 'active' | 'input' | 'done' | 'archived'
@@ -64,7 +63,6 @@ export function MobileSessionList() {
   const sessions = useRemoteSessions()
   const projects = useProjects().data
   const chatList = useChatSessions().data
-  const [creating, setCreating] = useState(false)
   const [chatting, setChatting] = useState(false)
   const [filter, setFilter] = useState<Filter>('active')
   const [project, setProject] = useState('')
@@ -85,9 +83,6 @@ export function MobileSessionList() {
         <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-tight text-ink">Sessions</h1>
         <button type="button" className={`${BUTTON} size-11 px-0`} aria-label="Nouvelle conversation" title="Nouvelle conversation" onClick={() => setChatting(true)}>
           <Icon name="chat" size={20} />
-        </button>
-        <button type="button" className={`${BUTTON_PRIMARY} size-11 px-0`} aria-label="Nouvelle session" title="Nouvelle session" onClick={() => setCreating(true)}>
-          <Icon name="plus" size={20} />
         </button>
       </header>
       <div className="flex flex-wrap items-center gap-2">
@@ -131,11 +126,6 @@ export function MobileSessionList() {
       {chatting ? (
         <Suspense fallback={null}>
           <NewConversationDialog onClose={() => setChatting(false)} />
-        </Suspense>
-      ) : null}
-      {creating ? (
-        <Suspense fallback={null}>
-          <NewSessionDialog onClose={() => setCreating(false)} />
         </Suspense>
       ) : null}
     </div>

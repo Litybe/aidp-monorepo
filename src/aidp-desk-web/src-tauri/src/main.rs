@@ -186,20 +186,25 @@ fn nav_guard(app: tauri::AppHandle, daemon: Option<Url>) -> impl Fn(&Url) -> boo
     }
 }
 
-/// Opens Studio at `route` in a new window (`detached-N`, allowed by the capability).
-#[tauri::command]
-async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String> {
+/// Opens Studio at `route` in a new window (`detached-N`, allowed by the capability), at the screen point `at` when given.
+fn spawn_window(app: &tauri::AppHandle, route: &str, at: Option<(f64, f64)>) -> Result<(), String> {
     static NEXT: AtomicU32 = AtomicU32::new(1);
-    let route = safe_route(&route).ok_or("route invalide")?;
+    let route = safe_route(route).ok_or("route invalide")?;
+    // `main` may have been closed (its last tab moved away): any other Desk window gives the app origin.
     let main = app
         .get_webview_window("main")
+        .or_else(|| {
+            app.webview_windows()
+                .into_iter()
+                .find_map(|(label, w)| is_desk_label(&label).then_some(w))
+        })
         .ok_or("fenêtre principale absente")?;
     let current = main.url().map_err(|e| e.to_string())?;
     let url = current.join(route).map_err(|e| e.to_string())?;
     let daemon = (current.scheme() != "tauri" && current.host_str() != Some("tauri.localhost"))
         .then_some(current);
     let label = format!("detached-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
         .title("AIDP Desk")
         .decorations(false)
         .inner_size(1100.0, 800.0)
@@ -207,7 +212,139 @@ async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String>
         .on_navigation(nav_guard(app.clone(), daemon))
         .build()
         .map_err(|e| e.to_string())?;
+    if let Some((x, y)) = at {
+        let _ = window.set_position(tauri::PhysicalPosition::new(x as i32 - 120, y as i32 - 16));
+    }
     Ok(())
+}
+
+#[tauri::command]
+async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String> {
+    spawn_window(&app, &route, None)
+}
+
+/// Event a Desk window receives when a tab is moved into it (`{ path, title }`).
+const TAB_ATTACH: &str = "aidp://tab-attach";
+
+#[derive(Serialize, Clone)]
+struct TabPayload {
+    path: String,
+    title: String,
+}
+
+#[derive(Serialize)]
+struct DeskWindow {
+    label: String,
+    title: String,
+}
+
+fn is_desk_label(label: &str) -> bool {
+    label == "main" || label.starts_with("detached-")
+}
+
+/// The other Desk windows, `main` first.
+#[tauri::command]
+fn list_desk_windows(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Vec<DeskWindow> {
+    let mut found: Vec<DeskWindow> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| is_desk_label(label) && label != window.label())
+        .map(|(label, w)| DeskWindow {
+            title: w.title().unwrap_or_default(),
+            label,
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        a.label
+            .len()
+            .cmp(&b.label.len())
+            .then(a.label.cmp(&b.label))
+    });
+    found
+}
+
+fn send_tab(app: &tauri::AppHandle, target: &str, path: &str, title: &str) -> Result<(), String> {
+    use tauri::Emitter;
+    let path = safe_route(path).ok_or("route invalide")?;
+    if !is_desk_label(target) {
+        return Err("fenêtre cible invalide".into());
+    }
+    let window = app
+        .get_webview_window(target)
+        .ok_or("fenêtre cible absente")?;
+    let title: String = title.chars().take(120).collect();
+    app.emit_to(
+        target,
+        TAB_ATTACH,
+        TabPayload {
+            path: path.to_string(),
+            title,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// Moves a tab into the Desk window `target_label`: it receives `aidp://tab-attach` and takes focus.
+#[tauri::command]
+fn transfer_tab(
+    app: tauri::AppHandle,
+    target_label: String,
+    path: String,
+    title: String,
+) -> Result<(), String> {
+    send_tab(&app, &target_label, &path, &title)
+}
+
+/// A window's outer rectangle `(x, y, width, height)` in screen pixels.
+type Rect = (i32, i32, u32, u32);
+
+/// Label of the first window whose rectangle holds the screen point `cursor`.
+fn window_under(cursor: (f64, f64), rects: &[(String, Rect)]) -> Option<&str> {
+    rects
+        .iter()
+        .find(|(_, (x, y, w, h))| {
+            cursor.0 >= f64::from(*x)
+                && cursor.0 < f64::from(*x) + f64::from(*w)
+                && cursor.1 >= f64::from(*y)
+                && cursor.1 < f64::from(*y) + f64::from(*h)
+        })
+        .map(|(label, _)| label.as_str())
+}
+
+/// A tab dropped at the cursor: moved into the other Desk window under it, else opened in a new window there.
+/// Returns the label of the receiving window (empty for a new one).
+#[tauri::command]
+async fn drop_tab_at_cursor(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    path: String,
+    title: String,
+) -> Result<String, String> {
+    let cursor = app.cursor_position().map_err(|e| e.to_string())?;
+    let cursor = (cursor.x, cursor.y);
+    let rects: Vec<(String, Rect)> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, w)| {
+            is_desk_label(label)
+                && label != window.label()
+                && w.is_visible().unwrap_or(false)
+                && !w.is_minimized().unwrap_or(false)
+        })
+        .filter_map(|(label, w)| {
+            let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
+            Some((label, (p.x, p.y, s.width, s.height)))
+        })
+        .collect();
+    if let Some(target) = window_under(cursor, &rects) {
+        send_tab(&app, target, &path, &title)?;
+        return Ok(target.to_string());
+    }
+    spawn_window(&app, &path, Some(cursor))?;
+    Ok(String::new())
 }
 
 fn main() {
@@ -218,7 +355,14 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        .difference(tauri_plugin_window_state::StateFlags::DECORATIONS),
+                )
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -266,6 +410,9 @@ fn main() {
             browser::browser_resize,
             desk_info,
             open_window,
+            list_desk_windows,
+            transfer_tab,
+            drop_tab_at_cursor,
             term::term_close_all,
             term::term_open_local,
             term::term_open_remote,
@@ -363,6 +510,23 @@ mod tests {
             .unwrap()
             .iter()
             .any(|p| p == "allow-term-input"));
+    }
+
+    #[test]
+    fn a_dropped_tab_goes_to_the_window_under_the_cursor() {
+        let rects = vec![
+            ("main".to_string(), (0, 0, 1000, 800)),
+            ("detached-1".to_string(), (1100, 0, 500, 800)),
+        ];
+        assert_eq!(super::window_under((10.0, 10.0), &rects), Some("main"));
+        assert_eq!(
+            super::window_under((1100.0, 799.0), &rects),
+            Some("detached-1")
+        );
+        assert_eq!(super::window_under((1050.0, 10.0), &rects), None);
+        assert_eq!(super::window_under((1000.0, 0.0), &rects), None);
+        assert!(super::is_desk_label("main") && super::is_desk_label("detached-3"));
+        assert!(!super::is_desk_label("browser-1"));
     }
 
     #[test]
