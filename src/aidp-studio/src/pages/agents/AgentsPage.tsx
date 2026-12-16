@@ -93,7 +93,14 @@ export default function AgentsPage() {
       .sort((a, b) => rank(a.live) - rank(b.live) || Date.parse(b.session.startedAt ?? '') - Date.parse(a.session.startedAt ?? ''))
   }, [sessions.data, now])
   if (sessions.isPending) return <p className="text-ink-faint">Chargement…</p>
-  if (sessions.isError) return <p className="text-err">Agents illisibles : {sessions.error.message}</p>
+  if (sessions.isError) {
+    return (
+      <div className="w-full space-y-6">
+        <p className="text-err">Agents illisibles : {sessions.error.message}</p>
+        <McpServersSection />
+      </div>
+    )
+  }
   return (
     <div className="w-full space-y-6">
       <PageHeader title="Agents" subtitle="Sessions actives et terminées depuis 30 min ; celles qui attendent quelque chose en premier." />

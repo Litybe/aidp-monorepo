@@ -203,7 +203,7 @@ export function ToolGroup({ lines }: { lines: { line: StreamLine; tool: ToolCall
 }
 
 /** A Hermes sub-agent's live transcript file, fetched when opened; the button reloads it. */
-function TranscriptView({ sessionId, path }: { sessionId: string; path: string }) {
+export function TranscriptView({ sessionId, path }: { sessionId: string; path: string }) {
   const transcript = useQuery({ queryKey: ['subagent-transcript', sessionId, path], queryFn: () => apiGet<{ text: string }>(routes.subagentTranscript(sessionId, path)) })
   return (
     <div className="border-t border-line">

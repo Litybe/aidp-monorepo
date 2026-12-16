@@ -24,7 +24,7 @@ export function ComplexitySelect({ ticket, className = '' }: { ticket: Pick<Tick
       value={complexityOf(ticket)}
       onChange={(event) => run(event.target.value as Complexity | '')}
       onClick={(event) => event.stopPropagation()}
-      className={`cursor-pointer rounded-sm border border-line bg-canvas px-1 text-[10.5px] text-ink-muted hover:border-line-strong ${className}`}
+      className={`cursor-pointer rounded-sm border border-line bg-canvas py-0 pl-1.5 pr-6 text-[10.5px] text-ink-muted hover:border-line-strong ${className}`}
     >
       <option value="">Complexité —</option>
       {COMPLEXITIES.map((size) => (
