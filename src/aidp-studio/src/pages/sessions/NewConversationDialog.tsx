@@ -248,19 +248,6 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             })}
           </select>
         </label>
-        {tiers.length > 0 ? (
-          <label className="block space-y-1 text-xs text-ink-muted">
-            <span>Niveau</span>
-            <select className={`${SELECT} min-h-11 w-full`} value={tier} onChange={(event) => setTier(event.target.value)}>
-              <option value="">Par défaut</option>
-              {tiers.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
         {catalog.length > 0 && !tier ? (
           <div className="space-y-1 text-xs text-ink-muted">
             <span>Modèle et effort</span>
@@ -272,6 +259,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
                 efforts={chosen?.efforts ?? []}
                 effort={chosenEffort}
                 allowDefault
+                variant="field"
                 onChangeModel={(id) => {
                   setModel(id)
                   setEffort(catalog.find((choice) => choice.id === id)?.defaultEffort ?? '')

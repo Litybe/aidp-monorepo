@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { RemoteSession } from '../../api/f1queries'
 import { clearToken, setToken } from '../../api/auth'
 import type { AskQuestion, SessionInfo } from '../../api/types'
+import { resetUiPrefs } from '../../api/uiPrefs'
 import { mockApi, renderPage } from '../../test/harness'
 import { describeTool, linesOfEvent, modelOfEvent, resultOfEvent, StreamBuffer } from '../issue/stream'
 import { Sidebar } from '../../components/Sidebar'
@@ -246,6 +247,10 @@ describe('past provider sessions in unified Sidebar', () => {
     { id: 'c1', provider: 'claude', cwd: 'C:/p/Pixelhood', firstPrompt: 'Corriger le saut', modified: '2026-11-06T10:00:00Z' },
     { id: 'g1', provider: 'gemini', cwd: 'C:/p/Pixelhood', firstPrompt: 'Ajouter une carte', modified: '2026-11-05T10:00:00Z' },
   ]
+  beforeEach(() => {
+    localStorage.clear()
+    resetUiPrefs()
+  })
   const term = { id: 't9', title: 'x', cwd: 'C:/p/Pixelhood', kind: 'claude', provider: 'claude', providerSessionId: 'c1', alive: true, cols: 80, rows: 24, startedAt: '' }
 
   it('lists them under Plus ancien with provider and resumes one through POST /terminals', async () => {

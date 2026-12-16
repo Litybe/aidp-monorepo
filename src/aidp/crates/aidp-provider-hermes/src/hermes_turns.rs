@@ -59,18 +59,34 @@ fn wait_for_child(session: &HermesSession) -> Option<i32> {
 
 /// Keeps the end of the child's stderr, draining it so the child never blocks on it.
 pub(crate) fn collect_stderr(
+    stderr: Box<dyn Read + Send>,
+    secrets: Vec<String>,
+) -> JoinHandle<String> {
+    collect_stderr_lines(stderr, secrets, |_| {})
+}
+
+/// Like [`collect_stderr`], handing every complete line to `on_line` as it arrives.
+pub(crate) fn collect_stderr_lines(
     mut stderr: Box<dyn Read + Send>,
     secrets: Vec<String>,
+    mut on_line: impl FnMut(&str) + Send + 'static,
 ) -> JoinHandle<String> {
     thread::spawn(move || {
         let mut tail = String::new();
+        let mut pending = String::new();
         let mut chunk = vec![0u8; STDERR_READ_BYTES];
         loop {
             match stderr.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(count) => {
-                    tail.push_str(&String::from_utf8_lossy(&chunk[..count]));
+                    let text = String::from_utf8_lossy(&chunk[..count]);
+                    tail.push_str(&text);
                     tail = tail_chars(&tail, STDERR_TAIL_CHARS);
+                    pending.push_str(&text);
+                    while let Some(end) = pending.find('\n') {
+                        let line: String = pending.drain(..=end).collect();
+                        on_line(line.trim_end());
+                    }
                 }
             }
         }

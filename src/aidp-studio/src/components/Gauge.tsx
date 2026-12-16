@@ -3,7 +3,7 @@ import { computeGauge, resetLabel, RESET_PASSED, type GaugeLevel, type GaugeSour
 import { useTicker } from '../realtime/context'
 
 const BAR_COLOR: Record<GaugeLevel, string> = {
-  ok: 'bg-ink-muted',
+  ok: 'bg-ok',
   warn: 'bg-accent',
   danger: 'bg-err',
   unknown: 'bg-line-strong',

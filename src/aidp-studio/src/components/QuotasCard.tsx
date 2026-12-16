@@ -1,16 +1,18 @@
-import { memo } from 'react'
+import { memo, type ReactNode } from 'react'
 import { useProviderQuotas } from '../api/queries'
 import { levelOfRemaining, percentLabel, resetIn, usageLabel } from '../lib/quotas'
 import { useTicker } from '../realtime/context'
 import { QuotaBar } from './QuotaBar'
 import { Card } from './ui/Card'
 
-export const QuotasCard = memo(function QuotasCard() {
+/** `embedded`: bare body, to sit inside another card (Budget's unified quotas card). */
+export const QuotasCard = memo(function QuotasCard({ embedded = false }: { embedded?: boolean }) {
   const quotas = useProviderQuotas().data
   const nowMs = useTicker((now) => Math.floor(now / 60_000) * 60_000)
   if (!quotas || quotas.length === 0) return null
+  const Wrap = embedded ? EmbeddedWrap : CardWrap
   return (
-    <Card title="Quotas fournisseurs" icon="budget">
+    <Wrap>
       <div className="flex flex-col gap-4">
         {quotas.map((quota) => (
           <section key={quota.provider} className="space-y-2" aria-label={`Quotas ${quota.provider}`}>
@@ -39,6 +41,13 @@ export const QuotasCard = memo(function QuotasCard() {
           </section>
         ))}
       </div>
-    </Card>
+    </Wrap>
   )
 })
+
+const CardWrap = ({ children }: { children: ReactNode }) => (
+  <Card title="Quotas fournisseurs" icon="budget">
+    {children}
+  </Card>
+)
+const EmbeddedWrap = ({ children }: { children: ReactNode }) => <div className="mt-4 border-t border-line pt-3">{children}</div>

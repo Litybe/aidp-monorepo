@@ -36,7 +36,7 @@ export const PILL_TONE: Record<Tone, string> = {
   danger: 'text-err',
   muted: 'text-ink-muted',
   accent: 'text-accent',
-  violet: 'text-ink-muted',
+  violet: 'text-[#9a7fd6]',
 }
 
 export const DOT_TONE: Record<Tone, string> = {
@@ -45,7 +45,7 @@ export const DOT_TONE: Record<Tone, string> = {
   danger: 'bg-err',
   muted: 'bg-ink-faint',
   accent: 'bg-accent',
-  violet: 'bg-ink-muted',
+  violet: 'bg-[#9a7fd6]',
 }
 
 /** Conversation action buttons: unified with global Direction C buttons. */

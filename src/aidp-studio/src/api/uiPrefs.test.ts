@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mockApi } from '../test/harness'
-import { favoritesFirst, getUiPrefs, hydrateSessionAppearance, syncUiPrefs, moveProject, orderProjects, resetUiPrefs, setProjectOrder, setSessionAppearance, setSessionGroupMode, shiftProject, toggleFavoriteModel } from './uiPrefs'
+import { favoritesFirst, getUiPrefs, hydrateSessionAppearance, syncUiPrefs, moveProject, orderProjects, resetUiPrefs, setProjectOrder, setSessionAppearance, setSectionFolded, setSessionGroupMode, setSidebarWidth, shiftProject, toggleFavoriteModel } from './uiPrefs'
 
 beforeEach(() => {
   localStorage.clear()
@@ -9,7 +9,7 @@ beforeEach(() => {
 
 describe('uiPrefs store', () => {
   it('defaults, persists and reloads', () => {
-    expect(getUiPrefs().sessionGroupMode).toBe('status')
+    expect(getUiPrefs().sessionGroupMode).toBe('date')
     setSessionGroupMode('project')
     setProjectOrder(['b', 'a'])
     resetUiPrefs()
@@ -74,5 +74,17 @@ describe('daemon sync', () => {
   it('hydrates the session look from the daemon list', () => {
     hydrateSessionAppearance([{ id: 's1', color: 'rose', icon: null }, { id: 's2' }])
     expect(getUiPrefs().sessionAppearance).toEqual({ s1: { color: 'rose' } })
+  })
+
+  it('clamps and persists the sidebar width, keeps the date mode and fold state', () => {
+    setSidebarWidth(9999)
+    expect(getUiPrefs().sidebarWidth).toBe(420)
+    setSidebarWidth(50)
+    expect(getUiPrefs().sidebarWidth).toBe(200)
+    setSidebarWidth(300)
+    setSessionGroupMode('date')
+    setSectionFolded('date:older', false)
+    resetUiPrefs()
+    expect(getUiPrefs()).toMatchObject({ sidebarWidth: 300, sessionGroupMode: 'date', collapsedSections: { 'date:older': false } })
   })
 })
