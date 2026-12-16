@@ -6,13 +6,17 @@
 .PARAMETER Stop   arrête les processus de l'instance (ceux de .aidp-dev/dev.json seulement)
 .PARAMETER Status état des processus et des ports
 .PARAMETER Smoke  lance scripts/smoke.mjs sur l'instance en cours (captures dans .aidp-dev/smoke, résumé JSON sur stdout)
+.PARAMETER DaemonPort  port du daemon (3002) ; VitePort (5174) ; CdpPort (9222). Enregistrés dans dev.json : -Status et -Smoke reprennent ceux de l'instance en cours.
 #>
 param(
   [string]$Name,
   [string]$Path,
   [switch]$Stop,
   [switch]$Status,
-  [switch]$Smoke
+  [switch]$Smoke,
+  [int]$DaemonPort = 3002,
+  [int]$VitePort = 5174,
+  [int]$CdpPort = 9222
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -21,7 +25,7 @@ $Repo = Split-Path -Parent $PSScriptRoot
 $Root = 'W:/wt/aidp-dev'
 $ProdStudioModules = 'D:\AIDP\src\aidp-studio\node_modules'
 $GitCmd = 'D:\Program Files\Git\cmd'
-$Ports = [ordered]@{ daemon = 3002; vite = 5174; cdp = 9222 }
+$Ports = [ordered]@{ daemon = $DaemonPort; vite = $VitePort; cdp = $CdpPort }
 $env:PATH = "$GitCmd;" + $env:PATH
 
 function Run([string]$What, [scriptblock]$Cmd) {
@@ -73,6 +77,7 @@ function Alive($info) {
 if ($Status) {
   $info = ReadInfo
   if (-not $info) { Write-Host "Aucune instance dev pour $Wt"; exit 0 }
+  if ($info.ports) { $Ports = [ordered]@{ daemon = $info.ports.daemon; vite = $info.ports.vite; cdp = $info.ports.cdp } }
   $alive = Alive $info
   Write-Host "Instance '$($info.name)' ($($info.branch)) — $($info.path)"
   foreach ($k in 'daemon', 'vite', 'desk') { Write-Host ("  {0,-7} pid {1,-7} {2}" -f $k, $info.pids.$k, $(if ($alive[$k]) { 'actif' } else { 'arrêté' })) }
@@ -83,7 +88,7 @@ if ($Status) {
 if ($Smoke) {
   $info = ReadInfo
   if (-not $info) { throw "Aucune instance dev pour $Wt : lancer d'abord dev.ps1 sans option." }
-  & node (Join-Path $PSScriptRoot 'smoke.mjs') --port $Ports.cdp --out (Join-Path $DevDir 'smoke')
+  & node (Join-Path $PSScriptRoot 'smoke.mjs') --port $(if ($info.ports) { $info.ports.cdp } else { $Ports.cdp }) --out (Join-Path $DevDir 'smoke')
   exit $LASTEXITCODE
 }
 
