@@ -145,8 +145,8 @@ $files = Get-ChildItem $Stage -Recurse -File | Sort-Object FullName | ForEach-Ob
   }
 }
 $manifest = "$Out/manifest.json"
-[ordered]@{ version = $Ver; commit = $Commit; files = @($files) } | ConvertTo-Json -Depth 4 |
-  Set-Content $manifest -Encoding UTF8
+$manifestJson = [ordered]@{ version = $Ver; commit = $Commit; files = @($files) } | ConvertTo-Json -Depth 4
+[IO.File]::WriteAllText($manifest, $manifestJson, (New-Object Text.UTF8Encoding($false)))
 Copy-Item $manifest "$Stage/manifest.json"
 
 $Zip = "$Out/aidp-suite-$Tag-windows-x64.zip"
