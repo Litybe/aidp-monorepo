@@ -30,4 +30,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1 [-Bump m
 }
 ```
 
-`files` couvre tout le zip sauf `manifest.json` lui-même ; `path` relatif à la racine du zip, séparateur `/`.
+`files` couvre tout le zip sauf `manifest.json` lui-même ; `path` relatif à la racine du zip, séparateur `/`. Le fichier est écrit en UTF-8 sans BOM.
+
+## Flux de mise à jour (daemon + launcher + Studio)
+
+1. **Détection** (daemon) : `GET /api/update` lit la dernière release via `gh release view` (cache 1 h, thread dédié). Version plus récente que `CARGO_PKG_VERSION` : téléchargement immédiat.
+2. **Téléchargement** (daemon) : `gh release download` du `manifest.json` et du zip, extraction (`System32\tar.exe`) dans `<gateway_dir>/updates/<version>.tmp`, vérification taille + sha256 de chaque fichier du manifest, puis renommage en `<version>/`. Échec : dossier supprimé, état `error`.
+3. **Demande** (Studio → daemon) : bandeau « Nouvelle version X » ; `POST /api/update/apply {when: "idle"|"now"}` (loopback) re-vérifie le paquet et écrit `<gateway_dir>/updates/apply.json` `{version, dir, when, applying}`. Le daemon n'applique rien.
+4. **Application** (launcher, poll 2 s de `apply.json`) : `idle` attend `GET /api/update` → `idle: true` (aucun run, rien en file). Puis, seulement pour ce qui change (comparaison octet à octet) : arrêt desk et daemon (graceful), `aidp.exe`/`aidp-desk.exe` : `*.old` supprimé, courant renommé en `.old`, nouveau copié ; `studio/dist` copié dans `<ui_dir>.new`, courant renommé en `.old`, `.new` renommé. Relance daemon puis desk. `apply.json` supprimé.
+5. **Retour arrière** : le nouveau daemon doit répondre à `/api/update` avec `current == version` en 30 s ; sinon `.old` remis, services relancés, erreur écrite dans `updates/last-error.json` (lue par `GET /api/update`, état `error`).
+6. **Launcher** : remplacé en dernier (courant → `.old`, nouveau copié, relancé) puis l'ancien quitte sans arrêter les services ; le nouveau les ré-attache par les pidfiles (les job objects n'ont pas `KILL_ON_JOB_CLOSE`).
+
+Un `apply.json` avec `applying: true` trouvé au démarrage du launcher signale une installation interrompue : `last-error.json` est écrit, `apply.json` supprimé.
