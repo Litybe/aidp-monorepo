@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
 import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
@@ -19,7 +19,9 @@ import { DROP_EVENT, quotePath } from '../../desk/native'
 import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
-import { Markdown, renderInline } from '../issue/markdown'
+import { Markdown, renderInline, RunCommandContext } from '../issue/markdown'
+import { termAvailable } from '../terminals/deskTerm'
+import { runInSessionShell } from './sessionShell'
 import { ChatImage } from './ChatImage'
 import { QuestionForm } from '../issue/SessionPanel'
 import { groupByParent, useSessionStream } from '../issue/stream'
@@ -30,7 +32,7 @@ import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
 import { useIsWidePanel } from '../../lib/media'
-import { SessionSidePanel, SidePanelToggle, useSidePanelOpen } from './SessionSidePanel'
+import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
 import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel } from './SubagentsStatusPanel'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
@@ -793,6 +795,21 @@ export function SessionConversation({
   const [drawerOpen, setDrawerOpen] = useState(false)
   const panelOpen = isWidePanel ? desktopOpen : drawerOpen
   const togglePanel = () => (isWidePanel ? toggleDesktop() : setDrawerOpen((value) => !value))
+  const [panelTab, setPanelTab] = useState<PanelTab>('details')
+  const cwd = session?.workspace?.path ?? git?.worktreeRoot ?? undefined
+  // « Exécuter » on a shell block: open the panel on its Terminal tab, then type the command there (Desk only).
+  const runCommand = useCallback(
+    (command: string) => {
+      if (!cwd) return
+      setPanelTab('terminal')
+      if (isWidePanel) {
+        if (!desktopOpen) toggleDesktop()
+      } else setDrawerOpen(true)
+      void runInSessionShell(id, cwd, command).catch(() => undefined)
+    },
+    [cwd, id, isWidePanel, desktopOpen, toggleDesktop],
+  )
+  const canRun = termAvailable() && cwd !== undefined
   const [now, setNow] = useState(0)
   const hasActivity = (activity.data?.total ?? 0) > 0
   useEffect(() => {
@@ -831,6 +848,7 @@ export function SessionConversation({
   const grouped = groupByParent(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
   const blocks = blocksOf(grouped.roots)
   return (
+    <RunCommandContext.Provider value={canRun ? runCommand : null}>
     <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
         {compact ? null : (
@@ -1031,6 +1049,9 @@ export function SessionConversation({
             files={changes.data?.files ?? []}
             todos={plan}
             sessionId={id}
+            cwd={cwd}
+            tab={panelTab}
+            onTab={setPanelTab}
             drawer={!isWidePanel}
             onClose={() => setDrawerOpen(false)}
           />
@@ -1056,6 +1077,7 @@ export function SessionConversation({
         />
       ) : null}
     </div>
+    </RunCommandContext.Provider>
   )
 }
 
