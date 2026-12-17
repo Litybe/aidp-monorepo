@@ -95,6 +95,7 @@ impl App {
         app.status = app.services.all_status();
         app.refresh_git();
         crate::update_watch::spawn(app.cfg.clone(), app.services.clone(), app.tx.clone());
+        crate::auto_update::spawn(&cfg, app.tx.clone());
         let a = cfg.autostart.clone();
         app.job("Autostart", move |c, s, tx| {
             let mut first = true;
@@ -426,6 +427,10 @@ impl App {
             ui.checkbox(&mut d.autostart.web, "web");
             ui.checkbox(&mut d.autostart.desk, "desk");
         });
+        ui.checkbox(
+            &mut d.auto_update_on_start,
+            "Mettre à jour automatiquement au démarrage",
+        );
         if ui.button("Save settings").clicked() {
             self.draft.desk_args = crate::spec::split_args(&self.draft_args);
             match self.draft.save() {
