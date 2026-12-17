@@ -1,17 +1,21 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
+import type { SessionElement } from '../../api/generated/SessionElement'
 import type { SessionGit } from '../../api/generated/SessionGit'
-import type { SessionChangedFile } from '../../api/f1queries'
-import type { StreamLine } from '../../api/types'
+import { useSessionElements, type SessionChangedFile } from '../../api/f1queries'
+import type { SessionInfo, StreamLine } from '../../api/types'
 import { Icon } from '../../components/ui/Icon'
 import { clampPanelWidth, PANEL_MAX, PANEL_MIN, setSessionPanelWidth, useUiPrefs } from '../../api/uiPrefs'
 import { SBTN_ICON } from '../../components/ui/classes'
-import { ChatImage } from './ChatImage'
+import type { StreamState } from '../issue/stream'
+import { ElementPreview, openLink } from './ElementPreview'
 import { SessionBrowserPane } from './SessionBrowserPane'
+import { AgentCard, AutomationsSection, ElementsSection, SubagentsSection } from './SessionOverview'
 import { SessionTerminalPane } from './SessionTerminalPane'
 import { prRepoFromUrl } from '../diff/diffModel'
-import { activityLines, SessionCiBadge, SessionPrBadge } from './SessionStatus'
+import type { BackgroundRow, SubagentRow } from './SubagentsStatusPanel'
+import { SessionCiBadge, SessionPrBadge } from './SessionStatus'
 
 const STORAGE_KEY = 'aidp.sessionPanel'
 
@@ -48,7 +52,7 @@ function Section({ title, count, children }: { title: string; count?: number; ch
 export type PanelTab = 'details' | 'terminal' | 'browser'
 
 const TABS: readonly { id: PanelTab; label: string }[] = [
-  { id: 'details', label: 'Détails' },
+  { id: 'details', label: 'Vue d’ensemble' },
   { id: 'terminal', label: 'Terminal' },
   { id: 'browser', label: 'Navigateur' },
 ]
@@ -57,12 +61,10 @@ const NONE = <p className="text-ink-faint">Rien</p>
 
 const sign = (value: number | undefined, mark: string) => (value ? `${mark}${value}` : null)
 
-/** Right panel of a session: git and CI, activity, images, changed files. Inline >= 1280px, drawer below. */
+/** Right panel of a session: overview (agent, sub-agents, automations, elements), terminal, browser. Inline >= 1280px, drawer below. */
 export function SessionSidePanel({
   git,
-  activity,
   now,
-  lines,
   files,
   todos,
   sessionId,
@@ -71,11 +73,17 @@ export function SessionSidePanel({
   onTab,
   drawer = false,
   onClose,
+  session,
+  stream,
+  subagents = [],
+  background = [],
+  busy = false,
+  live = false,
 }: {
   git: SessionGit | undefined
-  activity: SessionActivity | undefined
+  activity?: SessionActivity | undefined
   now: number
-  lines: readonly StreamLine[]
+  lines?: readonly StreamLine[]
   files: readonly SessionChangedFile[]
   todos?: readonly { content: string; status: string }[] | undefined
   sessionId: string
@@ -85,10 +93,18 @@ export function SessionSidePanel({
   onTab?: (tab: PanelTab) => void
   drawer?: boolean
   onClose?: () => void
+  session?: SessionInfo
+  stream?: Pick<StreamState, 'model' | 'skills' | 'agents'>
+  subagents?: readonly SubagentRow[]
+  background?: readonly BackgroundRow[]
+  busy?: boolean
+  live?: boolean
 }) {
-  const images = [...new Set(lines.filter((line) => line.kind === 'image').map((line) => line.text))]
-  const running = activity ? activityLines(activity, now) : []
   const pr = git?.pr
+  const [previewed, setPreviewed] = useState<{ sessionId: string; element: SessionElement } | null>(null)
+  const preview = previewed?.sessionId === sessionId ? previewed.element : null
+  const elements = useSessionElements(sessionId, live)
+  const openElement = (element: SessionElement) => (element.kind === 'web' ? openLink(element.target) : setPreviewed({ sessionId, element }))
   const prefs = useUiPrefs()
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   const width = dragWidth ?? prefs.sessionPanelWidth ?? (tab === 'details' ? 320 : 544)
@@ -111,6 +127,10 @@ export function SessionSidePanel({
   ) : null
   const sections = (
     <>
+      {session && stream ? <AgentCard session={session} stream={stream} busy={busy} /> : null}
+      <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} />
+      <AutomationsSection />
+      <ElementsSection elements={elements.data ?? []} onOpen={openElement} />
       {todos && todos.length > 0 ? (
         <Section title="Plan" count={todos.filter((t) => t.status === 'completed').length}>
           <ul className="max-h-48 space-y-1 overflow-auto" aria-label="Plan de l'agent">
@@ -133,30 +153,6 @@ export function SessionSidePanel({
             </div>
             {git.ci && git.ci.failed.length > 0 ? <p className="text-err">Échec : {git.ci.failed.join(', ')}</p> : null}
             {pr?.blocked ? <p className="text-err">Bloquée : {pr.blockedReason ?? pr.mergeStateStatus}</p> : pr?.state === 'open' ? <p className="text-ink-faint">Mergeable : {pr.mergeable}</p> : null}
-          </div>
-        ) : (
-          NONE
-        )}
-      </Section>
-      <Section title="Activité" count={activity?.total ?? 0}>
-        {running.length > 0 ? (
-          <ul className="space-y-1">
-            {running.map((line, index) => (
-              <li key={index} className="break-words whitespace-pre-wrap">
-                {line}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-ink-faint">Rien en cours</p>
-        )}
-      </Section>
-      <Section title="Images" count={images.length}>
-        {images.length > 0 ? (
-          <div className="grid grid-cols-2 gap-2 [&_img]:max-h-32 [&_img]:max-w-full">
-            {images.map((path) => (
-              <ChatImage key={path} sessionId={sessionId} path={path} />
-            ))}
           </div>
         ) : (
           NONE
@@ -202,7 +198,7 @@ export function SessionSidePanel({
       </Section>
     </>
   )
-  const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} /></div> : tab === 'browser' ? <SessionBrowserPane /> : sections
+  const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} /></div> : tab === 'browser' ? <SessionBrowserPane /> : preview ? <ElementPreview sessionId={sessionId} element={preview} onClose={() => setPreviewed(null)} /> : sections
   if (drawer) {
     return (
       <div

@@ -1,19 +1,98 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mockApi, renderPage } from '../../test/harness'
 import { SessionSidePanel } from './SessionSidePanel'
 
+const base = { git: undefined, now: 0, files: [], sessionId: 's1' }
+const ELEMENTS = [
+  { kind: 'image', target: '/w/shot.png', name: 'shot.png', at: 30 },
+  { kind: 'file', target: '/w/notes.md', name: 'notes.md', at: 20 },
+  { kind: 'file', target: '/w/main.rs', name: 'main.rs', at: 10 },
+  { kind: 'web', target: 'https://example.com/pr/1', name: 'example.com', at: 5 },
+]
+const routes = {
+  'GET /sessions/s1/elements': { body: ELEMENTS },
+  'GET /automations': { body: [{ id: 'a1', name: 'nightly', enabled: true }, { id: 'a2', name: 'weekly', enabled: false }] },
+  'GET /hermes/cron': { body: [{ id: 'c1', name: 'watchdog', schedule: 'every 20m', enabled: true, state: 'scheduled' }] },
+}
+const show = (props: Partial<Parameters<typeof SessionSidePanel>[0]> = {}) => renderPage(() => <SessionSidePanel {...base} tab="details" onTab={() => {}} {...props} />)
+
+afterEach(() => vi.restoreAllMocks())
+
 describe('SessionSidePanel tabs', () => {
-  const base = { git: undefined, activity: undefined, now: 0, lines: [], files: [], sessionId: 's1' }
-  it('switches tabs and says why the terminal is unavailable outside Desk', () => {
+  it('switches tabs and says why the terminal is unavailable outside Desk', async () => {
+    mockApi(routes)
     const onTab = vi.fn()
-    const { rerender } = render(<SessionSidePanel {...base} tab="details" onTab={onTab} />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }))
+    const view = show({ onTab })
+    fireEvent.click(await screen.findByRole('tab', { name: 'Terminal' }))
     expect(onTab).toHaveBeenCalledWith('terminal')
-    rerender(<SessionSidePanel {...base} tab="terminal" onTab={onTab} cwd="C:/p" />)
-    expect(screen.getByText(/uniquement|que dans l'application AIDP Desk/)).toBeInTheDocument()
+    view.unmount()
+    renderPage(() => <SessionSidePanel {...base} tab="terminal" onTab={onTab} cwd="C:/p" />)
+    expect(await screen.findByText(/uniquement|que dans l'application AIDP Desk/)).toBeInTheDocument()
   })
-  it('shows the address bar of the browser tab with Google by default', () => {
-    render(<SessionSidePanel {...base} tab="browser" onTab={() => {}} />)
-    expect(screen.getByLabelText('Adresse')).toHaveValue('https://www.google.com')
+
+  it('shows the address bar of the browser tab with Google by default', async () => {
+    mockApi(routes)
+    renderPage(() => <SessionSidePanel {...base} tab="browser" onTab={() => {}} />)
+    expect(await screen.findByLabelText('Adresse')).toHaveValue('https://www.google.com')
+  })
+})
+
+describe('SessionSidePanel overview', () => {
+  it('toggles an automation, and lists the Hermes cron jobs without a switch', async () => {
+    const calls = mockApi({ ...routes, 'PUT /automations/a1': { body: {} } })
+    show()
+    fireEvent.click(await screen.findByRole('switch', { name: 'Désactiver nightly' }))
+    await waitFor(() => expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ enabled: false }))
+    expect(screen.getByRole('switch', { name: 'Activer weekly' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByText('watchdog')).toBeInTheDocument()
+    expect(screen.getAllByRole('switch')).toHaveLength(2)
+    expect(screen.getByText('Hermes · actif')).toBeInTheDocument()
+  })
+
+  it('filters the elements Tout / Fichiers / Web', async () => {
+    mockApi(routes)
+    show()
+    expect(await screen.findByText('main.rs')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Web/ }))
+    expect(screen.getByText('example.com')).toBeInTheDocument()
+    expect(screen.queryByText('main.rs')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Fichiers/ }))
+    expect(screen.queryByText('example.com')).toBeNull()
+    expect(screen.getByText('notes.md')).toBeInTheDocument()
+  })
+
+  it('previews a text file in the panel, and goes back', async () => {
+    mockApi({ ...routes, [`GET /sessions/s1/files/text?path=${encodeURIComponent('/w/main.rs')}`]: { text: 'fn main() {}' } })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: /main\.rs/ }))
+    expect(await screen.findByText('fn main() {}')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Fermer l’aperçu' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retour à la vue d’ensemble' }))
+    expect(await screen.findByText('notes.md')).toBeInTheDocument()
+  })
+
+  it('previews an image through the image route', async () => {
+    mockApi(routes)
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: /shot\.png/ }))
+    const image = await screen.findByAltText('shot.png')
+    expect(image.getAttribute('src')).toContain('/sessions/s1/files?path=')
+  })
+
+  it('says why a refused file has no preview', async () => {
+    mockApi({ ...routes, [`GET /sessions/s1/files/text?path=${encodeURIComponent('/w/notes.md')}`]: { status: 403, body: { error: 'outside', code: 'forbidden' } } })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: /notes\.md/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('hors des dossiers autorisés')
+  })
+
+  it('opens a web element outside the app instead of previewing it', async () => {
+    mockApi(routes)
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: /example\.com/ }))
+    await waitFor(() => expect(open).toHaveBeenCalledWith('https://example.com/pr/1', '_blank', 'noopener'))
+    expect(screen.queryByLabelText(/Aperçu de/)).toBeNull()
   })
 })
