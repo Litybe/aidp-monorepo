@@ -42,6 +42,7 @@ function SetVersion([string]$Path, [string]$Pattern, [string]$Version, [int]$Cou
 # --- a. worktree de release persistant ---
 if (-not (Test-Path "$Wt/.git")) {
   Run 'git fetch' { git fetch origin }
+  Run 'git worktree prune' { git worktree prune }
   Run 'création du worktree de release' { git worktree add --detach $Wt origin/main }
 }
 Set-Location $Wt
