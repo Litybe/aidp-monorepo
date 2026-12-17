@@ -267,7 +267,12 @@ impl Updater {
             .error
             .clone()
             .or_else(|| last_error.map(|failure| failure.error));
-        let state = match (&apply, inner.downloading, &error, downloaded) {
+        let state = match (
+            &apply,
+            inner.downloading || (inner.busy && !available),
+            &error,
+            downloaded,
+        ) {
             (Some(file), _, _, _) if file.applying => UpdateState::Applying,
             (Some(_), _, _, _) => UpdateState::Pending,
             (None, true, _, _) => UpdateState::Downloading,

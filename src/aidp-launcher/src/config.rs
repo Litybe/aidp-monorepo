@@ -45,6 +45,8 @@ pub struct Config {
     pub web_url: String,
     pub desk_args: Vec<String>,
     pub autostart: Autostart,
+    /// Checks for, downloads and queues an update once per launch.
+    pub auto_update_on_start: bool,
 }
 
 impl Default for Config {
@@ -65,6 +67,7 @@ impl Default for Config {
             web_url: "http://127.0.0.1:5173".into(),
             desk_args: vec!["--url".into(), "http://127.0.0.1:3001".into()],
             autostart: Autostart::default(),
+            auto_update_on_start: true,
         }
     }
 }
