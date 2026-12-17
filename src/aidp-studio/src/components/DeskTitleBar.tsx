@@ -2,17 +2,18 @@ import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { IS_DESK } from '../api/base'
 import { useChatSessions } from '../api/f1queries'
-import { deskWindow, dropTabAtCursor, listDeskWindows, onTabAttach, openInNewWindow, transferTab, type DeskWindowInfo } from '../desk/native'
+import { deskWindow, dropTabAtCursor, listDeskWindows, onTabAttach, onTabDragHover, openInNewWindow, tabDragEnd, tabDragStart, transferTab, type DeskWindowInfo } from '../desk/native'
 import {
   activateTab,
   attachTab,
   closeOthers,
   closeTab,
   detachTab,
+  dragEndAction,
+  dropBefore,
   followRoute,
   initialTabs,
   isSafeRoute,
-  leavesBar,
   moveTab,
   OPEN_TAB_EVENT,
   type DeskTab,
@@ -48,6 +49,10 @@ function DeskTabs() {
   const [state, setState] = useState<TabsState>(() => initialTabs(path, title))
   const [menu, setMenu] = useState<TabMenu | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
+  /** Where a dragged tab would land in this bar: before this tab (null: at the end). */
+  const [slot, setSlot] = useState<{ before: string | null } | null>(null)
+  /** Title of a tab another window is dragging over this one. */
+  const [ghost, setGhost] = useState<string | null>(null)
   const barRef = useRef<HTMLDivElement>(null)
 
   // The active tab shows the route the router is on (state derived from props, adjusted during render).
@@ -94,6 +99,7 @@ function DeskTabs() {
     let off: (() => void) | undefined
     let gone = false
     void onTabAttach((tab) => {
+      setGhost(null)
       if (isSafeRoute(tab.path)) openRoute(tab.path, String(tab.title ?? '').slice(0, 120) || pageTitle(tab.path.split('?')[0] ?? tab.path))
     }).then((fn) => (gone ? fn() : (off = fn)), () => undefined)
     return () => {
@@ -101,6 +107,16 @@ function DeskTabs() {
       off?.()
     }
   }, [openRoute])
+
+  useEffect(() => {
+    let off: (() => void) | undefined
+    let gone = false
+    void onTabDragHover((hover) => setGhost(hover.active ? hover.title || 'Onglet' : null)).then((fn) => (gone ? fn() : (off = fn)), () => undefined)
+    return () => {
+      gone = true
+      off?.()
+    }
+  }, [])
 
   useEffect(() => {
     if (!menu) return
@@ -158,10 +174,19 @@ function DeskTabs() {
 
   const onDragEnd = (event: DragEvent, id: string) => {
     setDragId(null)
+    setSlot(null)
+    void tabDragEnd().catch(() => undefined)
     const rect = barRef.current?.getBoundingClientRect()
-    if (!rect || state.tabs.length < 2) return
+    if (!rect) return
     const end = { x: event.clientX, y: event.clientY, dropEffect: event.dataTransfer.dropEffect }
-    if (leavesBar(end, rect, { width: window.innerWidth, height: window.innerHeight })) release(id, (tab) => dropTabAtCursor(tab.path, tab.title))
+    const action = dragEndAction(end, rect, { width: window.innerWidth, height: window.innerHeight })
+    // The shell checks the real cursor: onto another Desk window, or out of this one; '-' means the tab stays.
+    if (action !== 'stay') {
+      release(id, async (tab) => {
+        const target = await dropTabAtCursor(tab.path, tab.title, action === 'leave', state.tabs.length < 2)
+        if (target === '-') throw new Error('stay')
+      })
+    }
   }
 
   const menuTab = menu ? state.tabs.find((tab) => tab.id === menu.id) : undefined
@@ -173,12 +198,18 @@ function DeskTabs() {
         data-tab-ui
         role="tablist"
         aria-label="Onglets"
-        className="flex h-full min-w-0 items-stretch"
-        onDragOver={(event) => dragId && event.preventDefault()}
+        onDragOver={(event) => {
+          if (!dragId) return
+          event.preventDefault()
+          if (event.target === event.currentTarget) setSlot({ before: null })
+        }}
+        onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setSlot(null)}
         onDrop={() => {
           if (dragId) setState((current) => moveTab(current, dragId, null))
           setDragId(null)
+          setSlot(null)
         }}
+        className={`flex h-full min-w-0 items-stretch ${ghost !== null ? 'bg-accent-soft' : ''}`}
       >
         {state.tabs.map((tab) => {
           const active = tab.id === state.activeId
@@ -202,16 +233,29 @@ function DeskTabs() {
                 event.dataTransfer.setData('text/plain', tab.id)
                 event.dataTransfer.effectAllowed = 'move'
                 setDragId(tab.id)
+                void tabDragStart(tab.title).catch(() => undefined)
               }}
-              onDragOver={(event) => dragId && event.preventDefault()}
+              onDragOver={(event) => {
+                if (!dragId) return
+                event.preventDefault()
+                const box = event.currentTarget.getBoundingClientRect()
+                const before = dropBefore(state.tabs, tab.id, event.clientX, box.left, box.width)
+                setSlot((current) => (current?.before === before ? current : { before }))
+              }}
               onDrop={(event) => {
                 event.stopPropagation()
-                if (dragId) setState((current) => moveTab(current, dragId, tab.id))
+                if (dragId) {
+                  const box = event.currentTarget.getBoundingClientRect()
+                  const before = dropBefore(state.tabs, tab.id, event.clientX, box.left, box.width)
+                  setState((current) => moveTab(current, dragId, before))
+                }
                 setDragId(null)
+                setSlot(null)
               }}
               onDragEnd={(event) => onDragEnd(event, tab.id)}
-              className={`group/tab flex w-36 min-w-20 shrink cursor-default items-center gap-1 border-r border-line pr-1 pl-2.5 text-xs ${active ? 'bg-canvas text-ink shadow-[inset_0_-2px_0_var(--color-accent)]' : 'text-ink-muted hover:bg-raised hover:text-ink'} ${dragId === tab.id ? 'opacity-50' : ''}`}
+              className={`group/tab relative flex w-36 min-w-20 shrink cursor-default items-center gap-1 border-r border-line pr-1 pl-2.5 text-xs ${active ? 'bg-canvas text-ink shadow-[inset_0_-2px_0_var(--color-accent)]' : 'text-ink-muted hover:bg-raised hover:text-ink'} ${dragId === tab.id ? 'opacity-50' : ''}`}
             >
+              {slot && slot.before === tab.id ? <span aria-hidden="true" data-testid="drop-slot" className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-accent" /> : null}
               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
               <button
                 type="button"
@@ -228,6 +272,12 @@ function DeskTabs() {
             </div>
           )
         })}
+        {slot && slot.before === null ? <span aria-hidden="true" data-testid="drop-slot" className="pointer-events-none my-0 w-0.5 shrink-0 self-stretch bg-accent" /> : null}
+        {ghost !== null ? (
+          <div role="presentation" data-testid="ghost-tab" className="pointer-events-none flex w-36 min-w-20 shrink items-center border border-dashed border-accent pr-1 pl-2.5 text-xs text-ink-muted opacity-60">
+            <span className="min-w-0 flex-1 truncate">{ghost}</span>
+          </div>
+        ) : null}
       </div>
       <button type="button" data-tab-ui aria-label="Nouvel onglet" title="Nouvel onglet" onClick={() => openRoute('/', pageTitle('/'))} className="grid h-full w-8 shrink-0 place-items-center text-ink-muted hover:bg-raised hover:text-ink">
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M5 0v10M0 5h10" stroke="currentColor" strokeWidth="1.2" /></svg>
