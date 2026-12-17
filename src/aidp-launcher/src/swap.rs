@@ -182,18 +182,28 @@ pub fn swap_dir(source: &Path, target: &Path) -> io::Result<Option<Undo>> {
     clean_old(target);
     free_old(&old)?;
     let had_target = target.exists();
+    let mut restored = true;
     let installed = (|| {
         if had_target {
             rename_retry(target, &old)?;
         }
         rename_retry(&fresh, target).inspect_err(|_| {
             if had_target {
-                let _ = fs::rename(&old, target);
+                restored = rename_retry(&old, target).is_ok();
             }
         })
     })();
     if let Err(error) = installed {
         let _ = remove_any(&fresh);
+        if !restored {
+            return Err(io::Error::new(
+                error.kind(),
+                format!(
+                    "{error}; dossier d'origine NON restauré, sauvegarde : {}",
+                    old.display()
+                ),
+            ));
+        }
         return Err(error);
     }
     Ok(Some(Undo {
@@ -207,7 +217,12 @@ impl Undo {
     pub fn apply(&self) -> io::Result<()> {
         remove_any(&self.target)?;
         match &self.old {
-            Some(old) => fs::rename(old, &self.target),
+            Some(old) => rename_retry(old, &self.target).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("{error}; sauvegarde conservée : {}", old.display()),
+                )
+            }),
             None => Ok(()),
         }
     }
@@ -404,6 +419,40 @@ mod tests {
         clean_old(&folder);
         assert!(!with_suffix(&file, OLD_SUFFIX).exists());
         assert!(!with_suffix(&folder, OLD_SUFFIX).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_swap_succeeds_while_no_node_watcher_runs_on_the_parent() {
+        let dir = scratch();
+        let (source, target) = (dir.join("src"), dir.join("dist"));
+        put(&source.join("a.js"), "v2");
+        put(&target.join("a.js"), "v1");
+        let script = format!(
+            "require('fs').watch({:?},{{recursive:true}});setInterval(()=>{{}},1e6)",
+            dir.display().to_string()
+        );
+        let Ok(mut node) = std::process::Command::new("node")
+            .args(["-e", &script])
+            .spawn()
+        else {
+            return; // node absent: skipped
+        };
+        thread::sleep(Duration::from_millis(1500));
+        let blocked = rename_with(
+            &target,
+            &with_suffix(&target, OLD_SUFFIX),
+            3,
+            Duration::from_millis(10),
+        );
+        let _ = node.kill();
+        let _ = node.wait();
+        if blocked.is_ok() {
+            fs::rename(with_suffix(&target, OLD_SUFFIX), &target).unwrap();
+        }
+        swap_dir(&source, &target).unwrap().unwrap();
+        assert_eq!(read(&target.join("a.js")), "v2");
         fs::remove_dir_all(dir).unwrap();
     }
 }
