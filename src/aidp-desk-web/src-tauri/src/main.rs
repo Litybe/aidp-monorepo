@@ -2,11 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod browser;
+mod local_file;
 mod term;
 
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
@@ -314,23 +316,13 @@ fn window_under(cursor: (f64, f64), rects: &[(String, Rect)]) -> Option<&str> {
         .map(|(label, _)| label.as_str())
 }
 
-/// A tab dropped at the cursor: moved into the other Desk window under it, else opened in a new window there.
-/// Returns the label of the receiving window (empty for a new one).
-#[tauri::command]
-async fn drop_tab_at_cursor(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    path: String,
-    title: String,
-) -> Result<String, String> {
-    let cursor = app.cursor_position().map_err(|e| e.to_string())?;
-    let cursor = (cursor.x, cursor.y);
-    let rects: Vec<(String, Rect)> = app
-        .webview_windows()
+/// Visible, unminimised Desk windows other than `skip`, with their screen rectangles.
+fn desk_rects(app: &tauri::AppHandle, skip: &str) -> Vec<(String, Rect)> {
+    app.webview_windows()
         .into_iter()
         .filter(|(label, w)| {
             is_desk_label(label)
-                && label != window.label()
+                && label != skip
                 && w.is_visible().unwrap_or(false)
                 && !w.is_minimized().unwrap_or(false)
         })
@@ -338,13 +330,139 @@ async fn drop_tab_at_cursor(
             let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
             Some((label, (p.x, p.y, s.width, s.height)))
         })
-        .collect();
-    if let Some(target) = window_under(cursor, &rects) {
-        send_tab(&app, target, &path, &title)?;
-        return Ok(target.to_string());
+        .collect()
+}
+
+/// What a tab drag does when released.
+#[derive(Debug, PartialEq)]
+enum DropTarget {
+    /// Nothing: the tab stays in its window.
+    Stay,
+    /// Moved into this other Desk window.
+    Window(String),
+    /// Opened in a new window at the cursor.
+    New,
+}
+
+/// Where a released tab goes. `trusted`: the page's own coordinates said the drag left the bar; otherwise (a `none` drop
+/// effect at 0,0 on WebView2) only a cursor outside the source window counts. A lone tab never opens a new window.
+fn drop_target(
+    cursor: (f64, f64),
+    others: &[(String, Rect)],
+    source: Option<Rect>,
+    trusted: bool,
+    solo: bool,
+) -> DropTarget {
+    if let Some(label) = window_under(cursor, others) {
+        return DropTarget::Window(label.to_string());
     }
-    spawn_window(&app, &path, Some(cursor))?;
-    Ok(String::new())
+    let in_source = source.is_some_and(|r| window_under(cursor, &[(String::new(), r)]).is_some());
+    if solo || (!trusted && in_source) {
+        DropTarget::Stay
+    } else {
+        DropTarget::New
+    }
+}
+
+/// A tab dropped at the cursor: moved into the other Desk window under it, else opened in a new window there.
+/// Returns the label of the receiving window, `""` for a new one, `"-"` when the tab stays.
+#[tauri::command]
+async fn drop_tab_at_cursor(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    path: String,
+    title: String,
+    trusted: bool,
+    solo: bool,
+) -> Result<String, String> {
+    let cursor = app.cursor_position().map_err(|e| e.to_string())?;
+    let cursor = (cursor.x, cursor.y);
+    let source = match (window.outer_position(), window.outer_size()) {
+        (Ok(p), Ok(s)) => Some((p.x, p.y, s.width, s.height)),
+        _ => None,
+    };
+    match drop_target(
+        cursor,
+        &desk_rects(&app, window.label()),
+        source,
+        trusted,
+        solo,
+    ) {
+        DropTarget::Window(target) => {
+            send_tab(&app, &target, &path, &title)?;
+            Ok(target)
+        }
+        DropTarget::New => {
+            spawn_window(&app, &path, Some(cursor))?;
+            Ok(String::new())
+        }
+        DropTarget::Stay => Ok("-".into()),
+    }
+}
+
+/// Event the Desk window under a dragged tab receives (`{ active, title }`), to show a ghost tab.
+const TAB_DRAG_HOVER: &str = "aidp://tab-drag-hover";
+/// Safety stop of the hover watcher.
+const DRAG_WATCH_MAX: Duration = Duration::from_secs(30);
+const DRAG_WATCH_TICK: Duration = Duration::from_millis(60);
+
+#[derive(Serialize, Clone)]
+struct HoverPayload {
+    active: bool,
+    title: String,
+}
+
+/// Stop flag of the running hover watcher, if any.
+#[derive(Default)]
+struct TabDrag(Mutex<Option<Arc<AtomicBool>>>);
+
+fn stop_tab_drag(app: &tauri::AppHandle) {
+    if let Some(flag) = app.state::<TabDrag>().0.lock().ok().and_then(|mut g| g.take()) {
+        flag.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A tab drag starts: tells the Desk window under the cursor (not the source) to show a ghost tab until `tab_drag_end`.
+#[tauri::command]
+fn tab_drag_start(app: tauri::AppHandle, window: tauri::WebviewWindow, title: String) {
+    use tauri::Emitter;
+    stop_tab_drag(&app);
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = app.state::<TabDrag>().0.lock() {
+        *guard = Some(stop.clone());
+    }
+    let (source, title) = (window.label().to_string(), title.chars().take(120).collect::<String>());
+    std::thread::spawn(move || {
+        let emit = |label: &str, active: bool| {
+            let _ = app.emit_to(label, TAB_DRAG_HOVER, HoverPayload { active, title: title.clone() });
+        };
+        let mut last: Option<String> = None;
+        let started = std::time::Instant::now();
+        while !stop.load(Ordering::Relaxed) && started.elapsed() < DRAG_WATCH_MAX {
+            if let Ok(c) = app.cursor_position() {
+                let now = window_under((c.x, c.y), &desk_rects(&app, &source)).map(str::to_string);
+                if now != last {
+                    if let Some(old) = &last {
+                        emit(old, false);
+                    }
+                    if let Some(new) = &now {
+                        emit(new, true);
+                    }
+                    last = now;
+                }
+            }
+            std::thread::sleep(DRAG_WATCH_TICK);
+        }
+        if let Some(old) = &last {
+            emit(old, false);
+        }
+    });
+}
+
+/// The tab drag is over: stops the hover watcher (which clears the ghost tab).
+#[tauri::command]
+fn tab_drag_end(app: tauri::AppHandle) {
+    stop_tab_drag(&app);
 }
 
 fn main() {
@@ -367,6 +485,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(term::Terms::default())
+        .manage(TabDrag::default())
         .setup(|app| {
             // Built here (not in tauri.conf.json) to carry the navigation guard. The daemon's UI when it answers, else the embedded build.
             let daemon = live_daemon();
@@ -410,9 +529,12 @@ fn main() {
             browser::browser_resize,
             desk_info,
             open_window,
+            local_file::open_local_file,
             list_desk_windows,
             transfer_tab,
             drop_tab_at_cursor,
+            tab_drag_start,
+            tab_drag_end,
             term::term_close_all,
             term::term_open_local,
             term::term_open_remote,
@@ -527,6 +649,20 @@ mod tests {
         assert_eq!(super::window_under((1000.0, 0.0), &rects), None);
         assert!(super::is_desk_label("main") && super::is_desk_label("detached-3"));
         assert!(!super::is_desk_label("browser-1"));
+    }
+
+    #[test]
+    fn a_released_tab_stays_moves_or_opens_a_window() {
+        use super::DropTarget::{New, Stay, Window};
+        let others = vec![("detached-1".to_string(), (1100, 0, 500, 800))];
+        let source = Some((0, 0, 1000, 800));
+        let go = |c, trusted, solo| super::drop_target(c, &others, source, trusted, solo);
+        assert_eq!(go((1200.0, 10.0), false, false), Window("detached-1".into()));
+        assert_eq!(go((1200.0, 10.0), false, true), Window("detached-1".into()));
+        assert_eq!(go((500.0, 10.0), false, false), Stay);
+        assert_eq!(go((500.0, 10.0), true, false), New);
+        assert_eq!(go((3000.0, 10.0), false, false), New);
+        assert_eq!(go((3000.0, 10.0), false, true), Stay);
     }
 
     #[test]

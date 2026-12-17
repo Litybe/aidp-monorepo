@@ -1000,6 +1000,22 @@ Serves one local image of a session chat (`session_images.rs`), with its content
 
 Session event `{kind: "image", toolUseId?, mediaType, path, parentToolUseId?}` (SSE stream and `.events.jsonl`; never base64). Raised after a `tool_result` or `text` event for: base64 image blocks of the tool output (Claude stream-json `{type:"image", source:{type:"base64"}}`, MCP `{type:"image", data, mimeType}`, Hermes ACP image content), written to the images folder as `<sha256>.<ext>` and replaced by `[image]` in the `tool_result` `content`; and existing local image files cited in the text (`D:.png`, `C:/x.webp`, `![alt](path)`, `MEDIA:path`). Antigravity/Gemini tool results are plain strings: only cited paths are detected. Images dropped from the events window on resume are not replayed from provider transcripts.
 
+### `GET /api/sessions/:id/files/text?path=<abs>`
+
+Text preview of one file of a session (`session_text_files.rs`), `text/plain; charset=utf-8`. Same confinement as the image route (absolute, no `..`, regular file under the images folder, the session `cwd`, the vault, a registered project) plus the session's attachments folder `<sessions dir>/<id>.uploads/`. Refused with `403`: anything under `.git`, `.env*` files, `pem key pfx p12` files and image files. `400` relative path, `404` unknown session or file, `413` above 512 KiB, `415` when the file is not valid UTF-8.
+
+### `GET /api/sessions/:id/elements`
+
+What the session touched, aggregated from its recorded events and its attachments folder, deduplicated by target and sorted by recency (most recent first), at most 200. Bare array of `{ kind: "file" | "image" | "web" | "attachment", target, name, at }`: `target` is an absolute path or a URL, `name` the file name or the link host, `at` the epoch milliseconds of the last touch (`null` when unknown). Sources: `file_path`, `path` and `notebook_path` of tool inputs (relative ones resolve against the session `cwd`; directory tools such as `Grep` and `Glob` are skipped), `url` of tool inputs, `image` events, `http(s)` links and absolute image paths cited in the agent texts, and the files of `<id>.uploads/` (kind `attachment`, `at` = file mtime). `404` unknown session.
+
+### `GET /api/hermes/cron`
+
+Read-only list of the Hermes scheduled jobs, read from `%LOCALAPPDATA%/hermes/cron/jobs.json` (else `~/.hermes/cron/jobs.json`). Bare array of `{ id, name, schedule, enabled, state, nextRunAt, lastRunAt, lastStatus }`; the prompt and every other job field are never returned. Empty when Hermes has no cron store. The daemon never writes the store itself: Hermes owns its scheduler state.
+
+### `PUT /api/hermes/cron/:id`
+
+Body `{ "enabled": bool }`. Runs `hermes cron resume <id>` (`true`) or `hermes cron pause <id>` (`false`) without a shell, 15 s timeout; the binary is `AIDP_HERMES_BIN` (absolute path) else `hermes` from `PATH`. Reply: the job reread from the store (same shape as the list). `400` invalid id (only `[A-Za-z0-9_.-]`, at most 128, never starting with `-`) or `enabled` not a boolean; `404` unknown job; `502` the command failed (stderr as message); `503` no `hermes` binary; `504` timeout.
+
 ### `GET /api/sessions/:id/changes — Lot 2a`
 
 Git/GitHub state for the session's `cwd` (`changes.rs`). `404` on an unknown id.

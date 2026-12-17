@@ -186,7 +186,7 @@ impl SessionManager {
             bytes.len() <= MAX_UPLOAD_BYTES,
             "file exceeds {MAX_UPLOAD_BYTES} bytes"
         );
-        let dir = self.dir.join(format!("{id}.uploads"));
+        let dir = self.uploads_dir(id);
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(sanitize_filename(filename));
         std::fs::write(&path, bytes)?;

@@ -321,7 +321,8 @@ describe('SessionPage', () => {
     emit(recorded({ kind: 'text', text: 'Bonjour !' }))
     expect(await screen.findByText('Bonjour !')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Arrêter' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Interrompre' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }))
+    expect(screen.queryByRole('button', { name: 'Interrompre' })).toBeNull()
     fireEvent.change(screen.getByLabelText('Message à Claude'), { target: { value: ' Et ensuite ? ' } })
     expect(screen.getByRole('button', { name: 'Envoyer' })).toHaveAttribute('title', 'Envoyer')
     fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
@@ -360,6 +361,31 @@ describe('SessionPage', () => {
     open(session({ status: 'done' }))
     await screen.findByLabelText('Message à Claude')
     expect(screen.queryByRole('button', { name: 'Terminer' })).toBeNull()
+  })
+
+  describe('on a phone', () => {
+    const phone = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 767'), media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+
+    it('keeps Terminer in the ⋮ menu, with its confirmation, and no Interrompre in the header', async () => {
+      phone()
+      const calls = open(session({}))
+      await screen.findByLabelText('Message à Claude')
+      expect(screen.queryByRole('button', { name: 'Terminer' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Interrompre' })).toBeNull()
+      expect(screen.getByRole('status', { name: 'En cours' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }))
+      expect(screen.getByRole('menuitem', { name: 'Panneau de session' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Terminer' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Oui, confirmer' }))
+      await waitFor(() => expect(calls.some((call) => call.path === '/sessions/s1/cancel')).toBe(true))
+    })
+
+    it('stops the turn from the composer', async () => {
+      phone()
+      const calls = open(session({}))
+      fireEvent.click(await screen.findByRole('button', { name: 'Arrêter' }))
+      await waitFor(() => expect(calls.some((call) => call.path === '/sessions/s1/interrupt')).toBe(true))
+    })
   })
 
   it('answers a tool permission prompt', async () => {

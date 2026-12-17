@@ -14,6 +14,7 @@ pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// Most images one text can raise.
 const MAX_REFS: usize = 8;
 const PLACEHOLDER: &str = "[image]";
+const NOT_AN_IMAGE: &str = "not an image file";
 
 /// An image the provider sent inline.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,11 +163,23 @@ pub enum Refusal {
     Forbidden(&'static str),
     NotFound,
     TooLarge,
+    Unsupported(&'static str),
 }
 
 /// The canonical image file `raw` names, when it is absolute, free of `..`, an image extension,
 /// an existing regular file and under one of `roots`.
 pub fn guard_image_path(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, Refusal> {
+    guard_path(raw, roots, |name| path_mime(name).is_some(), NOT_AN_IMAGE)
+}
+
+/// The canonical file `raw` names, when it is absolute, free of `..`, accepted by `accepts`
+/// (before and after symlink resolution), an existing regular file and under one of `roots`.
+pub fn guard_path(
+    raw: &str,
+    roots: &[PathBuf],
+    accepts: fn(&str) -> bool,
+    refusal_reason: &'static str,
+) -> Result<PathBuf, Refusal> {
     let path = Path::new(raw);
     if !path.is_absolute() {
         return Err(Refusal::BadRequest("path must be absolute"));
@@ -174,8 +187,8 @@ pub fn guard_image_path(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, Refusal
     if path.components().any(|part| part == Component::ParentDir) {
         return Err(Refusal::Forbidden("path must not contain `..`"));
     }
-    if path_mime(raw).is_none() {
-        return Err(Refusal::Forbidden("not an image file"));
+    if !accepts(raw) {
+        return Err(Refusal::Forbidden(refusal_reason));
     }
     let resolved = std::fs::canonicalize(path)
         .ok()
@@ -194,8 +207,8 @@ pub fn guard_image_path(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, Refusal
     if !inside {
         return Err(Refusal::Forbidden("path is outside the allowed roots"));
     }
-    if path_mime(&plain.to_string_lossy()).is_none() {
-        return Err(Refusal::Forbidden("not an image file"));
+    if !accepts(&plain.to_string_lossy()) {
+        return Err(Refusal::Forbidden(refusal_reason));
     }
     Ok(plain)
 }

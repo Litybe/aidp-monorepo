@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activateTab, attachTab, closeOthers, closeTab, detachTab, followRoute, initialTabs, isSafeRoute, leavesBar, moveTab, openTab, type TabsState } from './tabs'
+import { activateTab, attachTab, closeOthers, closeTab, detachTab, followRoute, initialTabs, isSafeRoute, dragEndAction, dropBefore, moveTab, openTab, type TabsState } from './tabs'
 
 const paths = (state: TabsState) => state.tabs.map((tab) => tab.path)
 const idAt = (state: TabsState, index: number): string => {
@@ -79,12 +79,22 @@ describe('desk tabs', () => {
   it('detects a drag that leaves the bar', () => {
     const bar = { top: 0, bottom: 32 }
     const view = { width: 1000, height: 700 }
-    expect(leavesBar({ x: 300, y: 20, dropEffect: 'move' }, bar, view)).toBe(false)
-    expect(leavesBar({ x: 300, y: 70, dropEffect: 'none' }, bar, view)).toBe(false)
-    expect(leavesBar({ x: 300, y: 80, dropEffect: 'none' }, bar, view)).toBe(true)
-    expect(leavesBar({ x: 1200, y: 10, dropEffect: 'none' }, bar, view)).toBe(true)
-    expect(leavesBar({ x: -5, y: 10, dropEffect: 'none' }, bar, view)).toBe(true)
-    expect(leavesBar({ x: 0, y: 0, dropEffect: 'none' }, bar, view)).toBe(false)
+    expect(dragEndAction({ x: 300, y: 20, dropEffect: 'move' }, bar, view)).toBe('stay')
+    expect(dragEndAction({ x: 300, y: 70, dropEffect: 'none' }, bar, view)).toBe('stay')
+    expect(dragEndAction({ x: 300, y: 80, dropEffect: 'none' }, bar, view)).toBe('leave')
+    expect(dragEndAction({ x: 1200, y: 10, dropEffect: 'none' }, bar, view)).toBe('leave')
+    expect(dragEndAction({ x: -5, y: 10, dropEffect: 'none' }, bar, view)).toBe('leave')
+    // WebView2 outside the window: none at 0,0, the shell checks the real cursor
+    expect(dragEndAction({ x: 0, y: 0, dropEffect: 'none' }, bar, view)).toBe('probe')
+  })
+
+  it('finds the tab a dragged tab lands before', () => {
+    const tabs = three().tabs
+    const [a, b, c] = tabs.map((tab) => tab.id)
+    expect(dropBefore(tabs, b!, 110, 100, 100)).toBe(b)
+    expect(dropBefore(tabs, b!, 160, 100, 100)).toBe(c)
+    expect(dropBefore(tabs, c!, 260, 200, 100)).toBeNull()
+    expect(dropBefore(tabs, a!, 5, 0, 100)).toBe(a)
   })
 
   it('accepts only in-app routes from outside', () => {

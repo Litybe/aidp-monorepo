@@ -1,6 +1,11 @@
 import { keepPreviousData, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { isNotFound } from './actions'
+import { authFetch } from './auth'
+import { apiBase } from './base'
+import { ApiError } from './client'
+import type { HermesCronJob } from './generated/HermesCronJob'
+import type { SessionElement } from './generated/SessionElement'
 import type { LaunchDefaults } from './generated/LaunchDefaults'
 import type { SessionActivity } from './generated/SessionActivity'
 import type { SessionCheckpointsResponse } from './generated/SessionCheckpointsResponse'
@@ -418,6 +423,58 @@ export function useWorktrees() {
   return useQuery({
     queryKey: queryKeys.worktrees,
     queryFn: ({ signal }) => apiGet<WorktreeRow[]>('/worktrees', signal),
+    ...NO_RETRY,
+  })
+}
+
+/** Files, images, links and attachments the session touched, newest first (aggregated by the daemon), refreshed every 10 s while live. */
+export function useSessionElements(id: string, live: boolean) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'elements'] as const,
+    queryFn: ({ signal }) => apiGet<SessionElement[]>(`/sessions/${encodeURIComponent(id)}/elements`, signal),
+    // eslint-disable-next-line no-restricted-syntax -- the daemon pushes no event when a tool touches a file
+    refetchInterval: live ? 10_000 : false,
+    ...NO_RETRY,
+  })
+}
+
+/** The text of one file of a session (`GET /sessions/:id/files/text`); refusals (403, 413, 415) surface as the query error. */
+export function useSessionFileText(id: string, path: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'file-text', path] as const,
+    queryFn: async ({ signal }) => {
+      const response = await authFetch(`${apiBase()}/sessions/${encodeURIComponent(id)}/files/text?path=${encodeURIComponent(path)}`, { signal })
+      if (!response.ok) throw new ApiError('http', `HTTP ${response.status}`, response.status)
+      return response.text()
+    },
+    enabled,
+    ...NO_RETRY,
+  })
+}
+
+export interface AutomationItem {
+  id: string
+  name: string
+  enabled: boolean
+  nextRunAt?: string | null
+}
+
+/** The daemon automations (`GET /automations`); an SSE `automation.*` event refreshes them. */
+export function useAutomations() {
+  return useQuery({
+    queryKey: queryKeys.automations,
+    queryFn: ({ signal }) => apiGet<AutomationItem[]>('/automations', signal),
+    ...NO_RETRY,
+  })
+}
+
+export const HERMES_CRON_KEY = ['hermes', 'cron'] as const
+
+/** The Hermes scheduled jobs (`GET /hermes/cron`; `PUT /hermes/cron/:id` pauses or resumes). */
+export function useHermesCron() {
+  return useQuery({
+    queryKey: HERMES_CRON_KEY,
+    queryFn: ({ signal }) => apiGet<HermesCronJob[]>('/hermes/cron', signal),
     ...NO_RETRY,
   })
 }

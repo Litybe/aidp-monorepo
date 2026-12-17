@@ -6,7 +6,6 @@ import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionCh
 import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
 import type { RewindMode } from '../../api/generated/RewindMode'
 import type { RewindResponse } from '../../api/generated/RewindResponse'
-import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
 import type { SessionCheckpointsResponse } from '../../api/generated/SessionCheckpointsResponse'
 import type { SetModeResponse } from '../../api/generated/SetModeResponse'
@@ -31,10 +30,12 @@ import { SessionTerminal } from './SessionTerminal'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
-import { useIsWidePanel } from '../../lib/media'
+import { useIsMobile, useIsWidePanel } from '../../lib/media'
+import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
 import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel } from './SubagentsStatusPanel'
-import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
+import { SessionStateLabel } from './SessionStatus'
+import { SessionTray } from './SessionTray'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 import { insertMention, mentionTokenAt } from './mentionFiles'
 import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
@@ -82,7 +83,7 @@ export function PermissionPrompt({ sessionId, question, detail }: { sessionId: s
 }
 
 /** The conversation column: 1100 px at most, centred. */
-const COLUMN = 'mx-auto w-full max-w-[1100px] px-4 min-[900px]:px-5'
+const COLUMN = 'mx-auto w-full max-w-[1100px] px-4 max-md:px-3 min-[900px]:px-5'
 
 /** What the feed shows: one line, or a run of two or more plain tool calls folded together. */
 type Block = { type: 'line'; line: StreamLine } | { type: 'tools'; items: { line: StreamLine; tool: ToolCall }[] }
@@ -197,21 +198,11 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
  * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
-function Composer({ git, sessionId, status, agent, model, effort, permissionMode, canPlan, busy, onStop, onSwitchSession, onPending, onSettled }: { git: SessionGit | undefined; sessionId: string; status: string; agent: string; model: string | null; effort: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
+function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const replyable = canReply(status)
-  const isPlan = permissionMode === 'plan'
-  const switchMode = useApiAction((mode: 'plan' | 'build') =>
-    apiPost<SetModeResponse>(routes.sessionMode(sessionId), { mode }).then((res) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
-      void queryClient.invalidateQueries({ queryKey: f1Keys.session(sessionId) })
-      if (res.sessionId !== sessionId) {
-        if (onSwitchSession) onSwitchSession(res.sessionId)
-        else return navigate({ to: '/sessions/$id', params: { id: res.sessionId } })
-      }
-    }),
-  )
+  const mobile = useIsMobile()
   const [text, setText] = useState(() => readComposerDraft(sessionId) ?? '')
   useEffect(() => clearComposerDraft(sessionId), [sessionId])
   const box = useRef<HTMLTextAreaElement>(null)
@@ -362,7 +353,7 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
   const stopping = replyable && busy && text.trim() === '' && files.length === 0 && links.length === 0
   return (
     <form
-      className={`@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5 ${dragOver ? 'bg-accent/10' : ''}`}
+      className={`@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] max-md:px-2 max-md:pt-1 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))] min-[900px]:px-5 ${dragOver ? 'bg-accent/10' : ''}`}
       onDragOver={(event) => {
         if (!replyable || !event.dataTransfer.types.includes('Files')) return
         event.preventDefault()
@@ -423,14 +414,7 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
             </li>
           </ul>
         ) : null}
-        {git?.branch || git?.pr ? (
-          <div aria-label="Contexte git" className="flex min-w-0 items-center gap-2 px-2 pb-0.5 text-xs text-ink-muted">
-            <Icon name="branch" size={14} className="shrink-0 text-ok" />
-            {git.branch ? <span className="min-w-0 truncate font-medium text-ink">{git.branch}</span> : null}
-            {git.pr ? <span className="shrink-0 font-mono text-accent">#{git.pr.number}</span> : null}
-          </div>
-        ) : null}
-        <div className="rounded-2xl border border-line bg-card transition-colors duration-120 focus-within:border-accent">
+        <div className="rounded-2xl border border-line bg-card transition-colors duration-120 focus-within:border-accent max-md:rounded-3xl">
           {files.length > 0 || links.length > 0 ? (
             <ul className="flex flex-wrap gap-1.5 px-2 pt-2" aria-label="Pièces jointes">
               {links.map((url) => (
@@ -453,9 +437,9 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
               ))}
             </ul>
           ) : null}
-          <div className="flex flex-wrap items-end gap-1.5 px-1.5 py-1.5">
+          <div className="flex flex-wrap items-end gap-1.5 px-1.5 py-1.5 max-md:px-2 max-md:pt-2.5 max-md:pb-2">
             {replyable ? (
-              <div ref={attachRoot} className="relative shrink-0">
+              <div ref={attachRoot} className="relative shrink-0 max-md:order-2">
                 <input
                   ref={imageInput}
                   type="file"
@@ -483,7 +467,7 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
                   aria-haspopup="menu"
                   aria-expanded={attachOpen}
                   title="Ajouter une image, un fichier ou un lien"
-                  className="flex size-9 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-raised hover:text-ink pointer-coarse:size-11"
+                  className="flex size-9 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-raised hover:text-ink max-md:size-10 max-md:bg-raised pointer-coarse:size-11"
                   onClick={() => {
                     setAttachOpen((value) => !value)
                     setLinkMode(false)
@@ -541,10 +525,10 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
           <textarea
             ref={box}
             aria-label={`Message à ${agent}`}
-            className="block max-h-[11.5rem] min-h-9 min-w-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px]"
+            className="block max-h-[11.5rem] min-h-9 min-w-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px] max-md:order-1 max-md:min-w-0 max-md:basis-full"
             rows={1}
             disabled={!replyable}
-            placeholder={replyable ? (busy ? 'Ajouter une consigne : elle sera mise en file d’attente' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
+            placeholder={replyable ? (busy ? (mobile ? 'Ajouter une consigne…' : 'Ajouter une consigne : elle sera mise en file d’attente') : mobile ? 'Écrire un message…' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
             value={text}
             onChange={(event) => {
               setText(event.target.value)
@@ -581,8 +565,9 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
               }
             }}
           />
-            <div className="ml-auto flex max-w-full min-w-0 items-center gap-1 pb-0.5">
+            <div className="ml-auto flex max-w-full min-w-0 items-center gap-1 pb-0.5 max-md:order-2 max-md:flex-1 max-md:pb-0">
             {modelChoices.length > 0 ? (
+              <div className="min-w-0 max-md:mr-auto">
               <ModelEffortPicker
                 choices={modelChoices}
                 modelId={currentChoice ? currentChoice.id : null}
@@ -593,10 +578,11 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
                 onChangeModel={(id) => changeModel({ model: id })}
                 onChangeEffort={(level) => changeModel({ effort: level })}
               />
+              </div>
             ) : null}
               {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
             {stopping ? (
-              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 pointer-coarse:size-11`} onClick={onStop}>
+              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11`} onClick={onStop}>
                 <Icon name="stop" size={16} className="fill-current" />
               </button>
             ) : (
@@ -604,7 +590,7 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
                 type="submit"
                 aria-label="Envoyer"
                 title="Envoyer"
-                className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 pointer-coarse:size-11`}
+                className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11`}
                 disabled={!replyable || (text.trim() === '' && files.length === 0 && links.length === 0)}
               >
                 <Icon name="arrowUp" size={16} />
@@ -612,9 +598,8 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
             )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-1">
+          <div className={`flex flex-wrap items-center gap-1 border-t border-line px-2 py-1 ${mobile && !(replyable && canCompact) && !(model && !currentChoice) ? 'hidden' : ''}`}>
             <span className="flex min-w-0 items-center gap-2 px-1 text-xs text-ink-muted">
-              <AgentId id={agent} />
               {model && !currentChoice ? <span className="truncate">{model}</span> : null}
             </span>
             {replyable && canCompact ? (
@@ -628,31 +613,6 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
                 /compact
               </button>
             ) : null}
-            <div role="group" aria-label="Mode Plan ou Build" className="inline-flex rounded-sm border border-line bg-canvas p-0.5">
-              <button
-                type="button"
-                aria-pressed={!isPlan}
-                disabled={busy || switchMode.feedback.pending}
-                className={`h-6 rounded-xs px-2 text-[11px] font-medium pointer-coarse:h-10 pointer-coarse:min-w-11 ${!isPlan ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
-                onClick={() => {
-                  if (isPlan) switchMode.run('build')
-                }}
-              >
-                Build
-              </button>
-              <button
-                type="button"
-                aria-pressed={isPlan}
-                disabled={!canPlan || busy || switchMode.feedback.pending}
-                title={canPlan ? 'Planifier sans modifier les fichiers' : 'Mode Plan non disponible pour ce fournisseur'}
-                className={`h-6 rounded-xs px-2 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:h-10 pointer-coarse:min-w-11 ${isPlan ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
-                onClick={() => {
-                  if (!isPlan) switchMode.run('plan')
-                }}
-              >
-                Plan
-              </button>
-            </div>
             <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint @max-[56rem]:hidden pointer-coarse:hidden">
               <span><kbd>⏎</kbd> envoyer</span>
               <span><kbd>⇧⏎</kbd> ligne</span>
@@ -662,7 +622,6 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
           </div>
         </div>
         <FeedbackLine feedback={reply.feedback} />
-        <FeedbackLine feedback={switchMode.feedback} />
       </div>
     </form>
   )
@@ -799,10 +758,10 @@ export function SessionConversation({
   const [rewindTarget, setRewindTarget] = useState<SessionCheckpoint | null>(null)
   const [rewindNote, setRewindNote] = useState<string | null>(null)
   const session = info.data
-  const launchDefaults = useLaunchDefaults(session?.provider || undefined).data
   const activity = useSessionActivity(id, isLive(session?.status))
   const changes = useSessionChanges(id, isLive(session?.status))
   const isWidePanel = useIsWidePanel()
+  const mobile = useIsMobile()
   const [desktopOpen, toggleDesktop] = useSidePanelOpen()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const panelOpen = isWidePanel ? desktopOpen : drawerOpen
@@ -854,14 +813,28 @@ export function SessionConversation({
   const busy = canReply(session.status) && !questions && !stream.turnEnded
   const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'
   const isPlanMode = activeMode === 'plan'
-  const canPlan = launchDefaults ? launchDefaults.permissionModes.includes('plan') : session.provider !== 'hermes' && session.provider !== 'antigravity'
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
-  const hasMeta = Boolean(git?.branch || git?.ci || git?.pr) || hasActivity
   const grouped = groupByParent(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
   const blocks = blocksOf(grouped.roots)
   return (
     <RunCommandContext.Provider value={canRun ? runCommand : null}>
     <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
+      {mobile && !compact ? (
+        <SessionMobileHeader
+          session={session}
+          git={git}
+          activity={activity.data}
+          now={now}
+          busy={busy}
+          panelOpen={panelOpen}
+          onTogglePanel={togglePanel}
+          onResume={() => resume.run()}
+          resuming={resume.feedback.pending}
+          onCancel={() => cancel.run()}
+          cancelling={cancel.feedback.pending}
+          agent={<AgentInfo session={session} stream={stream} />}
+        />
+      ) : (
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
         {compact ? null : (
           <Link to="/sessions" className={`${SBTN_ICON} -ml-1`} aria-label="Retour aux sessions" title="Retour aux sessions">
@@ -869,35 +842,19 @@ export function SessionConversation({
           </Link>
         )}
         <h1 className="max-w-full min-w-0 flex-1 truncate max-sm:min-w-[14ch] text-base leading-6 font-semibold text-ink min-[900px]:max-w-[34ch] min-[900px]:flex-none min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
-        {hasMeta ? (
-          <div className="order-last flex min-h-7 min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-3 pb-1 min-[900px]:order-none min-[900px]:flex-1 min-[900px]:basis-auto min-[900px]:pb-0">
-            {git?.branch ? <SessionGitChips git={git} /> : null}
-            <div className="flex flex-wrap items-center gap-2 min-[900px]:ml-auto">
-              {git?.ci ? <SessionCiBadge ci={git.ci} /> : null}
-              {git?.pr ? <SessionPrBadge pr={git.pr} /> : null}
-              <SessionActivityBadge activity={activity.data} now={now} />
-            </div>
-          </div>
-        ) : (
-          <div className="min-[900px]:flex-1" />
-        )}
+        <div className="min-[900px]:flex-1" />
         <SessionStateLabel status={session.status} />
         {compact ? null : <SidePanelToggle open={panelOpen} onToggle={togglePanel} />}
-        {busy ? (
-          <button type="button" className={SBTN_SECONDARY} aria-label="Interrompre" title="Interrompre" disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
-            <Icon name="pause" size={16} />
-            <span className="max-sm:sr-only">Interrompre</span>
-          </button>
-        ) : null}
         {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
-          <button type="button" className={SBTN_SECONDARY} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run()}>
+          <button type="button" className={SBTN_ICON} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run()}>
             <Icon name="play" size={16} />
-            <span className="max-sm:sr-only">Reprendre</span>
           </button>
         ) : null}
         {isCancellable(session.status) ? (
           <ActionButton
-            icon="power"
+            icon="check"
+            iconOnly
+            dense
             label="Terminer"
             tone="quiet"
             confirm="Terminer cette session ?"
@@ -911,10 +868,11 @@ export function SessionConversation({
           </button>
         ) : null}
       </header>
+      )}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
       <div className={`${COLUMN} shrink-0`}>
-        <AgentInfo session={session} stream={stream} />
+        {(mobile && !compact) || (!compact && panelOpen) ? null : <AgentInfo session={session} stream={stream} />}
         {(compact || !panelOpen) && plan ? (
           <details open className="mb-2 rounded-sm border border-line bg-card px-3 py-2" aria-label="Plan">
             <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted pointer-coarse:py-3.5">
@@ -940,7 +898,7 @@ export function SessionConversation({
           following.current = element.scrollHeight - element.scrollTop - element.clientHeight <= FOLLOW_SLACK_PX
         }}
       >
-        <div className={`${COLUMN} pt-4 pb-8`}>
+        <div className={`${COLUMN} pt-4 pb-8 max-md:pt-2 max-md:pb-4`}>
           <ol className="flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
             {(() => {
               let userTurn = 0
@@ -1044,20 +1002,22 @@ export function SessionConversation({
         <FeedbackLine feedback={interrupt.feedback} />
         <FeedbackLine feedback={fork.feedback} />
       </div>
-      {subagents.length > 0 || background.length > 0 ? (
-        <div className="shrink-0 space-y-0.5 px-4 pt-1 min-[900px]:px-5">
-          <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} />
-          <BackgroundPanel rows={background} />
-        </div>
-      ) : null}
-      <Composer key={id} git={git} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      {mobile ? (
+        subagents.length > 0 || background.length > 0 ? (
+          <div className="shrink-0 space-y-0.5 px-4 pt-1 min-[900px]:px-5">
+            <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} />
+            <BackgroundPanel rows={background} />
+          </div>
+        ) : null
+      ) : (
+        <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} />
+      )}
+      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel
             git={git}
-            activity={activity.data}
             now={now}
-            lines={stream.lines}
             files={changes.data?.files ?? []}
             todos={plan}
             sessionId={id}
@@ -1066,6 +1026,12 @@ export function SessionConversation({
             onTab={setPanelTab}
             drawer={!isWidePanel}
             onClose={() => setDrawerOpen(false)}
+            session={session}
+            stream={stream}
+            subagents={subagents}
+            background={background}
+            busy={busy}
+            live={isLive(session.status)}
           />
         )}
       </div>

@@ -154,13 +154,32 @@ const STATE_VIEW: Record<string, { label: string; cls: string; live: boolean }> 
   orphaned: { label: 'Interrompue', cls: 'text-ink-muted', live: false },
 }
 
+/** The session state as a word, with its tone and whether it is live. */
+export function sessionStateView(status: string): { label: string; cls: string; live: boolean } {
+  return STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
+}
+
 /** The session state in the conversation header: a dot (pulsing while live) and the word, never the colour alone. */
 export function SessionStateLabel({ status }: { status: string }) {
   const view = STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
   return (
-    <span role="status" className={`inline-flex items-center gap-1.5 px-1 text-xs leading-4 font-medium whitespace-nowrap ${view.cls}`}>
-      <span aria-hidden="true" className={`size-1.5 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
-      {view.label}
+    <span role="status" title={view.label} className={`inline-flex size-7 items-center justify-center ${view.cls}`}>
+      <span aria-hidden="true" className={`size-2 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
+      <span className="sr-only">{view.label}</span>
+    </span>
+  )
+}
+
+/** Phone header: the state as one round indicator (spinner while the agent works, coloured dot otherwise); the label is its title. */
+export function SessionStateDot({ status, busy }: { status: string; busy: boolean }) {
+  const view = STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
+  return (
+    <span role="status" aria-label={view.label} title={view.label} className={`flex size-10 shrink-0 items-center justify-center rounded-full bg-raised ${view.cls}`}>
+      {busy ? (
+        <span aria-hidden="true" className="size-4 animate-spin rounded-full border-2 border-line-strong border-t-accent" />
+      ) : (
+        <span aria-hidden="true" className={`size-2.5 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
+      )}
     </span>
   )
 }
