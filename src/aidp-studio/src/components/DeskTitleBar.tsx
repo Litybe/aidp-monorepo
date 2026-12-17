@@ -195,6 +195,7 @@ function DeskTabs() {
     <>
       <div
         ref={barRef}
+        data-tauri-drag-region
         data-tab-ui
         role="tablist"
         aria-label="Onglets"
@@ -278,6 +279,7 @@ function DeskTabs() {
             <span className="min-w-0 flex-1 truncate">{ghost}</span>
           </div>
         ) : null}
+        <span data-tauri-drag-region data-testid="tabs-drag-zone" className="min-w-4 flex-1 self-stretch" />
       </div>
       <button type="button" data-tab-ui aria-label="Nouvel onglet" title="Nouvel onglet" onClick={() => openRoute('/', pageTitle('/'))} className="grid h-full w-8 shrink-0 place-items-center text-ink-muted hover:bg-raised hover:text-ink">
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M5 0v10M0 5h10" stroke="currentColor" strokeWidth="1.2" /></svg>
