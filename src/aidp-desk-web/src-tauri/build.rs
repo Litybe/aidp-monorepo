@@ -3,6 +3,7 @@ const COMMANDS: &[&str] = &[
     "desk_info",
     "open_window",
     "list_desk_windows",
+    "open_local_file",
     "transfer_tab",
     "drop_tab_at_cursor",
     "tab_drag_start",

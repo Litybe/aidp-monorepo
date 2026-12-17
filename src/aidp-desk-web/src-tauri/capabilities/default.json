@@ -9,6 +9,7 @@
     "allow-desk-info",
     "allow-open-window",
     "allow-list-desk-windows",
+    "allow-open-local-file",
     "allow-transfer-tab",
     "allow-drop-tab-at-cursor",
     "allow-tab-drag-start",
