@@ -336,7 +336,7 @@ impl Services {
             return false;
         }
         log(tx, format!("[{}] starting", kind.label()));
-        let spec = match self.build_spec(kind, cfg) {
+        let spec = match self.build_spec(kind, cfg, tx) {
             Ok(s) => s,
             Err(e) => {
                 log(tx, format!("[{}] cannot start: {e}", kind.tag()));
@@ -354,7 +354,7 @@ impl Services {
         ok
     }
 
-    fn build_spec(&self, kind: Kind, cfg: &Config) -> Result<Spec, String> {
+    fn build_spec(&self, kind: Kind, cfg: &Config, tx: &Tx) -> Result<Spec, String> {
         match kind {
             Kind::Daemon => {
                 let token = if cfg.lan_access {
@@ -365,6 +365,15 @@ impl Services {
                 } else {
                     None
                 };
+                let ui = spec::effective_ui_dir(cfg);
+                if ui != cfg.ui_dir {
+                    let note = format!(
+                        "dossier ui {} absent : daemon démarré sur la sauvegarde {ui}",
+                        cfg.ui_dir
+                    );
+                    log(tx, format!("[daemon] {note}"));
+                    crate::update_watch::append_last_error(cfg, &note);
+                }
                 Ok(spec::daemon_spec(cfg, token.as_deref()))
             }
             Kind::Web => spec::web_spec(cfg).ok_or_else(|| "web_cmd is empty".to_string()),
@@ -487,6 +496,15 @@ impl Services {
                 log_refused(kind, r, tx);
                 keep(job);
                 return;
+            }
+            if r == TerminateResult::Failed(259) {
+                log(
+                    tx,
+                    format!(
+                        "[{}] des processus de l'arbre survivent à l'arrêt",
+                        kind.tag()
+                    ),
+                );
             }
         }
         if !h.wait_timeout(Some(STOP_TIMEOUT)) {
