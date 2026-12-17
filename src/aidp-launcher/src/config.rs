@@ -102,6 +102,24 @@ impl Config {
         cfg
     }
 
+    /// Test config: every path lives under `dir`, nothing points at the prod tree.
+    #[cfg(test)]
+    pub fn in_dir(dir: &std::path::Path) -> Self {
+        let p = |s: &str| dir.join(s).to_string_lossy().into_owned();
+        Self {
+            repo_root: p("repo"),
+            daemon_pid_file: p("gateway/daemon.pid"),
+            gateway_dir: p("gateway"),
+            skill_root: p("skill"),
+            vault: p("Vault"),
+            source_root: p("src"),
+            ui_dir: p("dist"),
+            ui_token_file: p("gateway/ui-token.txt"),
+            bin_dir: p("bin"),
+            ..Self::default()
+        }
+    }
+
     /// Writes the config as pretty JSON.
     pub fn save(&self) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
@@ -123,6 +141,25 @@ mod tests {
         assert_eq!(c.ui_dir, "D:\\AIDP\\src\\aidp-studio\\dist");
         assert_eq!(c.ui_token_file, "D:\\AIDP\\gateway\\ui-token.txt");
         assert!(c.lan_access);
+    }
+
+    #[test]
+    fn test_config_ignores_env_and_prod_tree() {
+        let dir = std::env::temp_dir().join("aidp-cfg-guard");
+        let c = Config::in_dir(&dir);
+        for p in [
+            &c.repo_root,
+            &c.daemon_pid_file,
+            &c.gateway_dir,
+            &c.skill_root,
+            &c.vault,
+            &c.source_root,
+            &c.ui_dir,
+            &c.ui_token_file,
+            &c.bin_dir,
+        ] {
+            assert!(std::path::Path::new(p).starts_with(&dir), "{p}");
+        }
     }
 
     #[test]

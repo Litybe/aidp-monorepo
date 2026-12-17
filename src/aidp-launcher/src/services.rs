@@ -737,7 +737,7 @@ mod tests {
             gateway_dir: dir.to_string_lossy().into_owned(),
             bin_dir: "/bin".into(),
             lan_access: false,
-            ..Config::default()
+            ..Config::in_dir(dir)
         }
     }
 
