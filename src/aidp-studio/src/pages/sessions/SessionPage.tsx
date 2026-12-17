@@ -31,7 +31,8 @@ import { SessionTerminal } from './SessionTerminal'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
-import { useIsWidePanel } from '../../lib/media'
+import { useIsMobile, useIsWidePanel } from '../../lib/media'
+import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
 import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel } from './SubagentsStatusPanel'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
@@ -82,7 +83,7 @@ export function PermissionPrompt({ sessionId, question, detail }: { sessionId: s
 }
 
 /** The conversation column: 1100 px at most, centred. */
-const COLUMN = 'mx-auto w-full max-w-[1100px] px-4 min-[900px]:px-5'
+const COLUMN = 'mx-auto w-full max-w-[1100px] px-4 max-md:px-3 min-[900px]:px-5'
 
 /** What the feed shows: one line, or a run of two or more plain tool calls folded together. */
 type Block = { type: 'line'; line: StreamLine } | { type: 'tools'; items: { line: StreamLine; tool: ToolCall }[] }
@@ -201,6 +202,7 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const replyable = canReply(status)
+  const mobile = useIsMobile()
   const [text, setText] = useState(() => readComposerDraft(sessionId) ?? '')
   useEffect(() => clearComposerDraft(sessionId), [sessionId])
   const box = useRef<HTMLTextAreaElement>(null)
@@ -351,7 +353,7 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
   const stopping = replyable && busy && text.trim() === '' && files.length === 0 && links.length === 0
   return (
     <form
-      className={`@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5 ${dragOver ? 'bg-accent/10' : ''}`}
+      className={`@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] max-md:px-2 max-md:pt-1 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))] min-[900px]:px-5 ${dragOver ? 'bg-accent/10' : ''}`}
       onDragOver={(event) => {
         if (!replyable || !event.dataTransfer.types.includes('Files')) return
         event.preventDefault()
@@ -413,13 +415,13 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
           </ul>
         ) : null}
         {git?.branch || git?.pr ? (
-          <div aria-label="Contexte git" className="flex min-w-0 items-center gap-2 px-2 pb-0.5 text-xs text-ink-muted">
+          <div aria-label="Contexte git" className="flex min-w-0 items-center gap-2 px-2 pb-0.5 text-xs text-ink-muted max-md:hidden">
             <Icon name="branch" size={14} className="shrink-0 text-ok" />
             {git.branch ? <span className="min-w-0 truncate font-medium text-ink">{git.branch}</span> : null}
             {git.pr ? <span className="shrink-0 font-mono text-accent">#{git.pr.number}</span> : null}
           </div>
         ) : null}
-        <div className="rounded-2xl border border-line bg-card transition-colors duration-120 focus-within:border-accent">
+        <div className="rounded-2xl border border-line bg-card transition-colors duration-120 focus-within:border-accent max-md:rounded-3xl">
           {files.length > 0 || links.length > 0 ? (
             <ul className="flex flex-wrap gap-1.5 px-2 pt-2" aria-label="Pièces jointes">
               {links.map((url) => (
@@ -442,9 +444,9 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
               ))}
             </ul>
           ) : null}
-          <div className="flex flex-wrap items-end gap-1.5 px-1.5 py-1.5">
+          <div className="flex flex-wrap items-end gap-1.5 px-1.5 py-1.5 max-md:px-2 max-md:pt-2.5 max-md:pb-2">
             {replyable ? (
-              <div ref={attachRoot} className="relative shrink-0">
+              <div ref={attachRoot} className="relative shrink-0 max-md:order-2">
                 <input
                   ref={imageInput}
                   type="file"
@@ -472,7 +474,7 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
                   aria-haspopup="menu"
                   aria-expanded={attachOpen}
                   title="Ajouter une image, un fichier ou un lien"
-                  className="flex size-9 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-raised hover:text-ink pointer-coarse:size-11"
+                  className="flex size-9 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-raised hover:text-ink max-md:size-10 max-md:bg-raised pointer-coarse:size-11"
                   onClick={() => {
                     setAttachOpen((value) => !value)
                     setLinkMode(false)
@@ -530,10 +532,10 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
           <textarea
             ref={box}
             aria-label={`Message à ${agent}`}
-            className="block max-h-[11.5rem] min-h-9 min-w-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px]"
+            className="block max-h-[11.5rem] min-h-9 min-w-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px] max-md:order-1 max-md:min-w-0 max-md:basis-full"
             rows={1}
             disabled={!replyable}
-            placeholder={replyable ? (busy ? 'Ajouter une consigne : elle sera mise en file d’attente' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
+            placeholder={replyable ? (busy ? (mobile ? 'Ajouter une consigne…' : 'Ajouter une consigne : elle sera mise en file d’attente') : mobile ? 'Écrire un message…' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
             value={text}
             onChange={(event) => {
               setText(event.target.value)
@@ -570,8 +572,9 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
               }
             }}
           />
-            <div className="ml-auto flex max-w-full min-w-0 items-center gap-1 pb-0.5">
+            <div className="ml-auto flex max-w-full min-w-0 items-center gap-1 pb-0.5 max-md:order-2 max-md:flex-1 max-md:pb-0">
             {modelChoices.length > 0 ? (
+              <div className="min-w-0 max-md:mr-auto">
               <ModelEffortPicker
                 choices={modelChoices}
                 modelId={currentChoice ? currentChoice.id : null}
@@ -582,10 +585,11 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
                 onChangeModel={(id) => changeModel({ model: id })}
                 onChangeEffort={(level) => changeModel({ effort: level })}
               />
+              </div>
             ) : null}
               {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
             {stopping ? (
-              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 pointer-coarse:size-11`} onClick={onStop}>
+              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11`} onClick={onStop}>
                 <Icon name="stop" size={16} className="fill-current" />
               </button>
             ) : (
@@ -593,7 +597,7 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
                 type="submit"
                 aria-label="Envoyer"
                 title="Envoyer"
-                className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 pointer-coarse:size-11`}
+                className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11`}
                 disabled={!replyable || (text.trim() === '' && files.length === 0 && links.length === 0)}
               >
                 <Icon name="arrowUp" size={16} />
@@ -601,7 +605,7 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
             )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-1">
+          <div className={`flex flex-wrap items-center gap-1 border-t border-line px-2 py-1 ${mobile && !(replyable && canCompact) && !(model && !currentChoice) ? 'hidden' : ''}`}>
             <span className="flex min-w-0 items-center gap-2 px-1 text-xs text-ink-muted">
               {model && !currentChoice ? <span className="truncate">{model}</span> : null}
             </span>
@@ -764,6 +768,7 @@ export function SessionConversation({
   const activity = useSessionActivity(id, isLive(session?.status))
   const changes = useSessionChanges(id, isLive(session?.status))
   const isWidePanel = useIsWidePanel()
+  const mobile = useIsMobile()
   const [desktopOpen, toggleDesktop] = useSidePanelOpen()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const panelOpen = isWidePanel ? desktopOpen : drawerOpen
@@ -822,6 +827,21 @@ export function SessionConversation({
   return (
     <RunCommandContext.Provider value={canRun ? runCommand : null}>
     <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
+      {mobile && !compact ? (
+        <SessionMobileHeader
+          session={session}
+          git={git}
+          activity={activity.data}
+          now={now}
+          busy={busy}
+          panelOpen={panelOpen}
+          onTogglePanel={togglePanel}
+          onResume={() => resume.run()}
+          resuming={resume.feedback.pending}
+          onCancel={() => cancel.run()}
+          cancelling={cancel.feedback.pending}
+        />
+      ) : (
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
         {compact ? null : (
           <Link to="/sessions" className={`${SBTN_ICON} -ml-1`} aria-label="Retour aux sessions" title="Retour aux sessions">
@@ -871,6 +891,7 @@ export function SessionConversation({
           </button>
         ) : null}
       </header>
+      )}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
       <div className={`${COLUMN} shrink-0`}>
@@ -900,7 +921,7 @@ export function SessionConversation({
           following.current = element.scrollHeight - element.scrollTop - element.clientHeight <= FOLLOW_SLACK_PX
         }}
       >
-        <div className={`${COLUMN} pt-4 pb-8`}>
+        <div className={`${COLUMN} pt-4 pb-8 max-md:pt-2 max-md:pb-4`}>
           <ol className="flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
             {(() => {
               let userTurn = 0
