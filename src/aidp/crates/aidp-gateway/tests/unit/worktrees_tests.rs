@@ -509,3 +509,10 @@ fn a_directory_locked_for_good_reports_every_attempt() {
         }
     ));
 }
+
+#[test]
+fn tracked_among_returns_none_when_git_fails() {
+    let runner = FakeRunner::default().rule("ls-files", 128, "");
+    let candidates = vec!["local.txt".to_string()];
+    assert!(tracked_among(&runner, &nowhere(), &candidates).is_none());
+}

@@ -7,25 +7,23 @@ use std::sync::{Arc, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use aidp_agents::redact::{redact_event, redact_text};
+use aidp_agents::child_process::collect_stderr;
+use aidp_agents::models::constants::child_process::{
+    EXIT_GRACE, INPUT_CLOSED_MESSAGE, NO_STDOUT_MESSAGE, PUMP_POLL,
+};
+use aidp_agents::redact::redact_event;
 use aidp_agents::{AgentControl, AgentError, AgentEvent, AgentImage, ExitReason};
 use aidp_core::sync::lock;
 
-use crate::gemini_events::tail_chars;
 use crate::gemini_launch::{gemini_args, gemini_first_persona, gemini_process_spec, gemini_prompt};
-use crate::models::constants::gemini_launch::{
-    EXIT_GRACE, PUMP_POLL, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
-};
 use crate::models::constants::gemini_messages::{
-    IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE, INPUT_CLOSED_MESSAGE, NO_SESSION_MESSAGE,
-    NO_STDOUT_MESSAGE, PROMPT_WRITE_LOG_MESSAGE, SESSION_ID_DROPPED_LOG, STARTUP_SILENCE_MESSAGE,
-    STDERR_LOG_MESSAGE, TURN_RUNNING_MESSAGE,
+    IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE, NO_SESSION_MESSAGE, PROMPT_WRITE_LOG_MESSAGE,
+    SESSION_ID_DROPPED_LOG, STARTUP_SILENCE_MESSAGE, STDERR_LOG_MESSAGE, TURN_RUNNING_MESSAGE,
 };
 use crate::models::constants::gemini_stream::ERROR_SUBTYPE;
 use crate::models::enums::GeminiPhase;
 use crate::models::{GeminiControl, GeminiSession, GeminiTranslator, GeminiTurnState};
 
-const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const FOLLOW_UP_WAIT: Duration = Duration::from_secs(2);
 
 fn closed_input() -> AgentError {
@@ -35,44 +33,8 @@ fn closed_input() -> AgentError {
     ))
 }
 
-/// Waits for the child to exit, holding its mutex only for each poll so a cancel can still kill it.
 fn wait_for_child(session: &GeminiSession) -> Option<i32> {
-    loop {
-        let polled = {
-            let mut guard = lock(&session.child);
-            let running = guard.as_mut()?;
-            let polled = running.try_wait();
-            if !matches!(polled, Ok(None)) {
-                guard.take();
-            }
-            polled
-        };
-        match polled {
-            Ok(Some(code)) => return Some(code),
-            Ok(None) => thread::sleep(CHILD_EXIT_POLL_INTERVAL),
-            Err(_) => return None,
-        }
-    }
-}
-
-/// Keeps the end of the child's stderr, draining it so the child never blocks on it.
-fn collect_stderr(mut stderr: Box<dyn Read + Send>, secrets: Vec<String>) -> JoinHandle<String> {
-    thread::spawn(move || {
-        let mut tail = String::new();
-        let mut chunk = vec![0u8; STDERR_READ_BYTES];
-        loop {
-            match stderr.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(count) => {
-                    tail.push_str(&String::from_utf8_lossy(&chunk[..count]));
-                    tail = tail_chars(&tail, STDERR_TAIL_CHARS);
-                }
-            }
-        }
-        let tail = redact_text(&secrets, &tail);
-        tracing::debug!(stderr = %tail, "{STDERR_LOG_MESSAGE}");
-        tail
-    })
+    aidp_agents::child_process::wait_for_child(&session.child, |child| child.try_wait())
 }
 
 impl GeminiSession {
@@ -168,7 +130,7 @@ impl GeminiSession {
         };
         let stderr = child
             .take_stderr()
-            .map(|stderr| collect_stderr(stderr, self.secrets.clone()));
+            .map(|stderr| collect_stderr(stderr, self.secrets.clone(), STDERR_LOG_MESSAGE));
         let (Some(stdout), stdin) = (child.take_stdout(), child.take_stdin()) else {
             let _ = child.kill();
             let error = AgentError::Spawn(NO_STDOUT_MESSAGE.to_string());

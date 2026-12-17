@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 use aidp_core::process_runner::ProcessSpec;
 
 use crate::models::constants::gemini_launch::{
     APPROVAL_MODE_FLAG, DIRECTORY_SEPARATOR, INCLUDE_DIRECTORIES_FLAG, MODEL_FLAG,
-    OUTPUT_FORMAT_FLAG, PERSONA_SEPARATOR, RESUME_FLAG, STREAM_JSON,
+    OUTPUT_FORMAT_FLAG, RESUME_FLAG, STREAM_JSON,
 };
 use crate::models::constants::gemini_messages::{
     ALLOWED_TOOLS_RULE, AUTONOMOUS_PROFILE_RULE, AUTO_MODE_RULE, BUDGET_RULE, MCP_DROPPED_NOTICE,

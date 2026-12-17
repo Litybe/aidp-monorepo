@@ -162,7 +162,9 @@ pub struct SessionManager {
     state_dir: PathBuf,
     /// The records that are not final (queued or running) plus none of the past ones: the
     /// rest live in the `sessions` table.
-    index: Mutex<HashMap<String, SessionRecord>>,
+    index: Mutex<HashMap<String, Arc<SessionRecord>>>,
+    /// One lock per session id with a transition in flight, so SQLite work runs outside `index`.
+    id_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     database: Arc<aidp_state::StateDb>,
     live: Mutex<HashMap<String, Arc<Live>>>,
     bus: Arc<Bus>,
@@ -347,7 +349,7 @@ impl SessionManager {
                 }
                 continue;
             }
-            index.insert(rec.id.clone(), rec);
+            index.insert(rec.id.clone(), Arc::new(rec));
         }
         match crate::session_db::delete_orphan_queue_rows(&database) {
             Ok(0) => {}
@@ -383,6 +385,7 @@ impl SessionManager {
             dir,
             state_dir: state_dir.to_path_buf(),
             index: Mutex::new(index),
+            id_locks: Mutex::new(HashMap::new()),
             database,
             live: Mutex::new(HashMap::new()),
             bus,

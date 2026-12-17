@@ -8,6 +8,7 @@ use crate::launcher::RunLauncher;
 use crate::models::constants::automation_command::{
     exit_code_error, timeout_error, DEFAULT_TIMEOUT_SECONDS, PROGRAM_REQUIRED,
 };
+use crate::models::constants::automation_runs::{MAX_CONCURRENT_RUNS, SKIPPED_TOO_MANY_RUNS};
 use crate::models::enums::PermissionMode;
 use crate::models::launched_run::LaunchedRun;
 use crate::native_runs::dispatch::autonomous_env;
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration as StdDuration;
@@ -505,6 +507,15 @@ impl Drop for InFlightGuard {
     }
 }
 
+/// One of the [`MAX_CONCURRENT_RUNS`] run threads; dropping it frees the slot, a panic included.
+struct RunSlot(Arc<AtomicUsize>);
+
+impl Drop for RunSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// A Launch/Prompt run whose in-flight mark outlives its guard, keyed by run id.
 /// Holds no guard and no `Arc`, so it creates no reference cycle.
 struct PendingRun {
@@ -518,6 +529,8 @@ pub struct AutomationEngine {
     load_error: Option<String>,
     list: Mutex<Vec<Automation>>,
     runs: Mutex<HashMap<String, AutomationRun>>,
+    run_log: Mutex<Option<HashMap<String, AutomationRun>>>,
+    active_runs: Arc<AtomicUsize>,
     next: Mutex<HashMap<String, DateTime<Utc>>>,
     in_flight: Mutex<HashSet<String>>,
     pending_runs: Mutex<HashMap<String, PendingRun>>,
@@ -651,6 +664,8 @@ impl AutomationEngine {
             load_error,
             list: Mutex::new(list),
             runs: Mutex::new(HashMap::new()),
+            run_log: Mutex::new(None),
+            active_runs: Arc::new(AtomicUsize::new(0)),
             next: Mutex::new(HashMap::new()),
             in_flight: Mutex::new(HashSet::new()),
             pending_runs: Mutex::new(HashMap::new()),
@@ -770,33 +785,55 @@ impl AutomationEngine {
         self.release_pending(|_, p| p.queue_id.as_deref() == Some(queue_id));
     }
 
-    /// Runs an automation on its own thread, or emits `automation.skipped`
-    /// when its previous run has not finished yet.
+    /// Claims one of the [`MAX_CONCURRENT_RUNS`] run slots; `None` when all are taken.
+    fn try_acquire_slot(&self) -> Option<RunSlot> {
+        self.active_runs
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < MAX_CONCURRENT_RUNS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| RunSlot(self.active_runs.clone()))
+    }
+
+    fn emit_skipped(&self, a: &Automation, trigger: &str, reason: &str) {
+        self.bus.emit(
+            AUTOMATION_SKIPPED_EVENT,
+            json!({
+                "automationId": a.id,
+                "name": a.name,
+                "trigger": trigger,
+                "skipped": reason,
+            }),
+        );
+    }
+
+    /// Runs an automation on its own thread, or emits `automation.skipped` when its previous run
+    /// has not finished yet or [`MAX_CONCURRENT_RUNS`] runs are already executing.
     fn launch_due(self: &Arc<Self>, a: Automation, trigger: &'static str, ctx: Value) {
         let Some(guard) = self.try_mark_in_flight(&a.id) else {
-            self.bus.emit(
-                AUTOMATION_SKIPPED_EVENT,
-                json!({
-                    "automationId": a.id,
-                    "name": a.name,
-                    "trigger": trigger,
-                    "skipped": SKIPPED_ALREADY_RUNNING,
-                }),
-            );
+            self.emit_skipped(&a, trigger, SKIPPED_ALREADY_RUNNING);
+            return;
+        };
+        let Some(slot) = self.try_acquire_slot() else {
+            drop(guard);
+            self.emit_skipped(&a, trigger, SKIPPED_TOO_MANY_RUNS);
             return;
         };
         let me = self.clone();
-        thread::spawn(move || match me.run_automation(&a.id, trigger, ctx) {
-            Ok(run) if run.status == RUN_STATUS_STARTED && me.settles_with_session(&run) => {
-                guard.keep_until_settled(&run);
-            }
-            Ok(_) => drop(guard),
-            Err(e) => {
-                drop(guard);
-                me.bus.emit(
-                    EVENT_AUTOMATION_ERROR,
-                    json!({ "automationId": a.id, "name": a.name, "error": e.to_string() }),
-                );
+        thread::spawn(move || {
+            let _slot = slot;
+            match me.run_automation(&a.id, trigger, ctx) {
+                Ok(run) if run.status == RUN_STATUS_STARTED && me.settles_with_session(&run) => {
+                    guard.keep_until_settled(&run);
+                }
+                Ok(_) => drop(guard),
+                Err(e) => {
+                    drop(guard);
+                    me.bus.emit(
+                        EVENT_AUTOMATION_ERROR,
+                        json!({ "automationId": a.id, "name": a.name, "error": e.to_string() }),
+                    );
+                }
             }
         });
     }
@@ -953,22 +990,31 @@ impl AutomationEngine {
     }
 
     pub fn list_runs(&self, automation_id: Option<&str>, limit: usize) -> Vec<AutomationRun> {
-        let mut by_id: HashMap<String, AutomationRun> = HashMap::new();
-        for r in read_jsonl::<AutomationRun>(&self.runs_file) {
-            by_id.insert(r.id.clone(), r);
-        }
-        let mut runs: Vec<AutomationRun> = by_id
-            .into_values()
+        let mut log = lock(&self.run_log);
+        let by_id = log.get_or_insert_with(|| {
+            read_jsonl::<AutomationRun>(&self.runs_file)
+                .into_iter()
+                .map(|r| (r.id.clone(), r))
+                .collect()
+        });
+        let mut runs: Vec<&AutomationRun> = by_id
+            .values()
             .filter(|r| automation_id.map(|a| r.automation_id == a).unwrap_or(true))
             .collect();
         runs.sort_by(|a, b| b.started_at.cmp(&a.started_at));
         runs.truncate(if limit == 0 { 50 } else { limit });
-        runs
+        runs.into_iter().cloned().collect()
     }
 
     fn record_run(&self, run: &AutomationRun) {
         lock(&self.runs).insert(run.id.clone(), run.clone());
-        append_jsonl(&self.runs_file, run);
+        {
+            let mut log = lock(&self.run_log);
+            append_jsonl(&self.runs_file, run);
+            if let Some(by_id) = log.as_mut() {
+                by_id.insert(run.id.clone(), run.clone());
+            }
+        }
         let mut l = lock(&self.list);
         if let Some(a) = l.iter_mut().find(|a| a.id == run.automation_id) {
             a.last_run_at = Some(run.started_at.clone());
@@ -1564,16 +1610,7 @@ impl AutomationEngine {
                 continue;
             }
             let ctx = json!({ "event": ev, "payload": data });
-            if matches!(a.action, Action::Command { .. }) {
-                self.launch_due(a, REASON_EVENT, ctx);
-                continue;
-            }
-            if let Err(e) = self.run_automation(&a.id, REASON_EVENT, ctx) {
-                self.bus.emit(
-                    EVENT_AUTOMATION_ERROR,
-                    json!({ "automationId": a.id, "name": a.name, "error": e.to_string() }),
-                );
-            }
+            self.launch_due(a, REASON_EVENT, ctx);
         }
     }
 

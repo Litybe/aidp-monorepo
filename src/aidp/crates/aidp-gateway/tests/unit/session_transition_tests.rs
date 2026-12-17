@@ -19,7 +19,7 @@ fn manager_with_session(workspace: &TempWorkspace) -> (Arc<SessionManager>, Stri
     );
     let record: SessionRecord = serde_json::from_str(RECORD).unwrap();
     let id = record.id.clone();
-    lock(&manager.index).insert(id.clone(), record);
+    lock(&manager.index).insert(id.clone(), Arc::new(record));
     (manager, id)
 }
 
@@ -347,7 +347,7 @@ fn boot_orphans_a_waiting_user_session() {
 fn an_unmoved_status_saves_the_record_without_a_journal_row() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
-    let mut record = lock(&manager.index).get(&id).unwrap().clone();
+    let mut record = SessionRecord::clone(lock(&manager.index).get(&id).unwrap());
     record.last_text = Some("changed".to_string());
     let event = SessionEvent::QuestionAsked;
     crate::session_db::save_transition(&manager.database, &record, record.status, event).unwrap();
@@ -358,4 +358,24 @@ fn an_unmoved_status_saves_the_record_without_a_journal_row() {
         record.last_text
     );
     assert!(crate::session_db::transitions_of(&manager.database, &id).is_empty());
+}
+
+/// Concurrent transitions of one id serialize: one wins, the others see the final state, no lock leaks.
+#[test]
+fn concurrent_transitions_of_one_id_apply_once_and_release_the_lock() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let exit = SessionEvent::Exited { success: true };
+    let applied: usize = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| matches!(manager.transition(&id, exit, |_| {}), Some(Ok(_)))))
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| usize::from(worker.join().unwrap()))
+            .sum()
+    });
+    assert_eq!(applied, 1);
+    assert_eq!(status_of(&manager, &id), SessionStatus::Done);
+    assert!(lock(&manager.id_locks).is_empty());
 }
