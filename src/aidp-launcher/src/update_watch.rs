@@ -173,6 +173,29 @@ fn write_last_error(updates: &Path, version: &str, error: &str) {
     }
 }
 
+/// Adds `note` to the `error` of `last-error.json` (created, version `?`, when missing).
+pub fn append_last_error(cfg: &Config, note: &str) {
+    let updates = updates_dir(cfg);
+    let _ = std::fs::create_dir_all(&updates);
+    let previous = std::fs::read_to_string(updates.join(LAST_ERROR_FILE))
+        .ok()
+        .and_then(|t| {
+            serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok()
+        });
+    let field = |key: &str| {
+        previous
+            .as_ref()
+            .and_then(|v| v.get(key)?.as_str())
+            .map(str::to_owned)
+    };
+    let version = field("version").unwrap_or_else(|| "?".into());
+    let error = match field("error") {
+        Some(e) => format!("{e} ; {note}"),
+        None => note.to_owned(),
+    };
+    write_last_error(&updates, &version, &error);
+}
+
 pub fn changes(package: &Path, cfg: &Config) -> Changes {
     let bin = Path::new(&cfg.bin_dir);
     let package_bin = package.join(BIN_DIR);
@@ -332,8 +355,9 @@ fn run_apply(
                     error = format!("{error} ; retour arrière incomplet : {failure}");
                 }
             }
-            restart_all(svc);
+            // Written before the restart: a daemon started on the `.old` folder appends to it.
             write_last_error(&updates, &apply.version, &error);
+            restart_all(svc);
             let _ = std::fs::remove_file(updates.join(APPLY_FILE));
         }
     }

@@ -44,6 +44,17 @@ pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
     )
 }
 
+/// Folder the daemon serves: `ui_dir`, or its `.old` backup when only that one exists (a swap
+/// that failed and could not restore): the daemon must never stay down for lack of a UI.
+pub fn effective_ui_dir(cfg: &Config) -> String {
+    let old = crate::swap::with_suffix(Path::new(&cfg.ui_dir), crate::swap::OLD_SUFFIX);
+    if !Path::new(&cfg.ui_dir).exists() && old.exists() {
+        old.display().to_string()
+    } else {
+        cfg.ui_dir.clone()
+    }
+}
+
 fn daemon_spec_with(cfg: &Config, token: Option<&str>, origins_inherited: bool) -> Spec {
     let mut env: Vec<(String, String)> = vec![
         ("AIDP_GATEWAY_DIR".into(), cfg.gateway_dir.clone()),
@@ -55,7 +66,7 @@ fn daemon_spec_with(cfg: &Config, token: Option<&str>, origins_inherited: bool) 
         .iter()
         .map(|s| s.to_string())
         .collect();
-    args.push(cfg.ui_dir.clone());
+    args.push(effective_ui_dir(cfg));
     if cfg.lan_access {
         if let Some(t) = token {
             env.push(("AIDP_UI_TOKEN".into(), t.to_string()));
@@ -920,5 +931,24 @@ mod tests {
             .count();
         assert_eq!(n, MAX_FALLBACK_LOGS, "old fallbacks pruned, new one kept");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn daemon_serves_the_old_folder_when_ui_dir_is_missing() {
+        let dir = std::env::temp_dir().join(format!("aidp-ui-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = Config::in_dir(&dir);
+        let old = format!("{}.old", cfg.ui_dir);
+        let ui_arg =
+            |s: &Spec| s.args[s.args.iter().position(|a| a == "--ui-dir").unwrap() + 1].clone();
+        // Nothing at all: configured path, untouched.
+        assert_eq!(ui_arg(&daemon_spec(&cfg, None)), cfg.ui_dir);
+        // Only the backup exists: it is served.
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(ui_arg(&daemon_spec(&cfg, None)), old);
+        // Both exist: the configured one wins.
+        std::fs::create_dir_all(&cfg.ui_dir).unwrap();
+        assert_eq!(ui_arg(&daemon_spec(&cfg, None)), cfg.ui_dir);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
