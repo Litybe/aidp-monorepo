@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 use aidp_agents::{AgentError, AgentSpec, UnenforcedRules};
 use aidp_core::process_runner::ProcessSpec;
 
@@ -10,8 +11,7 @@ use serde::Serialize;
 
 use crate::models::constants::antigravity_launch::{
     ADD_DIR_FLAG, CONVERSATION_FLAG, DISABLE_SLASH_COMMANDS_FLAG, INPUT_FORMAT_FLAG, MODEL_FLAG,
-    OUTPUT_FORMAT_FLAG, PERSONA_SEPARATOR, PROMPT_FROM_STDIN_FLAG, SKIP_PERMISSIONS_FLAG,
-    STREAM_JSON, USER_EVENT,
+    OUTPUT_FORMAT_FLAG, PROMPT_FROM_STDIN_FLAG, SKIP_PERMISSIONS_FLAG, STREAM_JSON, USER_EVENT,
 };
 use crate::models::constants::antigravity_messages::{
     ALLOWED_TOOLS_RULE, ALL_TOOLS, ALL_TOOLS_LABEL, AUTONOMOUS_PROFILE_RULE, BUDGET_RULE,

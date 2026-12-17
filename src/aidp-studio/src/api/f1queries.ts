@@ -12,11 +12,12 @@ import type { SessionCheckpointsResponse } from './generated/SessionCheckpointsR
 import type { SessionFileList } from './generated/SessionFileList'
 import type { SessionGit } from './generated/SessionGit'
 import { apiGet } from './client'
-import { countInbox, queryKeys } from './queries'
+import { countInbox, inboxQuery, queryKeys } from './queries'
+
+export { inboxQuery }
 import type {
   FlowDoctor,
   FlowRun,
-  InboxEntry,
   JournalLine,
   QueueEntry,
   RunDetail,
@@ -107,11 +108,6 @@ export const queueQuery = {
 
 export function useQueue() {
   return useQuery(queueQuery)
-}
-
-export const inboxQuery = {
-  queryKey: queryKeys.inbox,
-  queryFn: ({ signal }: { signal: AbortSignal }) => apiGet<InboxEntry[]>('/inbox', signal),
 }
 
 export function useInbox() {
@@ -356,11 +352,7 @@ export function isBlockedStatus(status: string): boolean {
 
 /** Inbox badge: entries waiting for a decision plus blocked issues. */
 export function useInboxTotal(): number {
-  const entries = useQuery({
-    queryKey: queryKeys.inbox,
-    queryFn: ({ signal }) => apiGet<InboxEntry[]>('/inbox', signal),
-    select: countInbox,
-  }).data
+  const entries = useQuery({ ...inboxQuery, select: countInbox }).data
   const blocked = useQuery({
     queryKey: f1Keys.tickets,
     queryFn: ({ signal }) => apiGet<Ticket[]>('/tickets', signal),
