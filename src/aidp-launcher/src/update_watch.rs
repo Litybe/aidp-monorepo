@@ -623,9 +623,9 @@ mod tests {
         let cfg = Config {
             bin_dir: bin.display().to_string(),
             ui_dir: ui.display().to_string(),
-            repo_root: root.display().to_string(),
-            ..Config::default()
+            ..Config::in_dir(&root)
         };
+        assert!(updates_dir(&cfg).starts_with(&root));
         std::fs::create_dir_all(updates_dir(&cfg)).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         let svc = Fake(
