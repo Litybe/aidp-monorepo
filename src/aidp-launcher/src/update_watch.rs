@@ -222,7 +222,7 @@ fn swap_all(
     let bin = Path::new(&cfg.bin_dir);
     let package_bin = package.join(BIN_DIR);
     let mut push = |result: std::io::Result<Option<Undo>>, what: &str| -> Result<(), String> {
-        undos.extend(result.map_err(|error| format!("{what}: {error}"))?);
+        undos.extend(result.map_err(|error| format!("swap {what}: {error}"))?);
         Ok(())
     };
     if changed.aidp {
