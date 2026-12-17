@@ -35,7 +35,8 @@ import { useIsMobile, useIsWidePanel } from '../../lib/media'
 import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
 import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel } from './SubagentsStatusPanel'
-import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
+import { SessionStateLabel } from './SessionStatus'
+import { SessionTray } from './SessionTray'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 import { insertMention, mentionTokenAt } from './mentionFiles'
 import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
@@ -821,7 +822,6 @@ export function SessionConversation({
   const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'
   const isPlanMode = activeMode === 'plan'
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
-  const hasMeta = Boolean(git?.branch || git?.ci || git?.pr) || hasActivity
   const grouped = groupByParent(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
   const blocks = blocksOf(grouped.roots)
   return (
@@ -850,18 +850,7 @@ export function SessionConversation({
           </Link>
         )}
         <h1 className="max-w-full min-w-0 flex-1 truncate max-sm:min-w-[14ch] text-base leading-6 font-semibold text-ink min-[900px]:max-w-[34ch] min-[900px]:flex-none min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
-        {hasMeta ? (
-          <div className="order-last flex min-h-7 min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-3 pb-1 min-[900px]:order-none min-[900px]:flex-1 min-[900px]:basis-auto min-[900px]:pb-0">
-            {git?.branch ? <SessionGitChips git={git} /> : null}
-            <div className="flex flex-wrap items-center gap-2 min-[900px]:ml-auto">
-              {git?.ci ? <SessionCiBadge ci={git.ci} /> : null}
-              {git?.pr ? <SessionPrBadge pr={git.pr} /> : null}
-              <SessionActivityBadge activity={activity.data} now={now} />
-            </div>
-          </div>
-        ) : (
-          <div className="min-[900px]:flex-1" />
-        )}
+        <div className="min-[900px]:flex-1" />
         <SessionStateLabel status={session.status} />
         {compact ? null : <SidePanelToggle open={panelOpen} onToggle={togglePanel} />}
         {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
@@ -891,7 +880,7 @@ export function SessionConversation({
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
       <div className={`${COLUMN} shrink-0`}>
-        {mobile && !compact ? null : <AgentInfo session={session} stream={stream} />}
+        {(mobile && !compact) || (!compact && panelOpen) ? null : <AgentInfo session={session} stream={stream} />}
         {(compact || !panelOpen) && plan ? (
           <details open className="mb-2 rounded-sm border border-line bg-card px-3 py-2" aria-label="Plan">
             <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted pointer-coarse:py-3.5">
@@ -1021,20 +1010,22 @@ export function SessionConversation({
         <FeedbackLine feedback={interrupt.feedback} />
         <FeedbackLine feedback={fork.feedback} />
       </div>
-      {subagents.length > 0 || background.length > 0 ? (
-        <div className="shrink-0 space-y-0.5 px-4 pt-1 min-[900px]:px-5">
-          <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} />
-          <BackgroundPanel rows={background} />
-        </div>
-      ) : null}
+      {mobile ? (
+        subagents.length > 0 || background.length > 0 ? (
+          <div className="shrink-0 space-y-0.5 px-4 pt-1 min-[900px]:px-5">
+            <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} />
+            <BackgroundPanel rows={background} />
+          </div>
+        ) : null
+      ) : (
+        <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} />
+      )}
       <Composer key={id} git={git} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel
             git={git}
-            activity={activity.data}
             now={now}
-            lines={stream.lines}
             files={changes.data?.files ?? []}
             todos={plan}
             sessionId={id}
@@ -1043,6 +1034,12 @@ export function SessionConversation({
             onTab={setPanelTab}
             drawer={!isWidePanel}
             onClose={() => setDrawerOpen(false)}
+            session={session}
+            stream={stream}
+            subagents={subagents}
+            background={background}
+            busy={busy}
+            live={isLive(session.status)}
           />
         )}
       </div>

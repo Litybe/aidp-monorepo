@@ -154,6 +154,11 @@ const STATE_VIEW: Record<string, { label: string; cls: string; live: boolean }> 
   orphaned: { label: 'Interrompue', cls: 'text-ink-muted', live: false },
 }
 
+/** The session state as a word, with its tone and whether it is live. */
+export function sessionStateView(status: string): { label: string; cls: string; live: boolean } {
+  return STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
+}
+
 /** The session state in the conversation header: a dot (pulsing while live) and the word, never the colour alone. */
 export function SessionStateLabel({ status }: { status: string }) {
   const view = STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
