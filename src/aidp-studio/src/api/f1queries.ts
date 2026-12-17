@@ -468,10 +468,12 @@ export function useAutomations() {
   })
 }
 
-/** The Hermes scheduled jobs (read-only, `GET /hermes/cron`). */
+export const HERMES_CRON_KEY = ['hermes', 'cron'] as const
+
+/** The Hermes scheduled jobs (`GET /hermes/cron`; `PUT /hermes/cron/:id` pauses or resumes). */
 export function useHermesCron() {
   return useQuery({
-    queryKey: ['hermes', 'cron'] as const,
+    queryKey: HERMES_CRON_KEY,
     queryFn: ({ signal }) => apiGet<HermesCronJob[]>('/hermes/cron', signal),
     ...NO_RETRY,
   })

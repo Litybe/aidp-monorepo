@@ -6,7 +6,7 @@ import type { SessionElement } from '../../api/generated/SessionElement'
 import { AuthImage } from '../../components/AuthImage'
 import { Icon } from '../../components/ui/Icon'
 import { SBTN_ICON } from '../../components/ui/classes'
-import { openExternal } from '../../desk/native'
+import { openExternal, openLocalFile } from '../../desk/native'
 import { Markdown } from '../issue/markdown'
 
 const HTTP_FORBIDDEN = 403
@@ -54,11 +54,15 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
           <Icon name="chevronLeft" size={16} />
         </button>
         <h3 className="m-0 min-w-0 flex-1 truncate text-sm font-medium text-ink" title={element.target}>{element.name}</h3>
-        {IS_DESK ? null : (
-          <button type="button" className={SBTN_ICON} aria-label="Ouvrir à l’extérieur" title="Ouvrir à l’extérieur" onClick={() => window.open(url, '_blank', 'noopener')}>
-            <Icon name="external" size={16} />
-          </button>
-        )}
+        <button
+          type="button"
+          className={SBTN_ICON}
+          aria-label="Ouvrir à l’extérieur"
+          title="Ouvrir à l’extérieur"
+          onClick={() => (IS_DESK ? void openLocalFile(element.target).catch(() => undefined) : window.open(url, '_blank', 'noopener'))}
+        >
+          <Icon name="external" size={16} />
+        </button>
         <button type="button" className={SBTN_ICON} aria-label="Fermer l’aperçu" title="Fermer" onClick={onClose}>
           <Icon name="x" size={16} />
         </button>

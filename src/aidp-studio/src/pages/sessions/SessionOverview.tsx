@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { apiPut } from '../../api/actions'
-import { useAutomations, useHermesCron } from '../../api/f1queries'
+import { HERMES_CRON_KEY, useAutomations, useHermesCron } from '../../api/f1queries'
 import type { SessionElement } from '../../api/generated/SessionElement'
 import { queryKeys } from '../../api/queries'
 import type { SessionInfo } from '../../api/types'
@@ -87,7 +87,7 @@ function Switch({ checked, label, disabled, onChange }: { checked: boolean; labe
   )
 }
 
-/** AIDP automations with a switch each, then the Hermes cron jobs (read-only: Hermes owns its scheduler). */
+/** AIDP automations with a switch each, then the Hermes cron jobs (paused or resumed through `hermes cron`). */
 export function AutomationsSection() {
   const automations = useAutomations()
   const cron = useHermesCron()
@@ -95,6 +95,10 @@ export function AutomationsSection() {
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => apiPut(`/automations/${encodeURIComponent(id)}`, { enabled }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.automations }),
+  })
+  const toggleCron = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => apiPut(`/hermes/cron/${encodeURIComponent(id)}`, { enabled }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: HERMES_CRON_KEY }),
   })
   const aidp = automations.data ?? []
   const hermes = cron.data ?? []
@@ -112,15 +116,17 @@ export function AutomationsSection() {
             </li>
           ))}
           {hermes.map((job) => (
-            <li key={job.id} className={ROW} title={`${job.schedule} — lecture seule (hermes cron pause / resume)`}>
+            <li key={job.id} className={ROW} title={job.schedule}>
               <Icon name="clock" size={14} className="shrink-0 text-ink-faint" />
               <span className="min-w-0 flex-1 truncate">{job.name}</span>
               <span className={`${BADGE} normal-case`}>Hermes · {job.enabled ? 'actif' : 'en pause'}</span>
+              <Switch checked={job.enabled} label={`${job.enabled ? 'Mettre en pause' : 'Reprendre'} ${job.name}`} disabled={toggleCron.isPending} onChange={(enabled) => toggleCron.mutate({ id: job.id, enabled })} />
             </li>
           ))}
         </ul>
       )}
       {toggle.isError ? <p role="alert" className="mt-1 text-xs text-err">Modification impossible : {toggle.error.message}</p> : null}
+      {toggleCron.isError ? <p role="alert" className="mt-1 text-xs text-err">Modification impossible : {toggleCron.error.message}</p> : null}
     </OverviewSection>
   )
 }

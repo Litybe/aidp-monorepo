@@ -87,6 +87,8 @@ const HTTP_PAYLOAD_TOO_LARGE: u16 = 413;
 const HTTP_UNSUPPORTED_MEDIA_TYPE: u16 = 415;
 const HTTP_LOCKED: u16 = 423;
 const HTTP_SERVICE_UNAVAILABLE: u16 = 503;
+const HTTP_BAD_GATEWAY: u16 = 502;
+const HTTP_GATEWAY_TIMEOUT: u16 = 504;
 const DEFAULT_BODY_CAPACITY: usize = 8192;
 const HEADER_CONTENT_TYPE: &str = "Content-Type";
 const HEADER_CACHE_CONTROL: &str = "Cache-Control";
@@ -4380,6 +4382,23 @@ fn route(
             HTTP_OK,
             serde_json::to_value(crate::hermes_cron::list_jobs())?,
         ),
+        (Method::Put, ["hermes", "cron", id]) => {
+            use crate::models::constants::hermes_cron::*;
+            use crate::models::enums::hermes_cron_error::HermesCronError;
+            match body.get(ENABLED_BODY_KEY).and_then(Value::as_bool) {
+                None => err(HTTP_BAD_REQUEST, ENABLED_REQUIRED_MESSAGE),
+                Some(enabled) => match crate::hermes_cron::set_enabled(id, enabled) {
+                    Ok(job) => Reply::Json(HTTP_OK, serde_json::to_value(job)?),
+                    Err(HermesCronError::InvalidId) => err(HTTP_BAD_REQUEST, INVALID_ID_MESSAGE),
+                    Err(HermesCronError::NotFound) => err(HTTP_NOT_FOUND, JOB_NOT_FOUND_MESSAGE),
+                    Err(HermesCronError::Unavailable(message)) => {
+                        err(HTTP_SERVICE_UNAVAILABLE, message)
+                    }
+                    Err(HermesCronError::TimedOut) => err(HTTP_GATEWAY_TIMEOUT, TIMEOUT_MESSAGE),
+                    Err(HermesCronError::Failed(message)) => err(HTTP_BAD_GATEWAY, message),
+                },
+            }
+        }
         (Method::Get, ["sessions", id, "pr"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
