@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod browser;
+mod local_file;
 mod term;
 
 use serde::Serialize;
@@ -528,6 +529,7 @@ fn main() {
             browser::browser_resize,
             desk_info,
             open_window,
+            local_file::open_local_file,
             list_desk_windows,
             transfer_tab,
             drop_tab_at_cursor,
