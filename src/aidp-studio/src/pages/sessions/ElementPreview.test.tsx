@@ -4,7 +4,10 @@ import type { SessionElement } from '../../api/generated/SessionElement'
 import { RunCommandContext } from '../issue/markdown'
 import { ElementPreview, openLink } from './ElementPreview'
 
-vi.mock('../../desk/native', () => ({ openExternal: vi.fn(() => Promise.resolve(false)) }))
+vi.mock('../../desk/native', async (orig) => ({
+  ...(await orig<typeof import('../../desk/native')>()),
+  openExternal: vi.fn(() => Promise.resolve(false)),
+}))
 vi.mock('../../api/f1queries', () => ({
   useSessionFileText: () => ({ isPending: false, isError: false, data: '```sh\nls -la\n```' }),
 }))
