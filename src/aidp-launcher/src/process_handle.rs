@@ -133,6 +133,37 @@ pub fn classify_terminate_open(code: Option<i32>, denied: i32, gone: i32) -> Ter
     }
 }
 
+/// How long a killed tree gets to disappear entirely (every descendant gone).
+const TREE_GONE_BOUND: Duration = Duration::from_secs(10);
+
+/// Pids below `root` in a `(pid, parent pid)` table, deepest included. Pure; cycle safe.
+pub fn tree_of(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
+    let mut found: Vec<u32> = Vec::new();
+    let mut frontier = vec![root];
+    while let Some(parent) = frontier.pop() {
+        for &(pid, ppid) in pairs {
+            if ppid == parent && pid != root && !found.contains(&pid) {
+                found.push(pid);
+                frontier.push(pid);
+            }
+        }
+    }
+    found
+}
+
+/// Descendants (children, grandchildren, ...) of a live process.
+pub fn descendants(pid: u32) -> Vec<u32> {
+    tree_of(pid, &sys::process_pairs())
+}
+
+/// True when no process has this pid any more.
+pub fn pid_gone(pid: u32) -> bool {
+    match sys::open(pid, false) {
+        Ok(h) => sys::wait(&h, pid, Some(Duration::ZERO)) == WaitResult::Exited,
+        Err(e) => open_failure(&e) == OpenFailure::NoSuchProcess,
+    }
+}
+
 /// Owned reference to a running process, closed on drop. Dropping it never
 /// stops the process.
 ///
@@ -223,13 +254,15 @@ impl ProcHandle {
         self.wait(timeout) == WaitResult::Exited
     }
 
-    /// Terminates the process (hard kill) and, on non-Windows, its process group. On a
+    /// Terminates the process (hard kill) and its whole tree of descendants (listed BEFORE the
+    /// kill, so a re-attached service whose job object is gone still loses its `npm` and
+    /// `node` grandchildren), then waits (bounded) until none survives. On a
     /// re-attached handle the terminate right is requested now (and kept); if the OS refuses
     /// it, the process stays monitored and `Denied` is returned. The pid is re-checked
     /// against the creation time stored at attach, so a reused pid is never killed.
     pub fn terminate_group(&self) -> TerminateResult {
         if self.can_terminate {
-            return Self::kill(&self.inner, self.pid);
+            return Self::kill_tree(&self.inner, self.pid);
         }
         let mut k = self.killer.lock().unwrap_or_else(|e| e.into_inner());
         if k.is_none() {
@@ -256,7 +289,27 @@ impl ProcHandle {
             *k = Some(h);
         }
         k.as_ref()
-            .map_or(TerminateResult::Failed(0), |h| Self::kill(h, self.pid))
+            .map_or(TerminateResult::Failed(0), |h| Self::kill_tree(h, self.pid))
+    }
+
+    /// Kills the root and every descendant seen before the kill. `Failed(259)` when a
+    /// descendant is still alive after `TREE_GONE_BOUND` (the root itself is then dead).
+    fn kill_tree(h: &sys::Inner, pid: u32) -> TerminateResult {
+        let kids = descendants(pid);
+        let result = Self::kill(h, pid);
+        for &kid in &kids {
+            if let Ok(k) = sys::open_terminate(kid) {
+                let _ = sys::terminate(&k, kid, false);
+            }
+        }
+        let start = std::time::Instant::now();
+        while !kids.iter().all(|&k| pid_gone(k)) {
+            if start.elapsed() >= TREE_GONE_BOUND {
+                return TerminateResult::Failed(259);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        result
     }
 
     fn kill(h: &sys::Inner, pid: u32) -> TerminateResult {
@@ -339,7 +392,8 @@ mod sys {
     };
     use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next,
+        PROCESSENTRY32W, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32,
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, OpenJobObjectW,
@@ -498,6 +552,28 @@ mod sys {
         }
     }
 
+    /// `(pid, parent pid)` of every process (Toolhelp snapshot); empty when the OS refuses.
+    pub fn process_pairs() -> Vec<(u32, u32)> {
+        // SAFETY: plain FFI; INVALID_HANDLE_VALUE signals failure.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE {
+            return Vec::new();
+        }
+        let snap = Owned(snap);
+        // SAFETY: PROCESSENTRY32W is plain data; dwSize must be set before the first call.
+        let mut e: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut out = Vec::new();
+        // SAFETY: valid snapshot handle and entry with dwSize set.
+        let mut more = unsafe { Process32FirstW(snap.0, &mut e) } != 0;
+        while more {
+            out.push((e.th32ProcessID, e.th32ParentProcessID));
+            // SAFETY: as above.
+            more = unsafe { Process32NextW(snap.0, &mut e) } != 0;
+        }
+        out
+    }
+
     /// `Err(last error)` on failure.
     pub fn terminate(h: &Inner, _pid: u32, _group: bool) -> Result<(), u32> {
         // SAFETY: valid handle with PROCESS_TERMINATE access.
@@ -641,6 +717,26 @@ mod sys {
 
     pub fn open_terminate(pid: u32) -> io::Result<Inner> {
         open(pid, false)
+    }
+
+    /// `(pid, parent pid)` of every process, read from /proc.
+    pub fn process_pairs() -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let Ok(s) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                continue;
+            };
+            let ppid = s
+                .rfind(')')
+                .and_then(|i| s[i + 2..].split(' ').nth(1)?.parse().ok());
+            if let Some(ppid) = ppid {
+                out.push((pid, ppid));
+            }
+        }
+        out
     }
 
     pub fn terminate(_h: &Inner, pid: u32, group: bool) -> Result<(), u32> {
@@ -792,6 +888,67 @@ mod tests {
         assert!(h.killer.lock().unwrap().is_some());
         let _ = c.wait();
         assert!(h.wait_timeout(Some(Duration::from_secs(2))));
+    }
+
+    #[test]
+    fn tree_of_lists_all_descendants_once() {
+        let pairs = [(2, 1), (3, 2), (4, 3), (5, 9), (1, 4)];
+        let mut t = tree_of(1, &pairs);
+        t.sort();
+        assert_eq!(t, [2, 3, 4]);
+    }
+
+    /// A process that has a child and a grandchild (`cmd /c cmd /c ping`, `sh -c "sh -c ..."`).
+    fn spawn_tree() -> std::process::Child {
+        #[cfg(windows)]
+        let (prog, args) = ("cmd", ["/c", "cmd /c ping -n 60 127.0.0.1"]);
+        #[cfg(not(windows))]
+        let (prog, args) = ("sh", ["-c", "sh -c 'sleep 60; true'; true"]);
+        std::process::Command::new(prog).args(args).spawn().unwrap()
+    }
+
+    fn wait_for_tree(pid: u32) -> Vec<u32> {
+        for _ in 0..100 {
+            let kids = descendants(pid);
+            if kids.len() >= 2 {
+                return kids;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("tree of {pid} never grew: {:?}", descendants(pid));
+    }
+
+    #[test]
+    fn terminate_group_kills_the_grandchildren_of_a_spawned_process() {
+        let mut c = spawn_tree();
+        let kids = wait_for_tree(c.id());
+        let h = ProcHandle::open_spawned(c.id()).unwrap();
+        assert_ne!(h.terminate_group(), TerminateResult::Failed(259));
+        let _ = c.wait();
+        assert!(kids.iter().all(|&k| pid_gone(k)), "survivors in {kids:?}");
+    }
+
+    #[test]
+    fn reattached_service_by_pid_file_loses_its_whole_tree() {
+        let mut c = spawn_tree();
+        let kids = wait_for_tree(c.id());
+        let dir = std::env::temp_dir().join(format!("aidp-tree-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("web.pid");
+        let h = ProcHandle::open(c.id()).unwrap();
+        let entry = crate::pidfile::PidEntry {
+            pid: c.id(),
+            created: h.creation_time(),
+        };
+        drop(h);
+        crate::pidfile::write(&path, &entry).unwrap();
+        let crate::pidfile::Attach::Attached(h) = crate::pidfile::attach(&path, None) else {
+            panic!("not re-attached");
+        };
+        assert_ne!(h.terminate_group(), TerminateResult::Failed(259));
+        let _ = c.wait();
+        assert!(kids.iter().all(|&k| pid_gone(k)), "survivors in {kids:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
