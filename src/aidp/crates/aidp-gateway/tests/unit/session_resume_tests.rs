@@ -280,7 +280,8 @@ fn a_session_whose_provider_is_no_longer_registered_is_orphaned() {
     let world = world();
     let first = boot(&world, FakeProvider::new(script(true)));
     let id = started(&world, &first, true);
-    lock(&first.manager.index).get_mut(&id).unwrap().provider = Some("removed".to_string());
+    Arc::make_mut(lock(&first.manager.index).get_mut(&id).unwrap()).provider =
+        Some("removed".to_string());
     first.manager.try_shutdown().unwrap();
     assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
     drop(first);

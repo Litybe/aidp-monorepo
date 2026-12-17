@@ -1,26 +1,19 @@
 //! Translation of Gemini CLI stream-json events into the neutral events of `aidp-agents`.
 
+use aidp_agents::models::constants::child_process::INTERRUPTED_RESULT;
 use aidp_agents::{AgentEvent, TokenUsage};
 use serde_json::Value;
 
 use crate::models::constants::gemini_launch::{EXIT_AUTHENTICATION, EXIT_UNTRUSTED_WORKSPACE};
 use crate::models::constants::gemini_messages::{
     AUTHENTICATION_MESSAGE, EMPTY_ERROR_MESSAGE, EXIT_MESSAGE_PREFIX, FAILED_TURN_MESSAGE,
-    INTERRUPTED_RESULT, NO_EXIT_CODE_MESSAGE, UNTRUSTED_WORKSPACE_MESSAGE,
+    NO_EXIT_CODE_MESSAGE, UNTRUSTED_WORKSPACE_MESSAGE,
 };
 use crate::models::constants::gemini_stream::{
     ERROR_SUBTYPE, INTERRUPTED_SUBTYPE, LOG_PREFIX, MESSAGE_SEPARATOR, SUCCESS_SUBTYPE,
 };
 use crate::models::enums::{GeminiEvent, GeminiRole, GeminiSeverity, GeminiStatus};
 use crate::models::{GeminiError, GeminiStats, GeminiTranslator};
-
-/// The last `count` characters of `text`, for a failure message.
-pub fn tail_chars(text: &str, count: usize) -> String {
-    let characters: Vec<char> = text.chars().collect();
-    characters[characters.len().saturating_sub(count)..]
-        .iter()
-        .collect()
-}
 
 fn error_message(error: Option<GeminiError>) -> String {
     error

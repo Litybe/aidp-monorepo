@@ -1,6 +1,7 @@
 //! One git worktree per ticket at `<root>/<repo>/<KEY>/.worktree` ([`worktrees_root`]), on `feat/<KEY>`.
 //! Every git call goes through [`ProcessRunner`] so tests can script it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -90,7 +91,8 @@ const FLAG_TRACK: &str = "--track";
 const FLAG_FF_ONLY: &str = "--ff-only";
 const FLAG_VERIFY: &str = "--verify";
 const FLAG_QUIET: &str = "--quiet";
-const FLAG_ERROR_UNMATCH: &str = "--error-unmatch";
+const FLAG_NUL_SEPARATED: &str = "-z";
+const FLAG_END_OF_OPTIONS: &str = "--";
 const REV_HEAD: &str = "HEAD";
 const FLAG_ABBREV_REF: &str = "--abbrev-ref";
 const GIT_DIR_ENTRY: &str = ".git";
@@ -435,17 +437,15 @@ fn resolve_base(runner: &dyn ProcessRunner, project: &Path) -> Result<String, St
     .ok()
     .filter(|output| output.success)
     .map(|output| output.stdout);
-    let has_master = ref_exists(
-        runner,
-        project,
-        &format!("{REMOTES_ORIGIN_PREFIX}{MASTER_BRANCH}"),
-    );
-    let has_main = ref_exists(
-        runner,
-        project,
-        &format!("{REMOTES_ORIGIN_PREFIX}{MAIN_BRANCH}"),
-    );
-    default_branch(origin_head.as_deref(), has_master, has_main)
+    default_branch(origin_head.as_deref(), false, false)
+        .or_else(|| {
+            let master = format!("{REMOTES_ORIGIN_PREFIX}{MASTER_BRANCH}");
+            default_branch(None, ref_exists(runner, project, &master), false)
+        })
+        .or_else(|| {
+            let main = format!("{REMOTES_ORIGIN_PREFIX}{MAIN_BRANCH}");
+            default_branch(None, false, ref_exists(runner, project, &main))
+        })
         .map(|name| format!("{ORIGIN_REMOTE}/{name}"))
         .ok_or_else(|| NO_DEFAULT_BRANCH_MESSAGE.to_string())
 }
@@ -950,14 +950,26 @@ fn expand_pattern(project: &Path, pattern: &str) -> Vec<String> {
     found
 }
 
-fn is_tracked(runner: &dyn ProcessRunner, project: &Path, relative: &str) -> bool {
-    git(
-        runner,
-        project,
-        &[GIT_LS_FILES, FLAG_ERROR_UNMATCH, relative],
+/// Which of `relatives` git tracks, in one spawn; `None` when git fails or cannot run.
+fn tracked_among(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    relatives: &[String],
+) -> Option<HashSet<String>> {
+    let mut args = vec![GIT_LS_FILES, FLAG_NUL_SEPARATED, FLAG_END_OF_OPTIONS];
+    args.extend(relatives.iter().map(String::as_str));
+    let output = git(runner, project, &args).ok()?;
+    if !output.success {
+        return None;
+    }
+    Some(
+        output
+            .stdout
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_string)
+            .collect(),
     )
-    .map(|output| output.success)
-    .unwrap_or(true)
 }
 
 /// Copy each existing, untracked file matching `patterns` into the worktree, never overwriting.
@@ -967,15 +979,23 @@ fn copy_local_files(
     worktree: &Path,
     patterns: &[String],
 ) -> Result<(), EnsureError> {
-    for relative in patterns
+    let candidates: Vec<String> = patterns
         .iter()
         .flat_map(|pattern| expand_pattern(project, pattern))
+        .filter(|relative| project.join(relative).is_file() && !worktree.join(relative).exists())
+        .collect();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let Some(tracked) = tracked_among(runner, project, &candidates) else {
+        return Ok(());
+    };
+    for relative in candidates
+        .iter()
+        .filter(|relative| !tracked.contains(*relative))
     {
-        let source = project.join(&relative);
-        let target = worktree.join(&relative);
-        if !source.is_file() || target.exists() || is_tracked(runner, project, &relative) {
-            continue;
-        }
+        let source = project.join(relative);
+        let target = worktree.join(relative);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }

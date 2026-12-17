@@ -55,7 +55,7 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
     let mut record: SessionRecord = serde_json::from_str(RECORD).unwrap();
     record.cwd = workspace.path().to_string_lossy().to_string();
     let session_id = record.id.clone();
-    lock(&manager.index).insert(session_id.clone(), record);
+    lock(&manager.index).insert(session_id.clone(), Arc::new(record));
     let input = serde_json::from_str::<Value>(REQUEST).unwrap()[REQUEST_FIELD][INPUT_FIELD].clone();
     let writer = RecordingWriter::default();
     let (_, receiver) = std::sync::mpsc::channel();
@@ -219,7 +219,7 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
     let mut record: SessionRecord = serde_json::from_str(RECORD).unwrap();
     record.cwd = workspace.path().to_string_lossy().to_string();
     let session_id = record.id.clone();
-    lock(&manager.index).insert(session_id.clone(), record);
+    lock(&manager.index).insert(session_id.clone(), Arc::new(record));
     let writer = RecordingWriter::default();
     let questions = QuestionCell::default();
     let (_, receiver) = std::sync::mpsc::channel();
@@ -340,7 +340,7 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
         let mut record: SessionRecord = serde_json::from_str(RECORD).unwrap();
         record.cwd = workspace.path().to_string_lossy().to_string();
         let session_id = record.id.clone();
-        lock(&manager.index).insert(session_id.clone(), record);
+        lock(&manager.index).insert(session_id.clone(), Arc::new(record));
         let input =
             serde_json::from_str::<Value>(REQUEST).unwrap()[REQUEST_FIELD][INPUT_FIELD].clone();
         let writer = RecordingWriter::default();

@@ -55,7 +55,7 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
     let mut record: SessionRecord = serde_json::from_str(RECORD).unwrap();
     record.cwd = workspace.path().display().to_string();
     let id = record.id.clone();
-    lock(&manager.index).insert(id.clone(), record);
+    lock(&manager.index).insert(id.clone(), Arc::new(record));
     let phase = Arc::new(AtomicUsize::new(0));
     let live = Arc::new(Live {
         handle: Mutex::new(Some(Arc::new(FailingControl {

@@ -181,7 +181,7 @@ impl SessionManager {
                 let t400 = tail(&text, 400);
                 if parent.is_none() {
                     if let Some(r) = lock(&self.index).get_mut(id) {
-                        r.last_text = Some(t400);
+                        Arc::make_mut(r).last_text = Some(t400);
                     }
                 }
                 self.push_event(id, live, nest(json!({ "kind": SessionEventKind::Text, "text": text })));
@@ -689,7 +689,7 @@ impl SessionManager {
         });
         lock(&live.log).append(&ev, flush_now);
         if let Some(r) = lock(&self.index).get_mut(id) {
-            r.event_count += 1;
+            Arc::make_mut(r).event_count += 1;
         }
     }
 

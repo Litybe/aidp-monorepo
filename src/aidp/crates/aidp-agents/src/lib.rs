@@ -1,5 +1,6 @@
 //! Provider-neutral agent runtime contract: trait, events, config and resolution.
 
+pub mod child_process;
 pub mod config;
 pub mod handle;
 pub mod identifier;

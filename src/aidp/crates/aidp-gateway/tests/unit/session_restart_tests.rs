@@ -156,7 +156,7 @@ fn live_session_exiting(
     record.status = status;
     crate::session_db::save(&manager.database, &record).unwrap();
     let id = record.id.clone();
-    lock(&manager.index).insert(id.clone(), record);
+    lock(&manager.index).insert(id.clone(), Arc::new(record));
     let live = Arc::new(Live {
         handle: Mutex::new(Some(Arc::new(ExitingControl(reason)))),
         events: Mutex::new(crate::models::EventWindow::default()),

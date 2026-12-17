@@ -105,12 +105,14 @@ export function countInbox(entries: InboxEntry[]): number {
   return entries.filter(needsDecision).length
 }
 
+/** The one inbox request: the page, the badge count and the total all read this key. */
+export const inboxQuery = {
+  queryKey: queryKeys.inbox,
+  queryFn: ({ signal }: { signal: AbortSignal }) => apiGet<InboxEntry[]>('/inbox', signal),
+}
+
 export function useInboxCount() {
-  return useQuery({
-    queryKey: queryKeys.inbox,
-    queryFn: ({ signal }) => apiGet<InboxEntry[]>('/inbox', signal),
-    select: countInbox,
-  })
+  return useQuery({ ...inboxQuery, select: countInbox })
 }
 
 export function useProjects() {
