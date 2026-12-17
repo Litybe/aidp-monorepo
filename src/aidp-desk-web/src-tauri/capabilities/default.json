@@ -11,6 +11,8 @@
     "allow-list-desk-windows",
     "allow-transfer-tab",
     "allow-drop-tab-at-cursor",
+    "allow-tab-drag-start",
+    "allow-tab-drag-end",
     "allow-browser-open",
     "allow-browser-navigate",
     "allow-browser-resize",

@@ -5,6 +5,8 @@ const COMMANDS: &[&str] = &[
     "list_desk_windows",
     "transfer_tab",
     "drop_tab_at_cursor",
+    "tab_drag_start",
+    "tab_drag_end",
     "browser_open",
     "browser_navigate",
     "browser_resize",

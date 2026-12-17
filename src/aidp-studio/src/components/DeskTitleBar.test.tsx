@@ -9,17 +9,19 @@ import { DeskTitleBar } from './DeskTitleBar'
 type Handler = (event: { payload: { path: string; title: string } }) => void
 
 let attach: Handler | undefined
+let hover: ((event: { payload: { active: boolean; title: string } }) => void) | undefined
 const invoke = vi.fn()
 const win = { setTitle: vi.fn(), minimize: vi.fn(), toggleMaximize: vi.fn(), close: vi.fn(), isMaximized: vi.fn().mockResolvedValue(false), onResized: vi.fn().mockResolvedValue(() => undefined) }
 
 beforeEach(() => {
   vi.stubEnv('MODE', 'desk')
   attach = undefined
+  hover = undefined
   win.close.mockClear()
   invoke.mockReset().mockImplementation((cmd: string) => Promise.resolve(cmd === 'list_desk_windows' ? [{ label: 'detached-1', title: 'Board · AIDP Desk' }] : cmd === 'drop_tab_at_cursor' ? '' : undefined))
   ;(window as unknown as { __TAURI__: unknown }).__TAURI__ = {
     core: { invoke },
-    event: { listen: (_name: string, handler: Handler) => ((attach = handler), Promise.resolve(() => undefined)) },
+    event: { listen: (name: string, handler: Handler) => ((name === 'aidp://tab-drag-hover' ? (hover = handler as unknown as typeof hover) : (attach = handler)), Promise.resolve(() => undefined)) },
     window: { getCurrentWindow: () => win },
   }
   mockApi({ 'GET /sessions/unified?origin=studio-chat': { body: [{ session: { id: 's1', status: 'running', title: 'Alpha', startedAt: '2026-11-06T10:00:00Z' } }] } })
@@ -119,5 +121,37 @@ describe('DeskTitleBar', () => {
     fireEvent(tabs()[0]!, end)
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('drop_tab_at_cursor', expect.objectContaining({ path: expect.any(String) })))
     await waitFor(() => expect(tabs()).toHaveLength(1))
+  })
+
+  it('shows a ghost tab while another window drags a tab over this one, until it lands or leaves', async () => {
+    show()
+    await waitFor(() => expect(hover).toBeDefined())
+    act(() => hover?.({ payload: { active: true, title: 'Alpha' } }))
+    expect(screen.getByTestId('ghost-tab')).toHaveTextContent('Alpha')
+    expect(tabs()).toHaveLength(1)
+    act(() => hover?.({ payload: { active: false, title: 'Alpha' } }))
+    expect(screen.queryByTestId('ghost-tab')).toBeNull()
+    act(() => hover?.({ payload: { active: true, title: 'Alpha' } }))
+    act(() => attach?.({ payload: { path: '/sessions/s1', title: 'Alpha' } }))
+    await waitFor(() => expect(tabs()).toHaveLength(2))
+    expect(screen.queryByTestId('ghost-tab')).toBeNull()
+  })
+
+  it('marks the insertion point while reordering, and asks the shell when the pointer is lost', async () => {
+    show()
+    await screen.findAllByRole('tab')
+    fireEvent.click(screen.getByRole('button', { name: 'Nouvel onglet' }))
+    await waitFor(() => expect(tabs()).toHaveLength(2))
+    const data = { setData: vi.fn(), effectAllowed: '', dropEffect: 'none' }
+    fireEvent.dragStart(tabs()[0]!, { dataTransfer: data })
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('tab_drag_start', { title: 'Accueil' }))
+    fireEvent.dragOver(tabs()[1]!, { dataTransfer: data, clientX: 0 }) // jsdom boxes are empty: left half of the second tab
+    expect(screen.getByTestId('drop-slot')).toBeInTheDocument()
+    const end = createEvent.dragEnd(tabs()[0]!, { dataTransfer: data })
+    Object.defineProperties(end, { clientX: { value: 0 }, clientY: { value: 0 } }) // none at 0,0: outside the window
+    fireEvent(tabs()[0]!, end)
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('tab_drag_end'))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('drop_tab_at_cursor', expect.objectContaining({ trusted: false, solo: false })))
+    expect(screen.queryByTestId('drop-slot')).toBeNull()
   })
 })
