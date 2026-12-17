@@ -16,7 +16,7 @@ use aidp_agents::{
 };
 use aidp_core::sync::lock;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::hermes_acp_events::{
     model_of, resolve_model, review_events, strip_provider, turn_ended,
@@ -27,11 +27,10 @@ use crate::hermes_launch::{
 use crate::hermes_turns::{collect_stderr_lines, read_lines};
 use crate::models::constants::hermes_acp::{
     ACP_COMMAND, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL, CLIENT_NAME,
-    CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, IMAGE_BLOCK_TYPE,
-    KEY_CONFIG_OPTIONS, METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE,
-    METHOD_NOT_FOUND_MESSAGE, METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT,
-    METHOD_SET_CONFIG, MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, TEXT_BLOCK_TYPE,
-    YOLO_ENV, YOLO_ENV_VALUE,
+    CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, KEY_CONFIG_OPTIONS,
+    METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE, METHOD_NOT_FOUND_MESSAGE,
+    METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SET_CONFIG,
+    MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, YOLO_ENV, YOLO_ENV_VALUE,
 };
 use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{CLOSE_GRACE, EXIT_GRACE, HERMES_EFFORTS, PUMP_POLL};
@@ -44,7 +43,7 @@ use crate::models::constants::hermes_messages::{
     TURN_RUNNING_MESSAGE,
 };
 use crate::models::constants::hermes_stream::{ERROR_SUBTYPE, INTERRUPTED_SUBTYPE};
-use crate::models::enums::AcpAgentRequest;
+use crate::models::enums::{AcpAgentRequest, AcpPromptBlock};
 use crate::models::exit_signal::ExitSignal;
 use crate::models::{
     AcpCancelParams, AcpClientCapabilities, AcpClientInfo, AcpConfigParams, AcpErrorResponse,
@@ -352,9 +351,12 @@ impl HermesAcpSession {
                 self.kill_child();
                 return;
             }
-            // The text block comes first: more than one block means images.
-            if !state.image_prompts && state.queued.as_ref().is_some_and(|blocks| blocks.len() > 1)
-            {
+            let has_images = state.queued.as_ref().is_some_and(|blocks| {
+                blocks
+                    .iter()
+                    .any(|block| matches!(block, AcpPromptBlock::Image { .. }))
+            });
+            if !state.image_prompts && has_images {
                 drop(state);
                 self.fail_handshake(&AgentError::Config(IMAGES_UNSUPPORTED_MESSAGE.to_string()));
                 return;
@@ -841,19 +843,15 @@ impl AgentControl for HermesAcpControl {
             if state.ready && !images.is_empty() && !state.image_prompts {
                 return Err(AgentError::Config(IMAGES_UNSUPPORTED_MESSAGE.to_string()));
             }
-            let mut prompt = vec![json!({
-                "type": TEXT_BLOCK_TYPE,
-                "text": hermes_prompt(
+            let mut prompt = vec![AcpPromptBlock::Text {
+                text: hermes_prompt(
                     persona.as_deref(),
                     &with_denied_mcp_note(&session.spec, text),
                 ),
-            })];
-            prompt.extend(images.iter().map(|image| {
-                json!({
-                    "type": IMAGE_BLOCK_TYPE,
-                    "mimeType": image.media_type,
-                    "data": image.data_base64,
-                })
+            }];
+            prompt.extend(images.iter().map(|image| AcpPromptBlock::Image {
+                mime_type: image.media_type.clone(),
+                data: image.data_base64.clone(),
             }));
             if !state.ready {
                 state.queued = Some(prompt);

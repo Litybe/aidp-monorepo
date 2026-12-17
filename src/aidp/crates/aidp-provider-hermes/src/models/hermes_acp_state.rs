@@ -4,6 +4,7 @@ use std::time::Instant;
 use aidp_agents::AgentEvent;
 use serde_json::Value;
 
+use super::enums::AcpPromptBlock;
 use super::hermes_acp_translator::HermesAcpTranslator;
 
 /// What the control, the pump and the startup of one ACP session share, behind one lock.
@@ -25,7 +26,7 @@ pub struct HermesAcpState {
     /// The handshake is over: messages go out at once.
     pub ready: bool,
     /// The prompt blocks of a message sent during the handshake.
-    pub queued: Option<Vec<Value>>,
+    pub queued: Option<Vec<AcpPromptBlock>>,
     /// Hermes announced `promptCapabilities.image` at initialize.
     pub image_prompts: bool,
     /// The model asked for, and the names Hermes may report for it; empty when none was set.
