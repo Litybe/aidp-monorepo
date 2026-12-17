@@ -145,31 +145,4 @@ describe('NewConversationDialog worktree', () => {
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     expect(calls.find((call) => call.path === '/sessions')?.body).not.toHaveProperty('provider')
   })
-
-  it('offers Plan/Build toggle at creation and disables Plan when provider lacks it (S3)', async () => {
-    const calls = mockApi({
-      ...base,
-      'GET /settings/providers': { body: twoProviders },
-      'GET /sessions/launch-defaults?provider=claude': defaultsOf('claude', ['low']),
-      'GET /sessions/launch-defaults?provider=hermes': defaultsOf('hermes', ['low'], ['bypass']),
-      'POST /worktrees/create': { body: { path: 'C:/p/wt', branch: 'session/x' } },
-      'POST /sessions': { body: { id: 's9', status: 'running' } },
-    })
-    renderPage(() => <NewConversationDialog onClose={() => {}} />, { pattern: '/sessions', url: '/sessions' })
-    const provider = (await screen.findByText('Fournisseur')).parentElement?.querySelector('select') as HTMLSelectElement
-    await waitFor(() => expect(provider.value).toBe('hermes'))
-    expect(screen.getByRole('button', { name: 'Plan' })).toBeDisabled()
-    fireEvent.change(provider, { target: { value: 'claude' } })
-    const planBtn = await screen.findByRole('button', { name: 'Plan' })
-    await waitFor(() => expect(planBtn).not.toBeDisabled())
-    fireEvent.click(planBtn)
-    const select = screen.getByText('Projet').parentElement?.querySelector('select') as HTMLSelectElement
-    await screen.findByRole('option', { name: 'Pixelhood' })
-    fireEvent.change(select, { target: { value: 'p1' } })
-    fireEvent.change(document.querySelector('textarea') as HTMLTextAreaElement, { target: { value: 'Propose un plan' } })
-    fireEvent.change(screen.getByLabelText('Branche du worktree'), { target: { value: 'session/x' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
-    await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
-    expect(calls.find((call) => call.path === '/sessions')?.body).toMatchObject({ permissionMode: 'plan' })
-  })
 })

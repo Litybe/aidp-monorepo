@@ -197,21 +197,10 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
  * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
-function Composer({ git, sessionId, status, agent, model, effort, permissionMode, canPlan, busy, onStop, onSwitchSession, onPending, onSettled }: { git: SessionGit | undefined; sessionId: string; status: string; agent: string; model: string | null; effort: string | null; permissionMode: string; canPlan: boolean; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
+function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { git: SessionGit | undefined; sessionId: string; status: string; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const replyable = canReply(status)
-  const isPlan = permissionMode === 'plan'
-  const switchMode = useApiAction((mode: 'plan' | 'build') =>
-    apiPost<SetModeResponse>(routes.sessionMode(sessionId), { mode }).then((res) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
-      void queryClient.invalidateQueries({ queryKey: f1Keys.session(sessionId) })
-      if (res.sessionId !== sessionId) {
-        if (onSwitchSession) onSwitchSession(res.sessionId)
-        else return navigate({ to: '/sessions/$id', params: { id: res.sessionId } })
-      }
-    }),
-  )
   const [text, setText] = useState(() => readComposerDraft(sessionId) ?? '')
   useEffect(() => clearComposerDraft(sessionId), [sessionId])
   const box = useRef<HTMLTextAreaElement>(null)
@@ -614,7 +603,6 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
           </div>
           <div className="flex flex-wrap items-center gap-1 border-t border-line px-2 py-1">
             <span className="flex min-w-0 items-center gap-2 px-1 text-xs text-ink-muted">
-              <AgentId id={agent} />
               {model && !currentChoice ? <span className="truncate">{model}</span> : null}
             </span>
             {replyable && canCompact ? (
@@ -628,31 +616,6 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
                 /compact
               </button>
             ) : null}
-            <div role="group" aria-label="Mode Plan ou Build" className="inline-flex rounded-sm border border-line bg-canvas p-0.5">
-              <button
-                type="button"
-                aria-pressed={!isPlan}
-                disabled={busy || switchMode.feedback.pending}
-                className={`h-6 rounded-xs px-2 text-[11px] font-medium pointer-coarse:h-10 pointer-coarse:min-w-11 ${!isPlan ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
-                onClick={() => {
-                  if (isPlan) switchMode.run('build')
-                }}
-              >
-                Build
-              </button>
-              <button
-                type="button"
-                aria-pressed={isPlan}
-                disabled={!canPlan || busy || switchMode.feedback.pending}
-                title={canPlan ? 'Planifier sans modifier les fichiers' : 'Mode Plan non disponible pour ce fournisseur'}
-                className={`h-6 rounded-xs px-2 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:h-10 pointer-coarse:min-w-11 ${isPlan ? 'bg-accent text-on-accent' : 'text-ink-muted hover:text-ink'}`}
-                onClick={() => {
-                  if (!isPlan) switchMode.run('plan')
-                }}
-              >
-                Plan
-              </button>
-            </div>
             <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint @max-[56rem]:hidden pointer-coarse:hidden">
               <span><kbd>⏎</kbd> envoyer</span>
               <span><kbd>⇧⏎</kbd> ligne</span>
@@ -662,7 +625,6 @@ function Composer({ git, sessionId, status, agent, model, effort, permissionMode
           </div>
         </div>
         <FeedbackLine feedback={reply.feedback} />
-        <FeedbackLine feedback={switchMode.feedback} />
       </div>
     </form>
   )
@@ -799,7 +761,6 @@ export function SessionConversation({
   const [rewindTarget, setRewindTarget] = useState<SessionCheckpoint | null>(null)
   const [rewindNote, setRewindNote] = useState<string | null>(null)
   const session = info.data
-  const launchDefaults = useLaunchDefaults(session?.provider || undefined).data
   const activity = useSessionActivity(id, isLive(session?.status))
   const changes = useSessionChanges(id, isLive(session?.status))
   const isWidePanel = useIsWidePanel()
@@ -854,7 +815,6 @@ export function SessionConversation({
   const busy = canReply(session.status) && !questions && !stream.turnEnded
   const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'
   const isPlanMode = activeMode === 'plan'
-  const canPlan = launchDefaults ? launchDefaults.permissionModes.includes('plan') : session.provider !== 'hermes' && session.provider !== 'antigravity'
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
   const hasMeta = Boolean(git?.branch || git?.ci || git?.pr) || hasActivity
   const grouped = groupByParent(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
@@ -1050,7 +1010,7 @@ export function SessionConversation({
           <BackgroundPanel rows={background} />
         </div>
       ) : null}
-      <Composer key={id} git={git} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} permissionMode={activeMode} canPlan={canPlan} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      <Composer key={id} git={git} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel
