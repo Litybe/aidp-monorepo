@@ -37,6 +37,14 @@ pub fn daemon_exe(cfg: &Config) -> PathBuf {
 /// Daemon: `aidp gateway serve --ui-dir <dist> [--bind 0.0.0.0]` with the
 /// environment of `start-daemon.ps1`. `token` is only used with LAN access.
 pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
+    daemon_spec_with(
+        cfg,
+        token,
+        std::env::var_os("AIDP_ALLOWED_ORIGINS").is_some(),
+    )
+}
+
+fn daemon_spec_with(cfg: &Config, token: Option<&str>, origins_inherited: bool) -> Spec {
     let mut env: Vec<(String, String)> = vec![
         ("AIDP_GATEWAY_DIR".into(), cfg.gateway_dir.clone()),
         ("AIDP_SKILL_ROOT".into(), cfg.skill_root.clone()),
@@ -55,7 +63,7 @@ pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
         args.push("--bind".into());
         args.push("0.0.0.0".into());
         // Origin of the Android app's webview (src/aidp-android); an inherited value wins.
-        if std::env::var_os("AIDP_ALLOWED_ORIGINS").is_none() {
+        if !origins_inherited {
             env.push((
                 "AIDP_ALLOWED_ORIGINS".into(),
                 "http://tauri.localhost".into(),
@@ -562,7 +570,7 @@ mod tests {
     #[test]
     fn daemon_lan_on() {
         let cfg = Config::default();
-        let s = daemon_spec(&cfg, Some("tok"));
+        let s = daemon_spec_with(&cfg, Some("tok"), false);
         assert_eq!(
             s.args,
             [
@@ -601,7 +609,7 @@ mod tests {
             lan_access: false,
             ..Config::default()
         };
-        let s = daemon_spec(&cfg, Some("tok"));
+        let s = daemon_spec_with(&cfg, Some("tok"), false);
         assert_eq!(s.args, ["gateway", "serve", "--ui-dir", &cfg.ui_dir]);
         assert_eq!(env_of(&s, "AIDP_UI_TOKEN"), None);
         assert_eq!(env_of(&s, "AIDP_ALLOWED_ORIGINS"), None);
