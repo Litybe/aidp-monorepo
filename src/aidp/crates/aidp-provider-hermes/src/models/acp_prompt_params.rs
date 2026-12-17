@@ -1,9 +1,10 @@
 use serde::Serialize;
-use serde_json::Value;
+
+use super::enums::AcpPromptBlock;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpPromptParams {
     pub session_id: String,
-    pub prompt: Vec<Value>,
+    pub prompt: Vec<AcpPromptBlock>,
 }
