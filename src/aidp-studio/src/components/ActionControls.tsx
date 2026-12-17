@@ -25,10 +25,12 @@ interface ActionButtonProps {
   icon?: IconName
   /** A square icon button (label as its accessible name); the confirmation wraps to its own row. */
   iconOnly?: boolean
+  /** With `iconOnly`: a 28 px button for a dense desktop header instead of the 44 px touch target. */
+  dense?: boolean
 }
 
 /** A daemon action button; with `confirm`, the click first shows the question inline. */
-export const ActionButton = memo(function ActionButton({ label, onRun, confirm, disabled = false, tone = 'neutral', icon, iconOnly = false }: ActionButtonProps) {
+export const ActionButton = memo(function ActionButton({ label, onRun, confirm, disabled = false, tone = 'neutral', icon, iconOnly = false, dense = false }: ActionButtonProps) {
   const [asking, setAsking] = useState(false)
   if (asking && confirm) {
     return (
@@ -53,13 +55,13 @@ export const ActionButton = memo(function ActionButton({ label, onRun, confirm, 
   return (
     <button
       type="button"
-      className={iconOnly ? `${TONES[tone]} size-11 shrink-0 px-0` : TONES[tone]}
+      className={iconOnly ? `${TONES[tone]} ${dense ? 'w-7 shrink-0 px-0 pointer-coarse:w-11' : 'size-11 shrink-0 px-0'}` : TONES[tone]}
       disabled={disabled}
       aria-label={iconOnly ? label : undefined}
       title={iconOnly ? label : undefined}
       onClick={() => (confirm ? setAsking(true) : onRun())}
     >
-      {icon ? <Icon name={icon} size={iconOnly ? 20 : 12} /> : null}
+      {icon ? <Icon name={icon} size={iconOnly && !dense ? 20 : iconOnly ? 16 : 12} /> : null}
       {iconOnly ? null : label}
     </button>
   )

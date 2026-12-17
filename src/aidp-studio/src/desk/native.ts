@@ -36,6 +36,14 @@ export async function openExternal(url: string): Promise<boolean> {
   return true
 }
 
+/** Opens a local file with its default application (the shell refuses relative paths, executables and non-files); false outside the Desk. */
+export async function openLocalFile(path: string): Promise<boolean> {
+  const core = tauri()?.core
+  if (!core) return false
+  await core.invoke('open_local_file', { path })
+  return true
+}
+
 /** Native folder dialog; null when cancelled or outside the Desk. */
 export async function pickFolder(): Promise<string | null> {
   const picked = await tauri()?.core?.invoke<string | string[] | null>('plugin:dialog|open', { options: { directory: true, multiple: false } })
@@ -65,9 +73,25 @@ export async function transferTab(targetLabel: string, path: string, title: stri
   await tauri()?.core?.invoke('transfer_tab', { targetLabel, path, title })
 }
 
-/** A tab dropped at the cursor: into the Desk window under it, else a new window there. Resolves to the receiving window label ('' for a new one). */
-export async function dropTabAtCursor(path: string, title: string): Promise<string> {
-  return (await tauri()?.core?.invoke<string>('drop_tab_at_cursor', { path, title })) ?? ''
+/** A tab dropped at the cursor: into the Desk window under it, else a new window there. Resolves to the receiving window label ('' for a new one, '-' when the tab stays). `trusted`: the page saw the drag leave the bar; `solo`: the window's only tab. */
+export async function dropTabAtCursor(path: string, title: string, trusted: boolean, solo: boolean): Promise<string> {
+  return (await tauri()?.core?.invoke<string>('drop_tab_at_cursor', { path, title, trusted, solo })) ?? ''
+}
+
+/** A tab drag starts: the shell tells the Desk window under the cursor to show a ghost tab. */
+export async function tabDragStart(title: string): Promise<void> {
+  await tauri()?.core?.invoke('tab_drag_start', { title })
+}
+
+/** The tab drag is over: the shell stops watching the cursor. */
+export async function tabDragEnd(): Promise<void> {
+  await tauri()?.core?.invoke('tab_drag_end')
+}
+
+/** Calls `handler` when a tab dragged from another window enters (`active`) or leaves this one; returns the unsubscribe. */
+export async function onTabDragHover(handler: (hover: { active: boolean; title: string }) => void): Promise<() => void> {
+  const off = await tauri()?.event?.listen<{ active: boolean; title: string }>('aidp://tab-drag-hover', (event) => handler(event.payload))
+  return off ?? (() => undefined)
 }
 
 /** Calls `handler` for each tab another window moves here; returns the unsubscribe. */

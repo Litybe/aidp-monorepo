@@ -57,7 +57,6 @@ pub const ACP_COMMAND: &str = "acp";
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const CLIENT_NAME: &str = "aidp";
 pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const TEXT_BLOCK_TYPE: &str = "text";
 pub const CONFIG_EFFORT: &str = "reasoning_effort";
 pub const CONFIG_EDIT_POLICY: &str = "edit_approval_policy";
 pub const EDIT_POLICY_SESSION: &str = "session";

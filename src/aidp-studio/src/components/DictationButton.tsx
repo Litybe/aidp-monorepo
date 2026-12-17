@@ -13,7 +13,7 @@ export function DictationButton({ onAppend, compact = false }: { onAppend: (text
         aria-label="Dicter"
         aria-pressed={recording}
         title="Dicter"
-        className={`${compact ? SBTN_ICON : `${BUTTON} size-11 shrink-0 px-0`} ${recording ? 'animate-pulse border-rose-500 text-rose-400' : ''}`}
+        className={`${compact ? `${SBTN_ICON} max-md:size-10 max-md:rounded-full max-md:bg-raised` : `${BUTTON} size-11 shrink-0 px-0`} ${recording ? 'animate-pulse border-rose-500 text-rose-400' : ''}`}
         onClick={toggle}
       >
         <Icon name={recording ? 'stop' : 'mic'} size={compact ? 16 : 20} />

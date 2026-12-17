@@ -13,6 +13,8 @@ export interface TabsState {
 
 /** Event name of a tab moved into this window by another Desk window (Tauri `transfer_tab`). */
 export const TAB_ATTACH_EVENT = 'aidp://tab-attach'
+/** Event name of a tab dragged from another Desk window hovering this one (`{ active, title }`). */
+export const TAB_DRAG_HOVER_EVENT = 'aidp://tab-drag-hover'
 /** DOM event any component fires to open a route in a new tab (`requestOpenTab`). */
 export const OPEN_TAB_EVENT = 'aidp:open-tab'
 /** A tab dragged farther than this (px) from the bar leaves the window. */
@@ -81,11 +83,21 @@ export interface Box {
   bottom: number
 }
 
-/** A drag ended far enough above or below the bar, or outside the window, to leave it. A cancelled drag (Escape: no drop effect, pointer at 0,0) never does. */
-export function leavesBar(end: { x: number; y: number; dropEffect: string }, bar: Box, viewport: { width: number; height: number }): boolean {
-  if (end.dropEffect === 'none' && end.x === 0 && end.y === 0) return false
+/**
+ * What a drag end means. `leave`: the pointer ended far enough above or below the bar, or outside the window.
+ * `probe`: WebView2 reports a `none` drop effect at 0,0 for a drag ending outside the window (Escape looks the same), so the
+ * page's coordinates say nothing: the shell checks the real cursor. Otherwise `stay`.
+ */
+export function dragEndAction(end: { x: number; y: number; dropEffect: string }, bar: Box, viewport: { width: number; height: number }): 'stay' | 'leave' | 'probe' {
+  if (end.dropEffect === 'none' && end.x === 0 && end.y === 0) return 'probe'
   const outside = end.x < 0 || end.y < 0 || end.x > viewport.width || end.y > viewport.height
-  return outside || end.y > bar.bottom + DETACH_DISTANCE || end.y < bar.top - DETACH_DISTANCE
+  return outside || end.y > bar.bottom + DETACH_DISTANCE || end.y < bar.top - DETACH_DISTANCE ? 'leave' : 'stay'
+}
+
+/** Tab before which a dragged tab lands when the pointer is at `x` over tab `id` (left half: that tab; right half: the next one, null at the end). */
+export function dropBefore(tabs: DeskTab[], id: string, x: number, left: number, width: number): string | null {
+  if (x < left + width / 2) return id
+  return tabs[tabs.findIndex((tab) => tab.id === id) + 1]?.id ?? null
 }
 
 /** Only `/path?query` routes are accepted from outside (events): same rule as the Tauri side. */
