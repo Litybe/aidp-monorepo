@@ -84,6 +84,7 @@ const HTTP_FORBIDDEN: u16 = 403;
 const HTTP_NOT_FOUND: u16 = 404;
 const HTTP_CONFLICT: u16 = 409;
 const HTTP_PAYLOAD_TOO_LARGE: u16 = 413;
+const HTTP_UNSUPPORTED_MEDIA_TYPE: u16 = 415;
 const HTTP_LOCKED: u16 = 423;
 const HTTP_SERVICE_UNAVAILABLE: u16 = 503;
 const DEFAULT_BODY_CAPACITY: usize = 8192;
@@ -2294,6 +2295,33 @@ fn status_json(app: &App) -> Value {
     })
 }
 
+/// The roots a session may serve files from; `with_uploads` adds the folder of its attachments.
+fn session_file_roots(app: &App, id: &str, cwd: &str, with_uploads: bool) -> Vec<PathBuf> {
+    let project_paths: Vec<PathBuf> = app
+        .projects
+        .list()
+        .iter()
+        .map(|project| PathBuf::from(&project.path))
+        .collect();
+    let base = crate::workspace_resolver::image_base_roots(&project_paths, Some(&app.vault_root));
+    let mut roots = crate::session_images::image_roots(&base, app.sessions.images_dir(id), cwd);
+    if with_uploads {
+        roots.push(app.sessions.uploads_dir(id));
+    }
+    roots
+}
+
+fn refusal_reply(refusal: crate::session_images::Refusal) -> Reply {
+    use crate::session_images::Refusal;
+    match refusal {
+        Refusal::BadRequest(message) => err(HTTP_BAD_REQUEST, message),
+        Refusal::Forbidden(message) => err(HTTP_FORBIDDEN, message),
+        Refusal::NotFound => err(HTTP_NOT_FOUND, "file not found"),
+        Refusal::TooLarge => err(HTTP_PAYLOAD_TOO_LARGE, "file too large"),
+        Refusal::Unsupported(message) => err(HTTP_UNSUPPORTED_MEDIA_TYPE, message),
+    }
+}
+
 /// Liveness body of `GET /api/health`, built from memory only.
 fn liveness_payload(app: &App) -> Value {
     json!({
@@ -4317,35 +4345,41 @@ fn route(
         (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
-                let project_paths: Vec<PathBuf> = app
-                    .projects
-                    .list()
-                    .iter()
-                    .map(|project| PathBuf::from(&project.path))
-                    .collect();
-                let roots = crate::workspace_resolver::image_base_roots(
-                    &project_paths,
-                    Some(&app.vault_root),
-                );
-                let roots = crate::session_images::image_roots(
-                    &roots,
-                    app.sessions.images_dir(id),
-                    &rec.cwd,
-                );
+                let roots = session_file_roots(app, id, &rec.cwd, false);
                 match crate::session_images::read_image(&qs("path").unwrap_or_default(), &roots) {
                     Ok(file) => Reply::Static(file),
-                    Err(refusal) => {
-                        use crate::session_images::Refusal;
-                        match refusal {
-                            Refusal::BadRequest(message) => err(HTTP_BAD_REQUEST, message),
-                            Refusal::Forbidden(message) => err(HTTP_FORBIDDEN, message),
-                            Refusal::NotFound => err(HTTP_NOT_FOUND, "file not found"),
-                            Refusal::TooLarge => err(413, "file too large"),
-                        }
-                    }
+                    Err(refusal) => refusal_reply(refusal),
                 }
             }
         },
+        (Method::Get, ["sessions", id, "files", "text"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let roots = session_file_roots(app, id, &rec.cwd, true);
+                match crate::session_text_files::read_text(&qs("path").unwrap_or_default(), &roots)
+                {
+                    Ok(text) => Reply::Text(HTTP_OK, text, CONTENT_TYPE_TEXT),
+                    Err(refusal) => refusal_reply(refusal),
+                }
+            }
+        },
+        (Method::Get, ["sessions", id, "elements"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let attachments =
+                    crate::session_elements::attachments_in(&app.sessions.uploads_dir(id));
+                let elements = crate::session_elements::elements_from_events(
+                    &app.sessions.events(id),
+                    &rec.cwd,
+                    attachments,
+                );
+                Reply::Json(HTTP_OK, serde_json::to_value(elements)?)
+            }
+        },
+        (Method::Get, ["hermes", "cron"]) => Reply::Json(
+            HTTP_OK,
+            serde_json::to_value(crate::hermes_cron::list_jobs())?,
+        ),
         (Method::Get, ["sessions", id, "pr"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {

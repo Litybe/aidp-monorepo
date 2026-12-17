@@ -1,0 +1,50 @@
+//! Previews of text files in a session workspace, under the same roots as its images.
+
+use crate::models::constants::session_text_files::*;
+use crate::session_images::{guard_path, image_mime, Refusal};
+use std::path::{Component, Path, PathBuf};
+
+fn is_previewable_name(name: &str) -> bool {
+    let path = Path::new(name);
+    let denied_dir = path.components().any(|part| match part {
+        Component::Normal(segment) => DENIED_DIRECTORIES
+            .iter()
+            .any(|denied| segment.to_string_lossy().eq_ignore_ascii_case(denied)),
+        _ => false,
+    });
+    let file = path
+        .file_name()
+        .map(|file| file.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    !denied_dir
+        && !DENIED_NAME_PREFIXES
+            .iter()
+            .any(|prefix| file.starts_with(prefix))
+        && !DENIED_EXTENSIONS.contains(&extension.as_str())
+        && image_mime(&extension).is_none()
+}
+
+/// The canonical file `raw` names for a text preview: confined to `roots` like an image, and
+/// never a repository internal, a secret (`.env*`, keys) or an image.
+pub fn guard_text_path(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, Refusal> {
+    guard_path(raw, roots, is_previewable_name, NOT_TEXT_REASON)
+}
+
+/// The UTF-8 text of the guarded file `raw`, at most `MAX_TEXT_BYTES` long.
+pub fn read_text(raw: &str, roots: &[PathBuf]) -> Result<String, Refusal> {
+    let path = guard_text_path(raw, roots)?;
+    let meta = std::fs::metadata(&path).map_err(|_| Refusal::NotFound)?;
+    if meta.len() > MAX_TEXT_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    let bytes = std::fs::read(&path).map_err(|_| Refusal::NotFound)?;
+    String::from_utf8(bytes).map_err(|_| Refusal::Unsupported(BINARY_REASON))
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/session_text_files_tests.rs"]
+mod tests;

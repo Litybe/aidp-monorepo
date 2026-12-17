@@ -19,6 +19,7 @@ mod flow_shutdown;
 mod game_code_flow;
 mod gateway_shutdown;
 mod gemini_provider_launch;
+mod hermes_cron_http;
 mod http_contract;
 mod http_hardening;
 mod manual_run_http;
