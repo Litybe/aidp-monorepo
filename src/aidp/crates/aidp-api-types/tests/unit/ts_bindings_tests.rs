@@ -3,11 +3,12 @@ use std::path::PathBuf;
 
 use aidp_api_types::{
     DiffAlert, DiffAlertKind, DiffFile, DiffHunk, DiffLine, DiffLineKind, ForkSessionResponse,
-    LaunchDefaults, ModelChoice, RewindMode, RewindResponse, SessionActivity, SessionBackground,
-    SessionCheckpoint, SessionCheckpointsResponse, SessionCi, SessionFileList, SessionGit,
-    SessionPr, SessionPrChecks, SessionSearchFacet, SessionSearchFacets, SessionSearchGroup,
-    SessionSearchHit, SessionSearchResponse, SessionSearchRole, SessionSubagent, SetModeResponse,
-    StructuredDiff, SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel,
+    HermesCronJob, LaunchDefaults, ModelChoice, RewindMode, RewindResponse, SessionActivity,
+    SessionBackground, SessionCheckpoint, SessionCheckpointsResponse, SessionCi, SessionElement,
+    SessionElementKind, SessionFileList, SessionGit, SessionPr, SessionPrChecks,
+    SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
+    SessionSearchResponse, SessionSearchRole, SessionSubagent, SetModeResponse, StructuredDiff,
+    SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel,
     UnityConsoleResponse, UpdateState, UpdateStatus, UpdateWhen, UsageLevel,
 };
 use ts_rs::{Config, TS};
@@ -78,4 +79,7 @@ fn generated_studio_types_are_up_to_date() {
     check::<UpdateState>();
     check::<UpdateWhen>();
     check::<UpdateStatus>();
+    check::<SessionElementKind>();
+    check::<SessionElement>();
+    check::<HermesCronJob>();
 }

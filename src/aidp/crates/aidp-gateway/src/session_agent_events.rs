@@ -404,6 +404,14 @@ impl SessionManager {
         self.dir.join(format!("{id}.images"))
     }
 
+    /// The folder holding the files attached to session `id`.
+    pub fn uploads_dir(&self, id: &str) -> PathBuf {
+        self.dir.join(format!(
+            "{id}.{}",
+            crate::models::constants::session_elements::UPLOADS_SUFFIX
+        ))
+    }
+
     /// Emits one `image` event per inline image and per existing image file `text` cites.
     pub(super) fn push_images(
         &self,
