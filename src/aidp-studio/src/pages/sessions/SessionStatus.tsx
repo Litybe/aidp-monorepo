@@ -158,9 +158,9 @@ const STATE_VIEW: Record<string, { label: string; cls: string; live: boolean }> 
 export function SessionStateLabel({ status }: { status: string }) {
   const view = STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
   return (
-    <span role="status" className={`inline-flex items-center gap-1.5 px-1 text-xs leading-4 font-medium whitespace-nowrap ${view.cls}`}>
-      <span aria-hidden="true" className={`size-1.5 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
-      {view.label}
+    <span role="status" title={view.label} className={`inline-flex size-7 items-center justify-center ${view.cls}`}>
+      <span aria-hidden="true" className={`size-2 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
+      <span className="sr-only">{view.label}</span>
     </span>
   )
 }

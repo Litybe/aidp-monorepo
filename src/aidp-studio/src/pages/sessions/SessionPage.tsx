@@ -864,21 +864,16 @@ export function SessionConversation({
         )}
         <SessionStateLabel status={session.status} />
         {compact ? null : <SidePanelToggle open={panelOpen} onToggle={togglePanel} />}
-        {busy ? (
-          <button type="button" className={SBTN_SECONDARY} aria-label="Interrompre" title="Interrompre" disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
-            <Icon name="pause" size={16} />
-            <span className="max-sm:sr-only">Interrompre</span>
-          </button>
-        ) : null}
         {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
-          <button type="button" className={SBTN_SECONDARY} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run()}>
+          <button type="button" className={SBTN_ICON} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run()}>
             <Icon name="play" size={16} />
-            <span className="max-sm:sr-only">Reprendre</span>
           </button>
         ) : null}
         {isCancellable(session.status) ? (
           <ActionButton
-            icon="power"
+            icon="check"
+            iconOnly
+            dense
             label="Terminer"
             tone="quiet"
             confirm="Terminer cette session ?"
