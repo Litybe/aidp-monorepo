@@ -213,6 +213,7 @@ fn wait_healthy(cfg: &Config, version: &str) -> bool {
     false
 }
 
+/// The dist goes first: a failure there leaves the executables untouched.
 fn swap_all(
     package: &Path,
     cfg: &Config,
@@ -225,6 +226,12 @@ fn swap_all(
         undos.extend(result.map_err(|error| format!("swap {what}: {error}"))?);
         Ok(())
     };
+    if changed.studio {
+        push(
+            swap::swap_dir(&package.join(STUDIO_DIST), Path::new(&cfg.ui_dir)),
+            STUDIO_DIST,
+        )?;
+    }
     if changed.aidp {
         push(
             swap::swap_file(&package_bin.join(AIDP_EXE), &bin.join(AIDP_EXE)),
@@ -237,39 +244,70 @@ fn swap_all(
             DESK_EXE,
         )?;
     }
-    if changed.studio {
-        push(
-            swap::swap_dir(&package.join(STUDIO_DIST), Path::new(&cfg.ui_dir)),
-            STUDIO_DIST,
-        )?;
-    }
     Ok(())
 }
 
-/// One install: stop what changes, swap, restart, check the daemon, roll back on failure.
-fn run_apply(cfg: &Config, svc: &Services, tx: &Tx, apply: &ApplyFile, package: &Path) {
+/// What the update needs from the services; faked in tests.
+trait Control {
+    fn running(&self, kind: Kind) -> bool;
+    fn stop(&self, kind: Kind);
+    fn start(&self, kind: Kind);
+}
+
+struct Real<'a>(&'a Services, &'a Config, &'a Tx);
+
+impl Control for Real<'_> {
+    fn running(&self, kind: Kind) -> bool {
+        self.0.status(kind)
+    }
+    fn stop(&self, kind: Kind) {
+        self.0.stop(kind, self.1, self.2);
+    }
+    fn start(&self, kind: Kind) {
+        self.0.start(kind, self.1, self.2);
+    }
+}
+
+/// One install: stop what changes (the web dev server watches `dist` and locks its name), swap,
+/// restart, check the daemon, roll back on failure. Whatever ran before is restarted on every path.
+fn run_apply(
+    cfg: &Config,
+    svc: &impl Control,
+    tx: &Tx,
+    apply: &ApplyFile,
+    package: &Path,
+    healthy: impl Fn() -> bool,
+) {
     let updates = updates_dir(cfg);
     let changed = changes(package, cfg);
     log(tx, format!("[update] {} : {changed:?}", apply.version));
     let mut marked = apply.clone();
     marked.applying = true;
     let _ = write_apply(&updates, &marked);
-    let (daemon_up, desk_up) = (svc.status(Kind::Daemon), svc.status(Kind::Desk));
-    let (stop_daemon, stop_desk) = (
-        changed.restart_daemon() && daemon_up,
-        changed.restart_desk() && desk_up,
-    );
-    if stop_desk {
-        svc.stop(Kind::Desk, cfg, tx);
+    let stopped: Vec<Kind> = [
+        (Kind::Desk, changed.restart_desk()),
+        (Kind::Web, changed.studio),
+        (Kind::Daemon, changed.restart_daemon()),
+    ]
+    .into_iter()
+    .filter(|&(kind, wanted)| wanted && svc.running(kind))
+    .map(|(kind, _)| kind)
+    .collect();
+    for &kind in &stopped {
+        svc.stop(kind);
     }
-    if stop_daemon {
-        svc.stop(Kind::Daemon, cfg, tx);
-    }
+    let restart_all = |svc: &dyn Control| {
+        for kind in [Kind::Daemon, Kind::Web, Kind::Desk] {
+            if stopped.contains(&kind) {
+                svc.start(kind);
+            }
+        }
+    };
     let mut undos = Vec::new();
     let mut outcome = swap_all(package, cfg, &changed, &mut undos);
-    if outcome.is_ok() && stop_daemon {
-        svc.start(Kind::Daemon, cfg, tx);
-        if !wait_healthy(cfg, &apply.version) {
+    if outcome.is_ok() && stopped.contains(&Kind::Daemon) {
+        svc.start(Kind::Daemon);
+        if !healthy() {
             outcome = Err(format!(
                 "le nouveau daemon ne répond pas en {} s",
                 HEALTH_BOUND.as_secs()
@@ -278,29 +316,23 @@ fn run_apply(cfg: &Config, svc: &Services, tx: &Tx, apply: &ApplyFile, package: 
     }
     match outcome {
         Ok(()) => {
-            if stop_desk {
-                svc.start(Kind::Desk, cfg, tx);
-            }
+            restart_all(svc);
             let _ = std::fs::remove_file(updates.join(APPLY_FILE));
             log(tx, format!("[update] {} installée", apply.version));
             replace_launcher(package, tx);
         }
-        Err(error) => {
+        Err(mut error) => {
             log(tx, format!("[update] échec : {error} : retour arrière"));
-            if stop_daemon {
-                svc.stop(Kind::Daemon, cfg, tx);
+            if stopped.contains(&Kind::Daemon) {
+                svc.stop(Kind::Daemon);
             }
             for undo in undos.iter().rev() {
                 if let Err(failure) = undo.apply() {
                     log(tx, format!("[update] retour arrière incomplet : {failure}"));
+                    error = format!("{error} ; retour arrière incomplet : {failure}");
                 }
             }
-            if stop_daemon {
-                svc.start(Kind::Daemon, cfg, tx);
-            }
-            if stop_desk {
-                svc.start(Kind::Desk, cfg, tx);
-            }
+            restart_all(svc);
             write_last_error(&updates, &apply.version, &error);
             let _ = std::fs::remove_file(updates.join(APPLY_FILE));
         }
@@ -381,7 +413,10 @@ fn tick(shared: &Mutex<Config>, svc: &Services, tx: &Tx) {
         }
     };
     let _ = tx.send(Msg::Step(format!("Mise à jour {}", apply.version)));
-    run_apply(&cfg, svc, tx, &apply, &package);
+    let version = apply.version.clone();
+    run_apply(&cfg, &Real(svc, &cfg, tx), tx, &apply, &package, || {
+        wait_healthy(&cfg, &version)
+    });
     let _ = tx.send(Msg::Done);
 }
 
@@ -556,5 +591,66 @@ mod tests {
         write_apply(&dir, &apply).unwrap();
         assert_eq!(read_apply(&dir), Some(apply));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    struct Fake(std::sync::Mutex<Vec<String>>, Vec<Kind>);
+
+    impl Control for Fake {
+        fn running(&self, kind: Kind) -> bool {
+            self.1.contains(&kind)
+        }
+        fn stop(&self, kind: Kind) {
+            self.0.lock().unwrap().push(format!("stop {kind:?}"));
+        }
+        fn start(&self, kind: Kind) {
+            self.0.lock().unwrap().push(format!("start {kind:?}"));
+        }
+    }
+
+    #[test]
+    fn a_failed_swap_restores_dist_and_restarts_everything_that_ran() {
+        let root = scratch("fail");
+        let (bin, ui, pkg) = (root.join("bin"), root.join("dist"), root.join("pkg"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(pkg.join("bin")).unwrap();
+        std::fs::create_dir_all(pkg.join("studio/dist")).unwrap();
+        std::fs::write(pkg.join("studio/dist/i.html"), "v2").unwrap();
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(ui.join("i.html"), "v1").unwrap();
+        std::fs::write(pkg.join("bin").join(DESK_EXE), "d2").unwrap();
+        // a folder where the daemon exe should be: its copy fails after the dist swap
+        std::fs::create_dir_all(pkg.join("bin").join(AIDP_EXE)).unwrap();
+        let cfg = Config {
+            bin_dir: bin.display().to_string(),
+            ui_dir: ui.display().to_string(),
+            repo_root: root.display().to_string(),
+            ..Config::default()
+        };
+        std::fs::create_dir_all(updates_dir(&cfg)).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let svc = Fake(
+            Default::default(),
+            vec![Kind::Daemon, Kind::Web, Kind::Desk],
+        );
+        run_apply(
+            &cfg,
+            &svc,
+            &Tx::new(tx),
+            &request(&pkg, "9.9.9"),
+            &pkg,
+            || true,
+        );
+        assert_eq!(std::fs::read_to_string(ui.join("i.html")).unwrap(), "v1");
+        assert!(updates_dir(&cfg).join(LAST_ERROR_FILE).is_file());
+        let calls = svc.0.lock().unwrap().join(",");
+        assert!(
+            calls.starts_with("stop Desk,stop Web,stop Daemon"),
+            "{calls}"
+        );
+        assert!(
+            calls.ends_with("start Daemon,start Web,start Desk"),
+            "{calls}"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
