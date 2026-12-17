@@ -114,3 +114,39 @@ fn the_artifact_lands_in_a_folder_named_after_the_run() {
         PathBuf::from("root").join("workflow-run-4242")
     );
 }
+
+#[test]
+fn find_poll_interval_caps_at_five_seconds() {
+    for (input, expected) in [(20, 5), (2, 2), (5, 5), (0, 0)] {
+        assert_eq!(
+            find_poll_interval(Duration::from_secs(input)),
+            Duration::from_secs(expected)
+        );
+    }
+}
+
+#[test]
+fn run_not_found_message_reports_the_search_without_duplicating_not_found() {
+    let since = DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let seen = run_not_found_message(
+        &request(Some(BRANCH), &[]),
+        since,
+        3,
+        Some("2026-01-02T03:00:00Z"),
+    );
+    for expected in [
+        WORKFLOW,
+        BRANCH,
+        "since=2026-01-02T03:04:05Z",
+        "seen_count=3",
+        "latest_created_at=2026-01-02T03:00:00Z",
+    ] {
+        assert!(seen.contains(expected), "{seen}");
+    }
+    let empty = run_not_found_message(&request(None, &[]), since, 0, None);
+    assert!(empty.contains("ref=main") && empty.contains("latest_created_at=none"));
+    let text = IntegrationError::NotFound(empty).to_string();
+    assert_eq!(text.matches("not found").count(), 1, "{text}");
+}
