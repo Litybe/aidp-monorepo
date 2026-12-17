@@ -7,7 +7,7 @@ use crate::models::workflow_run_report::WorkflowRunReport;
 use crate::models::workflow_run_request::WorkflowRunRequest;
 use crate::models::workflow_run_view::WorkflowRunView;
 use crate::IntegrationError;
-use chrono::{DateTime, Duration as SkewDuration, Utc};
+use chrono::{DateTime, Duration as SkewDuration, SecondsFormat, Utc};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -128,6 +128,27 @@ fn gh_strings(args: &[String], repo: Option<&str>) -> Result<String, Integration
     gh(&borrowed, repo).map_err(upstream)
 }
 
+/// The sleep between two `gh run list` calls, capped at `FIND_POLL_SECONDS`.
+pub fn find_poll_interval(poll_interval: Duration) -> Duration {
+    poll_interval.min(Duration::from_secs(FIND_POLL_SECONDS))
+}
+
+/// The not-found detail: workflow, ref, cutoff and what the last listing showed.
+pub fn run_not_found_message(
+    request: &WorkflowRunRequest,
+    since: DateTime<Utc>,
+    seen_count: usize,
+    latest_created_at: Option<&str>,
+) -> String {
+    let git_ref = request.git_ref.as_deref().unwrap_or(DEFAULT_REF);
+    format!(
+        "{RUN_NOT_FOUND} (workflow={}, ref={git_ref}, since={}, seen_count={seen_count}, latest_created_at={})",
+        request.workflow,
+        since.to_rfc3339_opts(SecondsFormat::Secs, true),
+        latest_created_at.unwrap_or(NO_RUN_SEEN)
+    )
+}
+
 fn find_run(
     request: &WorkflowRunRequest,
     since: DateTime<Utc>,
@@ -142,9 +163,23 @@ fn find_run(
             return Ok(found.database_id);
         }
         if Instant::now() >= deadline {
-            return Err(IntegrationError::NotFound(RUN_NOT_FOUND.to_string()));
+            let latest_created_at = listings
+                .iter()
+                .filter_map(|listing| {
+                    DateTime::parse_from_rfc3339(&listing.created_at)
+                        .ok()
+                        .map(|created| (created, listing.created_at.as_str()))
+                })
+                .max_by_key(|(created, _)| *created)
+                .map(|(_, raw)| raw);
+            return Err(IntegrationError::NotFound(run_not_found_message(
+                request,
+                since,
+                listings.len(),
+                latest_created_at,
+            )));
         }
-        std::thread::sleep(request.poll_interval);
+        std::thread::sleep(find_poll_interval(request.poll_interval));
     }
 }
 
