@@ -79,7 +79,7 @@ function Layout() {
         <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : edgeToEdge ? 'flex flex-col overflow-auto p-3 md:p-0' : 'overflow-auto p-3 md:p-6'}`}>
           {unreachable ? <UnreachablePage /> : <Outlet />}
         </main>
-        <ProviderUsageBar />
+        {mobile ? null : <ProviderUsageBar />}
       </div>
       <Toaster />
       <ContextMenu />
