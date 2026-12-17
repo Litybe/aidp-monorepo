@@ -210,7 +210,7 @@ function DeskTabs() {
           setDragId(null)
           setSlot(null)
         }}
-        className={`flex h-full min-w-0 items-stretch ${ghost !== null ? 'bg-accent-soft' : ''}`}
+        className={`flex h-full min-w-0 items-stretch ${ghost !== null ? 'bg-accent-soft shadow-[inset_0_0_0_2px_var(--color-accent)]' : ''}`}
       >
         {state.tabs.map((tab) => {
           const active = tab.id === state.activeId
@@ -275,7 +275,7 @@ function DeskTabs() {
         })}
         {slot && slot.before === null ? <span aria-hidden="true" data-testid="drop-slot" className="pointer-events-none my-0 w-0.5 shrink-0 self-stretch bg-accent" /> : null}
         {ghost !== null ? (
-          <div role="presentation" data-testid="ghost-tab" className="pointer-events-none flex w-36 min-w-20 shrink items-center border border-dashed border-accent pr-1 pl-2.5 text-xs text-ink-muted opacity-60">
+          <div role="presentation" data-testid="ghost-tab" className="pointer-events-none flex w-36 min-w-20 shrink items-center bg-accent/25 pr-1 pl-2.5 text-xs font-medium text-ink">
             <span className="min-w-0 flex-1 truncate">{ghost}</span>
           </div>
         ) : null}
