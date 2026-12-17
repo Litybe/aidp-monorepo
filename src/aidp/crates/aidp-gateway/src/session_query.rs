@@ -87,7 +87,7 @@ impl SessionManager {
             && query.tickets.is_none()
             && !query.with_ticket;
         if open_only {
-            let mut found: Vec<SessionRecord> = lock(&self.index)
+            let cached: Vec<Arc<SessionRecord>> = lock(&self.index)
                 .values()
                 .filter(|s| query.status.is_none_or(|st| s.status == st))
                 .filter(|s| {
@@ -99,27 +99,35 @@ impl SessionManager {
                 .filter(|s| query.text.as_deref().is_none_or(|n| matches_q(s, n)))
                 .cloned()
                 .collect();
+            let mut found: Vec<SessionRecord> =
+                cached.into_iter().map(Arc::unwrap_or_clone).collect();
             found.sort_by(|a, b| b.started_at.cmp(&a.started_at));
             found.truncate(query.limit.unwrap_or(usize::MAX));
             return found;
         }
         let mut found = crate::session_db::query(&self.database, query);
-        let idx = lock(&self.index);
-        for record in &mut found {
-            if let Some(fresh) = idx.get(&record.id) {
-                *record = fresh.clone();
-            }
+        let replacements: Vec<(usize, Arc<SessionRecord>)> = {
+            let idx = lock(&self.index);
+            found
+                .iter()
+                .enumerate()
+                .filter_map(|(i, record)| idx.get(&record.id).cloned().map(|fresh| (i, fresh)))
+                .collect()
+        };
+        for (i, fresh) in replacements {
+            found[i] = Arc::unwrap_or_clone(fresh);
         }
         found
     }
 
     /// Every session with an agent process, newest first; see [`SessionStatus::is_live`].
     pub fn live(&self) -> Vec<SessionRecord> {
-        let mut found: Vec<SessionRecord> = lock(&self.index)
+        let cached: Vec<Arc<SessionRecord>> = lock(&self.index)
             .values()
             .filter(|rec| rec.status.is_live())
             .cloned()
             .collect();
+        let mut found: Vec<SessionRecord> = cached.into_iter().map(Arc::unwrap_or_clone).collect();
         found.sort_by(|a, b| b.started_at.cmp(&a.started_at));
         found
     }
@@ -137,8 +145,9 @@ impl SessionManager {
     pub fn paged(&self, query: &SessionQuery) -> Box<dyn Iterator<Item = SessionRecord> + '_> {
         Box::new(
             crate::session_db::pages(self.database.clone(), query).map(|record| {
-                match lock(&self.index).get(&record.id) {
-                    Some(fresh) => fresh.clone(),
+                let fresh = lock(&self.index).get(&record.id).cloned();
+                match fresh {
+                    Some(fresh) => Arc::unwrap_or_clone(fresh),
                     None => record,
                 }
             }),

@@ -534,3 +534,42 @@ fn command_trace_logs_the_argument_count_only() {
     assert_eq!(step.data["argCount"], 1);
     assert!(!step.data.to_string().contains("secret"));
 }
+
+#[test]
+fn run_slots_are_bounded_and_freed_on_drop() {
+    let (eng, _workspace) = engine("run-slots");
+    let held: Vec<_> = (0..MAX_CONCURRENT_RUNS)
+        .map(|_| eng.try_acquire_slot().unwrap())
+        .collect();
+    assert!(eng.try_acquire_slot().is_none());
+    drop(held);
+    assert!(eng.try_acquire_slot().is_some());
+}
+
+#[test]
+fn launch_due_skips_when_every_run_slot_is_taken_and_frees_the_in_flight_mark() {
+    let (eng, _workspace) = engine("slots-skip");
+    let a = eng.upsert(noop_automation("t-slots")).unwrap();
+    let _held: Vec<_> = (0..MAX_CONCURRENT_RUNS)
+        .map(|_| eng.try_acquire_slot().unwrap())
+        .collect();
+    eng.launch_due(a.clone(), TRIGGER_CRON, json!({}));
+    let skipped: Vec<Value> = eng
+        .bus
+        .recent(1_000, 0)
+        .into_iter()
+        .filter(|ev| ev["type"] == AUTOMATION_SKIPPED_EVENT)
+        .collect();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0]["data"]["skipped"], SKIPPED_TOO_MANY_RUNS);
+    assert!(eng.try_mark_in_flight(&a.id).is_some());
+}
+
+#[test]
+fn list_runs_serves_runs_recorded_after_the_first_read() {
+    let (eng, _workspace) = engine("runs-cache");
+    let a = eng.upsert(noop_automation("t-cache")).unwrap();
+    assert!(eng.list_runs(None, 10).is_empty());
+    eng.handle_webhook(&a.id, json!({})).unwrap();
+    assert_eq!(eng.list_runs(Some(&a.id), 10).len(), 1);
+}

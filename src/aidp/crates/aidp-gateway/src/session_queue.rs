@@ -35,11 +35,11 @@ impl SessionManager {
     /// False, changing nothing, unless the shutdown killed its agent (`killed`) and it is eligible.
     pub(super) fn requeue_for_restart(&self, id: &str, killed: bool) -> bool {
         let providers = lock(&self.providers).clone();
-        let requeued = {
-            let mut idx = lock(&self.index);
-            let Some(mut rec) = idx.get(id).cloned() else {
+        let requeued = self.with_id_lock(id, || {
+            let Some(orig) = lock(&self.index).get(id).cloned() else {
                 return false;
             };
+            let mut rec = SessionRecord::clone(&orig);
             if rec.resumed && rec.status == SessionStatus::Queued {
                 return true;
             }
@@ -67,9 +67,9 @@ impl SessionManager {
                 error!(target: SESSIONS_LOG_TARGET, "cannot requeue session {}: {error:#}", rec.id);
                 return false;
             }
-            idx.insert(id.to_string(), rec);
+            self.store_cached(id, rec, &orig);
             true
-        };
+        });
         if requeued {
             self.emit_updated(id);
         }

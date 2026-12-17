@@ -169,7 +169,7 @@ function SubagentBadge({ count, corner }: { count: number; corner?: boolean }) {
 }
 
 /** Compact fixed card shown next to a hovered or focused session row; never takes the pointer. */
-function SessionHoverCard({ item, title, rect, nowMs }: { item: SessionItem; title: string; rect: DOMRect; nowMs: number }) {
+function SessionHoverCard({ item, title, rect }: { item: SessionItem; title: string; rect: DOMRect }) {
   const WIDTH = 256
   const chat = item.kind === 'chat' ? item.chat : null
   const status = chat ? chat.status : item.kind === 'remote' ? item.remote.status : ''
@@ -179,7 +179,7 @@ function SessionHoverCard({ item, title, rect, nowMs }: { item: SessionItem; tit
   const model = [chat?.provider ? providerName(chat.provider) : item.kind === 'remote' ? 'remote' : '', chat?.model].filter(Boolean).join(' · ')
   const activeTasks = (chat?.tasks ?? []).filter((task) => task.status === 'in_progress')
   const activeSubagents = chat?.activeSubagents ?? 0
-  const row = (label: string, value: string | undefined | null) => (value ? <div className="flex gap-2"><dt className="w-14 shrink-0 text-ink-faint">{label}</dt><dd className="min-w-0 flex-1 break-words text-ink-soft">{value}</dd></div> : null)
+  const row = (label: string, value: ReactNode) => (value ? <div className="flex gap-2"><dt className="w-14 shrink-0 text-ink-faint">{label}</dt><dd className="min-w-0 flex-1 break-words text-ink-soft">{value}</dd></div> : null)
   return (
     <div role="tooltip" data-testid="session-hover" style={{ position: 'fixed', top, left, width: WIDTH, maxHeight: window.innerHeight - 16 }} className="pointer-events-none z-50 overflow-hidden rounded-card border border-line-strong bg-card p-2.5 text-xs shadow-[var(--shadow-popover)]">
       <p className="mb-1.5 line-clamp-3 text-[13px] font-medium break-words text-ink">{title}</p>
@@ -188,7 +188,7 @@ function SessionHoverCard({ item, title, rect, nowMs }: { item: SessionItem; tit
         {row('Projet', item.projectName)}
         {row('Branche', branch)}
         {row('Modèle', model)}
-        {row('Âge', shortAge(item.at, nowMs))}
+        {row('Âge', item.at ? <ShortAge ms={item.at} /> : null)}
         {row('Sous-agents', activeSubagents > 0 ? `${activeSubagents} actif${activeSubagents > 1 ? 's' : ''}` : null)}
       </dl>
       {activeTasks.length > 0 ? (
@@ -225,6 +225,12 @@ function shortAge(ms: number, nowMs: number): string {
   const hours = Math.floor(mins / 60)
   if (hours < 24) return `${hours} h`
   return `${Math.floor(hours / 24)} j`
+}
+
+/** Relative age that re-renders by itself on the 1 Hz ticker, so the sidebar around it does not. */
+function ShortAge({ ms }: { ms: number }) {
+  const label = useTicker((now) => shortAge(ms, now))
+  return <>{label}</>
 }
 
 function SessionGlyph({ status }: { status: string }) {
@@ -358,7 +364,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const queryClient = useQueryClient()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const ws = useWorkspace()
-  const nowMs = useTicker((now) => now)
+  const dateBucketMs = useTicker((now) => (mode === 'date' ? Math.floor(now / 60_000) * 60_000 : 0))
   const projects = useProjects().data ?? EMPTY
   const allChats = useChatSessions().data ?? EMPTY
   const remotes = useRemoteSessions().data ?? EMPTY
@@ -430,13 +436,13 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
 
   const projectIds = useMemo(() => orderProjects([...new Set(allItems.map((item) => item.projectId))], prefs.projectOrder), [allItems, prefs.projectOrder])
   const sections = useMemo((): SessionSectionData[] => {
-    if (mode === 'date') return groupByDate(allItems, nowMs)
+    if (mode === 'date') return groupByDate(allItems, dateBucketMs)
     if (mode === 'status') return groupByStatus(allItems)
     return projectIds.map((id) => {
       const items = allItems.filter((item) => item.projectId === id)
       return { key: `project:${id}`, label: items[0]?.projectName || 'Sans projet', items }
     })
-  }, [mode, allItems, nowMs, projectIds])
+  }, [mode, allItems, dateBucketMs, projectIds])
   // Provider sessions of the PC that can be resumed: listed in « Plus ancien » (date mode), else in their own section.
   const externalKey = mode === 'date' ? 'date:older' : 'external'
   const shownSections = useMemo(() => {
@@ -530,7 +536,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
               {provider ? <span className="truncate">{providerName(provider)}</span> : null}
               <SubagentBadge count={subagents} />
-              <span className="ml-auto shrink-0">{shortAge(item.at, nowMs)}</span>
+              <span className="ml-auto shrink-0"><ShortAge ms={item.at} /></span>
             </span>
           </span>
         </button>
@@ -592,7 +598,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <span className="block truncate font-mono text-xs leading-snug text-ink">{term.title}</span>
             <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
               <span className="truncate">{term.provider ? providerName(term.provider) : 'local'}</span>
-              <span className="ml-auto shrink-0">{term.startedAt ? shortAge(Date.parse(term.startedAt), nowMs) : ''}</span>
+              <span className="ml-auto shrink-0">{term.startedAt ? <ShortAge ms={Date.parse(term.startedAt)} /> : ''}</span>
             </span>
           </span>
         </button>
@@ -617,7 +623,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               <span className="block truncate text-[13.5px] leading-snug text-ink">{label}</span>
               <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
                 <span className="truncate">{providerName(p.provider)}</span>
-                <span className="ml-auto shrink-0">{shortAge(Date.parse(p.modified), nowMs)}</span>
+                <span className="ml-auto shrink-0"><ShortAge ms={Date.parse(p.modified)} /></span>
               </span>
             </span>
           </button>
@@ -880,7 +886,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <NewConversationDialog onClose={() => setCreating(false)} />
         </Suspense>
       ) : null}
-      {hover && menuFor === null && appearanceFor === null ? <SessionHoverCard item={hover.item} title={hover.title} rect={hover.rect} nowMs={nowMs} /> : null}
+      {hover && menuFor === null && appearanceFor === null ? <SessionHoverCard item={hover.item} title={hover.title} rect={hover.rect} /> : null}
     </nav>
   )
 }

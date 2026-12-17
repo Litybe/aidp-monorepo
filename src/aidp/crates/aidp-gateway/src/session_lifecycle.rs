@@ -2,6 +2,21 @@
 
 use super::*;
 
+struct IdLockGuard<'a> {
+    id_locks: &'a Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    id: &'a str,
+    slot: Arc<Mutex<()>>,
+}
+
+impl Drop for IdLockGuard<'_> {
+    fn drop(&mut self) {
+        let mut locks = lock(self.id_locks);
+        if Arc::strong_count(&self.slot) == 2 {
+            locks.remove(self.id);
+        }
+    }
+}
+
 impl SessionManager {
     pub(super) fn save(&self, rec: &SessionRecord) {
         if let Err(e) = crate::session_db::save(&self.database, rec) {
@@ -9,31 +24,68 @@ impl SessionManager {
         }
     }
 
-    pub(super) fn save_unless_unchanged(&self, rec: &SessionRecord, before: Option<String>) {
-        if before.is_none() || serde_json::to_string(rec).ok() != before {
+    pub(super) fn save_unless_unchanged(
+        &self,
+        rec: &SessionRecord,
+        before: Option<String>,
+    ) -> bool {
+        let changed = before.is_none() || serde_json::to_string(rec).ok() != before;
+        if changed {
             self.save(rec);
         }
+        changed
     }
 
-    /// Mutate a record, then persist it unless the closure left it unchanged, all under the index lock so saves keep mutation order.
+    /// Mutate a record, then persist it unless the closure left it unchanged, serialized per session id.
     pub(super) fn update<R>(&self, id: &str, f: impl FnOnce(&mut SessionRecord) -> R) -> Option<R> {
-        let result = {
-            let mut idx = lock(&self.index);
-            if let Some(rec) = idx.get_mut(id) {
-                let before = serde_json::to_string(rec).ok();
-                let result = f(rec);
-                self.save_unless_unchanged(rec, before);
-                result
-            } else {
-                let mut rec = crate::session_db::get(&self.database, id)?;
-                let before = serde_json::to_string(&rec).ok();
-                let result = f(&mut rec);
-                self.save_unless_unchanged(&rec, before);
-                result
+        self.with_id_lock(id, || {
+            let orig = lock(&self.index).get(id).cloned();
+            let mut rec = match &orig {
+                Some(orig) => SessionRecord::clone(orig),
+                None => crate::session_db::get(&self.database, id)?,
+            };
+            let before = serde_json::to_string(&rec).ok();
+            let result = f(&mut rec);
+            if self.save_unless_unchanged(&rec, before) {
+                if let Some(orig) = &orig {
+                    self.store_cached(id, rec, orig);
+                }
             }
+            self.evict_if_idle(id);
+            Some(result)
+        })
+    }
+
+    /// Runs `f` while holding the lock of session `id`, so two transitions of one id never overlap.
+    /// The lock is taken before `index`, never the other way round; its map entry is dropped once unused.
+    pub(super) fn with_id_lock<R>(&self, id: &str, f: impl FnOnce() -> R) -> R {
+        let slot = lock(&self.id_locks)
+            .entry(id.to_string())
+            .or_default()
+            .clone();
+        let guard = IdLockGuard {
+            id_locks: &self.id_locks,
+            id,
+            slot,
         };
-        self.evict_if_idle(id);
-        Some(result)
+        let _held = lock(&guard.slot);
+        f()
+    }
+
+    /// Stores `rec` as the cached record of `id` unless it left the index meanwhile.
+    /// Keeps the `last_text` and `event_count` that the agent stream wrote since `orig` was read.
+    pub(super) fn store_cached(&self, id: &str, mut rec: SessionRecord, orig: &Arc<SessionRecord>) {
+        let mut idx = lock(&self.index);
+        let Some(current) = idx.get(id) else {
+            return;
+        };
+        if !Arc::ptr_eq(current, orig) {
+            rec.event_count = rec.event_count.max(current.event_count);
+            if current.last_text != orig.last_text && rec.last_text == orig.last_text {
+                rec.last_text.clone_from(&current.last_text);
+            }
+        }
+        idx.insert(id.to_string(), Arc::new(rec));
     }
 
     /// Runs `event` through the session machine, then saves the record and journals the move under the index lock.
@@ -64,11 +116,10 @@ impl SessionManager {
         extra: impl FnOnce(&mut SessionRecord),
         require_save: bool,
     ) -> Option<Result<Vec<SessionEffect>, SessionReject>> {
-        let outcome = {
-            let mut idx = lock(&self.index);
-            let cached = idx.contains_key(id);
-            let mut rec = match idx.get(id) {
-                Some(rec) => rec.clone(),
+        self.with_id_lock(id, || {
+            let orig = lock(&self.index).get(id).cloned();
+            let mut rec = match &orig {
+                Some(rec) => SessionRecord::clone(rec),
                 None => crate::session_db::get(&self.database, id)?,
             };
             let previous = rec.status;
@@ -84,13 +135,12 @@ impl SessionManager {
                     return Some(Err(SessionReject::NotSaved));
                 }
             }
-            if cached {
-                idx.insert(id.to_string(), rec);
+            if let Some(orig) = &orig {
+                self.store_cached(id, rec, orig);
             }
-            effects
-        };
-        self.evict_if_idle(id);
-        Some(Ok(outcome))
+            self.evict_if_idle(id);
+            Some(Ok(effects))
+        })
     }
 
     /// Drops a final record that no live session uses from the in-memory index.
@@ -193,7 +243,9 @@ impl SessionManager {
 
     pub(super) fn snapshot(&self, id: &str) -> Option<SessionRecord> {
         let cached = lock(&self.index).get(id).cloned();
-        cached.or_else(|| crate::session_db::get(&self.database, id))
+        cached
+            .map(Arc::unwrap_or_clone)
+            .or_else(|| crate::session_db::get(&self.database, id))
     }
 
     pub(super) fn summary(rec: &SessionRecord) -> Value {

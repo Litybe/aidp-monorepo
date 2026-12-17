@@ -441,7 +441,7 @@ impl SessionManager {
                 request: serde_json::to_value(&req)?,
             };
             let entry = self.queue.enqueue(entry, &rec)?;
-            lock(&self.index).insert(id, rec);
+            lock(&self.index).insert(id, Arc::new(rec));
             drop(one_session_per_project_gate);
             return Ok(Launch::Queued(Box::new(entry)));
         }
@@ -546,7 +546,7 @@ impl SessionManager {
         }
         if existing.is_none() {
             self.save(&rec);
-            lock(&self.index).insert(id.clone(), rec.clone());
+            lock(&self.index).insert(id.clone(), Arc::new(rec.clone()));
         } else if let Some(stored) = self.snapshot(&id) {
             rec = stored;
         }

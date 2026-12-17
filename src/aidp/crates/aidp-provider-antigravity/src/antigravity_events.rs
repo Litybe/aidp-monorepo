@@ -1,12 +1,13 @@
 //! Translation of Antigravity CLI stream-json events into the neutral events of `aidp-agents`.
 
+use aidp_agents::models::constants::child_process::INTERRUPTED_RESULT;
 use aidp_agents::{AgentEvent, TokenUsage};
 use serde_json::Value;
 
 use crate::models::constants::antigravity_launch::EXIT_ARGUMENTS;
 use crate::models::constants::antigravity_messages::{
     ARGUMENTS_MESSAGE_PREFIX, EMPTY_ERROR_MESSAGE, EXIT_MESSAGE_PREFIX, FAILED_TURN_MESSAGE,
-    INTERRUPTED_RESULT, NO_EXIT_CODE_MESSAGE,
+    NO_EXIT_CODE_MESSAGE,
 };
 use crate::models::constants::antigravity_stream::{
     BYTE_ORDER_MARK, ERROR_SUBTYPE, INTERRUPTED_SUBTYPE, MESSAGE_SEPARATOR, SUCCESS_SUBTYPE,
@@ -16,14 +17,6 @@ use crate::models::enums::{
     AntigravityEvent, AntigravityStatus, AntigravityStepState, AntigravityStepType,
 };
 use crate::models::{AntigravityResult, AntigravityStep, AntigravityTranslator, AntigravityUsage};
-
-/// The last `count` characters of `text`, for a failure message.
-pub fn tail_chars(text: &str, count: usize) -> String {
-    let characters: Vec<char> = text.chars().collect();
-    characters[characters.len().saturating_sub(count)..]
-        .iter()
-        .collect()
-}
 
 fn usage_of(usage: &AntigravityUsage) -> TokenUsage {
     TokenUsage {

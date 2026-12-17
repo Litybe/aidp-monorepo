@@ -2,7 +2,6 @@
 
 pub const NOT_FOUND_MESSAGE: &str =
     "gemini not found on PATH; set AIDP_GEMINI_BIN to the gemini executable (e.g. .../gemini.cmd on Windows)";
-pub const NO_STDOUT_MESSAGE: &str = "no stdout";
 pub const UNSUPPORTED_MCP_MESSAGE: &str =
     "the Gemini provider takes no MCP configuration from aidp (strict mode, servers or a named configuration): remove it or use another provider";
 pub const UNSUPPORTED_DENY_RULES_MESSAGE: &str =
@@ -19,7 +18,6 @@ pub const TURN_RUNNING_MESSAGE: &str =
     "the Gemini CLI is still answering the previous message: wait for its turn to end";
 pub const NO_SESSION_MESSAGE: &str =
     "the Gemini CLI reported no session id, so this session cannot be continued: start a new one";
-pub const INPUT_CLOSED_MESSAGE: &str = "session input closed";
 pub const INVALID_SESSION_ID: &str =
     "cannot resume: stored gemini session id is not a valid identifier";
 pub const AUTHENTICATION_MESSAGE: &str =
@@ -41,6 +39,5 @@ pub const MCP_DROPPED_NOTICE: &str = "the Gemini provider takes no MCP configura
 pub const STARTUP_SILENCE_MESSAGE: &str = "Gemini CLI printed nothing at startup: it is probably waiting for authentication (run `gemini` once to sign in) or for workspace trust (set GEMINI_CLI_TRUST_WORKSPACE=true in the provider env)";
 pub const INACTIVITY_MESSAGE: &str =
     "Gemini CLI stopped answering: no output for too long, the process was killed";
-pub const INTERRUPTED_RESULT: &str = "[interrupted by user]";
 pub const SESSION_ID_DROPPED_LOG: &str = "gemini reported a session id that is not a valid identifier: it is ignored and the session cannot be continued";
 pub const FAILED_TURN_MESSAGE: &str = "Gemini CLI ended without a result and without any answer";

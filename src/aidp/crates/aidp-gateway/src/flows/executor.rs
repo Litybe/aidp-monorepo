@@ -61,6 +61,7 @@ use std::time::{Duration, Instant};
 mod project_checkout;
 
 const LOCK_POLL: Duration = Duration::from_millis(25);
+const LOCK_POLL_MAX: Duration = Duration::from_millis(200);
 const FLOWS_ACTION_LOOP: &str = "flows-action";
 const PANIC_MESSAGE: &str = "action panicked";
 const UNKNOWN_ACTION_PREFIX: &str = "unknown action";
@@ -740,6 +741,7 @@ impl Executor {
 
     fn acquire(&self, workspace_id: &str, job: &ActionJob) -> Option<WorkspaceGuard> {
         let deadline = Instant::now() + self.ports.lock_wait;
+        let mut poll = LOCK_POLL;
         loop {
             if self.stopping.load(Ordering::SeqCst) {
                 return None;
@@ -749,10 +751,12 @@ impl Executor {
             {
                 return Some(self.record_holder(guard, job));
             }
-            if Instant::now() >= deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
                 return None;
             }
-            std::thread::sleep(LOCK_POLL);
+            std::thread::sleep(poll.min(remaining));
+            poll = (poll * 2).min(LOCK_POLL_MAX);
         }
     }
 

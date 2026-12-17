@@ -14,7 +14,8 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use crate::gemini_provider::GeminiProvider;
-use crate::models::constants::gemini_launch::{GEMINI_BIN_ENV, PERSONA_SEPARATOR};
+use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
+use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 
 const SUCCESS: &str = include_str!("../fixtures/gemini/success.jsonl");
 const SESSION_ID: &str = "6f1d1b52-0f34-4c63-9a57-1d2a3c4b5e60";

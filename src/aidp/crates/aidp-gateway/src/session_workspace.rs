@@ -11,7 +11,7 @@ impl SessionManager {
             let idx = lock(&self.index);
             live_ids
                 .into_iter()
-                .filter_map(|id| idx.get(&id).map(workspace_key_of))
+                .filter_map(|id| idx.get(&id).map(|rec| workspace_key_of(rec)))
                 .collect()
         };
         keys.extend(lock(&self.held_workspaces).keys().cloned());

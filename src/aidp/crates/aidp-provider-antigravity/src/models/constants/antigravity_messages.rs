@@ -2,7 +2,6 @@
 
 pub const NOT_FOUND_MESSAGE: &str =
     "agy not found on PATH; set AIDP_ANTIGRAVITY_BIN to the agy executable (e.g. <dir>\\agy.exe on Windows)";
-pub const NO_STDOUT_MESSAGE: &str = "no stdout";
 pub const UNSUPPORTED_MCP_MESSAGE: &str =
     "the Antigravity provider takes no MCP configuration from aidp (strict mode, servers or a named configuration): remove it or use another provider";
 pub const UNSUPPORTED_DENY_RULES_MESSAGE: &str =
@@ -18,7 +17,6 @@ pub const TURN_RUNNING_MESSAGE: &str =
     "the Antigravity CLI is still answering the previous message: wait for its turn to end";
 pub const NO_SESSION_MESSAGE: &str =
     "the Antigravity CLI reported no conversation id, so this session cannot be continued: start a new one";
-pub const INPUT_CLOSED_MESSAGE: &str = "session input closed";
 pub const INVALID_SESSION_ID: &str =
     "cannot resume: stored antigravity conversation id is not a valid identifier";
 pub const EXIT_MESSAGE_PREFIX: &str = "Antigravity CLI exited with code";
@@ -36,7 +34,6 @@ pub const MCP_DROPPED_NOTICE: &str = "the Antigravity provider takes no MCP conf
 pub const STARTUP_SILENCE_MESSAGE: &str = "Antigravity CLI printed nothing at startup: it is probably waiting for authentication (run `agy` once to sign in)";
 pub const INACTIVITY_MESSAGE: &str =
     "Antigravity CLI stopped answering: no output for too long, the process was killed";
-pub const INTERRUPTED_RESULT: &str = "[interrupted by user]";
 pub const SESSION_ID_DROPPED_LOG: &str = "agy reported a conversation id that is not a valid identifier: it is ignored and the session cannot be continued";
 pub const FAILED_TURN_MESSAGE: &str = "Antigravity CLI ended without a result";
 pub const DENIED_MCP_RULE: &str = "the denied MCP tools `denied_mcp_tools` (agy cannot block them per session: the prompt asks it not to use them)";

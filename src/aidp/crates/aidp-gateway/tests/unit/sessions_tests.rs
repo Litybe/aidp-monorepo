@@ -1094,7 +1094,7 @@ fn scratch_session(manager: &SessionManager, project_id: &str, id: &str) -> Work
     record.cwd = workspace.path.to_string_lossy().to_string();
     record.workspace = Some(workspace.clone());
     manager.save(&record);
-    lock(&manager.index).insert(id.to_string(), record);
+    lock(&manager.index).insert(id.to_string(), Arc::new(record));
     workspace
 }
 
@@ -1443,7 +1443,7 @@ fn running_session_with_events(
     record.id = id.clone();
     record.status = SessionStatus::Running;
     record.event_count = 0;
-    lock(&manager.index).insert(id.clone(), record);
+    lock(&manager.index).insert(id.clone(), Arc::new(record));
     lock(&manager.live).insert(id.clone(), live.clone());
     for index in 0..count {
         manager.push_event(&id, &live, json!({ "type": "n", "n": index }));
@@ -1522,7 +1522,7 @@ fn a_stale_manager_cannot_move_an_orphaned_record_back_to_running() {
     record.status = SessionStatus::Running;
     record.ended_at = None;
     crate::session_db::save(&stale.database, &record).unwrap();
-    lock(&stale.index).insert(record.id.clone(), record.clone());
+    lock(&stale.index).insert(record.id.clone(), Arc::new(record.clone()));
 
     let restarted = manager_in(&workspace);
     assert_eq!(
@@ -2388,7 +2388,7 @@ fn a_cancel_between_listing_and_indexing_leaves_no_zombie() {
     };
     signalled.recv().unwrap();
     thread::sleep(Duration::from_millis(100));
-    lock(&manager.index).insert(entry.id.clone(), record);
+    lock(&manager.index).insert(entry.id.clone(), Arc::new(record));
     drop(gate);
     assert!(canceller.join().unwrap().unwrap().is_some());
     assert!(manager.get(&entry.id).is_none());
@@ -2737,4 +2737,19 @@ fn patch_sets_and_clears_color_and_icon() {
         .expect("known session");
     assert_eq!(cleared.color, None);
     assert_eq!(cleared.icon.as_deref(), Some("star"));
+}
+
+#[test]
+fn with_id_lock_drops_entry_after_panic() {
+    let (_workspace, manager, _project_id, _runner) = held_manager("gw-id-lock-panic");
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        manager.with_id_lock("sess-panic", || -> () {
+            panic!("boom");
+        });
+    }));
+    assert!(panicked.is_err());
+    assert!(!lock(&manager.id_locks).contains_key("sess-panic"));
+    let ran = manager.with_id_lock("sess-panic", || 42);
+    assert_eq!(ran, 42);
+    assert!(!lock(&manager.id_locks).contains_key("sess-panic"));
 }
