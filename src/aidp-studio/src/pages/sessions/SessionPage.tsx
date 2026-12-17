@@ -840,6 +840,7 @@ export function SessionConversation({
           resuming={resume.feedback.pending}
           onCancel={() => cancel.run()}
           cancelling={cancel.feedback.pending}
+          agent={<AgentInfo session={session} stream={stream} />}
         />
       ) : (
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
@@ -895,7 +896,7 @@ export function SessionConversation({
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
       <div className={`${COLUMN} shrink-0`}>
-        <AgentInfo session={session} stream={stream} />
+        {mobile && !compact ? null : <AgentInfo session={session} stream={stream} />}
         {(compact || !panelOpen) && plan ? (
           <details open className="mb-2 rounded-sm border border-line bg-card px-3 py-2" aria-label="Plan">
             <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted pointer-coarse:py-3.5">

@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionInfo } from '../../api/types'
@@ -24,6 +24,7 @@ export function SessionMobileHeader({
   resuming,
   onCancel,
   cancelling,
+  agent,
 }: {
   session: SessionInfo
   git: SessionGit | undefined
@@ -36,6 +37,7 @@ export function SessionMobileHeader({
   resuming: boolean
   onCancel: () => void
   cancelling: boolean
+  agent: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -76,10 +78,12 @@ export function SessionMobileHeader({
                 <SessionActivityBadge activity={activity} now={now} />
               </div>
             ) : null}
+            <div className="border-b border-line px-2">{agent}</div>
             <button
               type="button"
               role="menuitem"
               aria-pressed={panelOpen}
+              aria-label="Panneau de session"
               className={`${ITEM} ${panelOpen ? 'text-accent' : ''}`}
               onClick={() => {
                 onTogglePanel()
@@ -87,7 +91,7 @@ export function SessionMobileHeader({
               }}
             >
               <Icon name="panel" size={16} />
-              Panneau de session
+              Panneau
             </button>
             {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
               <button
