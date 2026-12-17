@@ -6,8 +6,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aidp_agents::{
-    AgentAnswer, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, ExitReason,
-    ModelChoice, PermissionMode, ProviderEntry,
+    AgentAnswer, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider, AgentSpec,
+    ExitReason, ModelChoice, PermissionMode, ProviderEntry,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
@@ -471,6 +471,50 @@ fn a_prompt_runs_a_turn_and_the_session_stays_open() {
     assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
 }
 
+fn picture() -> AgentImage {
+    AgentImage {
+        media_type: "image/png".to_string(),
+        data_base64: "aGk=".to_string(),
+    }
+}
+
+#[test]
+fn an_image_goes_out_as_an_acp_image_block_when_hermes_accepts_images() {
+    let mut acp = start(
+        "hermes_acp_image",
+        groups_of(TOOL_CALL),
+        spec_with(Some(MODEL)),
+        &[PROVIDER_FLAG, PROVIDER],
+    );
+    let events = acp.handle().take_events();
+    acp.handle().send_message(PROMPT, &[picture()]).unwrap();
+    until(&events, turn_ended);
+    let prompt = acp.sent().pop().unwrap();
+    assert_eq!(prompt["method"], METHOD_PROMPT);
+    assert_eq!(prompt["params"]["prompt"][0]["type"], "text");
+    assert_eq!(
+        prompt["params"]["prompt"][1],
+        json!({"type": "image", "mimeType": "image/png", "data": "aGk="})
+    );
+}
+
+#[test]
+fn an_image_is_refused_when_hermes_does_not_announce_image_prompts() {
+    let mut groups = groups_of(TOOL_CALL);
+    groups[0].frames[0]["result"]["agentCapabilities"]["promptCapabilities"]["image"] =
+        json!(false);
+    let mut acp = start(
+        "hermes_acp_no_image",
+        groups,
+        spec_with(Some(MODEL)),
+        &[PROVIDER_FLAG, PROVIDER],
+    );
+    let events = acp.handle().take_events();
+    until(&events, session_started);
+    let error = acp.handle().send_message(PROMPT, &[picture()]).unwrap_err();
+    assert!(matches!(error, AgentError::Config(_)));
+    assert!(!acp.methods().contains(&METHOD_PROMPT.to_string()));
+}
 #[test]
 fn an_interrupt_cancels_the_turn_without_killing_the_process() {
     let mut groups = without_prompt(groups_of(TOOL_CALL));

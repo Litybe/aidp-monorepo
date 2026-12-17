@@ -16,7 +16,7 @@ use aidp_agents::{
 };
 use aidp_core::sync::lock;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::hermes_acp_events::{
     model_of, resolve_model, review_events, strip_provider, turn_ended,
@@ -27,10 +27,11 @@ use crate::hermes_launch::{
 use crate::hermes_turns::{collect_stderr_lines, read_lines};
 use crate::models::constants::hermes_acp::{
     ACP_COMMAND, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL, CLIENT_NAME,
-    CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, KEY_CONFIG_OPTIONS,
-    METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE, METHOD_NOT_FOUND_MESSAGE,
-    METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SET_CONFIG,
-    MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, TEXT_BLOCK_TYPE, YOLO_ENV, YOLO_ENV_VALUE,
+    CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, IMAGE_BLOCK_TYPE,
+    KEY_CONFIG_OPTIONS, METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE,
+    METHOD_NOT_FOUND_MESSAGE, METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT,
+    METHOD_SET_CONFIG, MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, TEXT_BLOCK_TYPE,
+    YOLO_ENV, YOLO_ENV_VALUE,
 };
 use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{CLOSE_GRACE, EXIT_GRACE, HERMES_EFFORTS, PUMP_POLL};
@@ -48,8 +49,8 @@ use crate::models::exit_signal::ExitSignal;
 use crate::models::{
     AcpCancelParams, AcpClientCapabilities, AcpClientInfo, AcpConfigParams, AcpErrorResponse,
     AcpFsCapabilities, AcpInitializeParams, AcpLoadSessionParams, AcpNewSessionParams,
-    AcpNotification, AcpPromptParams, AcpRequest, AcpTextBlock, HermesAcpControl,
-    HermesAcpPumpGuard, HermesAcpSession, HermesAcpState, HermesProvider,
+    AcpNotification, AcpPromptParams, AcpRequest, HermesAcpControl, HermesAcpPumpGuard,
+    HermesAcpSession, HermesAcpState, HermesProvider,
 };
 
 fn closed_input() -> AgentError {
@@ -351,17 +352,21 @@ impl HermesAcpSession {
                 self.kill_child();
                 return;
             }
-            state.queued.take().map(|text| {
+            // The text block comes first: more than one block means images.
+            if !state.image_prompts && state.queued.as_ref().is_some_and(|blocks| blocks.len() > 1)
+            {
+                drop(state);
+                self.fail_handshake(&AgentError::Config(IMAGES_UNSUPPORTED_MESSAGE.to_string()));
+                return;
+            }
+            state.queued.take().map(|prompt| {
                 let params = AcpPromptParams {
                     session_id: state
                         .translator
                         .session_id()
                         .unwrap_or_default()
                         .to_string(),
-                    prompt: vec![AcpTextBlock {
-                        r#type: TEXT_BLOCK_TYPE,
-                        text,
-                    }],
+                    prompt,
                 };
                 state.last_frame = Instant::now();
                 register(&mut state, METHOD_SESSION_PROMPT, params)
@@ -409,7 +414,7 @@ impl HermesAcpSession {
     fn open(&self, fixed_args: &[String]) -> Result<(), AgentError> {
         let cwd = self.spec.work_dir.to_string_lossy().into_owned();
         let deadline = Instant::now() + self.startup_timeout;
-        self.call(
+        let initialized = self.call(
             METHOD_INITIALIZE,
             AcpInitializeParams {
                 protocol_version: PROTOCOL_VERSION,
@@ -427,6 +432,10 @@ impl HermesAcpSession {
             },
             deadline,
         )?;
+        lock(&self.state).image_prompts = initialized
+            .pointer("/result/agentCapabilities/promptCapabilities/image")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         match self
             .spec
             .resume_session_id
@@ -814,9 +823,6 @@ impl AgentControl for HermesAcpControl {
     }
 
     fn send_message(&self, text: &str, images: &[AgentImage]) -> Result<(), AgentError> {
-        if !images.is_empty() {
-            return Err(AgentError::Config(IMAGES_UNSUPPORTED_MESSAGE.to_string()));
-        }
         let session = &self.session;
         let (id, frame) = {
             let mut state = lock(&session.state);
@@ -832,11 +838,25 @@ impl AgentControl for HermesAcpControl {
                 hermes_first_persona(&session.spec)
             };
             state.last_frame = Instant::now();
-            if !state.ready {
-                state.queued = Some(hermes_prompt(
+            if state.ready && !images.is_empty() && !state.image_prompts {
+                return Err(AgentError::Config(IMAGES_UNSUPPORTED_MESSAGE.to_string()));
+            }
+            let mut prompt = vec![json!({
+                "type": TEXT_BLOCK_TYPE,
+                "text": hermes_prompt(
                     persona.as_deref(),
                     &with_denied_mcp_note(&session.spec, text),
-                ));
+                ),
+            })];
+            prompt.extend(images.iter().map(|image| {
+                json!({
+                    "type": IMAGE_BLOCK_TYPE,
+                    "mimeType": image.media_type,
+                    "data": image.data_base64,
+                })
+            }));
+            if !state.ready {
+                state.queued = Some(prompt);
                 state.prompted = true;
                 return Ok(());
             }
@@ -846,13 +866,7 @@ impl AgentControl for HermesAcpControl {
                     .session_id()
                     .unwrap_or_default()
                     .to_string(),
-                prompt: vec![AcpTextBlock {
-                    r#type: TEXT_BLOCK_TYPE,
-                    text: hermes_prompt(
-                        persona.as_deref(),
-                        &with_denied_mcp_note(&session.spec, text),
-                    ),
-                }],
+                prompt,
             };
             register(&mut state, METHOD_SESSION_PROMPT, params)?
         };

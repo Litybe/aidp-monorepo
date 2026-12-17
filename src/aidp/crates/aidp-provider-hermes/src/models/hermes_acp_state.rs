@@ -24,8 +24,10 @@ pub struct HermesAcpState {
     pub held_start: Option<AgentEvent>,
     /// The handshake is over: messages go out at once.
     pub ready: bool,
-    /// The prompt text of a message sent during the handshake.
-    pub queued: Option<String>,
+    /// The prompt blocks of a message sent during the handshake.
+    pub queued: Option<Vec<Value>>,
+    /// Hermes announced `promptCapabilities.image` at initialize.
+    pub image_prompts: bool,
     /// The model asked for, and the names Hermes may report for it; empty when none was set.
     pub requested_model: Option<String>,
     pub accepted_models: Vec<String>,
@@ -51,6 +53,7 @@ impl HermesAcpState {
             held_start: None,
             ready: false,
             queued: None,
+            image_prompts: false,
             requested_model: None,
             accepted_models: Vec::new(),
             last_frame: Instant::now(),
