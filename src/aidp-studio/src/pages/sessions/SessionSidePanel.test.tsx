@@ -39,14 +39,14 @@ describe('SessionSidePanel tabs', () => {
 })
 
 describe('SessionSidePanel overview', () => {
-  it('toggles an automation, and lists the Hermes cron jobs without a switch', async () => {
+  it('toggles an automation, and lists the Hermes cron jobs with their own switch', async () => {
     const calls = mockApi({ ...routes, 'PUT /automations/a1': { body: {} } })
     show()
     fireEvent.click(await screen.findByRole('switch', { name: 'Désactiver nightly' }))
     await waitFor(() => expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ enabled: false }))
     expect(screen.getByRole('switch', { name: 'Activer weekly' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByText('watchdog')).toBeInTheDocument()
-    expect(screen.getAllByRole('switch')).toHaveLength(2)
+    expect(screen.getAllByRole('switch')).toHaveLength(3)
     expect(screen.getByText('Hermes · actif')).toBeInTheDocument()
   })
 

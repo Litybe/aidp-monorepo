@@ -1010,7 +1010,11 @@ What the session touched, aggregated from its recorded events and its attachment
 
 ### `GET /api/hermes/cron`
 
-Read-only list of the Hermes scheduled jobs, read from `%LOCALAPPDATA%/hermes/cron/jobs.json` (else `~/.hermes/cron/jobs.json`). Bare array of `{ id, name, schedule, enabled, state, nextRunAt, lastRunAt, lastStatus }`; the prompt and every other job field are never returned. Empty when Hermes has no cron store. Pausing or resuming a job stays with `hermes cron pause|resume <id>`: Hermes owns its scheduler state, the daemon does not write its store.
+Read-only list of the Hermes scheduled jobs, read from `%LOCALAPPDATA%/hermes/cron/jobs.json` (else `~/.hermes/cron/jobs.json`). Bare array of `{ id, name, schedule, enabled, state, nextRunAt, lastRunAt, lastStatus }`; the prompt and every other job field are never returned. Empty when Hermes has no cron store. The daemon never writes the store itself: Hermes owns its scheduler state.
+
+### `PUT /api/hermes/cron/:id`
+
+Body `{ "enabled": bool }`. Runs `hermes cron resume <id>` (`true`) or `hermes cron pause <id>` (`false`) without a shell, 15 s timeout; the binary is `AIDP_HERMES_BIN` (absolute path) else `hermes` from `PATH`. Reply: the job reread from the store (same shape as the list). `400` invalid id (only `[A-Za-z0-9_.-]`, at most 128, never starting with `-`) or `enabled` not a boolean; `404` unknown job; `502` the command failed (stderr as message); `503` no `hermes` binary; `504` timeout.
 
 ### `GET /api/sessions/:id/changes — Lot 2a`
 

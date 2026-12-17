@@ -36,6 +36,14 @@ export async function openExternal(url: string): Promise<boolean> {
   return true
 }
 
+/** Opens a local file with its default application (the shell refuses relative paths, executables and non-files); false outside the Desk. */
+export async function openLocalFile(path: string): Promise<boolean> {
+  const core = tauri()?.core
+  if (!core) return false
+  await core.invoke('open_local_file', { path })
+  return true
+}
+
 /** Native folder dialog; null when cancelled or outside the Desk. */
 export async function pickFolder(): Promise<string | null> {
   const picked = await tauri()?.core?.invoke<string | string[] | null>('plugin:dialog|open', { options: { directory: true, multiple: false } })

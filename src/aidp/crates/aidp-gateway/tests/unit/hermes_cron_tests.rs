@@ -39,3 +39,22 @@ fn reads_the_store_under_the_isolated_app_data_folder() {
     fs::remove_file(local.join("hermes").join("cron").join("jobs.json")).unwrap();
     assert!(list_jobs().is_empty());
 }
+
+#[test]
+fn id_validation_refuses_options_and_unsafe_characters() {
+    for good in ["abc", "a1b2-c3", "job_1.x"] {
+        assert!(is_valid_id(good), "{good}");
+    }
+    for bad in [
+        "",
+        "-x",
+        "--help",
+        "a b",
+        "a;b",
+        "a/b",
+        "a\"b",
+        &"x".repeat(MAX_ID_LEN + 1),
+    ] {
+        assert!(!is_valid_id(bad), "{bad}");
+    }
+}
