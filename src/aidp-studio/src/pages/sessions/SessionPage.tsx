@@ -6,7 +6,6 @@ import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionCh
 import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
 import type { RewindMode } from '../../api/generated/RewindMode'
 import type { RewindResponse } from '../../api/generated/RewindResponse'
-import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
 import type { SessionCheckpointsResponse } from '../../api/generated/SessionCheckpointsResponse'
 import type { SetModeResponse } from '../../api/generated/SetModeResponse'
@@ -199,7 +198,7 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
  * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
-function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { git: SessionGit | undefined; sessionId: string; status: string; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
+function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const replyable = canReply(status)
@@ -414,13 +413,6 @@ function Composer({ git, sessionId, status, agent, model, effort, busy, onStop, 
               <span><kbd>Échap</kbd> fermer</span>
             </li>
           </ul>
-        ) : null}
-        {git?.branch || git?.pr ? (
-          <div aria-label="Contexte git" className="flex min-w-0 items-center gap-2 px-2 pb-0.5 text-xs text-ink-muted max-md:hidden">
-            <Icon name="branch" size={14} className="shrink-0 text-ok" />
-            {git.branch ? <span className="min-w-0 truncate font-medium text-ink">{git.branch}</span> : null}
-            {git.pr ? <span className="shrink-0 font-mono text-accent">#{git.pr.number}</span> : null}
-          </div>
         ) : null}
         <div className="rounded-2xl border border-line bg-card transition-colors duration-120 focus-within:border-accent max-md:rounded-3xl">
           {files.length > 0 || links.length > 0 ? (
@@ -1020,7 +1012,7 @@ export function SessionConversation({
       ) : (
         <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} />
       )}
-      <Composer key={id} git={git} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel
