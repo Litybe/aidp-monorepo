@@ -13,6 +13,7 @@ export function UpdateBanner() {
   let message: string
   switch (data.state) {
     case 'downloading':
+      if (!data.available) return null
       message = `Nouvelle version ${version} · téléchargement…`
       break
     case 'downloaded':

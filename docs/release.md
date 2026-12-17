@@ -43,3 +43,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1 [-Bump m
 6. **Launcher** : remplacé en dernier (courant → `.old`, nouveau copié, relancé) puis l'ancien quitte sans arrêter les services ; le nouveau les ré-attache par les pidfiles (les job objects n'ont pas `KILL_ON_JOB_CLOSE`).
 
 Un `apply.json` avec `applying: true` trouvé au démarrage du launcher signale une installation interrompue : `last-error.json` est écrit, `apply.json` supprimé.
+
+### Mise à jour automatique au démarrage
+
+Au lancement, le launcher (une seule fois par exécution) attend le daemon, force la vérification GitHub (`POST /api/update/download`), sonde `GET /api/update` (10 min max) puis, si le paquet est `downloaded`, demande `POST /api/update/apply {"when":"idle"}` : le watcher existant installe. Chaque étape est journalisée (« À jour (X) », « Nouvelle version X téléchargée, installation… », erreur). Rien n'est fait si `updates/apply.json` existe déjà. Le launcher relancé par l'auto-remplacement voit `current == latest` : pas de boucle.
+
+Réglage : clé `auto_update_on_start` de `aidp-launcher.json` (défaut `true`, absente = activée), case « Mettre à jour automatiquement au démarrage » dans les réglages du launcher. Studio : bouton « Vérifier les mises à jour » près de la version (même route `POST /api/update/download`). Pendant une vérification sans version plus récente, `state` vaut `downloading` avec `available: false` ; le bandeau reste masqué.

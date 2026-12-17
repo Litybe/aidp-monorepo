@@ -299,3 +299,14 @@ fn busy_is_released_after_a_failed_refresh() {
     let inner = lock(&updater.inner);
     assert!(!inner.busy && !inner.downloading);
 }
+
+#[test]
+fn a_running_check_with_no_newer_release_reads_as_downloading() {
+    let state = tempfile::tempdir().unwrap();
+    let updater = Updater::with_current(state.path(), Arc::new(NoReleaseSource), OLDER);
+    lock(&updater.inner).busy = true;
+    assert!(matches!(
+        updater.status(true).state,
+        UpdateState::Downloading
+    ));
+}
