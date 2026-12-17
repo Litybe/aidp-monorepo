@@ -48,7 +48,20 @@ fn refuses_relative_paths_and_parent_segments() {
 fn refuses_secrets_git_internals_keys_and_images() {
     let root = TempWorkspace::new("gw-text-deny");
     let roots = vec![root.path().to_path_buf()];
-    for name in [".env", ".env.local", ".git/config", "id.pem", "pic.png"] {
+    for name in [
+        ".env",
+        ".env.local",
+        ".git/config",
+        "id.pem",
+        "pic.png",
+        ".ssh/config",
+        ".aidp/db.txt",
+        ".hermes/cfg.txt",
+        ".gnupg/x.txt",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa.pub",
+    ] {
         let file = write(root.path(), name, b"x");
         assert_eq!(
             read_text(&file, &roots),

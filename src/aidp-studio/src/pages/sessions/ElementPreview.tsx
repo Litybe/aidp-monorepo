@@ -12,6 +12,7 @@ import { Markdown } from '../issue/markdown'
 const HTTP_FORBIDDEN = 403
 const HTTP_TOO_LARGE = 413
 const HTTP_NOT_TEXT = 415
+const HTTP_URL = /^https?:\/\//i
 const PIXELATED = { imageRendering: 'pixelated' } as const
 
 /** What to tell when the daemon refuses a preview. */
@@ -25,7 +26,7 @@ function refusalText(error: unknown): string {
 
 /** Opens a link in the system browser (Desk) or a new tab. */
 export function openLink(url: string): void {
-  void openExternal(url).then((done) => done || window.open(url, '_blank', 'noopener'))
+  void openExternal(url).then((done) => done || !HTTP_URL.test(url) || window.open(url, '_blank', 'noopener'))
 }
 
 function TextBody({ sessionId, element }: { sessionId: string; element: SessionElement }) {
@@ -35,7 +36,7 @@ function TextBody({ sessionId, element }: { sessionId: string; element: SessionE
   if (/\.(md|markdown)$/i.test(element.name)) {
     return (
       <div className="p-3 text-sm">
-        <Markdown source={text.data} chat />
+        <Markdown source={text.data} />
       </div>
     )
   }
