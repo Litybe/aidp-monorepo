@@ -42,6 +42,13 @@ function show() {
 const tabs = () => screen.getAllByRole('tab')
 
 describe('DeskTitleBar', () => {
+  it('keeps the tab bar and its empty zone draggable for the native window', async () => {
+    show()
+    expect(await screen.findByRole('tablist')).toHaveAttribute('data-tauri-drag-region')
+    expect(screen.getByTestId('tabs-drag-zone')).toHaveAttribute('data-tauri-drag-region')
+    expect(screen.getByRole('toolbar')).toHaveAttribute('data-tauri-drag-region')
+  })
+
   it('drives the native window', async () => {
     show()
     fireEvent.click(await screen.findByRole('button', { name: 'Réduire' }))
