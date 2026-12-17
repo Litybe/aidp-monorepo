@@ -3,9 +3,15 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const OLD_SUFFIX: &str = ".old";
 pub const NEW_SUFFIX: &str = ".new";
+/// Windows refuses to rename a folder while any handle is open inside it (scanner, reader in
+/// flight, file watcher): such a lock is transient, so a rename is retried for a bounded time.
+const RENAME_ATTEMPTS: u32 = 40;
+const RENAME_STEP: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 250 });
 
 /// How to put one swapped path back as it was.
 #[derive(Debug)]
@@ -32,9 +38,61 @@ fn remove_any(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Removes `<path>.old`, a file or a folder; errors (still in use) are ignored.
+/// Same error kind, with the operation and the paths in the message.
+fn context(error: io::Error, what: &str, paths: &[&Path]) -> io::Error {
+    let paths: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    io::Error::new(
+        error.kind(),
+        format!("{what} {}: {error}", paths.join(" -> ")),
+    )
+}
+
+fn rename_with(from: &Path, to: &Path, attempts: u32, step: Duration) -> io::Result<()> {
+    let mut tried = 1;
+    loop {
+        match fs::rename(from, to) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && tried < attempts => {
+                tried += 1;
+                thread::sleep(step);
+            }
+            result => return result.map_err(|error| context(error, "rename", &[from, to])),
+        }
+    }
+}
+
+fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
+    rename_with(from, to, RENAME_ATTEMPTS, RENAME_STEP)
+}
+
+/// Removes the leftover `<path>.old` (and the `.old.<stamp>` ones); a failure (still in use) is ignored.
 pub fn clean_old(path: &Path) {
     let _ = remove_any(&with_suffix(path, OLD_SUFFIX));
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}{OLD_SUFFIX}.", name.to_string_lossy());
+    for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = remove_any(&entry.path());
+        }
+    }
+}
+
+/// Clears the `.old` slot. One still in use (the image of a running process, a locked folder)
+/// is renamed to `.old.<stamp>`: renaming is allowed where deleting is not.
+fn free_old(old: &Path) -> io::Result<()> {
+    free_slot(old, remove_any)
+}
+
+fn free_slot(old: &Path, remove: fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    let Err(error) = remove(old) else {
+        return Ok(());
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let aside = with_suffix(old, &format!(".{stamp}"));
+    rename_retry(old, &aside).map_err(|_| context(error, "remove", &[old]))
 }
 
 /// True when `target` is missing or its bytes differ from `source`.
@@ -86,18 +144,19 @@ pub fn swap_file(source: &Path, target: &Path) -> io::Result<Option<Undo>> {
     if !file_differs(source, target) {
         return Ok(None);
     }
+    clean_old(target);
     let old = with_suffix(target, OLD_SUFFIX);
-    remove_any(&old)?;
+    free_old(&old)?;
     let had_target = target.exists();
     if had_target {
-        fs::rename(target, &old)?;
+        rename_retry(target, &old)?;
     }
     if let Err(error) = fs::copy(source, target) {
         let _ = remove_any(target);
         if had_target {
             let _ = fs::rename(&old, target);
         }
-        return Err(error);
+        return Err(context(error, "copy", &[source, target]));
     }
     Ok(Some(Undo {
         target: target.to_path_buf(),
@@ -115,18 +174,19 @@ pub fn swap_dir(source: &Path, target: &Path) -> io::Result<Option<Undo>> {
         with_suffix(target, NEW_SUFFIX),
         with_suffix(target, OLD_SUFFIX),
     );
-    remove_any(&fresh)?;
+    remove_any(&fresh).map_err(|error| context(error, "remove", &[&fresh]))?;
     if let Err(error) = copy_dir(source, &fresh) {
         let _ = remove_any(&fresh);
-        return Err(error);
+        return Err(context(error, "copy", &[source, &fresh]));
     }
-    remove_any(&old)?;
+    clean_old(target);
+    free_old(&old)?;
     let had_target = target.exists();
     let installed = (|| {
         if had_target {
-            fs::rename(target, &old)?;
+            rename_retry(target, &old)?;
         }
-        fs::rename(&fresh, target).inspect_err(|_| {
+        rename_retry(&fresh, target).inspect_err(|_| {
             if had_target {
                 let _ = fs::rename(&old, target);
             }
@@ -193,6 +253,55 @@ mod tests {
         undo.apply().unwrap();
         assert_eq!(read(&target), "v1");
         assert!(!with_suffix(&target, OLD_SUFFIX).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_locked_old_is_set_aside_and_cleaned_later() {
+        let dir = scratch();
+        let target = dir.join("aidp.exe");
+        let old = with_suffix(&target, OLD_SUFFIX);
+        put(&old, "running");
+        free_slot(&old, |_| Err(io::ErrorKind::PermissionDenied.into())).unwrap();
+        assert!(!old.exists());
+        let aside: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(aside.len(), 1);
+        assert!(aside[0]
+            .file_name()
+            .to_string_lossy()
+            .starts_with("aidp.exe.old."));
+        assert_eq!(read(&aside[0].path()), "running");
+        clean_old(&target);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn swap_dir_waits_for_a_transient_lock_then_names_the_path_when_it_persists() {
+        let dir = scratch();
+        let (source, target) = (dir.join("src"), dir.join("dist"));
+        put(&source.join("a.js"), "v2");
+        put(&target.join("a.js"), "v1");
+        let held = fs::File::open(target.join("a.js")).unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        swap_dir(&source, &target).unwrap().unwrap();
+        release.join().unwrap();
+        assert_eq!(read(&target.join("a.js")), "v2");
+        let held = fs::File::open(target.join("a.js")).unwrap();
+        let error = rename_with(
+            &target,
+            &with_suffix(&target, OLD_SUFFIX),
+            3,
+            Duration::from_millis(10),
+        )
+        .unwrap_err();
+        assert!(error.to_string().starts_with("rename "), "{error}");
+        assert!(error.to_string().contains("dist -> "), "{error}");
+        drop(held);
         fs::remove_dir_all(dir).unwrap();
     }
 
