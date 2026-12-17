@@ -2,6 +2,7 @@
 
 use crate::models::constants::session_text_files::*;
 use crate::session_images::{guard_path, image_mime, Refusal};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 fn is_previewable_name(name: &str) -> bool {
@@ -37,11 +38,14 @@ pub fn guard_text_path(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, Refusal>
 /// The UTF-8 text of the guarded file `raw`, at most `MAX_TEXT_BYTES` long.
 pub fn read_text(raw: &str, roots: &[PathBuf]) -> Result<String, Refusal> {
     let path = guard_text_path(raw, roots)?;
-    let meta = std::fs::metadata(&path).map_err(|_| Refusal::NotFound)?;
-    if meta.len() > MAX_TEXT_BYTES {
+    let file = std::fs::File::open(&path).map_err(|_| Refusal::NotFound)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_TEXT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Refusal::NotFound)?;
+    if bytes.len() as u64 > MAX_TEXT_BYTES {
         return Err(Refusal::TooLarge);
     }
-    let bytes = std::fs::read(&path).map_err(|_| Refusal::NotFound)?;
     String::from_utf8(bytes).map_err(|_| Refusal::Unsupported(BINARY_REASON))
 }
 
