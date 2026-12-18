@@ -31,13 +31,13 @@ pub fn heartbeat_is_fresh(heartbeat: &Heartbeat, now: DateTime<Utc>, stale_secon
     has_state && now.signed_duration_since(at).num_seconds() <= limit
 }
 
-fn join_parts(project: &Path, parts: &[&str]) -> PathBuf {
+pub(crate) fn join_parts(project: &Path, parts: &[&str]) -> PathBuf {
     parts
         .iter()
         .fold(project.to_path_buf(), |path, part| path.join(part))
 }
 
-fn read_heartbeat(project: &Path) -> Heartbeat {
+pub(crate) fn read_heartbeat(project: &Path) -> Heartbeat {
     read_json(&join_parts(project, &HEARTBEAT_FILE)).unwrap_or_default()
 }
 

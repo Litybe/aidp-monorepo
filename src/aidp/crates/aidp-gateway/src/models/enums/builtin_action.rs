@@ -3,7 +3,8 @@ use crate::models::constants::flow_actions::{
     ACTION_GH_ISSUE_COMMENT, ACTION_GH_ISSUE_LABEL, ACTION_GH_MERGE, ACTION_GH_PR_COMMENT,
     ACTION_GH_PR_CREATE, ACTION_GH_PR_READY, ACTION_GH_WORKFLOW_RUN, ACTION_GIT_BRANCH,
     ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH, ACTION_GIT_RESTORE, ACTION_GIT_WORKTREE, ACTION_NOOP,
-    ACTION_TICKET_TO_TEST, ACTION_UNITY_READY, ACTION_UNITY_REFRESH, ACTION_WORKTREE_REMOVE,
+    ACTION_TICKET_TO_TEST, ACTION_UNITY_READY, ACTION_UNITY_REFRESH, ACTION_UNITY_RESTORE,
+    ACTION_UNITY_SYNC, ACTION_WORKTREE_REMOVE,
 };
 
 /// Actions every registry holds.
@@ -32,6 +33,10 @@ pub enum BuiltinAction {
     UnityRefresh,
     /// Branch sync, editor open and compile refresh of the project checkout before the test stage.
     UnityReady,
+    /// Local editor sync of the project checkout on the ticket branch.
+    UnitySync,
+    /// Local editor sync of the project checkout back to the base branch.
+    UnityRestore,
     /// Failed test: raises the bug issue under the ticket and makes the ticket wait for it.
     BugCreate,
     /// Closes the ticket's issue (a bug merged into its parent branch).
@@ -42,7 +47,7 @@ pub enum BuiltinAction {
 
 impl BuiltinAction {
     /// Every action the registry registers by name.
-    pub const ALL: [BuiltinAction; 21] = [
+    pub const ALL: [BuiltinAction; 23] = [
         BuiltinAction::Noop,
         BuiltinAction::Fail,
         BuiltinAction::GitWorktree,
@@ -61,6 +66,8 @@ impl BuiltinAction {
         BuiltinAction::TicketToTest,
         BuiltinAction::UnityRefresh,
         BuiltinAction::UnityReady,
+        BuiltinAction::UnitySync,
+        BuiltinAction::UnityRestore,
         BuiltinAction::BugCreate,
         BuiltinAction::GhIssueClose,
         BuiltinAction::ApprovalsCheck,
@@ -87,6 +94,8 @@ impl BuiltinAction {
             BuiltinAction::TicketToTest => ACTION_TICKET_TO_TEST,
             BuiltinAction::UnityRefresh => ACTION_UNITY_REFRESH,
             BuiltinAction::UnityReady => ACTION_UNITY_READY,
+            BuiltinAction::UnitySync => ACTION_UNITY_SYNC,
+            BuiltinAction::UnityRestore => ACTION_UNITY_RESTORE,
             BuiltinAction::BugCreate => ACTION_BUG_CREATE,
             BuiltinAction::GhIssueClose => ACTION_GH_ISSUE_CLOSE,
             BuiltinAction::ApprovalsCheck => ACTION_APPROVALS_CHECK,

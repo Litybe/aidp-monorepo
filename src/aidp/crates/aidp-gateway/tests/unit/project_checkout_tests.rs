@@ -198,3 +198,18 @@ fn an_agent_question_wait_keeps_the_main_checkout() {
     assert!(!must_restore(&state));
     assert_eq!(role_of(&state, KEY), (Some(KEY.to_string()), None));
 }
+
+#[test]
+fn unity_sync_takes_the_checkout_like_git_checkout() {
+    assert!(needs_checkout(ACTION_UNITY_SYNC));
+    assert!(needs_checkout(ACTION_GIT_CHECKOUT));
+    assert!(is_checkout_action(ACTION_UNITY_SYNC));
+    assert!(!needs_checkout(ACTION_UNITY_RESTORE));
+}
+
+#[test]
+fn unity_restore_gives_the_checkout_back_like_git_restore() {
+    assert!(is_restore_action(ACTION_UNITY_RESTORE));
+    assert!(is_restore_action(ACTION_GIT_RESTORE));
+    assert!(!is_restore_action(ACTION_UNITY_SYNC));
+}

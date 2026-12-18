@@ -13,12 +13,15 @@ pub mod process;
 pub mod ready;
 pub mod report_file;
 pub mod runner;
+pub mod sync;
 pub mod triage;
 
 pub use error::UnityError;
-pub use models::enums::{TestMode, TestPlatform};
+pub use models::enums::{TestMode, TestPlatform, UnitySyncMode};
 pub use models::{
-    PlatformReport, TestRunRequest, TestRunSummary, UnityReadyReport, UnityReadyRequest,
+    EditorRefreshReport, PlatformReport, TestRunRequest, TestRunSummary, UnityReadyReport,
+    UnityReadyRequest, UnitySyncReport, UnitySyncRequest,
 };
 pub use ready::ensure_ready;
 pub use runner::run_tests;
+pub use sync::sync_project;
