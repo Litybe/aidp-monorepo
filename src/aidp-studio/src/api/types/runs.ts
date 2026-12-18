@@ -113,7 +113,8 @@ export interface ToolCall {
   inputText: string
   /** The raw input, for the readable view. */
   input?: unknown
-  result?: { text: string; isError: boolean } | undefined
+  /** `rawText`: the full result (up to 200 000 chars), only when `text` was cut. */
+  result?: { text: string; isError: boolean; rawText?: string | undefined } | undefined
 }
 
 export interface StreamLine {

@@ -43,7 +43,7 @@ export function ImageLightbox({ onClose, onDownload, title, zoomable = true, chi
         </button>
       </div>
       <div className={`flex min-h-0 min-w-0 flex-1 items-center justify-center ${zoom === 'fit' ? '' : 'max-h-full max-w-full overflow-auto'}`} onClick={zoom === 'fit' ? undefined : (event) => event.stopPropagation()}>
-        <div style={zoom === 'fit' ? undefined : { transform: `scale(${zoom})`, transformOrigin: 'center' }} className="flex max-h-full max-w-full items-center justify-center">
+        <div style={zoom === 'fit' ? undefined : { transform: `scale(${zoom})`, transformOrigin: 'top left' }} className={zoom === 'fit' ? 'flex max-h-full max-w-full items-center justify-center' : 'm-auto flex shrink-0 items-center justify-center'}>
           {children}
         </div>
       </div>
