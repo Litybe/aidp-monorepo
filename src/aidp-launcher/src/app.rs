@@ -1,18 +1,22 @@
 use crate::builder::{self, Targets};
-use crate::config::Config;
+use crate::config::{Config, Theme};
 use crate::exit_plan::{self, Decision, Phase};
 use crate::git::{self, Branch, GitInfo};
 use crate::jobs::{log, step, Msg, Tx};
 use crate::logtail::Tail;
+use crate::logview;
 use crate::services::{self, Kind, Services};
 use crate::tail_gate::Gate;
+use crate::theme::{self, Palette};
 use eframe::egui;
+use egui::{Button, FontFamily, Margin, RichText, Stroke};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const MAX_LOG: usize = 5000;
+const SIDE_WIDTH: f32 = 332.0;
 
 /// One tailed service log file.
 struct Tailed {
@@ -59,12 +63,28 @@ pub struct App {
     exit_phase: Phase,
     /// Close the window as soon as the stop sequence is done.
     close_when_done: bool,
+    theme: Theme,
+    /// Native title bar colours applied for this theme (retried until the window exists).
+    titlebar_done: bool,
+    filter: String,
+    auto_scroll: bool,
+    logo: egui::TextureHandle,
 }
 
 impl App {
     /// Builds the app, starts the status poller and autostarts services.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let cfg = Config::load();
+        theme::install_fonts(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx, cfg.theme);
+        let logo = cc.egui_ctx.load_texture(
+            "logo",
+            egui::ColorImage::from_rgba_unmultiplied(
+                [64, 64],
+                include_bytes!("../../assets/logo/aidp-64.rgba"),
+            ),
+            egui::TextureOptions::LINEAR,
+        );
         let (tx, rx) = channel();
         let tx = Tx::new(tx);
         tx.set_ctx(cc.egui_ctx.clone());
@@ -90,6 +110,11 @@ impl App {
             lines: Vec::new(),
             stop_on_exit: false,
             show_settings: false,
+            theme: cfg.theme,
+            titlebar_done: false,
+            filter: String::new(),
+            auto_scroll: true,
+            logo,
         };
         app.services.attach_all(&cfg, &app.tx);
         app.status = app.services.all_status();
@@ -111,7 +136,7 @@ impl App {
                         thread::sleep(Duration::from_millis(1500));
                     }
                     first = false;
-                    step(tx, format!("Starting {}", k.label()));
+                    step(tx, format!("Démarrage de {}", k.label()));
                     s.start(k, c, tx);
                 }
             }
@@ -183,7 +208,7 @@ impl App {
         }
         for k in self.gate.take_forced() {
             new.push(format!(
-                "[{}] operation still open after {} s: log reading stopped (safety bound)",
+                "[{}] opération toujours ouverte après {} s : lecture des logs arrêtée (borne de sécurité)",
                 Kind::ALL[k].label(),
                 crate::tail_gate::MAX_OP.as_secs()
             ));
@@ -246,28 +271,135 @@ impl App {
         }
     }
 
-    fn services_ui(&mut self, ui: &mut egui::Ui) {
+    /// Switches theme, persists it (only the theme: unsaved settings drafts stay untouched).
+    fn set_theme(&mut self, ctx: &egui::Context, t: Theme) {
+        self.theme = t;
+        self.draft.theme = t;
+        let mut c = self.cfg.lock().unwrap_or_else(|e| e.into_inner());
+        c.theme = t;
+        let _ = c.save();
+        drop(c);
+        theme::apply(ctx, t);
+        self.titlebar_done = false;
+    }
+
+    fn top_bar(&mut self, ctx: &egui::Context, p: Palette) {
+        let r = egui::TopBottomPanel::top("top")
+            .frame(panel_frame(p, Margin::symmetric(12, 8)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.image((self.logo.id(), egui::vec2(22.0, 22.0)));
+                    ui.label(
+                        RichText::new("AIDP")
+                            .family(theme::pixel())
+                            .size(16.0)
+                            .color(p.ink),
+                    );
+                    ui.label(RichText::new("Launcher").color(p.ink_muted));
+                    let up = self.status.iter().filter(|s| **s).count();
+                    ui.label(
+                        RichText::new(format!("{up}/{} actifs", self.status.len()))
+                            .size(12.0)
+                            .color(p.ink_muted),
+                    );
+                    if self.exit_phase == Phase::Stopping {
+                        ui.spinner();
+                        ui.label("arrêt en cours…");
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(Button::new("Paramètres")).clicked() {
+                            self.show_settings = !self.show_settings;
+                        }
+                        let (label, next) = match self.theme {
+                            Theme::Dark => ("Clair", Theme::Light),
+                            Theme::Light => ("Sombre", Theme::Dark),
+                        };
+                        if ui.add(Button::new(label)).clicked() {
+                            self.set_theme(ui.ctx(), next);
+                        }
+                    });
+                });
+            });
+        edge(ctx, r.response.layer_id, r.response.rect, Edge::Bottom, p);
+    }
+
+    fn bottom_bar(&mut self, ctx: &egui::Context, p: Palette) {
+        let r = egui::TopBottomPanel::bottom("bottom")
+            .frame(panel_frame(p, Margin::symmetric(12, 8)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.checkbox(
+                        &mut self.stop_on_exit,
+                        "Arrêter les services à la fermeture",
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Quitter").clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+                });
+            });
+        edge(ctx, r.response.layer_id, r.response.rect, Edge::Top, p);
+    }
+
+    fn side_panel(&mut self, ctx: &egui::Context, p: Palette) {
+        let r = egui::SidePanel::left("side")
+            .exact_width(SIDE_WIDTH)
+            .resizable(false)
+            .frame(panel_frame(p, Margin::same(12)))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        card(ui, p, |ui| self.services_ui(ui, p));
+                        card(ui, p, |ui| self.git_ui(ui, p));
+                        card(ui, p, |ui| self.build_ui(ui, p));
+                    });
+            });
+        edge(ctx, r.response.layer_id, r.response.rect, Edge::Right, p);
+    }
+
+    fn services_ui(&mut self, ui: &mut egui::Ui, p: Palette) {
         let idle = self.busy.is_none();
-        ui.heading("Services");
+        ui.horizontal(|ui| {
+            title(ui, "Services", p);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(idle, |ui| {
+                    if compact(ui, "Tout arrêter").clicked() {
+                        self.job("Tout arrêter", |c, s, tx| {
+                            for k in Kind::ALL.iter().rev() {
+                                s.stop(*k, c, tx);
+                            }
+                        });
+                    }
+                    if primary(ui, p, "Tout démarrer").clicked() {
+                        self.job("Tout démarrer", |c, s, tx| {
+                            for k in Kind::ALL {
+                                s.start(k, c, tx);
+                            }
+                        });
+                    }
+                });
+            });
+        });
         for k in Kind::ALL {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 let up = self.status[k.idx()];
-                let (txt, col) = if up {
-                    ("running", egui::Color32::from_rgb(60, 180, 75))
-                } else {
-                    ("stopped", egui::Color32::from_rgb(200, 70, 70))
-                };
-                ui.label(format!("{:<7}", k.label()));
-                ui.colored_label(col, txt);
+                dot(ui, if up { p.accent } else { p.ink_muted });
+                ui.add_sized(
+                    [52.0, 18.0],
+                    egui::Label::new(RichText::new(k.label()).color(p.ink)).truncate(),
+                );
                 let free = idle && !self.svc_busy[k.idx()];
                 ui.add_enabled_ui(free, |ui| {
-                    if ui.add_enabled(!up, egui::Button::new("Start")).clicked() {
+                    if ui.add_enabled(!up, compact_btn("Démarrer")).clicked() {
                         self.service_action(k, move |c, s, tx| s.start(k, c, tx));
                     }
-                    if ui.add_enabled(up, egui::Button::new("Stop")).clicked() {
+                    if ui.add_enabled(up, compact_btn("Arrêter")).clicked() {
                         self.service_action(k, move |c, s, tx| s.stop(k, c, tx));
                     }
-                    if ui.button("Restart").clicked() {
+                    if compact(ui, "Relancer").clicked() {
                         self.service_action(k, move |c, s, tx| s.restart(k, c, tx));
                     }
                 });
@@ -276,166 +408,224 @@ impl App {
                 }
             });
         }
-        ui.horizontal(|ui| {
-            ui.add_enabled_ui(idle, |ui| {
-                if ui.button("Start all").clicked() {
-                    self.job("Start all", |c, s, tx| {
-                        for k in Kind::ALL {
-                            s.start(k, c, tx);
-                        }
-                    });
-                }
-                if ui.button("Stop all").clicked() {
-                    self.job("Stop all", |c, s, tx| {
-                        for k in Kind::ALL.iter().rev() {
-                            s.stop(*k, c, tx);
-                        }
-                    });
-                }
-            });
-        });
     }
 
-    fn git_ui(&mut self, ui: &mut egui::Ui) {
+    fn git_ui(&mut self, ui: &mut egui::Ui, p: Palette) {
         let idle = self.busy.is_none();
-        ui.heading("Git");
+        title(ui, "Git", p);
         if let Some(e) = &self.git.error {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(p.err, e);
         } else {
-            ui.label(format!(
-                "branch {} @ {}  {}  ahead {} / behind {}",
-                self.git.branch,
-                self.git.head,
-                if self.git.dirty { "[dirty]" } else { "[clean]" },
-                self.git.ahead,
-                self.git.behind
-            ));
+            ui.label(
+                RichText::new(format!(
+                    "{} @ {}  {}  avance {} / retard {}",
+                    self.git.branch,
+                    self.git.head,
+                    if self.git.dirty {
+                        "[modifié]"
+                    } else {
+                        "[propre]"
+                    },
+                    self.git.ahead,
+                    self.git.behind
+                ))
+                .size(12.0)
+                .color(p.ink_soft),
+            );
         }
         ui.horizontal(|ui| {
-            ui.add_enabled_ui(idle, |ui| {
-                if ui.button("Fetch").clicked() {
-                    self.job("Fetch", |c, _, tx| {
-                        step(tx, "git fetch");
-                        git::fetch(&c.repo_root, tx);
-                    });
-                }
-                if ui.button("Update (pull --ff-only)").clicked() {
-                    self.job("Update", update_job);
-                }
-            });
-        });
-        ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("branches")
+                .width(150.0)
                 .selected_text(self.selected.clone())
                 .show_ui(ui, |ui| {
                     for b in &self.branches {
                         let label = if b.local {
                             b.name.clone()
                         } else {
-                            format!("{} (remote)", b.name)
+                            format!("{} (distante)", b.name)
                         };
                         ui.selectable_value(&mut self.selected, b.name.clone(), label);
                     }
                 });
             ui.add_enabled_ui(idle, |ui| {
-                if ui.button("Switch").clicked() {
+                if compact(ui, "Changer").clicked() {
                     if let Some(b) = self
                         .branches
                         .iter()
                         .find(|b| b.name == self.selected)
                         .cloned()
                     {
-                        self.job("Switch", move |c, s, tx| switch_job(c, s, tx, &b));
+                        self.job("Changement de branche", move |c, s, tx| {
+                            switch_job(c, s, tx, &b)
+                        });
                     }
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(idle, |ui| {
+                if compact(ui, "Fetch").clicked() {
+                    self.job("Fetch", |c, _, tx| {
+                        step(tx, "git fetch");
+                        git::fetch(&c.repo_root, tx);
+                    });
+                }
+                if compact(ui, "Mettre à jour").clicked() {
+                    self.job("Mise à jour", update_job);
                 }
             });
         });
     }
 
-    fn build_ui(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Rebuild");
+    fn build_ui(&mut self, ui: &mut egui::Ui, p: Palette) {
+        ui.horizontal(|ui| {
+            title(ui, "Build", p);
+            if let Some(b) = &self.busy {
+                ui.spinner();
+                ui.label(RichText::new(b).size(12.0).color(p.ink_muted));
+            }
+        });
         ui.horizontal(|ui| {
             ui.add_enabled_ui(self.busy.is_none(), |ui| {
                 let t = [
                     (
-                        "Rebuild daemon",
+                        "Daemon",
                         Targets {
                             daemon: true,
                             ..Default::default()
                         },
                     ),
                     (
-                        "Rebuild desk",
+                        "Desk",
                         Targets {
                             desk: true,
                             ..Default::default()
                         },
                     ),
                     (
-                        "Rebuild web",
+                        "Web",
                         Targets {
                             web: true,
                             ..Default::default()
                         },
                     ),
-                    ("Rebuild all", Targets::all()),
+                    ("Tout", Targets::all()),
                 ];
                 for (label, targets) in t {
-                    if ui.button(label).clicked() {
-                        self.job(label, move |c, s, tx| builder::rebuild(targets, c, s, tx));
+                    if compact(ui, label).clicked() {
+                        let name = format!("Build {}", label.to_lowercase());
+                        self.job(&name, move |c, s, tx| builder::rebuild(targets, c, s, tx));
                     }
                 }
             });
         });
-        if let Some(b) = &self.busy {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(b);
+    }
+
+    fn logs_ui(&mut self, ui: &mut egui::Ui, p: Palette) {
+        ui.horizontal_wrapped(|ui| {
+            title(ui, "Logs", p);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .hint_text("Filtrer…")
+                    .desired_width(150.0),
+            );
+            if !self.filter.is_empty() && compact(ui, "Effacer").clicked() {
+                self.filter.clear();
+            }
+            ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
+            if compact(ui, "Copier").clicked() {
+                let text = self
+                    .lines
+                    .iter()
+                    .filter(|l| logview::matches(l, &self.filter))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ui.ctx().copy_text(text);
+            }
+            if compact(ui, "Vider").clicked() {
+                self.lines.clear();
+            }
+        });
+        egui::Frame::new()
+            .fill(p.term)
+            .stroke(Stroke::new(1.0, p.line))
+            .corner_radius(6)
+            .inner_margin(Margin::same(8))
+            .show(ui, |ui| {
+                let font = egui::TextStyle::Monospace.resolve(ui.style());
+                let row_h = ui.fonts(|f| f.row_height(&font));
+                let shown: Vec<&String> = self
+                    .lines
+                    .iter()
+                    .filter(|l| logview::matches(l, &self.filter))
+                    .collect();
+                egui::ScrollArea::both()
+                    .auto_shrink([false; 2])
+                    .stick_to_bottom(self.auto_scroll)
+                    .show_rows(ui, row_h, shown.len(), |ui, range| {
+                        for l in &shown[range] {
+                            ui.add(
+                                egui::Label::new(logview::layout(l, &font))
+                                    .wrap_mode(egui::TextWrapMode::Extend),
+                            );
+                        }
+                    });
             });
-        }
     }
 
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let d = &mut self.draft;
-        for (label, val) in [
-            ("repo_root", &mut d.repo_root),
-            ("daemon_pid_file", &mut d.daemon_pid_file),
-            ("gateway_dir", &mut d.gateway_dir),
-            ("skill_root", &mut d.skill_root),
-            ("vault", &mut d.vault),
-            ("source_root", &mut d.source_root),
-            ("ui_dir", &mut d.ui_dir),
-            ("ui_token_file", &mut d.ui_token_file),
-            ("bin_dir", &mut d.bin_dir),
-            ("daemon_url", &mut d.daemon_url),
-            ("web_cmd", &mut d.web_cmd),
-            ("web_url", &mut d.web_url),
-        ] {
-            ui.horizontal(|ui| {
-                ui.label(format!("{label:<16}"));
-                ui.text_edit_singleline(val);
+        egui::Grid::new("settings")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                for (label, val) in [
+                    ("Racine du dépôt", &mut d.repo_root),
+                    ("Fichier PID du daemon", &mut d.daemon_pid_file),
+                    ("Dossier gateway", &mut d.gateway_dir),
+                    ("Racine des skills", &mut d.skill_root),
+                    ("Vault", &mut d.vault),
+                    ("Racine des sources", &mut d.source_root),
+                    ("Dossier UI", &mut d.ui_dir),
+                    ("Fichier du jeton UI", &mut d.ui_token_file),
+                    ("Dossier des binaires", &mut d.bin_dir),
+                    ("URL du daemon", &mut d.daemon_url),
+                    ("Commande web", &mut d.web_cmd),
+                    ("URL web", &mut d.web_url),
+                ] {
+                    ui.label(label);
+                    ui.add(egui::TextEdit::singleline(val).desired_width(380.0));
+                    ui.end_row();
+                }
+                ui.label("Arguments de desk");
+                ui.add(egui::TextEdit::singleline(&mut self.draft_args).desired_width(380.0));
+                ui.end_row();
+                ui.label("Démarrage auto");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut d.autostart.daemon, "daemon");
+                    ui.checkbox(&mut d.autostart.web, "web");
+                    ui.checkbox(&mut d.autostart.desk, "desk");
+                });
+                ui.end_row();
             });
-        }
-        ui.checkbox(&mut d.lan_access, "lan_access (bind 0.0.0.0 + UI token)");
-        ui.horizontal(|ui| {
-            ui.label("desk_args       ");
-            ui.text_edit_singleline(&mut self.draft_args);
-        });
-        ui.horizontal(|ui| {
-            ui.label("autostart");
-            ui.checkbox(&mut d.autostart.daemon, "daemon");
-            ui.checkbox(&mut d.autostart.web, "web");
-            ui.checkbox(&mut d.autostart.desk, "desk");
-        });
+        ui.checkbox(
+            &mut d.lan_access,
+            "Accès réseau local (bind 0.0.0.0 + jeton UI)",
+        );
         ui.checkbox(
             &mut d.auto_update_on_start,
             "Mettre à jour automatiquement au démarrage",
         );
-        if ui.button("Save settings").clicked() {
+        if ui.button("Enregistrer").clicked() {
             self.draft.desk_args = crate::spec::split_args(&self.draft_args);
+            self.draft.theme = self.theme;
             match self.draft.save() {
-                Ok(()) => log(&self.tx, "[launcher] settings saved"),
-                Err(e) => log(&self.tx, format!("[launcher] save failed: {e}")),
+                Ok(()) => log(&self.tx, "[launcher] réglages enregistrés"),
+                Err(e) => log(
+                    &self.tx,
+                    format!("[launcher] échec de l'enregistrement : {e}"),
+                ),
             }
             *self.cfg.lock().unwrap_or_else(|e| e.into_inner()) = self.draft.clone();
             self.tails = build_tails(&self.draft);
@@ -444,10 +634,83 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Edge {
+    Top,
+    Bottom,
+    Right,
+}
+
+/// 1 px `line` border on one side of a panel.
+fn edge(ctx: &egui::Context, layer: egui::LayerId, r: egui::Rect, side: Edge, p: Palette) {
+    let (a, b) = match side {
+        Edge::Top => (r.left_top(), r.right_top()),
+        Edge::Bottom => (r.left_bottom(), r.right_bottom()),
+        Edge::Right => (r.right_top(), r.right_bottom()),
+    };
+    let off = match side {
+        Edge::Top => egui::vec2(0.0, 0.5),
+        Edge::Bottom => egui::vec2(0.0, -0.5),
+        Edge::Right => egui::vec2(-0.5, 0.0),
+    };
+    ctx.layer_painter(layer)
+        .line_segment([a + off, b + off], Stroke::new(1.0, p.line));
+}
+
+fn panel_frame(p: Palette, margin: Margin) -> egui::Frame {
+    egui::Frame::new().fill(p.panel).inner_margin(margin)
+}
+
+/// Dense bordered card: card fill, 1 px line, 6 px radius, 12 px padding.
+fn card(ui: &mut egui::Ui, p: Palette, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0, p.line))
+        .corner_radius(6)
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+    ui.add_space(4.0);
+}
+
+fn title(ui: &mut egui::Ui, text: &str, p: Palette) {
+    ui.label(
+        RichText::new(text)
+            .family(FontFamily::Name("serif".into()))
+            .size(15.0)
+            .color(p.ink),
+    );
+}
+
+fn compact_btn(text: &str) -> Button<'_> {
+    Button::new(RichText::new(text).size(12.0)).min_size(egui::vec2(0.0, 22.0))
+}
+
+fn compact(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(compact_btn(text))
+}
+
+fn primary(ui: &mut egui::Ui, p: Palette, text: &str) -> egui::Response {
+    ui.add(
+        Button::new(RichText::new(text).size(12.0).color(p.on_accent))
+            .fill(p.accent)
+            .stroke(Stroke::NONE)
+            .min_size(egui::vec2(0.0, 22.0)),
+    )
+}
+
+/// 8 px status dot.
+fn dot(ui: &mut egui::Ui, color: egui::Color32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+    ui.painter().circle_filled(r.center(), 4.0, color);
+}
+
 fn update_job(c: &Config, s: &Services, tx: &Tx) {
     let root = &c.repo_root;
     if git::info(root).dirty {
-        log(tx, "[git] working tree is dirty: update refused");
+        log(tx, "[git] arbre de travail modifié : mise à jour refusée");
         return;
     }
     let old = git::head(root);
@@ -461,7 +724,7 @@ fn update_job(c: &Config, s: &Services, tx: &Tx) {
 fn switch_job(c: &Config, s: &Services, tx: &Tx, b: &Branch) {
     let root = &c.repo_root;
     if git::info(root).dirty {
-        log(tx, "[git] working tree is dirty: switch refused");
+        log(tx, "[git] arbre de travail modifié : changement refusé");
         return;
     }
     let old = git::head(root);
@@ -475,14 +738,14 @@ fn switch_job(c: &Config, s: &Services, tx: &Tx, b: &Branch) {
 fn after_move(c: &Config, s: &Services, tx: &Tx, old: &str) {
     let new = git::head(&c.repo_root);
     if old == new || old.is_empty() {
-        log(tx, "[git] HEAD unchanged");
+        log(tx, "[git] HEAD inchangé");
         return;
     }
     let paths = git::changed(&c.repo_root, old, &new);
-    log(tx, format!("[git] {} file(s) changed", paths.len()));
+    log(tx, format!("[git] {} fichier(s) modifié(s)", paths.len()));
     let t = Targets::from_paths(&paths);
     if t.is_empty() {
-        log(tx, "[git] nothing to rebuild");
+        log(tx, "[git] rien à reconstruire");
     } else {
         builder::rebuild(t, c, s, tx);
     }
@@ -498,6 +761,9 @@ impl eframe::App for App {
             self.close_when_done = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        if !self.titlebar_done {
+            self.titlebar_done = theme::set_titlebar(self.theme);
+        }
         // Tail the service logs only during an operation (and its settle window), and only
         // while the window is visible; the gate says when to come back, idle = never.
         if !ctx.input(|i| i.viewport().minimized).unwrap_or(false) {
@@ -505,51 +771,25 @@ impl eframe::App for App {
                 ctx.request_repaint_after(d);
             }
         }
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.add_space(4.0);
-            if self.exit_phase == Phase::Stopping {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("arrêt en cours…");
-                });
-            }
-            self.services_ui(ui);
-            ui.separator();
-            self.git_ui(ui);
-            ui.separator();
-            self.build_ui(ui);
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.stop_on_exit, "stop services on exit");
-                if ui.button("Settings").clicked() {
-                    self.show_settings = !self.show_settings;
-                }
-                if ui.button("Clear log").clicked() {
-                    self.lines.clear();
-                }
-                if ui.button("Quit launcher").clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            if self.show_settings {
-                ui.separator();
-                self.settings_ui(ui);
-            }
-            ui.add_space(4.0);
-        });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::both()
-                .auto_shrink([false; 2])
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    for l in &self.lines {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(l).monospace())
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                        );
-                    }
-                });
-        });
+        let p = self.theme.palette();
+        self.top_bar(ctx, p);
+        self.bottom_bar(ctx, p);
+        self.side_panel(ctx, p);
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(p.canvas)
+                    .inner_margin(Margin::same(12)),
+            )
+            .show(ctx, |ui| self.logs_ui(ui, p));
+        let mut open = self.show_settings;
+        egui::Window::new("Paramètres")
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| self.settings_ui(ui));
+        self.show_settings = open;
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
