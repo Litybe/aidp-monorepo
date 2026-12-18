@@ -1,25 +1,26 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiGet } from '../../api/client'
+import { apiSend } from '../../api/send'
 import type { StructuredDiff } from '../../api/generated/StructuredDiff'
-import type { PrDetailSummary } from './diffModel'
+import type { DiffScope, PrDetailSummary } from './diffModel'
 
 const NO_RETRY = { retry: false } as const
 
 export const diffKeys = {
   pr: (repo: string, number: number) => ['diff', 'pr', repo, number] as const,
-  session: (sessionId: string) => ['diff', 'session', sessionId] as const,
+  session: (sessionId: string, scope: DiffScope = 'uncommitted') => ['diff', 'session', sessionId, scope] as const,
   detail: (repo: string, number: number) => ['diff', 'detail', repo, number] as const,
 }
 
-export function useStructuredDiff(repo: string | undefined, number: number | undefined, sessionId: string | undefined) {
+export function useStructuredDiff(repo: string | undefined, number: number | undefined, sessionId: string | undefined, scope: DiffScope = 'uncommitted') {
   const isPr = Boolean(repo && number)
   const enabled = isPr || Boolean(sessionId)
   return useQuery({
-    queryKey: isPr ? diffKeys.pr(repo ?? '', number ?? 0) : diffKeys.session(sessionId ?? ''),
+    queryKey: isPr ? diffKeys.pr(repo ?? '', number ?? 0) : diffKeys.session(sessionId ?? '', scope),
     queryFn: ({ signal }) =>
       isPr
         ? apiGet<StructuredDiff>(`/prs/diff?repo=${encodeURIComponent(repo ?? '')}&number=${number ?? 0}`, signal)
-        : apiGet<StructuredDiff>(`/sessions/${encodeURIComponent(sessionId ?? '')}/diff`, signal),
+        : apiGet<StructuredDiff>(`/sessions/${encodeURIComponent(sessionId ?? '')}/diff?scope=${scope}`, signal),
     enabled,
     ...NO_RETRY,
   })
@@ -34,3 +35,10 @@ export function usePrThreads(repo: string | undefined, number: number | undefine
     ...NO_RETRY,
   })
 }
+
+const gitOp = (sessionId: string, op: string, body: object) => apiSend<{ ok?: boolean; summary?: string }>('POST', `/sessions/${encodeURIComponent(sessionId)}/git/${op}`, body)
+
+export const stageSessionFile = (sessionId: string, path: string) => gitOp(sessionId, 'stage', { path })
+export const unstageSessionFile = (sessionId: string, path: string) => gitOp(sessionId, 'unstage', { path })
+export const revertSessionFile = (sessionId: string, path: string) => gitOp(sessionId, 'revert', { path })
+export const commitSession = (sessionId: string, message: string) => gitOp(sessionId, 'commit', { message })

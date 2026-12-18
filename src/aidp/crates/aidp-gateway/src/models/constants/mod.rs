@@ -48,6 +48,7 @@ pub mod routing;
 pub mod runtime_api;
 pub mod session_context;
 pub mod session_events;
+pub mod session_git_ops;
 pub mod session_log;
 pub mod session_profile;
 pub mod session_project;

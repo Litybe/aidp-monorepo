@@ -19,6 +19,10 @@
 
 use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::constants::process::{CAT_FILE, EXISTS_FLAG, GH_PROGRAM, GIT_PROGRAM};
+use crate::models::constants::session_git_ops::{
+    AHEAD_BEHIND_ARGS, BASE_BRANCH_CANDIDATES, EMPTY_RANGE, HEAD_REF, LAST_RANGE, MERGE_BASE,
+    PARENT_REF, REV_PARSE, SCOPE_BRANCH, SCOPE_LAST, VERIFY_FLAG,
+};
 use crate::unity_diff_alerts::unity_diff_alerts;
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
@@ -434,8 +438,51 @@ fn untracked_diff(cwd: &Path, file: &str) -> (bool, Vec<DiffHunk>, u32) {
 
 /// Builds a [`StructuredDiff`] from the session worktree against `start_sha` (or `HEAD`).
 pub fn build_structured_diff(cwd: &Path, start_sha: Option<&str>) -> StructuredDiff {
-    let base = start_sha.unwrap_or("HEAD");
-    let files_status = status(cwd);
+    build_diff_against(cwd, start_sha.unwrap_or("HEAD"), status(cwd))
+}
+
+/// `(behind, ahead)` of `HEAD` against its upstream; `None` without an upstream.
+pub fn ahead_behind(cwd: &Path) -> Option<(u32, u32)> {
+    run_git(cwd, &AHEAD_BEHIND_ARGS).and_then(|raw| parse_ahead_behind(&raw))
+}
+
+/// PURE: parses `git rev-list --left-right --count` output `<behind>\t<ahead>` into `(behind, ahead)`.
+pub fn parse_ahead_behind(output: &str) -> Option<(u32, u32)> {
+    let mut parts = output.split_whitespace();
+    let behind = parts.next()?.parse().ok()?;
+    let ahead = parts.next()?.parse().ok()?;
+    match parts.next() {
+        None => Some((behind, ahead)),
+        Some(_) => None,
+    }
+}
+
+/// Merge base of `HEAD` and the first existing base branch, else `fallback`.
+fn merge_base_ref(cwd: &Path, fallback: &str) -> String {
+    BASE_BRANCH_CANDIDATES
+        .iter()
+        .find_map(|candidate| run_git(cwd, &[MERGE_BASE, HEAD_REF, candidate]))
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+/// Structured diff for `scope`: `branch` (since the base branch), `last` (`HEAD~1..HEAD`), else uncommitted.
+pub fn build_scoped_diff(cwd: &Path, start_sha: Option<&str>, scope: &str) -> StructuredDiff {
+    let fallback = start_sha.unwrap_or(HEAD_REF);
+    match scope {
+        SCOPE_BRANCH => build_diff_against(cwd, &merge_base_ref(cwd, fallback), status(cwd)),
+        SCOPE_LAST => {
+            let range = if run_git(cwd, &[REV_PARSE, VERIFY_FLAG, PARENT_REF]).is_some() {
+                LAST_RANGE
+            } else {
+                EMPTY_RANGE
+            };
+            build_diff_against(cwd, range, Vec::new())
+        }
+        _ => build_structured_diff(cwd, start_sha),
+    }
+}
+
+fn build_diff_against(cwd: &Path, base: &str, files_status: Vec<ChangedFile>) -> StructuredDiff {
     let stat = diff_stat(cwd, base);
     let merged = match stat {
         Some(s) => merge(files_status, s),

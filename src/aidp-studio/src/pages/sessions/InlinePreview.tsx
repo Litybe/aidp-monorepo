@@ -41,7 +41,7 @@ export function InlinePreview({ file }: { file: string }) {
       const data = event.data as { id?: string; type?: string; height?: number; prompt?: string } | null
       if (event.source !== ref.current?.contentWindow || data?.id !== widgetId) return
       if (data.type === 'aidp:preview-height' && typeof data.height === 'number') setHeight(Math.min(MAX_H, Math.max(MIN_H, data.height)))
-      else if (data.type === 'aidp:preview-send' && typeof data.prompt === 'string') window.dispatchEvent(new CustomEvent(CHAT_INSERT_EVENT, { detail: data.prompt }))
+      else if (data.type === 'aidp:preview-send' && typeof data.prompt === 'string') window.dispatchEvent(new CustomEvent(CHAT_INSERT_EVENT, { detail: { text: data.prompt, fenced: false } }))
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)

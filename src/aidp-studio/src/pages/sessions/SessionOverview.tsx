@@ -12,7 +12,7 @@ import { openLocalFile, revealInExplorer } from '../../desk/native'
 import { openLink, useCopy } from './ElementPreview'
 import { AgentInfo } from './SessionDetails'
 import { sessionStateView } from './SessionStatus'
-import { BackgroundPanel, SubagentsStatusPanel, type BackgroundRow, type SubagentRow } from './SubagentsStatusPanel'
+import { BackgroundPanel, SubagentsStatusPanel, type BackgroundRow, type SubagentControls, type SubagentRow } from './SubagentsStatusPanel'
 import type { StreamState } from '../issue/stream'
 
 const ROW = 'flex min-h-9 w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-soft pointer-coarse:min-h-11'
@@ -56,14 +56,14 @@ export function AgentCard({ session, stream, busy }: { session: SessionInfo; str
 }
 
 /** Sub-agents and background tasks of the session (the same lists as the tray above the composer). */
-export function SubagentsSection({ subagents, background, sessionId, now }: { subagents: readonly SubagentRow[]; background: readonly BackgroundRow[]; sessionId: string; now: number }) {
+export function SubagentsSection({ subagents, background, sessionId, now, onSteer, onStop }: { subagents: readonly SubagentRow[]; background: readonly BackgroundRow[]; sessionId: string; now: number } & SubagentControls) {
   return (
     <OverviewSection title="Sous-agents & tâches" count={subagents.length + background.length}>
       {subagents.length + background.length === 0 ? (
         <p className="text-xs text-ink-faint">Rien en cours</p>
       ) : (
         <div className="space-y-1 rounded-card bg-card py-1">
-          <SubagentsStatusPanel rows={subagents} sessionId={sessionId} now={now} />
+          <SubagentsStatusPanel rows={subagents} sessionId={sessionId} now={now} onSteer={onSteer} onStop={onStop} />
           <BackgroundPanel rows={background} />
         </div>
       )}

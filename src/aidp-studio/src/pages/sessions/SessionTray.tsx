@@ -3,7 +3,7 @@ import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionChangedFile } from '../../api/f1queries'
 import { Icon } from '../../components/ui/Icon'
 import { SessionPrBadge } from './SessionStatus'
-import { BackgroundPanel, SubagentsStatusPanel, type BackgroundRow, type SubagentRow } from './SubagentsStatusPanel'
+import { BackgroundPanel, SubagentsStatusPanel, type BackgroundRow, type SubagentControls, type SubagentRow } from './SubagentsStatusPanel'
 
 const sum = (files: readonly SessionChangedFile[], key: 'insertions' | 'deletions'): number => files.reduce((total, file) => total + (file[key] ?? 0), 0)
 
@@ -16,6 +16,8 @@ export function SessionTray({
   background,
   sessionId,
   now,
+  onSteer,
+  onStop,
 }: {
   git: SessionGit | undefined
   cwd: string | undefined
@@ -24,7 +26,7 @@ export function SessionTray({
   background: readonly BackgroundRow[]
   sessionId: string
   now: number
-}) {
+} & SubagentControls) {
   const [open, setOpen] = useState(true)
   const body = useId()
   const hasWork = subagents.length > 0 || background.length > 0
@@ -37,7 +39,7 @@ export function SessionTray({
       <section aria-label="Bandeau de session" className="mx-auto w-full max-w-[1100px] overflow-hidden rounded-card border border-line bg-card text-xs">
         {open && hasWork ? (
           <div id={body} className="border-b border-line">
-            <SubagentsStatusPanel rows={subagents} sessionId={sessionId} now={now} />
+            <SubagentsStatusPanel rows={subagents} sessionId={sessionId} now={now} onSteer={onSteer} onStop={onStop} />
             <BackgroundPanel rows={background} />
           </div>
         ) : null}
@@ -51,6 +53,8 @@ export function SessionTray({
             <>
               <Icon name="branch" size={14} className="shrink-0" />
               <b className="shrink-0 font-mono font-medium text-ink">{git.branch}</b>
+              {git.ahead ? <span className="shrink-0 font-mono text-ink-muted" title="Commits en avance">↑{git.ahead}</span> : null}
+              {git.behind ? <span className="shrink-0 font-mono text-ink-muted" title="Commits en retard">↓{git.behind}</span> : null}
               {path ? <span className="min-w-0 flex-1 truncate font-mono text-ink-faint" title={path}>{path}</span> : <span className="flex-1" />}
               {git.pr ? <SessionPrBadge pr={git.pr} /> : null}
               {added + removed > 0 ? (

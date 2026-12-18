@@ -39,6 +39,7 @@ describe('InlinePreview', () => {
     expect(inserted).not.toHaveBeenCalled()
     post(frame.contentWindow, { type: 'aidp:preview-send', id, prompt: 'ok' })
     expect(inserted).toHaveBeenCalledTimes(1)
+    expect((inserted.mock.calls[0]?.[0] as CustomEvent).detail).toEqual({ text: 'ok', fenced: false })
     post(frame.contentWindow, { type: 'aidp:preview-height', id, height: 5000 })
     expect(frame.style.height).toBe('1200px')
   })
