@@ -3,7 +3,10 @@ use serde_json::{json, Value};
 
 use super::{resolve_model, review_events, strip_provider};
 use crate::models::enums::AcpAgentRequest;
-use crate::models::HermesAcpTranslator;
+use crate::models::{
+    AcpClientCapabilities, AcpElicitationCapabilities, AcpFormElicitationCapabilities,
+    AcpFsCapabilities, HermesAcpTranslator,
+};
 
 const TOOL_CALL: &str = include_str!("../fixtures/hermes_acp/tool_call.jsonl");
 const INTERRUPT: &str = include_str!("../fixtures/hermes_acp/interrupt.jsonl");
@@ -328,4 +331,165 @@ fn review_line_becomes_a_tool_call_and_its_result() {
 fn other_stderr_lines_are_not_reviews() {
     assert!(review_events("2026-12-16 [INFO] agent: started", "review-2").is_empty());
     assert!(review_events("Self-improvement review:   ", "review-3").is_empty());
+}
+
+fn elicitation(id: u64, schema: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "elicitation/create",
+        "params": {"sessionId": "s", "mode": "form", "message": "Which?",
+            "requestedSchema": {"type": "object", "properties": {"answer": schema},
+                "required": ["answer"]}}})
+}
+
+fn question_of(events: &[AgentEvent]) -> &Value {
+    match &events[0] {
+        AgentEvent::Question { questions, .. } => &questions[0],
+        other => panic!("not a question: {other:?}"),
+    }
+}
+
+#[test]
+fn initialize_announces_form_elicitation() {
+    let capabilities = AcpClientCapabilities {
+        fs: AcpFsCapabilities {
+            read_text_file: false,
+            write_text_file: false,
+        },
+        terminal: false,
+        elicitation: AcpElicitationCapabilities {
+            form: AcpFormElicitationCapabilities {},
+        },
+    };
+    let value = serde_json::to_value(capabilities).unwrap();
+    assert_eq!(value["elicitation"], json!({"form": {}}));
+}
+
+#[test]
+fn free_text_elicitation_accepts_the_text_or_cancels() {
+    let mut translator = HermesAcpTranslator::default();
+    let events = translator.translate_incoming(&elicitation(7, json!({"type": "string"})));
+    let question = question_of(&events);
+    assert_eq!(question["question"], "Which?");
+    assert_eq!(question["options"], json!([]));
+    assert_eq!(question["multiSelect"], false);
+    assert!(matches!(
+        translator.take_agent_requests()[0],
+        AcpAgentRequest::Clarify { .. }
+    ));
+    let reply = translator
+        .clarify_reply("7", Some("blue"))
+        .expect("pending");
+    assert_eq!(
+        reply["result"],
+        json!({"action": "accept", "content": {"answer": "blue"}})
+    );
+    translator.translate_incoming(&elicitation(8, json!({"type": "string"})));
+    let skipped = translator.clarify_reply("8", None).expect("pending");
+    assert_eq!(skipped["result"], json!({"action": "cancel"}));
+}
+
+#[test]
+fn single_and_multi_select_elicitations_answer_a_string_or_an_array() {
+    let mut translator = HermesAcpTranslator::default();
+    let single = json!({"type": "string", "enum": ["a", "b"]});
+    let events = translator.translate_incoming(&elicitation(1, single.clone()));
+    assert_eq!(
+        question_of(&events)["options"],
+        json!([{"label": "a"}, {"label": "b"}])
+    );
+    let reply = translator.clarify_reply("1", Some("b")).expect("pending");
+    assert_eq!(reply["result"]["content"]["answer"], "b");
+    let multi = json!({"type": "array", "items": single});
+    let events = translator.translate_incoming(&elicitation(2, multi.clone()));
+    assert_eq!(question_of(&events)["multiSelect"], true);
+    let reply = translator
+        .clarify_reply("2", Some("a, b"))
+        .expect("pending");
+    assert_eq!(reply["result"]["content"]["answer"], json!(["a", "b"]));
+    translator.translate_incoming(&elicitation(3, multi));
+    let reply = translator.clarify_reply("3", Some("a")).expect("pending");
+    assert_eq!(reply["result"]["content"]["answer"], json!(["a"]));
+}
+
+fn permission_request(id: u64, options: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+        "params": {"toolCall": {"toolCallId": "call-1", "title": "terminal: ls"},
+            "options": options}})
+}
+
+fn permission_options() -> Value {
+    json!([{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+        {"optionId": "reject_once", "name": "Deny", "kind": "reject_once"}])
+}
+
+#[test]
+fn permission_is_relayed_when_asking_and_replied_by_option() {
+    let mut translator = HermesAcpTranslator {
+        ask_permissions: true,
+        ..HermesAcpTranslator::default()
+    };
+    let events = translator.translate_incoming(&permission_request(4, permission_options()));
+    assert!(
+        matches!(&events[0], AgentEvent::PermissionRequest { id, tool, .. }
+        if id == "4" && tool == "terminal: ls")
+    );
+    let allowed = translator.permission_reply("4", true).expect("pending");
+    assert_eq!(allowed["result"]["outcome"]["optionId"], "allow_once");
+    translator.translate_incoming(&permission_request(5, permission_options()));
+    let denied = translator.permission_reply("5", false).expect("pending");
+    assert_eq!(denied["result"]["outcome"]["optionId"], "reject_once");
+    translator.translate_incoming(&permission_request(6, json!([permission_options()[0]])));
+    let cancelled = translator.permission_reply("6", false).expect("pending");
+    assert_eq!(
+        cancelled["result"]["outcome"],
+        json!({"outcome": "cancelled"})
+    );
+    assert!(translator.permission_reply("6", true).is_none());
+}
+
+#[test]
+fn permission_is_auto_accepted_by_default_and_clarify_stays_a_card() {
+    let mut translator = HermesAcpTranslator::default();
+    let events = translator.translate_incoming(&permission_request(4, permission_options()));
+    assert!(events.is_empty());
+    assert!(matches!(
+        translator.take_agent_requests()[0],
+        AcpAgentRequest::AutoAccept { .. }
+    ));
+    let mut asking = HermesAcpTranslator {
+        ask_permissions: true,
+        ..HermesAcpTranslator::default()
+    };
+    let clarify = json!({"jsonrpc": "2.0", "id": 9, "method": "session/request_permission",
+        "params": {"toolCall": {"toolCallId": "clarify-1", "title": "Q?"},
+            "options": [{"optionId": "skip", "name": "Skip", "kind": "reject_once"}]}});
+    assert!(matches!(
+        asking.translate_incoming(&clarify)[0],
+        AgentEvent::Question { .. }
+    ));
+}
+
+#[test]
+fn plan_and_mode_updates_map_to_events() {
+    let mut translator = HermesAcpTranslator::default();
+    let update = |update: Value| {
+        json!({"jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "s", "update": update}})
+    };
+    let events = translator.translate_incoming(&update(json!({"sessionUpdate": "plan",
+        "entries": [{"content": "one", "status": "completed", "priority": "high"},
+                    {"content": "two", "status": "in_progress"},
+                    {"content": "three", "status": "pending"}]})));
+    let AgentEvent::TasksChanged { tasks } = &events[0] else {
+        panic!("not tasks")
+    };
+    assert_eq!(tasks.len(), 3);
+    assert_eq!(tasks[1].subject, "two");
+    assert_eq!(tasks[1].status, aidp_agents::AgentTaskStatus::InProgress);
+    let events = translator.translate_incoming(&update(
+        json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"}),
+    ));
+    assert!(
+        matches!(&events[0], AgentEvent::Notice { permission_mode: Some(mode), .. }
+        if mode == "plan")
+    );
 }
