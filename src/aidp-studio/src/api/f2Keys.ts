@@ -4,6 +4,7 @@ export const f2Keys = {
   unityStatus: (project: string | null = null) => ['unity', 'status', project ?? ''] as const,
   unityConsole: (project: string | null = null, level = 'all') => ['unity', 'console', project ?? '', level] as const,
   unityCaptures: (project: string | null = null) => ['unity', 'captures', project ?? ''] as const,
+  unityInspect: (kind: string, project: string | null = null, path = '') => ['unity', 'inspect', kind, project ?? '', path] as const,
   usageBy: (groupBy: string, from?: string) => ['usage', groupBy, from ?? ''] as const,
   budgetAnomalies: ['budget', 'anomalies'] as const,
   pixellab: ['budget', 'pixellab'] as const,

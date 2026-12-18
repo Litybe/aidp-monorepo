@@ -10,6 +10,7 @@ pub mod editor_bridge;
 pub mod error;
 pub mod focus;
 pub mod git;
+pub mod inspect;
 pub mod known_failures;
 pub mod lock;
 pub mod models;
