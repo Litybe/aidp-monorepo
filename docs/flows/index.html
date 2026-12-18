@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flows AIDP — index</title><style>
+:root{--background:#0d1117;--foreground:#e6edf3;--card:#161b22;--border:#30363d;--muted-foreground:#9aa4b2;--accent:#8b5cf6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+.wrap{max-width:1000px;margin:0 auto;padding:10px 14px 28px}
+nav{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0 12px;border-bottom:1px solid var(--border);margin-bottom:12px;font-size:12px}
+nav a{color:var(--muted-foreground);text-decoration:none;padding:3px 8px;border:1px solid var(--border);border-radius:6px;background:var(--card)}
+nav a:hover{color:var(--foreground);border-color:var(--accent)}
+nav a.cur{color:#fff;background:var(--accent);border-color:var(--accent)}
+nav a.home{font-weight:700;color:var(--foreground)}
+h1{font-size:20px;margin:4px 0 2px}
+h1 code{font-size:18px}
+.sub{color:var(--muted-foreground);font-size:12.5px;margin:0 0 10px}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em}
+svg{width:100%;height:auto;display:block;overflow:visible;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+svg a{cursor:pointer}
+.zone{fill:var(--card);stroke:var(--border);stroke-width:1.2;rx:10}
+.zone-title{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;fill:var(--muted-foreground)}
+.cap{font-size:9.5px;font-style:italic;fill:var(--muted-foreground)}
+.box{fill:color-mix(in srgb,var(--card) 82%,var(--foreground) 5%);stroke:var(--border);stroke-width:1.2;rx:7}
+.box-loop{fill:color-mix(in srgb,var(--accent) 6%,transparent);stroke:color-mix(in srgb,var(--accent) 45%,var(--border));stroke-width:1.2;stroke-dasharray:5 3;rx:8}
+.box-gha{fill:color-mix(in srgb,#3b82f6 8%,var(--card));stroke:color-mix(in srgb,#3b82f6 42%,var(--border));stroke-width:1.2;rx:7}
+.box-ok{fill:color-mix(in srgb,#10b981 10%,var(--card));stroke:color-mix(in srgb,#10b981 58%,var(--border));stroke-width:1.4;rx:7}
+.box-agent{fill:color-mix(in srgb,#8b5cf6 11%,var(--card));stroke:color-mix(in srgb,#8b5cf6 65%,var(--border));stroke-width:1.6;rx:8}
+.box-human{fill:color-mix(in srgb,#f59e0b 10%,var(--card));stroke:color-mix(in srgb,#f59e0b 60%,var(--border));stroke-width:1.4;rx:7}
+.box-esc{fill:color-mix(in srgb,#ef4444 9%,var(--card));stroke:color-mix(in srgb,#ef4444 55%,var(--border));stroke-width:1.3;rx:7}
+.box-wait{fill:color-mix(in srgb,#06b6d4 9%,var(--card));stroke:color-mix(in srgb,#06b6d4 55%,var(--border));stroke-width:1.3;rx:7}
+.t-main{font-size:11px;font-weight:650;fill:var(--foreground)}
+.t-sub{font-size:9.8px;fill:var(--muted-foreground)}
+.t-mono{font-size:9.8px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;fill:var(--muted-foreground)}
+.arrow{fill:none;stroke:var(--muted-foreground);stroke-width:1.4;marker-end:url(#arr)}
+.arrow-blue{fill:none;stroke:#3b82f6;stroke-width:1.5;marker-end:url(#arr-blue)}
+.arrow-ok{fill:none;stroke:#10b981;stroke-width:1.6;marker-end:url(#arr-ok)}
+.arrow-ok-dash{fill:none;stroke:#10b981;stroke-width:1.5;stroke-dasharray:4 3;marker-end:url(#arr-ok)}
+.arrow-loop{fill:none;stroke:#8b5cf6;stroke-width:1.5;stroke-dasharray:4 3;marker-end:url(#arr-purp)}
+.lbl{font-size:9.5px;font-weight:600;fill:var(--muted-foreground)}
+.lbl-ok{font-size:9.5px;font-weight:700;fill:#10b981}
+.lbl-purp{font-size:9.5px;font-weight:700;fill:#a78bfa}
+.lbl-red{font-size:9.5px;font-weight:700;fill:#f87171}
+.lbl-amber{font-size:9.5px;font-weight:700;fill:#fbbf24}
+.lbl-blue{font-size:9.5px;font-weight:700;fill:#60a5fa}
+.lbl-cyan{font-size:9.5px;font-weight:700;fill:#22d3ee}
+.badge-purp{fill:#8b5cf6;rx:4}.badge-amber{fill:#d97706;rx:4}.badge-cyan{fill:#0891b2;rx:4}.badge-blue{fill:#3b82f6;rx:4}.badge-red{fill:#dc2626;rx:4}.badge-green{fill:#10b981;rx:4}
+.badge-txt{font-size:8px;font-weight:800;fill:#fff}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0;font-size:11.5px;color:var(--muted-foreground)}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:3px;border:1.4px solid;margin-right:5px;vertical-align:-1px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+@media(max-width:820px){.cards{grid-template-columns:1fr}}
+.card{padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--card);font-size:12px;color:var(--muted-foreground)}
+.card h3{margin:0 0 6px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.card ul{margin:0;padding-left:16px}.card li{margin:3px 0}
+.card b{color:var(--foreground);font-weight:600}
+.c1 h3{color:#60a5fa}.c2 h3{color:#a78bfa}.c3 h3{color:#f87171}
+.grp{margin:16px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted-foreground)}
+.links{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:8px}
+.links a{display:block;padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--foreground);text-decoration:none;font-size:12.5px}
+.links a:hover{border-color:var(--accent)}
+.links a span{display:block;color:var(--muted-foreground);font-size:11.5px;margin-top:2px}
+</style></head><body><div class="wrap">
+<nav><a class="home" href="index.html">⌂ Index</a><a href="game-full-lite-sonnet.html">Code (full-lite)</a><a href="game-art-lite.html">Art</a><a href="game-map-lite.html">Map</a><a href="game-doc-lite.html">Doc</a><a href="game-audio-lite.html">Audio</a><a href="game-bug-code-lite-sonnet.html">Bug code</a><a href="game-bug-art-lite.html">Bug art</a><a href="game-bug-map-lite.html">Bug map</a><a href="game-test-code-lite-sonnet.html">Test code</a><a href="game-test-art-lite.html">Test art</a><a href="game-test-map-lite.html">Test map</a></nav>
+<h1>Flows AIDP — documentation visuelle</h1>
+<p class="sub">11 flows de <code>skill/templates/flows/</code>. Routage : production code/art/map → <code>ticket.to_test</code> → lane de test → merge ; doc et audio mergent directement ; les bugs mergent dans la branche parente. Cliquer un bloc ouvre le flow.</p>
+<svg viewBox="0 0 1000 534" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Routage des flows AIDP"><defs>
+<marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 Z" fill="#9aa4b2"/></marker>
+<marker id="arr-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 Z" fill="#3b82f6"/></marker>
+<marker id="arr-ok" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 Z" fill="#10b981"/></marker>
+<marker id="arr-purp" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 Z" fill="#8b5cf6"/></marker>
+</defs><rect class="zone" x="8" y="8" width="300" height="366"/><text class="zone-title" x="20" y="28">Production</text>
+<rect class="zone" x="340" y="8" width="300" height="196"/><text class="zone-title" x="352" y="28">Test</text>
+<rect class="zone" x="672" y="8" width="320" height="366"/><text class="zone-title" x="684" y="28">Merge (merge_loop · max 2)</text>
+<rect class="zone" x="8" y="396" width="984" height="108"/><text class="zone-title" x="20" y="416">Bug · fix/GH-&lt;bug&gt; depuis feat/GH-&lt;parent&gt;</text>
+<a href="game-full-lite-sonnet.html"><rect class="box-agent" x="22" y="44" width="272" height="52"/><text class="t-main" x="158.0" y="64" text-anchor="middle">game-full-lite-sonnet</text><text class="t-sub" x="158.0" y="80" text-anchor="middle">code · Sonnet + Hydrogen</text></a>
+<a href="game-art-lite.html"><rect class="box-agent" x="22" y="110" width="272" height="52"/><text class="t-main" x="158.0" y="130" text-anchor="middle">game-art-lite</text><text class="t-sub" x="158.0" y="146" text-anchor="middle">art · Hydrogen + Sonnet</text></a>
+<a href="game-map-lite.html"><rect class="box-agent" x="22" y="176" width="272" height="52"/><text class="t-main" x="158.0" y="196" text-anchor="middle">game-map-lite</text><text class="t-sub" x="158.0" y="212" text-anchor="middle">map · Hydrogen + Sonnet</text></a>
+<a href="game-doc-lite.html"><rect class="box-agent" x="22" y="242" width="272" height="52"/><text class="t-main" x="158.0" y="262" text-anchor="middle">game-doc-lite</text><text class="t-sub" x="158.0" y="278" text-anchor="middle">doc · merge humain</text></a>
+<a href="game-audio-lite.html"><rect class="box-agent" x="22" y="308" width="272" height="52"/><text class="t-main" x="158.0" y="328" text-anchor="middle">game-audio-lite</text><text class="t-sub" x="158.0" y="344" text-anchor="middle">audio · merge humain</text></a>
+<a href="game-test-code-lite-sonnet.html"><rect class="box-wait" x="354" y="44" width="272" height="52"/><text class="t-main" x="490.0" y="64" text-anchor="middle">game-test-code-lite-sonnet</text><text class="t-sub" x="490.0" y="80" text-anchor="middle">Unity Editor + CI · verify_loop 3</text></a>
+<a href="game-test-art-lite.html"><rect class="box-wait" x="354" y="110" width="272" height="52"/><text class="t-main" x="490.0" y="130" text-anchor="middle">game-test-art-lite</text><text class="t-sub" x="490.0" y="146" text-anchor="middle">headless · verify_loop 5</text></a>
+<a href="game-test-map-lite.html"><rect class="box-wait" x="354" y="176" width="272" height="52"/><text class="t-main" x="490.0" y="196" text-anchor="middle">game-test-map-lite</text><text class="t-sub" x="490.0" y="212" text-anchor="middle">headless · verify_loop 5</text></a>
+<path class="arrow-blue" d="M294,70 L352,70"/><text class="lbl-blue" x="323" y="64" text-anchor="middle">to_test</text>
+<path class="arrow-blue" d="M294,136 L352,136"/><text class="lbl-blue" x="323" y="130" text-anchor="middle">to_test</text>
+<path class="arrow-blue" d="M294,202 L352,202"/><text class="lbl-blue" x="323" y="196" text-anchor="middle">to_test</text>
+<rect class="box-ok" x="686" y="44" width="292" height="318"/>
+<text class="t-main" x="832" y="68" text-anchor="middle">Phase Merge</text>
+<text class="t-sub" x="832" y="88" text-anchor="middle"></text>
+<text class="t-sub" x="832" y="108" text-anchor="middle">gh.pr_ready · awaiting-merge</text>
+<text class="t-sub" x="832" y="128" text-anchor="middle">approvals.check (.claude/approvals.yml)</text>
+<text class="t-sub" x="832" y="148" text-anchor="middle">merge_approval humain (sauf auto_merge)</text>
+<text class="t-sub" x="832" y="168" text-anchor="middle">merge_loop : gh.merge, merge-conflict</text>
+<text class="t-sub" x="832" y="188" text-anchor="middle">done · worktree.remove</text>
+<text class="t-sub" x="832" y="208" text-anchor="middle"></text>
+<text class="lbl-red" x="832" y="228" text-anchor="middle">Échec : blocked + fail business</text>
+<text class="lbl-red" x="832" y="248" text-anchor="middle">run escalated</text>
+<path class="arrow-ok" d="M626,70 L684,70"/>
+<path class="arrow-ok" d="M626,136 L684,136"/>
+<path class="arrow-ok" d="M626,202 L684,202"/>
+<path class="arrow-ok-dash" d="M294,268 L684,268"/>
+<path class="arrow-ok-dash" d="M294,334 L684,334"/>
+<text class="lbl-ok" x="490" y="256" text-anchor="middle">merge direct (pas de lane de test)</text>
+<text class="lbl-ok" x="490" y="322" text-anchor="middle">merge direct (pas de lane de test)</text>
+<a href="game-bug-code-lite-sonnet.html"><rect class="box-agent" x="22" y="424" width="300" height="52"/><text class="t-main" x="172.0" y="444" text-anchor="middle">game-bug-code-lite-sonnet</text><text class="t-sub" x="172.0" y="460" text-anchor="middle">bug code · UN review-fix · PR vers la branche parente</text></a>
+<a href="game-bug-art-lite.html"><rect class="box-agent" x="352" y="424" width="300" height="52"/><text class="t-main" x="502.0" y="444" text-anchor="middle">game-bug-art-lite</text><text class="t-sub" x="502.0" y="460" text-anchor="middle">bug art · UN review-fix · PR vers la branche parente</text></a>
+<a href="game-bug-map-lite.html"><rect class="box-agent" x="682" y="424" width="300" height="52"/><text class="t-main" x="832.0" y="444" text-anchor="middle">game-bug-map-lite</text><text class="t-sub" x="832.0" y="460" text-anchor="middle">bug map · UN review-fix · PR vers la branche parente</text></a>
+
+
+<text class="lbl-ok" x="500" y="520" text-anchor="middle">merge dans feat/GH-&lt;parent&gt; (approbation humaine seulement vers main/master) puis gh.issue_close</text></svg>
+<div class="legend"><span><i style="background:rgba(128,128,128,.15);border-color:#4b5563"></i>Étape action (sans IA)</span><span><i style="background:rgba(139,92,246,.25);border-color:#8b5cf6"></i>Pipeline LLM (agent)</span><span><i style="background:rgba(59,130,246,.22);border-color:#3b82f6"></i>Workflow GitHub Actions</span><span><i style="background:rgba(16,185,129,.25);border-color:#10b981"></i>Succès / terminal</span><span><i style="background:rgba(245,158,11,.25);border-color:#f59e0b"></i>Validation humaine</span><span><i style="background:rgba(6,182,212,.22);border-color:#06b6d4"></i>Attente (wait)</span><span><i style="background:rgba(239,68,68,.22);border-color:#ef4444"></i>Blocage / escalade</span><span><i style="background:transparent;border-color:#8b5cf6; border-style:dashed"></i>Boucle (loop)</span></div>
+<h2 class="grp">Production</h2><div class="links"><a href="game-full-lite-sonnet.html"><code>game-full-lite-sonnet</code><span>Dev code : implement Sonnet, review-fix Hydrogen, to_test</span></a><a href="game-art-lite.html"><code>game-art-lite</code><span>Dev art : produce, review-fix, art-meta, to_test</span></a><a href="game-map-lite.html"><code>game-map-lite</code><span>Dev map : produce, review-fix, to_test</span></a><a href="game-doc-lite.html"><code>game-doc-lite</code><span>Doc : write, review-fix, merge humain</span></a><a href="game-audio-lite.html"><code>game-audio-lite</code><span>Audio : produce, review-fix, checks PR, merge avec écoute</span></a></div>
+<h2 class="grp">Bug</h2><div class="links"><a href="game-bug-code-lite-sonnet.html"><code>game-bug-code-lite-sonnet</code><span>Bug code : fix/ depuis la branche parente, merge dedans</span></a><a href="game-bug-art-lite.html"><code>game-bug-art-lite</code><span>Bug art : produce, review-fix, art-meta, merge dedans</span></a><a href="game-bug-map-lite.html"><code>game-bug-map-lite</code><span>Bug map : produce, review-fix, merge dedans</span></a></div>
+<h2 class="grp">Test &amp; Merge</h2><div class="links"><a href="game-test-code-lite-sonnet.html"><code>game-test-code-lite-sonnet</code><span>Test Unity v13 : verify_loop, merge</span></a><a href="game-test-art-lite.html"><code>game-test-art-lite</code><span>Test art headless : verify_loop, merge</span></a><a href="game-test-map-lite.html"><code>game-test-map-lite</code><span>Test map headless : verify_loop, merge</span></a></div>
+</div></body></html>
