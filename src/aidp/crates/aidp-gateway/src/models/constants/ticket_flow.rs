@@ -4,6 +4,8 @@
 pub const FLOW_SESSION_PREFIX: &str = "flow:";
 /// Step of the delivery flow whose completion moves the ticket to review.
 pub const STEP_READY: &str = "ready";
+/// Step of the delivery flow that must pass before the ticket moves to review.
+pub const STEP_CHECKS: &str = "checks";
 /// Step of the delivery flow whose completion moves the ticket to done.
 pub const STEP_MERGE: &str = "merge";
 /// Message of the reply sent when a flow route lookup finds no handler.

@@ -832,3 +832,22 @@ fn a_missing_or_new_merge_state_status_is_unknown() {
     let novel = status_with_merge_fields("MERGEABLE", Some("SOMETHING_NEW"));
     assert_eq!(novel.merge_state_status, MergeStateStatus::Unknown);
 }
+
+#[test]
+fn a_concluded_run_is_judged_on_its_conclusion_whatever_its_status() {
+    for status in [
+        CheckRunStatus::InProgress,
+        CheckRunStatus::Queued,
+        CheckRunStatus::Pending,
+    ] {
+        assert_eq!(
+            run_outcome(status, Some(CheckConclusion::Success)),
+            CheckOutcome::Pass
+        );
+        assert_eq!(
+            run_outcome(status, Some(CheckConclusion::Failure)),
+            CheckOutcome::Fail
+        );
+        assert_eq!(run_outcome(status, None), CheckOutcome::Waiting);
+    }
+}

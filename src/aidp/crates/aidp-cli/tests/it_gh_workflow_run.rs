@@ -24,6 +24,12 @@ const ARTIFACT_NAME: &str = "report";
 const WORKFLOW: &str = "unity-tests.yml";
 const BRANCH: &str = "feat/GH-7";
 const FAST_POLL: &str = "0";
+const NEEDLE_SHA: &str = "commits/feat/GH-7";
+const NEEDLE_COMMIT_LIST: &str = "--commit";
+const NEEDLE_ARTIFACTS: &str = "actions/runs/4242/artifacts";
+const COMMIT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+const SUCCESS_LISTING: &str = r#"[{"databaseId":4242,"workflowName":"w","status":"completed","conclusion":"success","headSha":"0123456789abcdef0123456789abcdef01234567","url":"https://github.com/o/r/actions/runs/4242","createdAt":"2026-01-01T00:00:00Z"}]"#;
+const ACTIVE_LISTING: &str = r#"[{"databaseId":4242,"workflowName":"w","status":"in_progress","conclusion":"","headSha":"0123456789abcdef0123456789abcdef01234567","url":"https://github.com/o/r/actions/runs/4242","createdAt":"2026-01-01T00:00:00Z"}]"#;
 
 struct FakeGh {
     dir: PathBuf,
@@ -188,4 +194,130 @@ fn a_dispatch_that_creates_no_run_is_an_error() {
     assert_ne!(output.status.code(), Some(0));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("not found"), "{stderr}");
+}
+
+fn script_reuse(gh: &mut FakeGh, listing: &str, artifacts: &str) {
+    gh.rule(NEEDLE_SHA, COMMIT_SHA);
+    gh.rule(NEEDLE_COMMIT_LIST, listing);
+    gh.rule(NEEDLE_ARTIFACTS, artifacts);
+    gh.script_run("completed", "success");
+}
+
+fn run_reuse(gh: &FakeGh, ws: &TempWorkspace) -> Output {
+    let run_dir = ws.child("runs");
+    let artifact_dir = run_dir.join(ARTIFACT_DIR);
+    fs::create_dir_all(&artifact_dir).unwrap();
+    fs::write(artifact_dir.join(ARTIFACT_FILE), r#"{"tests":7}"#).unwrap();
+    gh.run(
+        ws,
+        &[
+            "--ref",
+            BRANCH,
+            "--artifact",
+            ARTIFACT_NAME,
+            "--run-dir",
+            &run_dir.to_string_lossy(),
+        ],
+    )
+}
+
+fn dispatched(gh: &FakeGh) -> bool {
+    gh.calls()
+        .iter()
+        .any(|call| call.starts_with(NEEDLE_DISPATCH))
+}
+
+#[test]
+fn a_completed_run_on_the_commit_with_the_artifact_is_reused_without_dispatch() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    script_reuse(&mut gh, SUCCESS_LISTING, ARTIFACT_NAME);
+    let output = run_reuse(&gh, &ws);
+    assert_eq!(output.status.code(), Some(0));
+    let report = stdout_json(&output);
+    assert_eq!(report["run_id"], 4242);
+    assert_eq!(report["passed"], true);
+    assert_eq!(report["artifact"]["tests"], 7);
+    assert!(!dispatched(&gh), "{:?}", gh.calls());
+}
+
+#[test]
+fn an_active_run_on_the_commit_is_awaited_then_reused() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    script_reuse(&mut gh, ACTIVE_LISTING, ARTIFACT_NAME);
+    let output = run_reuse(&gh, &ws);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout_json(&output)["run_id"], 4242);
+    assert!(!dispatched(&gh), "{:?}", gh.calls());
+}
+
+#[test]
+fn a_run_without_the_artifact_falls_back_to_a_dispatch() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    script_reuse(&mut gh, SUCCESS_LISTING, "other");
+    let output = run_reuse(&gh, &ws);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(dispatched(&gh), "{:?}", gh.calls());
+}
+
+#[test]
+fn a_request_with_inputs_never_looks_for_a_run_to_reuse() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    script_reuse(&mut gh, SUCCESS_LISTING, ARTIFACT_NAME);
+    let run_dir = ws.child("runs");
+    fs::create_dir_all(run_dir.join(ARTIFACT_DIR)).unwrap();
+    let output = gh.run(
+        &ws,
+        &[
+            "--ref",
+            BRANCH,
+            "--input",
+            "suite=smoke",
+            "--artifact",
+            ARTIFACT_NAME,
+            "--run-dir",
+            &run_dir.to_string_lossy(),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert!(dispatched(&gh));
+    assert!(gh.calls().iter().all(|call| !call.starts_with("api ")));
+}
+
+#[test]
+fn a_successful_run_of_another_workflow_on_the_commit_is_reused_without_workflow_filter() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    script_reuse(
+        &mut gh,
+        &SUCCESS_LISTING.replace("\"w\"", "\"PR checks\""),
+        ARTIFACT_NAME,
+    );
+    let output = run_reuse(&gh, &ws);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout_json(&output)["run_id"], 4242);
+    assert!(!dispatched(&gh), "{:?}", gh.calls());
+    let listing = gh
+        .calls()
+        .into_iter()
+        .find(|call| call.contains(NEEDLE_COMMIT_LIST))
+        .unwrap();
+    assert!(!listing.contains("--workflow"), "{listing}");
+}
+
+#[test]
+fn a_failed_run_on_the_commit_is_never_reused() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    script_reuse(
+        &mut gh,
+        &SUCCESS_LISTING.replace("\"success\"", "\"failure\""),
+        ARTIFACT_NAME,
+    );
+    let output = run_reuse(&gh, &ws);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(dispatched(&gh), "{:?}", gh.calls());
 }
