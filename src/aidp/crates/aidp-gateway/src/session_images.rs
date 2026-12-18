@@ -228,6 +228,7 @@ pub fn read_image(raw: &str, roots: &[PathBuf]) -> Result<StaticFile, Refusal> {
         cache_control: CACHE_REVALIDATE,
         content_encoding: None,
         content_disposition: None,
+        content_security_policy: None,
     })
 }
 
