@@ -1,85 +1,56 @@
-# BENCHMARK copy of `game-test-code` (orchestrator Sonnet): every pipeline is its single-stage `-lite-sonnet` version. NOT generated any more (hand edited, listed in HAND_EDITED of scripts/gen_lite_pipelines.py): the fix step is `unity-review-fix-lite-sonnet` with `fix_from: test` (`unity-fix-lite-sonnet` is invalid).
+# BENCHMARK copy of `game-test-code` (orchestrator Sonnet): every pipeline is its single-stage `-lite-sonnet` version. NOT generated any more (hand edited, listed in HAND_EDITED of scripts/gen_lite_pipelines.py): the test and fix step is the single agent `unity-test-and-fix-lite-sonnet`.
 # Game code test lane: the Unity test of an issue whose development ended (phase `to-test`), then the merge.
 # Started by the dispatcher (never by hand, except through POST /api/tickets/:key/start) as the `test_flow` of the route,
 # when the test lane of the project is free: `dispatcher.test_slots` (1) test flows at a time per project.
-# unity-test, then PR ready and human merge when the test passes. `passed` is false only for a MAJOR failure (flaky and minor
-# findings are reported only). A failed test with a fixable cause (`fixable`: a major failure whose cause is not `spec`
-# nor `env`) first runs the loop test <-> fix: `unity-review-fix` with `fix_from: test` fixes it IN THIS checkout, Editor open and
-# `unity-editor` resource held (reproduce red, fix, compile, green run), then the next iteration runs the full test again.
-# At most settings.max_test_fix_rounds (2) fixes; the last iteration only tests. If the last test still fails (or nothing is fixable,
-# or a fix pushed nothing), no bug is filed: the ticket is labelled `blocked` and the run ends escalated (business failure).
-# A test with no verdict (environment: Editor absent, feel-check, ...) is blocked the same way. The final PR toward `main` stays
+# One verify loop, then the merge. Each round: CI suites on the branch HEAD (`ci`/`ci_fix`), PR checks (`checks`), `unity.ready`
+# (branch synced, editor open and idle, compile green) and ONE autonomous agent, `unity-test-and-fix-lite-sonnet`: it reads the CI,
+# plays the scenarios of the ticket in the Editor, fixes CI/playtest/.meta/Trivy failures in the same session, verifies locally with
+# `aidp unity test --mode editor`, commits and pushes. A push starts the next round (CI replayed on the new head); the agent and
+# `unity.ready` are skipped from round 2 when the CI and the checks are green. At most 3 rounds. A remaining failure or red checks label
+# the ticket `blocked` and escalate; otherwise the PR is marked ready and the merge phase starts. The final PR toward `main` stays
 # the human's decision.
 # Labels `aidp:*` are set by gh.issue_label, every test is commented on the issue (gh.issue_comment).
 # Workspace: `workspace: project`. No worktree: every step runs in the MAIN checkout of the project (where the Unity Editor
-# is open). The editor checkout goes through GitHub Actions: `editor-sync.yml` (mode checkout, ref `feat/<ticket key>`) aligns
-# the checkout and refreshes the editor (blocked: label `blocked`, comment listing `artifact.blocked`, run escalated), and the
-# same workflow with mode restore gives the checkout back to main before the merge approval. The suites EditMode/PlayMode come
-# from `unity-tests.yml`, dispatched on the ticket branch before EVERY test and read by `unity-test-lite-sonnet` (`ci` and
+# is open). The editor checkout is synced locally: `unity.sync` (`aidp flow unity-sync`, branch `feat/<key>` or `fix/<key>`) clears the Editor
+# noise, checks out and refreshes the editor (blocked: label `blocked`, comment listing `blocked`, run escalated), and
+# `unity.restore` gives the checkout back to main before the merge approval. The suites EditMode/PlayMode come
+# from `unity-tests.yml`, dispatched on the ticket branch before EVERY test and read by the agent (`ci_dir`,
 # `ci_head_sha`); the Editor only plays the scenarios of the ticket.
-# Verification loop (one flat loop, nested loops are not used): unity-tests, test; a failed test that is fixable runs
-# `unity-review-fix-lite-sonnet` (`fix_from: test`: new failures only). A passed test marks the PR ready (`ready`) and WAITS for
-# its CI (`checks`, probe `pr.checks`); red checks run the same fix, then the next iteration replays unity-tests + test. Nothing is fixed
-# when everything is green. At most settings.max_fix_rounds (4) fixes; the last iteration only verifies. After the loop, with a passed
-# test AND passed checks: the merge review (`merge-review-lite-hydrogen`, ADVICE ONLY, never a fix), its report on the PR, the editor restore, the
-# approvals policy (auto merge on `done`), else the human merge approval with the report. A test without verdict, a failed test or red checks
-# label the ticket `blocked` and escalate.
-# Branch of the ticket: a feature ticket syncs `feat/<key>` (`sync`), a bug ticket (`ticket.github.base_branch` set) syncs `fix/<key>` (`sync_fix`); `ci` (feat) / `ci_fix` (fix) pass that branch as `ref` to `unity-tests.yml`, else it runs on `main` and the test blocks on stale-ci.
+# Branch of the ticket: a feature ticket or a bug ticket (`ticket.github.base_branch` set) syncs its own branch (`sync`); `ci` (feat) / `ci_fix` (fix) pass that branch as `ref` to `unity-tests.yml`, else it runs on `main` and the test blocks on stale-ci.
 id: game-test-code-lite-sonnet
-version: 12
+version: 14
 inputs:
   ticket: { required: true }
 settings:
   max_merge_rounds: 2
-  max_fix_rounds: 4
 workspace: project
 # Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
 # assumes `outputs` for the skipped ones, so the conditions after it hold.
 entries:
-  testing: { step: test_label, keep: [sync, sync_fix, sync_label, sync_comment, sync_stop] }
-  merge: { step: merge_review, outputs: { test: { passed: true }, checks: { passed: true } } }
+  testing: { step: test_label, keep: [sync, sync_label, sync_comment, sync_stop] }
+  merge: { step: merge_review, outputs: { test_and_fix: { passed: true }, checks: { passed: true } } }
 steps:
-  - id: sync
-    kind: action
-    use: gh.workflow_run
-    phase: Préparation
-    when: "!ticket.github.base_branch"
-    with:
-      workflow: editor-sync.yml
-      ref: main
-      inputs: { mode: checkout, ref: "feat/{{ ticket.key }}" }
-      artifact: editor-sync
-      timeout_minutes: 30
-  - id: sync_fix
-    kind: action
-    use: gh.workflow_run
-    phase: Préparation
-    when: "ticket.github.base_branch"
-    with:
-      workflow: editor-sync.yml
-      ref: main
-      inputs: { mode: checkout, ref: "fix/{{ ticket.key }}" }
-      artifact: editor-sync
-      timeout_minutes: 30
-  - { id: sync_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Préparation, when: "steps.sync.outputs.passed == false || steps.sync_fix.outputs.passed == false" }
+  - { id: sync, kind: action, use: unity.sync, phase: Préparation }
+  - { id: sync_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Préparation, when: "steps.sync.outputs.passed == false" }
   - id: sync_comment
     kind: action
     use: gh.issue_comment
     phase: Préparation
-    with: { body: "editor-sync blocked the editor checkout: {{ steps.sync.outputs.artifact.blocked }}{{ steps.sync_fix.outputs.artifact.blocked }} (error: {{ steps.sync.outputs.artifact.error }}{{ steps.sync_fix.outputs.artifact.error }}). Run: {{ steps.sync.outputs.url }}{{ steps.sync_fix.outputs.url }}" }
-    when: "steps.sync.outputs.passed == false || steps.sync_fix.outputs.passed == false"
+    with: { body: "unity.sync blocked the editor checkout: {{ steps.sync.outputs.blocked }} (error: {{ steps.sync.outputs.error }})." }
+    when: "steps.sync.outputs.passed == false"
     on_error: warn
-  - { id: sync_stop, kind: action, use: fail, phase: Préparation, with: { kind: business, message: "blocked: editor-sync" }, when: "steps.sync.outputs.passed == false || steps.sync_fix.outputs.passed == false" }
+  - { id: sync_stop, kind: action, use: fail, phase: Préparation, with: { kind: business, message: "blocked: unity-sync" }, when: "steps.sync.outputs.passed == false" }
   - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing }, phase: Test Unity }
-  # Loop `max` is a literal: max_fix_rounds + 1 (the last iteration only verifies). Each iteration replays the CI suites on the
-  # branch HEAD, then the test; a passed test makes the PR ready and waits for its checks. It ends when: test and checks passed; the
-  # test has no verdict, nothing is fixable, the fix rounds are spent or a fix pushed nothing; or the checks are red/unknown with the
-  # rounds spent or a fix that pushed nothing.
+  # Verify loop, `max` is a literal (3 rounds). Each round replays the CI suites on the branch HEAD, then waits for the PR checks.
+  # Round 1 always readies the editor (`unity.ready`: branch synced, editor open and idle, compile green) and runs the single
+  # `unity-test-and-fix-lite-sonnet` agent (reads the CI, plays the scenarios, fixes, verifies locally, pushes). Round 2 and later
+  # run them only when the CI or the checks are red. The loop ends when the agent pushed nothing: round 1 all green without push,
+  # or a later round whose CI and checks are green (the agent is skipped, so `pushed` is unset). A push starts the next round.
   - id: verify_loop
     kind: loop
     phase: Test Unity
-    max: 5
-    until: "(steps.test.outputs.passed == true && steps.checks.outputs.passed == true) || (steps.test.outputs.passed != true && (steps.test.outputs.fixable != true || steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true)) || (steps.test.outputs.passed == true && steps.checks.outputs.passed != true && (steps.checks.outputs.passed != false || steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true))"
+    max: 3
+    until: "steps.test_and_fix.outputs.pushed != true"
     body:
       - id: ci
         kind: action
@@ -91,63 +62,59 @@ steps:
         use: gh.workflow_run
         when: "ticket.github.base_branch"
         with: { workflow: unity-tests.yml, ref: "fix/{{ ticket.key }}", artifact: unity-tests, timeout_minutes: 120 }
-      - id: test
+      - { id: checks, kind: wait, use: pr.checks, on_error: warn }
+      - id: unity_ready
+        kind: action
+        use: unity.ready
+        on_error: warn
+        when: "steps.verify_loop.iteration == 1 || steps.ci.outputs.passed == false || steps.ci_fix.outputs.passed == false || steps.checks.outputs.passed != true"
+      - id: test_and_fix
         kind: pipeline
-        use: unity-test-lite-sonnet
+        use: unity-test-and-fix-lite-sonnet
         pushes: true
+        when: "steps.verify_loop.iteration == 1 || steps.ci.outputs.passed == false || steps.ci_fix.outputs.passed == false || steps.checks.outputs.passed != true"
         with: { ci_dir: "{{ steps.ci.outputs.artifact_dir }}{{ steps.ci_fix.outputs.artifact_dir }}", ci_head_sha: "{{ steps.ci.outputs.head_sha }}{{ steps.ci_fix.outputs.head_sha }}", ci_url: "{{ steps.ci.outputs.url }}{{ steps.ci_fix.outputs.url }}" }
       - id: test_comment
         kind: action
         use: gh.issue_comment
-        with: { body: "Test unity-test : passed={{ steps.test.outputs.passed }}", cost_footer: true }
+        when: "steps.test_and_fix.outputs.passed == true || steps.test_and_fix.outputs.passed == false"
+        with: { body: "Test unity-test-and-fix : verdict={{ steps.test_and_fix.outputs.verdict }} passed={{ steps.test_and_fix.outputs.passed }} pushed={{ steps.test_and_fix.outputs.pushed }}", cost_footer: true }
         on_error: warn
-      - { id: ready, kind: action, use: gh.pr_ready, when: "steps.test.outputs.passed == true" }
-      - { id: checks, kind: wait, use: pr.checks, when: "steps.test.outputs.passed == true", on_error: warn }
-      # The only fix of the flow: a failed fixable test, or a passed test with red checks (the fix reads `gh pr checks`). Never when all is green.
-      - id: fix
-        kind: pipeline
-        use: unity-review-fix-lite-sonnet
-        pushes: true
-        when: "((steps.test.outputs.passed == false && steps.test.outputs.fixable == true) || (steps.test.outputs.passed == true && steps.checks.outputs.passed == false)) && steps.verify_loop.iteration <= settings.max_fix_rounds"
-        with: { fix_from: test }
-  # A test with no verdict (neither passed nor failed) escalates: a human looks.
-  - { id: test_unknown_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
-  - { id: test_unknown_stop, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Test sans verdict : issue bloquée" }, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
-  # Failed test after the loop: no ticket is filed. The ticket is labelled `blocked`, the run ends escalated and a human decides.
-  - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.test.outputs.passed == false" }
-  - { id: test_failed_escalate, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Test still failing after the fix rounds: issue blocked" }, when: "steps.test.outputs.passed == false" }
-  # Test passed but the checks are red or unknown after the loop: blocked, escalated.
-  - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
-  - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "PR checks still not green after the fix rounds: issue blocked" }, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
-  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
+  # The agent left a failure: no ticket is filed, the ticket is labelled `blocked`, the run ends escalated and a human decides.
+  - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.test_and_fix.outputs.passed == false" }
+  - { id: test_failed_escalate, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Test still failing after the verify rounds: issue blocked" }, when: "steps.test_and_fix.outputs.passed == false" }
+  # Passed agent but red or unknown checks after the loop: blocked, escalated.
+  - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed != true" }
+  - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "PR checks still not green after the verify rounds: issue blocked" }, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed != true" }
+  - { id: ready, kind: action, use: gh.pr_ready, phase: Merge, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
+  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
   # Merge review: ADVICE ONLY on a ready PR with finished CI. `done` (mergeable automatically) or `not-ready` (a person decides, no fix).
-  - { id: merge_review, kind: pipeline, use: merge-review-lite-hydrogen, phase: Merge, pushes: false, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true", on_error: warn }
+  - { id: merge_review, kind: pipeline, use: merge-review-lite-hydrogen, phase: Merge, pushes: false, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true", on_error: warn }
   - id: merge_review_comment
     kind: action
     use: gh.pr_comment
     phase: Merge
     with: { body: "merge-review.md", body_dir: "{{ steps.merge_review.outputs.runDir }}" }
-    when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true && (steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'not-ready')"
+    when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true && (steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'not-ready')"
     on_error: warn
   - id: restore
     kind: action
-    use: gh.workflow_run
+    use: unity.restore
     phase: Merge
-    with: { workflow: editor-sync.yml, ref: main, inputs: { mode: restore, ref: main }, artifact: editor-sync, timeout_minutes: 30 }
-    when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true"
+    when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true"
   - id: restore_comment
     kind: action
     use: gh.issue_comment
     phase: Merge
-    with: { body: "editor-sync could not restore the editor checkout: {{ steps.restore.outputs.artifact.blocked }} (error: {{ steps.restore.outputs.artifact.error }}). Run: {{ steps.restore.outputs.url }}" }
+    with: { body: "unity.restore could not restore the editor checkout: {{ steps.restore.outputs.blocked }} (error: {{ steps.restore.outputs.error }})." }
     when: "steps.restore.outputs.passed == false"
     on_error: warn
   # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it
   # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
   # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
   # that does not approve, or a failed read (`on_error: warn`): the human approves as before.
-  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.merge_review.outputs.verdict }}", reviewed_sha: "{{ steps.merge_review.outputs.head_sha }}" }, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true", on_error: warn }
-  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve], when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true && steps.policy.outputs.auto_merge != true" }
+  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.merge_review.outputs.verdict }}", reviewed_sha: "{{ steps.merge_review.outputs.head_sha }}" }, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true", on_error: warn }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve], when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true && steps.policy.outputs.auto_merge != true" }
   # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
   # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR
   # branch in its own worktree, pushes) and merges again. Still not merged after settings.max_merge_rounds: label `blocked`,
@@ -155,12 +122,12 @@ steps:
   - id: merge_loop
     kind: loop
     phase: Merge
-    when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true"
+    when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true"
     max: 2
     until: "steps.merge.outputs.merged == true || !(steps.merge_loop.iteration < settings.max_merge_rounds)"
     body:
       - { id: merge_fix, kind: pipeline, use: merge-conflict, pushes: true, when: "steps.merge.outputs.conflict == true" }
       - { id: merge, kind: action, use: gh.merge }
-  - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true && steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
-  - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true && steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
-  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
+  - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true && steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
+  - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true && steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
+  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }

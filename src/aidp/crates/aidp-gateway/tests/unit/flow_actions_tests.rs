@@ -568,6 +568,85 @@ fn unity_refresh_skipped_when_the_verb_says_so() {
     );
 }
 
+/// The ready gate runs the flow verb with the ticket key, in the project checkout.
+#[test]
+fn unity_ready_runs_the_flow_verb_with_the_ticket_key() {
+    let runner = RecordingRunner::new(EXIT_OK, "{\"ok\":true,\"blocked\":null}");
+    let outcome = run_with(
+        registered(BuiltinAction::UnityReady).as_ref(),
+        &runner,
+        TICKET,
+        BTreeMap::new(),
+    );
+    let ActionOutcome::Ok(outputs) = outcome else {
+        panic!("expected a successful outcome");
+    };
+    assert_eq!(outputs.get("ok"), Some(&json!(true)));
+    let args = runner.spawned_args();
+    let verb = strings(&[VERB_FLOW, VERB_FLOW_UNITY_READY, TICKET]);
+    assert!(
+        args.windows(verb.len())
+            .any(|window| window == verb.as_slice()),
+        "{args:?}"
+    );
+    assert_eq!(BuiltinAction::UnityReady.as_str(), ACTION_UNITY_READY);
+}
+
+/// The local editor syncs run their flow verb with the ticket key.
+#[test]
+fn unity_sync_and_restore_run_their_flow_verb_with_the_ticket_key() {
+    for (action, verb, name) in [
+        (
+            BuiltinAction::UnitySync,
+            VERB_FLOW_UNITY_SYNC,
+            ACTION_UNITY_SYNC,
+        ),
+        (
+            BuiltinAction::UnityRestore,
+            VERB_FLOW_UNITY_RESTORE,
+            ACTION_UNITY_RESTORE,
+        ),
+    ] {
+        let runner = RecordingRunner::new(EXIT_OK, "{\"passed\":true,\"blocked\":[]}");
+        let outcome = run_with(
+            registered(action).as_ref(),
+            &runner,
+            TICKET,
+            BTreeMap::new(),
+        );
+        let ActionOutcome::Ok(outputs) = outcome else {
+            panic!("expected a successful outcome");
+        };
+        assert_eq!(outputs.get("passed"), Some(&json!(true)));
+        let wanted = strings(&[VERB_FLOW, verb, TICKET]);
+        let args = runner.spawned_args();
+        assert!(
+            args.windows(wanted.len())
+                .any(|window| window == wanted.as_slice()),
+            "{args:?}"
+        );
+        assert_eq!(action.as_str(), name);
+    }
+}
+
+/// Without a Unity project the verb says `skipped`: the step is skipped, not failed.
+#[test]
+fn unity_ready_skipped_when_the_verb_says_so() {
+    let runner = RecordingRunner::new(
+        EXIT_OK,
+        "{\"skipped\":true,\"reason\":\"not-a-unity-project\"}",
+    );
+    let outcome = run_with(
+        registered(BuiltinAction::UnityReady).as_ref(),
+        &runner,
+        TICKET,
+        BTreeMap::new(),
+    );
+    assert!(
+        matches!(outcome, ActionOutcome::Skipped { reason } if reason == "not-a-unity-project")
+    );
+}
+
 #[test]
 fn bug_create_sends_the_report_as_a_file_and_the_summary_whole() {
     let runner = RecordingRunner::new(EXIT_OK, "{\"bug\":\"GH-300\",\"capped\":false}");

@@ -33,3 +33,17 @@ pub const RUN_TIMEOUT: &str = "workflow run did not finish within the allowed ti
 pub const NO_RUN_SEEN: &str = "none";
 pub const BAD_INPUT: &str = "workflow input must be KEY=VALUE, got";
 pub const BAD_ARTIFACT_JSON: &str = "artifact file is not valid JSON";
+pub const COMMAND_API: &str = "api";
+pub const FLAG_COMMIT: &str = "--commit";
+pub const FLAG_JQ: &str = "--jq";
+pub const API_REPOS: &str = "repos";
+pub const API_COMMITS: &str = "commits";
+pub const API_RUNS: &str = "actions/runs";
+pub const API_ARTIFACTS: &str = "artifacts";
+pub const CURRENT_REPO: &str = "{owner}/{repo}";
+pub const SHA_QUERY: &str = ".sha";
+pub const ARTIFACT_NAMES_QUERY: &str = ".artifacts[] | select(.expired == false) | .name";
+pub const COMMIT_LIST_FIELDS: &str =
+    "databaseId,workflowName,status,conclusion,headSha,url,createdAt";
+pub const SHA_LENGTH: usize = 40;
+pub const ACTIVE_STATUSES: [&str; 5] = ["queued", "in_progress", "waiting", "pending", "requested"];

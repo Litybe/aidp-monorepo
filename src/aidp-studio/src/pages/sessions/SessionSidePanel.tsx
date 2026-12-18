@@ -227,7 +227,7 @@ export function SessionSidePanel({
           className="flex h-full w-[340px] max-w-[92vw] flex-col border-l border-line-strong bg-panel shadow-[var(--shadow-popover)]"
         >
           <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-3.5">
-            <span className="font-serif text-[18px] font-medium text-ink">Panneau</span>
+            <span className="text-[18px] font-semibold text-ink">Panneau</span>
             <button type="button" className={`${SBTN_ICON} ml-auto`} aria-label="Fermer le panneau" onClick={onClose}>
               <Icon name="x" size={16} />
             </button>

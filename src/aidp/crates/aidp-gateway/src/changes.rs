@@ -23,9 +23,9 @@ use crate::models::constants::session_git_ops::{
     AHEAD_BEHIND_ARGS, BASE_BRANCH_CANDIDATES, EMPTY_RANGE, HEAD_REF, LAST_RANGE, MERGE_BASE,
     PARENT_REF, REV_PARSE, SCOPE_BRANCH, SCOPE_LAST, VERIFY_FLAG,
 };
-use crate::unity_diff_alerts::unity_diff_alerts;
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
+use aidp_unity::diff_alerts::unity_diff_alerts;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Read;

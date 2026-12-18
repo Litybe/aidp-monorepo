@@ -112,7 +112,7 @@ export default function AgentsPage() {
           <section key={group.id} aria-label={group.title} className="space-y-2">
             <h2 className="flex items-center gap-2 border-b border-line pb-1.5 text-[13px] font-semibold text-ink">
               {group.title}
-              <span className="font-pixel text-xs font-medium text-ink-faint tabular-nums">{list.length}</span>
+              <span className="font-sans text-xs font-medium text-ink-faint tabular-nums">{list.length}</span>
             </h2>
             <ul className="space-y-2">
               {list.map(({ session }) => (

@@ -21,8 +21,9 @@ use crate::models::constants::flow_actions::{
 use crate::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
 use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OUTPUT_KEYS};
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
+use crate::models::constants::flow_probes::OUTPUT_PASSED;
 use crate::models::constants::pr_status_keys::KEY_STATE;
-use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY};
+use crate::models::constants::ticket_flow::{STEP_CHECKS, STEP_MERGE, STEP_READY};
 use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::engine::Engine;
@@ -151,6 +152,13 @@ fn file_safe(text: &str) -> String {
         .collect()
 }
 
+/// True when `id` names a step of `steps` or of any step nested in a body.
+fn def_has_step(steps: &[aidp_flows::Step], id: &str) -> bool {
+    steps
+        .iter()
+        .any(|step| step.id == id || def_has_step(&step.body, id))
+}
+
 /// The ticket status a delivery run implies, or `None` once the run is aborted.
 pub(crate) fn ticket_status_of(state: &FlowState) -> Option<Status> {
     let step_done = |id: &str| {
@@ -164,11 +172,22 @@ pub(crate) fn ticket_status_of(state: &FlowState) -> Option<Status> {
             && step.outputs.get(OUTPUT_CONFLICT).and_then(Value::as_bool) != Some(true)
             && step.outputs.get(OUTPUT_MERGED).and_then(Value::as_bool) != Some(false)
     });
+    let checks_defined = state.steps.contains_key(STEP_CHECKS)
+        || def_has_step(&state.def.steps, STEP_CHECKS)
+        || state
+            .def
+            .blocks
+            .values()
+            .any(|steps| def_has_step(steps, STEP_CHECKS));
+    let checks_passed = state.steps.get(STEP_CHECKS).is_some_and(|step| {
+        step.status == StepStatus::Done
+            && step.outputs.get(OUTPUT_PASSED).and_then(Value::as_bool) == Some(true)
+    });
     match state.status {
         FlowStatus::Aborted => None,
         _ if merged => Some(Status::Done),
         FlowStatus::Escalated | FlowStatus::Failed => Some(Status::Blocked),
-        _ if step_done(STEP_READY) => Some(Status::InReview),
+        _ if step_done(STEP_READY) && (!checks_defined || checks_passed) => Some(Status::InReview),
         _ => Some(Status::InProgress),
     }
 }

@@ -543,7 +543,7 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
           <textarea
             ref={box}
             aria-label={`Message à ${agent}`}
-            className="block max-h-[11.5rem] min-h-9 min-w-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[22px] text-ink outline-none placeholder:font-serif placeholder:italic placeholder:text-ink-faint disabled:opacity-60 md:text-[15px] max-md:order-1 max-md:min-w-0 max-md:basis-full"
+            className="block max-h-[11.5rem] min-h-9 min-w-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[22px] text-ink outline-none placeholder:text-ink-faint disabled:opacity-60 md:text-[15px] max-md:order-1 max-md:min-w-0 max-md:basis-full"
             rows={1}
             disabled={!replyable}
             placeholder={replyable ? (busy ? (mobile ? 'Ajouter une consigne…' : 'Ajouter une consigne : elle sera mise en file d’attente') : mobile ? 'Écrire un message…' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}

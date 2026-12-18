@@ -36,11 +36,44 @@ pub enum Op {
     /// Run one compile gate of the Unity editor open on the workspace (after `git-checkout`), through the playtest package's file bridge. Skipped without a Unity project or an open editor; `blocked` when the editor never answers.
     UnityRefresh {
         /// Seconds to wait for the compile result before reporting the editor blocked.
-        #[arg(long, value_name = "SECONDS", default_value_t = crate::models::constants::flow_unity::DEFAULT_TIMEOUT_SECONDS)]
+        #[arg(long, value_name = "SECONDS", default_value_t = aidp_unity::models::constants::ready::DEFAULT_READY_TIMEOUT_SECONDS)]
         timeout: u64,
         /// Times the wait and the heartbeat tolerance are stretched; the doctor sets it for one run.
         #[arg(long = "wait-multiplier", value_name = "N", default_value_t = 1)]
         wait_multiplier: u32,
+    },
+    /// Put the project checkout on the ticket branch and make the Unity editor ready (open and idle, compile green) before a test stage. Skipped without a Unity project; `blocked` in the JSON when the editor cannot be made ready.
+    UnityReady {
+        #[arg(value_name = "KEY")]
+        key: String,
+        /// Seconds to wait for the editor to open and for the compile result.
+        #[arg(long, value_name = "SECONDS", default_value_t = aidp_unity::models::constants::ready::DEFAULT_READY_TIMEOUT_SECONDS)]
+        timeout: u64,
+    },
+    /// Sync the project checkout on a ref (the ticket branch by default): discard the Editor noise, check out, refresh the open editor. Always exits 0; `passed` in the JSON tells.
+    UnitySync {
+        #[arg(value_name = "KEY")]
+        key: String,
+        /// Ref to check out; the ticket branch when omitted.
+        #[arg(long = "ref", value_name = "REF")]
+        target_ref: Option<String>,
+        /// Base branch, where orphan `.meta` files are committed.
+        #[arg(long, value_name = "BRANCH", default_value = aidp_unity::models::constants::sync::DEFAULT_BASE_BRANCH)]
+        base: String,
+        /// Seconds to wait for the editor compile refresh.
+        #[arg(long = "refresh-timeout", value_name = "SECONDS", default_value_t = aidp_unity::models::constants::sync::DEFAULT_REFRESH_TIMEOUT_SECONDS)]
+        refresh_timeout: u64,
+    },
+    /// Give the project checkout back to the base branch, with the same cleanup as `unity-sync`. Always exits 0; `passed` in the JSON tells.
+    UnityRestore {
+        #[arg(value_name = "KEY")]
+        key: String,
+        /// Base branch to return to.
+        #[arg(long, value_name = "BRANCH", default_value = aidp_unity::models::constants::sync::DEFAULT_BASE_BRANCH)]
+        base: String,
+        /// Seconds to wait for the editor compile refresh.
+        #[arg(long = "refresh-timeout", value_name = "SECONDS", default_value_t = aidp_unity::models::constants::sync::DEFAULT_REFRESH_TIMEOUT_SECONDS)]
+        refresh_timeout: u64,
     },
     /// Bring the Unity editor open on the workspace to the foreground and answer its reload or save dialogs, so that a PlayMode run starts with the keyboard focus. Prints `focused`; run it before every PlayMode run.
     UnityFocus,

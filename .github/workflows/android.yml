@@ -72,3 +72,4 @@ jobs:
           name: aidp-debug-apk
           path: src/aidp-android/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+          retention-days: 3

@@ -93,7 +93,6 @@ fn the_daemon_restores_a_run_that_is_not_actively_executing() {
     for status in [
         FlowStatus::Paused,
         FlowStatus::WaitingHuman,
-        FlowStatus::WaitingExternal,
         FlowStatus::Failed,
         FlowStatus::Escalated,
         FlowStatus::Aborted,
@@ -103,6 +102,13 @@ fn the_daemon_restores_a_run_that_is_not_actively_executing() {
 
         assert!(must_restore(&state), "{status:?}");
     }
+}
+
+#[test]
+fn the_daemon_keeps_the_checkout_of_a_run_waiting_externally() {
+    let state = project_state(FlowStatus::WaitingExternal, StepStatus::Running);
+
+    assert!(!must_restore(&state));
 }
 
 #[test]
@@ -191,4 +197,19 @@ fn an_agent_question_wait_keeps_the_main_checkout() {
 
     assert!(!must_restore(&state));
     assert_eq!(role_of(&state, KEY), (Some(KEY.to_string()), None));
+}
+
+#[test]
+fn unity_sync_takes_the_checkout_like_git_checkout() {
+    assert!(needs_checkout(ACTION_UNITY_SYNC));
+    assert!(needs_checkout(ACTION_GIT_CHECKOUT));
+    assert!(is_checkout_action(ACTION_UNITY_SYNC));
+    assert!(!needs_checkout(ACTION_UNITY_RESTORE));
+}
+
+#[test]
+fn unity_restore_gives_the_checkout_back_like_git_restore() {
+    assert!(is_restore_action(ACTION_UNITY_RESTORE));
+    assert!(is_restore_action(ACTION_GIT_RESTORE));
+    assert!(!is_restore_action(ACTION_UNITY_SYNC));
 }

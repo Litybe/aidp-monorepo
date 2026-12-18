@@ -150,3 +150,74 @@ fn run_not_found_message_reports_the_search_without_duplicating_not_found() {
     let text = IntegrationError::NotFound(empty).to_string();
     assert_eq!(text.matches("not found").count(), 1, "{text}");
 }
+
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+const ARTIFACT: &str = "report";
+
+fn candidate(database_id: u64, status: &str, conclusion: &str) -> WorkflowRunCandidate {
+    WorkflowRunCandidate {
+        database_id,
+        workflow_name: WORKFLOW.to_string(),
+        status: status.to_string(),
+        conclusion: conclusion.to_string(),
+        head_sha: SHA.to_string(),
+        url: String::new(),
+        created_at: String::new(),
+    }
+}
+
+#[test]
+fn reuse_needs_an_artifact_and_no_input() {
+    let mut with_artifact = request(None, &[]);
+    with_artifact.artifact = Some(ARTIFACT.to_string());
+    assert!(reuse_allowed(&with_artifact));
+    assert!(!reuse_allowed(&request(None, &[])));
+    let mut with_input = request(None, &["suite=smoke"]);
+    with_input.artifact = Some(ARTIFACT.to_string());
+    assert!(!reuse_allowed(&with_input));
+}
+
+#[test]
+fn only_completed_successes_are_reusable_newest_first() {
+    let runs = [
+        candidate(1, "completed", "failure"),
+        candidate(2, "completed", "success"),
+        candidate(5, "completed", "cancelled"),
+        candidate(3, "completed", "failure"),
+        candidate(4, "completed", "success"),
+        candidate(6, "in_progress", ""),
+    ];
+    let order: Vec<u64> = reusable_candidates(&runs)
+        .iter()
+        .map(|run| run.database_id)
+        .collect();
+    assert_eq!(order, [4, 2]);
+}
+
+#[test]
+fn the_newest_unfinished_run_is_the_one_to_attach_to() {
+    let runs = [
+        candidate(1, "completed", "success"),
+        candidate(2, "queued", ""),
+        candidate(3, "in_progress", ""),
+    ];
+    assert_eq!(active_candidate(&runs).map(|run| run.database_id), Some(3));
+    assert_eq!(active_candidate(&runs[..1]), None);
+}
+
+#[test]
+fn the_commit_lookups_use_the_ref_the_sha_and_the_repo() {
+    let mut repo_request = request(Some(BRANCH), &[]);
+    repo_request.repo = Some("o/r".to_string());
+    assert_eq!(
+        sha_args(&repo_request),
+        ["api", "repos/o/r/commits/feat/GH-7", "--jq", ".sha"]
+    );
+    let list = commit_list_args(SHA).join(" ");
+    assert!(list.contains(&format!("--commit {SHA}")));
+    assert!(!list.contains("--workflow"));
+    assert_eq!(
+        artifact_names_args(&request(None, &[]), RUN_ID)[1],
+        "repos/{owner}/{repo}/actions/runs/4242/artifacts"
+    );
+}

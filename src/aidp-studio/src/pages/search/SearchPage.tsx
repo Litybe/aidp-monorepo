@@ -236,7 +236,7 @@ export default function SearchPage() {
         <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-3">
           {!hasQuery ? (
             <div className="rounded-card border border-line bg-panel px-4 py-6 text-center">
-              <p className="font-serif text-[17px] text-ink">Recherche plein texte des sessions</p>
+              <p className="text-[17px] font-medium text-ink">Recherche plein texte des sessions</p>
               <p className="mt-1 text-xs text-ink-faint">
                 Saisissez un ou plusieurs mots-clés pour fouiller les messages, réponses d’agents et sorties d’outils.
               </p>

@@ -7,7 +7,7 @@ import { useChatSessions, useRemoteSessions } from '../api/f1queries'
 import { apiSend } from '../api/send'
 import { queryKeys, useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
-import { clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectAppearance, setProjectOrder, setSectionFolded, setSessionAppearance, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs, type SessionAppearance } from '../api/uiPrefs'
+import { applyColorToSessions, clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectAppearance, setProjectOrder, setSectionFolded, setSessionAppearance, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs, type SessionAppearance } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
@@ -58,12 +58,17 @@ function useAnchoredPlacement(root: RefObject<HTMLDivElement | null>): CSSProper
 }
 
 /** Small popover: pick the colour and the icon of a session or of a project. */
-function AppearancePopover({ id, scope = 'session', onClose }: { id: string; scope?: 'session' | 'project'; onClose: () => void }) {
+function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id: string; scope?: 'session' | 'project'; sessionIds?: readonly string[]; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null)
   const prefs = useUiPrefs()
   const isProject = scope === 'project'
   const appearance = (isProject ? prefs.projectAppearance : prefs.sessionAppearance)[id] ?? {}
-  const apply = (next: SessionAppearance) => (isProject ? setProjectAppearance(id, next) : setSessionAppearance(id, next))
+  const apply = (next: SessionAppearance) => {
+    if (!isProject) return setSessionAppearance(id, next)
+    setProjectAppearance(id, next)
+    // A project colour is uniform: it reaches the project's visible sessions.
+    if (next.color !== appearance.color && sessionIds?.length) applyColorToSessions(sessionIds, next.color)
+  }
   const placement = useAnchoredPlacement(root)
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
@@ -233,6 +238,18 @@ function ShortAge({ ms }: { ms: number }) {
   return <>{label}</>
 }
 
+/** Row tag: « N sous-agents » when some run, else « En cours » while the session works. */
+function StatusTag({ subagents, status }: { subagents: number; status: string }) {
+  const working = status === 'starting' || status === 'running' || status === 'waiting_user' || status === 'cancelling'
+  if (subagents <= 0 && !working) return null
+  return (
+    <span data-testid={subagents > 0 ? 'subagent-badge' : 'running-tag'} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent/15 px-1.5 text-[10px] leading-4 text-accent">
+      <span aria-hidden="true" className="size-2 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" />
+      {subagents > 0 ? `${subagents} sous-agent${subagents > 1 ? 's' : ''}` : 'En cours'}
+    </span>
+  )
+}
+
 function SessionGlyph({ status }: { status: string }) {
   if (status === 'failed' || status === 'cancelled' || status === 'orphaned' || status === 'exited') {
     return <Icon name="x" size={12} className="text-err" />
@@ -279,7 +296,7 @@ function NavRow({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
 }
 
 /** One foldable section of the session list (header = chevron + label + count), shared by the date, status and project modes. */
-function SessionSection({ label, count, folded, railMode, onToggle, children, actions, draggable, dragging, onDragStart, onDragEnd, onDragOver, onDrop, look, onAppearance, popover }: {
+function SessionSection({ label, count, folded, railMode, onToggle, children, actions, draggable, dragging, onDragStart, onDragEnd, onDragOver, onDrop, look, onAppearance, onAdd, popover }: {
   label: string
   count: number
   folded: boolean
@@ -296,6 +313,8 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
   /** Project colour and icon, with the handler that opens their popover (right-click or `…` button). */
   look?: SessionAppearance | undefined
   onAppearance?: () => void
+  /** « + »: starts a conversation in this project. */
+  onAdd?: () => void
   popover?: ReactNode
 }) {
   const tint = look?.color ? SESSION_COLORS[look.color] : undefined
@@ -309,16 +328,21 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
           onDragEnd={onDragEnd}
           onContextMenu={onAppearance ? (event) => { event.preventDefault(); onAppearance() } : undefined}
           style={tint ? { color: tint } : undefined}
-          className={`group/project mt-1 flex h-6 items-center gap-1 px-1 font-serif text-[13.5px] font-medium italic ${tint ? '' : 'text-ink-faint hover:text-ink'} ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
+          className={`group/project mt-1 flex h-6 items-center gap-1 px-1 text-[13.5px] font-semibold ${tint ? '' : 'text-ink-faint hover:text-ink'} ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
         >
           <button type="button" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
             <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={12} className="shrink-0 not-italic" />
             {glyph}
             <span className="truncate">{label}</span>
-            <span className="font-pixel text-[11px] not-italic">{count}</span>
+            <span className="font-sans text-[11px] not-italic tabular-nums">{count}</span>
           </button>
-          {actions || onAppearance ? (
+          {actions || onAppearance || onAdd ? (
             <span className="flex opacity-0 group-hover/project:opacity-100 focus-within:opacity-100">
+              {onAdd ? (
+                <button type="button" aria-label={`Nouvelle conversation dans ${label}`} title="Nouvelle conversation" onClick={onAdd} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink">
+                  <Icon name="plus" size={11} />
+                </button>
+              ) : null}
               {onAppearance ? (
                 <button type="button" aria-label={`Apparence du projet ${label}`} title="Apparence" onClick={onAppearance} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink">
                   <Icon name="art" size={11} />
@@ -343,6 +367,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const [filter, setFilter] = useState('')
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   const [creating, setCreating] = useState(false)
+  const [creatingIn, setCreatingIn] = useState<string | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
   const [appearanceFor, setAppearanceFor] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -467,7 +492,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const isCurrent = pathname === `/sessions/${item.id}` || (pathname === '/sessions' && ws.activeId === item.id)
     const look = prefs.sessionAppearance[item.id]
     const subagents = item.kind === 'chat' ? item.chat.activeSubagents ?? 0 : 0
-    const tint = look?.color ? SESSION_COLORS[look.color] : undefined
+    const colorName = look?.color ?? prefs.projectAppearance[item.projectId]?.color
+    const tint = colorName ? SESSION_COLORS[colorName] : undefined
     const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} style={tint ? { color: tint } : undefined} className={tint ? '' : 'text-ink-muted'} /> : <SessionGlyph status={status} />
     const hoverProps = {
       onMouseEnter: (event: React.MouseEvent<HTMLElement>) => showHover(item, title, event.currentTarget),
@@ -535,7 +561,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <span className="block truncate text-[13.5px] leading-snug text-ink">{title}</span>
             <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
               {provider ? <span className="truncate">{providerName(provider)}</span> : null}
-              <SubagentBadge count={subagents} />
+              <StatusTag subagents={subagents} status={status} />
               <span className="ml-auto shrink-0"><ShortAge ms={item.at} /></span>
             </span>
           </span>
@@ -774,7 +800,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               <Link to="/sessions" className="hover:text-accent">
                 Sessions
               </Link>
-              <span className="font-pixel text-xs font-medium text-ink-faint">{totalSessions}</span>
+              <span className="font-sans text-xs font-medium text-ink-faint tabular-nums">{totalSessions}</span>
               <span className="flex-1" />
               <div role="group" aria-label="Groupement des sessions" className="inline-flex rounded-sm border border-line p-px text-[11px] font-medium">
                 {(['date', 'status', 'project'] as const).map((m) => (
@@ -837,7 +863,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                       },
                       look: prefs.projectAppearance[section.key.slice(8)],
                       onAppearance: () => setAppearanceFor(section.key),
-                      popover: appearanceFor === section.key ? <AppearancePopover id={section.key.slice(8)} scope="project" onClose={() => setAppearanceFor(null)} /> : null,
+                      onAdd: () => setCreatingIn(section.key.slice(8)),
+                      popover: appearanceFor === section.key ? <AppearancePopover id={section.key.slice(8)} scope="project" sessionIds={section.items.map((item) => item.id)} onClose={() => setAppearanceFor(null)} /> : null,
                       actions: (
                         <>
                           <button type="button" aria-label={`Monter le projet ${section.label}`} disabled={index === 0} onClick={() => setProjectOrder(shiftProject(projectIds, section.key.slice(8), -1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
@@ -881,9 +908,15 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         )}
       </div>
 
-      {creating ? (
+      {creating || creatingIn !== null ? (
         <Suspense fallback={null}>
-          <NewConversationDialog onClose={() => setCreating(false)} />
+          <NewConversationDialog
+            initialProjectId={creatingIn ?? undefined}
+            onClose={() => {
+              setCreating(false)
+              setCreatingIn(null)
+            }}
+          />
         </Suspense>
       ) : null}
       {hover && menuFor === null && appearanceFor === null ? <SessionHoverCard item={hover.item} title={hover.title} rect={hover.rect} /> : null}
