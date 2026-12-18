@@ -30,6 +30,8 @@ import { SessionTerminal } from './SessionTerminal'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
+import { isReadOnlyTool } from './toolView'
+import { setHideCodeDiffs, setHideToolProgress, useUiPrefs } from '../../api/uiPrefs'
 import { useIsMobile, useIsWidePanel } from '../../lib/media'
 import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
@@ -92,6 +94,11 @@ type Block = { type: 'line'; line: StreamLine } | { type: 'tools'; items: { line
 function groupable(line: StreamLine): line is StreamLine & { tool: ToolCall } {
   return line.kind === 'tool' && line.tool !== undefined && line.tool.role !== 'agent' && !line.parent
 }
+
+/** CustomEvent carrying a text for the composer (terminal selection). */
+const CHAT_INSERT_EVENT = 'aidp:chat-insert'
+
+const isQuietRead = (line: StreamLine): boolean => line.kind === 'tool' && line.tool?.role === 'tool' && isReadOnlyTool(line.tool.name) && !!line.tool.result && !line.tool.result.isError
 
 export function blocksOf(lines: readonly StreamLine[]): Block[] {
   const blocks: Block[] = []
@@ -344,6 +351,15 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
     window.addEventListener(DROP_EVENT, onDrop)
     return () => window.removeEventListener(DROP_EVENT, onDrop)
   }, [replyable])
+  // Terminal tab: the selection lands in the draft as a fenced block.
+  useEffect(() => {
+    const onInsert = (event: Event) => {
+      setText((v) => appendText(v, `\`\`\`\n${(event as CustomEvent<string>).detail.trimEnd()}\n\`\`\`\n`))
+      box.current?.focus()
+    }
+    window.addEventListener(CHAT_INSERT_EVENT, onInsert)
+    return () => window.removeEventListener(CHAT_INSERT_EVENT, onInsert)
+  }, [])
   useLayoutEffect(() => {
     const element = box.current
     if (!element) return
@@ -767,6 +783,7 @@ export function SessionConversation({
   const panelOpen = isWidePanel ? desktopOpen : drawerOpen
   const togglePanel = () => (isWidePanel ? toggleDesktop() : setDrawerOpen((value) => !value))
   const [panelTab, setPanelTab] = useState<PanelTab>('details')
+  const prefs = useUiPrefs()
   const cwd = session?.workspace?.path ?? git?.worktreeRoot ?? undefined
   // « Exécuter » on a shell block: open the panel on its Terminal tab, then type the command there (Desk only).
   const runCommand = useCallback(
@@ -828,7 +845,8 @@ export function SessionConversation({
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
   const grouped = groupByParent(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
   const toolImages = imagesByTool(merged.lines)
-  const blocks = blocksOf(grouped.roots.filter((line) => !(line.kind === 'image' && line.toolUseId && toolImages.has(line.toolUseId))))
+  const hiddenReads = prefs.hideToolProgress ? grouped.roots.filter(isQuietRead).length : 0
+  const blocks = blocksOf(grouped.roots.filter((line) => !(line.kind === 'image' && line.toolUseId && toolImages.has(line.toolUseId)) && !(prefs.hideToolProgress && isQuietRead(line))))
   // Only the answer still being written (the last line of a working session) defers its syntax colours.
   const tail = stream.lines.at(-1)
   const streamingId = busy && tail?.kind === 'text' ? tail.id : undefined
@@ -916,6 +934,16 @@ export function SessionConversation({
         }}
       >
         <div className={`${COLUMN} pt-4 pb-8 max-md:pt-2 max-md:pb-4`}>
+          {grouped.roots.some((line) => line.kind === 'tool') ? (
+            <div role="group" aria-label="Affichage des outils" className="mb-3 flex flex-wrap items-center gap-1 text-xs">
+              <button type="button" aria-pressed={prefs.hideCodeDiffs} className={`rounded-sm border border-line px-1.5 py-0.5 pointer-coarse:min-h-11 ${prefs.hideCodeDiffs ? 'text-accent' : 'text-ink-muted hover:text-ink'}`} onClick={() => setHideCodeDiffs(!prefs.hideCodeDiffs)}>
+                {prefs.hideCodeDiffs ? 'Diffs masqués' : 'Masquer les diffs'}
+              </button>
+              <button type="button" aria-pressed={prefs.hideToolProgress} className={`rounded-sm border border-line px-1.5 py-0.5 pointer-coarse:min-h-11 ${prefs.hideToolProgress ? 'text-accent' : 'text-ink-muted hover:text-ink'}`} onClick={() => setHideToolProgress(!prefs.hideToolProgress)}>
+                {prefs.hideToolProgress ? `${hiddenReads} ${hiddenReads > 1 ? 'lectures masquées' : 'lecture masquée'}` : 'Masquer les lectures'}
+              </button>
+            </div>
+          ) : null}
           <ol className="flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
             {(() => {
               let userTurn = 0
@@ -1050,6 +1078,7 @@ export function SessionConversation({
             busy={busy}
             live={isLive(session.status)}
             openFile={openFile}
+            onSendToChat={(text) => window.dispatchEvent(new CustomEvent(CHAT_INSERT_EVENT, { detail: text }))}
           />
         )}
       </div>

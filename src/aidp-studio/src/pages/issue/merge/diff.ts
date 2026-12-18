@@ -5,6 +5,9 @@ export type DiffLineKind = 'add' | 'del' | 'hunk' | 'ctx' | 'note'
 export interface DiffLine {
   kind: DiffLineKind
   text: string
+  /** Line numbers from the `@@` headers; null on a header and where a side has no such line. */
+  oldLine?: number | null
+  newLine?: number | null
 }
 
 /** Lines shown before the « afficher tout » button. */
@@ -28,13 +31,65 @@ export function parseDiff(patch: string, limit?: number): DiffLine[] {
   // One extra piece, so a trailing '' (final newline) can be told from a real line.
   const lines = patch.replace(/\r\n/g, '\n').split('\n', limit === undefined ? undefined : limit + 1)
   if (lines.at(-1) === '') lines.pop()
+  let oldAt: number | null = null
+  let newAt = 0
   return lines.slice(0, limit).map((text): DiffLine => {
-    if (text.startsWith('@@')) return { kind: 'hunk', text }
-    if (text.startsWith('\\')) return { kind: 'note', text }
-    if (text.startsWith('+')) return { kind: 'add', text }
-    if (text.startsWith('-')) return { kind: 'del', text }
-    return { kind: 'ctx', text }
+    if (text.startsWith('@@')) {
+      const head = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(text)
+      oldAt = head ? Number(head[1]) : null
+      newAt = head ? Number(head[2]) : 0
+      return { kind: 'hunk', text }
+    }
+    if (text.startsWith('\\') || oldAt === null) return { kind: text.startsWith('\\') ? 'note' : kindOf(text), text }
+    if (text.startsWith('+')) return { kind: 'add', text, oldLine: null, newLine: newAt++ }
+    if (text.startsWith('-')) return { kind: 'del', text, oldLine: oldAt++, newLine: null }
+    return { kind: 'ctx', text, oldLine: oldAt++, newLine: newAt++ }
   })
+}
+
+function kindOf(text: string): DiffLineKind {
+  return text.startsWith('+') ? 'add' : text.startsWith('-') ? 'del' : 'ctx'
+}
+
+/** Added and deleted lines of a patch (the `+++`/`---` file headers before the first `@@` do not count). */
+export function countAddDel(patch: string): { additions: number; deletions: number } {
+  let additions = 0
+  let deletions = 0
+  let inHunk = false
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('@@')) inHunk = true
+    else if (inHunk && line.startsWith('+')) additions++
+    else if (inHunk && line.startsWith('-')) deletions++
+  }
+  return { additions, deletions }
+}
+
+const CONTEXT_LINES = 3
+
+/** Unified diff of two texts: one hunk around the common prefix/suffix, 3 lines of context; '' when equal. */
+export function buildUnifiedDiff(oldText: string, newText: string): string {
+  const a = oldText === '' ? [] : oldText.split('\n')
+  const b = newText === '' ? [] : newText.split('\n')
+  let prefix = 0
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++
+  let suffix = 0
+  while (suffix < a.length - prefix && suffix < b.length - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++
+  if (prefix === a.length && prefix === b.length) return ''
+  const before = Math.min(prefix, CONTEXT_LINES)
+  const after = Math.min(suffix, CONTEXT_LINES)
+  const start = prefix - before
+  const dels = a.slice(prefix, a.length - suffix)
+  const adds = b.slice(prefix, b.length - suffix)
+  const tail = a.slice(a.length - suffix, a.length - suffix + after)
+  const oldCount = before + dels.length + after
+  const newCount = before + adds.length + after
+  return [
+    `@@ -${oldCount ? start + 1 : start},${oldCount} +${newCount ? start + 1 : start},${newCount} @@`,
+    ...a.slice(start, prefix).map((line) => ` ${line}`),
+    ...dels.map((line) => `-${line}`),
+    ...adds.map((line) => `+${line}`),
+    ...tail.map((line) => ` ${line}`),
+  ].join('\n')
 }
 
 export interface FoldInput {

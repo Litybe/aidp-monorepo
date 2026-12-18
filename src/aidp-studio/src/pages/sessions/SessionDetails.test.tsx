@@ -1,0 +1,44 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { resetUiPrefs, setHideCodeDiffs } from '../../api/uiPrefs'
+import type { StreamLine, ToolCall } from '../../api/types'
+import { ToolLine } from './SessionDetails'
+
+const line = (tool: Partial<ToolCall>): StreamLine => ({ id: 1, kind: 'tool', text: 'Edit · f.ts', tool: { name: 'Edit', role: 'tool', label: '', inputText: '{}', ...tool } })
+const show = (l: StreamLine) => {
+  render(<ul><ToolLine line={l} tool={l.tool as ToolCall} /></ul>)
+  fireEvent.click(screen.getByRole('button', { name: /Edit/ }))
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  resetUiPrefs()
+})
+
+describe('ToolPanel', () => {
+  it('shows a +N -M badge and the diff, or a folded « Diff masqué »', () => {
+    const l = line({ input: { old_string: 'a', new_string: 'b' }, result: { text: 'ok', isError: false } })
+    show(l)
+    expect(screen.getByText('+1')).toBeInTheDocument()
+    expect(screen.getAllByText('-1').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Diff masqué')).toBeNull()
+  })
+
+  it('folds the diff when the preference says so', () => {
+    setHideCodeDiffs(true)
+    show(line({ input: { old_string: 'a', new_string: 'b' }, result: { text: 'ok', isError: false } }))
+    expect(screen.getByText(/Diff masqué/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Afficher' }))
+    expect(screen.queryByText(/Diff masqué/)).toBeNull()
+  })
+
+  it('switches to the raw text and expands a cut result', () => {
+    show(line({ input: { path: 'p' }, result: { text: 'cut…', rawText: 'the full output', isError: false } }))
+    fireEvent.click(screen.getByRole('button', { name: 'Afficher tout' }))
+    expect(screen.getByText('the full output')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Afficher tout' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Brut' }))
+    expect(screen.getByRole('button', { name: 'Brut' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText(/the full output/)).toBeInTheDocument()
+  })
+})

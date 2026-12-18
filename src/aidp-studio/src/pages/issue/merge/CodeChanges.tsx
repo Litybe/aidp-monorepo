@@ -20,7 +20,7 @@ const LINE_CLASS: Record<DiffLine['kind'], string> = {
   note: 'text-ink-faint italic',
 }
 
-function DiffBody({ patch }: { patch: string }) {
+export function DiffBody({ patch, showLineNumbers = false }: { patch: string; showLineNumbers?: boolean }) {
   const [all, setAll] = useState(false)
   const total = useMemo(() => countDiffLines(patch), [patch])
   const shown = useMemo(() => parseDiff(patch, all ? undefined : DIFF_LINE_CAP), [patch, all])
@@ -29,6 +29,12 @@ function DiffBody({ patch }: { patch: string }) {
       <pre className="overflow-x-auto py-1 font-mono text-xs leading-5">
         {shown.map((line, index) => (
           <span key={index} className={`block min-w-max px-3 whitespace-pre ${LINE_CLASS[line.kind]}`}>
+            {showLineNumbers ? (
+              <span aria-hidden className="mr-2 inline-flex select-none text-ink/40 tabular-nums">
+                <span className="w-8 text-right">{line.oldLine ?? ''}</span>
+                <span className="w-8 text-right">{line.newLine ?? ''}</span>
+              </span>
+            ) : null}
             {line.text === '' ? ' ' : line.text}
           </span>
         ))}

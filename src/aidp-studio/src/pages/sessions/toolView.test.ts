@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { inputRows, resultRows } from './toolView'
+import type { ToolCall } from '../../api/types'
+import { extractToolDiff, inputRows, isReadOnlyTool, resultRows } from './toolView'
 
 describe('toolView', () => {
   it('shows a delegate_task input as one line per task', () => {
@@ -43,5 +44,31 @@ describe('toolView', () => {
       { label: 'a › c', text: 'd', code: false },
     ])
     expect(resultRows('just text')).toEqual([{ label: '', text: 'just text', code: false }])
+  })
+
+  const call = (input: unknown): ToolCall => ({ name: 'Edit', role: 'tool', label: '', inputText: '', input })
+
+  it('extracts a diff from old_string/new_string and from a patch', () => {
+    expect(extractToolDiff(call({ old_string: 'a\nb', new_string: 'a\nc' }))).toMatchObject({ additions: 1, deletions: 1 })
+    expect(extractToolDiff(call({ patch: '@@ -1 +1 @@\n-x\n+y\n+z' }))).toMatchObject({ additions: 2, deletions: 1 })
+    expect(extractToolDiff(call({ diff: 'no hunk' }))).toBeNull()
+    expect(extractToolDiff(call({ old_string: 'same', new_string: 'same' }))).toBeNull()
+  })
+
+  it('omits the diff keys on demand', () => {
+    const input = { file_path: 'a.ts', old_string: 'a', new_string: 'b' }
+    expect(inputRows(input).map((row) => row.label)).toContain('Avant')
+    expect(inputRows(input, { omitDiffKeys: true }).map((row) => row.label)).toEqual(['Fichier'])
+  })
+
+  it('cuts long values unless expanded', () => {
+    const long = 'x'.repeat(2000)
+    expect(inputRows({ path: long })[0]).toMatchObject({ truncated: true })
+    expect(inputRows({ path: long }, { expanded: true })[0]).toEqual({ label: 'Chemin', text: long, code: false })
+  })
+
+  it('knows read-only tools', () => {
+    expect(isReadOnlyTool('Read')).toBe(true)
+    expect(isReadOnlyTool('Bash')).toBe(false)
   })
 })

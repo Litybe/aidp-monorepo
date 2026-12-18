@@ -38,10 +38,13 @@ const MD_FILE = /\.(md|markdown)$/i
 export function useCopy(): { copied: boolean; copy: (text: string) => void } {
   const [copied, setCopied] = useState(false)
   const copy = (text: string) => {
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), COPIED_MS)
-    })
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), COPIED_MS)
+      })
+      .catch(() => undefined)
   }
   return { copied, copy }
 }

@@ -27,6 +27,7 @@ interface Block {
 export const TOOL_DETAIL_CHARS = 4000
 /** A result is kept longer so a JSON one still parses for the readable view. */
 const RESULT_CHARS = 20000
+const RESULT_RAW_CHARS = 200_000
 /** Tools that start a sub-agent: Claude `Task` / `Agent`, Hermes `delegate_task`. */
 const AGENT_TOOLS = new Set(['Task', 'Agent', 'delegate_task'])
 const READ_TOOLS = new Set(['Read', 'read_file'])
@@ -102,7 +103,7 @@ export function resultOfEvent(data: unknown): { id: string; result: NonNullable<
   if (event?.['kind'] !== 'tool_result' || !id) return null
   const content = event['content']
   const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map((block) => stringOf(asRecord(block)?.['text'])).join('\n') : (JSON.stringify(content ?? '') ?? '')
-  return { id, result: { text: clip(text, RESULT_CHARS), isError: event['isError'] === true } }
+  return { id, result: { text: clip(text, RESULT_CHARS), isError: event['isError'] === true, ...(text.length > RESULT_CHARS ? { rawText: text.slice(0, RESULT_RAW_CHARS) } : {}) } }
 }
 
 /** Model id of a recorded `system` `init` or `model` frame (what the agent really runs, e.g. `claude-sonnet-5-5`), else null. */
