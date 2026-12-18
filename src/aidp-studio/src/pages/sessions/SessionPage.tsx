@@ -35,7 +35,7 @@ import { setHideCodeDiffs, setHideToolProgress, useUiPrefs } from '../../api/uiP
 import { useIsMobile, useIsWidePanel } from '../../lib/media'
 import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
-import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel } from './SubagentsStatusPanel'
+import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel, useSubagentControls } from './SubagentsStatusPanel'
 import { SessionStateLabel } from './SessionStatus'
 import { SessionTray } from './SessionTray'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
@@ -351,10 +351,12 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
     window.addEventListener(DROP_EVENT, onDrop)
     return () => window.removeEventListener(DROP_EVENT, onDrop)
   }, [replyable])
-  // Terminal tab: the selection lands in the draft as a fenced block.
+  // Terminal tab: the selection lands in the draft as a fenced block; `fenced: false` inserts raw text.
   useEffect(() => {
     const onInsert = (event: Event) => {
-      setText((v) => appendText(v, `\`\`\`\n${(event as CustomEvent<string>).detail.trimEnd()}\n\`\`\`\n`))
+      const detail = (event as CustomEvent<string | { text: string; fenced?: boolean }>).detail
+      const { text: inserted, fenced = true } = typeof detail === 'string' ? { text: detail } : detail
+      setText((v) => appendText(v, fenced ? `\`\`\`\n${inserted.trimEnd()}\n\`\`\`\n` : inserted))
       box.current?.focus()
     }
     window.addEventListener(CHAT_INSERT_EVENT, onInsert)
@@ -775,6 +777,7 @@ export function SessionConversation({
   const [rewindNote, setRewindNote] = useState<string | null>(null)
   const session = info.data
   const activity = useSessionActivity(id, isLive(session?.status))
+  const subagentControls = useSubagentControls(id, isLive(session?.status))
   const changes = useSessionChanges(id, isLive(session?.status))
   const isWidePanel = useIsWidePanel()
   const mobile = useIsMobile()
@@ -1051,12 +1054,12 @@ export function SessionConversation({
       {mobile ? (
         subagents.length > 0 || background.length > 0 ? (
           <div className="shrink-0 space-y-0.5 px-4 pt-1 min-[900px]:px-5">
-            <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} />
+            <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} {...subagentControls} />
             <BackgroundPanel rows={background} />
           </div>
         ) : null
       ) : (
-        <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} />
+        <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} {...subagentControls} />
       )}
       <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>

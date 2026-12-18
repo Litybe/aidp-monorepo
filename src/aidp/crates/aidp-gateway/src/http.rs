@@ -4339,8 +4339,57 @@ fn route(
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
-                let diff = crate::changes::build_structured_diff(cwd, rec.start_sha.as_deref());
+                let scope =
+                    qs(crate::models::constants::session_git_ops::QUERY_SCOPE).unwrap_or_default();
+                let diff = crate::changes::build_scoped_diff(cwd, rec.start_sha.as_deref(), &scope);
                 Reply::Json(HTTP_OK, serde_json::to_value(diff)?)
+            }
+        },
+        (Method::Post, ["sessions", id, "git", op @ ("stage" | "unstage" | "revert")]) => match app
+            .sessions
+            .get(id)
+        {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                match serde_json::from_value::<crate::models::git_path_request::GitPathRequest>(
+                    body,
+                ) {
+                    Err(error) => err(HTTP_BAD_REQUEST, format!("invalid body: {error}")),
+                    Ok(request) => {
+                        let cwd = std::path::Path::new(&rec.cwd);
+                        let done = match *op {
+                            "stage" => crate::session_git_ops::stage_file(cwd, &request.path),
+                            "unstage" => crate::session_git_ops::unstage_file(cwd, &request.path),
+                            _ => crate::session_git_ops::revert_file(cwd, &request.path),
+                        };
+                        match done {
+                            Ok(()) => ok(),
+                            Err(message) => err(HTTP_BAD_REQUEST, message),
+                        }
+                    }
+                }
+            }
+        },
+        (Method::Post, ["sessions", id, "git", "commit"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                match serde_json::from_value::<crate::models::git_commit_request::GitCommitRequest>(
+                    body,
+                ) {
+                    Err(error) => err(HTTP_BAD_REQUEST, format!("invalid body: {error}")),
+                    Ok(request) => match crate::session_git_ops::commit_staged(
+                        std::path::Path::new(&rec.cwd),
+                        &request.message,
+                    ) {
+                        Ok(summary) => Reply::Json(
+                            HTTP_OK,
+                            serde_json::to_value(
+                                crate::models::git_commit_response::GitCommitResponse { summary },
+                            )?,
+                        ),
+                        Err(message) => err(HTTP_BAD_REQUEST, message),
+                    },
+                }
             }
         },
         (Method::Get, ["sessions", id, "activity"]) => match app.sessions.get(id) {

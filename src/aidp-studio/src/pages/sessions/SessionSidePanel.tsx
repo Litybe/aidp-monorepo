@@ -14,7 +14,7 @@ import { SessionBrowserPane } from './SessionBrowserPane'
 import { AgentCard, AutomationsSection, ElementsSection, SubagentsSection } from './SessionOverview'
 import { SessionTerminalPane } from './SessionTerminalPane'
 import { prRepoFromUrl } from '../diff/diffModel'
-import type { BackgroundRow, SubagentRow } from './SubagentsStatusPanel'
+import { useSubagentControls, type BackgroundRow, type SubagentRow } from './SubagentsStatusPanel'
 import { SessionCiBadge, SessionPrBadge } from './SessionStatus'
 
 const STORAGE_KEY = 'aidp.sessionPanel'
@@ -115,6 +115,7 @@ export function SessionSidePanel({
   }
   const preview = previewed?.sessionId === sessionId ? previewed.element : null
   const elements = useSessionElements(sessionId, live)
+  const controls = useSubagentControls(sessionId, live)
   const openElement = (element: SessionElement) => (element.kind === 'web' ? openLink(element.target) : setPreviewed({ sessionId, element }))
   const prefs = useUiPrefs()
   const [dragWidth, setDragWidth] = useState<number | null>(null)
@@ -139,7 +140,7 @@ export function SessionSidePanel({
   const sections = (
     <>
       {session && stream ? <AgentCard session={session} stream={stream} busy={busy} /> : null}
-      <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} />
+      <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} {...controls} />
       <AutomationsSection />
       <ElementsSection elements={elements.data ?? []} onOpen={openElement} sessionId={sessionId} />
       {todos && todos.length > 0 ? (

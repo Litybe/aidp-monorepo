@@ -47,7 +47,8 @@ pub fn reveal_in_explorer(path: String) -> Result<bool, String> {
     }
     let mut command = if cfg!(target_os = "windows") {
         let mut command = std::process::Command::new("explorer");
-        command.arg(format!("/select,{path}"));
+        let win_path = path.replace('/', "\\");
+        command.arg(format!("/select,{win_path}"));
         command
     } else if cfg!(target_os = "macos") {
         let mut command = std::process::Command::new("open");
