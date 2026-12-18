@@ -15,7 +15,7 @@ export const CODE_ARTIFACT_MIN_CHARS = 3000
 
 /** Order matters: `***`, then `**`, then `*`. */
 /** `$x$` math: the opening `$` is not followed by a space, the closing one not preceded by a space nor followed by a digit (so `$5 et $10` stays text). */
-const INLINE = /(\$(?=[^\s$])(?:[^$\n\\]|\\.)*?(?<=[^\s\\])\$(?!\d)|!\[[^\]]*\]\([^\s)]+\)|`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\s][^*]*\*|\[[^\]]+\]\([^\s)]+\)|https?:\/\/[^\s<>`]+)/g
+const INLINE = /(`[^`]+`|\$(?=[^\s$])(?:[^$\n\\]|\\.)*?(?<=[^\s\\])\$(?!\d)|!\[[^\]]*\]\([^\s)]+\)|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\s][^*]*\*|\[[^\]]+\]\([^\s)]+\)|https?:\/\/[^\s<>`]+)/g
 const HTTP = /^https?:\/\//i
 /** A repo-relative file (`src/foo/bar.ts`, `bar.ts:42`): no scheme, an extension, an optional line. */
 const RELATIVE_FILE = /^(?![a-zA-Z][a-zA-Z0-9+.-]*:)[\w@.\-/\\]+\.[A-Za-z0-9]+(?::\d+)?$/
@@ -63,13 +63,21 @@ function RemoteImage({ alt, src }: { alt: string; src: string }) {
       </a>
     )
   }
+  const saveRemote = () => {
+    const a = document.createElement('a')
+    a.href = src
+    a.download = src.split(/[?#]/)[0]?.split('/').pop() || 'image'
+    a.target = '_blank'
+    a.rel = 'noreferrer noopener'
+    a.click()
+  }
   const image = (className: string) => <img src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" className={className} onError={() => setState('failed')} />
   return (
     <>
       <button type="button" title={alt || src} className="my-1 block max-w-full rounded-sm border border-line bg-card p-0.5" onClick={() => setState('open')}>
         {image('max-h-72 max-w-full object-contain')}
       </button>
-      {state === 'open' ? <ImageLightbox onClose={() => setState('ok')}>{image('max-h-full max-w-full object-contain')}</ImageLightbox> : null}
+      {state === 'open' ? <ImageLightbox onClose={() => setState('ok')} title={alt || src} onDownload={saveRemote}>{image('max-h-full max-w-full object-contain')}</ImageLightbox> : null}
     </>
   )
 }

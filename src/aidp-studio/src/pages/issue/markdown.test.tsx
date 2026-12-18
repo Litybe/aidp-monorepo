@@ -314,3 +314,10 @@ describe('1.7 mermaid and svg', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 })
+
+describe('renderInline code vs math', () => {
+  it('keeps `$a$ et $b$` as one inline code', () => {
+    const { container } = render(<p>{renderInline('`$a$ et $b$`')}</p>)
+    expect(container.querySelector('code')?.textContent).toBe('$a$ et $b$')
+  })
+})

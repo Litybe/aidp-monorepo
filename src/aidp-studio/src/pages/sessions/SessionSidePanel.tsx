@@ -138,7 +138,7 @@ export function SessionSidePanel({
       {session && stream ? <AgentCard session={session} stream={stream} busy={busy} /> : null}
       <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} />
       <AutomationsSection />
-      <ElementsSection elements={elements.data ?? []} onOpen={openElement} />
+      <ElementsSection elements={elements.data ?? []} onOpen={openElement} sessionId={sessionId} />
       {todos && todos.length > 0 ? (
         <Section title="Plan" count={todos.filter((t) => t.status === 'completed').length}>
           <ul className="max-h-48 space-y-1 overflow-auto" aria-label="Plan de l'agent">

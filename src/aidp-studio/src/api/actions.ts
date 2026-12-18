@@ -84,6 +84,18 @@ export function sessionFileUrl(sessionId: string, path: string): string {
   return `${apiBase()}/sessions/${encodeURIComponent(sessionId)}/files?path=${encodeURIComponent(path)}`
 }
 
+/** Downloads an authenticated URL (the Bearer header rules out a plain `<a href>`). */
+export async function downloadAuthUrl(url: string, filename: string): Promise<void> {
+  const res = await authFetch(url)
+  if (!res.ok) return
+  const objectUrl = URL.createObjectURL(await res.blob())
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
+}
+
 export interface ActionFeedback {
   pending: boolean
   /** Message of a failed action. */

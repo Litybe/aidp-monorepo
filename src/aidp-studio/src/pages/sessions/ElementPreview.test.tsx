@@ -55,3 +55,19 @@ describe('ElementPreview in the Desk', () => {
     expect(openLocalFile).toHaveBeenCalledWith('W:/a.md')
   })
 })
+
+describe('ElementPreview rail actions', () => {
+  it('toggles Rendu / Source, copies and downloads a .md', () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.assign(navigator, { clipboard: { writeText } })
+    const element = { kind: 'file', name: 'a.md', target: 'W:/a.md' } as SessionElement
+    render(<ElementPreview sessionId="s" element={element} onClose={() => undefined} />)
+    expect(screen.getByRole('button', { name: 'Rendu' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    expect(screen.getByRole('button', { name: 'Source' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('pre')?.textContent).toContain('ls -la')
+    fireEvent.click(screen.getByRole('button', { name: 'Copier' }))
+    expect(writeText).toHaveBeenCalledWith('```sh\nls -la\n```')
+    expect(screen.getByRole('button', { name: 'Télécharger' })).toBeTruthy()
+  })
+})

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { sessionFileUrl } from '../../api/actions'
+import { downloadAuthUrl, sessionFileUrl } from '../../api/actions'
 import { AuthImage } from '../../components/AuthImage'
 import { ImageLightbox } from '../../components/ImageLightbox'
 
@@ -15,7 +15,7 @@ export function ChatImage({ sessionId, path }: { sessionId: string; path: string
         <AuthImage src={src} alt={path} style={PIXELATED} className="max-h-64 max-w-64 min-h-16 min-w-16 object-contain" />
       </button>
       {open ? (
-        <ImageLightbox onClose={() => setOpen(false)}>
+        <ImageLightbox onClose={() => setOpen(false)} title={path} onDownload={() => void downloadAuthUrl(src, path.split(/[/\\]/).pop() || 'image')}>
           <AuthImage src={src} alt={path} style={PIXELATED} className="max-h-full max-w-full object-contain" />
         </ImageLightbox>
       ) : null}

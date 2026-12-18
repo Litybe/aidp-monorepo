@@ -23,7 +23,7 @@ import { termAvailable } from '../terminals/deskTerm'
 import { runInSessionShell } from './sessionShell'
 import { ChatImage } from './ChatImage'
 import { QuestionForm } from '../issue/SessionPanel'
-import { groupByParent, useSessionStream } from '../issue/stream'
+import { groupByParent, imagesByTool, useSessionStream } from '../issue/stream'
 import { ModelEffortPicker } from './ModelEffortPicker'
 import { useDaemonTerminals } from '../../api/terminals'
 import { SessionTerminal } from './SessionTerminal'
@@ -114,7 +114,7 @@ export function blocksOf(lines: readonly StreamLine[]): Block[] {
 
 const firstLine = (block: Block): StreamLine | undefined => (block.type === 'line' ? block.line : block.items[0]?.line)
 
-const Message = memo(function Message({ line, sessionId, agent, kids, streaming = false }: { line: StreamLine; sessionId: string; agent: string; kids?: StreamLine[] | undefined; streaming?: boolean }) {
+const Message = memo(function Message({ line, sessionId, agent, kids, streaming = false, toolImages }: { line: StreamLine; sessionId: string; agent: string; kids?: StreamLine[] | undefined; streaming?: boolean; toolImages?: ReadonlyMap<string, string[]> | undefined }) {
   switch (line.kind) {
     case 'image':
       return (
@@ -150,7 +150,7 @@ const Message = memo(function Message({ line, sessionId, agent, kids, streaming 
           </SubAgentLine>
         )
       }
-      return line.tool ? <ToolLine line={line} tool={line.tool} /> : <li className="truncate font-mono text-xs text-ink-muted">{`› ${line.text}`}</li>
+      return line.tool ? <ToolLine line={line} tool={line.tool} sessionId={sessionId} images={line.tool.id ? toolImages?.get(line.tool.id) : undefined} /> : <li className="truncate font-mono text-xs text-ink-muted">{`› ${line.text}`}</li>
     case 'question':
       return <li className="text-xs text-accent">{`? ${line.text}`}</li>
     default:
@@ -827,7 +827,8 @@ export function SessionConversation({
   const isPlanMode = activeMode === 'plan'
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
   const grouped = groupByParent(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
-  const blocks = blocksOf(grouped.roots)
+  const toolImages = imagesByTool(merged.lines)
+  const blocks = blocksOf(grouped.roots.filter((line) => !(line.kind === 'image' && line.toolUseId && toolImages.has(line.toolUseId))))
   // Only the answer still being written (the last line of a working session) defers its syntax colours.
   const tail = stream.lines.at(-1)
   const streamingId = busy && tail?.kind === 'text' ? tail.id : undefined
@@ -928,7 +929,7 @@ export function SessionConversation({
                 return (
                   <Fragment key={first?.id ?? index}>
                     {speaks ? <Speaker agent={agent} model={model} /> : null}
-                    {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} streaming={block.line.id === streamingId} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} />}
+                    {block.type === 'tools' ? <ToolGroup lines={block.items} sessionId={id} toolImages={toolImages} /> : <Message line={block.line} sessionId={id} agent={agent} toolImages={toolImages} streaming={block.line.id === streamingId} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} />}
                     {isUser ? (
                       <li className="group mt-1! flex justify-end gap-1 opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 [*:hover+&]:opacity-100">
                         <button
