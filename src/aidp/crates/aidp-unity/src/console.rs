@@ -1,7 +1,7 @@
 //! Unity console log extraction from compile results, editor heartbeat and Editor.log.
 
-use crate::models::constants::unity_console::*;
-use crate::unity_status::{last_compile, last_heartbeat};
+use crate::models::constants::console::*;
+use crate::status::{last_compile, last_heartbeat};
 use aidp_api_types::{UnityConsoleEntry, UnityConsoleLevel, UnityConsoleResponse};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -296,5 +296,5 @@ pub fn collect_console(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/unity_console_tests.rs"]
+#[path = "../tests/unit/console_tests.rs"]
 mod tests;

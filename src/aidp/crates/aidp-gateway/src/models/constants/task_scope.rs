@@ -12,9 +12,6 @@ pub const RENAME_MARKER: char = 'R';
 pub const COPY_MARKER: char = 'C';
 pub const NUL_SEPARATOR: char = '\u{0}';
 
-/// Marker file whose presence makes a workspace a Unity project.
-pub const UNITY_PROJECT_MARKER: &str = "ProjectSettings/ProjectVersion.txt";
-
 /// Files the Unity editor rewrites on its own (package resolution, imports, compilation).
 /// In a Unity project the scope guards ignore them: never reported, never restored, because an
 /// open editor would rewrite them at once. An entry ending in `/` is a folder, one starting with
