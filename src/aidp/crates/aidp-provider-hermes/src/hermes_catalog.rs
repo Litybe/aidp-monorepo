@@ -19,8 +19,9 @@ use crate::models::constants::hermes_acp::{
     PROTOCOL_VERSION,
 };
 use crate::models::{
-    AcpCatalog, AcpClientCapabilities, AcpClientInfo, AcpFsCapabilities, AcpInitializeParams,
-    AcpNewSessionParams, AcpRequest,
+    AcpCatalog, AcpClientCapabilities, AcpClientInfo, AcpElicitationCapabilities,
+    AcpFormElicitationCapabilities, AcpFsCapabilities, AcpInitializeParams, AcpNewSessionParams,
+    AcpRequest,
 };
 
 /// What the last probe of `program` returned, and when.
@@ -109,6 +110,9 @@ fn requests() -> Option<String> {
                 write_text_file: false,
             },
             terminal: false,
+            elicitation: AcpElicitationCapabilities {
+                form: AcpFormElicitationCapabilities {},
+            },
         },
         client_info: AcpClientInfo {
             name: CLIENT_NAME,
