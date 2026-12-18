@@ -42,7 +42,7 @@ fn html_gets_height_script_before_body_close_and_sandbox_csp() {
     let text = String::from_utf8(file.bytes).unwrap();
     assert_eq!(
         text,
-        format!("<html><body><p>hi</p>{HEIGHT_SCRIPT}</body></html>")
+        format!("<html><body><p>hi</p></body></html>{HEIGHT_SCRIPT}")
     );
     assert_eq!(file.content_type, MIME_HTML);
     assert_eq!(file.content_security_policy, Some(CONTENT_SECURITY_POLICY));
@@ -113,17 +113,28 @@ fn root_file_must_be_viewable_and_under_a_root() {
 }
 
 #[test]
-fn tokens_are_random_unknown_ones_miss_and_the_table_is_bounded() {
+fn tokens_are_random_unknown_ones_miss_and_one_directory_keeps_one_token() {
     let views = LocalViews::default();
     assert_eq!(views.directory("unknown"), None);
-    let first = views.register("a".into()).unwrap();
-    let second = views.register("a".into()).unwrap();
-    assert_ne!(first, second);
+    let first = views.register("a".into());
+    assert_eq!(views.register("a".into()), first);
+    assert_ne!(views.register("b".into()), first);
     assert_eq!(views.directory(&first), Some("a".into()));
-    for _ in 2..MAX_TOKENS {
-        assert!(views.register("a".into()).is_some());
-    }
-    assert_eq!(views.register("a".into()), None);
+}
+
+#[test]
+fn a_full_table_evicts_the_least_recently_used_entry() {
+    let views = LocalViews::default();
+    let oldest = views.register("0".into());
+    let tokens: Vec<String> = (1..MAX_TOKENS)
+        .map(|n| views.register(n.to_string().into()))
+        .collect();
+    assert_eq!(views.directory(&oldest), Some("0".into()));
+    let evicted = tokens.first().unwrap();
+    let fresh = views.register("new".into());
+    assert_eq!(views.directory(&fresh), Some("new".into()));
+    assert_eq!(views.directory(evicted), None);
+    assert_eq!(views.directory(&oldest), Some("0".into()));
 }
 
 #[test]

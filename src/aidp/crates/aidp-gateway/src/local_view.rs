@@ -20,7 +20,6 @@ const STATUS_FORBIDDEN: u16 = 403;
 const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_TOO_LARGE: u16 = 413;
 const STATUS_UNSUPPORTED: u16 = 415;
-const STATUS_UNAVAILABLE: u16 = 503;
 
 fn extension_of(name: &str) -> String {
     Path::new(name)
@@ -88,9 +87,7 @@ pub fn open_view(app: &App, body: serde_json::Value) -> RunFilesReply {
     let (Some(directory), Some(name)) = (file.parent(), file.file_name()) else {
         return RunFilesReply::Error(STATUS_NOT_FOUND, NO_FILE);
     };
-    let Some(token) = app.local_views.register(directory.to_path_buf()) else {
-        return RunFilesReply::Error(STATUS_UNAVAILABLE, TOO_MANY_VIEWS);
-    };
+    let token = app.local_views.register(directory.to_path_buf());
     let url = format!(
         "{URL_PREFIX}{token}{SEGMENT_SEPARATOR}{}",
         percent_encode(&name.to_string_lossy())
@@ -120,11 +117,7 @@ fn resolve(directory: &Path, segments: &[String]) -> Option<(PathBuf, String)> {
 
 fn with_height_script(bytes: Vec<u8>) -> Vec<u8> {
     match String::from_utf8(bytes) {
-        Ok(text) => {
-            let at = text.to_ascii_lowercase().rfind(BODY_CLOSE_TAG);
-            let (head, tail) = text.split_at(at.unwrap_or(text.len()));
-            format!("{head}{HEIGHT_SCRIPT}{tail}").into_bytes()
-        }
+        Ok(text) => format!("{text}{HEIGHT_SCRIPT}").into_bytes(),
         Err(error) => error.into_bytes(),
     }
 }

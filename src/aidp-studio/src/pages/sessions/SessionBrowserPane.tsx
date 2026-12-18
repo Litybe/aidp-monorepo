@@ -68,7 +68,7 @@ export function SessionBrowserPane({ target = null }: { target?: { url: string; 
         </button>
       </form>
       <div ref={box} className="min-h-0 flex-1">
-        {IS_DESK ? null : <iframe key={`${url}#${reloads}`} title="Navigateur" src={url} sandbox="allow-scripts allow-forms allow-popups allow-same-origin" className="size-full border-0 bg-white" />}
+        {IS_DESK ? null : <iframe key={`${url}#${reloads}`} title="Navigateur" src={url} sandbox={url.includes('/api/local-view/') ? 'allow-scripts allow-forms allow-popups' : 'allow-scripts allow-forms allow-popups allow-same-origin'} className="size-full border-0 bg-white" />}
       </div>
       {IS_DESK ? null : <p className="shrink-0 border-t border-line px-2 py-1 text-[11px] text-ink-faint">Hors AIDP Desk, beaucoup de sites refusent l'affichage intégré : utilisez « Ouvrir dans le navigateur ».</p>}
     </div>
