@@ -9,6 +9,7 @@ mod git;
 mod graceful;
 mod jobs;
 mod logtail;
+mod logview;
 mod pidfile;
 mod proc_util;
 mod process_handle;
@@ -17,6 +18,7 @@ mod spec;
 mod startup;
 mod swap;
 mod tail_gate;
+mod theme;
 mod update_watch;
 
 fn main() -> eframe::Result {
@@ -28,7 +30,8 @@ fn main() -> eframe::Result {
                 width: 64,
                 height: 64,
             }))
-            .with_inner_size([900.0, 650.0]),
+            .with_inner_size([980.0, 640.0])
+            .with_min_inner_size([760.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native(
