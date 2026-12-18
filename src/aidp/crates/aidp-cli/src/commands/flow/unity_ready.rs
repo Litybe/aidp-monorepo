@@ -3,12 +3,10 @@
 //! in the JSON, the flow decides.
 
 use super::{checkout, CommandOutput, Ctx};
-use crate::models::constants::flow_unity::REASON_NOT_UNITY_PROJECT;
 use crate::models::unity_ready_skipped::UnityReadySkipped;
-use aidp_gateway::native_runs::scope_guard::is_unity_project;
+use aidp_unity::models::constants::refresh::{MESSAGE_NOT_UNITY_PROJECT, REASON_NOT_UNITY_PROJECT};
+use aidp_unity::project::is_unity_project;
 use aidp_unity::{ensure_ready, UnityReadyRequest};
-
-const NOT_UNITY_MESSAGE: &str = "no Unity project in the workspace";
 
 pub(super) fn unity_ready(
     ctx: &Ctx,
@@ -21,7 +19,7 @@ pub(super) fn unity_ready(
             &UnityReadySkipped {
                 skipped: true,
                 reason: REASON_NOT_UNITY_PROJECT.to_string(),
-                message: NOT_UNITY_MESSAGE.to_string(),
+                message: MESSAGE_NOT_UNITY_PROJECT.to_string(),
             },
         )?));
     }

@@ -36,7 +36,7 @@ pub enum Op {
     /// Run one compile gate of the Unity editor open on the workspace (after `git-checkout`), through the playtest package's file bridge. Skipped without a Unity project or an open editor; `blocked` when the editor never answers.
     UnityRefresh {
         /// Seconds to wait for the compile result before reporting the editor blocked.
-        #[arg(long, value_name = "SECONDS", default_value_t = crate::models::constants::flow_unity::DEFAULT_TIMEOUT_SECONDS)]
+        #[arg(long, value_name = "SECONDS", default_value_t = aidp_unity::models::constants::ready::DEFAULT_READY_TIMEOUT_SECONDS)]
         timeout: u64,
         /// Times the wait and the heartbeat tolerance are stretched; the doctor sets it for one run.
         #[arg(long = "wait-multiplier", value_name = "N", default_value_t = 1)]

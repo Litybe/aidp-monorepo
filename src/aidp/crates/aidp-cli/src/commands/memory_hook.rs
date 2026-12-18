@@ -6,7 +6,6 @@ use super::memory::{hook_embedder, hook_retriever, knowledge_dir, open, Opened};
 use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
-use crate::models::constants::flow_unity::TEMP_EXTENSION;
 use crate::models::constants::memory_hook::{
     DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR, ENV_DISTILLING,
     ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START,
@@ -29,6 +28,7 @@ use aidp_memory::models::transcript_cursor::TranscriptCursor;
 use aidp_memory::session_journal::read_transcript_from;
 use aidp_memory::text::short_hash;
 use aidp_memory::MemoryManager;
+use aidp_unity::models::constants::bridge::TEMP_EXTENSION;
 use anyhow::Context;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
