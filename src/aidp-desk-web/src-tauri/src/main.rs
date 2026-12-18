@@ -530,6 +530,7 @@ fn main() {
             desk_info,
             open_window,
             local_file::open_local_file,
+            local_file::reveal_in_explorer,
             list_desk_windows,
             transfer_tab,
             drop_tab_at_cursor,

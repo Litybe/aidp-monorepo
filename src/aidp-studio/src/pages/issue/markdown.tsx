@@ -3,6 +3,7 @@ import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { SBTN_GHOST, SBTN_ICON } from '../../components/ui/classes'
 import { extensionOf, highlight } from './codeHighlight'
+import { AudioCard, FileCard, VideoCard } from '../sessions/MediaCards'
 import { DiagramBlock, download } from './diagramView'
 import { MathView } from './mathRender'
 import { detailsBlockEnd, hasHtmlTag, renderHtml } from './safeHtml'
@@ -27,6 +28,24 @@ export function isLocalPath(source: string): boolean {
 
 /** Set by a session page that can show a file in its side panel: local file links then become buttons. */
 export const OpenLocalFileContext = createContext<((path: string) => void) | null>(null)
+
+/** Set by a session page: the session whose files a `MEDIA:<path>` line shows. */
+export const SessionIdContext = createContext<string | null>(null)
+
+const MEDIA_LINE = /^\s*MEDIA:\s*(\S.*?)\s*$/
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i
+const AUDIO_EXT = /\.(mp3|wav|ogg|m4a|flac|opus|aac)$/i
+const VIDEO_EXT = /\.(mp4|mov|webm|mkv)$/i
+
+/** The card of a `MEDIA:` line: images are already shown by the chat, so none here. */
+function MediaLine({ path, text }: { path: string; text: string }) {
+  const sessionId = useContext(SessionIdContext)
+  if (sessionId === null) return <p>{text}</p>
+  if (IMAGE_EXT.test(path)) return null
+  if (AUDIO_EXT.test(path)) return <AudioCard sessionId={sessionId} path={path} />
+  if (VIDEO_EXT.test(path)) return <VideoCard sessionId={sessionId} path={path} />
+  return <FileCard sessionId={sessionId} path={path} isDir={/[\\/]$/.test(path)} />
+}
 
 /** The file a markdown link points at (`file://`, local path or relative file), without `:line`; null for anything else. */
 function localFileOf(url: string): string | null {
@@ -153,6 +172,7 @@ type Block =
   | { type: 'table'; head: string[]; align: Align[]; rows: string[][] }
   | { type: 'math'; text: string }
   | { type: 'html'; text: string }
+  | { type: 'media'; path: string; text: string }
   | { type: 'paragraph'; text: string }
 
 const BULLET = /^\s*[-*+]\s+(.*)$/
@@ -204,6 +224,12 @@ export function parseMarkdown(source: string): Block[] {
         index = end + 1
         continue
       }
+    }
+    const media = MEDIA_LINE.exec(line)
+    if (media) {
+      blocks.push({ type: 'media', path: media[1] ?? '', text: line.trim() })
+      index += 1
+      continue
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
     if (heading) {
@@ -258,7 +284,7 @@ export function parseMarkdown(source: string): Block[] {
     const body: string[] = []
     while (index < lines.length) {
       const next = lines[index] ?? ''
-      if (next.trim() === '' || next.trimStart().startsWith('```') || (body.length > 0 && next.trimStart().startsWith('$$')) || /^#{1,6}\s/.test(next) || BULLET.test(next) || NUMBERED.test(next) || (body.length > 0 && isTableStart(lines, index))) break
+      if (next.trim() === '' || next.trimStart().startsWith('```') || (body.length > 0 && next.trimStart().startsWith('$$')) || /^#{1,6}\s/.test(next) || MEDIA_LINE.test(next) || BULLET.test(next) || NUMBERED.test(next) || (body.length > 0 && isTableStart(lines, index))) break
       body.push(next)
       index += 1
     }
@@ -500,6 +526,8 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
                 {renderInline(block.text)}
               </blockquote>
             )
+          case 'media':
+            return <MediaLine key={index} path={block.path} text={block.text} />
           case 'alert':
             return <Alert key={index} kind={block.kind} text={block.text} />
           case 'table':

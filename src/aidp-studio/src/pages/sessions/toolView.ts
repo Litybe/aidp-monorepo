@@ -158,3 +158,19 @@ export function extractToolDiff(tool: ToolCall): { patch: string; additions: num
   }
   return null
 }
+
+const IMAGE_GENERATION_TOOL = /generate_image|create_image|image_to_pixelart|edit_image|inpaint_image|AssetGeneration_GenerateAsset/i
+
+const numberOf = (value: unknown): number => (typeof value === 'number' ? value : Number(value))
+
+/** Width / height of the image a running generation tool will produce (1 when the input does not say); null when `tool` is not a running image generation. */
+export function generatingImageRatio(tool: ToolCall): number | null {
+  if (tool.result !== undefined || !IMAGE_GENERATION_TOOL.test(tool.name)) return null
+  const input = (tool.input ?? {}) as Record<string, unknown>
+  const size = (input['image_size'] ?? input) as Record<string, unknown>
+  const ratio = numberOf(size['width']) / numberOf(size['height'])
+  if (Number.isFinite(ratio) && ratio > 0) return ratio
+  const aspect = /^(\d+(?:\.\d+)?)\s*[:x/]\s*(\d+(?:\.\d+)?)$/.exec(String(input['aspect_ratio'] ?? '').trim())
+  const parsed = aspect ? Number(aspect[1]) / Number(aspect[2]) : 1
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1
+}

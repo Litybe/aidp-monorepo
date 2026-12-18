@@ -8,7 +8,7 @@ import type { SessionInfo } from '../../api/types'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { providerName } from '../../lib/providerLabel'
 import { IS_DESK } from '../../api/base'
-import { openLocalFile } from '../../desk/native'
+import { openLocalFile, revealInExplorer } from '../../desk/native'
 import { openLink, useCopy } from './ElementPreview'
 import { AgentInfo } from './SessionDetails'
 import { sessionStateView } from './SessionStatus'
@@ -160,9 +160,14 @@ function ElementActions({ element, sessionId, onOpen }: { element: SessionElemen
       <button type="button" className={ACTION} aria-label="Copier le chemin" title="Copier" onClick={() => copy(element.target)}>
         <Icon name={copied ? 'check' : 'copy'} size={14} />
       </button>
-      {element.kind === 'image' && sessionId ? (
-        <button type="button" className={ACTION} aria-label="Télécharger" title="Télécharger" onClick={() => void downloadAuthUrl(sessionFileUrl(sessionId, element.target), element.name)}>
+      {element.kind !== 'web' && sessionId ? (
+        <button type="button" className={ACTION} aria-label="Télécharger" title="Télécharger" onClick={() => void downloadAuthUrl(sessionFileUrl(sessionId, element.target, { download: true }), element.name)}>
           <Icon name="download" size={14} />
+        </button>
+      ) : null}
+      {element.kind !== 'web' && IS_DESK ? (
+        <button type="button" className={ACTION} aria-label="Révéler" title="Révéler" onClick={() => void revealInExplorer(element.target).catch(() => undefined)}>
+          <Icon name="file" size={14} />
         </button>
       ) : null}
       <button type="button" className={ACTION} aria-label="Ouvrir" title="Ouvrir" onClick={open}>

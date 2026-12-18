@@ -5,7 +5,8 @@ use crate::session_images::{guard_path, image_mime, Refusal};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-fn is_previewable_name(name: &str) -> bool {
+/// True for a repository internal, a secret or a key file, which no route may serve.
+pub fn is_denied_name(name: &str) -> bool {
     let path = Path::new(name);
     let denied_dir = path.components().any(|part| match part {
         Component::Normal(segment) => DENIED_DIRECTORIES
@@ -21,12 +22,19 @@ fn is_previewable_name(name: &str) -> bool {
         .extension()
         .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    !denied_dir
-        && !DENIED_NAME_PREFIXES
+    denied_dir
+        || DENIED_NAME_PREFIXES
             .iter()
             .any(|prefix| file.starts_with(prefix))
-        && !DENIED_EXTENSIONS.contains(&extension.as_str())
-        && image_mime(&extension).is_none()
+        || DENIED_EXTENSIONS.contains(&extension.as_str())
+}
+
+fn is_previewable_name(name: &str) -> bool {
+    let extension = Path::new(name)
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    !is_denied_name(name) && image_mime(&extension).is_none()
 }
 
 /// The canonical file `raw` names for a text preview: confined to `roots` like an image, and

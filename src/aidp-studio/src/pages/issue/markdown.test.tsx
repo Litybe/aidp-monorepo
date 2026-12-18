@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import mermaid from 'mermaid'
-import { CODE_ARTIFACT_MIN_LINES, isLocalPath, isShellLang, Markdown, MARKDOWN_MAX_CHARS, OpenLocalFileContext, parseMarkdown, renderInline, RunCommandContext } from './markdown'
+import { CODE_ARTIFACT_MIN_LINES, isLocalPath, isShellLang, Markdown, MARKDOWN_MAX_CHARS, OpenLocalFileContext, parseMarkdown, renderInline, RunCommandContext, SessionIdContext } from './markdown'
 
 vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: vi.fn(() => Promise.resolve({ svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>ok</text></svg>' })) } }))
 
@@ -319,5 +319,25 @@ describe('renderInline code vs math', () => {
   it('keeps `$a$ et $b$` as one inline code', () => {
     const { container } = render(<p>{renderInline('`$a$ et $b$`')}</p>)
     expect(container.querySelector('code')?.textContent).toBe('$a$ et $b$')
+  })
+})
+
+describe('MEDIA: lines', () => {
+  const show = (source: string, id: string | null = 's1') => render(<SessionIdContext.Provider value={id}><Markdown source={source} chat /></SessionIdContext.Provider>)
+  it('shows a card per kind and nothing for an image', () => {
+    const { container } = show('MEDIA:/a/x.mp3\n\nMEDIA:/a/x.mp4\n\nMEDIA:/a/x.zip\n\nMEDIA:/a/dir/\n\nMEDIA:/a/x.png')
+    expect(container.querySelector('audio')).not.toBeNull()
+    expect(container.querySelector('video')).not.toBeNull()
+    expect(screen.getByText('x.zip')).toBeInTheDocument()
+    expect(screen.getByText('dir')).toBeInTheDocument()
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.queryByText(/x\.png/)).toBeNull()
+  })
+  it('keeps the plain text without a session', () => {
+    show('MEDIA:/a/x.mp3', null)
+    expect(screen.getByText('MEDIA:/a/x.mp3')).toBeInTheDocument()
+  })
+  it('ignores a MEDIA line inside a fence', () => {
+    expect(parseMarkdown('```\nMEDIA:/a/x.mp3\n```').map((b) => b.type)).toEqual(['code'])
   })
 })

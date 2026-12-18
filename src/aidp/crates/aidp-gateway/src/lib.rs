@@ -98,6 +98,7 @@ pub mod session_error;
 pub mod session_files;
 pub mod session_images;
 pub mod session_machine;
+pub mod session_media;
 pub mod session_recost;
 pub mod session_resume;
 pub mod session_search;

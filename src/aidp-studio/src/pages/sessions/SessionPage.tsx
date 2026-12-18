@@ -18,7 +18,7 @@ import { DROP_EVENT, quotePath } from '../../desk/native'
 import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
-import { isLocalPath, Markdown, OpenLocalFileContext, renderInline, RunCommandContext } from '../issue/markdown'
+import { isLocalPath, Markdown, OpenLocalFileContext, renderInline, RunCommandContext, SessionIdContext } from '../issue/markdown'
 import { termAvailable } from '../terminals/deskTerm'
 import { runInSessionShell } from './sessionShell'
 import { ChatImage } from './ChatImage'
@@ -853,6 +853,7 @@ export function SessionConversation({
   return (
     <RunCommandContext.Provider value={canRun ? runCommand : null}>
     <OpenLocalFileContext.Provider value={openLocalFile}>
+    <SessionIdContext.Provider value={id}>
     <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
       {mobile && !compact ? (
         <SessionMobileHeader
@@ -1102,6 +1103,7 @@ export function SessionConversation({
         />
       ) : null}
     </div>
+    </SessionIdContext.Provider>
     </OpenLocalFileContext.Provider>
     </RunCommandContext.Provider>
   )

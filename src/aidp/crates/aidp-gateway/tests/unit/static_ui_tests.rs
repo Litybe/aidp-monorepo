@@ -112,6 +112,7 @@ fn index() -> StaticFile {
         content_type: MIME_HTML,
         cache_control: CACHE_REVALIDATE,
         content_encoding: None,
+        content_disposition: None,
     }
 }
 
