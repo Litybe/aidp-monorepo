@@ -18,7 +18,7 @@ import { DROP_EVENT, quotePath } from '../../desk/native'
 import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
-import { Markdown, renderInline, RunCommandContext } from '../issue/markdown'
+import { isLocalPath, Markdown, OpenLocalFileContext, renderInline, RunCommandContext } from '../issue/markdown'
 import { termAvailable } from '../terminals/deskTerm'
 import { runInSessionShell } from './sessionShell'
 import { ChatImage } from './ChatImage'
@@ -114,7 +114,7 @@ export function blocksOf(lines: readonly StreamLine[]): Block[] {
 
 const firstLine = (block: Block): StreamLine | undefined => (block.type === 'line' ? block.line : block.items[0]?.line)
 
-const Message = memo(function Message({ line, sessionId, agent, kids }: { line: StreamLine; sessionId: string; agent: string; kids?: StreamLine[] | undefined }) {
+const Message = memo(function Message({ line, sessionId, agent, kids, streaming = false }: { line: StreamLine; sessionId: string; agent: string; kids?: StreamLine[] | undefined; streaming?: boolean }) {
   switch (line.kind) {
     case 'image':
       return (
@@ -139,7 +139,7 @@ const Message = memo(function Message({ line, sessionId, agent, kids }: { line: 
     case 'text':
       return (
         <li className="max-w-[76ch]">
-          <Markdown source={line.text} chat />
+          <Markdown source={line.text} chat streaming={streaming} />
         </li>
       )
     case 'tool':
@@ -781,6 +781,18 @@ export function SessionConversation({
     [cwd, id, isWidePanel, desktopOpen, toggleDesktop],
   )
   const canRun = termAvailable() && cwd !== undefined
+  // A file link of an answer opens in the side panel preview (relative paths start from the session folder).
+  const [openFile, setOpenFile] = useState<{ path: string; n: number } | null>(null)
+  const openLocalFile = useCallback(
+    (path: string) => {
+      setOpenFile((current) => ({ path: isLocalPath(path) || !cwd ? path : `${cwd.replace(/[/\\]$/, '')}/${path}`, n: (current?.n ?? 0) + 1 }))
+      setPanelTab('details')
+      if (isWidePanel) {
+        if (!desktopOpen) toggleDesktop()
+      } else setDrawerOpen(true)
+    },
+    [cwd, isWidePanel, desktopOpen, toggleDesktop],
+  )
   const [now, setNow] = useState(0)
   const hasActivity = (activity.data?.total ?? 0) > 0
   useEffect(() => {
@@ -816,8 +828,12 @@ export function SessionConversation({
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
   const grouped = groupByParent(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...merged.lines] : merged.lines)
   const blocks = blocksOf(grouped.roots)
+  // Only the answer still being written (the last line of a working session) defers its syntax colours.
+  const tail = stream.lines.at(-1)
+  const streamingId = busy && tail?.kind === 'text' ? tail.id : undefined
   return (
     <RunCommandContext.Provider value={canRun ? runCommand : null}>
+    <OpenLocalFileContext.Provider value={openLocalFile}>
     <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
       {mobile && !compact ? (
         <SessionMobileHeader
@@ -912,7 +928,7 @@ export function SessionConversation({
                 return (
                   <Fragment key={first?.id ?? index}>
                     {speaks ? <Speaker agent={agent} model={model} /> : null}
-                    {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} />}
+                    {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} streaming={block.line.id === streamingId} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} />}
                     {isUser ? (
                       <li className="group mt-1! flex justify-end gap-1 opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 [*:hover+&]:opacity-100">
                         <button
@@ -1032,6 +1048,7 @@ export function SessionConversation({
             background={background}
             busy={busy}
             live={isLive(session.status)}
+            openFile={openFile}
           />
         )}
       </div>
@@ -1055,6 +1072,7 @@ export function SessionConversation({
         />
       ) : null}
     </div>
+    </OpenLocalFileContext.Provider>
     </RunCommandContext.Provider>
   )
 }

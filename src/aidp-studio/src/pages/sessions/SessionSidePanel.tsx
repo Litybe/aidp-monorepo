@@ -79,6 +79,7 @@ export function SessionSidePanel({
   background = [],
   busy = false,
   live = false,
+  openFile = null,
 }: {
   git: SessionGit | undefined
   activity?: SessionActivity | undefined
@@ -99,9 +100,16 @@ export function SessionSidePanel({
   background?: readonly BackgroundRow[]
   busy?: boolean
   live?: boolean
+  /** A file asked from a chat link: each new `n` opens its preview. */
+  openFile?: { path: string; n: number } | null
 }) {
   const pr = git?.pr
   const [previewed, setPreviewed] = useState<{ sessionId: string; element: SessionElement } | null>(null)
+  const [seen, setSeen] = useState(0)
+  if (openFile && openFile.n !== seen) {
+    setSeen(openFile.n)
+    setPreviewed({ sessionId, element: { kind: 'file', target: openFile.path, name: openFile.path.split(/[/\\]/).pop() ?? openFile.path, at: null } })
+  }
   const preview = previewed?.sessionId === sessionId ? previewed.element : null
   const elements = useSessionElements(sessionId, live)
   const openElement = (element: SessionElement) => (element.kind === 'web' ? openLink(element.target) : setPreviewed({ sessionId, element }))

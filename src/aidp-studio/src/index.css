@@ -100,6 +100,18 @@
   --color-code-k: #e6c27d;
   --color-code-s: #e09a7c;
   --color-code-n: #8fc7d9;
+  /* Shiki « css-variables » theme (codeHighlight.ts): the code colours follow the light/dark tokens. */
+  --shiki-foreground: var(--color-ink);
+  --shiki-background: transparent;
+  --shiki-token-constant: var(--color-code-n);
+  --shiki-token-string: var(--color-code-s);
+  --shiki-token-comment: var(--color-ink-faint);
+  --shiki-token-keyword: var(--color-code-k);
+  --shiki-token-parameter: var(--color-ink-soft);
+  --shiki-token-function: var(--color-code-n);
+  --shiki-token-string-expression: var(--color-code-s);
+  --shiki-token-punctuation: var(--color-ink-muted);
+  --shiki-token-link: var(--color-accent);
 
   --radius-card: 0.375rem;
   --radius-sm: 0.25rem;
