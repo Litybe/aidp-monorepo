@@ -438,3 +438,275 @@ fn reads_sprite_sheet_slices() {
     assert_eq!(sheet.slices[1].internal_id, "-77");
     assert_eq!(sheet.pixels_per_unit, 16.0);
 }
+
+const G_CONTROLLER: &str = "bbbb0000000000000000000000000001";
+
+const CONTROLLER: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!91 &9100000\nAnimatorController:\n  m_Name: Visual\n  m_AnimatorParameters:\n  - m_Name: moving\n    m_Type: 4\n    m_DefaultFloat: 0\n    m_DefaultInt: 0\n    m_DefaultBool: 1\n  - m_Name: speed\n    m_Type: 1\n    m_DefaultFloat: 2.5\n    m_DefaultInt: 0\n    m_DefaultBool: 0\n  m_AnimatorLayers:\n  - serializedVersion: 5\n    m_Name: Base Layer\n    m_StateMachine: {fileID: 1100}\n--- !u!1107 &1100\nAnimatorStateMachine:\n  m_Name: Base Layer\n  m_ChildStates:\n  - serializedVersion: 1\n    m_State: {fileID: 1102}\n    m_Position: {x: 200, y: 10, z: 0}\n  - serializedVersion: 1\n    m_State: {fileID: 1103}\n    m_Position: {x: 400, y: 10, z: 0}\n  - serializedVersion: 1\n    m_State: {fileID: 1104}\n    m_Position: {x: 0, y: 90, z: 0}\n  m_AnyStateTransitions: []\n  m_EntryTransitions: []\n  m_DefaultState: {fileID: 1102}\n--- !u!1102 &1102\nAnimatorState:\n  m_Name: Idle\n  m_Speed: 1\n  m_Transitions:\n  - {fileID: 1101}\n  m_Motion: {fileID: 7400000, guid: aaaa0000000000000000000000000005, type: 2}\n--- !u!1102 &1103\nAnimatorState:\n  m_Name: Run\n  m_Speed: 1.5\n  m_Transitions: []\n  m_Motion: {fileID: 7400000, guid: aaaa0000000000000000000000000005, type: 2}\n--- !u!1102 &1104\nAnimatorState:\n  m_Name: Ghost\n  m_Speed: 1\n  m_Transitions: []\n  m_Motion: {fileID: 7400000, guid: 88888888888888888888888888888888, type: 2}\n--- !u!1101 &1101\nAnimatorStateTransition:\n  m_Conditions:\n  - m_ConditionMode: 1\n    m_ConditionEvent: moving\n    m_EventTreshold: 0\n  - m_ConditionMode: 3\n    m_ConditionEvent: bogus\n    m_EventTreshold: 0.5\n  m_DstState: {fileID: 1103}\n  m_IsExit: 0\n  m_HasExitTime: 0\n  m_ExitTime: 0.75\n  m_TransitionDuration: 0.1\n";
+
+#[test]
+fn animator_controller_reports_orphans_missing_motion_and_unknown_params() {
+    let dir = prefab_project();
+    put(
+        dir.path(),
+        "Assets/Anim/Visual.controller",
+        CONTROLLER.as_bytes(),
+    );
+    meta(
+        dir.path(),
+        "Assets/Anim/Visual.controller",
+        G_CONTROLLER,
+        "NativeFormatImporter:\n",
+    );
+    let index = ProjectIndex::build(dir.path()).unwrap();
+    let list = list_animators_with_index(dir.path(), &index);
+    assert_eq!(list.len(), 1);
+    let s = &list[0];
+    assert_eq!(
+        (
+            s.name.as_str(),
+            s.layer_count,
+            s.param_count,
+            s.state_count,
+            s.transition_count
+        ),
+        ("Visual", 1, 2, 3, 1)
+    );
+    assert_eq!((s.orphan_state_count, s.missing_motion_count), (1, 1));
+    let detail =
+        inspect_animator_with_index(dir.path(), &index, "Assets/Anim/Visual.controller").unwrap();
+    assert_eq!(detail.parameters[0].kind, "bool");
+    assert!(detail.parameters[0].default_bool);
+    assert_eq!(detail.parameters[1].default_float, 2.5);
+    let layer = &detail.layers[0];
+    assert_eq!(layer.default_state.as_deref(), Some("1102"));
+    let idle = &layer.states[0];
+    assert!(idle.is_default && !idle.is_orphan);
+    assert_eq!(idle.motion_path.as_deref(), Some("Assets/Anim/Run.anim"));
+    assert_eq!((idle.x, idle.y), (200.0, 10.0));
+    assert_eq!(idle.transitions[0].dst_state.as_deref(), Some("1103"));
+    assert_eq!(idle.transitions[0].conditions[0].mode, "if");
+    assert_eq!(idle.transitions[0].conditions[1].mode, "greater");
+    assert!(layer.states[2].is_orphan && layer.states[2].missing_motion);
+    let kinds: Vec<&str> = detail.issues.iter().map(|i| i.kind.as_str()).collect();
+    for kind in [
+        "orphan_state",
+        "missing_motion",
+        "unknown_param",
+        "dead_end_state",
+    ] {
+        assert!(kinds.contains(&kind), "{kind}");
+    }
+    assert!(inspect_animator_with_index(dir.path(), &index, "Assets/Anim/Run.anim").is_err());
+}
+
+const G_QUEST: &str = "cccc0000000000000000000000000001";
+
+fn quest(name: &str, id: &str, reward: u32, extra: &str) -> String {
+    format!("%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!114 &11400000\nMonoBehaviour:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 0}}\n  m_Enabled: 1\n  m_Script: {{fileID: 11500000, guid: aaaa0000000000000000000000000002, type: 3}}\n  m_Name: {name}\n  m_EditorClassIdentifier: \n  _id: {id}\n  reward: {reward}\n  steps:\n  - one\n  - two\n{extra}")
+}
+
+fn data_project() -> tempfile::TempDir {
+    let dir = prefab_project();
+    let r = dir.path();
+    let rows = [
+        ("A", "X", 10, ""),
+        ("B", "X", 10, ""),
+        ("C", "''", 10, ""),
+        (
+            "D",
+            "Y",
+            100,
+            "  icon: {fileID: 21300000, guid: 88888888888888888888888888888888, type: 3}\n",
+        ),
+    ];
+    for (i, (name, id, reward, extra)) in rows.iter().enumerate() {
+        let rel = format!("Assets/Data/{name}.asset");
+        put(r, &rel, quest(name, id, *reward, extra).as_bytes());
+        meta(
+            r,
+            &rel,
+            &format!("cccc000000000000000000000000010{i}"),
+            "NativeFormatImporter:\n",
+        );
+    }
+    let _ = G_QUEST;
+    dir
+}
+
+#[test]
+fn scriptable_table_groups_rows_columns_and_anomalies() {
+    let dir = data_project();
+    let index = ProjectIndex::build(dir.path()).unwrap();
+    let types = list_scriptable_types_with_index(dir.path(), &index);
+    assert_eq!(types.len(), 1);
+    assert_eq!(
+        (
+            types[0].script_name.as_str(),
+            types[0].count,
+            types[0].folders.as_slice()
+        ),
+        ("Move", 4, ["Assets/Data".to_string()].as_slice())
+    );
+    assert_eq!(
+        types[0].script_path.as_deref(),
+        Some("Assets/Scripts/Move.cs")
+    );
+    assert!(types[0].anomaly_count >= 5);
+    let table = inspect_scriptable_table_with_index(dir.path(), &index, "move").unwrap();
+    let by_guid =
+        inspect_scriptable_table_with_index(dir.path(), &index, &types[0].script_guid).unwrap();
+    assert_eq!(table.rows.len(), by_guid.rows.len());
+    let names: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
+    assert!(!names.contains(&"m_Script") && !names.contains(&"m_Enabled"));
+    let col = |n: &str| table.columns.iter().find(|c| c.name == n).unwrap();
+    assert_eq!(
+        (col("reward").kind.as_str(), col("reward").editable),
+        ("number", true)
+    );
+    assert_eq!(
+        (col("steps").kind.as_str(), col("steps").editable),
+        ("list", false)
+    );
+    assert_eq!(col("icon").kind, "ref");
+    let row = |n: &str| table.rows.iter().find(|r| r.name == n).unwrap();
+    assert_eq!(row("A").fields["reward"], "10");
+    assert_eq!(row("A").file_id, "11400000");
+    assert!(row("A")
+        .anomalies
+        .contains(&"duplicate_id:_id=X".to_string()));
+    assert!(row("C").anomalies.contains(&"empty_key:_id".to_string()));
+    assert!(row("D")
+        .anomalies
+        .iter()
+        .any(|a| a.starts_with("broken_ref:")));
+    assert!(row("D")
+        .anomalies
+        .iter()
+        .any(|a| a.starts_with("outlier:reward")));
+    assert!(row("B").anomalies.iter().all(|a| !a.starts_with("outlier")));
+    assert!(inspect_scriptable_table_with_index(dir.path(), &index, "Nope").is_err());
+}
+
+#[test]
+fn scriptable_patch_dry_run_apply_and_path_security() {
+    let dir = data_project();
+    let r = dir.path();
+    let before = fs::read_to_string(r.join("Assets/Data/A.asset")).unwrap();
+    let edit = [patch("11400000", "reward", "11")];
+    let dry = patch_scriptable(r, "Assets/Data/A.asset", &edit, true).unwrap();
+    assert!(dry.dry_run && dry.applied == 1 && dry.diff.contains("+  reward: 11"));
+    assert_eq!(
+        fs::read_to_string(r.join("Assets/Data/A.asset")).unwrap(),
+        before
+    );
+    let done = patch_scriptable(r, "Assets/Data/A.asset", &edit, false).unwrap();
+    assert_eq!(done.applied, 1);
+    assert_eq!(
+        fs::read_to_string(r.join("Assets/Data/A.asset")).unwrap(),
+        before.replace("reward: 10", "reward: 11")
+    );
+    assert!(patch_scriptable(
+        r,
+        "Assets/Data/A.asset",
+        &[patch("11400000", "steps", "x")],
+        true
+    )
+    .is_err());
+    assert!(patch_scriptable(
+        r,
+        "Assets/Data/A.asset",
+        &[patch("11400000", "reward", "abc")],
+        true
+    )
+    .is_err());
+    fs::write(r.join("outside.asset"), "x").unwrap();
+    for bad in [
+        "Assets/../outside.asset",
+        "../outside.asset",
+        "outside.asset",
+        "Assets/Prefabs/Hero.prefab",
+        "Assets/Data/missing.asset",
+        "/Assets/Data/A.asset",
+    ] {
+        assert!(patch_scriptable(r, bad, &edit, true).is_err(), "{bad}");
+    }
+}
+
+const TAG_MANAGER: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!78 &1\nTagManager:\n  serializedVersion: 3\n  tags:\n  - Enemy\n  layers:\n  - Default\n  - TransparentFX\n  -\n  m_SortingLayers:\n  - name: Default\n    uniqueID: 0\n    locked: 0\n  - name: Props\n    uniqueID: 3123456789\n    locked: 1\n  m_RenderingLayers:\n  - Default\n";
+
+const SCENE: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1 &1\nGameObject:\n  m_Name: A\n--- !u!1 &2\nGameObject:\n  m_Name: B\n--- !u!212 &3\nSpriteRenderer:\n  m_SortingLayerID: 3123456789\n--- !u!212 &4\nSpriteRenderer:\n  m_SortingLayerID: 0\n--- !u!212 &9\nSpriteRenderer:\n  m_SortingLayerID: -1171510507\n--- !u!483693784 &5\nTilemapRenderer:\n  m_SortingLayerID: 3123456789\n--- !u!114 &6\nMonoBehaviour:\n  m_Script: {fileID: 11500000, guid: 88888888888888888888888888888888, type: 3}\n--- !u!114 &7\nMonoBehaviour:\n  m_Script: {fileID: 11500000, guid: aaaa0000000000000000000000000002, type: 3}\n  m_LightType: 3\n--- !u!114 &8\nMonoBehaviour:\n  m_Script: {fileID: 0}\n";
+
+const LDTK: &str = r##"{"worldLayout":"Free","defaultGridSize":16,"externalLevels":false,"defs":{"layers":[{"identifier":"Entities","type":"Entities"}],"entities":[{"identifier":"Light"},{"identifier":"Door"}]},"levels":[{"identifier":"R1","uid":10,"worldX":0,"worldY":0,"pxWid":320,"pxHei":240,"__bgColor":"#112233","__neighbours":[{"dir":"e","levelUid":11}],"layerInstances":[{"entityInstances":[{"__identifier":"Light"},{"__identifier":"Door"}],"gridTiles":[{"px":[0,0]}]}]},{"identifier":"R2","uid":11,"worldX":320,"worldY":0,"pxWid":160,"pxHei":240,"__bgColor":null,"__neighbours":[],"layerInstances":null}]}"##;
+
+#[test]
+fn scenes_report_tag_manager_scene_usage_and_ldtk_levels() {
+    let dir = prefab_project();
+    let r = dir.path();
+    put(
+        r,
+        "ProjectSettings/TagManager.asset",
+        TAG_MANAGER.as_bytes(),
+    );
+    put(r, "Assets/Scenes/Main.unity", SCENE.as_bytes());
+    meta(r, "Assets/Scenes/Main.unity", G_SCENE, "DefaultImporter:\n");
+    put(r, "Assets/Maps/m.ldtk", LDTK.as_bytes());
+    meta(
+        r,
+        "Assets/Maps/m.ldtk",
+        "dddd0000000000000000000000000001",
+        "DefaultImporter:\n",
+    );
+    put(r, "Assets/Maps/bad.ldtk", b"{not json");
+    meta(
+        r,
+        "Assets/Maps/bad.ldtk",
+        "dddd0000000000000000000000000002",
+        "DefaultImporter:\n",
+    );
+    let report = inspect_scenes(r).unwrap();
+    let tm = &report.tag_manager;
+    assert_eq!(
+        (tm.tags.clone(), tm.layers.len()),
+        (vec!["Enemy".to_string()], 2)
+    );
+    assert_eq!(tm.sorting_layers[1].name, "Props");
+    assert_eq!(tm.sorting_layers[1].unique_id, "3123456789");
+    assert!(tm.sorting_layers[1].locked);
+    assert_eq!(report.scenes.len(), 1);
+    let scene = &report.scenes[0];
+    assert_eq!(
+        (
+            scene.game_object_count,
+            scene.sprite_renderer_count,
+            scene.tilemap_count
+        ),
+        (2, 3, 1)
+    );
+    assert_eq!((scene.light2d_count, scene.missing_script_count), (1, 2));
+    assert_eq!(scene.sorting_layer_usage["Props"], 3);
+    assert_eq!(scene.sorting_layer_usage["Default"], 1);
+    let bad = &report.ldtk_maps[0];
+    assert!(bad.path.ends_with("bad.ldtk") && bad.error.is_some());
+    let map = &report.ldtk_maps[1];
+    assert_eq!(
+        (
+            map.world_layout.as_deref(),
+            map.default_grid_size,
+            map.external_levels
+        ),
+        (Some("Free"), Some(16), false)
+    );
+    assert_eq!(map.layer_defs[0].kind, "Entities");
+    assert_eq!(map.entity_defs.len(), 2);
+    let (a, b) = (&map.levels[0], &map.levels[1]);
+    assert_eq!(
+        (a.uid, a.px_wid, a.entity_count, a.light_entity_count),
+        (10, 320, 2, 1)
+    );
+    assert_eq!(a.neighbours, [11]);
+    assert_eq!(a.bg_color.as_deref(), Some("#112233"));
+    assert_eq!(
+        (b.world_x, b.entity_count, b.bg_color.clone()),
+        (320, 0, None)
+    );
+}

@@ -112,7 +112,7 @@ fn patch_route_dry_run_keeps_cache_and_apply_invalidates_it() {
         "patches": [{ "file_id": "10", "property_path": "m_Name", "value": "Zed" }],
         "dry_run": true,
     });
-    let RunFilesReply::Json(status, value) = patch_reply(root, &body) else {
+    let RunFilesReply::Json(status, value) = patch_reply(root, &body, patch_prefab) else {
         panic!()
     };
     assert_eq!((status, value["applied"].as_u64()), (200, Some(1)));
@@ -122,16 +122,18 @@ fn patch_route_dry_run_keeps_cache_and_apply_invalidates_it() {
         .contains("m_Name: Hero"));
     assert_eq!(names(root), ["Hero"]);
     body["dry_run"] = json!(false);
-    patch_reply(root, &body);
+    patch_reply(root, &body, patch_prefab);
     assert_eq!(names(root), ["Zed"]);
     let RunFilesReply::Json(status, _) = patch_reply(
         root,
         &json!({ "path": "Assets/../x.prefab", "patches": [] }),
+        patch_prefab,
     ) else {
         panic!()
     };
     assert_eq!(status, 400);
-    let RunFilesReply::Json(status, _) = patch_reply(root, &json!({ "nope": 1 })) else {
+    let RunFilesReply::Json(status, _) = patch_reply(root, &json!({ "nope": 1 }), patch_prefab)
+    else {
         panic!()
     };
     assert_eq!(status, 400);
@@ -142,6 +144,57 @@ fn only_inspection_routes_match() {
     assert!(is_inspect_route(&["unity", "prefabs"]));
     assert!(is_inspect_route(&["unity", "prefab", "patch"]));
     assert!(is_inspect_route(&["unity", "anim"]));
+    for route in [
+        &["unity", "animators"][..],
+        &["unity", "animator"],
+        &["unity", "scriptables"],
+        &["unity", "scriptables", "table"],
+        &["unity", "scriptable", "patch"],
+        &["unity", "scenes"],
+    ] {
+        assert!(is_inspect_route(route), "{route:?}");
+    }
+    assert!(!is_inspect_route(&["unity", "scenes", "patch"]));
+    assert!(!is_inspect_route(&["unity", "scriptable"]));
     assert!(!is_inspect_route(&["unity", "status"]));
     assert!(!is_inspect_route(&["unity", "anim", "patch"]));
+}
+
+#[test]
+fn scriptable_patch_route_confines_to_assets_and_invalidates_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("Assets")).unwrap();
+    std::fs::write(
+        root.join("Assets/Q.asset"),
+        "%YAML 1.1\n--- !u!114 &11400000\nMonoBehaviour:\n  m_Script: {fileID: 11500000, guid: aaaa0000000000000000000000000002, type: 3}\n  m_Name: Q\n  reward: 5\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Assets/Q.asset.meta"),
+        "guid: aaaa0000000000000000000000000001\n",
+    )
+    .unwrap();
+    let mut body = json!({
+        "path": "Assets/Q.asset",
+        "patches": [{ "file_id": "11400000", "property_path": "reward", "value": "9" }],
+        "dry_run": true,
+    });
+    let RunFilesReply::Json(status, value) = patch_reply(root, &body, patch_scriptable) else {
+        panic!()
+    };
+    assert_eq!((status, value["applied"].as_u64()), (200, Some(1)));
+    assert!(std::fs::read_to_string(root.join("Assets/Q.asset"))
+        .unwrap()
+        .contains("reward: 5"));
+    body["dry_run"] = json!(false);
+    patch_reply(root, &body, patch_scriptable);
+    assert!(std::fs::read_to_string(root.join("Assets/Q.asset"))
+        .unwrap()
+        .contains("reward: 9"));
+    body["path"] = json!("Assets/Q.prefab");
+    let RunFilesReply::Json(status, _) = patch_reply(root, &body, patch_scriptable) else {
+        panic!()
+    };
+    assert_eq!(status, 400);
 }

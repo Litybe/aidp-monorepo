@@ -211,3 +211,162 @@ export interface AnimDetail {
   events: AnimEvent[]
   collider_curves: AnimFloatCurve[]
 }
+
+export type AnimatorParamKind = 'float' | 'int' | 'bool' | 'trigger' | 'unknown'
+export type AnimatorMode = 'if' | 'if_not' | 'greater' | 'less' | 'equals' | 'not_equals' | 'unknown'
+
+export interface AnimatorSummary {
+  path: string
+  guid: string
+  name: string
+  layer_count: number
+  param_count: number
+  state_count: number
+  transition_count: number
+  orphan_state_count: number
+  missing_motion_count: number
+  size_bytes: number
+}
+
+export interface AnimatorParam {
+  name: string
+  kind: AnimatorParamKind
+  default_float: number
+  default_int: number
+  default_bool: boolean
+}
+
+export interface AnimatorCondition {
+  parameter: string
+  mode: AnimatorMode
+  threshold: number
+}
+
+export interface AnimatorTransition {
+  file_id: string
+  src_state: string | null
+  dst_state: string | null
+  is_exit: boolean
+  has_exit_time: boolean
+  exit_time: number
+  duration: number
+  conditions: AnimatorCondition[]
+}
+
+export interface AnimatorState {
+  file_id: string
+  name: string
+  speed: number
+  x: number
+  y: number
+  motion_path: string | null
+  motion_guid: string | null
+  is_default: boolean
+  is_orphan: boolean
+  missing_motion: boolean
+  transitions: AnimatorTransition[]
+}
+
+export interface AnimatorLayer {
+  name: string
+  default_state: string | null
+  states: AnimatorState[]
+  any_state_transitions: AnimatorTransition[]
+}
+
+export interface AnimatorIssue {
+  kind: 'orphan_state' | 'missing_motion' | 'unknown_param' | 'dead_end_state'
+  layer: string
+  state: string | null
+  message: string
+}
+
+export interface AnimatorDetail {
+  path: string
+  guid: string
+  name: string
+  parameters: AnimatorParam[]
+  layers: AnimatorLayer[]
+  issues: AnimatorIssue[]
+}
+
+export interface ScriptableTypeSummary {
+  script_guid: string
+  script_name: string
+  script_path: string | null
+  count: number
+  folders: string[]
+  anomaly_count: number
+}
+
+export interface ScriptableColumn {
+  name: string
+  kind: 'string' | 'number' | 'bool' | 'ref' | 'list'
+  editable: boolean
+}
+
+export interface ScriptableRow {
+  path: string
+  guid: string
+  name: string
+  file_id: string
+  fields: Record<string, string>
+  anomalies: string[]
+}
+
+export interface ScriptableTable {
+  script_guid: string
+  script_name: string
+  script_path: string | null
+  columns: ScriptableColumn[]
+  rows: ScriptableRow[]
+}
+
+export interface SortingLayer {
+  name: string
+  unique_id: string
+  locked: boolean
+}
+
+export interface SceneSummary {
+  path: string
+  guid: string
+  size_bytes: number
+  game_object_count: number
+  sprite_renderer_count: number
+  tilemap_count: number
+  light2d_count: number
+  missing_script_count: number
+  sorting_layer_usage: Record<string, number>
+}
+
+export interface LdtkLevel {
+  identifier: string
+  uid: number
+  world_x: number
+  world_y: number
+  px_wid: number
+  px_hei: number
+  bg_color: string | null
+  neighbours: number[]
+  entity_count: number
+  light_entity_count: number
+}
+
+export interface LdtkMap {
+  path: string
+  size_bytes: number
+  world_layout: string | null
+  default_grid_size: number | null
+  external_levels: boolean
+  layer_defs: { identifier: string; type: string }[]
+  entity_defs: { identifier: string }[]
+  levels: LdtkLevel[]
+  error: string | null
+}
+
+export interface ScenesReport {
+  tag_manager: { tags: string[]; layers: string[]; sorting_layers: SortingLayer[]; rendering_layers: string[] }
+  scenes: SceneSummary[]
+  ldtk_maps: LdtkMap[]
+}

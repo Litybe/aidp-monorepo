@@ -4,7 +4,7 @@ import type { TestMode, TestRunReply } from './testRun'
 import { f2Keys } from '../../api/f2Keys'
 import { apiGet } from '../../api/client'
 import { authFetch } from '../../api/auth'
-import type { AnimDetail, AnimSummary, AudioClip, PrefabDetail, PrefabFieldPatch, PrefabPatchResult, PrefabSummary, SpriteInfo, UnityAssetDeps, UnityHealthReport } from './inspectTypes'
+import type { AnimatorDetail, AnimatorSummary, AnimDetail, AnimSummary, AudioClip, PrefabDetail, PrefabFieldPatch, PrefabPatchResult, PrefabSummary, ScenesReport, ScriptableTable, ScriptableTypeSummary, SpriteInfo, UnityAssetDeps, UnityHealthReport } from './inspectTypes'
 import { apiSend, retryOptional } from '../../api/send'
 import type { UnityConsoleResponse } from '../../api/generated/UnityConsoleResponse'
 import type { UnityCaptures, UnityStatus } from '../../api/types/unity'
@@ -106,11 +106,11 @@ export function unitySummary(status: UnityStatus): { text: string; tone: 'ok' | 
 }
 
 /** `GET /api/unity/<kind>`: a static inspection of the project's `Assets/`; read once, refreshed on demand. */
-function useInspection<T>(kind: string, extra = '', enabled = true) {
+function useInspection<T>(kind: string, extra = '', enabled = true, key = 'path') {
   const { project, ready } = useActiveProjectParam()
   const params = new URLSearchParams()
   if (project) params.set('project', project)
-  if (extra) params.set('path', extra)
+  if (extra) params.set(key, extra)
   const qs = params.toString()
   return useQuery({
     queryKey: f2Keys.unityInspect(kind, project, extra),
@@ -129,15 +129,19 @@ export const useUnityDeps = (path: string | null) => useInspection<UnityAssetDep
 export const useUnityPrefabs = () => useInspection<PrefabSummary[]>('prefabs')
 export const useUnityPrefab = (path: string | null) => useInspection<PrefabDetail>('prefab', path ?? '', path !== null)
 export const useUnityAnims = () => useInspection<AnimSummary[]>('anims')
+export const useUnityAnimators = () => useInspection<AnimatorSummary[]>('animators')
+export const useUnityAnimator = (path: string | null) => useInspection<AnimatorDetail>('animator', path ?? '', path !== null)
+export const useUnityScriptables = () => useInspection<ScriptableTypeSummary[]>('scriptables')
+export const useUnityScriptableTable = (script: string | null) => useInspection<ScriptableTable>('scriptables/table', script ?? '', script !== null, 'script')
+export const useUnityScenes = () => useInspection<ScenesReport>('scenes')
 export const useUnityAnim = (path: string | null) => useInspection<AnimDetail>('anim', path ?? '', path !== null)
 
-/** `POST /api/unity/prefab/patch`: `dryRun` returns the diff only; a real patch refreshes the inspections. */
-export function usePatchPrefab() {
+function usePatchAt(route: string) {
   const { project } = useActiveProjectParam()
   const client = useQueryClient()
   return useMutation({
     mutationFn: (input: { path: string; patches: PrefabFieldPatch[]; dryRun: boolean }) =>
-      apiSend<PrefabPatchResult>('POST', '/unity/prefab/patch', {
+      apiSend<PrefabPatchResult>('POST', route, {
         ...(project ? { project } : {}),
         path: input.path,
         patches: input.patches,
@@ -148,6 +152,12 @@ export function usePatchPrefab() {
     },
   })
 }
+
+/** `POST /api/unity/prefab/patch`: `dryRun` returns the diff only; a real patch refreshes the inspections. */
+export const usePatchPrefab = () => usePatchAt('/unity/prefab/patch')
+
+/** `POST /api/unity/scriptable/patch`: same contract for `.asset` ScriptableObjects. */
+export const usePatchScriptable = () => usePatchAt('/unity/scriptable/patch')
 
 /** URL of a media file under `Assets/` (`GET /api/unity/file`), for `<img src>` or `authFetch`. */
 export function unityFileUrl(project: string | null, path: string): string {

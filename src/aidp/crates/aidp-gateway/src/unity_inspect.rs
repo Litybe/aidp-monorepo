@@ -1,5 +1,6 @@
 //! Static inspection of a project's `Assets/`: `GET /api/unity/{health,deps,sprites,audio,prefabs,prefab,anims,anim}`,
-//! `POST /api/unity/prefab/patch` and
+//! `animators`, `animator`, `scriptables`, `scriptables/table`, `scenes`,
+//! `POST /api/unity/prefab/patch`, `POST /api/unity/scriptable/patch` and
 //! `GET /api/unity/file?path=Assets/...`, which serves one media file confined to `Assets/`.
 
 use crate::http::App;
@@ -8,9 +9,11 @@ use crate::models::static_file::StaticFile;
 use crate::run_files::{RunFilesReply, MAX_FILE_BYTES};
 use crate::unity_routes::resolve_project;
 use aidp_unity::inspect::{
-    inspect_anim, inspect_audio_with_index, inspect_dependencies_with_index,
-    inspect_health_with_index, inspect_prefab, inspect_sprites_with_index, list_anims,
-    list_prefabs, patch_prefab, PrefabFieldPatch, ProjectIndex,
+    inspect_anim, inspect_animator_with_index, inspect_audio_with_index,
+    inspect_dependencies_with_index, inspect_health_with_index, inspect_prefab,
+    inspect_scenes_with_index, inspect_scriptable_table_with_index, inspect_sprites_with_index,
+    list_animators_with_index, list_anims, list_prefabs, list_scriptable_types_with_index,
+    patch_prefab, patch_scriptable, PrefabFieldPatch, PrefabPatchResult, ProjectIndex,
 };
 use aidp_unity::UnityError;
 use serde::Serialize;
@@ -25,6 +28,7 @@ const API_PREFIX: &str = "/api";
 const UNITY_SEGMENT: &str = "unity";
 const QUERY_PROJECT: &str = "project";
 const QUERY_PATH: &str = "path";
+const QUERY_SCRIPT: &str = "script";
 const ASSETS_DIR: &str = "Assets";
 const STATUS_OK: u16 = 200;
 const STATUS_BAD_REQUEST: u16 = 400;
@@ -165,14 +169,16 @@ struct PatchBody {
     dry_run: bool,
 }
 
-fn patch_reply(root: &Path, body: &Value) -> RunFilesReply {
+type Patcher = fn(&Path, &str, &[PrefabFieldPatch], bool) -> Result<PrefabPatchResult, UnityError>;
+
+fn patch_reply(root: &Path, body: &Value, patcher: Patcher) -> RunFilesReply {
     let request: PatchBody = match serde_json::from_value(body.clone()) {
         Ok(request) => request,
         Err(error) => {
             return RunFilesReply::Json(STATUS_BAD_REQUEST, json!({ "error": error.to_string() }))
         }
     };
-    let result = patch_prefab(root, &request.path, &request.patches, request.dry_run);
+    let result = patcher(root, &request.path, &request.patches, request.dry_run);
     if matches!(&result, Ok(done) if !request.dry_run && done.applied > 0) {
         invalidate_index(root);
     }
@@ -193,7 +199,12 @@ fn is_inspect_route(segments: &[&str]) -> bool {
                 | "prefab"
                 | "anims"
                 | "anim"
-        ] | [UNITY_SEGMENT, "prefab", "patch"]
+                | "animators"
+                | "animator"
+                | "scriptables"
+                | "scenes"
+        ] | [UNITY_SEGMENT, "prefab" | "scriptable", "patch"]
+            | [UNITY_SEGMENT, "scriptables", "table"]
     )
 }
 
@@ -228,12 +239,31 @@ pub fn handle(
     };
     let root = Path::new(project.checkout_path());
     if is_patch {
-        return Some(patch_reply(root, body));
+        let patcher: Patcher = if segments[1] == "scriptable" {
+            patch_scriptable
+        } else {
+            patch_prefab
+        };
+        return Some(patch_reply(root, body, patcher));
     }
     let asset = query.get(QUERY_PATH).map_or("", String::as_str);
     let refresh = query.contains_key(QUERY_REFRESH);
     let indexed = || cached_index(root, refresh);
+    let script = query.get(QUERY_SCRIPT).map_or("", String::as_str);
+    if segments.get(2) == Some(&"table") {
+        return Some(json_reply(indexed().and_then(|index| {
+            inspect_scriptable_table_with_index(root, &index, script)
+        })));
+    }
     Some(match segments[1] {
+        "animators" => json_reply(indexed().map(|index| list_animators_with_index(root, &index))),
+        "animator" => {
+            json_reply(indexed().and_then(|index| inspect_animator_with_index(root, &index, asset)))
+        }
+        "scriptables" => {
+            json_reply(indexed().map(|index| list_scriptable_types_with_index(root, &index)))
+        }
+        "scenes" => json_reply(indexed().and_then(|index| inspect_scenes_with_index(root, &index))),
         "health" => json_reply(indexed().map(|index| inspect_health_with_index(root, &index))),
         "sprites" => json_reply(indexed().map(|index| inspect_sprites_with_index(&index))),
         "audio" => json_reply(indexed().map(|index| inspect_audio_with_index(&index))),

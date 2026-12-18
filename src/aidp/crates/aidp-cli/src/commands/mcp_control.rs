@@ -185,9 +185,15 @@ impl McpControlServer<'_> {
             TOOL_UNITY_AUDIO => self.unity(UNITY_AUDIO_PATH, arguments, false),
             TOOL_UNITY_PREFABS => self.unity(UNITY_PREFABS_PATH, arguments, false),
             TOOL_UNITY_PREFAB_INSPECT => self.unity(UNITY_PREFAB_PATH, arguments, true),
-            TOOL_UNITY_PREFAB_PATCH => self.prefab_patch(arguments),
+            TOOL_UNITY_PREFAB_PATCH => self.patch(UNITY_PREFAB_PATCH_PATH, arguments),
             TOOL_UNITY_ANIMS => self.unity(UNITY_ANIMS_PATH, arguments, false),
             TOOL_UNITY_ANIM_INSPECT => self.unity(UNITY_ANIM_PATH, arguments, true),
+            TOOL_UNITY_ANIMATORS => self.unity(UNITY_ANIMATORS_PATH, arguments, false),
+            TOOL_UNITY_ANIMATOR_INSPECT => self.unity(UNITY_ANIMATOR_PATH, arguments, true),
+            TOOL_UNITY_SCRIPTABLES => self.unity(UNITY_SCRIPTABLES_PATH, arguments, false),
+            TOOL_UNITY_SCRIPTABLE_TABLE => self.scriptable_table(arguments),
+            TOOL_UNITY_SCRIPTABLE_PATCH => self.patch(UNITY_SCRIPTABLE_PATCH_PATH, arguments),
+            TOOL_UNITY_SCENES => self.unity(UNITY_SCENES_PATH, arguments, false),
             _ => Err(UNKNOWN_TOOL.to_string()),
         }
     }
@@ -211,7 +217,18 @@ impl McpControlServer<'_> {
         self.fetch(request)
     }
 
-    fn prefab_patch(&self, arguments: &ControlArguments) -> Result<Value, String> {
+    fn scriptable_table(&self, arguments: &ControlArguments) -> Result<Value, String> {
+        let mut request = get(UNITY_SCRIPTABLE_TABLE_PATH);
+        if let Some(project) = arguments.project.as_deref().filter(|p| !p.is_empty()) {
+            request.query.push(("project", project.to_string()));
+        }
+        request
+            .query
+            .push(("script", required(&arguments.script, "script")?.to_string()));
+        self.fetch(request)
+    }
+
+    fn patch(&self, route: &str, arguments: &ControlArguments) -> Result<Value, String> {
         let patches = arguments
             .patches
             .as_ref()
@@ -225,7 +242,7 @@ impl McpControlServer<'_> {
         if let Some(project) = arguments.project.as_deref().filter(|p| !p.is_empty()) {
             body["project"] = json!(project);
         }
-        self.fetch(post(UNITY_PREFAB_PATCH_PATH, body))
+        self.fetch(post(route, body))
     }
 
     fn start_session(&self, arguments: &ControlArguments) -> Result<Value, String> {

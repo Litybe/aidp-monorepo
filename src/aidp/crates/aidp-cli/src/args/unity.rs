@@ -139,6 +139,66 @@ pub enum UnityOp {
         #[arg(long, value_name = "ASSET")]
         path: String,
     },
+    /// Animator controllers with state, parameter, orphan and missing motion counts. Prints JSON.
+    Animators {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+    },
+    /// One animator controller: parameters, layers, states, transitions, issues. Prints JSON.
+    Animator {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Controller path under the project, for example Assets/Animations/Player.controller.
+        #[arg(long, value_name = "ASSET")]
+        path: String,
+    },
+    /// ScriptableObject types (`.asset` MonoBehaviours grouped by script) with counts and anomalies. Prints JSON.
+    Scriptables {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+    },
+    /// The data table of one ScriptableObject type: columns, rows, anomalies. Prints JSON.
+    ScriptableTable {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Script GUID or script name (case-insensitive).
+        #[arg(long, value_name = "GUID_OR_NAME")]
+        script: String,
+    },
+    /// Edit `.asset` fields as a surgical text patch. Prints JSON with the diff.
+    ScriptablePatch {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Asset path under the project, for example Assets/Data/Quest.asset.
+        #[arg(long, value_name = "ASSET")]
+        path: String,
+        /// fileID of the MonoBehaviour block (with --property and --value).
+        #[arg(long, value_name = "ID", requires_all = ["property", "value"])]
+        file_id: Option<String>,
+        /// Field name, for example reward.
+        #[arg(long, value_name = "FIELD")]
+        property: Option<String>,
+        /// New value.
+        #[arg(long, value_name = "VALUE", allow_hyphen_values = true)]
+        value: Option<String>,
+        /// JSON array of {file_id, property_path, value}, instead of the three flags above.
+        #[arg(long, value_name = "JSON", conflicts_with = "file_id")]
+        patches_json: Option<String>,
+        /// Print the diff without writing the file.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Sorting layers, `.unity` scenes (renderers, Light2D, missing scripts) and `.ldtk` maps. Prints JSON.
+    Scenes {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+    },
     /// Sync the Editor checkout on a ref: discard the Editor noise, check out and pull, refresh the open editor. Prints the JSON report; exit 1 when not passed.
     Sync {
         /// Unity project root.

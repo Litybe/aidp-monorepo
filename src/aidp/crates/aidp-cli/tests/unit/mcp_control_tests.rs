@@ -79,6 +79,12 @@ fn tools_list_has_every_tool_with_an_object_schema() {
             "unity_prefab_patch",
             "unity_anims",
             "unity_anim_inspect",
+            "unity_animators",
+            "unity_animator_inspect",
+            "unity_scriptables",
+            "unity_scriptable_table",
+            "unity_scriptable_patch",
+            "unity_scenes",
         ]
     );
     for tool in tools {
@@ -269,6 +275,10 @@ fn unity_prefab_and_anim_tools_hit_their_routes() {
         ("unity_prefab_inspect", "/api/unity/prefab"),
         ("unity_anims", "/api/unity/anims"),
         ("unity_anim_inspect", "/api/unity/anim"),
+        ("unity_animators", "/api/unity/animators"),
+        ("unity_animator_inspect", "/api/unity/animator"),
+        ("unity_scriptables", "/api/unity/scriptables"),
+        ("unity_scenes", "/api/unity/scenes"),
     ] {
         let reply = call(
             &backend,
@@ -307,6 +317,44 @@ fn unity_prefab_patch_posts_the_patches_and_requires_them() {
         &backend,
         "unity_prefab_patch",
         json!({ "path": "Assets/a.prefab" }),
+    );
+    assert_eq!(none["result"]["isError"], true);
+}
+
+#[test]
+fn unity_scriptable_table_needs_a_script_and_patch_posts_to_its_route() {
+    let backend = fake(vec![]);
+    let reply = call(
+        &backend,
+        "unity_scriptable_table",
+        json!({ "project": "px", "script": "QuestDef" }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        (seen.method, seen.path.as_str()),
+        ("GET", "/api/unity/scriptables/table")
+    );
+    assert!(seen.query.contains(&("script", "QuestDef".to_string())));
+    let missing = call(&backend, "unity_scriptable_table", json!({}));
+    assert_eq!(missing["result"]["isError"], true);
+    let patches = json!([{ "file_id": "1", "property_path": "reward", "value": "9" }]);
+    let reply = call(
+        &backend,
+        "unity_scriptable_patch",
+        json!({ "path": "Assets/a.asset", "patches": patches, "dry_run": true }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        (seen.method, seen.path.as_str()),
+        ("POST", "/api/unity/scriptable/patch")
+    );
+    assert_eq!(seen.body.unwrap()["dry_run"], true);
+    let none = call(
+        &backend,
+        "unity_scriptable_patch",
+        json!({ "path": "Assets/a.asset" }),
     );
     assert_eq!(none["result"]["isError"], true);
 }

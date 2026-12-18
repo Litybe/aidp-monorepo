@@ -1,14 +1,22 @@
 //! Static inspection of a Unity project's `Assets/`: GUID index, references, import settings.
 //! Feeds `aidp unity health|deps|sprites|audio` and the `/api/unity/{health,deps,sprites,audio}` routes.
 
+mod animators;
 mod anims;
 mod audio;
 mod health;
 mod prefab_patch;
 mod prefabs;
+mod scenes;
+mod scriptables;
 mod sprites;
 mod units;
 
+pub use animators::{
+    inspect_animator_with_index, list_animators, list_animators_with_index, AnimatorCondition,
+    AnimatorDetail, AnimatorIssue, AnimatorLayer, AnimatorParam, AnimatorState, AnimatorSummary,
+    AnimatorTransition,
+};
 pub use anims::{
     inspect_anim, list_anims, AnimDetail, AnimEvent, AnimFloatCurve, AnimFrame, AnimSummary,
 };
@@ -22,6 +30,14 @@ pub use prefab_patch::{patch_prefab, PrefabFieldPatch, PrefabPatchResult};
 pub use prefabs::{
     inspect_prefab, list_prefabs, PrefabComponent, PrefabDetail, PrefabField, PrefabGizmo2D,
     PrefabNode, PrefabOverride, PrefabSummary,
+};
+pub use scenes::{
+    inspect_scenes, inspect_scenes_with_index, LdtkEntityDef, LdtkLayerDef, LdtkLevelSummary,
+    LdtkMap, SceneSummary, ScenesReport, SortingLayer, TagManager,
+};
+pub use scriptables::{
+    inspect_scriptable_table_with_index, list_scriptable_types_with_index, patch_scriptable,
+    ScriptableColumn, ScriptableRow, ScriptableTable, ScriptableTypeSummary,
 };
 pub use sprites::{
     inspect_sprites, inspect_sprites_with_index, read_sprite_sheet, Rect, SpriteInfo, SpriteRef,
