@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import mermaid from 'mermaid'
 import { CODE_ARTIFACT_MIN_LINES, isLocalPath, isShellLang, Markdown, MARKDOWN_MAX_CHARS, OpenLocalFileContext, parseMarkdown, renderInline, RunCommandContext } from './markdown'
+
+vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: vi.fn(() => Promise.resolve({ svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>ok</text></svg>' })) } }))
 
 function hrefs(text: string): string[] {
   const { container } = render(<p>{renderInline(text)}</p>)
@@ -223,5 +226,91 @@ describe('9.3 streaming', () => {
     expect(screen.getByRole('button', { name: 'Ouvrir' })).toBeDefined()
     rerender(<Markdown source={source} chat />)
     await waitFor(() => expect(container.querySelector('pre span')).not.toBeNull())
+  })
+})
+
+describe('4.3 undecodable path', () => {
+  it('keeps a literal % without throwing', () => {
+    const open = vi.fn()
+    render(
+      <OpenLocalFileContext.Provider value={open}>
+        <p>{renderInline('[100%.txt](/home/u/100%.txt)')}</p>
+      </OpenLocalFileContext.Provider>,
+    )
+    fireEvent.click(screen.getByTitle("Ouvrir l'aperçu"))
+    expect(open).toHaveBeenCalledWith('/home/u/100%.txt')
+  })
+})
+
+describe('1.4 math', () => {
+  it('keeps currencies as text and renders real inline math', async () => {
+    const { container } = render(<p>{renderInline('coûte $5, ou $10 et $20, soit $100 ; mais $x^2$ oui')}</p>)
+    expect(container.textContent).toContain('$5, ou $10 et $20, soit $100')
+    await waitFor(() => expect(container.querySelectorAll('.katex')).toHaveLength(1))
+    expect(container.querySelector('code')).toBeNull()
+  })
+  it('parses single and multi-line $$ blocks and fenced math', async () => {
+    expect(parseMarkdown('$$a+b$$').map((b) => (b.type === 'math' ? b.text : b.type))).toEqual(['a+b'])
+    expect(parseMarkdown(['$$', 'x = 1', '$$'].join(NL))[0]).toMatchObject({ type: 'math', text: 'x = 1' })
+    expect(parseMarkdown('$$ ouvert sans fin').map((b) => b.type)).toEqual(['paragraph'])
+    const container = md('$$\\frac{a}{b}$$', '', '```latex', 'E=mc^2', '```')
+    await waitFor(() => expect(container.querySelectorAll('.katex-display')).toHaveLength(2))
+    expect(container.querySelectorAll('.overflow-x-auto.text-center')).toHaveLength(2)
+  })
+  it('shows the raw source while streaming', () => {
+    const { container } = render(<Markdown source="$$x^2$$" chat streaming />)
+    expect(container.querySelector('pre')?.textContent).toBe('x^2')
+    expect(container.querySelector('.katex')).toBeNull()
+  })
+})
+
+describe('1.7 mermaid and svg', () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() })
+  const dangerous = '<svg width="10"><script>alert(1)</script></svg>'
+  it('renders a mermaid preview as an <img>, toggles to source', async () => {
+    const container = md('```mermaid', 'graph TD; A-->B', '```')
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:x'))
+    expect(container.querySelector('svg:not(button svg), script')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    expect(container.querySelector('pre')?.textContent).toBe('graph TD; A-->B')
+    expect(container.querySelector('img')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Aperçu' }))
+    fireEvent.click(await screen.findByTitle('Agrandir'))
+    expect(screen.getByRole('dialog')).toBeDefined()
+  })
+  it('shows raw source and « En cours… » while streaming', () => {
+    const { container } = render(<Markdown source={['```mermaid', 'graph TD; A-->B', '```'].join(NL)} chat streaming />)
+    expect(screen.getByText('En cours…')).toBeDefined()
+    expect(container.querySelector('pre')?.textContent).toBe('graph TD; A-->B')
+    expect(screen.queryByRole('button', { name: 'Aperçu' })).toBeNull()
+  })
+  it('falls back to the source when mermaid rejects', async () => {
+    vi.mocked(mermaid.render).mockRejectedValueOnce(new Error('Parse error'))
+    const container = md('```mermaid', 'nope', '```')
+    expect(await screen.findByText('Rendu impossible — source affichée')).toBeDefined()
+    expect(container.querySelector('pre')?.textContent).toBe('nope')
+    expect(container.querySelector('img')).toBeNull()
+  })
+  it('previews a short svg inline (never as markup) and folds a long one', async () => {
+    const short = md('```svg', dangerous, '```')
+    await waitFor(() => expect(short.querySelector('img')).not.toBeNull())
+    expect(short.querySelector('script')).toBeNull()
+    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/svg+xml;charset=utf-8' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    expect(short.querySelector('pre')?.textContent).toBe(dangerous)
+    expect(screen.queryByRole('button', { name: 'Ouvrir' })).toBeNull()
+  })
+  it('folds a long svg into a card', async () => {
+    const body = Array.from({ length: CODE_ARTIFACT_MIN_LINES }, (_, row) => `<rect x="${row}"/>`)
+    const container = md('```svg', '<svg>', ...body, '</svg>', '```')
+    expect(container.querySelector('pre, img')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir' }))
+    await waitFor(() => expect(container.querySelector('img')).not.toBeNull())
+    expect(screen.getByRole('button', { name: 'Replier' })).toBeDefined()
+  })
+  it('leaves mermaid and svg fences raw outside chat', () => {
+    const { container } = render(<Markdown source={['```mermaid', 'graph TD', '```'].join(NL)} />)
+    expect(container.querySelector('pre')?.textContent).toBe('graph TD')
+    expect(screen.queryByRole('button')).toBeNull()
   })
 })

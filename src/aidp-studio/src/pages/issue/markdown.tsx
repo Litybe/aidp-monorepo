@@ -3,6 +3,8 @@ import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { SBTN_GHOST, SBTN_ICON } from '../../components/ui/classes'
 import { extensionOf, highlight } from './codeHighlight'
+import { DiagramBlock, download } from './diagramView'
+import { MathView } from './mathRender'
 import { detailsBlockEnd, hasHtmlTag, renderHtml } from './safeHtml'
 
 /** Artefacts above this size are folded behind a card and shown as plain text: a light renderer is for notes, not megabytes. */
@@ -12,7 +14,8 @@ export const CODE_ARTIFACT_MIN_LINES = 48
 export const CODE_ARTIFACT_MIN_CHARS = 3000
 
 /** Order matters: `***`, then `**`, then `*`. */
-const INLINE = /(!\[[^\]]*\]\([^\s)]+\)|`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\s][^*]*\*|\[[^\]]+\]\([^\s)]+\)|https?:\/\/[^\s<>`]+)/g
+/** `$x$` math: the opening `$` is not followed by a space, the closing one not preceded by a space nor followed by a digit (so `$5 et $10` stays text). */
+const INLINE = /(\$(?=[^\s$])(?:[^$\n\\]|\\.)*?(?<=[^\s\\])\$(?!\d)|!\[[^\]]*\]\([^\s)]+\)|`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\s][^*]*\*|\[[^\]]+\]\([^\s)]+\)|https?:\/\/[^\s<>`]+)/g
 const HTTP = /^https?:\/\//i
 /** A repo-relative file (`src/foo/bar.ts`, `bar.ts:42`): no scheme, an extension, an optional line. */
 const RELATIVE_FILE = /^(?![a-zA-Z][a-zA-Z0-9+.-]*:)[\w@.\-/\\]+\.[A-Za-z0-9]+(?::\d+)?$/
@@ -32,7 +35,12 @@ function localFileOf(url: string): string | null {
     path = path.replace(/^file:\/\/\/?/i, '')
     if (!/^[a-zA-Z]:/.test(path)) path = `/${path}`
   } else if (!isLocalPath(path) && !RELATIVE_FILE.test(path)) return null
-  return decodeURI(path).replace(/(?::\d+)+$|#L\d+.*$/, '')
+  try {
+    path = decodeURI(path)
+  } catch {
+    /* garder brut */
+  }
+  return path.replace(/(?::\d+)+$|#L\d+.*$/, '')
 }
 
 function LocalFile({ path, label }: { path: string; label: ReactNode }) {
@@ -69,6 +77,7 @@ function RemoteImage({ alt, src }: { alt: string; src: string }) {
 /** Markdown inline syntax only (no HTML tags). */
 function renderMarkdownInline(text: string): ReactNode[] {
   return text.split(INLINE).map((part, index) => {
+    if (index % 2 === 1 && part.length > 2 && part.startsWith('$') && part.endsWith('$')) return <MathView key={index} expr={part.slice(1, -1)} display={false} />
     const image = /^!\[([^\]]*)\]\(([^\s)]+)\)$/.exec(part)
     if (image && isLocalPath(image[2] ?? '')) return <Fragment key={index} />
     if (image && HTTP.test(image[2] ?? '')) return <RemoteImage key={index} alt={image[1] ?? ''} src={image[2] ?? ''} />
@@ -134,6 +143,7 @@ type Block =
   | { type: 'quote'; text: string }
   | { type: 'alert'; kind: AlertKind; text: string }
   | { type: 'table'; head: string[]; align: Align[]; rows: string[][] }
+  | { type: 'math'; text: string }
   | { type: 'html'; text: string }
   | { type: 'paragraph'; text: string }
 
@@ -175,6 +185,17 @@ export function parseMarkdown(source: string): Block[] {
       index += 1
       blocks.push({ type: 'code', text: body.join('\n'), ...(lang ? { lang } : {}) })
       continue
+    }
+    if (line.trimStart().startsWith('$$')) {
+      const first = line.trim().slice(2)
+      let end = first.endsWith('$$') ? index : -1
+      for (let next = index + 1; end < 0 && next < lines.length; next += 1) if ((lines[next] ?? '').trimEnd().endsWith('$$')) end = next
+      if (end >= 0) {
+        const body = end === index ? [first.slice(0, -2)] : [first, ...lines.slice(index + 1, end), (lines[end] ?? '').trim().slice(0, -2)]
+        blocks.push({ type: 'math', text: body.join('\n').trim() })
+        index = end + 1
+        continue
+      }
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
     if (heading) {
@@ -229,7 +250,7 @@ export function parseMarkdown(source: string): Block[] {
     const body: string[] = []
     while (index < lines.length) {
       const next = lines[index] ?? ''
-      if (next.trim() === '' || next.trimStart().startsWith('```') || /^#{1,6}\s/.test(next) || BULLET.test(next) || NUMBERED.test(next) || (body.length > 0 && isTableStart(lines, index))) break
+      if (next.trim() === '' || next.trimStart().startsWith('```') || (body.length > 0 && next.trimStart().startsWith('$$')) || /^#{1,6}\s/.test(next) || BULLET.test(next) || NUMBERED.test(next) || (body.length > 0 && isTableStart(lines, index))) break
       body.push(next)
       index += 1
     }
@@ -301,15 +322,6 @@ function Table({ head, align, rows }: { head: string[]; align: Align[]; rows: st
 /** `// src/a.ts` or `# build.py` on the first line names the block. */
 function titleOf(text: string): string | null {
   return /^\s*(?:\/\/|#|--|\/\*)\s*([\w@./\\-]+\.\w+)\s*(?:\*\/)?\s*$/.exec(text.split('\n', 1)[0] ?? '')?.[1] ?? null
-}
-
-function download(text: string, name: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  link.click()
-  URL.revokeObjectURL(url)
 }
 
 const HOVER = 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100'
@@ -432,7 +444,23 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
                 {renderInline(block.text)}
               </p>
             )
+          case 'math':
+            return (
+              <div key={index} className="overflow-x-auto py-1 text-center">
+                <MathView expr={block.text} display streaming={streaming} />
+              </div>
+            )
           case 'code':
+            if (chat && (block.lang === 'math' || block.lang === 'latex')) {
+              return (
+                <div key={index} className="overflow-x-auto py-1 text-center">
+                  <MathView expr={block.text} display streaming={streaming} />
+                </div>
+              )
+            }
+            if (chat && (block.lang === 'mermaid' || block.lang === 'svg')) {
+              return <DiagramBlock key={index} kind={block.lang} text={block.text} streaming={streaming} long={block.text.split('\n').length >= CODE_ARTIFACT_MIN_LINES || block.text.length >= CODE_ARTIFACT_MIN_CHARS} />
+            }
             return chat ? (
               <ChatCode key={index} text={block.text} lang={block.lang} streaming={streaming} />
             ) : (
