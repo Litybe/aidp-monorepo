@@ -11,9 +11,10 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { isEditable } from '../../lib/shortcuts'
-import { alertsByPath, ALERT_LABELS, baseName, commentTargetOfLine, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows, type InlineCommentTarget, type PrThread } from './diffModel'
+import { alertsByPath, ALERT_LABELS, baseName, buildFileTree, commentTargetOfLine, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows, type DiffScope, type InlineCommentTarget, type PrThread } from './diffModel'
 import { diffKeys, usePrThreads, useStructuredDiff } from './diffQueries'
 import { DiffCaptures } from './DiffCaptures'
+import { CommitForm, FileRowActions, FileTree, ListModeSwitch, ScopeSwitch, type ListMode } from './SessionReviewControls'
 
 type ViewMode = 'unified' | 'split'
 
@@ -99,7 +100,7 @@ function InlineCommentComposer({
   return (
     <div className="my-1.5 mr-3 ml-12 rounded-md border border-accent bg-card text-[13px] whitespace-normal sm:ml-[108px]">
       <div className="flex items-center gap-2 border-b border-line px-2.5 py-1.5 text-xs">
-        <span className="grid size-[18px] place-items-center rounded-[2px] bg-raised font-pixel text-[11px] text-ink">PR</span>
+        <span className="grid size-[18px] place-items-center rounded-[2px] bg-raised font-mono text-[11px] text-ink">PR</span>
         <b className="font-semibold text-ink">Nouveau commentaire</b>
         <span className="font-mono text-ink-faint">ligne {target.line} ({target.side})</span>
         <button type="button" onClick={onClose} aria-label="Fermer le commentaire" className="ml-auto text-ink-faint hover:text-ink">
@@ -313,7 +314,9 @@ export default function DiffPage() {
   const repo = target.repo ?? prRepoFromUrl(ticketPr.data?.url) ?? undefined
   const number = target.number ?? ticketPr.data?.number ?? undefined
 
-  const diffQuery = useStructuredDiff(repo, number, target.sessionId)
+  const [scope, setScope] = useState<DiffScope>('uncommitted')
+  const [listMode, setListMode] = useState<ListMode>('list')
+  const diffQuery = useStructuredDiff(repo, number, target.sessionId, scope)
   const detailQuery = usePrThreads(repo, number)
   const queryClient = useQueryClient()
 
@@ -328,6 +331,18 @@ export default function DiffPage() {
   }, [files, selectedPath])
 
   const groups = useMemo(() => groupFilesByDir(files), [files])
+  const tree = useMemo(() => buildFileTree(files), [files])
+  const sessionId = target.sessionId
+  const reviewActions = Boolean(sessionId) && scope === 'uncommitted'
+  const refreshSession = () => {
+    void queryClient.invalidateQueries({ queryKey: ['diff', 'session'] })
+    void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+  }
+  const selectFile = (path: string) => {
+    setSelectedPath(path)
+    setCommentLine(null)
+  }
+  const rowActions = (path: string) => (reviewActions && sessionId ? <FileRowActions sessionId={sessionId} path={path} onDone={refreshSession} /> : null)
   const alertMap = useMemo(() => alertsByPath(diffQuery.data?.alerts), [diffQuery.data])
   const viewedCount = useMemo(() => files.filter((f) => f.viewed).length, [files])
   const openThreads = useMemo(() => (detailQuery.data?.reviewThreads ?? []).filter((t) => !t.isResolved), [detailQuery.data])
@@ -406,7 +421,7 @@ export default function DiffPage() {
       <header className="flex flex-none flex-col gap-2 border-b border-line bg-panel px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <Icon name="pr" size={16} className="text-ink-muted" />
-          <h1 className="font-serif text-[20px] leading-tight font-medium text-ink">{title}</h1>
+          <h1 className="text-[20px] leading-tight font-semibold text-ink">{title}</h1>
           {effectiveNumber ? <span className="font-mono text-xs text-ink-faint">#{effectiveNumber}</span> : null}
           {diff.state ? <Pill tone={diff.state === 'open' ? 'accent' : 'muted'}>{diff.state}</Pill> : null}
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -452,6 +467,7 @@ export default function DiffPage() {
             <span className="text-err">−{diff.deletions}</span>
           </span>
           <FeedbackLine feedback={submitReview.feedback} />
+          {sessionId ? <ScopeSwitch scope={scope} onChange={setScope} /> : null}
         </div>
       </header>
       {target.key ? <DiffCaptures ticketKey={target.key} /> : null}
@@ -480,7 +496,15 @@ export default function DiffPage() {
               </span>
             ) : null}
           </div>
-          {groups.map((group) => (
+          {sessionId ? (
+            <div className="px-1.5 pb-1">
+              <ListModeSwitch mode={listMode} onChange={setListMode} />
+            </div>
+          ) : null}
+          {sessionId && listMode === 'tree' ? (
+            <FileTree nodes={tree} activePath={activeFile?.path} onSelect={selectFile} renderExtra={rowActions} />
+          ) : null}
+          {sessionId && listMode === 'tree' ? null : groups.map((group) => (
             <div key={group.dir} className="mb-1">
               <div className="flex h-[26px] items-center gap-1.5 px-1.5 font-mono text-xs text-ink-faint">
                 <Icon name="chevronDown" size={12} />
@@ -489,8 +513,8 @@ export default function DiffPage() {
               {group.files.map((file) => {
                 const current = activeFile?.path === file.path
                 return (
+                  <Fragment key={file.path}>
                   <button
-                    key={file.path}
                     type="button"
                     aria-current={current ? 'true' : undefined}
                     onClick={() => {
@@ -520,6 +544,8 @@ export default function DiffPage() {
                       {file.viewed ? <Icon name="check" size={9} /> : null}
                     </span>
                   </button>
+                  {rowActions(file.path)}
+                  </Fragment>
                 )
               })}
             </div>
@@ -534,6 +560,7 @@ export default function DiffPage() {
               </p>
             </div>
           ) : null}
+          {reviewActions && sessionId ? <CommitForm sessionId={sessionId} onDone={refreshSession} /> : null}
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">

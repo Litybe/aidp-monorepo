@@ -592,6 +592,43 @@ fn unity_ready_runs_the_flow_verb_with_the_ticket_key() {
     assert_eq!(BuiltinAction::UnityReady.as_str(), ACTION_UNITY_READY);
 }
 
+/// The local editor syncs run their flow verb with the ticket key.
+#[test]
+fn unity_sync_and_restore_run_their_flow_verb_with_the_ticket_key() {
+    for (action, verb, name) in [
+        (
+            BuiltinAction::UnitySync,
+            VERB_FLOW_UNITY_SYNC,
+            ACTION_UNITY_SYNC,
+        ),
+        (
+            BuiltinAction::UnityRestore,
+            VERB_FLOW_UNITY_RESTORE,
+            ACTION_UNITY_RESTORE,
+        ),
+    ] {
+        let runner = RecordingRunner::new(EXIT_OK, "{\"passed\":true,\"blocked\":[]}");
+        let outcome = run_with(
+            registered(action).as_ref(),
+            &runner,
+            TICKET,
+            BTreeMap::new(),
+        );
+        let ActionOutcome::Ok(outputs) = outcome else {
+            panic!("expected a successful outcome");
+        };
+        assert_eq!(outputs.get("passed"), Some(&json!(true)));
+        let wanted = strings(&[VERB_FLOW, verb, TICKET]);
+        let args = runner.spawned_args();
+        assert!(
+            args.windows(wanted.len())
+                .any(|window| window == wanted.as_slice()),
+            "{args:?}"
+        );
+        assert_eq!(action.as_str(), name);
+    }
+}
+
 /// Without a Unity project the verb says `skipped`: the step is skipped, not failed.
 #[test]
 fn unity_ready_skipped_when_the_verb_says_so() {

@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { StreamLine } from '../../api/types'
+import { apiPost, routes, useApiAction } from '../../api/actions'
 import { Icon } from '../../components/ui/Icon'
 import { liveTranscriptsOf } from '../issue/stream'
 import { TranscriptView } from './SessionDetails'
@@ -84,7 +85,41 @@ const DRAWER = 'mx-auto w-full max-w-[1100px] text-xs'
 const DRAWER_HEAD = 'flex min-h-8 w-full items-center gap-2 px-1 text-left text-[13px] text-ink-muted hover:text-ink pointer-coarse:min-h-11'
 
 /** Collapsible `N sous-agents` drawer: a row shows its state, goal, status/duration and last activity; it opens the transcript (or result). */
-export function SubagentsStatusPanel({ rows, sessionId, now = Date.now() }: { rows: readonly SubagentRow[]; sessionId: string; now?: number }) {
+export interface SubagentControls {
+  onSteer?: ((id: string, message: string) => void) | undefined
+  onStop?: ((id: string) => void) | undefined
+}
+
+/** Steer/Stop of a sub-agent: there is no direct handle, so the instruction goes to the session's active agent as a reply. Only when `live`. */
+export function useSubagentControls(sessionId: string, live: boolean): SubagentControls {
+  const reply = useApiAction((text: string) => apiPost(routes.sessionReply(sessionId), { text }))
+  if (!live) return {}
+  return { onSteer: (id, message) => reply.run(`Steer sous-agent ${id} : ${message}`), onStop: (id) => reply.run(`Arrête le sous-agent ${id}.`) }
+}
+
+const ROW_BTN = 'rounded-sm border border-line px-1.5 text-[11px] text-ink-muted hover:text-ink pointer-coarse:min-h-11'
+
+function SteerRow({ id, onSteer, onStop }: { id: string } & SubagentControls) {
+  const [steering, setSteering] = useState(false)
+  const [message, setMessage] = useState('')
+  if (steering && onSteer) {
+    return (
+      <form className="flex items-center gap-1 px-2 pb-1 pl-7" onSubmit={(event) => { event.preventDefault(); if (message.trim() === '') return; onSteer(id, message.trim()); setMessage(''); setSteering(false) }}>
+        <input autoFocus value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Consigne…" aria-label="Consigne" className="h-6 min-w-0 flex-1 rounded-sm border border-line bg-canvas px-2 text-xs text-ink" />
+        <button type="submit" className={ROW_BTN} disabled={message.trim() === ''}>Envoyer</button>
+        <button type="button" className={ROW_BTN} aria-label="Fermer" onClick={() => setSteering(false)}>×</button>
+      </form>
+    )
+  }
+  return (
+    <div className="flex items-center gap-1 px-2 pb-1 pl-7">
+      {onSteer ? <button type="button" className={ROW_BTN} onClick={() => setSteering(true)}>Steer</button> : null}
+      {onStop ? <button type="button" className={ROW_BTN} title="Envoie la consigne d'arrêt à l'agent actif de la session, pas au sous-agent directement." onClick={() => onStop(id)}>Stop</button> : null}
+    </div>
+  )
+}
+
+export function SubagentsStatusPanel({ rows, sessionId, now = Date.now(), onSteer, onStop }: { rows: readonly SubagentRow[]; sessionId: string; now?: number } & SubagentControls) {
   const [open, setOpen] = useState(true)
   const [selected, setSelected] = useState<string | null>(null)
   const list = useId()
@@ -113,6 +148,7 @@ export function SubagentsStatusPanel({ rows, sessionId, now = Date.now() }: { ro
                   {row.state === 'running' && duration(row.startedAt, now) ? <span className="text-ink-faint"> · {duration(row.startedAt, now)}</span> : null}
                 </span>
               </button>
+              {row.state === 'running' && (onSteer || onStop) ? <SteerRow id={row.id} onSteer={onSteer} onStop={onStop} /> : null}
               {selected === row.id ? (
                 row.transcript ? (
                   <TranscriptView sessionId={sessionId} path={row.transcript} />

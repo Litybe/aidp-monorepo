@@ -44,6 +44,14 @@ export async function openLocalFile(path: string): Promise<boolean> {
   return true
 }
 
+/** Shows a file or folder in the system file manager; false outside the Desk. */
+export async function revealInExplorer(path: string): Promise<boolean> {
+  const core = tauri()?.core
+  if (!core) return false
+  await core.invoke('reveal_in_explorer', { path })
+  return true
+}
+
 /** Native folder dialog; null when cancelled or outside the Desk. */
 export async function pickFolder(): Promise<string | null> {
   const picked = await tauri()?.core?.invoke<string | string[] | null>('plugin:dialog|open', { options: { directory: true, multiple: false } })

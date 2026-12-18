@@ -96,6 +96,7 @@ fn read_asset(project: &Path, rel: &str) -> RunFilesReply {
             content_type,
             cache_control: CACHE_REVALIDATE,
             content_encoding: None,
+            content_disposition: None,
         }),
         Err(_) => RunFilesReply::Error(STATUS_NOT_FOUND, NO_FILE),
     }

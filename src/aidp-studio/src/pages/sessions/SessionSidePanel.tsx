@@ -14,7 +14,7 @@ import { SessionBrowserPane } from './SessionBrowserPane'
 import { AgentCard, AutomationsSection, ElementsSection, SubagentsSection } from './SessionOverview'
 import { SessionTerminalPane } from './SessionTerminalPane'
 import { prRepoFromUrl } from '../diff/diffModel'
-import type { BackgroundRow, SubagentRow } from './SubagentsStatusPanel'
+import { useSubagentControls, type BackgroundRow, type SubagentRow } from './SubagentsStatusPanel'
 import { SessionCiBadge, SessionPrBadge } from './SessionStatus'
 
 const STORAGE_KEY = 'aidp.sessionPanel'
@@ -37,7 +37,7 @@ export function SidePanelToggle({ open, onToggle }: { open: boolean; onToggle: (
   )
 }
 
-function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+function Section({ title, count, children }: { title: string; count?: number | string; children: ReactNode }) {
   return (
     <details open className="border-b border-line px-3 py-2">
       <summary className="flex min-h-6 cursor-pointer items-center gap-2 text-xs font-medium text-ink-muted">
@@ -79,6 +79,8 @@ export function SessionSidePanel({
   background = [],
   busy = false,
   live = false,
+  openFile = null,
+  onSendToChat,
 }: {
   git: SessionGit | undefined
   activity?: SessionActivity | undefined
@@ -99,11 +101,21 @@ export function SessionSidePanel({
   background?: readonly BackgroundRow[]
   busy?: boolean
   live?: boolean
+  /** A file asked from a chat link: each new `n` opens its preview. */
+  openFile?: { path: string; n: number } | null
+  /** Terminal tab: « Ajouter au chat » hands the selection to the composer. */
+  onSendToChat?: ((text: string) => void) | undefined
 }) {
   const pr = git?.pr
   const [previewed, setPreviewed] = useState<{ sessionId: string; element: SessionElement } | null>(null)
+  const [seen, setSeen] = useState(0)
+  if (openFile && openFile.n !== seen) {
+    setSeen(openFile.n)
+    setPreviewed({ sessionId, element: { kind: 'file', target: openFile.path, name: openFile.path.split(/[/\\]/).pop() ?? openFile.path, at: null } })
+  }
   const preview = previewed?.sessionId === sessionId ? previewed.element : null
   const elements = useSessionElements(sessionId, live)
+  const controls = useSubagentControls(sessionId, live)
   const openElement = (element: SessionElement) => (element.kind === 'web' ? openLink(element.target) : setPreviewed({ sessionId, element }))
   const prefs = useUiPrefs()
   const [dragWidth, setDragWidth] = useState<number | null>(null)
@@ -128,11 +140,14 @@ export function SessionSidePanel({
   const sections = (
     <>
       {session && stream ? <AgentCard session={session} stream={stream} busy={busy} /> : null}
-      <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} />
+      <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} {...controls} />
       <AutomationsSection />
-      <ElementsSection elements={elements.data ?? []} onOpen={openElement} />
+      <ElementsSection elements={elements.data ?? []} onOpen={openElement} sessionId={sessionId} />
       {todos && todos.length > 0 ? (
-        <Section title="Plan" count={todos.filter((t) => t.status === 'completed').length}>
+        <Section title="Plan" count={`${todos.filter((t) => t.status === 'completed').length}/${todos.length}`}>
+          <div role="progressbar" aria-label="Avancement du plan" aria-valuemin={0} aria-valuemax={todos.length} aria-valuenow={todos.filter((t) => t.status === 'completed').length} className="mb-1.5 h-1 overflow-hidden rounded-xs bg-line">
+            <div className="h-full bg-accent" style={{ width: `${(todos.filter((t) => t.status === 'completed').length / todos.length) * 100}%` }} />
+          </div>
           <ul className="max-h-48 space-y-1 overflow-auto" aria-label="Plan de l'agent">
             {todos.map((todo, index) => (
               <li key={index} className={todo.status === 'completed' ? 'text-ink-faint line-through' : ''}>
@@ -198,7 +213,7 @@ export function SessionSidePanel({
       </Section>
     </>
   )
-  const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} /></div> : tab === 'browser' ? <SessionBrowserPane /> : preview ? <ElementPreview sessionId={sessionId} element={preview} onClose={() => setPreviewed(null)} /> : sections
+  const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} onSendToChat={onSendToChat} /></div> : tab === 'browser' ? <SessionBrowserPane /> : preview ? <ElementPreview sessionId={sessionId} element={preview} onClose={() => setPreviewed(null)} /> : sections
   if (drawer) {
     return (
       <div
@@ -212,7 +227,7 @@ export function SessionSidePanel({
           className="flex h-full w-[340px] max-w-[92vw] flex-col border-l border-line-strong bg-panel shadow-[var(--shadow-popover)]"
         >
           <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-3.5">
-            <span className="font-serif text-[18px] font-medium text-ink">Panneau</span>
+            <span className="text-[18px] font-semibold text-ink">Panneau</span>
             <button type="button" className={`${SBTN_ICON} ml-auto`} aria-label="Fermer le panneau" onClick={onClose}>
               <Icon name="x" size={16} />
             </button>

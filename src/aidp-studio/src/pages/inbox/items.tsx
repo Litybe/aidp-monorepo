@@ -160,7 +160,7 @@ export function GroupHeading({ group, count }: { group: GroupDef; count: number 
     <h2 className="flex items-center gap-2 border-b border-line pb-1.5 text-[13px] font-semibold text-ink">
       <Icon name={group.icon} size={15} className="text-ink-faint" />
       {group.title}
-      <span className="font-pixel text-xs font-medium text-ink-faint tabular-nums">{count}</span>
+      <span className="font-sans text-xs font-medium text-ink-faint tabular-nums">{count}</span>
     </h2>
   )
 }

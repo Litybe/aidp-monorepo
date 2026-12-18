@@ -38,6 +38,31 @@ pub fn open_local_file(app: tauri::AppHandle, path: String) -> Result<(), String
         .map_err(|error| error.to_string())
 }
 
+/// Selects `path` in the system file manager (its folder for a directory on Linux).
+#[tauri::command]
+pub fn reveal_in_explorer(path: String) -> Result<bool, String> {
+    let target = Path::new(&path);
+    if !target.is_absolute() || !target.exists() {
+        return Err("path must be an existing absolute path".to_string());
+    }
+    let mut command = if cfg!(target_os = "windows") {
+        let mut command = std::process::Command::new("explorer");
+        let win_path = path.replace('/', "\\");
+        command.arg(format!("/select,{win_path}"));
+        command
+    } else if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("open");
+        command.args(["-R", &path]);
+        command
+    } else {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(target.parent().unwrap_or(target));
+        command
+    };
+    command.spawn().map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::refusal;

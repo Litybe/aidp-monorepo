@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DiffFile } from '../../api/generated/DiffFile'
 import type { DiffLine } from '../../api/generated/DiffLine'
-import { alertsByPath, ALERT_LABELS, baseName, commentTargetOfLine, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows } from './diffModel'
+import { alertsByPath, ALERT_LABELS, baseName, commentTargetOfLine, buildFileTree, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows } from './diffModel'
 
 describe('diffModel alerts', () => {
   it('groups alert kinds by path', () => {
@@ -76,5 +76,16 @@ describe('diffModel', () => {
     expect(split[1]?.right?.text).toBe('c')
     expect(split[2]?.left).toBeNull()
     expect(split[2]?.right?.text).toBe('d')
+  })
+})
+
+describe('buildFileTree', () => {
+  const file = (path: string) => ({ path, additions: 1, deletions: 0 }) as DiffFile
+  it('nests files under folders, folders first', () => {
+    const tree = buildFileTree([file('b.ts'), file('src/a/x.ts'), file('src/y.ts')])
+    expect(tree.map((n) => n.name)).toEqual(['src', 'b.ts'])
+    const src = tree[0]
+    expect(src?.children.map((n) => n.name)).toEqual(['a', 'y.ts'])
+    expect(src?.children[0]?.children[0]?.file?.path).toBe('src/a/x.ts')
   })
 })

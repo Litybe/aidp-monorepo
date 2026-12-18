@@ -9,4 +9,12 @@ export type SessionGit = {
 /**
  * `None` outside a repository or on a detached head.
  */
-branch: string | null, isWorktree: boolean, worktreeRoot: string | null, ci: SessionCi | null, pr: SessionPr | null, };
+branch: string | null, isWorktree: boolean, worktreeRoot: string | null, ci: SessionCi | null, pr: SessionPr | null, 
+/**
+ * Commits ahead of the upstream branch.
+ */
+ahead?: number | null, 
+/**
+ * Commits behind the upstream branch.
+ */
+behind?: number | null, };
