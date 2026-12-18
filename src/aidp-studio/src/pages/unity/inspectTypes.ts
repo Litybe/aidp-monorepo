@@ -49,3 +49,165 @@ export interface AudioClip {
   referenced_by: string[]
   warnings: string[]
 }
+
+export interface SliceRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface SpriteRef {
+  guid: string
+  file_id: string
+  texture_path: string
+  sprite_name: string | null
+  rect: SliceRect | null
+  pivot: [number, number]
+  pixels_per_unit: number
+}
+
+export interface PrefabSummary {
+  path: string
+  guid: string
+  root_name: string
+  is_variant: boolean
+  source_prefab_path: string | null
+  game_object_count: number
+  component_count: number
+  missing_script_count: number
+  size_bytes: number
+}
+
+export interface PrefabField {
+  name: string
+  kind: 'number' | 'bool' | 'string' | 'vector'
+  value: number | boolean | string | { x?: number; y?: number; z?: number }
+}
+
+export interface PrefabComponent {
+  file_id: string
+  class_id: number
+  type_name: string
+  script_path: string | null
+  missing_script: boolean
+  fields: PrefabField[]
+}
+
+export interface PrefabNode {
+  file_id: string
+  transform_file_id: string | null
+  parent_file_id: string | null
+  children_ids: string[]
+  name: string
+  active: boolean
+  tag: string
+  layer: number
+  local_position: [number, number, number]
+  local_scale: [number, number, number]
+  components: PrefabComponent[]
+}
+
+export interface PrefabOverride {
+  prefab_instance_id: string
+  target_file_id: string
+  property_path: string
+  value: string
+  object_reference: string | null
+}
+
+export interface PrefabGizmo2D {
+  node_file_id: string
+  component_file_id: string
+  kind: 'sprite' | 'box' | 'circle' | 'capsule'
+  x: number
+  y: number
+  width: number
+  height: number
+  radius: number
+  vertical: boolean
+  is_trigger: boolean
+  enabled: boolean
+  scale: [number, number]
+  sorting_order: number
+  flip_x: boolean
+  flip_y: boolean
+  sprite: SpriteRef | null
+}
+
+export interface PrefabDetail {
+  path: string
+  guid: string
+  root_name: string
+  is_variant: boolean
+  source_prefab_path: string | null
+  missing_script_count: number
+  nodes: PrefabNode[]
+  overrides: PrefabOverride[]
+  gizmos: PrefabGizmo2D[]
+}
+
+export interface PrefabFieldPatch {
+  file_id: string
+  property_path: string
+  value: string
+}
+
+export interface PrefabPatchResult {
+  path: string
+  dry_run: boolean
+  applied: number
+  diff: string
+}
+
+export interface AnimSummary {
+  path: string
+  guid: string
+  name: string
+  sample_rate: number
+  duration_sec: number
+  frame_count: number
+  loop_time: boolean
+  event_count: number
+  collider_curve_count: number
+  size_bytes: number
+}
+
+export interface AnimFrame {
+  time: number
+  frame_index: number
+  guid: string
+  file_id: string
+  texture_path: string | null
+  sprite_name: string | null
+  rect: SliceRect | null
+  pivot: [number, number]
+  pixels_per_unit: number
+}
+
+export interface AnimEvent {
+  time: number
+  function_name: string
+  string_param: string
+  int_param: number
+  float_param: number
+}
+
+export interface AnimFloatCurve {
+  path: string
+  attribute: string
+  class_id: number
+  keys: [number, number][]
+}
+
+export interface AnimDetail {
+  path: string
+  guid: string
+  name: string
+  sample_rate: number
+  duration_sec: number
+  loop_time: boolean
+  frames: AnimFrame[]
+  events: AnimEvent[]
+  collider_curves: AnimFloatCurve[]
+}

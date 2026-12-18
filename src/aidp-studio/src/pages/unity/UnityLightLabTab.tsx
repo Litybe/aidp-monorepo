@@ -180,17 +180,37 @@ export function UnityLightLabTab() {
   )
 }
 
+type NormalFilter = 'all' | 'with' | 'without'
+
 function SpriteList({ sprites, search, onSearch, selected, onSelect }: { sprites: SpriteInfo[]; search: string; onSearch: (value: string) => void; selected: string | null; onSelect: (path: string) => void }) {
+  const [filter, setFilter] = useState<NormalFilter>('all')
   const shown = useMemo(() => {
     const needle = search.trim().toLowerCase()
-    return sprites.filter((sprite) => !needle || sprite.path.toLowerCase().includes(needle))
-  }, [sprites, search])
+    return sprites.filter(
+      (sprite) =>
+        (!needle || sprite.path.toLowerCase().includes(needle)) &&
+        (filter === 'all' || (filter === 'with') === (sprite.normal_map_path !== null)),
+    )
+  }, [sprites, search, filter])
   const current = sprites.find((sprite) => sprite.path === selected)
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
       <section className={CARD} aria-label="Sprites">
         <h2 className={H2}>Sprites ({shown.length})</h2>
         <input className={`${INPUT} mb-2 w-full`} aria-label="Recherche" placeholder="Rechercher un sprite" value={search} onChange={(event) => onSearch(event.target.value)} />
+        <div role="group" aria-label="Filtre normal map" className="mb-2 flex gap-1">
+          {(
+            [
+              ['all', 'Tous'],
+              ['with', 'Avec normal'],
+              ['without', 'Sans normal'],
+            ] as const
+          ).map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={filter === value} className={`${BUTTON} px-2 py-0.5 text-xs aria-pressed:bg-raised`} onClick={() => setFilter(value)}>
+              {label}
+            </button>
+          ))}
+        </div>
         <ul className="flex max-h-[32rem] flex-col gap-1 overflow-auto">
           {shown.map((sprite) => (
             <li key={sprite.path}>

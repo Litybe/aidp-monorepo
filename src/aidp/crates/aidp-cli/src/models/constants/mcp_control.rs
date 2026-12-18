@@ -19,6 +19,11 @@ pub const TOOL_UNITY_HEALTH: &str = "unity_health";
 pub const TOOL_UNITY_ASSET_DEPS: &str = "unity_asset_deps";
 pub const TOOL_UNITY_SPRITES: &str = "unity_sprites";
 pub const TOOL_UNITY_AUDIO: &str = "unity_audio";
+pub const TOOL_UNITY_PREFABS: &str = "unity_prefabs";
+pub const TOOL_UNITY_PREFAB_INSPECT: &str = "unity_prefab_inspect";
+pub const TOOL_UNITY_PREFAB_PATCH: &str = "unity_prefab_patch";
+pub const TOOL_UNITY_ANIMS: &str = "unity_anims";
+pub const TOOL_UNITY_ANIM_INSPECT: &str = "unity_anim_inspect";
 pub const UNKNOWN_TOOL: &str = "unknown tool";
 
 pub const METHOD_GET: &str = "GET";
@@ -36,6 +41,11 @@ pub const UNITY_HEALTH_PATH: &str = "/api/unity/health";
 pub const UNITY_DEPS_PATH: &str = "/api/unity/deps";
 pub const UNITY_SPRITES_PATH: &str = "/api/unity/sprites";
 pub const UNITY_AUDIO_PATH: &str = "/api/unity/audio";
+pub const UNITY_PREFABS_PATH: &str = "/api/unity/prefabs";
+pub const UNITY_PREFAB_PATH: &str = "/api/unity/prefab";
+pub const UNITY_PREFAB_PATCH_PATH: &str = "/api/unity/prefab/patch";
+pub const UNITY_ANIMS_PATH: &str = "/api/unity/anims";
+pub const UNITY_ANIM_PATH: &str = "/api/unity/anim";
 pub const EVENTS_SEGMENT: &str = "events";
 pub const REPLY_SEGMENT: &str = "reply";
 pub const ENGINE_PROMPT: &str = "prompt";
@@ -61,9 +71,10 @@ const SCHEMA_UPDATE_APPLY: &str = r#"{"type":"object","properties":{"when":{"typ
 const SCHEMA_SESSION_START: &str = r#"{"type":"object","properties":{"cwd":{"type":"string","description":"Checkout path of a project registered in AIDP."},"prompt":{"type":"string","description":"The first message of the session."},"provider":{"type":"string","description":"Agent provider id; the daemon default when omitted."},"model":{"type":"string","description":"Model id; the provider default when omitted."}},"required":["cwd","prompt"],"additionalProperties":false}"#;
 const SCHEMA_SESSION_SEND: &str = r#"{"type":"object","properties":{"id":{"type":"string","description":"Session id."},"prompt":{"type":"string","description":"The follow-up message."}},"required":["id","prompt"],"additionalProperties":false}"#;
 const SCHEMA_UNITY_PROJECT: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."}},"additionalProperties":false}"#;
+const SCHEMA_UNITY_PREFAB_PATCH: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"path":{"type":"string","description":"Prefab path, for example Assets/Prefab/Player.prefab."},"patches":{"type":"array","description":"Field edits applied as a surgical text patch.","items":{"type":"object","properties":{"file_id":{"type":"string","description":"fileID of the block (GameObject, component or PrefabInstance)."},"property_path":{"type":"string","description":"Top-level field such as m_Name, a vector axis such as m_LocalPosition.x, or an override path on a PrefabInstance."},"value":{"type":"string","description":"New value as text."}},"required":["file_id","property_path","value"],"additionalProperties":false}},"dry_run":{"type":"boolean","description":"Only return the diff, write nothing (default false)."}},"required":["path","patches"],"additionalProperties":false}"#;
 const SCHEMA_UNITY_DEPS: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"path":{"type":"string","description":"Asset path under the project, for example Assets/Art/hero.png."}},"required":["path"],"additionalProperties":false}"#;
 
-pub const TOOLS: [ToolSpec; 16] = [
+pub const TOOLS: [ToolSpec; 21] = [
     ToolSpec {
         name: TOOL_HEALTH,
         description: "Liveness of the AIDP daemon: ok, version, startedAt and uptime.",
@@ -143,5 +154,30 @@ pub const TOOLS: [ToolSpec; 16] = [
         name: TOOL_UNITY_AUDIO,
         description: "Audio clips of a Unity project with import settings, references and warnings.",
         schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_PREFABS,
+        description: "Prefabs of a Unity project with component counts, variant and missing script flags.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_PREFAB_INSPECT,
+        description: "One prefab: GameObject hierarchy, components with editable fields, variant overrides and 2D gizmos.",
+        schema: SCHEMA_UNITY_DEPS,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_PREFAB_PATCH,
+        description: "Edit prefab fields by fileID as a surgical YAML text patch; dry_run returns the diff only.",
+        schema: SCHEMA_UNITY_PREFAB_PATCH,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ANIMS,
+        description: "Animation clips of a Unity project with frame, event and collider curve counts.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ANIM_INSPECT,
+        description: "One animation clip: frames resolved to spritesheet rects, events and animated collider curves.",
+        schema: SCHEMA_UNITY_DEPS,
     },
 ];
