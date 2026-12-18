@@ -66,6 +66,7 @@ dependencies = [
  "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
+ "aidp-unity",
  "aidp-workspace-hack",
  "anyhow",
  "assert_cmd",
@@ -339,6 +340,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aidp-unity"
+version = "8.4.6"
+dependencies = [
+ "aidp-workspace-hack",
+ "chrono",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "aidp-workspace-hack"
 version = "0.1.0"
 dependencies = [
@@ -359,6 +374,8 @@ dependencies = [
  "quote",
  "rand",
  "rand_chacha",
+ "regex-automata",
+ "regex-syntax",
  "rusqlite",
  "rustix",
  "serde",

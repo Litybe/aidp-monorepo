@@ -302,6 +302,7 @@ fn dispatch(ctx: &Ctx, cmd: Cmd) -> anyhow::Result<CommandOutput> {
         ),
         Cmd::Gate { op } => commands::gate::run(ctx, op),
         Cmd::Gh { op } => commands::gh::run(ctx, op),
+        Cmd::Unity { op } => commands::unity::run(ctx, op),
         Cmd::Project { op } => commands::project::run(ctx, op),
         Cmd::Mock { addr, data } => {
             commands::mock::run(ctx, commands::mock::MockArgs { addr, data })
