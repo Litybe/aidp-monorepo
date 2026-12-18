@@ -2,6 +2,8 @@
 
 A flow runs one ticket through a fixed sequence of steps: actions without AI, v7 pipeline runs, waits and human decisions. The daemon executes it, so it survives restarts and needs no Claude session. The viewer only displays it.
 
+Diagrammes visuels des 11 flows : [docs/flows/index.html](../../../docs/flows/index.html).
+
 Two parts:
 
 - `aidp-flows` (crate): model, validation, condition evaluator and the pure state machine `advance(def, state, event) -> (state, Vec<Effect>)`. No HTTP, no subprocess, no dependency on `aidp-core` or `aidp-integrations`.
