@@ -93,6 +93,7 @@ pub mod thread_comment;
 pub mod thread_reopen_outcome;
 pub mod thread_result;
 pub mod update_outcome;
+pub mod workflow_run_candidate;
 pub mod workflow_run_listing;
 pub mod workflow_run_report;
 pub mod workflow_run_request;

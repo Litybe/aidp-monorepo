@@ -93,7 +93,6 @@ fn the_daemon_restores_a_run_that_is_not_actively_executing() {
     for status in [
         FlowStatus::Paused,
         FlowStatus::WaitingHuman,
-        FlowStatus::WaitingExternal,
         FlowStatus::Failed,
         FlowStatus::Escalated,
         FlowStatus::Aborted,
@@ -103,6 +102,13 @@ fn the_daemon_restores_a_run_that_is_not_actively_executing() {
 
         assert!(must_restore(&state), "{status:?}");
     }
+}
+
+#[test]
+fn the_daemon_keeps_the_checkout_of_a_run_waiting_externally() {
+    let state = project_state(FlowStatus::WaitingExternal, StepStatus::Running);
+
+    assert!(!must_restore(&state));
 }
 
 #[test]
