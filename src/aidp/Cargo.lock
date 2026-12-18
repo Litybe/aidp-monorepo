@@ -151,6 +151,7 @@ dependencies = [
  "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
+ "aidp-unity",
  "aidp-workspace-hack",
  "anyhow",
  "base64 0.22.1",
@@ -348,9 +349,11 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "serde_yaml",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "walkdir",
 ]
 
 [[package]]

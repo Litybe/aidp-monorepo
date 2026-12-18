@@ -57,4 +57,31 @@ pub enum UnityOp {
         #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_READY_TIMEOUT_SECONDS)]
         timeout: u64,
     },
+    /// Static health report of the project's `Assets/`: missing scripts, broken GUIDs, import settings, unused assets. Prints JSON.
+    Health {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+    },
+    /// GUID dependencies of one asset: what it references and what references it. Prints JSON.
+    Deps {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Asset path relative to the project, for example `Assets/Art/hero.png`.
+        #[arg(long, value_name = "ASSET")]
+        path: String,
+    },
+    /// Sprites and textures with their import settings and normal map link. Prints JSON.
+    Sprites {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+    },
+    /// Audio clips with their import settings, references and warnings. Prints JSON.
+    Audio {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+    },
 }

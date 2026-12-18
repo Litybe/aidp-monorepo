@@ -15,6 +15,10 @@ pub const TOOL_RUN_GET: &str = "aidp_run_get";
 pub const TOOL_TICKETS_LIST: &str = "aidp_tickets_list";
 pub const TOOL_FLOWS_LIST: &str = "aidp_flows_list";
 pub const TOOL_DIAGNOSTICS: &str = "aidp_diagnostics";
+pub const TOOL_UNITY_HEALTH: &str = "unity_health";
+pub const TOOL_UNITY_ASSET_DEPS: &str = "unity_asset_deps";
+pub const TOOL_UNITY_SPRITES: &str = "unity_sprites";
+pub const TOOL_UNITY_AUDIO: &str = "unity_audio";
 pub const UNKNOWN_TOOL: &str = "unknown tool";
 
 pub const METHOD_GET: &str = "GET";
@@ -28,6 +32,10 @@ pub const RUNS_PATH: &str = "/api/runs";
 pub const TICKETS_PATH: &str = "/api/tickets";
 pub const FLOWS_PATH: &str = "/api/flows";
 pub const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
+pub const UNITY_HEALTH_PATH: &str = "/api/unity/health";
+pub const UNITY_DEPS_PATH: &str = "/api/unity/deps";
+pub const UNITY_SPRITES_PATH: &str = "/api/unity/sprites";
+pub const UNITY_AUDIO_PATH: &str = "/api/unity/audio";
 pub const EVENTS_SEGMENT: &str = "events";
 pub const REPLY_SEGMENT: &str = "reply";
 pub const ENGINE_PROMPT: &str = "prompt";
@@ -52,8 +60,10 @@ const SCHEMA_ID: &str = r#"{"type":"object","properties":{"id":{"type":"string",
 const SCHEMA_UPDATE_APPLY: &str = r#"{"type":"object","properties":{"when":{"type":"string","enum":["idle","now"],"description":"idle: apply once no session runs; now: apply immediately."}},"required":["when"],"additionalProperties":false}"#;
 const SCHEMA_SESSION_START: &str = r#"{"type":"object","properties":{"cwd":{"type":"string","description":"Checkout path of a project registered in AIDP."},"prompt":{"type":"string","description":"The first message of the session."},"provider":{"type":"string","description":"Agent provider id; the daemon default when omitted."},"model":{"type":"string","description":"Model id; the provider default when omitted."}},"required":["cwd","prompt"],"additionalProperties":false}"#;
 const SCHEMA_SESSION_SEND: &str = r#"{"type":"object","properties":{"id":{"type":"string","description":"Session id."},"prompt":{"type":"string","description":"The follow-up message."}},"required":["id","prompt"],"additionalProperties":false}"#;
+const SCHEMA_UNITY_PROJECT: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."}},"additionalProperties":false}"#;
+const SCHEMA_UNITY_DEPS: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"path":{"type":"string","description":"Asset path under the project, for example Assets/Art/hero.png."}},"required":["path"],"additionalProperties":false}"#;
 
-pub const TOOLS: [ToolSpec; 12] = [
+pub const TOOLS: [ToolSpec; 16] = [
     ToolSpec {
         name: TOOL_HEALTH,
         description: "Liveness of the AIDP daemon: ok, version, startedAt and uptime.",
@@ -113,5 +123,25 @@ pub const TOOLS: [ToolSpec; 12] = [
         name: TOOL_DIAGNOSTICS,
         description: "One-shot rollup of the daemon health: disk, sessions, queue and configuration problems.",
         schema: SCHEMA_NONE,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_HEALTH,
+        description: "Static health report of a Unity project's Assets: missing scripts, broken GUIDs, pixel-art and audio import problems, unused assets.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ASSET_DEPS,
+        description: "GUID dependencies of one Unity asset: what it references and what references it.",
+        schema: SCHEMA_UNITY_DEPS,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SPRITES,
+        description: "Sprites and textures of a Unity project with import settings and normal map links.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_AUDIO,
+        description: "Audio clips of a Unity project with import settings, references and warnings.",
+        schema: SCHEMA_UNITY_PROJECT,
     },
 ];

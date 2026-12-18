@@ -26,6 +26,7 @@ aidp-memory = { path = "../aidp-memory" }
 aidp-state = { path = "../aidp-state" }
 aidp-flows = { path = "../aidp-flows" }
 aidp-fsm = { path = "../aidp-fsm" }
+aidp-unity = { path = "../aidp-unity" }
 serde.workspace = true
 rusqlite.workspace = true
 jsonschema.workspace = true

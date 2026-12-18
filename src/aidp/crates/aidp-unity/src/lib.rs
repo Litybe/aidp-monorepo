@@ -6,6 +6,7 @@ pub mod bridge_file;
 pub mod editor_bridge;
 pub mod error;
 pub mod git;
+pub mod inspect;
 pub mod known_failures;
 pub mod models;
 pub mod nunit;
