@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { isLocalPath, isShellLang, Markdown, parseMarkdown, renderInline, RunCommandContext } from './markdown'
+import { CODE_ARTIFACT_MIN_LINES, isLocalPath, isShellLang, Markdown, MARKDOWN_MAX_CHARS, OpenLocalFileContext, parseMarkdown, renderInline, RunCommandContext } from './markdown'
 
 function hrefs(text: string): string[] {
   const { container } = render(<p>{renderInline(text)}</p>)
@@ -63,5 +63,165 @@ describe('shell blocks', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Exécuter dans le terminal' }))
     expect(run).toHaveBeenCalledWith('ls -la')
     expect(screen.getAllByRole('button', { name: 'Copier le code' })).toHaveLength(2)
+  })
+})
+
+const NL = '\n'
+const md = (...lines: string[]) => render(<Markdown source={lines.join(NL)} chat />).container
+
+describe('1.1 inline', () => {
+  it('renders strike, bold, italic and bold-italic', () => {
+    const { container } = render(<p>{renderInline('~~old~~ **b** *i* ***bi***')}</p>)
+    expect(container.querySelector('del')?.textContent).toBe('old')
+    expect(container.querySelector('strong:not(:has(em))')?.textContent).toBe('b')
+    expect(container.querySelector('em:not(strong em)')?.textContent).toBe('i')
+    expect(container.querySelector('strong > em')?.textContent).toBe('bi')
+  })
+})
+
+describe('1.2 alerts', () => {
+  it('turns `> [!WARNING]` into a labelled note, not a quote', () => {
+    const container = md('> [!WARNING]', '> Sauvegarde **avant**.')
+    expect(container.querySelector('blockquote')).toBeNull()
+    const note = screen.getByRole('note', { name: 'Attention' })
+    expect(note.textContent).toContain('Sauvegarde avant.')
+    expect(note.querySelector('svg')).not.toBeNull()
+    expect(parseMarkdown('> [!TIP] ok')[0]).toMatchObject({ type: 'alert', kind: 'tip', text: 'ok' })
+  })
+})
+
+describe('1.3 tables', () => {
+  it('parses alignment, inline markdown and pads short rows', () => {
+    const container = md('| a | b | c |', '| :--- | :---: | ---: |', '| **x** | y | z |', '| only |')
+    const heads = [...container.querySelectorAll('th')]
+    expect(heads.map((cell) => cell.style.textAlign)).toEqual(['left', 'center', 'right'])
+    expect(container.querySelector('td strong')?.textContent).toBe('x')
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(2)
+    expect(container.querySelectorAll('tbody tr:last-child td')).toHaveLength(3)
+    expect(container.querySelector('.overflow-x-auto > table')).not.toBeNull()
+  })
+  it('keeps a lone pipe line as a paragraph', () => {
+    expect(parseMarkdown('a | b').map((block) => block.type)).toEqual(['paragraph'])
+  })
+})
+
+describe('1.5 syntax colours', () => {
+  it('colours a known language without changing the text, and leaves unknown ones plain', async () => {
+    const code = '{\n  "a": 1\n}'
+    const container = md('```json', ...code.split(NL), '```', '', '```klingon', 'qapla', '```')
+    await waitFor(() => expect(container.querySelectorAll('pre')[0]?.querySelectorAll('span').length).toBeGreaterThan(0))
+    const pres = container.querySelectorAll('pre')
+    expect(pres[0]?.textContent).toBe(code)
+    expect(pres[1]?.querySelectorAll('span')).toHaveLength(0)
+    expect(pres[1]?.textContent).toBe('qapla')
+  })
+  it('copies the exact text', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    md('```ts', '  const  a = 1', '```')
+    fireEvent.click(screen.getByRole('button', { name: 'Copier le code' }))
+    expect(writeText).toHaveBeenCalledWith('  const  a = 1')
+    expect(await screen.findByRole('button', { name: 'Code copié' })).toBeDefined()
+  })
+})
+
+describe('1.6 artefact card', () => {
+  const long = Array.from({ length: CODE_ARTIFACT_MIN_LINES }, (_, row) => `// line ${row}`)
+  it('folds a long finished block into a card that opens and closes', () => {
+    const container = md('```ts', '// src/big.ts', ...long, '```')
+    expect(container.querySelector('pre')).toBeNull()
+    expect(screen.getByText('src/big.ts')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Télécharger le code' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Ouvrir' }))
+    expect(container.querySelector('pre')?.className).toContain('max-h-96')
+    fireEvent.click(screen.getByRole('button', { name: 'Replier' }))
+    expect(container.querySelector('pre')).toBeNull()
+  })
+  it('keeps a short block inline', () => {
+    expect(md('```ts', 'a', '```').querySelector('pre')).not.toBeNull()
+  })
+})
+
+describe('1.8 safe html', () => {
+  it('renders the allowed subset without attributes and escapes the rest', () => {
+    const container = md('<details open><summary>Titre</summary>', '', 'corps <kbd onclick="x()">Ctrl</kbd> <mark>m</mark>', '', '</details>', '', 'a <script>alert(1)</script> <img src=x> <a href="javascript:void(0)">l</a> <b style="x">b</b>')
+    expect(container.querySelector('details')?.hasAttribute('open')).toBe(true)
+    expect(container.querySelector('summary')?.textContent).toBe('Titre')
+    expect(container.querySelector('kbd')?.getAttributeNames()).toEqual(['class'])
+    expect(container.querySelector('script, img, a, iframe')).toBeNull()
+    expect(container.textContent).toContain('<script>alert(1)</script> <img src=x> <a href="javascript:void(0)">l</a>')
+    expect(container.querySelector('b, strong')).not.toBeNull()
+  })
+  it('caps nesting at 6 levels', () => {
+    const { container } = render(<p>{renderInline('<b><i><u><s><sup><sub><span>deep</span></sub></sup></s></u></i></b>')}</p>)
+    expect(container.querySelector('span')).toBeNull()
+    expect(container.textContent).toContain('<span>deep')
+  })
+})
+
+describe('1.9 long message', () => {
+  it('folds a message above the limit and shows it raw on demand', () => {
+    const source = `# titre${NL}${'x'.repeat(MARKDOWN_MAX_CHARS + 5)}`
+    const { container } = render(<Markdown source={source} chat />)
+    expect(screen.getByText((text) => text.startsWith('Message long (200') && text.endsWith(' car.)'))).toBeDefined()
+    expect(container.querySelector('pre')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Afficher' }))
+    expect(container.querySelector('pre')?.textContent).toBe(source)
+    expect(screen.queryByRole('heading')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copier le message' })).toBeDefined()
+  })
+})
+
+describe('2.1 http images', () => {
+  it('renders a lazy no-referrer thumbnail, opens a lightbox, falls back on error', () => {
+    const { container } = render(<p>{renderInline('![logo](https://e.io/a.png)')}</p>)
+    const img = container.querySelector('img')
+    expect(img?.getAttribute('loading')).toBe('lazy')
+    expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer')
+    fireEvent.click(screen.getByRole('button', { name: 'logo' }))
+    expect(screen.getByRole('dialog')).toBeDefined()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.error(container.querySelector('img') as HTMLImageElement)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://e.io/a.png')
+  })
+})
+
+describe('4.3 local file links', () => {
+  const link = (url: string) => renderInline(`[${url.split('/').pop()}](${url})`)
+  it('never renders a file:// anchor; opens clean paths through the context', () => {
+    const open = vi.fn()
+    const { container } = render(
+      <OpenLocalFileContext.Provider value={open}>
+        <p>{link('file:///C:/a/b.ts')}</p>
+        <p>{link('src/foo/bar.ts:42')}</p>
+        <p>{link('/home/u/x.md')}</p>
+      </OpenLocalFileContext.Provider>,
+    )
+    expect(container.querySelector('a')).toBeNull()
+    for (const button of screen.getAllByTitle("Ouvrir l'aperçu")) fireEvent.click(button)
+    expect(open.mock.calls.map((call) => call[0])).toEqual(['C:/a/b.ts', 'src/foo/bar.ts', '/home/u/x.md'])
+  })
+  it('falls back to inert code without a context', () => {
+    const { container } = render(<p>{link('file:///C:/a/b.ts')}</p>)
+    expect(container.querySelector('a, button')).toBeNull()
+    expect(container.querySelector('code')?.textContent).toBe('b.ts')
+  })
+})
+
+describe('9.3 streaming', () => {
+  const source = ['```ts', 'const a = 1', '```'].join(NL)
+  it('keeps code plain with a label and never folds while streaming', async () => {
+    const big = ['```ts', ...Array.from({ length: CODE_ARTIFACT_MIN_LINES + 2 }, () => 'a'), '```'].join(NL)
+    const { container, rerender } = render(<Markdown source={big} chat streaming />)
+    expect(screen.getByText('En cours…')).toBeDefined()
+    expect(container.querySelector('pre')?.querySelectorAll('span')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Ouvrir' })).toBeNull()
+    rerender(<Markdown source={big} chat />)
+    expect(screen.queryByText('En cours…')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Ouvrir' })).toBeDefined()
+    rerender(<Markdown source={source} chat />)
+    await waitFor(() => expect(container.querySelector('pre span')).not.toBeNull())
   })
 })

@@ -46,7 +46,7 @@ function precompress(): Plugin {
 }
 
 const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'"
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; connect-src 'self'; object-src 'none'; base-uri 'self'"
 
 /** Tauri IPC from a page it loads over http (the Desk shell on the daemon's web build): `ipc:` and WebView2's `http://ipc.localhost`. */
 const TAURI_IPC = 'ipc: http://ipc.localhost'
@@ -55,7 +55,7 @@ const TAURI_IPC = 'ipc: http://ipc.localhost'
 function csp(mode: string): Plugin {
   // The APK talks to a daemon on the LAN, whose address is typed by the user.
   const open = mode === 'android' || mode === 'desk'
-  const policy = open ? CSP.replace('img-src \'self\'', 'img-src \'self\' http: https:').replace('connect-src \'self\'', 'connect-src \'self\' http: https:') : CSP.replace('connect-src \'self\'', `connect-src 'self' ${TAURI_IPC}`)
+  const policy = open ? CSP.replace('data: https:;', 'data: http: https:;').replace('connect-src \'self\'', 'connect-src \'self\' http: https:') : CSP.replace('connect-src \'self\'', `connect-src 'self' ${TAURI_IPC}`)
   return {
     name: 'aidp-csp',
     apply: 'build',
