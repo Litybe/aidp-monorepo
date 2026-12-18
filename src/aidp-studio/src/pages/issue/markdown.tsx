@@ -1,7 +1,10 @@
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+import { IS_DESK } from '../../api/base'
 import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { SBTN_GHOST, SBTN_ICON } from '../../components/ui/classes'
+import { openExternal, SESSION_BROWSER_LINK } from '../../desk/native'
+import { VIEWABLE_FILE } from '../sessions/localView'
 import { extensionOf, highlight } from './codeHighlight'
 import { EmbedCard, parseEmbedUrl, type Embed } from '../sessions/EmbedCards'
 import { ConnectionsCard, ThemeCard } from '../sessions/InteractiveCards'
@@ -28,6 +31,40 @@ const RELATIVE_FILE = /^(?![a-zA-Z][a-zA-Z0-9+.-]*:)[\w@.\-/\\]+\.[A-Za-z0-9]+(?
 /** A local file path (drive letter `X:/` `X:\`, or absolute `/…`): chat images from the daemon already show a thumbnail. */
 export function isLocalPath(source: string): boolean {
   return /^([a-zA-Z]:[/\\]|\/(?!\/)|\\)/.test(source.trim())
+}
+
+/** Set by a session page: opens an http(s) address or a local HTML/SVG file in its browser tab. */
+export interface SessionBrowser {
+  open: (target: string) => void
+  localViewUrl: (path: string) => Promise<string>
+}
+export const SessionBrowserContext = createContext<SessionBrowser | null>(null)
+
+/** An http(s) link. In a Desk session page a plain click shows it in the browser tab; Ctrl/Cmd+click or middle click goes to the system browser. */
+function WebLink({ url, children }: { url: string; children: ReactNode }) {
+  const browser = useContext(SessionBrowserContext)
+  const inSession = IS_DESK && browser !== null
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer noopener"
+      className="text-accent underline"
+      {...(inSession ? { [SESSION_BROWSER_LINK]: '' } : {})}
+      onClick={inSession ? (event) => {
+        if (event.ctrlKey || event.metaKey) return
+        event.preventDefault()
+        browser.open(url)
+      } : undefined}
+      onAuxClick={inSession ? (event) => {
+        if (event.button !== 1) return
+        event.preventDefault()
+        void openExternal(url)
+      } : undefined}
+    >
+      {children}
+    </a>
+  )
 }
 
 /** Set by a session page that can show a file in its side panel: local file links then become buttons. */
@@ -68,9 +105,11 @@ function localFileOf(url: string): string | null {
 
 function LocalFile({ path, label }: { path: string; label: ReactNode }) {
   const open = useContext(OpenLocalFileContext)
+  const browser = useContext(SessionBrowserContext)
   if (open === null) return <code className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem]">{label}</code>
+  const viewable = browser !== null && VIEWABLE_FILE.test(path)
   return (
-    <button type="button" title="Ouvrir l'aperçu" className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem] text-accent underline" onClick={() => open(path)}>
+    <button type="button" title={viewable ? 'Ouvrir dans le navigateur' : "Ouvrir l'aperçu"} className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem] text-accent underline" onClick={() => (viewable ? browser.open(path) : open(path))}>
       {label}
     </button>
   )
@@ -134,13 +173,7 @@ function renderMarkdownInline(text: string): ReactNode[] {
       const url = link[2] ?? ''
       const ref = HTTP.test(url) ? parseRefLink(url) : null
       if (ref) return <LinkChip key={index} refLink={ref} />
-      if (HTTP.test(url)) {
-        return (
-          <a key={index} href={url} target="_blank" rel="noreferrer noopener" className="text-accent underline">
-            {link[1]}
-          </a>
-        )
-      }
+      if (HTTP.test(url)) return <WebLink key={index} url={url}>{link[1]}</WebLink>
       const file = localFileOf(url)
       return file === null ? <Fragment key={index}>{link[1]}</Fragment> : <LocalFile key={index} path={file} label={link[1]} />
     }
@@ -152,9 +185,7 @@ function renderMarkdownInline(text: string): ReactNode[] {
       if (ref) return <Fragment key={index}><LinkChip refLink={ref} />{part.slice(url.length)}</Fragment>
       return (
         <Fragment key={index}>
-          <a href={url} target="_blank" rel="noreferrer noopener" className="text-accent underline">
-            {url}
-          </a>
+          <WebLink url={url}>{url}</WebLink>
           {part.slice(url.length)}
         </Fragment>
       )

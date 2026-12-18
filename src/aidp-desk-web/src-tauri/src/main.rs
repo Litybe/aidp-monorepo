@@ -627,7 +627,8 @@ mod tests {
             serde_json::json!(["http://127.0.0.1:5174"])
         );
         assert_eq!(cap["local"], false);
-        assert_eq!(cap["windows"], serde_json::json!(["main", "detached-*"]));
+        assert_eq!(cap["webviews"], serde_json::json!(["main", "detached-*"]));
+        assert!(cap.get("windows").is_none());
         assert!(cap["permissions"]
             .as_array()
             .unwrap()

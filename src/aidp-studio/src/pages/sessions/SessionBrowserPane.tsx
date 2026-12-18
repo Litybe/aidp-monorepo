@@ -9,10 +9,16 @@ import { SBTN_ICON } from '../../components/ui/classes'
  * Browser tab of the session panel. In Desk a child webview of the window is laid over the box (no `X-Frame-Options`
  * limit); elsewhere an iframe, which many sites refuse, with the external link as the way out.
  */
-export function SessionBrowserPane() {
-  const [url, setUrl] = useState(DEFAULT_ADDRESS)
-  const [draft, setDraft] = useState(DEFAULT_ADDRESS)
+export function SessionBrowserPane({ target = null }: { target?: { url: string; n: number } | null }) {
+  const [url, setUrl] = useState(target?.url ?? DEFAULT_ADDRESS)
+  const [draft, setDraft] = useState(target?.url ?? DEFAULT_ADDRESS)
   const [reloads, setReloads] = useState(0)
+  const [seen, setSeen] = useState(target?.n ?? 0)
+  if (target && target.n !== seen) {
+    setSeen(target.n)
+    setUrl(target.url)
+    setDraft(target.url)
+  }
   const box = useRef<HTMLDivElement>(null)
   const urlRef = useRef(url)
 
