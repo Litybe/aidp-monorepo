@@ -65,18 +65,17 @@ fn run_name(run: &Value) -> String {
 /// Classifies one serialized check entry, a check run or a status context.
 pub(super) fn progress(run: &Value) -> CheckProgress {
     let status = run.get(KEY_STATUS).cloned().unwrap_or(Value::Null);
-    match serde_json::from_value::<CheckRunStatus>(status.clone()) {
-        Ok(CheckRunStatus::Completed) => {
-            let conclusion = run
-                .get(KEY_CONCLUSION)
-                .and_then(|value| serde_json::from_value::<CheckConclusion>(value.clone()).ok());
-            match conclusion {
-                Some(
-                    CheckConclusion::Success | CheckConclusion::Neutral | CheckConclusion::Skipped,
-                ) => CheckProgress::Passed,
-                _ => CheckProgress::Failed,
-            }
+    let conclusion = run
+        .get(KEY_CONCLUSION)
+        .and_then(|value| serde_json::from_value::<CheckConclusion>(value.clone()).ok());
+    let concluded = |conclusion: Option<CheckConclusion>| match conclusion {
+        Some(CheckConclusion::Success | CheckConclusion::Neutral | CheckConclusion::Skipped) => {
+            CheckProgress::Passed
         }
+        _ => CheckProgress::Failed,
+    };
+    match serde_json::from_value::<CheckRunStatus>(status.clone()) {
+        Ok(CheckRunStatus::Completed) => concluded(conclusion),
         Ok(CheckRunStatus::Unknown) | Err(_) => {
             match serde_json::from_value::<StatusContextState>(status) {
                 Ok(StatusContextState::Success) => CheckProgress::Passed,
@@ -86,6 +85,7 @@ pub(super) fn progress(run: &Value) -> CheckProgress {
                 _ => CheckProgress::Failed,
             }
         }
+        Ok(_) if conclusion.is_some() => concluded(conclusion),
         Ok(_) => CheckProgress::Pending,
     }
 }

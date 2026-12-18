@@ -2,6 +2,7 @@
 
 use crate::gh::gh;
 use crate::models::constants::workflow_run::*;
+use crate::models::workflow_run_candidate::WorkflowRunCandidate;
 use crate::models::workflow_run_listing::WorkflowRunListing;
 use crate::models::workflow_run_report::WorkflowRunReport;
 use crate::models::workflow_run_request::WorkflowRunRequest;
@@ -220,26 +221,148 @@ pub fn artifact_dir(request: &WorkflowRunRequest, run_id: u64) -> PathBuf {
         .join(format!("{ARTIFACT_DIR_PREFIX}{run_id}"))
 }
 
-/// Dispatches the workflow, waits for its run to complete and downloads the artifact.
-/// A run that ends in failure is a report with `passed: false`, not an error.
-pub fn workflow_run(request: &WorkflowRunRequest) -> Result<WorkflowRunReport, IntegrationError> {
-    validate_inputs(&request.inputs)?;
-    let deadline = Instant::now() + request.timeout;
-    let since = Utc::now() - SkewDuration::seconds(CLOCK_SKEW_SECONDS);
-    gh_strings(&dispatch_args(request), request.repo.as_deref())?;
-    let find_deadline = Instant::now()
-        + request
-            .timeout
-            .min(Duration::from_secs(FIND_TIMEOUT_SECONDS));
-    let run_id = find_run(request, since, find_deadline)?;
-    let view = await_run(request, run_id, deadline)?;
+/// The `gh api` arguments reading the full SHA a ref points to.
+pub fn sha_args(request: &WorkflowRunRequest) -> Vec<String> {
+    let git_ref = request.git_ref.as_deref().unwrap_or(DEFAULT_REF);
+    let repo = request.repo.as_deref().unwrap_or(CURRENT_REPO);
+    [
+        COMMAND_API.to_string(),
+        format!("{API_REPOS}/{repo}/{API_COMMITS}/{git_ref}"),
+        FLAG_JQ.to_string(),
+        SHA_QUERY.to_string(),
+    ]
+    .to_vec()
+}
+
+/// The `gh run list` arguments listing the runs of every workflow on one commit.
+pub fn commit_list_args(sha: &str) -> Vec<String> {
+    [
+        COMMAND_RUN,
+        COMMAND_LIST,
+        FLAG_COMMIT,
+        sha,
+        FLAG_LIMIT,
+        LIST_LIMIT,
+        FLAG_JSON,
+        COMMIT_LIST_FIELDS,
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
+/// The `gh api` arguments listing the names of the unexpired artifacts of a run.
+pub fn artifact_names_args(request: &WorkflowRunRequest, run_id: u64) -> Vec<String> {
+    let repo = request.repo.as_deref().unwrap_or(CURRENT_REPO);
+    [
+        COMMAND_API.to_string(),
+        format!("{API_REPOS}/{repo}/{API_RUNS}/{run_id}/{API_ARTIFACTS}"),
+        FLAG_JQ.to_string(),
+        ARTIFACT_NAMES_QUERY.to_string(),
+    ]
+    .to_vec()
+}
+
+/// True when a request may reuse an earlier run: it names an artifact and has no input.
+pub fn reuse_allowed(request: &WorkflowRunRequest) -> bool {
+    request.inputs.is_empty() && request.artifact.is_some()
+}
+
+/// Successful completed runs of any workflow on the commit, newest first.
+pub fn reusable_candidates(runs: &[WorkflowRunCandidate]) -> Vec<&WorkflowRunCandidate> {
+    let mut ordered: Vec<&WorkflowRunCandidate> = runs
+        .iter()
+        .filter(|run| run.status == STATUS_COMPLETED && run.conclusion == CONCLUSION_SUCCESS)
+        .collect();
+    ordered.sort_by_key(|run| std::cmp::Reverse(run.database_id));
+    ordered
+}
+
+/// The newest run still queued or running.
+pub fn active_candidate(runs: &[WorkflowRunCandidate]) -> Option<&WorkflowRunCandidate> {
+    runs.iter()
+        .filter(|run| ACTIVE_STATUSES.contains(&run.status.as_str()))
+        .max_by_key(|run| run.database_id)
+}
+
+fn commit_runs(request: &WorkflowRunRequest) -> Option<Vec<WorkflowRunCandidate>> {
+    let sha = gh_strings(&sha_args(request), None).ok()?;
+    let sha = sha.trim();
+    if sha.len() != SHA_LENGTH {
+        return None;
+    }
+    let text = gh_strings(&commit_list_args(sha), request.repo.as_deref()).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn has_artifact(request: &WorkflowRunRequest, run_id: u64, name: &str) -> bool {
+    gh_strings(&artifact_names_args(request, run_id), None)
+        .is_ok_and(|names| names.lines().any(|line| line.trim() == name))
+}
+
+fn reuse_completed(
+    request: &WorkflowRunRequest,
+    runs: &[WorkflowRunCandidate],
+    name: &str,
+) -> Option<WorkflowRunReport> {
+    let found = reusable_candidates(runs)
+        .into_iter()
+        .find(|run| has_artifact(request, run.database_id, name))?;
+    fetch_report(
+        request,
+        found.database_id,
+        found.url.clone(),
+        found.conclusion.clone(),
+        found.head_sha.clone(),
+    )
+    .ok()
+}
+
+/// A report built from a run of the same commit that already holds the artifact, if any: a
+/// completed run, else the active run once it ends. `None` means dispatch.
+fn reused_report(request: &WorkflowRunRequest) -> Option<WorkflowRunReport> {
+    if !reuse_allowed(request) {
+        return None;
+    }
+    let name = request.artifact.as_deref()?;
+    let runs = commit_runs(request)?;
+    if let Some(report) = reuse_completed(request, &runs, name) {
+        return Some(report);
+    }
+    let active = active_candidate(&runs)?;
+    let view = await_run(
+        request,
+        active.database_id,
+        Instant::now() + request.timeout,
+    )
+    .ok()?;
     let conclusion = view.conclusion.unwrap_or_default();
+    if conclusion == CONCLUSION_SUCCESS && has_artifact(request, active.database_id, name) {
+        return fetch_report(
+            request,
+            active.database_id,
+            view.url,
+            conclusion,
+            view.head_sha,
+        )
+        .ok();
+    }
+    let runs = commit_runs(request)?;
+    reuse_completed(request, &runs, name)
+}
+
+fn fetch_report(
+    request: &WorkflowRunRequest,
+    run_id: u64,
+    url: String,
+    conclusion: String,
+    head_sha: String,
+) -> Result<WorkflowRunReport, IntegrationError> {
     let mut report = WorkflowRunReport {
         run_id,
-        url: view.url,
+        url,
         passed: conclusion == CONCLUSION_SUCCESS,
         conclusion,
-        head_sha: view.head_sha,
+        head_sha,
         artifact_dir: None,
         artifact: None,
     };
@@ -263,4 +386,30 @@ pub fn workflow_run(request: &WorkflowRunRequest) -> Result<WorkflowRunReport, I
         report.artifact_dir = Some(dir_text);
     }
     Ok(report)
+}
+
+/// Dispatches the workflow, waits for its run to complete and downloads the artifact.
+/// A request with an artifact and no input first reuses a run of the same commit that holds it.
+/// A run that ends in failure is a report with `passed: false`, not an error.
+pub fn workflow_run(request: &WorkflowRunRequest) -> Result<WorkflowRunReport, IntegrationError> {
+    validate_inputs(&request.inputs)?;
+    if let Some(report) = reused_report(request) {
+        return Ok(report);
+    }
+    let deadline = Instant::now() + request.timeout;
+    let since = Utc::now() - SkewDuration::seconds(CLOCK_SKEW_SECONDS);
+    gh_strings(&dispatch_args(request), request.repo.as_deref())?;
+    let find_deadline = Instant::now()
+        + request
+            .timeout
+            .min(Duration::from_secs(FIND_TIMEOUT_SECONDS));
+    let run_id = find_run(request, since, find_deadline)?;
+    let view = await_run(request, run_id, deadline)?;
+    fetch_report(
+        request,
+        run_id,
+        view.url,
+        view.conclusion.unwrap_or_default(),
+        view.head_sha,
+    )
 }
