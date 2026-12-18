@@ -15,7 +15,10 @@ serde_json.workspace = true
 chrono.workspace = true
 regex.workspace = true
 thiserror.workspace = true
+aidp-core = { path = "../aidp-core" }
+aidp-api-types = { path = "../aidp-api-types" }
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
 tempfile.workspace = true
+aidp-testkit.workspace = true

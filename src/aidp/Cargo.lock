@@ -151,6 +151,7 @@ dependencies = [
  "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
+ "aidp-unity",
  "aidp-workspace-hack",
  "anyhow",
  "base64 0.22.1",
@@ -343,6 +344,9 @@ dependencies = [
 name = "aidp-unity"
 version = "8.4.6"
 dependencies = [
+ "aidp-api-types",
+ "aidp-core",
+ "aidp-testkit",
  "aidp-workspace-hack",
  "chrono",
  "regex",
@@ -374,8 +378,6 @@ dependencies = [
  "quote",
  "rand",
  "rand_chacha",
- "regex-automata",
- "regex-syntax",
  "rusqlite",
  "rustix",
  "serde",

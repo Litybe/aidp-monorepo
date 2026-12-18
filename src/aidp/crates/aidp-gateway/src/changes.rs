@@ -19,9 +19,9 @@
 
 use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::constants::process::{CAT_FILE, EXISTS_FLAG, GH_PROGRAM, GIT_PROGRAM};
-use crate::unity_diff_alerts::unity_diff_alerts;
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
+use aidp_unity::diff_alerts::unity_diff_alerts;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Read;
