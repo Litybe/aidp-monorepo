@@ -9,6 +9,7 @@ import { extensionOf, highlight } from './codeHighlight'
 import { EmbedCard, parseEmbedUrl, type Embed } from '../sessions/EmbedCards'
 import { ConnectionsCard, ThemeCard } from '../sessions/InteractiveCards'
 import { InlinePreview } from '../sessions/InlinePreview'
+import { LocalViewCard } from '../sessions/LocalViewCard'
 import { LinkChip, parseRefLink } from '../sessions/LinkChip'
 import { AudioCard, FileCard, VideoCard } from '../sessions/MediaCards'
 import { DiagramBlock, download } from './diagramView'
@@ -101,6 +102,12 @@ function localFileOf(url: string): string | null {
     /* garder brut */
   }
   return path.replace(/(?::\d+)+$|#L\d+.*$/, '')
+}
+
+/** The local HTML/SVG files a text links with `[label](path)`, each once. */
+function viewableFilesOf(text: string): string[] {
+  const files = [...text.matchAll(/(?<!!)\[[^\]]+\]\(([^\s)]+)\)/g)].map((match) => localFileOf(match[1] ?? '')).filter((file): file is string => file !== null && VIEWABLE_FILE.test(file))
+  return [...new Set(files)]
 }
 
 function LocalFile({ path, label }: { path: string; label: ReactNode }) {
@@ -605,8 +612,11 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
                 {renderInline(block.text)}
               </div>
             )
-          default:
-            return /<(?:details|pre|hr)[\s>/]/i.test(block.text) ? <div key={index}>{renderInline(block.text)}</div> : <p key={index}>{renderInline(block.text)}</p>
+          default: {
+            const cards = viewableFilesOf(block.text)
+            const paragraph = /<(?:details|pre|hr)[\s>/]/i.test(block.text) ? <div>{renderInline(block.text)}</div> : <p>{renderInline(block.text)}</p>
+            return cards.length === 0 ? <Fragment key={index}>{paragraph}</Fragment> : <Fragment key={index}>{paragraph}{cards.map((path) => <LocalViewCard key={path} path={path} />)}</Fragment>
+          }
         }
       })}
     </div>
