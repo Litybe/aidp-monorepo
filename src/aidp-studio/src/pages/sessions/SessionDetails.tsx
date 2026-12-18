@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { routes } from '../../api/actions'
 import { apiGet } from '../../api/client'
@@ -6,8 +6,13 @@ import type { SessionInfo, StreamLine, ToolCall } from '../../api/types'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { SBTN_ICON } from '../../components/ui/classes'
+import { setShowDiffLineNumbers, useUiPrefs } from '../../api/uiPrefs'
+import { DiffBody } from '../issue/merge/CodeChanges'
 import { liveTranscriptsOf, type StreamState } from '../issue/stream'
-import { inputRows, resultRows, type ToolRow } from './toolView'
+import { ChatImage } from './ChatImage'
+import { AnsiText, hasAnsi } from './ansi'
+import { useCopy } from './ElementPreview'
+import { extractToolDiff, generatingImageRatio, inputRows, resultRows, type ToolRow } from './toolView'
 
 const ROLE_BADGE = { skill: { label: 'Skill', tone: 'muted' }, agent: { label: 'Sous-agent', tone: 'accent' } } as const
 
@@ -36,9 +41,9 @@ function ContextBar({ percent }: { percent: number }) {
   )
 }
 
-/** An agent id (the provider) in the pixel font, 12 px at least: the one place the page uses it. */
+/** An agent id (the provider) in the mono font, 12 px at least. */
 export function AgentId({ id }: { id: string }) {
-  return <span className="font-pixel text-xs leading-4 text-accent uppercase">{id}</span>
+  return <span className="font-mono text-xs leading-4 text-accent uppercase">{id}</span>
 }
 
 /**
@@ -129,26 +134,111 @@ function Rows({ rows, error }: { rows: ToolRow[]; error?: boolean }) {
       {rows.map((row, index) => (
         <div key={index} className="col-span-2 grid grid-cols-subgrid items-baseline">
           <dt className="text-ink-faint empty:hidden">{row.label}</dt>
-          <dd className={`m-0 min-w-0 break-words whitespace-pre-wrap ${row.label ? '' : 'col-span-2'} ${row.code ? 'rounded-sm bg-raised px-2 py-1 text-ink' : 'font-sans text-sm leading-5'} ${row.tone ? ROW_TONE[row.tone] : error ? 'text-err' : 'text-ink'}`}>{row.text}</dd>
+          <dd className={`m-0 min-w-0 break-words whitespace-pre-wrap ${row.label ? '' : 'col-span-2'} ${row.code ? 'rounded-sm bg-raised px-2 py-1 text-ink' : 'font-sans text-sm leading-5'} ${row.tone ? ROW_TONE[row.tone] : error ? 'text-err' : 'text-ink'}`}>{row.code && hasAnsi(row.text) ? <AnsiText text={row.text} /> : row.text}</dd>
         </div>
       ))}
     </dl>
   )
 }
 
-/** The input then the result of a call, as readable rows. */
-function ToolPanel({ id, tool }: { id: string; tool: ToolCall }) {
-  const input = tool.input === undefined ? [{ label: '', text: tool.inputText, code: true }] : inputRows(tool.input)
+const MINI_BTN = 'rounded-sm border border-line px-1.5 py-0.5 text-xs hover:bg-raised pointer-coarse:min-h-11'
+
+/** `+N -M` of an edit tool, nothing when it changed no line. */
+function DiffBadge({ additions, deletions }: { additions: number; deletions: number }) {
+  if (additions + deletions === 0) return null
+  return (
+    <span className="shrink-0 tabular-nums" title="Lignes ajoutées / supprimées">
+      <span className="text-ok">+{additions}</span> <span className="text-err">-{deletions}</span>
+    </span>
+  )
+}
+
+/** The input then the result of a call, as readable rows (or the raw text), its diff when it edits, copy and « Afficher tout ». */
+function ToolPanel({ id, tool, sessionId, images }: { id: string; tool: ToolCall; sessionId?: string | undefined; images?: readonly string[] | undefined }) {
+  const [raw, setRaw] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [diffShown, setDiffShown] = useState(false)
+  const { copied, copy } = useCopy()
+  const prefs = useUiPrefs()
+  const diff = useMemo(() => extractToolDiff(tool), [tool])
+  const input = tool.input === undefined ? [{ label: '', text: tool.inputText, code: true }] : inputRows(tool.input, { expanded, omitDiffKeys: diff !== null })
+  const resultText = tool.result ? (expanded ? (tool.result.rawText ?? tool.result.text) : tool.result.text) || '(vide)' : ''
+  const results = tool.result ? resultRows(resultText, expanded) : []
+  const rawInput = tool.input === undefined ? tool.inputText : JSON.stringify(tool.input, null, 2)
+  const rawBody = `${rawInput}${tool.result ? `\n\n${tool.result.rawText ?? tool.result.text}` : ''}`
+  const cut = tool.result?.rawText !== undefined || [...input, ...results].some((row) => row.truncated)
   return (
     <div id={id} className="my-0.5 ml-5 max-h-72 overflow-auto rounded-sm border border-line bg-card font-mono text-xs leading-[18px]">
-      <Rows rows={input} />
-      {tool.result ? (
-        <div className="border-t border-line">
-          <Rows rows={resultRows(tool.result.text || '(vide)')} error={tool.result.isError} />
+      <div className="flex items-center gap-1 border-b border-line px-2 py-1">
+        <div role="group" aria-label="Affichage" className="flex gap-1">
+          {([false, true] as const).map((value) => (
+            <button key={String(value)} type="button" aria-pressed={raw === value} className={`${MINI_BTN} ${raw === value ? 'text-accent' : 'text-ink-muted'}`} onClick={() => setRaw(value)}>
+              {value ? 'Brut' : 'Formaté'}
+            </button>
+          ))}
         </div>
+        <button type="button" className={`${MINI_BTN} ml-auto text-ink-muted`} onClick={() => copy(rawBody)}>
+          {copied ? 'Copié' : 'Copier'}
+        </button>
+      </div>
+      {raw ? (
+        <pre className="m-0 px-3 py-1.5 break-words whitespace-pre-wrap text-ink">{hasAnsi(rawBody) ? <AnsiText text={rawBody} /> : rawBody}</pre>
       ) : (
-        <p className="border-t border-line px-3 py-1.5 text-ink-faint">Pas de résultat pour l'instant.</p>
+        <>
+          <Rows rows={input} />
+          {diff ? (
+            prefs.hideCodeDiffs && !diffShown ? (
+              <p className="m-0 flex items-center gap-2 border-t border-line px-3 py-1.5 text-ink-faint">
+                Diff masqué
+                <button type="button" className={MINI_BTN} onClick={() => setDiffShown(true)}>
+                  Afficher
+                </button>
+              </p>
+            ) : (
+              <div>
+                <div className="flex justify-end border-t border-line px-2 pt-1">
+                  <button type="button" aria-pressed={prefs.showDiffLineNumbers} aria-label="Numéros de ligne" title="Numéros de ligne" className={`${MINI_BTN} ${prefs.showDiffLineNumbers ? 'text-accent' : 'text-ink-faint'}`} onClick={() => setShowDiffLineNumbers(!prefs.showDiffLineNumbers)}>
+                    #
+                  </button>
+                </div>
+                <DiffBody patch={diff.patch} showLineNumbers={prefs.showDiffLineNumbers} />
+              </div>
+            )
+          ) : null}
+          {tool.result ? (
+            <div className="border-t border-line">
+              <Rows rows={results} error={tool.result.isError} />
+            </div>
+          ) : (
+            <p className="border-t border-line px-3 py-1.5 text-ink-faint">Pas de résultat pour l'instant.</p>
+          )}
+          {cut && !expanded ? (
+            <div className="border-t border-line px-3 py-1.5">
+              <button type="button" className={MINI_BTN} onClick={() => setExpanded(true)}>
+                Afficher tout
+              </button>
+            </div>
+          ) : null}
+        </>
       )}
+      {sessionId && images?.length ? (
+        <div className="flex flex-wrap gap-1.5 border-t border-line p-2">
+          {images.map((path) => (
+            <ChatImage key={path} sessionId={sessionId} path={path} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** A sober skeleton at the ratio of the image being generated (at most 280 px wide or tall). */
+function GeneratingImage({ ratio }: { ratio: number }) {
+  const side = ratio >= 1 ? { width: 280, aspectRatio: ratio } : { height: 280, aspectRatio: ratio }
+  return (
+    <div className="my-1 ml-5">
+      <div data-testid="image-skeleton" className="animate-pulse rounded-card border border-line bg-raised" style={{ ...side, maxWidth: '100%' }} />
+      <p className="mt-1 text-xs text-ink-faint">Génération d'image…</p>
     </div>
   )
 }
@@ -156,11 +246,13 @@ function ToolPanel({ id, tool }: { id: string; tool: ToolCall }) {
 const ROW = 'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left font-mono text-xs leading-4 hover:bg-raised pointer-coarse:h-11'
 
 /** A tool call: one 28 px line (verb, target, state); Enter or a click shows the input and the result, a failure opens by itself. */
-export function ToolLine({ line, tool }: { line: StreamLine; tool: ToolCall }) {
+export function ToolLine({ line, tool, sessionId, images }: { line: StreamLine; tool: ToolCall; sessionId?: string | undefined; images?: readonly string[] | undefined }) {
   const [asked, setAsked] = useState<boolean | null>(null)
   const panel = useId()
   const state = stateOf(tool)
   const open = asked ?? state === 'failed'
+  const diff = useMemo(() => extractToolDiff(tool), [tool])
+  const ratio = generatingImageRatio(tool)
   return (
     <li data-tool className={line.parent ? 'ml-3.5 border-l border-line pl-4' : undefined}>
       <button type="button" className={`${ROW} ${state === 'failed' ? 'text-err bg-err/8 border-b border-err/40' : 'text-ink'}`} aria-expanded={open} aria-controls={panel} onClick={() => setAsked(!open)}>
@@ -168,33 +260,42 @@ export function ToolLine({ line, tool }: { line: StreamLine; tool: ToolCall }) {
         <Icon name={toolIcon(tool.name)} size={14} />
         <span className={`shrink-0 ${state === 'failed' ? '' : 'text-ink-muted'}`}>{tool.name}</span>
         <span className="min-w-0 flex-1 truncate">{targetOf(line, tool)}</span>
+        {diff ? <DiffBadge additions={diff.additions} deletions={diff.deletions} /> : null}
+        {images?.length ? <span className="shrink-0 text-ink-faint">{images.length} img</span> : null}
         <StateDot state={state} />
       </button>
-      {open ? <ToolPanel id={panel} tool={tool} /> : null}
+      {ratio !== null ? <GeneratingImage ratio={ratio} /> : null}
+      {open ? <ToolPanel id={panel} tool={tool} sessionId={sessionId} images={images} /> : null}
     </li>
   )
 }
 
 /** Consecutive plain tool calls: one folded line (`4 appels outils`) that opens on the calls; open by itself when one failed. */
-export function ToolGroup({ lines }: { lines: { line: StreamLine; tool: ToolCall }[] }) {
+export function ToolGroup({ lines, sessionId, toolImages }: { lines: { line: StreamLine; tool: ToolCall }[]; sessionId?: string | undefined; toolImages?: ReadonlyMap<string, string[]> | undefined }) {
   const [asked, setAsked] = useState<boolean | null>(null)
   const body = useId()
   const failed = lines.filter(({ tool }) => stateOf(tool) === 'failed').length
   const running = lines.filter(({ tool }) => stateOf(tool) === 'running').length
   const open = asked ?? failed > 0
+  const sum = lines.reduce((acc, { tool }) => {
+    const diff = extractToolDiff(tool)
+    return { additions: acc.additions + (diff?.additions ?? 0), deletions: acc.deletions + (diff?.deletions ?? 0) }
+  }, { additions: 0, deletions: 0 })
   return (
     <li data-tool>
       <button type="button" className={`${ROW} text-ink-muted`} aria-expanded={open} aria-controls={body} onClick={() => setAsked(!open)}>
         <Icon name="chevronRight" size={12} className={`text-ink-faint transition-transform duration-120 ${open ? 'rotate-90' : ''}`} />
         <span>{lines.length} appels outils</span>
-        <span className={`ml-auto shrink-0 tabular-nums ${failed > 0 ? 'text-err' : 'text-ink-faint'}`}>
+        <span className="ml-auto" />
+        <DiffBadge additions={sum.additions} deletions={sum.deletions} />
+        <span className={`shrink-0 tabular-nums ${failed > 0 ? 'text-err' : 'text-ink-faint'}`}>
           {failed > 0 ? `${failed} ${failed > 1 ? 'échecs' : 'échec'}` : running > 0 ? `${running} en cours` : ''}
         </span>
       </button>
       {open ? (
         <ul id={body} className="ml-2 flex flex-col gap-0.5 border-l border-line pl-2">
           {lines.map(({ line, tool }) => (
-            <ToolLine key={line.id} line={line} tool={tool} />
+            <ToolLine key={line.id} line={line} tool={tool} sessionId={sessionId} images={tool.id ? toolImages?.get(tool.id) : undefined} />
           ))}
         </ul>
       ) : null}

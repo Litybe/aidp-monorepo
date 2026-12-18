@@ -110,9 +110,7 @@ fn health_reports_every_kind() {
     assert!(has(IssueKind::AudioImport, "Assets/Audio/step.ogg"));
     assert!(has(IssueKind::UnusedAsset, "Assets/Unused/orphan.png"));
     assert!(!has(IssueKind::UnusedAsset, "Assets/Resources/dyn.png"));
-    // hero_n is referenced by the meta of hero.png; hero.png by the prefab.
     assert!(!has(IssueKind::UnusedAsset, "Assets/hero_n.png"));
-    // music.wav has no reference either.
     assert_eq!(report.summary.unused_total, 2);
     assert_eq!(report.summary.errors, 2);
     assert_eq!(report.summary.warnings, 3);

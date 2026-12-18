@@ -40,6 +40,12 @@ export interface UiPrefs {
   sessionPanelWidth: number | null
   /** Explicit fold state per sidebar section key (`true` = folded); absent = the section's default. */
   collapsedSections: Record<string, boolean>
+  /** Chat: tool diffs folded behind « Afficher » (local to the device). */
+  hideCodeDiffs: boolean
+  /** Chat: successful read-only tool calls hidden. */
+  hideToolProgress: boolean
+  /** Chat: old/new line numbers in tool diffs. */
+  showDiffLineNumbers: boolean
 }
 
 /** The prefs the daemon keeps (`GET`/`PATCH /api/ui-prefs`); `localStorage` is the optimistic cache. */
@@ -70,7 +76,7 @@ export const localUiPrefsStorage: UiPrefsStorage = {
   },
 }
 
-const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'date', sessionAppearance: {}, projectAppearance: {}, favoriteModels: [], sidebarWidth: SIDEBAR_DEFAULT, sessionPanelWidth: null, collapsedSections: {} }
+const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'date', sessionAppearance: {}, projectAppearance: {}, favoriteModels: [], sidebarWidth: SIDEBAR_DEFAULT, sessionPanelWidth: null, collapsedSections: {}, hideCodeDiffs: false, hideToolProgress: false, showDiffLineNumbers: false }
 
 let storage: UiPrefsStorage = localUiPrefsStorage
 let current: UiPrefs | null = null
@@ -87,6 +93,9 @@ function normalize(raw: Partial<UiPrefs>): UiPrefs {
     sidebarWidth: clampSidebarWidth(raw.sidebarWidth),
     sessionPanelWidth: clampPanelWidth(raw.sessionPanelWidth),
     collapsedSections: raw.collapsedSections && typeof raw.collapsedSections === 'object' ? raw.collapsedSections : {},
+    hideCodeDiffs: raw.hideCodeDiffs === true,
+    hideToolProgress: raw.hideToolProgress === true,
+    showDiffLineNumbers: raw.showDiffLineNumbers === true,
   }
 }
 
@@ -159,6 +168,12 @@ export function resetUiPrefs(): void {
 export const useUiPrefs = (): UiPrefs => useSyncExternalStore(subscribeUiPrefs, getUiPrefs, () => DEFAULTS)
 
 export const setSessionGroupMode = (mode: SessionGroupMode): void => update({ sessionGroupMode: mode })
+
+export const setHideCodeDiffs = (value: boolean): void => update({ hideCodeDiffs: value })
+
+export const setHideToolProgress = (value: boolean): void => update({ hideToolProgress: value })
+
+export const setShowDiffLineNumbers = (value: boolean): void => update({ showDiffLineNumbers: value })
 
 export const setSidebarWidth = (width: number): void => update({ sidebarWidth: clampSidebarWidth(width) })
 

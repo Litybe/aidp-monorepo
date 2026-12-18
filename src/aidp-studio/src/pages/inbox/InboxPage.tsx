@@ -386,7 +386,7 @@ export default function InboxPage() {
                         {selectedIndex + 1} sur {visible.length}
                       </span>
                     </div>
-                    <h2 className="font-serif text-[22px] leading-tight font-medium text-ink">{selected.label}</h2>
+                    <h2 className="text-[22px] leading-tight font-semibold text-ink">{selected.label}</h2>
                   </div>
                   {selected.kind === 'merge' ? (
                     <DecisionDetail key={selected.id} decision={selected.decision} approveLabel="Merger" showDiff onActions={setActions} />

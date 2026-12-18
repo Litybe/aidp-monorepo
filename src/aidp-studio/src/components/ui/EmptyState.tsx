@@ -18,7 +18,7 @@ export function EmptyState({ icon = 'check', title, hint, children, compact = fa
       <span className="flex size-9 items-center justify-center rounded-sm bg-raised text-ink-faint">
         <Icon name={icon} size={18} />
       </span>
-      <p className="font-serif text-[17px] italic text-ink-muted">{title}</p>
+      <p className="text-[17px] font-medium text-ink-muted">{title}</p>
       {hint ? <p className="text-xs text-ink-faint">{hint}</p> : null}
       {children}
     </div>

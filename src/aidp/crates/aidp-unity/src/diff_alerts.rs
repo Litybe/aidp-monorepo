@@ -1,6 +1,6 @@
 //! Pure Unity hazard detection over the files of a structured diff.
 
-use crate::models::constants::unity_diff::{
+use crate::models::constants::diff::{
     ADDED_STATUSES, ASSETS_PREFIX, CONFLICT_OURS_MARKER, CONFLICT_THEIRS_MARKER, DELETED_STATUSES,
     GUID_LINE_PREFIX, META_SUFFIX, RENAMED_STATUSES, YAML_EXTENSIONS,
 };
@@ -85,5 +85,5 @@ fn alert(path: &str, kind: DiffAlertKind) -> DiffAlert {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/unity_diff_alerts_tests.rs"]
+#[path = "../tests/unit/diff_alerts_tests.rs"]
 mod tests;

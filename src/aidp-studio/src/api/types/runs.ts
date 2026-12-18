@@ -113,7 +113,8 @@ export interface ToolCall {
   inputText: string
   /** The raw input, for the readable view. */
   input?: unknown
-  result?: { text: string; isError: boolean } | undefined
+  /** `rawText`: the full result (up to 200 000 chars), only when `text` was cut. */
+  result?: { text: string; isError: boolean; rawText?: string | undefined } | undefined
 }
 
 export interface StreamLine {
@@ -122,6 +123,8 @@ export interface StreamLine {
   text: string
   /** The call behind a `tool` line. */
   tool?: ToolCall | undefined
+  /** The tool call that read this `image` line (vision tool). */
+  toolUseId?: string | undefined
   /** Tool use that started the sub-agent this line comes from. */
   parent?: string | undefined
   /** Epoch ms of the event (daemon `ts`, else the time the browser received it). */

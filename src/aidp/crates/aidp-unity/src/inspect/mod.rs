@@ -191,7 +191,6 @@ impl ProjectIndex {
             let Some(guid) = GUID_RE.captures(&text).map(|c| c[1].to_string()) else {
                 continue;
             };
-            // Quoted so an all-digit or `1e5`-looking GUID stays a string.
             let quoted = GUID_RE.replace_all(&text, r#"guid: "$1""#);
             let doc: Value = serde_yaml::from_str(&quoted).unwrap_or(Value::Null);
             let rel = asset_file

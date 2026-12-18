@@ -28,6 +28,8 @@ mod checkout;
 mod unity_focus;
 mod unity_ready;
 mod unity_refresh;
+mod unity_restore;
+mod unity_sync;
 
 const HTTP_CONFLICT_PREFIX: &str = "HTTP 409";
 const HTTP_NOT_FOUND_PREFIX: &str = "HTTP 404";
@@ -52,6 +54,17 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             wait_multiplier,
         } => unity_refresh::unity_refresh(&ctx.workspace(), timeout, wait_multiplier),
         Op::UnityReady { key, timeout } => unity_ready::unity_ready(ctx, &key, timeout),
+        Op::UnitySync {
+            key,
+            target_ref,
+            base,
+            refresh_timeout,
+        } => unity_sync::unity_sync(ctx, &key, target_ref, base, refresh_timeout),
+        Op::UnityRestore {
+            key: _,
+            base,
+            refresh_timeout,
+        } => unity_restore::unity_restore(ctx, base, refresh_timeout),
         Op::UnityFocus => unity_focus::unity_focus(&ctx.workspace()),
         Op::GitPush { branch } => git_push(ctx, branch.as_deref()),
         Op::BugCreate {

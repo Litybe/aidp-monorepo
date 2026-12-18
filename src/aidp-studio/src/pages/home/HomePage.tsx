@@ -36,7 +36,7 @@ function SectionHeader({ title, count, right }: { title: string; count?: number;
   return (
     <header className="flex items-baseline gap-2 border-b border-line pb-1.5">
       <h2 className="text-[13.5px] font-semibold text-ink">{title}</h2>
-      {count !== undefined ? <span className="font-pixel text-xs font-medium text-ink-faint tabular-nums">{count}</span> : null}
+      {count !== undefined ? <span className="font-sans text-xs font-medium text-ink-faint tabular-nums">{count}</span> : null}
       {right ? <span className="ml-auto text-xs text-ink-faint">{right}</span> : null}
     </header>
   )

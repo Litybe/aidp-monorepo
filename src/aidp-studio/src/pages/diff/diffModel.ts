@@ -81,6 +81,40 @@ export function groupFilesByDir(files: readonly DiffFile[]): FileGroup[] {
   return [...map.entries()].map(([dir, group]) => ({ dir, files: group }))
 }
 
+export type DiffScope = 'uncommitted' | 'branch' | 'last'
+
+export interface FileTreeNode {
+  name: string
+  path: string
+  file?: DiffFile
+  children: FileTreeNode[]
+}
+
+/** Hierarchical folders/files of a diff; folders first, then alphabetical. */
+export function buildFileTree(files: readonly DiffFile[]): FileTreeNode[] {
+  const root: FileTreeNode = { name: '', path: '', children: [] }
+  for (const file of files) {
+    let node = root
+    const parts = file.path.split('/')
+    parts.forEach((name, index) => {
+      const path = parts.slice(0, index + 1).join('/')
+      let child = node.children.find((c) => c.name === name && Boolean(c.file) === (index === parts.length - 1))
+      if (!child) {
+        child = { name, path, children: [] }
+        if (index === parts.length - 1) child.file = file
+        node.children.push(child)
+      }
+      node = child
+    })
+  }
+  const sort = (nodes: FileTreeNode[]) => {
+    nodes.sort((a, b) => Number(Boolean(a.file)) - Number(Boolean(b.file)) || a.name.localeCompare(b.name))
+    nodes.forEach((n) => sort(n.children))
+  }
+  sort(root.children)
+  return root.children
+}
+
 export function baseName(path: string): string {
   const slash = path.lastIndexOf('/')
   return slash >= 0 ? path.slice(slash + 1) : path

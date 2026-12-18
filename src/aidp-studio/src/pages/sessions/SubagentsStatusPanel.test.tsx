@@ -55,3 +55,25 @@ describe('SubagentsStatusPanel', () => {
     expect(screen.queryByText('Bash · vite --port 4179')).not.toBeInTheDocument()
   })
 })
+
+describe('SubagentsStatusPanel Steer & Stop', () => {
+  it('shows Steer and Stop on running rows only, and steers with the typed message', () => {
+    const rows = subagentRows([agent('a', 'EN COURS'), agent('b', 'FINI', { text: 'ok', isError: false })], undefined)
+    const onSteer = vi.fn()
+    const onStop = vi.fn()
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" onSteer={onSteer} onStop={onStop} />)
+    expect(screen.getAllByRole('button', { name: 'Steer' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(onStop).toHaveBeenCalledWith('a')
+    fireEvent.click(screen.getByRole('button', { name: 'Steer' }))
+    fireEvent.change(screen.getByPlaceholderText('Consigne…'), { target: { value: 'va vite' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
+    expect(onSteer).toHaveBeenCalledWith('a', 'va vite')
+  })
+
+  it('shows no controls without handlers', () => {
+    render(<SubagentsStatusPanel rows={subagentRows([agent('a', 'X')], undefined)} sessionId="s1" />)
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  })
+})

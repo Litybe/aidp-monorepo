@@ -6,7 +6,8 @@
 use super::Executor;
 use crate::flows::registry::ActionContext;
 use crate::models::constants::flow_actions::{
-    ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH, ACTION_GIT_RESTORE,
+    ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH, ACTION_GIT_RESTORE, ACTION_UNITY_RESTORE,
+    ACTION_UNITY_SYNC,
 };
 use crate::models::constants::project_checkout::{
     CHECKOUT_BLOCKED_DEFAULT, CHECKOUT_BLOCKED_PREFIX, CHECKOUT_UNEXPECTED, OUTPUT_BLOCKED,
@@ -36,8 +37,16 @@ pub(super) fn is_project_flow(state: &FlowState) -> bool {
     state.def.workspace == Some(WorkspaceMode::Project)
 }
 
+fn is_checkout_action(action: &str) -> bool {
+    action == ACTION_GIT_CHECKOUT || action == ACTION_UNITY_SYNC
+}
+
+fn is_restore_action(action: &str) -> bool {
+    action == ACTION_GIT_RESTORE || action == ACTION_UNITY_RESTORE
+}
+
 fn needs_checkout(action: &str) -> bool {
-    action == ACTION_GIT_CHECKOUT || action == ACTION_GIT_PUSH
+    is_checkout_action(action) || action == ACTION_GIT_PUSH
 }
 
 /// False for the pipelines that merge in their own worktree: they never wait for the resource
@@ -232,7 +241,7 @@ impl Executor {
                 outputs: BTreeMap::new(),
             });
         }
-        if job.name == ACTION_GIT_CHECKOUT {
+        if is_checkout_action(&job.name) {
             return None;
         }
         self.reenter_project_checkout(&job.repo, &state, false)
@@ -324,11 +333,11 @@ impl Executor {
     /// run's end, whatever its outcome) sets it and frees the resource.
     pub(super) fn project_job_done(self: &Arc<Self>, job: &ActionJob, outcome: &ActionOutcome) {
         let ok = matches!(outcome, ActionOutcome::Ok(_));
-        if job.name == ACTION_GIT_CHECKOUT && ok {
+        if is_checkout_action(&job.name) && ok {
             self.set_released(&job.repo, &job.key, false);
         }
         let ended = job.effect_id == END_RESTORE_EFFECT;
-        if job.name == ACTION_GIT_RESTORE && ended && !ok {
+        if is_restore_action(&job.name) && ended && !ok {
             // The checkout may still be dirty: keep it held (no release), say so once, retry later.
             let first = crate::sync::lock(&self.restore_failed).insert(job.key.clone());
             tracing::warn!(key = %job.key, "end-of-run git.restore failed: test checkout may be dirty, retrying");
@@ -341,7 +350,7 @@ impl Executor {
             }
             return;
         }
-        if job.name == ACTION_GIT_RESTORE && (ok || ended) {
+        if is_restore_action(&job.name) && (ok || ended) {
             crate::sync::lock(&self.restore_failed).remove(&job.key);
             self.set_released(&job.repo, &job.key, true);
             if let Ok((_, state)) = self.load(&job.key) {

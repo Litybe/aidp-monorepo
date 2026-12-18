@@ -26,4 +26,10 @@ pub struct SessionGit {
     pub worktree_root: Option<String>,
     pub ci: Option<SessionCi>,
     pub pr: Option<SessionPr>,
+    /// Commits ahead of the upstream branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<u32>,
+    /// Commits behind the upstream branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<u32>,
 }

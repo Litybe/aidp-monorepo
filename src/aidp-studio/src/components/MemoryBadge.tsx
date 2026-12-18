@@ -7,7 +7,7 @@ export const MemoryBadge = memo(function MemoryBadge({ className = '' }: { class
   if (count === 0) return null
   return (
     <span
-      className={`inline-flex min-w-5 items-center justify-center rounded-xs bg-raised px-1.5 py-px font-pixel text-[11px] font-medium leading-4 text-ink tabular-nums ${className}`}
+      className={`inline-flex min-w-5 items-center justify-center rounded-xs bg-raised px-1.5 py-px font-sans text-[11px] font-medium leading-4 text-ink tabular-nums ${className}`}
       aria-label={`${count} propositions de mémoire`}
     >
       {count}
