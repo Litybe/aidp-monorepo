@@ -22,7 +22,7 @@ export function PageHeader({ title, subtitle, children, className = '' }: PageHe
   return (
     <header className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 ${className}`}>
       <div className="min-w-0">
-        <h1 className={mobile ? 'font-serif text-[22px] leading-tight font-medium tracking-[-0.005em] text-ink' : 'sr-only'}>{title}</h1>
+        <h1 className={mobile ? 'text-[22px] leading-tight font-semibold tracking-[-0.005em] text-ink' : 'sr-only'}>{title}</h1>
         {subtitle ? <p className="text-sm text-ink-faint">{subtitle}</p> : null}
       </div>
       {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}

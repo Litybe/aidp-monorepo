@@ -11,7 +11,7 @@ import { BUTTON, BUTTON_PRIMARY } from './ui/classes'
 import { Icon } from './ui/Icon'
 
 /**
- * Always visible. Desktop: Newsreader page title, mono project context, dispatcher state and primary page action.
+ * Always visible. Desktop: sans page title, mono project context, dispatcher state and primary page action.
  * Phone: project, daemon, compact « Nouveau run » (« Nouveau run » lives in the Board's ⋯ menu there).
  */
 export function TopBar() {
@@ -36,7 +36,7 @@ export function TopBar() {
   }
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-4">
-      <h2 className="shrink-0 font-serif text-[22px] leading-none font-medium tracking-[-0.005em] text-ink" aria-live="polite">
+      <h2 className="shrink-0 text-[22px] leading-none font-semibold tracking-[-0.005em] text-ink" aria-live="polite">
         {pageTitle(pathname)}
       </h2>
       {projectName ? <span className="truncate font-mono text-xs text-ink-faint">{projectName}</span> : null}

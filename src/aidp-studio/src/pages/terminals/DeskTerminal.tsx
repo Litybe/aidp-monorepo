@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getFrame, gridSize, keyAction, runStyle, setActive, subscribeFrame, term } from './deskTerm'
 
-const FONT = "12.5px 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace"
+const FONT = '12.5px var(--font-mono)'
 // Box and block glyphs (U+2500-U+259F) fill the whole line only when the line height is the font's cell height.
 const LINE_HEIGHT = 17
 

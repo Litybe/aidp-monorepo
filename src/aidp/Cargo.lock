@@ -66,6 +66,7 @@ dependencies = [
  "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
+ "aidp-unity",
  "aidp-workspace-hack",
  "anyhow",
  "assert_cmd",
@@ -150,6 +151,7 @@ dependencies = [
  "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
+ "aidp-unity",
  "aidp-workspace-hack",
  "anyhow",
  "base64 0.22.1",
@@ -333,6 +335,23 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "aidp-unity"
+version = "8.4.6"
+dependencies = [
+ "aidp-api-types",
+ "aidp-core",
+ "aidp-testkit",
+ "aidp-workspace-hack",
+ "chrono",
+ "regex",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",

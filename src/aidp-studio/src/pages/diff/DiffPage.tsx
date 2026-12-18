@@ -100,7 +100,7 @@ function InlineCommentComposer({
   return (
     <div className="my-1.5 mr-3 ml-12 rounded-md border border-accent bg-card text-[13px] whitespace-normal sm:ml-[108px]">
       <div className="flex items-center gap-2 border-b border-line px-2.5 py-1.5 text-xs">
-        <span className="grid size-[18px] place-items-center rounded-[2px] bg-raised font-pixel text-[11px] text-ink">PR</span>
+        <span className="grid size-[18px] place-items-center rounded-[2px] bg-raised font-mono text-[11px] text-ink">PR</span>
         <b className="font-semibold text-ink">Nouveau commentaire</b>
         <span className="font-mono text-ink-faint">ligne {target.line} ({target.side})</span>
         <button type="button" onClick={onClose} aria-label="Fermer le commentaire" className="ml-auto text-ink-faint hover:text-ink">
@@ -421,7 +421,7 @@ export default function DiffPage() {
       <header className="flex flex-none flex-col gap-2 border-b border-line bg-panel px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <Icon name="pr" size={16} className="text-ink-muted" />
-          <h1 className="font-serif text-[20px] leading-tight font-medium text-ink">{title}</h1>
+          <h1 className="text-[20px] leading-tight font-semibold text-ink">{title}</h1>
           {effectiveNumber ? <span className="font-mono text-xs text-ink-faint">#{effectiveNumber}</span> : null}
           {diff.state ? <Pill tone={diff.state === 'open' ? 'accent' : 'muted'}>{diff.state}</Pill> : null}
           <div className="ml-auto flex flex-wrap items-center gap-2">

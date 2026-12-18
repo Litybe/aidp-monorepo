@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>game-test-code-lite-sonnet — flow AIDP</title><style>
+:root{--background:#0d1117;--foreground:#e6edf3;--card:#161b22;--border:#30363d;--muted-foreground:#9aa4b2;--accent:#8b5cf6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+.wrap{max-width:1000px;margin:0 auto;padding:10px 14px 28px}
+nav{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0 12px;border-bottom:1px solid var(--border);margin-bottom:12px;font-size:12px}
+nav a{color:var(--muted-foreground);text-decoration:none;padding:3px 8px;border:1px solid var(--border);border-radius:6px;background:var(--card)}
+nav a:hover{color:var(--foreground);border-color:var(--accent)}
+nav a.cur{color:#fff;background:var(--accent);border-color:var(--accent)}
+nav a.home{font-weight:700;color:var(--foreground)}
+h1{font-size:20px;margin:4px 0 2px}
+h1 code{font-size:18px}
+.sub{color:var(--muted-foreground);font-size:12.5px;margin:0 0 10px}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em}
+svg{width:100%;height:auto;display:block;overflow:visible;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+svg a{cursor:pointer}
+.zone{fill:var(--card);stroke:var(--border);stroke-width:1.2;rx:10}
+.zone-title{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;fill:var(--muted-foreground)}
+.cap{font-size:9.5px;font-style:italic;fill:var(--muted-foreground)}
+.box{fill:color-mix(in srgb,var(--card) 82%,var(--foreground) 5%);stroke:var(--border);stroke-width:1.2;rx:7}
+.box-loop{fill:color-mix(in srgb,var(--accent) 6%,transparent);stroke:color-mix(in srgb,var(--accent) 45%,var(--border));stroke-width:1.2;stroke-dasharray:5 3;rx:8}
+.box-gha{fill:color-mix(in srgb,#3b82f6 8%,var(--card));stroke:color-mix(in srgb,#3b82f6 42%,var(--border));stroke-width:1.2;rx:7}
+.box-ok{fill:color-mix(in srgb,#10b981 10%,var(--card));stroke:color-mix(in srgb,#10b981 58%,var(--border));stroke-width:1.4;rx:7}
+.box-agent{fill:color-mix(in srgb,#8b5cf6 11%,var(--card));stroke:color-mix(in srgb,#8b5cf6 65%,var(--border));stroke-width:1.6;rx:8}
+.box-human{fill:color-mix(in srgb,#f59e0b 10%,var(--card));stroke:color-mix(in srgb,#f59e0b 60%,var(--border));stroke-width:1.4;rx:7}
+.box-esc{fill:color-mix(in srgb,#ef4444 9%,var(--card));stroke:color-mix(in srgb,#ef4444 55%,var(--border));stroke-width:1.3;rx:7}
+.box-wait{fill:color-mix(in srgb,#06b6d4 9%,var(--card));stroke:color-mix(in srgb,#06b6d4 55%,var(--border));stroke-width:1.3;rx:7}
+.t-main{font-size:11px;font-weight:650;fill:var(--foreground)}
+.t-sub{font-size:9.8px;fill:var(--muted-foreground)}
+.t-mono{font-size:9.8px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;fill:var(--muted-foreground)}
+.arrow{fill:none;stroke:var(--muted-foreground);stroke-width:1.4;marker-end:url(#arr)}
+.arrow-blue{fill:none;stroke:#3b82f6;stroke-width:1.5;marker-end:url(#arr-blue)}
+.arrow-ok{fill:none;stroke:#10b981;stroke-width:1.6;marker-end:url(#arr-ok)}
+.arrow-ok-dash{fill:none;stroke:#10b981;stroke-width:1.5;stroke-dasharray:4 3;marker-end:url(#arr-ok)}
+.arrow-loop{fill:none;stroke:#8b5cf6;stroke-width:1.5;stroke-dasharray:4 3;marker-end:url(#arr-purp)}
+.lbl{font-size:9.5px;font-weight:600;fill:var(--muted-foreground)}
+.lbl-ok{font-size:9.5px;font-weight:700;fill:#10b981}
+.lbl-purp{font-size:9.5px;font-weight:700;fill:#a78bfa}
+.lbl-red{font-size:9.5px;font-weight:700;fill:#f87171}
+.lbl-amber{font-size:9.5px;font-weight:700;fill:#fbbf24}
+.lbl-blue{font-size:9.5px;font-weight:700;fill:#60a5fa}
+.lbl-cyan{font-size:9.5px;font-weight:700;fill:#22d3ee}
+.badge-purp{fill:#8b5cf6;rx:4}.badge-amber{fill:#d97706;rx:4}.badge-cyan{fill:#0891b2;rx:4}.badge-blue{fill:#3b82f6;rx:4}.badge-red{fill:#dc2626;rx:4}.badge-green{fill:#10b981;rx:4}
+.badge-txt{font-size:8px;font-weight:800;fill:#fff}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0;font-size:11.5px;color:var(--muted-foreground)}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:3px;border:1.4px solid;margin-right:5px;vertical-align:-1px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+@media(max-width:820px){.cards{grid-template-columns:1fr}}
+.card{padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--card);font-size:12px;color:var(--muted-foreground)}
+.card h3{margin:0 0 6px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.card ul{margin:0;padding-left:16px}.card li{margin:3px 0}
+.card b{color:var(--foreground);font-weight:600}
+.c1 h3{color:#60a5fa}.c2 h3{color:#a78bfa}.c3 h3{color:#f87171}
+.grp{margin:16px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted-foreground)}
+.links{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:8px}
+.links a{display:block;padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--foreground);text-decoration:none;font-size:12.5px}
+.links a:hover{border-color:var(--accent)}
+.links a span{display:block;color:var(--muted-foreground);font-size:11.5px;margin-top:2px}
+</style></head><body><div class="wrap">
+<nav><a class="home" href="index.html">⌂ Index</a><a href="game-full-lite-sonnet.html">Code (full-lite)</a><a href="game-art-lite.html">Art</a><a href="game-map-lite.html">Map</a><a href="game-doc-lite.html">Doc</a><a href="game-audio-lite.html">Audio</a><a href="game-bug-code-lite-sonnet.html">Bug code</a><a href="game-bug-art-lite.html">Bug art</a><a href="game-bug-map-lite.html">Bug map</a><a href="game-test-code-lite-sonnet.html" class=cur>Test code</a><a href="game-test-art-lite.html">Test art</a><a href="game-test-map-lite.html">Test map</a></nav>
+<h1><code>game-test-code-lite-sonnet</code> — test code lite (v14) : verify_loop Unity + phase Merge</h1>
+<p class="sub">Test Unity d'un ticket dont le dev est fini (phase <code>to-test</code>), puis merge. UN seul agent autonome <code>unity-test-and-fix-lite-sonnet</code>. <code>workspace: project</code> : pas de worktree, tout tourne dans le checkout principal où l'Editor est ouvert. Source : <code>skill/templates/flows/game-test-code-lite-sonnet.yaml</code> · version 14 · workspace project · settings : max_merge_rounds 2 · entries : testing, merge</p>
+<svg viewBox="0 0 1000 1364" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagramme du flow game-test-code-lite-sonnet">
+<defs>
+<marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 Z" fill="#9aa4b2"/></marker>
+<marker id="arr-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 Z" fill="#3b82f6"/></marker>
+<marker id="arr-ok" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 Z" fill="#10b981"/></marker>
+<marker id="arr-purp" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 Z" fill="#8b5cf6"/></marker>
+</defs>
+<rect class="zone" x="8" y="8" width="984" height="957"/>
+<text class="zone-title" x="22" y="30">1. AIDP Flow — exécuté par le daemon</text>
+<text class="cap" x="972" y="54" text-anchor="end">Préparation · Test Unity</text>
+<rect class="box" x="22" y="62" width="302" height="123"/>
+<text class="t-main" x="173" y="79" text-anchor="middle">sync</text>
+<text class="t-sub" x="173" y="95" text-anchor="middle">unity.sync (local)</text>
+<text class="t-mono" x="173" y="107" text-anchor="middle">aidp flow unity-sync</text>
+<text class="t-sub" x="173" y="119" text-anchor="middle">ref feat/&lt;key&gt; ou fix/&lt;key&gt; (base_branch défini)</text>
+<text class="t-sub" x="173" y="131" text-anchor="middle">bruit Editor (EOL, ProjectSettings, lock) écarté</text>
+<text class="t-sub" x="173" y="143" text-anchor="middle">.meta orphelin committé sur main, autre fichier : bloqué</text>
+<text class="t-sub" x="173" y="155" text-anchor="middle">checkout + pull, refresh compile (non bloquant)</text>
+<rect class="box-esc" x="346" y="62" width="140" height="123"/>
+<text class="t-main" x="416.0" y="79" text-anchor="middle">sync_label</text>
+<text class="t-sub" x="416.0" y="95" text-anchor="middle">gh.issue_label</text>
+<text class="t-mono" x="416.0" y="107" text-anchor="middle">state: blocked</text>
+<text class="t-sub" x="416.0" y="119" text-anchor="middle">when: sync</text>
+<text class="t-sub" x="416.0" y="131" text-anchor="middle">passed == false</text>
+<rect class="badge-red" x="428" y="55" width="54" height="14"/><text class="badge-txt" x="455.0" y="65.5" text-anchor="middle">ESCALADE</text>
+<path class="arrow" d="M324,123.5 L346,123.5"/>
+<rect class="box" x="508" y="62" width="140" height="123"/>
+<text class="t-main" x="578.0" y="79" text-anchor="middle">sync_comment</text>
+<text class="t-sub" x="578.0" y="95" text-anchor="middle">gh.issue_comment</text>
+<text class="t-sub" x="578.0" y="107" text-anchor="middle">liste blocked</text>
+<text class="t-sub" x="578.0" y="119" text-anchor="middle">+ error</text>
+<text class="t-sub" x="578.0" y="131" text-anchor="middle">on_error: warn</text>
+<path class="arrow" d="M486,123.5 L508,123.5"/>
+<rect class="box-esc" x="670" y="62" width="140" height="123"/>
+<text class="t-main" x="740.0" y="79" text-anchor="middle">sync_stop</text>
+<text class="t-sub" x="740.0" y="95" text-anchor="middle">fail (business)</text>
+<text class="t-sub" x="740.0" y="107" text-anchor="middle">blocked: unity-sync</text>
+<rect class="badge-red" x="752" y="55" width="54" height="14"/><text class="badge-txt" x="779.0" y="65.5" text-anchor="middle">ESCALADE</text>
+<path class="arrow" d="M648,123.5 L670,123.5"/>
+<rect class="box" x="832" y="62" width="140" height="123"/>
+<text class="t-main" x="902.0" y="79" text-anchor="middle">test_label</text>
+<text class="t-sub" x="902.0" y="95" text-anchor="middle">gh.issue_label</text>
+<text class="t-mono" x="902.0" y="107" text-anchor="middle">state: testing</text>
+<path class="arrow" d="M810,123.5 L832,123.5"/>
+<text class="cap" x="972" y="225" text-anchor="end">Test Unity · verify_loop</text>
+<rect class="box-loop" x="14" y="231" width="966" height="177"/>
+<text class="t-sub" x="22" y="402" font-weight="700">verify_loop · max 3 · until test_and_fix.pushed ≠ true</text>
+<path class="arrow-loop" d="M876.0,364 L876.0,386 L92.0,386 L92.0,365"/>
+<text class="lbl-purp" x="484.0" y="379" text-anchor="middle">↺ push = tour suivant</text>
+<rect class="box-gha" x="22" y="241" width="140" height="123"/>
+<text class="t-main" x="92.0" y="258" text-anchor="middle">ci</text>
+<text class="t-sub" x="92.0" y="274" text-anchor="middle">gh.workflow_run</text>
+<text class="t-mono" x="92.0" y="286" text-anchor="middle">unity-tests.yml</text>
+<text class="t-mono" x="92.0" y="298" text-anchor="middle">ref feat/&lt;key&gt;</text>
+<text class="t-sub" x="92.0" y="310" text-anchor="middle">artifact unity-tests,</text>
+<text class="t-sub" x="92.0" y="322" text-anchor="middle">120 min</text>
+<text class="t-sub" x="92.0" y="334" text-anchor="middle">when: pas de</text>
+<text class="t-sub" x="92.0" y="346" text-anchor="middle">base_branch</text>
+<rect class="badge-blue" x="128" y="234" width="30" height="14"/><text class="badge-txt" x="143.0" y="244.5" text-anchor="middle">GHA</text>
+<rect class="box-gha" x="184" y="241" width="140" height="123"/>
+<text class="t-main" x="254.0" y="258" text-anchor="middle">ci_fix</text>
+<text class="t-sub" x="254.0" y="274" text-anchor="middle">gh.workflow_run</text>
+<text class="t-mono" x="254.0" y="286" text-anchor="middle">unity-tests.yml</text>
+<text class="t-mono" x="254.0" y="298" text-anchor="middle">ref fix/&lt;key&gt;</text>
+<text class="t-sub" x="254.0" y="310" text-anchor="middle">artifact unity-tests,</text>
+<text class="t-sub" x="254.0" y="322" text-anchor="middle">120 min</text>
+<text class="t-sub" x="254.0" y="334" text-anchor="middle">when: base_branch</text>
+<text class="t-sub" x="254.0" y="346" text-anchor="middle">défini</text>
+<rect class="badge-blue" x="290" y="234" width="30" height="14"/><text class="badge-txt" x="305.0" y="244.5" text-anchor="middle">GHA</text>
+<path class="arrow" d="M162,302.5 L184,302.5"/>
+<rect class="box-wait" x="346" y="241" width="140" height="123"/>
+<text class="t-main" x="416.0" y="258" text-anchor="middle">checks</text>
+<text class="t-sub" x="416.0" y="274" text-anchor="middle">pr.checks</text>
+<text class="t-sub" x="416.0" y="286" text-anchor="middle">conclusion des checks</text>
+<text class="t-sub" x="416.0" y="298" text-anchor="middle">PR (Trivy, .meta,</text>
+<text class="t-sub" x="416.0" y="310" text-anchor="middle">tests)</text>
+<text class="t-sub" x="416.0" y="322" text-anchor="middle">anti ghost-pending</text>
+<text class="t-sub" x="416.0" y="334" text-anchor="middle">on_error: warn</text>
+<rect class="badge-cyan" x="432" y="234" width="50" height="14"/><text class="badge-txt" x="457.0" y="244.5" text-anchor="middle">ATTENTE</text>
+<path class="arrow" d="M324,302.5 L346,302.5"/>
+<rect class="box" x="508" y="241" width="140" height="123"/>
+<text class="t-main" x="578.0" y="258" text-anchor="middle">unity_ready</text>
+<text class="t-sub" x="578.0" y="274" text-anchor="middle">unity.ready</text>
+<text class="t-sub" x="578.0" y="286" text-anchor="middle">branche synchronisée,</text>
+<text class="t-sub" x="578.0" y="298" text-anchor="middle">Editor ouvert et idle,</text>
+<text class="t-sub" x="578.0" y="310" text-anchor="middle">compile verte</text>
+<text class="t-sub" x="578.0" y="322" text-anchor="middle">when: tour 1 ou</text>
+<text class="t-sub" x="578.0" y="334" text-anchor="middle">CI/checks rouges</text>
+<text class="t-sub" x="578.0" y="346" text-anchor="middle">on_error: warn</text>
+<path class="arrow" d="M486,302.5 L508,302.5"/>
+<rect class="box-agent" x="670" y="241" width="140" height="123"/>
+<text class="t-main" x="740.0" y="258" text-anchor="middle">test_and_fix</text>
+<text class="t-sub" x="740.0" y="274" text-anchor="middle">unity-test-and-fix-</text>
+<text class="t-sub" x="740.0" y="286" text-anchor="middle">lite-sonnet</text>
+<text class="t-sub" x="740.0" y="298" text-anchor="middle">Sonnet</text>
+<text class="t-sub" x="740.0" y="310" text-anchor="middle">when: tour 1 ou</text>
+<text class="t-sub" x="740.0" y="322" text-anchor="middle">CI/checks rouges</text>
+<text class="t-sub" x="740.0" y="334" text-anchor="middle">pushes: true</text>
+<rect class="badge-purp" x="750" y="234" width="56" height="14"/><text class="badge-txt" x="778.0" y="244.5" text-anchor="middle">AGENT LLM</text>
+<path class="arrow" d="M648,302.5 L670,302.5"/>
+<rect class="box" x="832" y="241" width="140" height="123"/>
+<text class="t-main" x="902.0" y="258" text-anchor="middle">test_comment</text>
+<text class="t-sub" x="902.0" y="274" text-anchor="middle">gh.issue_comment</text>
+<text class="t-sub" x="902.0" y="286" text-anchor="middle">verdict, passed,</text>
+<text class="t-sub" x="902.0" y="298" text-anchor="middle">pushed + coût</text>
+<text class="t-sub" x="902.0" y="310" text-anchor="middle">when: passed == true</text>
+<text class="t-sub" x="902.0" y="322" text-anchor="middle">ou false</text>
+<text class="t-sub" x="902.0" y="334" text-anchor="middle">on_error: warn</text>
+<path class="arrow" d="M810,302.5 L832,302.5"/>
+<path class="arrow" d="M902.0,185 L902.0,200 L92.0,200 L92.0,241"/>
+<text class="cap" x="972" y="448" text-anchor="end">Test Unity · Merge : sorties en échec</text>
+<rect class="box-esc" x="22" y="456" width="140" height="124"/>
+<text class="t-main" x="92.0" y="473" text-anchor="middle">test_failed_label</text>
+<text class="t-sub" x="92.0" y="489" text-anchor="middle">gh.issue_label</text>
+<text class="t-mono" x="92.0" y="501" text-anchor="middle">state: blocked</text>
+<text class="t-sub" x="92.0" y="513" text-anchor="middle">when:</text>
+<text class="t-sub" x="92.0" y="525" text-anchor="middle">test_and_fix.passed ==</text>
+<text class="t-sub" x="92.0" y="537" text-anchor="middle">false</text>
+<rect class="badge-red" x="104" y="449" width="54" height="14"/><text class="badge-txt" x="131.0" y="459.5" text-anchor="middle">ESCALADE</text>
+<rect class="box-esc" x="184" y="456" width="140" height="124"/>
+<text class="t-main" x="254.0" y="473" text-anchor="middle">test_failed_</text>
+<text class="t-main" x="254.0" y="486" text-anchor="middle">escalate</text>
+<text class="t-sub" x="254.0" y="502" text-anchor="middle">fail (business)</text>
+<text class="t-sub" x="254.0" y="514" text-anchor="middle">Test still failing</text>
+<text class="t-sub" x="254.0" y="526" text-anchor="middle">after the verify</text>
+<text class="t-sub" x="254.0" y="538" text-anchor="middle">rounds: issue blocked</text>
+<text class="t-sub" x="254.0" y="550" text-anchor="middle">when: passed == false</text>
+<rect class="badge-red" x="266" y="449" width="54" height="14"/><text class="badge-txt" x="293.0" y="459.5" text-anchor="middle">ESCALADE</text>
+<path class="arrow" d="M162,518.0 L184,518.0"/>
+<rect class="box-esc" x="346" y="456" width="140" height="124"/>
+<text class="t-main" x="416.0" y="473" text-anchor="middle">checks_failed_label</text>
+<text class="t-sub" x="416.0" y="489" text-anchor="middle">gh.issue_label</text>
+<text class="t-mono" x="416.0" y="501" text-anchor="middle">state: blocked</text>
+<text class="t-sub" x="416.0" y="513" text-anchor="middle">when: passed ≠ false</text>
+<text class="t-sub" x="416.0" y="525" text-anchor="middle">et checks ≠ true</text>
+<rect class="badge-red" x="428" y="449" width="54" height="14"/><text class="badge-txt" x="455.0" y="459.5" text-anchor="middle">ESCALADE</text>
+<path class="arrow" d="M324,518.0 L346,518.0"/>
+<rect class="box-esc" x="508" y="456" width="140" height="124"/>
+<text class="t-main" x="578.0" y="473" text-anchor="middle">checks_failed_</text>
+<text class="t-main" x="578.0" y="486" text-anchor="middle">escalate</text>
+<text class="t-sub" x="578.0" y="502" text-anchor="middle">fail (business)</text>
+<text class="t-sub" x="578.0" y="514" text-anchor="middle">PR checks still not</text>
+<text class="t-sub" x="578.0" y="526" text-anchor="middle">green after the verify</text>
+<text class="t-sub" x="578.0" y="538" text-anchor="middle">rounds: issue blocked</text>
+<text class="t-sub" x="578.0" y="550" text-anchor="middle">when: passed ≠ false</text>
+<text class="t-sub" x="578.0" y="562" text-anchor="middle">et checks ≠ true</text>
+<rect class="badge-red" x="590" y="449" width="54" height="14"/><text class="badge-txt" x="617.0" y="459.5" text-anchor="middle">ESCALADE</text>
+<path class="arrow" d="M486,518.0 L508,518.0"/>
+<rect class="box-ok" x="670" y="456" width="140" height="124"/>
+<text class="t-main" x="740.0" y="473" text-anchor="middle">ready</text>
+<text class="t-sub" x="740.0" y="489" text-anchor="middle">gh.pr_ready</text>
+<text class="t-sub" x="740.0" y="501" text-anchor="middle">when: passed ≠ false</text>
+<text class="t-sub" x="740.0" y="513" text-anchor="middle">et checks == true</text>
+<path class="arrow" d="M648,518.0 L670,518.0"/>
+<rect class="box" x="832" y="456" width="140" height="124"/>
+<text class="t-main" x="902.0" y="473" text-anchor="middle">await</text>
+<text class="t-sub" x="902.0" y="489" text-anchor="middle">gh.issue_label</text>
+<text class="t-mono" x="902.0" y="501" text-anchor="middle">state: awaiting-merge</text>
+<text class="t-sub" x="902.0" y="513" text-anchor="middle">when: idem ready</text>
+<path class="arrow" d="M810,518.0 L832,518.0"/>
+<path class="arrow" d="M928.0,364 L928.0,423 L92.0,423 L92.0,456"/>
+<text class="cap" x="972" y="620" text-anchor="end">Phase Merge</text>
+<rect class="box-agent" x="22" y="628" width="140" height="112"/>
+<text class="t-main" x="92.0" y="645" text-anchor="middle">merge_review</text>
+<text class="t-sub" x="92.0" y="661" text-anchor="middle">merge-review-lite-</text>
+<text class="t-sub" x="92.0" y="673" text-anchor="middle">hydrogen</text>
+<text class="t-sub" x="92.0" y="685" text-anchor="middle">Hydrogen, avis</text>
+<text class="t-sub" x="92.0" y="697" text-anchor="middle">seulement</text>
+<text class="t-sub" x="92.0" y="709" text-anchor="middle">pushes: false</text>
+<text class="t-sub" x="92.0" y="721" text-anchor="middle">on_error: warn</text>
+<rect class="badge-purp" x="102" y="621" width="56" height="14"/><text class="badge-txt" x="130.0" y="631.5" text-anchor="middle">AGENT LLM</text>
+<rect class="box" x="184" y="628" width="140" height="112"/>
+<text class="t-main" x="254.0" y="645" text-anchor="middle">merge_review_</text>
+<text class="t-main" x="254.0" y="658" text-anchor="middle">comment</text>
+<text class="t-sub" x="254.0" y="674" text-anchor="middle">gh.pr_comment</text>
+<text class="t-mono" x="254.0" y="686" text-anchor="middle">merge-review.md</text>
+<text class="t-sub" x="254.0" y="698" text-anchor="middle">when: verdict done ou</text>
+<text class="t-sub" x="254.0" y="710" text-anchor="middle">not-ready</text>
+<text class="t-sub" x="254.0" y="722" text-anchor="middle">on_error: warn</text>
+<path class="arrow" d="M162,684.0 L184,684.0"/>
+<rect class="box" x="346" y="628" width="140" height="112"/>
+<text class="t-main" x="416.0" y="645" text-anchor="middle">restore</text>
+<text class="t-sub" x="416.0" y="661" text-anchor="middle">unity.restore (local)</text>
+<text class="t-mono" x="416.0" y="673" text-anchor="middle">aidp flow unity-restore</text>
+<text class="t-sub" x="416.0" y="685" text-anchor="middle">même nettoyage, base main</text>
+<text class="t-sub" x="416.0" y="697" text-anchor="middle">rend le checkout à</text>
+<text class="t-sub" x="416.0" y="709" text-anchor="middle">main</text>
+<path class="arrow" d="M324,684.0 L346,684.0"/>
+<rect class="box" x="508" y="628" width="140" height="112"/>
+<text class="t-main" x="578.0" y="645" text-anchor="middle">restore_comment</text>
+<text class="t-sub" x="578.0" y="661" text-anchor="middle">gh.issue_comment</text>
+<text class="t-sub" x="578.0" y="673" text-anchor="middle">artifact.blocked +</text>
+<text class="t-sub" x="578.0" y="685" text-anchor="middle">error + url</text>
+<text class="t-sub" x="578.0" y="697" text-anchor="middle">when: restore.passed</text>
+<text class="t-sub" x="578.0" y="709" text-anchor="middle">== false</text>
+<text class="t-sub" x="578.0" y="721" text-anchor="middle">on_error: warn</text>
+<path class="arrow" d="M486,684.0 L508,684.0"/>
+<rect class="box" x="670" y="628" width="140" height="112"/>
+<text class="t-main" x="740.0" y="645" text-anchor="middle">policy</text>
+<text class="t-sub" x="740.0" y="661" text-anchor="middle">approvals.check</text>
+<text class="t-sub" x="740.0" y="673" text-anchor="middle">review: verdict</text>
+<text class="t-sub" x="740.0" y="685" text-anchor="middle">merge_review</text>
+<text class="t-sub" x="740.0" y="697" text-anchor="middle">reviewed_sha: head_sha</text>
+<text class="t-sub" x="740.0" y="709" text-anchor="middle">on_error: warn</text>
+<path class="arrow" d="M648,684.0 L670,684.0"/>
+<rect class="box-human" x="832" y="628" width="140" height="112"/>
+<text class="t-main" x="902.0" y="645" text-anchor="middle">merge_approval</text>
+<text class="t-sub" x="902.0" y="661" text-anchor="middle">prompt : « Merger la</text>
+<text class="t-sub" x="902.0" y="673" text-anchor="middle">PR ? »</text>
+<text class="t-sub" x="902.0" y="685" text-anchor="middle">choices: approve</text>
+<text class="t-sub" x="902.0" y="697" text-anchor="middle">when: auto_merge ≠</text>
+<text class="t-sub" x="902.0" y="709" text-anchor="middle">true</text>
+<rect class="badge-amber" x="922" y="621" width="46" height="14"/><text class="badge-txt" x="945.0" y="631.5" text-anchor="middle">HUMAIN</text>
+<path class="arrow" d="M810,684.0 L832,684.0"/>
+<path class="arrow" d="M902.0,580 L902.0,595 L92.0,595 L92.0,628"/>
+<text class="cap" x="972" y="780" text-anchor="end">Phase Merge · fin</text>
+<rect class="box-loop" x="14" y="786" width="318" height="165"/>
+<text class="t-sub" x="22" y="945" font-weight="700">merge_loop · max 2</text>
+<path class="arrow-loop" d="M228.0,907 L228.0,929 L92.0,929 L92.0,908"/>
+<text class="lbl-purp" x="160.0" y="922" text-anchor="middle">↺ tour suivant</text>
+<rect class="box-agent" x="22" y="796" width="140" height="111"/>
+<text class="t-main" x="92.0" y="813" text-anchor="middle">merge_fix</text>
+<text class="t-sub" x="92.0" y="829" text-anchor="middle">merge-conflict</text>
+<text class="t-sub" x="92.0" y="841" text-anchor="middle">Sonnet, effort low</text>
+<text class="t-sub" x="92.0" y="853" text-anchor="middle">when: conflict == true</text>
+<text class="t-sub" x="92.0" y="865" text-anchor="middle">pushes: true</text>
+<rect class="badge-purp" x="102" y="789" width="56" height="14"/><text class="badge-txt" x="130.0" y="799.5" text-anchor="middle">AGENT LLM</text>
+<rect class="box" x="184" y="796" width="140" height="111"/>
+<text class="t-main" x="254.0" y="813" text-anchor="middle">merge</text>
+<text class="t-sub" x="254.0" y="829" text-anchor="middle">gh.merge</text>
+<text class="t-sub" x="254.0" y="841" text-anchor="middle">conflict: true → tour</text>
+<text class="t-sub" x="254.0" y="853" text-anchor="middle">suivant</text>
+<path class="arrow" d="M162,851.5 L184,851.5"/>
+<rect class="box-esc" x="346" y="796" width="140" height="111"/>
+<text class="t-main" x="416.0" y="813" text-anchor="middle">merge_blocked</text>
+<text class="t-sub" x="416.0" y="829" text-anchor="middle">gh.issue_label</text>
+<text class="t-mono" x="416.0" y="841" text-anchor="middle">state: blocked</text>
+<text class="t-sub" x="416.0" y="853" text-anchor="middle">when: merged ≠ true et</text>
+<text class="t-sub" x="416.0" y="865" text-anchor="middle">passed ≠ false, checks</text>
+<text class="t-sub" x="416.0" y="877" text-anchor="middle">ok</text>
+<rect class="badge-red" x="428" y="789" width="54" height="14"/><text class="badge-txt" x="455.0" y="799.5" text-anchor="middle">ESCALADE</text>
+<path class="arrow" d="M324,851.5 L346,851.5"/>
+<rect class="box-esc" x="508" y="796" width="140" height="111"/>
+<text class="t-main" x="578.0" y="813" text-anchor="middle">merge_escalate</text>
+<text class="t-sub" x="578.0" y="829" text-anchor="middle">fail (business)</text>
+<text class="t-sub" x="578.0" y="841" text-anchor="middle">Conflit de merge non</text>
+<text class="t-sub" x="578.0" y="853" text-anchor="middle">résolu : issue bloquée</text>
+<text class="t-sub" x="578.0" y="865" text-anchor="middle">when: merged ≠ true et</text>
+<text class="t-sub" x="578.0" y="877" text-anchor="middle">passed ≠ false, checks</text>
+<text class="t-sub" x="578.0" y="889" text-anchor="middle">ok</text>
+<rect class="badge-red" x="590" y="789" width="54" height="14"/><text class="badge-txt" x="617.0" y="799.5" text-anchor="middle">ESCALADE</text>
+<path class="arrow" d="M486,851.5 L508,851.5"/>
+<rect class="box-ok" x="670" y="796" width="140" height="111"/>
+<text class="t-main" x="740.0" y="813" text-anchor="middle">done</text>
+<text class="t-sub" x="740.0" y="829" text-anchor="middle">gh.issue_label</text>
+<text class="t-mono" x="740.0" y="841" text-anchor="middle">state: done</text>
+<text class="t-sub" x="740.0" y="853" text-anchor="middle">when: passed ≠ false</text>
+<text class="t-sub" x="740.0" y="865" text-anchor="middle">et checks == true</text>
+<path class="arrow" d="M648,851.5 L670,851.5"/>
+<path class="arrow" d="M902.0,740 L902.0,755 L92.0,755 L92.0,796"/>
+<rect class="zone" x="8" y="1005" width="984" height="149"/>
+<text class="zone-title" x="22" y="1027">2. GitHub &amp; CI</text>
+<text class="cap" x="980" y="1027" text-anchor="end">appelé par les étapes du flow</text>
+<rect class="box" x="22.0" y="1041" width="304.0" height="99"/>
+<text class="t-main" x="174.0" y="1058" text-anchor="middle">editor-sync local (aidp-unity)</text>
+<text class="t-sub" x="174.0" y="1074" text-anchor="middle">plus de workflow GHA</text>
+<text class="t-sub" x="174.0" y="1086" text-anchor="middle">unity.sync : feat/&lt;key&gt; ou fix/&lt;key&gt;</text>
+<text class="t-sub" x="174.0" y="1098" text-anchor="middle">unity.restore : main avant le merge</text>
+<text class="t-sub" x="174.0" y="1110" text-anchor="middle">git local + pont compile .aidp/compile</text>
+<rect class="box-gha" x="348.0" y="1041" width="304.0" height="99"/>
+<text class="t-main" x="500.0" y="1058" text-anchor="middle">unity-tests.yml</text>
+<text class="t-sub" x="500.0" y="1074" text-anchor="middle">dédup par SHA : réutilise/s'attache sinon dispatch</text>
+<text class="t-sub" x="500.0" y="1086" text-anchor="middle">aidp unity test --mode batch (EditMode / PlayMode)</text>
+<text class="t-sub" x="500.0" y="1098" text-anchor="middle">artifact unity-tests lu par l'agent (ci_dir,</text>
+<text class="t-sub" x="500.0" y="1110" text-anchor="middle">ci_head_sha, ci_url)</text>
+<text class="t-sub" x="500.0" y="1122" text-anchor="middle">120 min</text>
+<rect class="badge-blue" x="618.0" y="1034" width="30" height="14"/><text class="badge-txt" x="633.0" y="1044.5" text-anchor="middle">GHA</text>
+<rect class="box-gha" x="674.0" y="1041" width="304.0" height="99"/>
+<text class="t-main" x="826.0" y="1058" text-anchor="middle">PR, checks &amp; issue</text>
+<text class="t-sub" x="826.0" y="1074" text-anchor="middle">pr.checks (wait), gh.pr_ready, gh.pr_comment,</text>
+<text class="t-sub" x="826.0" y="1086" text-anchor="middle">gh.merge</text>
+<text class="t-sub" x="826.0" y="1098" text-anchor="middle">labels aidp:* + gh.issue_comment</text>
+<text class="t-sub" x="826.0" y="1110" text-anchor="middle">.claude/approvals.yml (approvals.check)</text>
+<rect class="badge-blue" x="944.0" y="1034" width="30" height="14"/><text class="badge-txt" x="959.0" y="1044.5" text-anchor="middle">GHA</text>
+<path class="arrow-blue" d="M500.0,965 L500.0,1004"/>
+<path class="arrow-blue" d="M826.0,965 L826.0,1004"/>
+<rect class="zone" x="8" y="1194" width="984" height="162"/>
+<text class="zone-title" x="22" y="1216">3. Machine locale &amp; Outils</text>
+<text class="cap" x="980" y="1216" text-anchor="end">exécution locale / agents / outils</text>
+<rect class="box-ok" x="22.0" y="1230" width="222.5" height="112"/>
+<text class="t-main" x="133.25" y="1247" text-anchor="middle">W:/PixelHood (checkout</text>
+<text class="t-main" x="133.25" y="1260" text-anchor="middle">principal)</text>
+<text class="t-sub" x="133.25" y="1276" text-anchor="middle">workspace: project, AUCUN worktree</text>
+<text class="t-sub" x="133.25" y="1288" text-anchor="middle">Editor ouvert : l'agent y joue les</text>
+<text class="t-sub" x="133.25" y="1300" text-anchor="middle">scénarios du ticket</text>
+<text class="t-sub" x="133.25" y="1312" text-anchor="middle">aligné par unity.sync, rendu à main</text>
+<text class="t-sub" x="133.25" y="1324" text-anchor="middle">avant merge</text>
+<rect class="box-ok" x="266.5" y="1230" width="222.5" height="112"/>
+<text class="t-main" x="377.75" y="1247" text-anchor="middle">aidp unity ready / test</text>
+<text class="t-sub" x="377.75" y="1263" text-anchor="middle">unity.ready : branche synchronisée,</text>
+<text class="t-sub" x="377.75" y="1275" text-anchor="middle">Editor idle, compile verte</text>
+<text class="t-mono" x="377.75" y="1287" text-anchor="middle">aidp unity test --mode editor</text>
+<text class="t-sub" x="377.75" y="1299" text-anchor="middle">vérification locale de l'agent avant</text>
+<text class="t-sub" x="377.75" y="1311" text-anchor="middle">commit et push</text>
+<rect class="box-agent" x="511.0" y="1230" width="222.5" height="112"/>
+<text class="t-main" x="622.25" y="1247" text-anchor="middle">Agents LLM</text>
+<text class="t-sub" x="622.25" y="1263" text-anchor="middle">unity-test-and-fix-lite-sonnet</text>
+<text class="t-sub" x="622.25" y="1275" text-anchor="middle">(Sonnet)</text>
+<text class="t-sub" x="622.25" y="1287" text-anchor="middle">merge-review-lite-hydrogen (Hydrogen)</text>
+<text class="t-sub" x="622.25" y="1299" text-anchor="middle">merge-conflict (Sonnet, effort low)</text>
+<text class="t-sub" x="622.25" y="1311" text-anchor="middle">dans son propre worktree</text>
+<rect class="badge-purp" x="673.5" y="1223" width="56" height="14"/><text class="badge-txt" x="701.5" y="1233.5" text-anchor="middle">AGENT LLM</text>
+<rect class="box" x="755.5" y="1230" width="222.5" height="112"/>
+<text class="t-main" x="866.75" y="1247" text-anchor="middle">Dispatcher</text>
+<text class="t-sub" x="866.75" y="1263" text-anchor="middle">démarre ce flow (jamais à la main,</text>
+<text class="t-sub" x="866.75" y="1275" text-anchor="middle">sauf POST /api/tickets/:key/start)</text>
+<text class="t-sub" x="866.75" y="1287" text-anchor="middle">dispatcher.test_slots : 1 flow de</text>
+<text class="t-sub" x="866.75" y="1299" text-anchor="middle">test à la fois par projet</text>
+<path class="arrow" d="M133.25,1154 L133.25,1193"/>
+<path class="arrow" d="M377.75,1154 L377.75,1193"/>
+<path class="arrow" d="M622.25,1154 L622.25,1193"/>
+<path class="arrow" d="M866.75,1154 L866.75,1193"/>
+</svg>
+<div class="legend"><span><i style="background:rgba(128,128,128,.15);border-color:#4b5563"></i>Étape action (sans IA)</span><span><i style="background:rgba(139,92,246,.25);border-color:#8b5cf6"></i>Pipeline LLM (agent)</span><span><i style="background:rgba(59,130,246,.22);border-color:#3b82f6"></i>Workflow GitHub Actions</span><span><i style="background:rgba(16,185,129,.25);border-color:#10b981"></i>Succès / terminal</span><span><i style="background:rgba(245,158,11,.25);border-color:#f59e0b"></i>Validation humaine</span><span><i style="background:rgba(6,182,212,.22);border-color:#06b6d4"></i>Attente (wait)</span><span><i style="background:rgba(239,68,68,.22);border-color:#ef4444"></i>Blocage / escalade</span><span><i style="background:transparent;border-color:#8b5cf6; border-style:dashed"></i>Boucle (loop)</span></div>
+<div class="cards"><div class="card c1"><h3>Déclencheur &amp; Entrées</h3><ul><li><b>Démarrage</b> : le dispatcher, quand le test lane du projet est libre (<code>test_slots</code> 1) ; sinon <code>POST /api/tickets/:key/start</code></li><li><b>Entrée</b> : <code>ticket</code> (required)</li><li><b>Branche</b> : ticket feature → <code>sync</code> / <code>ci</code> sur <code>feat/&lt;key&gt;</code> ; ticket bug (<code>base_branch</code> défini) → <code>sync</code> / <code>ci_fix</code> sur <code>fix/&lt;key&gt;</code></li><li><b>Entries</b> : <code>testing</code> → <code>test_label</code> (saute sync*) ; <code>merge</code> → <code>merge_review</code> (<code>test_and_fix.passed</code> et <code>checks.passed</code> = true supposés)</li></ul></div><div class="card c2"><h3>Boucles &amp; Garde-fous</h3><ul><li><b>verify_loop</b> : <code>max 3</code> ; <code>until</code> : <code>test_and_fix.pushed ≠ true</code> ; un push relance un tour (CI rejouée sur le nouveau HEAD)</li><li><b>Tour 1</b> : <code>unity_ready</code> + <code>test_and_fix</code> toujours ; <b>tours suivants</b> : seulement si CI rouge ou checks ≠ true</li><li><b>merge_loop</b> : <code>max 2</code> = <code>settings.max_merge_rounds</code> ; <code>merge-conflict</code> si <code>conflict == true</code></li><li><b>Approvals</b> : <code>auto_merge == true</code> saute <code>merge_approval</code> ; <code>gh.merge</code> épinglé sur le commit lu</li></ul></div><div class="card c3"><h3>Sorties &amp; Escalades</h3><ul><li><b>Nominal</b> : <code>ready</code> → <code>await</code> → <code>merge_review</code> → <code>restore</code> → <code>policy</code> → <code>merge_approval</code> → <code>merge_loop</code> → <code>done</code></li><li><b>sync bloqué</b> : <code>blocked</code> + commentaire + <code>fail</code> « blocked: unity-sync »</li><li><b>Test KO après les tours</b> ou <b>checks non verts</b> : <code>blocked</code> + <code>fail</code> business, aucun ticket bug créé</li><li><b>Merge non résolu</b> : <code>merge_blocked</code> + <code>merge_escalate</code></li><li>La PR finale vers <code>main</code> reste une décision humaine</li></ul></div></div>
+</div></body></html>

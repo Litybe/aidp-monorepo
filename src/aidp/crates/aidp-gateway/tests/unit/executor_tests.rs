@@ -2102,6 +2102,110 @@ fn a_merge_step_that_reports_nothing_merged_keeps_the_ticket_open() {
     );
 }
 
+const STEP_CHECKS_ID: &str = "checks";
+const STEP_READY_ID: &str = "ready";
+const CHECKS_OUTPUT_PASSED: &str = "passed";
+
+fn ready_run(checks: Option<(StepStatus, Option<bool>)>, defined: bool) -> FlowState {
+    let mut def = FlowDef::default();
+    if defined {
+        def.steps.push(aidp_flows::Step::new(
+            STEP_CHECKS_ID,
+            aidp_flows::StepKind::default(),
+        ));
+    }
+    let mut state = FlowState::new(MERGE_TICKET, def);
+    state.steps.insert(
+        STEP_READY_ID.to_string(),
+        aidp_flows::StepState {
+            status: StepStatus::Done,
+            ..aidp_flows::StepState::default()
+        },
+    );
+    if let Some((status, passed)) = checks {
+        let outputs = passed
+            .map(|value| BTreeMap::from([(CHECKS_OUTPUT_PASSED.to_string(), json!(value))]))
+            .unwrap_or_default();
+        state.steps.insert(
+            STEP_CHECKS_ID.to_string(),
+            aidp_flows::StepState {
+                status,
+                outputs,
+                ..aidp_flows::StepState::default()
+            },
+        );
+    }
+    state
+}
+
+#[test]
+fn a_ready_flow_without_a_checks_step_is_in_review() {
+    assert_eq!(
+        ticket_status_of(&ready_run(None, false)),
+        Some(aidp_tickets::model::Status::InReview)
+    );
+}
+
+#[test]
+fn a_ready_flow_whose_checks_have_not_passed_stays_in_progress() {
+    for checks in [
+        None,
+        Some((StepStatus::Running, None)),
+        Some((StepStatus::Done, Some(false))),
+        Some((StepStatus::Done, None)),
+    ] {
+        assert_eq!(
+            ticket_status_of(&ready_run(checks, true)),
+            Some(aidp_tickets::model::Status::InProgress)
+        );
+    }
+}
+
+#[test]
+fn a_ready_flow_with_passed_checks_is_in_review() {
+    assert_eq!(
+        ticket_status_of(&ready_run(Some((StepStatus::Done, Some(true))), true)),
+        Some(aidp_tickets::model::Status::InReview)
+    );
+}
+
+const LOOP_ID: &str = "verify_loop";
+
+#[test]
+fn checks_nested_in_a_loop_hold_the_ticket_in_progress_until_they_pass() {
+    let mut looped = aidp_flows::Step::new(LOOP_ID, aidp_flows::StepKind::Loop);
+    looped.body.push(aidp_flows::Step::new(
+        STEP_CHECKS_ID,
+        aidp_flows::StepKind::default(),
+    ));
+    let mut def = FlowDef::default();
+    def.steps.push(looped);
+    let mut state = FlowState::new(MERGE_TICKET, def);
+    state.steps.insert(
+        STEP_READY_ID.to_string(),
+        aidp_flows::StepState {
+            status: StepStatus::Done,
+            ..aidp_flows::StepState::default()
+        },
+    );
+    assert_eq!(
+        ticket_status_of(&state),
+        Some(aidp_tickets::model::Status::InProgress)
+    );
+    state.steps.insert(
+        STEP_CHECKS_ID.to_string(),
+        aidp_flows::StepState {
+            status: StepStatus::Done,
+            outputs: BTreeMap::from([(CHECKS_OUTPUT_PASSED.to_string(), json!(true))]),
+            ..aidp_flows::StepState::default()
+        },
+    );
+    assert_eq!(
+        ticket_status_of(&state),
+        Some(aidp_tickets::model::Status::InReview)
+    );
+}
+
 fn merge_job(key: &str, effect_id: &str) -> crate::models::ActionJob {
     crate::models::ActionJob {
         key: key.to_string(),

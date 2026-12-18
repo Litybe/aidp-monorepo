@@ -103,3 +103,32 @@ fn flow_pr_checks_satisfied_failed_lists_failing_names() {
         json!(["test", "ci/legacy"])
     );
 }
+
+#[test]
+fn flow_pr_checks_in_progress_with_success_conclusion_passes() {
+    let source = Arc::new(GhReply {
+        rollup: Mutex::new(rollup(json!([check_run(
+            "build",
+            "IN_PROGRESS",
+            json!("SUCCESS")
+        )]))),
+    });
+    let outcome = poll(&source, STARTED_MS);
+    assert!(outcome.satisfied);
+    assert_eq!(outcome.outputs[OUTPUT_PASSED], json!(true));
+}
+
+#[test]
+fn flow_pr_checks_in_progress_with_failure_conclusion_fails() {
+    let source = Arc::new(GhReply {
+        rollup: Mutex::new(rollup(json!([check_run(
+            "build",
+            "IN_PROGRESS",
+            json!("FAILURE")
+        )]))),
+    });
+    let outcome = poll(&source, STARTED_MS);
+    assert!(outcome.satisfied);
+    assert_eq!(outcome.outputs[OUTPUT_PASSED], json!(false));
+    assert_eq!(outcome.outputs[OUTPUT_FAILING], json!(["build"]));
+}

@@ -65,14 +65,14 @@ fn get_console(
         Err(reply) => return reply,
     };
     let level = query
-        .get(crate::models::constants::unity_console::QUERY_LEVEL)
+        .get(aidp_unity::models::constants::console::QUERY_LEVEL)
         .map(String::as_str);
     let limit = query
-        .get(crate::models::constants::unity_console::QUERY_LIMIT)
+        .get(aidp_unity::models::constants::console::QUERY_LIMIT)
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(crate::models::constants::unity_console::DEFAULT_CONSOLE_LIMIT);
-    let log_path = crate::unity_console::default_editor_log_path();
-    let payload = crate::unity_console::collect_console(
+        .unwrap_or(aidp_unity::models::constants::console::DEFAULT_CONSOLE_LIMIT);
+    let log_path = aidp_unity::console::default_editor_log_path();
+    let payload = aidp_unity::console::collect_console(
         &project.id,
         std::path::Path::new(project.checkout_path()),
         log_path.as_deref(),

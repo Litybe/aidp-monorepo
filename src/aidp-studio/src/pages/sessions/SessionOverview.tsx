@@ -39,7 +39,7 @@ export function AgentCard({ session, stream, busy }: { session: SessionInfo; str
   return (
     <section aria-label="Agent" className="px-3 pt-4 pb-2">
       <div className="flex flex-col items-center gap-1 text-center">
-        <span aria-hidden="true" className="grid size-14 place-items-center rounded-full bg-accent-soft font-pixel text-2xl text-accent uppercase">
+        <span aria-hidden="true" className="grid size-14 place-items-center rounded-full bg-accent-soft font-sans text-2xl font-medium text-accent uppercase">
           {provider.slice(0, 1)}
         </span>
         <h2 className="m-0 text-lg font-semibold text-ink">{provider}</h2>

@@ -41,9 +41,9 @@ function ContextBar({ percent }: { percent: number }) {
   )
 }
 
-/** An agent id (the provider) in the pixel font, 12 px at least: the one place the page uses it. */
+/** An agent id (the provider) in the mono font, 12 px at least. */
 export function AgentId({ id }: { id: string }) {
-  return <span className="font-pixel text-xs leading-4 text-accent uppercase">{id}</span>
+  return <span className="font-mono text-xs leading-4 text-accent uppercase">{id}</span>
 }
 
 /**

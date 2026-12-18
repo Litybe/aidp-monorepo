@@ -67,14 +67,14 @@ function providerLabel(id: string): string {
 }
 
 /** « Nouvelle conversation »: any LLM provider, a first message, then the chat page. */
-export default function NewConversationDialog({ onClose }: { onClose: () => void }) {
+export default function NewConversationDialog({ onClose, initialProjectId }: { onClose: () => void; initialProjectId?: string | undefined }) {
   const [last] = useState(recall)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const projects = useProjects()
   const providers = useProviders()
   const repos = useGithubRepos()
-  const [projectId, setProjectId] = useState(last.projectId ?? '')
+  const [projectId, setProjectId] = useState(initialProjectId || (last.projectId ?? ''))
   // undefined until the user (or a remembered launch) picks: then hermes, when configured, is the start.
   const [providerId, setProviderId] = useState<string | undefined>(last.providerId)
   const [model, setModel] = useState('')
