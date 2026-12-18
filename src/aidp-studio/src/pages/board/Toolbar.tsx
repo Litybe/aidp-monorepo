@@ -70,7 +70,7 @@ export function KindFilter({ value, counts, onChange }: { value: Kind; counts: R
           className={`px-2.5 max-sm:min-h-11 ${idx > 0 ? 'border-l border-line-strong' : ''} ${value === kind.id ? 'bg-raised font-semibold text-ink' : 'text-ink-muted hover:bg-raised/60 hover:text-ink'}`}
           onClick={() => onChange(kind.id)}
         >
-          {kind.label} <span className="font-pixel text-[11px] text-ink-faint tabular-nums">{counts[kind.id]}</span>
+          {kind.label} <span className="font-sans text-[11px] text-ink-faint tabular-nums">{counts[kind.id]}</span>
         </button>
       ))}
     </div>

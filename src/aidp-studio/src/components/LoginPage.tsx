@@ -22,7 +22,7 @@ export function LoginPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas p-4 pt-[max(1rem,env(safe-area-inset-top))] text-sm text-ink">
       <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-4 rounded-card border border-line bg-card p-5">
-        <h1 className="font-serif text-[22px] font-medium tracking-[-0.005em] text-ink">Connexion</h1>
+        <h1 className="text-[22px] font-semibold tracking-[-0.005em] text-ink">Connexion</h1>
         <p className="text-ink-muted">Cet accès demande le jeton de l&apos;interface (AIDP_UI_TOKEN).</p>
         {IS_ANDROID ? (
           <label className="flex flex-col gap-1">
