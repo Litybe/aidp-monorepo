@@ -5,8 +5,11 @@ use crate::args::unity::UnityOp;
 use crate::ctx::Ctx;
 use aidp_core::ExitStatus;
 use aidp_unity::inspect::{
-    inspect_anim, inspect_audio, inspect_dependencies, inspect_health, inspect_prefab,
-    inspect_sprites, list_anims, list_prefabs, patch_prefab, PrefabFieldPatch, ProjectIndex,
+    inspect_anim, inspect_animator_with_index, inspect_audio, inspect_dependencies, inspect_health,
+    inspect_prefab, inspect_scenes_with_index, inspect_scriptable_table_with_index,
+    inspect_sprites, list_animators_with_index, list_anims, list_prefabs,
+    list_scriptable_types_with_index, patch_prefab, patch_scriptable, PrefabFieldPatch,
+    ProjectIndex,
 };
 use aidp_unity::{
     ensure_ready, run_tests, sync_project, TestRunRequest, UnityReadyRequest, UnitySyncMode,
@@ -74,17 +77,7 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             patches_json,
             dry_run,
         } => {
-            let patches: Vec<PrefabFieldPatch> = match (file_id, property, value, patches_json) {
-                (_, _, _, Some(raw)) => serde_json::from_str(&raw)?,
-                (Some(file_id), Some(property_path), Some(value), None) => {
-                    vec![PrefabFieldPatch {
-                        file_id,
-                        property_path,
-                        value,
-                    }]
-                }
-                _ => anyhow::bail!("pass --file-id, --property and --value, or --patches-json"),
-            };
+            let patches = patches_of(file_id, property, value, patches_json)?;
             json(&patch_prefab(
                 &ctx.absolute(&project),
                 &path,
@@ -99,6 +92,60 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
         UnityOp::Anim { project, path } => {
             let root = ctx.absolute(&project);
             json(&inspect_anim(&root, &ProjectIndex::build(&root)?, &path)?)
+        }
+        UnityOp::Animators { project } => {
+            let root = ctx.absolute(&project);
+            json(&list_animators_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+            ))
+        }
+        UnityOp::Animator { project, path } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_animator_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+                &path,
+            )?)
+        }
+        UnityOp::Scriptables { project } => {
+            let root = ctx.absolute(&project);
+            json(&list_scriptable_types_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+            ))
+        }
+        UnityOp::ScriptableTable { project, script } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_scriptable_table_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+                &script,
+            )?)
+        }
+        UnityOp::ScriptablePatch {
+            project,
+            path,
+            file_id,
+            property,
+            value,
+            patches_json,
+            dry_run,
+        } => {
+            let patches = patches_of(file_id, property, value, patches_json)?;
+            json(&patch_scriptable(
+                &ctx.absolute(&project),
+                &path,
+                &patches,
+                dry_run,
+            )?)
+        }
+        UnityOp::Scenes { project } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_scenes_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+            )?)
         }
         UnityOp::Sync {
             project,
@@ -125,6 +172,23 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             let report = sync_project(&request)?;
             Ok(verdict(serde_json::to_string(&report)?, report.passed))
         }
+    }
+}
+
+fn patches_of(
+    file_id: Option<String>,
+    property: Option<String>,
+    value: Option<String>,
+    patches_json: Option<String>,
+) -> anyhow::Result<Vec<PrefabFieldPatch>> {
+    match (file_id, property, value, patches_json) {
+        (_, _, _, Some(raw)) => Ok(serde_json::from_str(&raw)?),
+        (Some(file_id), Some(property_path), Some(value), None) => Ok(vec![PrefabFieldPatch {
+            file_id,
+            property_path,
+            value,
+        }]),
+        _ => anyhow::bail!("pass --file-id, --property and --value, or --patches-json"),
     }
 }
 

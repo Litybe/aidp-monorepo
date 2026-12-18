@@ -10,6 +10,9 @@ import { PlaytestCapturesCard } from './PlaytestCapturesCard'
 import { UnityConsoleCard } from './UnityConsoleCard'
 import { UnityTestRunCard } from './UnityTestRunCard'
 import { UnityAnimTab } from './UnityAnimTab'
+import { UnityAnimatorTab } from './UnityAnimatorTab'
+import { UnityDataTab } from './UnityDataTab'
+import { UnityScenesTab } from './UnityScenesTab'
 import { UnityAudioTab } from './UnityAudioTab'
 import { UnityHealthTab } from './UnityHealthTab'
 import { UnityLightLabTab } from './UnityLightLabTab'
@@ -176,6 +179,9 @@ const TABS = [
   { id: 'prefabs', label: 'Prefabs' },
   { id: 'light', label: 'Light Lab' },
   { id: 'anim', label: 'Anim' },
+  { id: 'animator', label: 'Animator' },
+  { id: 'data', label: 'Data' },
+  { id: 'scenes', label: 'Scenes' },
   { id: 'audio', label: 'Audio' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
@@ -185,7 +191,7 @@ export default function UnityPage() {
   return (
     <section className="flex flex-col gap-4">
       <PageHeader title="Unity" />
-      <div role="tablist" aria-label="Outils Unity" className="flex gap-1 border-b border-line">
+      <div role="tablist" aria-label="Outils Unity" className="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-line">
         {TABS.map(({ id, label }) => (
           <button
             key={id}
@@ -204,6 +210,9 @@ export default function UnityPage() {
       {tab === 'prefabs' ? <UnityPrefabsTab /> : null}
       {tab === 'light' ? <UnityLightLabTab /> : null}
       {tab === 'anim' ? <UnityAnimTab /> : null}
+      {tab === 'animator' ? <UnityAnimatorTab /> : null}
+      {tab === 'data' ? <UnityDataTab /> : null}
+      {tab === 'scenes' ? <UnityScenesTab /> : null}
       {tab === 'audio' ? <UnityAudioTab /> : null}
     </section>
   )

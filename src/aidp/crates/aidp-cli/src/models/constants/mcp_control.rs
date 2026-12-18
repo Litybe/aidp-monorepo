@@ -24,6 +24,12 @@ pub const TOOL_UNITY_PREFAB_INSPECT: &str = "unity_prefab_inspect";
 pub const TOOL_UNITY_PREFAB_PATCH: &str = "unity_prefab_patch";
 pub const TOOL_UNITY_ANIMS: &str = "unity_anims";
 pub const TOOL_UNITY_ANIM_INSPECT: &str = "unity_anim_inspect";
+pub const TOOL_UNITY_ANIMATORS: &str = "unity_animators";
+pub const TOOL_UNITY_ANIMATOR_INSPECT: &str = "unity_animator_inspect";
+pub const TOOL_UNITY_SCRIPTABLES: &str = "unity_scriptables";
+pub const TOOL_UNITY_SCRIPTABLE_TABLE: &str = "unity_scriptable_table";
+pub const TOOL_UNITY_SCRIPTABLE_PATCH: &str = "unity_scriptable_patch";
+pub const TOOL_UNITY_SCENES: &str = "unity_scenes";
 pub const UNKNOWN_TOOL: &str = "unknown tool";
 
 pub const METHOD_GET: &str = "GET";
@@ -46,6 +52,12 @@ pub const UNITY_PREFAB_PATH: &str = "/api/unity/prefab";
 pub const UNITY_PREFAB_PATCH_PATH: &str = "/api/unity/prefab/patch";
 pub const UNITY_ANIMS_PATH: &str = "/api/unity/anims";
 pub const UNITY_ANIM_PATH: &str = "/api/unity/anim";
+pub const UNITY_ANIMATORS_PATH: &str = "/api/unity/animators";
+pub const UNITY_ANIMATOR_PATH: &str = "/api/unity/animator";
+pub const UNITY_SCRIPTABLES_PATH: &str = "/api/unity/scriptables";
+pub const UNITY_SCRIPTABLE_TABLE_PATH: &str = "/api/unity/scriptables/table";
+pub const UNITY_SCRIPTABLE_PATCH_PATH: &str = "/api/unity/scriptable/patch";
+pub const UNITY_SCENES_PATH: &str = "/api/unity/scenes";
 pub const EVENTS_SEGMENT: &str = "events";
 pub const REPLY_SEGMENT: &str = "reply";
 pub const ENGINE_PROMPT: &str = "prompt";
@@ -72,9 +84,11 @@ const SCHEMA_SESSION_START: &str = r#"{"type":"object","properties":{"cwd":{"typ
 const SCHEMA_SESSION_SEND: &str = r#"{"type":"object","properties":{"id":{"type":"string","description":"Session id."},"prompt":{"type":"string","description":"The follow-up message."}},"required":["id","prompt"],"additionalProperties":false}"#;
 const SCHEMA_UNITY_PROJECT: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."}},"additionalProperties":false}"#;
 const SCHEMA_UNITY_PREFAB_PATCH: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"path":{"type":"string","description":"Prefab path, for example Assets/Prefab/Player.prefab."},"patches":{"type":"array","description":"Field edits applied as a surgical text patch.","items":{"type":"object","properties":{"file_id":{"type":"string","description":"fileID of the block (GameObject, component or PrefabInstance)."},"property_path":{"type":"string","description":"Top-level field such as m_Name, a vector axis such as m_LocalPosition.x, or an override path on a PrefabInstance."},"value":{"type":"string","description":"New value as text."}},"required":["file_id","property_path","value"],"additionalProperties":false}},"dry_run":{"type":"boolean","description":"Only return the diff, write nothing (default false)."}},"required":["path","patches"],"additionalProperties":false}"#;
+const SCHEMA_UNITY_SCRIPT: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"script":{"type":"string","description":"Script GUID or script class name of the ScriptableObject type."}},"required":["script"],"additionalProperties":false}"#;
+const SCHEMA_UNITY_SCRIPTABLE_PATCH: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"path":{"type":"string","description":"Asset path, for example Assets/Data/Quest.asset."},"patches":{"type":"array","description":"Field edits applied as a surgical text patch.","items":{"type":"object","properties":{"file_id":{"type":"string","description":"fileID of the MonoBehaviour block."},"property_path":{"type":"string","description":"Top-level scalar field name."},"value":{"type":"string","description":"New value as text."}},"required":["file_id","property_path","value"],"additionalProperties":false}},"dry_run":{"type":"boolean","description":"Only return the diff, write nothing (default false)."}},"required":["path","patches"],"additionalProperties":false}"#;
 const SCHEMA_UNITY_DEPS: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"path":{"type":"string","description":"Asset path under the project, for example Assets/Art/hero.png."}},"required":["path"],"additionalProperties":false}"#;
 
-pub const TOOLS: [ToolSpec; 21] = [
+pub const TOOLS: [ToolSpec; 27] = [
     ToolSpec {
         name: TOOL_HEALTH,
         description: "Liveness of the AIDP daemon: ok, version, startedAt and uptime.",
@@ -179,5 +193,35 @@ pub const TOOLS: [ToolSpec; 21] = [
         name: TOOL_UNITY_ANIM_INSPECT,
         description: "One animation clip: frames resolved to spritesheet rects, events and animated collider curves.",
         schema: SCHEMA_UNITY_DEPS,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ANIMATORS,
+        description: "Animator controllers of a Unity project with state, parameter, orphan state and missing motion counts.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ANIMATOR_INSPECT,
+        description: "One animator controller: parameters, layers, states with motion clips, transitions with conditions and issues.",
+        schema: SCHEMA_UNITY_DEPS,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SCRIPTABLES,
+        description: "ScriptableObject types of a Unity project (.asset grouped by script) with counts, folders and anomaly counts.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SCRIPTABLE_TABLE,
+        description: "Data table of one ScriptableObject type: columns, rows with field values and anomalies.",
+        schema: SCHEMA_UNITY_SCRIPT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SCRIPTABLE_PATCH,
+        description: "Edit ScriptableObject .asset fields by fileID as a surgical YAML text patch; dry_run returns the diff only.",
+        schema: SCHEMA_UNITY_SCRIPTABLE_PATCH,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SCENES,
+        description: "Sorting layers, scenes (renderers, Light2D count, missing scripts) and LDtk maps with levels.",
+        schema: SCHEMA_UNITY_PROJECT,
     },
 ];

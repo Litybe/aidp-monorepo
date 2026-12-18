@@ -222,7 +222,17 @@ pub fn patch_prefab(
     patches: &[PrefabFieldPatch],
     dry_run: bool,
 ) -> Result<PrefabPatchResult, UnityError> {
-    let file = safe_asset(root, rel_path, PREFAB_EXT)?;
+    patch_file(root, rel_path, PREFAB_EXT, patches, dry_run)
+}
+
+pub(super) fn patch_file(
+    root: &Path,
+    rel_path: &str,
+    ext: &str,
+    patches: &[PrefabFieldPatch],
+    dry_run: bool,
+) -> Result<PrefabPatchResult, UnityError> {
+    let file = safe_asset(root, rel_path, ext)?;
     let text = String::from_utf8(std::fs::read(&file)?)
         .map_err(|_| invalid("path", format!("{rel_path} is not UTF-8")))?;
     let old: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
@@ -242,7 +252,7 @@ pub fn patch_prefab(
     }
     let diff = diff_of(rel_path, &old, &lines, &found);
     if !dry_run && applied > 0 {
-        let tmp = file.with_extension("prefab.aidp-tmp");
+        let tmp = file.with_extension(format!("{}.aidp-tmp", ext.trim_start_matches('.')));
         std::fs::write(&tmp, lines.concat())?;
         std::fs::rename(&tmp, &file).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
