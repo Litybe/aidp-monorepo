@@ -80,8 +80,20 @@ export function runFileUrl(runId: string, path: string): string {
 }
 
 /** URL of a local image a session cites (`GET /api/sessions/:id/files?path=`), for `<img src>`. */
-export function sessionFileUrl(sessionId: string, path: string): string {
-  return `${apiBase()}/sessions/${encodeURIComponent(sessionId)}/files?path=${encodeURIComponent(path)}`
+export function sessionFileUrl(sessionId: string, path: string, opts?: { download?: boolean }): string {
+  return `${apiBase()}/sessions/${encodeURIComponent(sessionId)}/files?path=${encodeURIComponent(path)}${opts?.download ? '&download=1' : ''}`
+}
+
+/** Downloads an authenticated URL (the Bearer header rules out a plain `<a href>`). */
+export async function downloadAuthUrl(url: string, filename: string): Promise<void> {
+  const res = await authFetch(url)
+  if (!res.ok) return
+  const objectUrl = URL.createObjectURL(await res.blob())
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
 }
 
 export interface ActionFeedback {

@@ -174,6 +174,7 @@ pub fn read_file(run_dir: &Path, path: &str) -> RunFilesReply {
             content_type: content_type_of(segments.last().map_or("", String::as_str)),
             cache_control: CACHE_REVALIDATE,
             content_encoding: None,
+            content_disposition: None,
         }),
         Err(_) => RunFilesReply::Error(STATUS_NOT_FOUND, NO_FILE),
     }

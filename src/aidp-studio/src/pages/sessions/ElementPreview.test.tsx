@@ -55,3 +55,31 @@ describe('ElementPreview in the Desk', () => {
     expect(openLocalFile).toHaveBeenCalledWith('W:/a.md')
   })
 })
+
+describe('ElementPreview rail actions', () => {
+  it('toggles Rendu / Source, copies and downloads a .md', () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.assign(navigator, { clipboard: { writeText } })
+    const element = { kind: 'file', name: 'a.md', target: 'W:/a.md' } as SessionElement
+    render(<ElementPreview sessionId="s" element={element} onClose={() => undefined} />)
+    expect(screen.getByRole('button', { name: 'Rendu' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    expect(screen.getByRole('button', { name: 'Source' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('pre')?.textContent).toContain('ls -la')
+    fireEvent.click(screen.getByRole('button', { name: 'Copier' }))
+    expect(writeText).toHaveBeenCalledWith('```sh\nls -la\n```')
+    expect(screen.getByRole('button', { name: 'Télécharger' })).toBeTruthy()
+  })
+})
+
+describe('ElementPreview html', () => {
+  it('previews a .html file in a script-only sandbox with an Aperçu | Source toggle', () => {
+    const element = { kind: 'file', name: 'a.html', target: 'W:/a.html' } as SessionElement
+    const { container } = render(<ElementPreview sessionId="s" element={element} onClose={() => undefined} />)
+    expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(screen.getByRole('button', { name: 'Aperçu' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.querySelector('pre')).not.toBeNull()
+  })
+})

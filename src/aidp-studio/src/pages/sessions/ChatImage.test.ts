@@ -9,7 +9,7 @@ describe('images du chat', () => {
   })
 
   it('un évènement image devient une ligne image, sans chemin rien', () => {
-    expect(linesOfEvent({ type: 'event', event: { kind: 'image', path: 'D:/a.png', toolUseId: 't' } })).toEqual([{ kind: 'image', text: 'D:/a.png' }])
+    expect(linesOfEvent({ type: 'event', event: { kind: 'image', path: 'D:/a.png', toolUseId: 't' } })).toEqual([{ kind: 'image', text: 'D:/a.png', toolUseId: 't' }])
     expect(linesOfEvent({ type: 'event', event: { kind: 'image' } })).toEqual([])
   })
 })

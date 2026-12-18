@@ -582,6 +582,10 @@ pub fn session_git(cache: &Arc<PrStatusCache>, cwd: &Path, refresh: bool) -> Ses
     let Some(branch) = branch else {
         return git;
     };
+    if let Some((behind, ahead)) = crate::changes::ahead_behind(cwd) {
+        git.ahead = Some(ahead);
+        git.behind = Some(behind);
+    }
     git.pr = handle_branch_pr_cached(cache, cwd, &branch, refresh)
         .ok()
         .flatten()

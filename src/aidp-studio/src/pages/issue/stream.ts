@@ -27,6 +27,7 @@ interface Block {
 export const TOOL_DETAIL_CHARS = 4000
 /** A result is kept longer so a JSON one still parses for the readable view. */
 const RESULT_CHARS = 20000
+const RESULT_RAW_CHARS = 200_000
 /** Tools that start a sub-agent: Claude `Task` / `Agent`, Hermes `delegate_task`. */
 const AGENT_TOOLS = new Set(['Task', 'Agent', 'delegate_task'])
 const READ_TOOLS = new Set(['Read', 'read_file'])
@@ -102,7 +103,7 @@ export function resultOfEvent(data: unknown): { id: string; result: NonNullable<
   if (event?.['kind'] !== 'tool_result' || !id) return null
   const content = event['content']
   const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map((block) => stringOf(asRecord(block)?.['text'])).join('\n') : (JSON.stringify(content ?? '') ?? '')
-  return { id, result: { text: clip(text, RESULT_CHARS), isError: event['isError'] === true } }
+  return { id, result: { text: clip(text, RESULT_CHARS), isError: event['isError'] === true, ...(text.length > RESULT_CHARS ? { rawText: text.slice(0, RESULT_RAW_CHARS) } : {}) } }
 }
 
 /** Model id of a recorded `system` `init` or `model` frame (what the agent really runs, e.g. `claude-sonnet-5-5`), else null. */
@@ -117,6 +118,17 @@ export function effortOfEvent(data: unknown): string | null {
   const event = asRecord(asRecord(data)?.['event'])
   const carries = event?.['kind'] === 'model' || (event?.['kind'] === 'system' && event['subtype'] === 'init')
   return carries ? stringOf(event?.['effort']) || null : null
+}
+
+/** Images read by a tool (`toolUseId` of an `image` line) whose call is in the stream: tool id -> paths. */
+export function imagesByTool(lines: readonly StreamLine[]): Map<string, string[]> {
+  const ids = new Set(lines.flatMap((line) => (line.tool?.id ? [line.tool.id] : [])))
+  const map = new Map<string, string[]>()
+  for (const line of lines) {
+    if (line.kind !== 'image' || !line.toolUseId || !ids.has(line.toolUseId)) continue
+    map.set(line.toolUseId, [...(map.get(line.toolUseId) ?? []), line.text])
+  }
+  return map
 }
 
 /** Sub-agent lines (`parent` = the tool use that started them) grouped under their agent line; `roots` is what stays in the main feed. */
@@ -207,7 +219,7 @@ function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>
       return [toolLine(stringOf(event['name']) || 'outil', event['input'], stringOf(event['toolUseId']) || undefined, parent)]
     case 'image': {
       const path = stringOf(event['path'])
-      return path ? [{ kind: 'image', text: path }] : []
+      return path ? [{ kind: 'image', text: path, ...(stringOf(event['toolUseId']) ? { toolUseId: stringOf(event['toolUseId']) } : {}) }] : []
     }
     case 'question': {
       const questions = event['questions']
