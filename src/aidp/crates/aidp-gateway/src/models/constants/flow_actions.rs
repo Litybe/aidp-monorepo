@@ -28,6 +28,10 @@ pub const ACTION_GH_ISSUE_CLOSE: &str = "gh.issue_close";
 pub const ACTION_UNITY_REFRESH: &str = "unity.refresh";
 /// Puts the project checkout on the ticket branch and makes the open editor ready for the tests.
 pub const ACTION_UNITY_READY: &str = "unity.ready";
+/// Local editor sync: clears the Editor noise, puts the project checkout on the ticket branch.
+pub const ACTION_UNITY_SYNC: &str = "unity.sync";
+/// Local editor sync back to the base branch, at the end of a test flow.
+pub const ACTION_UNITY_RESTORE: &str = "unity.restore";
 /// State label (and phase) the `ticket.to_test` action sets.
 pub const STATE_TO_TEST: &str = "to-test";
 
@@ -39,6 +43,8 @@ pub const VERB_FLOW_GIT_PUSH: &str = "git-push";
 pub const VERB_FLOW_PR_CREATE: &str = "pr-create";
 pub const VERB_FLOW_UNITY_REFRESH: &str = "unity-refresh";
 pub const VERB_FLOW_UNITY_READY: &str = "unity-ready";
+pub const VERB_FLOW_UNITY_SYNC: &str = "unity-sync";
+pub const VERB_FLOW_UNITY_RESTORE: &str = "unity-restore";
 pub const VERB_FLOW_BUG_CREATE: &str = "bug-create";
 /// Re-arms the bug cap of a ticket (`aidp flow bug-rearm KEY`).
 pub const VERB_FLOW_BUG_REARM: &str = "bug-rearm";
