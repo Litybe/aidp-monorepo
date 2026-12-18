@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mockApi } from '../test/harness'
-import { favoritesFirst, getUiPrefs, hydrateSessionAppearance, syncUiPrefs, moveProject, orderProjects, resetUiPrefs, setProjectAppearance, setProjectOrder, setSessionAppearance, setSessionPanelWidth, setSectionFolded, setSessionGroupMode, setSidebarWidth, shiftProject, toggleFavoriteModel } from './uiPrefs'
+import { applyColorToSessions, favoritesFirst, getUiPrefs, hydrateSessionAppearance, syncUiPrefs, moveProject, orderProjects, resetUiPrefs, setProjectAppearance, setProjectOrder, setSessionAppearance, setSessionPanelWidth, setSectionFolded, setSessionGroupMode, setSidebarWidth, shiftProject, toggleFavoriteModel } from './uiPrefs'
 
 beforeEach(() => {
   localStorage.clear()
@@ -88,6 +88,15 @@ describe('daemon sync', () => {
     expect(getUiPrefs()).toMatchObject({ sessionPanelWidth: 260, projectAppearance: { p1: { color: 'rose', icon: 'bolt' } } })
     setProjectAppearance('p1', {})
     expect(getUiPrefs().projectAppearance).toEqual({})
+  })
+
+  it('applies a project colour to sessions, keeping their icon, and clears it', () => {
+    mockApi({ 'PATCH /sessions/s1': { body: {} }, 'PATCH /sessions/s2': { body: {} } })
+    setSessionAppearance('s1', { color: 'rose', icon: 'code' })
+    applyColorToSessions(['s1', 's2'], 'blue')
+    expect(getUiPrefs().sessionAppearance).toEqual({ s1: { color: 'blue', icon: 'code' }, s2: { color: 'blue' } })
+    applyColorToSessions(['s1', 's2'], undefined)
+    expect(getUiPrefs().sessionAppearance).toEqual({ s1: { icon: 'code' } })
   })
 
   it('clamps and persists the sidebar width, keeps the date mode and fold state', () => {

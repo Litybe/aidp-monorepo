@@ -184,6 +184,14 @@ export function setSessionAppearance(sessionId: string, appearance: SessionAppea
   void apiSend('PATCH', `/sessions/${encodeURIComponent(sessionId)}`, { color: clean.color ?? null, icon: clean.icon ?? null }).catch(() => {})
 }
 
+/** Gives every listed session the project colour (`undefined` clears it); the icon of each stays. */
+export function applyColorToSessions(sessionIds: readonly string[], color: string | undefined): void {
+  for (const id of sessionIds) {
+    const { icon } = getUiPrefs().sessionAppearance[id] ?? {}
+    setSessionAppearance(id, { color, icon })
+  }
+}
+
 export const setProjectOrder = (order: string[]): void => update({ projectOrder: order })
 
 /** `ids` sorted by `order`; ids missing from `order` keep their relative position, after the known ones. */
