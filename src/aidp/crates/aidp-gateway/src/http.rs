@@ -2173,7 +2173,35 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
             let _ = req.respond(r);
         }
         Reply::Static(file) => {
-            let mut r = Response::from_data(file.bytes).with_status_code(StatusCode(HTTP_OK));
+            use crate::models::constants::session_media::*;
+            use crate::session_media::{parse_range, RangeSpan};
+            let total = file.bytes.len() as u64;
+            let span = if file.content_encoding.is_none() {
+                parse_range(&header_value(&req, HEADER_RANGE), total)
+            } else {
+                None
+            };
+            let (status, bytes, content_range) = match span {
+                Some(RangeSpan::Satisfiable(start, end)) => (
+                    HTTP_PARTIAL_CONTENT,
+                    file.bytes[start as usize..=end as usize].to_vec(),
+                    Some(format!("{ACCEPT_RANGES_BYTES} {start}-{end}/{total}")),
+                ),
+                Some(RangeSpan::Unsatisfiable) => (
+                    HTTP_RANGE_NOT_SATISFIABLE,
+                    Vec::new(),
+                    Some(format!("{RANGE_UNSATISFIED_PREFIX}{total}")),
+                ),
+                None => (HTTP_OK, file.bytes, None),
+            };
+            let mut r = Response::from_data(bytes).with_status_code(StatusCode(status));
+            r.add_header(hdr(HEADER_ACCEPT_RANGES, ACCEPT_RANGES_BYTES));
+            if let Some(value) = content_range {
+                r.add_header(hdr(HEADER_CONTENT_RANGE, &value));
+            }
+            if let Some(value) = &file.content_disposition {
+                r.add_header(hdr(HEADER_CONTENT_DISPOSITION, value));
+            }
             r.add_header(hdr(HEADER_CONTENT_TYPE, file.content_type));
             r.add_header(hdr(HEADER_CACHE_CONTROL, file.cache_control));
             r.add_header(hdr(HEADER_CONTENT_TYPE_OPTIONS, NOSNIFF));
@@ -4311,8 +4339,57 @@ fn route(
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
-                let diff = crate::changes::build_structured_diff(cwd, rec.start_sha.as_deref());
+                let scope =
+                    qs(crate::models::constants::session_git_ops::QUERY_SCOPE).unwrap_or_default();
+                let diff = crate::changes::build_scoped_diff(cwd, rec.start_sha.as_deref(), &scope);
                 Reply::Json(HTTP_OK, serde_json::to_value(diff)?)
+            }
+        },
+        (Method::Post, ["sessions", id, "git", op @ ("stage" | "unstage" | "revert")]) => match app
+            .sessions
+            .get(id)
+        {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                match serde_json::from_value::<crate::models::git_path_request::GitPathRequest>(
+                    body,
+                ) {
+                    Err(error) => err(HTTP_BAD_REQUEST, format!("invalid body: {error}")),
+                    Ok(request) => {
+                        let cwd = std::path::Path::new(&rec.cwd);
+                        let done = match *op {
+                            "stage" => crate::session_git_ops::stage_file(cwd, &request.path),
+                            "unstage" => crate::session_git_ops::unstage_file(cwd, &request.path),
+                            _ => crate::session_git_ops::revert_file(cwd, &request.path),
+                        };
+                        match done {
+                            Ok(()) => ok(),
+                            Err(message) => err(HTTP_BAD_REQUEST, message),
+                        }
+                    }
+                }
+            }
+        },
+        (Method::Post, ["sessions", id, "git", "commit"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                match serde_json::from_value::<crate::models::git_commit_request::GitCommitRequest>(
+                    body,
+                ) {
+                    Err(error) => err(HTTP_BAD_REQUEST, format!("invalid body: {error}")),
+                    Ok(request) => match crate::session_git_ops::commit_staged(
+                        std::path::Path::new(&rec.cwd),
+                        &request.message,
+                    ) {
+                        Ok(summary) => Reply::Json(
+                            HTTP_OK,
+                            serde_json::to_value(
+                                crate::models::git_commit_response::GitCommitResponse { summary },
+                            )?,
+                        ),
+                        Err(message) => err(HTTP_BAD_REQUEST, message),
+                    },
+                }
             }
         },
         (Method::Get, ["sessions", id, "activity"]) => match app.sessions.get(id) {
@@ -4347,8 +4424,17 @@ fn route(
         (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
-                let roots = session_file_roots(app, id, &rec.cwd, false);
-                match crate::session_images::read_image(&qs("path").unwrap_or_default(), &roots) {
+                let download = qs(crate::models::constants::session_media::QUERY_DOWNLOAD)
+                    .is_some_and(|flag| {
+                        crate::models::constants::session_media::DOWNLOAD_FLAGS
+                            .contains(&flag.as_str())
+                    });
+                let roots = session_file_roots(app, id, &rec.cwd, download);
+                match crate::session_media::read_session_file(
+                    &qs("path").unwrap_or_default(),
+                    &roots,
+                    download,
+                ) {
                     Ok(file) => Reply::Static(file),
                     Err(refusal) => refusal_reply(refusal),
                 }
