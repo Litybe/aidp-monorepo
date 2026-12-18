@@ -3,6 +3,7 @@
 use aidp_unity::models::constants::cli_values::{MODE_BATCH, PLATFORM_ALL};
 use aidp_unity::models::constants::ready::DEFAULT_READY_TIMEOUT_SECONDS;
 use aidp_unity::models::constants::report::{DEFAULT_MAX_FLAKY_RERUNS, DEFAULT_TIMEOUT_SECONDS};
+use aidp_unity::models::constants::sync::{DEFAULT_BASE_BRANCH, DEFAULT_REFRESH_TIMEOUT_SECONDS};
 use aidp_unity::{TestMode, TestPlatform};
 use clap::{ArgAction, Subcommand};
 use std::path::PathBuf;
@@ -56,5 +57,32 @@ pub enum UnityOp {
         /// Seconds to wait for the editor and for the compile.
         #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_READY_TIMEOUT_SECONDS)]
         timeout: u64,
+    },
+    /// Sync the Editor checkout on a ref: discard the Editor noise, check out and pull, refresh the open editor. Prints the JSON report; exit 1 when not passed.
+    Sync {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Branch, tag or commit to put the checkout on.
+        #[arg(long = "ref", value_name = "REF")]
+        target_ref: String,
+        /// Base branch, where orphan `.meta` files are committed.
+        #[arg(long, value_name = "BRANCH", default_value = DEFAULT_BASE_BRANCH)]
+        base: String,
+        /// Seconds to wait for the editor compile refresh.
+        #[arg(long = "refresh-timeout", value_name = "SECONDS", default_value_t = DEFAULT_REFRESH_TIMEOUT_SECONDS)]
+        refresh_timeout: u64,
+    },
+    /// Give the Editor checkout back to the base branch, same cleanup as `sync`. Prints the JSON report; exit 1 when not passed.
+    Restore {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Base branch to return to.
+        #[arg(long, value_name = "BRANCH", default_value = DEFAULT_BASE_BRANCH)]
+        base: String,
+        /// Seconds to wait for the editor compile refresh.
+        #[arg(long = "refresh-timeout", value_name = "SECONDS", default_value_t = DEFAULT_REFRESH_TIMEOUT_SECONDS)]
+        refresh_timeout: u64,
     },
 }

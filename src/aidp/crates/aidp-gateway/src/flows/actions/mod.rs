@@ -538,6 +538,16 @@ pub fn register(registry: &mut Registry) {
     );
     register_action(
         registry,
+        BuiltinAction::UnitySync,
+        SubprocessAction::new([VERB_FLOW, VERB_FLOW_UNITY_SYNC, PLACEHOLDER_KEY_ARG]),
+    );
+    register_action(
+        registry,
+        BuiltinAction::UnityRestore,
+        SubprocessAction::new([VERB_FLOW, VERB_FLOW_UNITY_RESTORE, PLACEHOLDER_KEY_ARG]),
+    );
+    register_action(
+        registry,
         BuiltinAction::WorktreeRemove,
         SubprocessAction::new([
             VERB_GATEWAY,
