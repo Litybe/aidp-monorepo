@@ -3,7 +3,7 @@ use crate::models::constants::flow_actions::{
     ACTION_GH_ISSUE_COMMENT, ACTION_GH_ISSUE_LABEL, ACTION_GH_MERGE, ACTION_GH_PR_COMMENT,
     ACTION_GH_PR_CREATE, ACTION_GH_PR_READY, ACTION_GH_WORKFLOW_RUN, ACTION_GIT_BRANCH,
     ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH, ACTION_GIT_RESTORE, ACTION_GIT_WORKTREE, ACTION_NOOP,
-    ACTION_TICKET_TO_TEST, ACTION_UNITY_REFRESH, ACTION_WORKTREE_REMOVE,
+    ACTION_TICKET_TO_TEST, ACTION_UNITY_READY, ACTION_UNITY_REFRESH, ACTION_WORKTREE_REMOVE,
 };
 
 /// Actions every registry holds.
@@ -30,6 +30,8 @@ pub enum BuiltinAction {
     TicketToTest,
     /// One compile gate of the open Unity editor, right after `git.checkout` of a test flow.
     UnityRefresh,
+    /// Branch sync, editor open and compile refresh of the project checkout before the test stage.
+    UnityReady,
     /// Failed test: raises the bug issue under the ticket and makes the ticket wait for it.
     BugCreate,
     /// Closes the ticket's issue (a bug merged into its parent branch).
@@ -40,7 +42,7 @@ pub enum BuiltinAction {
 
 impl BuiltinAction {
     /// Every action the registry registers by name.
-    pub const ALL: [BuiltinAction; 20] = [
+    pub const ALL: [BuiltinAction; 21] = [
         BuiltinAction::Noop,
         BuiltinAction::Fail,
         BuiltinAction::GitWorktree,
@@ -58,6 +60,7 @@ impl BuiltinAction {
         BuiltinAction::WorktreeRemove,
         BuiltinAction::TicketToTest,
         BuiltinAction::UnityRefresh,
+        BuiltinAction::UnityReady,
         BuiltinAction::BugCreate,
         BuiltinAction::GhIssueClose,
         BuiltinAction::ApprovalsCheck,
@@ -83,6 +86,7 @@ impl BuiltinAction {
             BuiltinAction::WorktreeRemove => ACTION_WORKTREE_REMOVE,
             BuiltinAction::TicketToTest => ACTION_TICKET_TO_TEST,
             BuiltinAction::UnityRefresh => ACTION_UNITY_REFRESH,
+            BuiltinAction::UnityReady => ACTION_UNITY_READY,
             BuiltinAction::BugCreate => ACTION_BUG_CREATE,
             BuiltinAction::GhIssueClose => ACTION_GH_ISSUE_CLOSE,
             BuiltinAction::ApprovalsCheck => ACTION_APPROVALS_CHECK,

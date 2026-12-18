@@ -30,6 +30,7 @@ pub mod ticket_heading;
 pub mod tool_call_params;
 pub mod tool_spec;
 pub mod unity_focus_report;
+pub mod unity_ready_skipped;
 pub mod unity_refresh_report;
 pub mod validate_all_summary;
 pub mod vault_location;

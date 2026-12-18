@@ -20,6 +20,7 @@ VARIANTS = {
 HAND_EDITED = {
     "unity-implement-lite-sonnet",
     "unity-test-lite-sonnet",
+    "unity-test-and-fix-lite-sonnet",
     "unity-review-fix-lite-hydrogen",
     "unity-review-fix-lite-sonnet",
     "merge-review-lite-hydrogen",

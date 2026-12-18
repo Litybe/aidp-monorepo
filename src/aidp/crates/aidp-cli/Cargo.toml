@@ -24,6 +24,7 @@ aidp-state = { path = "../aidp-state" }
 aidp-tickets = { path = "../aidp-tickets" }
 aidp-flows = { path = "../aidp-flows" }
 aidp-memory = { path = "../aidp-memory" }
+aidp-unity = { path = "../aidp-unity" }
 clap.workspace = true
 ctrlc = { workspace = true, features = ["termination"] }
 serde.workspace = true
