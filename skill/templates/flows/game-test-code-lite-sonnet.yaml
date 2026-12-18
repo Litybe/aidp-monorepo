@@ -11,14 +11,14 @@
 # the human's decision.
 # Labels `aidp:*` are set by gh.issue_label, every test is commented on the issue (gh.issue_comment).
 # Workspace: `workspace: project`. No worktree: every step runs in the MAIN checkout of the project (where the Unity Editor
-# is open). The editor checkout goes through GitHub Actions: `editor-sync.yml` (mode checkout, ref `feat/<ticket key>`) aligns
-# the checkout and refreshes the editor (blocked: label `blocked`, comment listing `artifact.blocked`, run escalated), and the
-# same workflow with mode restore gives the checkout back to main before the merge approval. The suites EditMode/PlayMode come
+# is open). The editor checkout is synced locally: `unity.sync` (`aidp flow unity-sync`, branch `feat/<key>` or `fix/<key>`) clears the Editor
+# noise, checks out and refreshes the editor (blocked: label `blocked`, comment listing `blocked`, run escalated), and
+# `unity.restore` gives the checkout back to main before the merge approval. The suites EditMode/PlayMode come
 # from `unity-tests.yml`, dispatched on the ticket branch before EVERY test and read by the agent (`ci_dir`,
 # `ci_head_sha`); the Editor only plays the scenarios of the ticket.
-# Branch of the ticket: a feature ticket syncs `feat/<key>` (`sync`), a bug ticket (`ticket.github.base_branch` set) syncs `fix/<key>` (`sync_fix`); `ci` (feat) / `ci_fix` (fix) pass that branch as `ref` to `unity-tests.yml`, else it runs on `main` and the test blocks on stale-ci.
+# Branch of the ticket: a feature ticket or a bug ticket (`ticket.github.base_branch` set) syncs its own branch (`sync`); `ci` (feat) / `ci_fix` (fix) pass that branch as `ref` to `unity-tests.yml`, else it runs on `main` and the test blocks on stale-ci.
 id: game-test-code-lite-sonnet
-version: 13
+version: 14
 inputs:
   ticket: { required: true }
 settings:
@@ -27,40 +27,19 @@ workspace: project
 # Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
 # assumes `outputs` for the skipped ones, so the conditions after it hold.
 entries:
-  testing: { step: test_label, keep: [sync, sync_fix, sync_label, sync_comment, sync_stop] }
+  testing: { step: test_label, keep: [sync, sync_label, sync_comment, sync_stop] }
   merge: { step: merge_review, outputs: { test_and_fix: { passed: true }, checks: { passed: true } } }
 steps:
-  - id: sync
-    kind: action
-    use: gh.workflow_run
-    phase: Préparation
-    when: "!ticket.github.base_branch"
-    with:
-      workflow: editor-sync.yml
-      ref: main
-      inputs: { mode: checkout, ref: "feat/{{ ticket.key }}" }
-      artifact: editor-sync
-      timeout_minutes: 30
-  - id: sync_fix
-    kind: action
-    use: gh.workflow_run
-    phase: Préparation
-    when: "ticket.github.base_branch"
-    with:
-      workflow: editor-sync.yml
-      ref: main
-      inputs: { mode: checkout, ref: "fix/{{ ticket.key }}" }
-      artifact: editor-sync
-      timeout_minutes: 30
-  - { id: sync_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Préparation, when: "steps.sync.outputs.passed == false || steps.sync_fix.outputs.passed == false" }
+  - { id: sync, kind: action, use: unity.sync, phase: Préparation }
+  - { id: sync_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Préparation, when: "steps.sync.outputs.passed == false" }
   - id: sync_comment
     kind: action
     use: gh.issue_comment
     phase: Préparation
-    with: { body: "editor-sync blocked the editor checkout: {{ steps.sync.outputs.artifact.blocked }}{{ steps.sync_fix.outputs.artifact.blocked }} (error: {{ steps.sync.outputs.artifact.error }}{{ steps.sync_fix.outputs.artifact.error }}). Run: {{ steps.sync.outputs.url }}{{ steps.sync_fix.outputs.url }}" }
-    when: "steps.sync.outputs.passed == false || steps.sync_fix.outputs.passed == false"
+    with: { body: "unity.sync blocked the editor checkout: {{ steps.sync.outputs.blocked }} (error: {{ steps.sync.outputs.error }})." }
+    when: "steps.sync.outputs.passed == false"
     on_error: warn
-  - { id: sync_stop, kind: action, use: fail, phase: Préparation, with: { kind: business, message: "blocked: editor-sync" }, when: "steps.sync.outputs.passed == false || steps.sync_fix.outputs.passed == false" }
+  - { id: sync_stop, kind: action, use: fail, phase: Préparation, with: { kind: business, message: "blocked: unity-sync" }, when: "steps.sync.outputs.passed == false" }
   - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing }, phase: Test Unity }
   # Verify loop, `max` is a literal (3 rounds). Each round replays the CI suites on the branch HEAD, then waits for the PR checks.
   # Round 1 always readies the editor (`unity.ready`: branch synced, editor open and idle, compile green) and runs the single
@@ -120,15 +99,14 @@ steps:
     on_error: warn
   - id: restore
     kind: action
-    use: gh.workflow_run
+    use: unity.restore
     phase: Merge
-    with: { workflow: editor-sync.yml, ref: main, inputs: { mode: restore, ref: main }, artifact: editor-sync, timeout_minutes: 30 }
     when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true"
   - id: restore_comment
     kind: action
     use: gh.issue_comment
     phase: Merge
-    with: { body: "editor-sync could not restore the editor checkout: {{ steps.restore.outputs.artifact.blocked }} (error: {{ steps.restore.outputs.artifact.error }}). Run: {{ steps.restore.outputs.url }}" }
+    with: { body: "unity.restore could not restore the editor checkout: {{ steps.restore.outputs.blocked }} (error: {{ steps.restore.outputs.error }})." }
     when: "steps.restore.outputs.passed == false"
     on_error: warn
   # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it

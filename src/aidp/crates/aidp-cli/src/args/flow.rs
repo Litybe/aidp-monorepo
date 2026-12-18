@@ -50,6 +50,31 @@ pub enum Op {
         #[arg(long, value_name = "SECONDS", default_value_t = aidp_unity::models::constants::ready::DEFAULT_READY_TIMEOUT_SECONDS)]
         timeout: u64,
     },
+    /// Sync the project checkout on a ref (the ticket branch by default): discard the Editor noise, check out, refresh the open editor. Always exits 0; `passed` in the JSON tells.
+    UnitySync {
+        #[arg(value_name = "KEY")]
+        key: String,
+        /// Ref to check out; the ticket branch when omitted.
+        #[arg(long = "ref", value_name = "REF")]
+        target_ref: Option<String>,
+        /// Base branch, where orphan `.meta` files are committed.
+        #[arg(long, value_name = "BRANCH", default_value = aidp_unity::models::constants::sync::DEFAULT_BASE_BRANCH)]
+        base: String,
+        /// Seconds to wait for the editor compile refresh.
+        #[arg(long = "refresh-timeout", value_name = "SECONDS", default_value_t = aidp_unity::models::constants::sync::DEFAULT_REFRESH_TIMEOUT_SECONDS)]
+        refresh_timeout: u64,
+    },
+    /// Give the project checkout back to the base branch, with the same cleanup as `unity-sync`. Always exits 0; `passed` in the JSON tells.
+    UnityRestore {
+        #[arg(value_name = "KEY")]
+        key: String,
+        /// Base branch to return to.
+        #[arg(long, value_name = "BRANCH", default_value = aidp_unity::models::constants::sync::DEFAULT_BASE_BRANCH)]
+        base: String,
+        /// Seconds to wait for the editor compile refresh.
+        #[arg(long = "refresh-timeout", value_name = "SECONDS", default_value_t = aidp_unity::models::constants::sync::DEFAULT_REFRESH_TIMEOUT_SECONDS)]
+        refresh_timeout: u64,
+    },
     /// Bring the Unity editor open on the workspace to the foreground and answer its reload or save dialogs, so that a PlayMode run starts with the keyboard focus. Prints `focused`; run it before every PlayMode run.
     UnityFocus,
     /// Publish the worktree's branch as one commit GitHub signs, through its API: never `git push`.

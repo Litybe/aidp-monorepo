@@ -5,4 +5,5 @@ use serde::Deserialize;
 #[serde(default)]
 pub struct CompileResult {
     pub ok: bool,
+    pub errors: Vec<serde_json::Value>,
 }

@@ -1,10 +1,13 @@
-//! `aidp unity test` and `aidp unity ready`: thin front over the `aidp-unity` crate.
+//! `aidp unity test`, `ready`, `sync` and `restore`: thin front over the `aidp-unity` crate.
 
 use super::CommandOutput;
 use crate::args::unity::UnityOp;
 use crate::ctx::Ctx;
 use aidp_core::ExitStatus;
-use aidp_unity::{ensure_ready, run_tests, TestRunRequest, UnityReadyRequest};
+use aidp_unity::{
+    ensure_ready, run_tests, sync_project, TestRunRequest, UnityReadyRequest, UnitySyncMode,
+    UnitySyncRequest,
+};
 
 pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
     match op {
@@ -43,6 +46,31 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             request.timeout_seconds = timeout;
             let report = ensure_ready(&request)?;
             Ok(verdict(serde_json::to_string(&report)?, report.ok))
+        }
+        UnityOp::Sync {
+            project,
+            target_ref,
+            base,
+            refresh_timeout,
+        } => {
+            let mut request =
+                UnitySyncRequest::new(ctx.absolute(&project), UnitySyncMode::Checkout);
+            request.target_ref = Some(target_ref);
+            request.base_branch = base;
+            request.refresh_timeout_seconds = refresh_timeout;
+            let report = sync_project(&request)?;
+            Ok(verdict(serde_json::to_string(&report)?, report.passed))
+        }
+        UnityOp::Restore {
+            project,
+            base,
+            refresh_timeout,
+        } => {
+            let mut request = UnitySyncRequest::new(ctx.absolute(&project), UnitySyncMode::Restore);
+            request.base_branch = base;
+            request.refresh_timeout_seconds = refresh_timeout;
+            let report = sync_project(&request)?;
+            Ok(verdict(serde_json::to_string(&report)?, report.passed))
         }
     }
 }
