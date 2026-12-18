@@ -45,7 +45,7 @@ export function TicketPanel({ ticket, queue, onClose }: TicketPanelProps) {
             <Icon name="x" size={14} />
           </button>
         </div>
-        <h2 className="font-serif text-[20px] leading-tight font-medium text-ink">
+        <h2 className="text-[20px] leading-tight font-semibold text-ink">
           <Link to="/issue/$key" params={{ key: ticket.key }} className="hover:text-accent">
             {displayTitle(ticket.summary)}
           </Link>
