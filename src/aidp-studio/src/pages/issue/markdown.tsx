@@ -3,6 +3,10 @@ import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { SBTN_GHOST, SBTN_ICON } from '../../components/ui/classes'
 import { extensionOf, highlight } from './codeHighlight'
+import { EmbedCard, parseEmbedUrl, type Embed } from '../sessions/EmbedCards'
+import { ConnectionsCard, ThemeCard } from '../sessions/InteractiveCards'
+import { InlinePreview } from '../sessions/InlinePreview'
+import { LinkChip, parseRefLink } from '../sessions/LinkChip'
 import { AudioCard, FileCard, VideoCard } from '../sessions/MediaCards'
 import { DiagramBlock, download } from './diagramView'
 import { MathView } from './mathRender'
@@ -128,6 +132,8 @@ function renderMarkdownInline(text: string): ReactNode[] {
     const link = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(part)
     if (link) {
       const url = link[2] ?? ''
+      const ref = HTTP.test(url) ? parseRefLink(url) : null
+      if (ref) return <LinkChip key={index} refLink={ref} />
       if (HTTP.test(url)) {
         return (
           <a key={index} href={url} target="_blank" rel="noreferrer noopener" className="text-accent underline">
@@ -142,6 +148,8 @@ function renderMarkdownInline(text: string): ReactNode[] {
       let url = part
       const unmatched = (close: string, open: string) => url.endsWith(close) && url.split(close).length > url.split(open).length
       while (/[.,;:!?]$/.test(url) || unmatched(')', '(') || unmatched(']', '[')) url = url.slice(0, -1)
+      const ref = parseRefLink(url)
+      if (ref) return <Fragment key={index}><LinkChip refLink={ref} />{part.slice(url.length)}</Fragment>
       return (
         <Fragment key={index}>
           <a href={url} target="_blank" rel="noreferrer noopener" className="text-accent underline">
@@ -173,7 +181,23 @@ type Block =
   | { type: 'math'; text: string }
   | { type: 'html'; text: string }
   | { type: 'media'; path: string; text: string }
+  | { type: 'embed'; embed: Embed }
+  | { type: 'preview'; file: string }
+  | { type: 'card'; card: 'theme' | 'connections' }
   | { type: 'paragraph'; text: string }
+
+const PREVIEW_LINE = /^\s*::preview\{\s*file=(?:"([^"]+)"|'([^']+)')\s*\}\s*$/
+const CARD_LINE = /^\s*::(?:card\{\s*type=["'](theme|connections)["']\s*\}|(theme|connections))\s*$/
+
+/** A line that is a block of its own (`::preview`, `::theme`, a bare embeddable URL). */
+function standaloneBlock(line: string): Block | null {
+  const preview = PREVIEW_LINE.exec(line)
+  if (preview) return { type: 'preview', file: preview[1] ?? preview[2] ?? '' }
+  const card = CARD_LINE.exec(line)
+  if (card) return { type: 'card', card: (card[1] ?? card[2]) as 'theme' | 'connections' }
+  const embed = /^\s*https?:\/\/\S+\s*$/.test(line) ? parseEmbedUrl(line) : null
+  return embed ? { type: 'embed', embed } : null
+}
 
 const BULLET = /^\s*[-*+]\s+(.*)$/
 const NUMBERED = /^\s*\d+[.)]\s+(.*)$/
@@ -231,6 +255,12 @@ export function parseMarkdown(source: string): Block[] {
       index += 1
       continue
     }
+    const standalone = standaloneBlock(line)
+    if (standalone) {
+      blocks.push(standalone)
+      index += 1
+      continue
+    }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
     if (heading) {
       blocks.push({ type: 'heading', level: (heading[1] ?? '#').length, text: heading[2] ?? '' })
@@ -284,7 +314,7 @@ export function parseMarkdown(source: string): Block[] {
     const body: string[] = []
     while (index < lines.length) {
       const next = lines[index] ?? ''
-      if (next.trim() === '' || next.trimStart().startsWith('```') || (body.length > 0 && next.trimStart().startsWith('$$')) || /^#{1,6}\s/.test(next) || MEDIA_LINE.test(next) || BULLET.test(next) || NUMBERED.test(next) || (body.length > 0 && isTableStart(lines, index))) break
+      if (next.trim() === '' || next.trimStart().startsWith('```') || (body.length > 0 && next.trimStart().startsWith('$$')) || /^#{1,6}\s/.test(next) || MEDIA_LINE.test(next) || standaloneBlock(next) !== null || BULLET.test(next) || NUMBERED.test(next) || (body.length > 0 && isTableStart(lines, index))) break
       body.push(next)
       index += 1
     }
@@ -528,6 +558,12 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
             )
           case 'media':
             return <MediaLine key={index} path={block.path} text={block.text} />
+          case 'embed':
+            return <EmbedCard key={index} embed={block.embed} />
+          case 'preview':
+            return <InlinePreview key={index} file={block.file} />
+          case 'card':
+            return block.card === 'theme' ? <ThemeCard key={index} /> : <ConnectionsCard key={index} />
           case 'alert':
             return <Alert key={index} kind={block.kind} text={block.text} />
           case 'table':

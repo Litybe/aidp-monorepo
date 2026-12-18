@@ -33,6 +33,7 @@ export function openLink(url: string): void {
 
 const COPIED_MS = 1500
 const MD_FILE = /\.(md|markdown)$/i
+const HTML_FILE = /\.(html|htm)$/i
 
 /** Copies a text; `copied` stays true for 1.5 s. */
 export function useCopy(): { copied: boolean; copy: (text: string) => void } {
@@ -49,9 +50,10 @@ export function useCopy(): { copied: boolean; copy: (text: string) => void } {
   return { copied, copy }
 }
 
-function TextBody({ text, source }: { text: ReturnType<typeof useSessionFileText>; source: boolean }) {
+function TextBody({ text, source, html, name }: { text: ReturnType<typeof useSessionFileText>; source: boolean; html: boolean; name: string }) {
   if (text.isPending) return <p className="p-3 text-xs text-ink-faint">Chargement…</p>
   if (text.isError) return <p role="alert" className="p-3 text-xs text-ink-muted">{refusalText(text.error)}</p>
+  if (html && !source) return <iframe sandbox="allow-scripts" srcDoc={text.data} title={name} className="size-full min-h-[300px] border-0 bg-white" />
   if (!source) {
     return (
       <div className="p-3 text-sm">
@@ -68,6 +70,7 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
   const url = sessionFileUrl(sessionId, element.target)
   const text = useSessionFileText(sessionId, element.target, !isImage)
   const isMd = MD_FILE.test(element.name)
+  const isHtml = HTML_FILE.test(element.name)
   const [view, setView] = useState<'render' | 'source'>('render')
   const { copied, copy } = useCopy()
   const loaded = !isImage && text.data !== undefined
@@ -79,11 +82,11 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
           <Icon name="chevronLeft" size={16} />
         </button>
         <h3 className="m-0 min-w-0 flex-1 truncate text-sm font-medium text-ink" title={element.target}>{element.name}</h3>
-        {loaded && isMd ? (
+        {loaded && (isMd || isHtml) ? (
           <div role="group" aria-label="Affichage" className="flex shrink-0 gap-1">
             {(['render', 'source'] as const).map((id) => (
               <button key={id} type="button" aria-pressed={view === id} className={`rounded-sm border border-line px-1.5 py-0.5 text-xs pointer-coarse:min-h-11 ${view === id ? 'text-accent' : 'text-ink-muted hover:text-ink'}`} onClick={() => setView(id)}>
-                {id === 'render' ? 'Rendu' : 'Source'}
+                {id === 'render' ? (isHtml ? 'Aperçu' : 'Rendu') : 'Source'}
               </button>
             ))}
           </div>
@@ -117,7 +120,7 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
             <AuthImage src={url} alt={element.name} style={PIXELATED} className="max-h-full max-w-full object-contain" />
           </div>
         ) : (
-          <TextBody text={text} source={!isMd || view === 'source'} />
+          <TextBody text={text} source={(!isMd && !isHtml) || view === 'source'} html={isHtml} name={element.name} />
         )}
       </div>
     </section>

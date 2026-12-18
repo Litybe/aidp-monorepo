@@ -71,3 +71,15 @@ describe('ElementPreview rail actions', () => {
     expect(screen.getByRole('button', { name: 'Télécharger' })).toBeTruthy()
   })
 })
+
+describe('ElementPreview html', () => {
+  it('previews a .html file in a script-only sandbox with an Aperçu | Source toggle', () => {
+    const element = { kind: 'file', name: 'a.html', target: 'W:/a.html' } as SessionElement
+    const { container } = render(<ElementPreview sessionId="s" element={element} onClose={() => undefined} />)
+    expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(screen.getByRole('button', { name: 'Aperçu' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.querySelector('pre')).not.toBeNull()
+  })
+})
