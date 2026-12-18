@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import mermaid from 'mermaid'
 import { CODE_ARTIFACT_MIN_LINES, isLocalPath, isShellLang, Markdown, MARKDOWN_MAX_CHARS, OpenLocalFileContext, parseMarkdown, renderInline, RunCommandContext, SessionIdContext } from './markdown'
 
+vi.mock('@tanstack/react-router', () => ({ Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a> }))
 vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: vi.fn(() => Promise.resolve({ svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>ok</text></svg>' })) } }))
 
 function hrefs(text: string): string[] {
@@ -339,5 +340,22 @@ describe('MEDIA: lines', () => {
   })
   it('ignores a MEDIA line inside a fence', () => {
     expect(parseMarkdown('```\nMEDIA:/a/x.mp3\n```').map((b) => b.type)).toEqual(['code'])
+  })
+})
+
+describe('Lot 6 directives', () => {
+  it('parses preview, cards and bare embeds', () => {
+    expect(parseMarkdown('::preview{file="a.html"}\n::preview{file=\'b.htm\'}')).toEqual([{ type: 'preview', file: 'a.html' }, { type: 'preview', file: 'b.htm' }])
+    expect(parseMarkdown('::theme\n::card{type="theme"}\n::connections\n::card{type="connections"}').map((b) => (b as { card?: string }).card)).toEqual(['theme', 'theme', 'connections', 'connections'])
+    expect(parseMarkdown('https://youtu.be/abcdef12345')[0]).toMatchObject({ type: 'embed' })
+    expect(parseMarkdown('voir https://youtu.be/abcdef12345')[0]).toMatchObject({ type: 'paragraph' })
+  })
+  it('renders cards, consent embed and PR chip', () => {
+    const { container } = render(<Markdown source={'::theme\n\n::connections\n\nhttps://youtu.be/abcdef12345\n\nvoir https://github.com/a/b/pull/12'} />)
+    expect(screen.getByRole('button', { name: 'Sombre' })).toBeInTheDocument()
+    expect(screen.getByText('Connexions & configuration')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: "Charger l'aperçu" })).toBeInTheDocument()
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(screen.getByRole('link', { name: 'a/b#12' })).toBeInTheDocument()
   })
 })
