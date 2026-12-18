@@ -9,6 +9,16 @@ import { TestQueueCard } from './TestQueueCard'
 import { PlaytestCapturesCard } from './PlaytestCapturesCard'
 import { UnityConsoleCard } from './UnityConsoleCard'
 import { UnityTestRunCard } from './UnityTestRunCard'
+import { UnityAnimTab } from './UnityAnimTab'
+import { UnityAnimatorTab } from './UnityAnimatorTab'
+import { UnityDataTab } from './UnityDataTab'
+import { UnityScenesTab } from './UnityScenesTab'
+import { UnityAudioTab } from './UnityAudioTab'
+import { UnityBuildTab } from './UnityBuildTab'
+import { UnityPaletteTab } from './UnityPaletteTab'
+import { UnityHealthTab } from './UnityHealthTab'
+import { UnityLightLabTab } from './UnityLightLabTab'
+import { UnityPrefabsTab } from './UnityPrefabsTab'
 import { ticketLabel, useReleaseLock, useUnityStatus } from './queries'
 
 
@@ -143,11 +153,10 @@ const PlaytestCard = memo(function PlaytestCard({ playtest }: { playtest: UnityS
   )
 })
 
-export default function UnityPage() {
+function OpsTab() {
   const query = useUnityStatus()
   return (
     <section className="flex max-w-3xl flex-col gap-4">
-      <PageHeader title="Unity" />
       <Async query={query} what="État de l'éditeur Unity">
         {(status) => (
           <>
@@ -162,6 +171,55 @@ export default function UnityPage() {
       <TestQueueCard />
       <UnityTestRunCard />
       <PlaytestCapturesCard />
+    </section>
+  )
+}
+
+const TABS = [
+  { id: 'ops', label: 'Ops' },
+  { id: 'health', label: 'Health' },
+  { id: 'prefabs', label: 'Prefabs' },
+  { id: 'light', label: 'Light Lab' },
+  { id: 'anim', label: 'Anim' },
+  { id: 'animator', label: 'Animator' },
+  { id: 'data', label: 'Data' },
+  { id: 'scenes', label: 'Scenes' },
+  { id: 'palette', label: 'Palette' },
+  { id: 'build', label: 'Build' },
+  { id: 'audio', label: 'Audio' },
+] as const
+type TabId = (typeof TABS)[number]['id']
+
+export default function UnityPage() {
+  const [tab, setTab] = useState<TabId>('ops')
+  return (
+    <section className="flex flex-col gap-4">
+      <PageHeader title="Unity" />
+      <div role="tablist" aria-label="Outils Unity" className="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-line">
+        {TABS.map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className="-mb-px border-b-2 border-transparent px-3 py-1.5 text-sm text-ink-muted hover:text-ink aria-selected:border-accent aria-selected:text-ink"
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'ops' ? <OpsTab /> : null}
+      {tab === 'health' ? <UnityHealthTab /> : null}
+      {tab === 'prefabs' ? <UnityPrefabsTab /> : null}
+      {tab === 'light' ? <UnityLightLabTab /> : null}
+      {tab === 'anim' ? <UnityAnimTab /> : null}
+      {tab === 'animator' ? <UnityAnimatorTab /> : null}
+      {tab === 'data' ? <UnityDataTab /> : null}
+      {tab === 'scenes' ? <UnityScenesTab /> : null}
+      {tab === 'palette' ? <UnityPaletteTab /> : null}
+      {tab === 'build' ? <UnityBuildTab /> : null}
+      {tab === 'audio' ? <UnityAudioTab /> : null}
     </section>
   )
 }

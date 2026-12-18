@@ -15,6 +15,24 @@ pub const TOOL_RUN_GET: &str = "aidp_run_get";
 pub const TOOL_TICKETS_LIST: &str = "aidp_tickets_list";
 pub const TOOL_FLOWS_LIST: &str = "aidp_flows_list";
 pub const TOOL_DIAGNOSTICS: &str = "aidp_diagnostics";
+pub const TOOL_UNITY_HEALTH: &str = "unity_health";
+pub const TOOL_UNITY_ASSET_DEPS: &str = "unity_asset_deps";
+pub const TOOL_UNITY_SPRITES: &str = "unity_sprites";
+pub const TOOL_UNITY_AUDIO: &str = "unity_audio";
+pub const TOOL_UNITY_PREFABS: &str = "unity_prefabs";
+pub const TOOL_UNITY_PREFAB_INSPECT: &str = "unity_prefab_inspect";
+pub const TOOL_UNITY_PREFAB_PATCH: &str = "unity_prefab_patch";
+pub const TOOL_UNITY_ANIMS: &str = "unity_anims";
+pub const TOOL_UNITY_ANIM_INSPECT: &str = "unity_anim_inspect";
+pub const TOOL_UNITY_ANIMATORS: &str = "unity_animators";
+pub const TOOL_UNITY_ANIMATOR_INSPECT: &str = "unity_animator_inspect";
+pub const TOOL_UNITY_SCRIPTABLES: &str = "unity_scriptables";
+pub const TOOL_UNITY_SCRIPTABLE_TABLE: &str = "unity_scriptable_table";
+pub const TOOL_UNITY_SCRIPTABLE_PATCH: &str = "unity_scriptable_patch";
+pub const TOOL_UNITY_SCENES: &str = "unity_scenes";
+pub const TOOL_UNITY_PALETTE: &str = "unity_palette";
+pub const TOOL_UNITY_BUILD: &str = "unity_build";
+pub const TOOL_UNITY_PROFILER_RECORD: &str = "unity_profiler_record";
 pub const UNKNOWN_TOOL: &str = "unknown tool";
 
 pub const METHOD_GET: &str = "GET";
@@ -28,6 +46,24 @@ pub const RUNS_PATH: &str = "/api/runs";
 pub const TICKETS_PATH: &str = "/api/tickets";
 pub const FLOWS_PATH: &str = "/api/flows";
 pub const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
+pub const UNITY_HEALTH_PATH: &str = "/api/unity/health";
+pub const UNITY_DEPS_PATH: &str = "/api/unity/deps";
+pub const UNITY_SPRITES_PATH: &str = "/api/unity/sprites";
+pub const UNITY_AUDIO_PATH: &str = "/api/unity/audio";
+pub const UNITY_PREFABS_PATH: &str = "/api/unity/prefabs";
+pub const UNITY_PREFAB_PATH: &str = "/api/unity/prefab";
+pub const UNITY_PREFAB_PATCH_PATH: &str = "/api/unity/prefab/patch";
+pub const UNITY_ANIMS_PATH: &str = "/api/unity/anims";
+pub const UNITY_ANIM_PATH: &str = "/api/unity/anim";
+pub const UNITY_ANIMATORS_PATH: &str = "/api/unity/animators";
+pub const UNITY_ANIMATOR_PATH: &str = "/api/unity/animator";
+pub const UNITY_SCRIPTABLES_PATH: &str = "/api/unity/scriptables";
+pub const UNITY_SCRIPTABLE_TABLE_PATH: &str = "/api/unity/scriptables/table";
+pub const UNITY_SCRIPTABLE_PATCH_PATH: &str = "/api/unity/scriptable/patch";
+pub const UNITY_SCENES_PATH: &str = "/api/unity/scenes";
+pub const UNITY_PALETTE_PATH: &str = "/api/unity/palette";
+pub const UNITY_BUILD_PATH: &str = "/api/unity/build";
+pub const UNITY_PROFILER_SNAPSHOT_PATH: &str = "/api/unity/profiler/snapshot";
 pub const EVENTS_SEGMENT: &str = "events";
 pub const REPLY_SEGMENT: &str = "reply";
 pub const ENGINE_PROMPT: &str = "prompt";
@@ -52,8 +88,16 @@ const SCHEMA_ID: &str = r#"{"type":"object","properties":{"id":{"type":"string",
 const SCHEMA_UPDATE_APPLY: &str = r#"{"type":"object","properties":{"when":{"type":"string","enum":["idle","now"],"description":"idle: apply once no session runs; now: apply immediately."}},"required":["when"],"additionalProperties":false}"#;
 const SCHEMA_SESSION_START: &str = r#"{"type":"object","properties":{"cwd":{"type":"string","description":"Checkout path of a project registered in AIDP."},"prompt":{"type":"string","description":"The first message of the session."},"provider":{"type":"string","description":"Agent provider id; the daemon default when omitted."},"model":{"type":"string","description":"Model id; the provider default when omitted."}},"required":["cwd","prompt"],"additionalProperties":false}"#;
 const SCHEMA_SESSION_SEND: &str = r#"{"type":"object","properties":{"id":{"type":"string","description":"Session id."},"prompt":{"type":"string","description":"The follow-up message."}},"required":["id","prompt"],"additionalProperties":false}"#;
+const SCHEMA_UNITY_PROJECT: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."}},"additionalProperties":false}"#;
+const SCHEMA_UNITY_PREFAB_PATCH: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"path":{"type":"string","description":"Prefab path, for example Assets/Prefab/Player.prefab."},"patches":{"type":"array","description":"Field edits applied as a surgical text patch.","items":{"type":"object","properties":{"file_id":{"type":"string","description":"fileID of the block (GameObject, component or PrefabInstance)."},"property_path":{"type":"string","description":"Top-level field such as m_Name, a vector axis such as m_LocalPosition.x, or an override path on a PrefabInstance."},"value":{"type":"string","description":"New value as text."}},"required":["file_id","property_path","value"],"additionalProperties":false}},"dry_run":{"type":"boolean","description":"Only return the diff, write nothing (default false)."}},"required":["path","patches"],"additionalProperties":false}"#;
+const SCHEMA_UNITY_SCRIPT: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"script":{"type":"string","description":"Script GUID or script class name of the ScriptableObject type."}},"required":["script"],"additionalProperties":false}"#;
+const SCHEMA_UNITY_SCRIPTABLE_PATCH: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"path":{"type":"string","description":"Asset path, for example Assets/Data/Quest.asset."},"patches":{"type":"array","description":"Field edits applied as a surgical text patch.","items":{"type":"object","properties":{"file_id":{"type":"string","description":"fileID of the MonoBehaviour block."},"property_path":{"type":"string","description":"Top-level scalar field name."},"value":{"type":"string","description":"New value as text."}},"required":["file_id","property_path","value"],"additionalProperties":false}},"dry_run":{"type":"boolean","description":"Only return the diff, write nothing (default false)."}},"required":["path","patches"],"additionalProperties":false}"#;
+const SCHEMA_UNITY_DEPS: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"path":{"type":"string","description":"Asset path under the project, for example Assets/Art/hero.png."}},"required":["path"],"additionalProperties":false}"#;
 
-pub const TOOLS: [ToolSpec; 12] = [
+const SCHEMA_UNITY_PALETTE: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"palette":{"type":"string","description":"Canonical colors as #rrggbb separated by commas; omit to extract the palette from the sprites."},"palette_file":{"type":"string","description":"Palette file (.gpl, .hex, .pal) relative to the project, for example Assets/Art/db32.gpl."},"tolerance":{"type":"integer","minimum":0,"maximum":255,"description":"RGB distance still counted as on-palette (default 0)."}},"additionalProperties":false}"#;
+const SCHEMA_UNITY_PROFILER_RECORD: &str = r#"{"type":"object","properties":{"project":{"type":"string","description":"Project id or name; optional when only one project is registered."},"label":{"type":"string","description":"Name of the reading, for example before-lights."},"frame_time_ms":{"type":"number","minimum":0,"description":"Frame time in milliseconds."},"gc_alloc_kb":{"type":"number","minimum":0,"description":"GC allocations per frame in KB."},"fps":{"type":"number","minimum":0},"memory_mb":{"type":"number","minimum":0},"draw_calls":{"type":"integer","minimum":0}},"required":["frame_time_ms","gc_alloc_kb"],"additionalProperties":false}"#;
+
+pub const TOOLS: [ToolSpec; 30] = [
     ToolSpec {
         name: TOOL_HEALTH,
         description: "Liveness of the AIDP daemon: ok, version, startedAt and uptime.",
@@ -113,5 +157,95 @@ pub const TOOLS: [ToolSpec; 12] = [
         name: TOOL_DIAGNOSTICS,
         description: "One-shot rollup of the daemon health: disk, sessions, queue and configuration problems.",
         schema: SCHEMA_NONE,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_HEALTH,
+        description: "Static health report of a Unity project's Assets: missing scripts, broken GUIDs, pixel-art and audio import problems, unused assets.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ASSET_DEPS,
+        description: "GUID dependencies of one Unity asset: what it references and what references it.",
+        schema: SCHEMA_UNITY_DEPS,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SPRITES,
+        description: "Sprites and textures of a Unity project with import settings and normal map links.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_AUDIO,
+        description: "Audio clips of a Unity project with import settings, references and warnings.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_PREFABS,
+        description: "Prefabs of a Unity project with component counts, variant and missing script flags.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_PREFAB_INSPECT,
+        description: "One prefab: GameObject hierarchy, components with editable fields, variant overrides and 2D gizmos.",
+        schema: SCHEMA_UNITY_DEPS,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_PREFAB_PATCH,
+        description: "Edit prefab fields by fileID as a surgical YAML text patch; dry_run returns the diff only.",
+        schema: SCHEMA_UNITY_PREFAB_PATCH,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ANIMS,
+        description: "Animation clips of a Unity project with frame, event and collider curve counts.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ANIM_INSPECT,
+        description: "One animation clip: frames resolved to spritesheet rects, events and animated collider curves.",
+        schema: SCHEMA_UNITY_DEPS,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ANIMATORS,
+        description: "Animator controllers of a Unity project with state, parameter, orphan state and missing motion counts.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_ANIMATOR_INSPECT,
+        description: "One animator controller: parameters, layers, states with motion clips, transitions with conditions and issues.",
+        schema: SCHEMA_UNITY_DEPS,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SCRIPTABLES,
+        description: "ScriptableObject types of a Unity project (.asset grouped by script) with counts, folders and anomaly counts.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SCRIPTABLE_TABLE,
+        description: "Data table of one ScriptableObject type: columns, rows with field values and anomalies.",
+        schema: SCHEMA_UNITY_SCRIPT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SCRIPTABLE_PATCH,
+        description: "Edit ScriptableObject .asset fields by fileID as a surgical YAML text patch; dry_run returns the diff only.",
+        schema: SCHEMA_UNITY_SCRIPTABLE_PATCH,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_SCENES,
+        description: "Sorting layers, scenes (renderers, Light2D count, missing scripts) and LDtk maps with levels.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_PALETTE,
+        description: "Palette and pixel-art guard: partial alpha pixels, off-palette pixels per sprite, dominant colors and detected palette files.",
+        schema: SCHEMA_UNITY_PALETTE,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_BUILD,
+        description: "Asset footprint of Assets/ (categories, folders, heaviest assets, unused bytes), build scenes, Unity version, LastBuild.buildreport status and stored profiler snapshots.",
+        schema: SCHEMA_UNITY_PROJECT,
+    },
+    ToolSpec {
+        name: TOOL_UNITY_PROFILER_RECORD,
+        description: "Record one profiler reading (frame time ms, GC alloc KB, optional fps, memory, draw calls) for the project trend graph.",
+        schema: SCHEMA_UNITY_PROFILER_RECORD,
     },
 ];

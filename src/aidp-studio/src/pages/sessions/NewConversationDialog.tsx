@@ -67,7 +67,7 @@ function providerLabel(id: string): string {
 }
 
 /** « Nouvelle conversation »: any LLM provider, a first message, then the chat page. */
-export default function NewConversationDialog({ onClose, initialProjectId }: { onClose: () => void; initialProjectId?: string | undefined }) {
+export default function NewConversationDialog({ onClose, initialProjectId, initialPrompt }: { onClose: () => void; initialProjectId?: string | undefined; initialPrompt?: string | undefined }) {
   const [last] = useState(recall)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -81,7 +81,7 @@ export default function NewConversationDialog({ onClose, initialProjectId }: { o
   const [effort, setEffort] = useState('')
   const [tier, setTier] = useState(last.tier ?? '')
   const [mode, setMode] = useState<PermissionMode | undefined>(last.mode)
-  const [prompt, setPrompt] = useState('')
+  const [prompt, setPrompt] = useState(initialPrompt ?? '')
   const [queued, setQueued] = useState(false)
   const [worktree, setWorktree] = useState(last.worktree ?? true)
   const [branch, setBranch] = useState(defaultBranch)
