@@ -4,7 +4,9 @@
 mod animators;
 mod anims;
 mod audio;
+mod build;
 mod health;
+mod palette;
 mod prefab_patch;
 mod prefabs;
 mod scenes;
@@ -21,10 +23,19 @@ pub use anims::{
     inspect_anim, list_anims, AnimDetail, AnimEvent, AnimFloatCurve, AnimFrame, AnimSummary,
 };
 pub use audio::{inspect_audio, inspect_audio_with_index, AudioClip};
+pub use build::{
+    append_profiler_snapshot, inspect_build, inspect_build_with_index, load_profiler_snapshots,
+    BuildReport, BuildSceneEntry, CategoryWeight, FolderWeight, HeavyAsset, LastBuildSummary,
+    ProfilerSnapshot,
+};
 pub use health::{
     inspect_dependencies, inspect_dependencies_with_index, inspect_health,
     inspect_health_with_index, HealthIssue, HealthSummary, IssueKind, Severity, UnityAssetDeps,
     UnityHealthReport,
+};
+pub use palette::{
+    inspect_palette, inspect_palette_with_index, parse_palette_colors, PaletteColor,
+    PaletteOptions, PaletteReport, PaletteSource, PaletteSummary, SpritePalette,
 };
 pub use prefab_patch::{patch_prefab, PrefabFieldPatch, PrefabPatchResult};
 pub use prefabs::{

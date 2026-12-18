@@ -199,6 +199,27 @@ pub enum UnityOp {
         #[arg(long, value_name = "PATH")]
         project: PathBuf,
     },
+    /// Palette and pixel-art guard: partial alpha pixels, off-palette pixels, dominant colors. Prints JSON.
+    Palette {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Canonical colors, `#rrggbb` separated by commas.
+        #[arg(long, value_name = "COLORS", allow_hyphen_values = true)]
+        palette: Option<String>,
+        /// Palette file (.gpl, .hex, .pal) relative to the project.
+        #[arg(long = "palette-file", value_name = "REL")]
+        palette_file: Option<String>,
+        /// RGB distance (0-255) under which a color still counts as on-palette.
+        #[arg(long, value_name = "N", default_value_t = 0)]
+        tolerance: u8,
+    },
+    /// Asset footprint of `Assets/`, build scenes, Unity version and `LastBuild.buildreport` status. Prints JSON.
+    Build {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+    },
     /// Sync the Editor checkout on a ref: discard the Editor noise, check out and pull, refresh the open editor. Prints the JSON report; exit 1 when not passed.
     Sync {
         /// Unity project root.

@@ -14,6 +14,8 @@ import { UnityAnimatorTab } from './UnityAnimatorTab'
 import { UnityDataTab } from './UnityDataTab'
 import { UnityScenesTab } from './UnityScenesTab'
 import { UnityAudioTab } from './UnityAudioTab'
+import { UnityBuildTab } from './UnityBuildTab'
+import { UnityPaletteTab } from './UnityPaletteTab'
 import { UnityHealthTab } from './UnityHealthTab'
 import { UnityLightLabTab } from './UnityLightLabTab'
 import { UnityPrefabsTab } from './UnityPrefabsTab'
@@ -182,6 +184,8 @@ const TABS = [
   { id: 'animator', label: 'Animator' },
   { id: 'data', label: 'Data' },
   { id: 'scenes', label: 'Scenes' },
+  { id: 'palette', label: 'Palette' },
+  { id: 'build', label: 'Build' },
   { id: 'audio', label: 'Audio' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
@@ -213,6 +217,8 @@ export default function UnityPage() {
       {tab === 'animator' ? <UnityAnimatorTab /> : null}
       {tab === 'data' ? <UnityDataTab /> : null}
       {tab === 'scenes' ? <UnityScenesTab /> : null}
+      {tab === 'palette' ? <UnityPaletteTab /> : null}
+      {tab === 'build' ? <UnityBuildTab /> : null}
       {tab === 'audio' ? <UnityAudioTab /> : null}
     </section>
   )

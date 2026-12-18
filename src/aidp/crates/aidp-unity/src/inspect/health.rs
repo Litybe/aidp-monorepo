@@ -69,7 +69,7 @@ pub struct UnityAssetDeps {
     pub referenced_by: Vec<String>,
 }
 
-fn is_unused_candidate(path: &str, ext: &str) -> bool {
+pub(super) fn is_unused_candidate(path: &str, ext: &str) -> bool {
     !UNUSED_EXCLUDED_PREFIXES.iter().any(|p| path.starts_with(p))
         && [&TEXTURE_EXTS[..], &AUDIO_EXTS[..], &UNUSED_EXTS[..]]
             .iter()

@@ -18,4 +18,13 @@ pub struct ControlArguments {
     pub script: Option<String>,
     pub patches: Option<serde_json::Value>,
     pub dry_run: Option<bool>,
+    pub palette: Option<String>,
+    pub palette_file: Option<String>,
+    pub tolerance: Option<u8>,
+    pub label: Option<String>,
+    pub frame_time_ms: Option<f64>,
+    pub gc_alloc_kb: Option<f64>,
+    pub fps: Option<f64>,
+    pub memory_mb: Option<f64>,
+    pub draw_calls: Option<u32>,
 }

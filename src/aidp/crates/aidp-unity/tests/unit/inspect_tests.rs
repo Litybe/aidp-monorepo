@@ -710,3 +710,200 @@ fn scenes_report_tag_manager_scene_usage_and_ldtk_levels() {
         (320, 0, None)
     );
 }
+
+fn png_bytes(width: u32, height: u32, pixels: &[[u8; 4]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    let flat: Vec<u8> = pixels.iter().flatten().copied().collect();
+    writer.write_image_data(&flat).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+fn palette_project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    let hero = png_bytes(
+        2,
+        2,
+        &[
+            [17, 17, 17, 255],
+            [255, 255, 255, 255],
+            [255, 0, 0, 255],
+            [255, 255, 255, 128],
+        ],
+    );
+    put(r, "Assets/hero.png", &hero);
+    meta(
+        r,
+        "Assets/hero.png",
+        G_HERO,
+        "TextureImporter:\n  textureType: 8\n",
+    );
+    put(r, "Assets/hero_n.png", &hero);
+    meta(
+        r,
+        "Assets/hero_n.png",
+        G_HERO_N,
+        "TextureImporter:\n  textureType: 1\n",
+    );
+    put(
+        r,
+        "Assets/Palettes/db.gpl",
+        b"GIMP Palette\nName: db\n#\n 17 17 17 dark\n255 255 255 white\n",
+    );
+    put(
+        r,
+        "Assets/Palettes/mini.hex",
+        b"#111111\nffffff\nnot a color\n",
+    );
+    put(r, "mono.pal", b"JASC-PAL\n0100\n2\n0 0 0\n255 255 255\n");
+    dir
+}
+
+#[test]
+fn palette_flags_partial_alpha_and_off_palette_pixels() {
+    let dir = palette_project();
+    let options = PaletteOptions {
+        custom_palette: Some(vec!["#111".to_string(), "#ffffff".to_string()]),
+        ..PaletteOptions::default()
+    };
+    let report = inspect_palette(dir.path(), &options).unwrap();
+    assert_eq!(report.mode, "custom");
+    assert_eq!(report.active_palette, ["#111111", "#ffffff"]);
+    assert_eq!(report.summary.sprites_scanned, 1);
+    let sprite = &report.sprites[0];
+    assert_eq!(sprite.path, "Assets/hero.png");
+    assert_eq!((sprite.width, sprite.height), (2, 2));
+    assert_eq!(sprite.unique_colors, 3);
+    assert_eq!(sprite.opaque_pixels, 3);
+    assert_eq!(sprite.partial_alpha_pixels, 1);
+    assert_eq!(sprite.off_palette_pixels, 1);
+    assert_eq!(sprite.off_palette_samples, ["#ff0000"]);
+    assert_eq!(report.summary.sprites_with_partial_alpha, 1);
+    assert_eq!(report.summary.total_off_palette_pixels, 1);
+    assert_eq!(report.dominant_colors.len(), 3);
+}
+
+#[test]
+fn palette_tolerance_and_extracted_mode() {
+    let dir = palette_project();
+    let near = PaletteOptions {
+        custom_palette: Some(vec![
+            "#111111".to_string(),
+            "#ffffff".to_string(),
+            "#fa0000".to_string(),
+        ]),
+        tolerance: 6,
+        ..PaletteOptions::default()
+    };
+    let report = inspect_palette(dir.path(), &near).unwrap();
+    assert_eq!(report.summary.total_off_palette_pixels, 0);
+    let extracted = inspect_palette(dir.path(), &PaletteOptions::default()).unwrap();
+    assert_eq!(extracted.mode, "extracted");
+    assert_eq!(extracted.active_palette.len(), 3);
+    assert_eq!(extracted.sprites[0].off_palette_pixels, 0);
+}
+
+#[test]
+fn palette_files_are_discovered_and_loadable() {
+    let dir = palette_project();
+    let report = inspect_palette(dir.path(), &PaletteOptions::default()).unwrap();
+    let found: Vec<(&str, usize)> = report
+        .palette_sources
+        .iter()
+        .map(|s| (s.path.as_str(), s.color_count))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Assets/Palettes/db.gpl", 2),
+            ("Assets/Palettes/mini.hex", 2),
+            ("mono.pal", 2)
+        ]
+    );
+    let from_file = PaletteOptions {
+        palette_file: Some("Assets/Palettes/db.gpl".to_string()),
+        ..PaletteOptions::default()
+    };
+    let report = inspect_palette(dir.path(), &from_file).unwrap();
+    assert_eq!(report.mode, "file");
+    assert_eq!(report.summary.total_off_palette_pixels, 1);
+    for bad in ["../x.gpl", "Assets/hero.png", "/abs.gpl", "Assets/none.gpl"] {
+        let options = PaletteOptions {
+            palette_file: Some(bad.to_string()),
+            ..PaletteOptions::default()
+        };
+        assert!(inspect_palette(dir.path(), &options).is_err(), "{bad}");
+    }
+    assert!(parse_palette_colors("#12345").is_err());
+}
+
+#[test]
+fn build_footprint_scenes_version_and_report_status() {
+    let dir = fixture();
+    let r = dir.path();
+    put(
+        r,
+        "ProjectSettings/ProjectVersion.txt",
+        b"m_EditorVersion: 6000.0.23f1\nm_EditorVersionWithRevision: 6000.0.23f1 (abc)\n",
+    );
+    put(
+        r,
+        "ProjectSettings/EditorBuildSettings.asset",
+        format!("%YAML 1.1\nEditorBuildSettings:\n  m_Scenes:\n  - enabled: 1\n    path: Assets/Scenes/Main.unity\n    guid: {G_SCENE}\n  - enabled: 0\n    path: Assets/Scenes/Off.unity\n    guid: {G_GONE}\n").as_bytes(),
+    );
+    let report = inspect_build(r).unwrap();
+    assert_eq!(report.unity_version.as_deref(), Some("6000.0.23f1"));
+    assert_eq!(report.build_scenes.len(), 2);
+    assert!(report.build_scenes[0].enabled && !report.build_scenes[1].enabled);
+    assert_eq!(report.build_scenes[0].guid, G_SCENE);
+    assert!(!report.has_build_report && report.last_build.is_none());
+    assert_eq!(report.top_assets[0].path, "Assets/Audio/music.wav");
+    assert!(report.top_assets[0].is_unused);
+    assert_eq!(report.top_assets[0].category, "Audio");
+    assert!(report.unused_assets >= 1 && report.unused_bytes >= 3 * 1024 * 1024);
+    assert_eq!(report.categories.len(), 10);
+    let share: f64 = report.categories.iter().map(|c| c.share_pct).sum();
+    assert!((share - 100.0).abs() < 1.0, "{share}");
+    put(
+        r,
+        "Library/LastBuild.buildreport",
+        b"%YAML 1.1\nsummary:\n  platform: 19\n  totalSize: 4096\n  totalTimeSeconds: 12.5\n",
+    );
+    let report = inspect_build(r).unwrap();
+    assert!(report.has_build_report);
+    let last = report.last_build.unwrap();
+    assert_eq!(last.total_size_bytes, Some(4096));
+    assert_eq!(last.total_time_sec, Some(12.5));
+    put(r, "Library/LastBuild.buildreport", &[0u8, 1, 2, 3]);
+    let report = inspect_build(r).unwrap();
+    assert_eq!(report.build_report_size_bytes, Some(4));
+    assert!(report.last_build.is_none());
+}
+
+#[test]
+fn profiler_snapshots_round_trip_and_cap_at_one_hundred() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("unity-profiler/px.json");
+    assert!(load_profiler_snapshots(&file).is_empty());
+    for index in 0..105 {
+        let snapshot = ProfilerSnapshot {
+            timestamp: format!("t{index}"),
+            label: "run".to_string(),
+            frame_time_ms: index as f32,
+            gc_alloc_kb: 1.0,
+            fps: None,
+            memory_mb: Some(10.0),
+            draw_calls: Some(3),
+        };
+        append_profiler_snapshot(&file, snapshot).unwrap();
+    }
+    let all = load_profiler_snapshots(&file);
+    assert_eq!(all.len(), 100);
+    assert_eq!(all[0].timestamp, "t5");
+    assert_eq!(all[99].timestamp, "t104");
+}

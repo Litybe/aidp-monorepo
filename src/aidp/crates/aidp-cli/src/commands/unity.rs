@@ -5,10 +5,11 @@ use crate::args::unity::UnityOp;
 use crate::ctx::Ctx;
 use aidp_core::ExitStatus;
 use aidp_unity::inspect::{
-    inspect_anim, inspect_animator_with_index, inspect_audio, inspect_dependencies, inspect_health,
-    inspect_prefab, inspect_scenes_with_index, inspect_scriptable_table_with_index,
-    inspect_sprites, list_animators_with_index, list_anims, list_prefabs,
-    list_scriptable_types_with_index, patch_prefab, patch_scriptable, PrefabFieldPatch,
+    inspect_anim, inspect_animator_with_index, inspect_audio, inspect_build_with_index,
+    inspect_dependencies, inspect_health, inspect_palette_with_index, inspect_prefab,
+    inspect_scenes_with_index, inspect_scriptable_table_with_index, inspect_sprites,
+    list_animators_with_index, list_anims, list_prefabs, list_scriptable_types_with_index,
+    parse_palette_colors, patch_prefab, patch_scriptable, PaletteOptions, PrefabFieldPatch,
     ProjectIndex,
 };
 use aidp_unity::{
@@ -143,6 +144,36 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
         UnityOp::Scenes { project } => {
             let root = ctx.absolute(&project);
             json(&inspect_scenes_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+            )?)
+        }
+        UnityOp::Palette {
+            project,
+            palette,
+            palette_file,
+            tolerance,
+        } => {
+            let root = ctx.absolute(&project);
+            let options = PaletteOptions {
+                custom_palette: palette
+                    .as_deref()
+                    .map(parse_palette_colors)
+                    .transpose()?
+                    .filter(|colors| !colors.is_empty()),
+                palette_file,
+                tolerance,
+                ..PaletteOptions::default()
+            };
+            json(&inspect_palette_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+                &options,
+            )?)
+        }
+        UnityOp::Build { project } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_build_with_index(
                 &root,
                 &ProjectIndex::build(&root)?,
             )?)
