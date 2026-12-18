@@ -12,7 +12,6 @@ pub mod agent_delegation;
 pub mod embedded_command;
 pub mod flow_git;
 pub mod flow_pr;
-pub mod flow_unity;
 pub mod mcp_control;
 pub mod mcp_rag;
 pub mod memory_hook;

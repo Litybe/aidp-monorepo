@@ -1,5 +1,6 @@
 use super::*;
-use aidp_gateway::unity_status::UnityProcess;
+use crate::models::UnityProcess;
+use crate::status::ProcessSource;
 use serde_json::json;
 use std::time::Duration;
 
@@ -30,8 +31,11 @@ fn unity_project() -> tempfile::TempDir {
     dir
 }
 
-fn environment<'a>(processes: &'a dyn ProcessSource, timeout_millis: u64) -> Environment<'a> {
-    Environment {
+fn environment<'a>(
+    processes: &'a dyn ProcessSource,
+    timeout_millis: u64,
+) -> RefreshEnvironment<'a> {
+    RefreshEnvironment {
         processes,
         timeout: Duration::from_millis(timeout_millis),
         poll: Duration::from_millis(10),

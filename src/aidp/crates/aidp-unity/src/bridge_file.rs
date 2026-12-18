@@ -26,6 +26,6 @@ pub fn write_atomic(path: &Path, body: &str) -> std::io::Result<()> {
 
 /// The parsed file, or `None` when it is absent, unreadable or still being written.
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = aidp_core::text::read_text_lenient(path).ok()?;
     serde_json::from_str(&text).ok()
 }

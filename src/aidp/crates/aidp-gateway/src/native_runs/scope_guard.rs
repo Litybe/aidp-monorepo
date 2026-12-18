@@ -8,7 +8,7 @@ use crate::models::constants::git_lock::{
 use crate::models::constants::task_scope::{
     COPY_MARKER, HEAD_REF, NUL_SEPARATED_FLAG, NUL_SEPARATOR, PORCELAIN_FLAG, RENAME_MARKER,
     REV_PARSE_ARG, STATUS_ARG, STATUS_CODE_WIDTH, STATUS_PREFIX_WIDTH, UNITY_EDITOR_OWNED,
-    UNITY_PROJECT_MARKER, UNTRACKED_ALL_FLAG,
+    UNTRACKED_ALL_FLAG,
 };
 use crate::models::scope_baseline::ScopeBaseline;
 use crate::models::scope_verdict::ScopeVerdict;
@@ -75,10 +75,7 @@ pub(crate) fn is_exempt(path: &str, exempt_prefix: Option<&str>) -> bool {
     is_under(path, HOST_SESSION_DIR) || exempt_prefix.is_some_and(|prefix| is_under(path, prefix))
 }
 
-/// True when `workspace` is a Unity project (it has `ProjectSettings/ProjectVersion.txt`).
-pub fn is_unity_project(workspace: &Path) -> bool {
-    workspace.join(UNITY_PROJECT_MARKER).is_file()
-}
+pub use aidp_unity::project::is_unity_project;
 
 /// True when `path` is one the Unity editor rewrites by itself (the `UNITY_EDITOR_OWNED` list).
 pub fn is_unity_editor_owned(path: &str) -> bool {
