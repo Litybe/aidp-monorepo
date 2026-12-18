@@ -7,6 +7,7 @@ import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { SBTN_ICON } from '../../components/ui/classes'
 import { liveTranscriptsOf, type StreamState } from '../issue/stream'
+import { ChatImage } from './ChatImage'
 import { inputRows, resultRows, type ToolRow } from './toolView'
 
 const ROLE_BADGE = { skill: { label: 'Skill', tone: 'muted' }, agent: { label: 'Sous-agent', tone: 'accent' } } as const
@@ -137,7 +138,7 @@ function Rows({ rows, error }: { rows: ToolRow[]; error?: boolean }) {
 }
 
 /** The input then the result of a call, as readable rows. */
-function ToolPanel({ id, tool }: { id: string; tool: ToolCall }) {
+function ToolPanel({ id, tool, sessionId, images }: { id: string; tool: ToolCall; sessionId?: string | undefined; images?: readonly string[] | undefined }) {
   const input = tool.input === undefined ? [{ label: '', text: tool.inputText, code: true }] : inputRows(tool.input)
   return (
     <div id={id} className="my-0.5 ml-5 max-h-72 overflow-auto rounded-sm border border-line bg-card font-mono text-xs leading-[18px]">
@@ -149,6 +150,13 @@ function ToolPanel({ id, tool }: { id: string; tool: ToolCall }) {
       ) : (
         <p className="border-t border-line px-3 py-1.5 text-ink-faint">Pas de résultat pour l'instant.</p>
       )}
+      {sessionId && images?.length ? (
+        <div className="flex flex-wrap gap-1.5 border-t border-line p-2">
+          {images.map((path) => (
+            <ChatImage key={path} sessionId={sessionId} path={path} />
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -156,7 +164,7 @@ function ToolPanel({ id, tool }: { id: string; tool: ToolCall }) {
 const ROW = 'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left font-mono text-xs leading-4 hover:bg-raised pointer-coarse:h-11'
 
 /** A tool call: one 28 px line (verb, target, state); Enter or a click shows the input and the result, a failure opens by itself. */
-export function ToolLine({ line, tool }: { line: StreamLine; tool: ToolCall }) {
+export function ToolLine({ line, tool, sessionId, images }: { line: StreamLine; tool: ToolCall; sessionId?: string | undefined; images?: readonly string[] | undefined }) {
   const [asked, setAsked] = useState<boolean | null>(null)
   const panel = useId()
   const state = stateOf(tool)
@@ -168,15 +176,16 @@ export function ToolLine({ line, tool }: { line: StreamLine; tool: ToolCall }) {
         <Icon name={toolIcon(tool.name)} size={14} />
         <span className={`shrink-0 ${state === 'failed' ? '' : 'text-ink-muted'}`}>{tool.name}</span>
         <span className="min-w-0 flex-1 truncate">{targetOf(line, tool)}</span>
+        {images?.length ? <span className="shrink-0 text-ink-faint">{images.length} img</span> : null}
         <StateDot state={state} />
       </button>
-      {open ? <ToolPanel id={panel} tool={tool} /> : null}
+      {open ? <ToolPanel id={panel} tool={tool} sessionId={sessionId} images={images} /> : null}
     </li>
   )
 }
 
 /** Consecutive plain tool calls: one folded line (`4 appels outils`) that opens on the calls; open by itself when one failed. */
-export function ToolGroup({ lines }: { lines: { line: StreamLine; tool: ToolCall }[] }) {
+export function ToolGroup({ lines, sessionId, toolImages }: { lines: { line: StreamLine; tool: ToolCall }[]; sessionId?: string | undefined; toolImages?: ReadonlyMap<string, string[]> | undefined }) {
   const [asked, setAsked] = useState<boolean | null>(null)
   const body = useId()
   const failed = lines.filter(({ tool }) => stateOf(tool) === 'failed').length
@@ -194,7 +203,7 @@ export function ToolGroup({ lines }: { lines: { line: StreamLine; tool: ToolCall
       {open ? (
         <ul id={body} className="ml-2 flex flex-col gap-0.5 border-l border-line pl-2">
           {lines.map(({ line, tool }) => (
-            <ToolLine key={line.id} line={line} tool={tool} />
+            <ToolLine key={line.id} line={line} tool={tool} sessionId={sessionId} images={tool.id ? toolImages?.get(tool.id) : undefined} />
           ))}
         </ul>
       ) : null}

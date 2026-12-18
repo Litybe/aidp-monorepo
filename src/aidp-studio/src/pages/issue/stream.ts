@@ -119,6 +119,17 @@ export function effortOfEvent(data: unknown): string | null {
   return carries ? stringOf(event?.['effort']) || null : null
 }
 
+/** Images read by a tool (`toolUseId` of an `image` line) whose call is in the stream: tool id -> paths. */
+export function imagesByTool(lines: readonly StreamLine[]): Map<string, string[]> {
+  const ids = new Set(lines.flatMap((line) => (line.tool?.id ? [line.tool.id] : [])))
+  const map = new Map<string, string[]>()
+  for (const line of lines) {
+    if (line.kind !== 'image' || !line.toolUseId || !ids.has(line.toolUseId)) continue
+    map.set(line.toolUseId, [...(map.get(line.toolUseId) ?? []), line.text])
+  }
+  return map
+}
+
 /** Sub-agent lines (`parent` = the tool use that started them) grouped under their agent line; `roots` is what stays in the main feed. */
 export function groupByParent(lines: readonly StreamLine[]): { roots: StreamLine[]; children: Map<string, StreamLine[]> } {
   const owners = new Set(lines.filter((line) => line.tool?.role === 'agent' && line.tool.id).map((line) => line.tool?.id))
@@ -207,7 +218,7 @@ function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>
       return [toolLine(stringOf(event['name']) || 'outil', event['input'], stringOf(event['toolUseId']) || undefined, parent)]
     case 'image': {
       const path = stringOf(event['path'])
-      return path ? [{ kind: 'image', text: path }] : []
+      return path ? [{ kind: 'image', text: path, ...(stringOf(event['toolUseId']) ? { toolUseId: stringOf(event['toolUseId']) } : {}) }] : []
     }
     case 'question': {
       const questions = event['questions']

@@ -122,6 +122,8 @@ export interface StreamLine {
   text: string
   /** The call behind a `tool` line. */
   tool?: ToolCall | undefined
+  /** The tool call that read this `image` line (vision tool). */
+  toolUseId?: string | undefined
   /** Tool use that started the sub-agent this line comes from. */
   parent?: string | undefined
   /** Epoch ms of the event (daemon `ts`, else the time the browser received it). */

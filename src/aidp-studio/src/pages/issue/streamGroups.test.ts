@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StreamLine } from '../../api/types'
-import { effortOfEvent, groupByParent, groupByProvider, linesOfEvent, liveTranscriptsOf, modelOfEvent, reviewDetail, shortModelLabel, StreamBuffer } from './stream'
+import { effortOfEvent, groupByParent, groupByProvider, imagesByTool, linesOfEvent, liveTranscriptsOf, modelOfEvent, reviewDetail, shortModelLabel, StreamBuffer } from './stream'
 
 const agentLine = (id: number, toolId: string): StreamLine => ({ id, kind: 'tool', text: 'Task', tool: { id: toolId, name: 'Task', role: 'agent', label: '', inputText: '' } })
 
@@ -73,5 +73,17 @@ describe('effortOfEvent', () => {
     expect(effortOfEvent({ event: { kind: 'model', effort: 'high' } })).toBe('high')
     expect(effortOfEvent({ event: { kind: 'system', subtype: 'init', effort: 'low' } })).toBe('low')
     expect(effortOfEvent({ event: { kind: 'text', effort: 'low' } })).toBeNull()
+  })
+})
+
+describe('imagesByTool', () => {
+  it('maps images to the tool calls present in the stream', () => {
+    const lines: StreamLine[] = [
+      { id: 1, kind: 'tool', text: 'Read', tool: { id: 't1', name: 'Read', role: 'tool', label: '', inputText: '' } },
+      { id: 2, kind: 'image', text: 'a.png', toolUseId: 't1' },
+      { id: 3, kind: 'image', text: 'b.png', toolUseId: 'gone' },
+      { id: 4, kind: 'image', text: 'c.png' },
+    ]
+    expect([...imagesByTool(lines)]).toEqual([['t1', ['a.png']]])
   })
 })

@@ -151,7 +151,7 @@ export function DiagramBlock({ kind, text, streaming, long }: { kind: 'mermaid' 
         )
       ) : null}
       {zoom && url !== null ? (
-        <ImageLightbox onClose={() => setZoom(false)}>
+        <ImageLightbox onClose={() => setZoom(false)} {...(asSvg ? { onDownload: () => download(svgText, `${kind}.svg`, 'image/svg+xml;charset=utf-8') } : {})}>
           <img src={url} alt={kind} className="max-h-full max-w-full bg-card object-contain p-2" />
         </ImageLightbox>
       ) : null}
