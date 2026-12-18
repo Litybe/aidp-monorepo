@@ -9,9 +9,11 @@ import { TestQueueCard } from './TestQueueCard'
 import { PlaytestCapturesCard } from './PlaytestCapturesCard'
 import { UnityConsoleCard } from './UnityConsoleCard'
 import { UnityTestRunCard } from './UnityTestRunCard'
+import { UnityAnimTab } from './UnityAnimTab'
 import { UnityAudioTab } from './UnityAudioTab'
 import { UnityHealthTab } from './UnityHealthTab'
 import { UnityLightLabTab } from './UnityLightLabTab'
+import { UnityPrefabsTab } from './UnityPrefabsTab'
 import { ticketLabel, useReleaseLock, useUnityStatus } from './queries'
 
 
@@ -171,7 +173,9 @@ function OpsTab() {
 const TABS = [
   { id: 'ops', label: 'Ops' },
   { id: 'health', label: 'Health' },
+  { id: 'prefabs', label: 'Prefabs' },
   { id: 'light', label: 'Light Lab' },
+  { id: 'anim', label: 'Anim' },
   { id: 'audio', label: 'Audio' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
@@ -197,7 +201,9 @@ export default function UnityPage() {
       </div>
       {tab === 'ops' ? <OpsTab /> : null}
       {tab === 'health' ? <UnityHealthTab /> : null}
+      {tab === 'prefabs' ? <UnityPrefabsTab /> : null}
       {tab === 'light' ? <UnityLightLabTab /> : null}
+      {tab === 'anim' ? <UnityAnimTab /> : null}
       {tab === 'audio' ? <UnityAudioTab /> : null}
     </section>
   )

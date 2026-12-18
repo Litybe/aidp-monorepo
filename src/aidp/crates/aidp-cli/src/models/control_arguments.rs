@@ -15,4 +15,6 @@ pub struct ControlArguments {
     pub model: Option<String>,
     pub project: Option<String>,
     pub path: Option<String>,
+    pub patches: Option<serde_json::Value>,
+    pub dry_run: Option<bool>,
 }

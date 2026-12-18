@@ -1,4 +1,5 @@
-//! Static inspection of a project's `Assets/`: `GET /api/unity/{health,deps,sprites,audio}` and
+//! Static inspection of a project's `Assets/`: `GET /api/unity/{health,deps,sprites,audio,prefabs,prefab,anims,anim}`,
+//! `POST /api/unity/prefab/patch` and
 //! `GET /api/unity/file?path=Assets/...`, which serves one media file confined to `Assets/`.
 
 use crate::http::App;
@@ -6,12 +7,18 @@ use crate::models::constants::static_ui::CACHE_REVALIDATE;
 use crate::models::static_file::StaticFile;
 use crate::run_files::{RunFilesReply, MAX_FILE_BYTES};
 use crate::unity_routes::resolve_project;
-use aidp_unity::inspect::{inspect_audio, inspect_dependencies, inspect_health, inspect_sprites};
+use aidp_unity::inspect::{
+    inspect_anim, inspect_audio_with_index, inspect_dependencies_with_index,
+    inspect_health_with_index, inspect_prefab, inspect_sprites_with_index, list_anims,
+    list_prefabs, patch_prefab, PrefabFieldPatch, ProjectIndex,
+};
 use aidp_unity::UnityError;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tiny_http::Method;
 
 const API_PREFIX: &str = "/api";
@@ -24,6 +31,8 @@ const STATUS_BAD_REQUEST: u16 = 400;
 const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_TOO_LARGE: u16 = 413;
 const STATUS_INTERNAL: u16 = 500;
+const QUERY_REFRESH: &str = "refresh";
+const INDEX_TTL: Duration = Duration::from_secs(15);
 const NO_FILE: &str = "file not found";
 const TOO_LARGE: &str = "file too large";
 const MIME_TYPES: [(&str, &str); 7] = [
@@ -44,6 +53,38 @@ fn mime_of(path: &Path) -> Option<&'static str> {
         .chain(std::iter::once(&MIME_AIFF))
         .find(|(e, _)| *e == ext)
         .map(|(_, mime)| *mime)
+}
+
+type IndexCache = Mutex<HashMap<PathBuf, (Instant, Arc<ProjectIndex>)>>;
+
+fn index_cache() -> &'static IndexCache {
+    static CACHE: OnceLock<IndexCache> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
+
+/// The `ProjectIndex` of `root`, rebuilt when older than 15 s or when `refresh` is set.
+pub(crate) fn cached_index(root: &Path, refresh: bool) -> Result<Arc<ProjectIndex>, UnityError> {
+    let key = root.to_path_buf();
+    let fresh = index_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&key).cloned())
+        .filter(|(built, _)| !refresh && built.elapsed() < INDEX_TTL);
+    if let Some((_, index)) = fresh {
+        return Ok(index);
+    }
+    let index = Arc::new(ProjectIndex::build(root)?);
+    if let Ok(mut cache) = index_cache().lock() {
+        cache.insert(key, (Instant::now(), Arc::clone(&index)));
+    }
+    Ok(index)
+}
+
+/// Drops the cached index of `root`, after a change under its `Assets/`.
+pub fn invalidate_index(root: &Path) {
+    if let Ok(mut cache) = index_cache().lock() {
+        cache.remove(root);
+    }
 }
 
 /// The regular file `rel` (`Assets/...`) names under `project`, `None` when it is not a plain relative
@@ -116,41 +157,93 @@ fn json_reply<T: Serialize>(result: Result<T, UnityError>) -> RunFilesReply {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct PatchBody {
+    path: String,
+    patches: Vec<PrefabFieldPatch>,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+fn patch_reply(root: &Path, body: &Value) -> RunFilesReply {
+    let request: PatchBody = match serde_json::from_value(body.clone()) {
+        Ok(request) => request,
+        Err(error) => {
+            return RunFilesReply::Json(STATUS_BAD_REQUEST, json!({ "error": error.to_string() }))
+        }
+    };
+    let result = patch_prefab(root, &request.path, &request.patches, request.dry_run);
+    if matches!(&result, Ok(done) if !request.dry_run && done.applied > 0) {
+        invalidate_index(root);
+    }
+    json_reply(result)
+}
+
+fn is_inspect_route(segments: &[&str]) -> bool {
+    matches!(
+        segments,
+        [
+            UNITY_SEGMENT,
+            "health"
+                | "deps"
+                | "sprites"
+                | "audio"
+                | "file"
+                | "prefabs"
+                | "prefab"
+                | "anims"
+                | "anim"
+        ] | [UNITY_SEGMENT, "prefab", "patch"]
+    )
+}
+
 /// Answers the inspection routes, `None` for any other request.
 pub fn handle(
     app: &App,
     method: &Method,
     path: &str,
     query: &HashMap<String, String>,
+    body: &Value,
 ) -> Option<RunFilesReply> {
-    if *method != Method::Get {
-        return None;
-    }
     let rest = path
         .strip_prefix(API_PREFIX)
         .unwrap_or(path)
         .trim_matches('/');
     let segments: Vec<&str> = rest.split('/').collect();
-    let [UNITY_SEGMENT, what @ ("health" | "deps" | "sprites" | "audio" | "file")] =
-        segments.as_slice()
-    else {
+    if !is_inspect_route(&segments) {
         return None;
-    };
+    }
+    let is_patch = segments.last() == Some(&"patch");
+    if is_patch != (*method == Method::Post) || (!is_patch && *method != Method::Get) {
+        return None;
+    }
     let requested = query
         .get(QUERY_PROJECT)
         .map(String::as_str)
+        .or_else(|| body.get(QUERY_PROJECT).and_then(Value::as_str))
         .filter(|name| !name.is_empty());
     let project = match resolve_project(app, requested) {
         Ok(project) => project,
         Err((status, body)) => return Some(RunFilesReply::Json(status, body)),
     };
     let root = Path::new(project.checkout_path());
+    if is_patch {
+        return Some(patch_reply(root, body));
+    }
     let asset = query.get(QUERY_PATH).map_or("", String::as_str);
-    Some(match *what {
-        "health" => json_reply(inspect_health(root)),
-        "sprites" => json_reply(inspect_sprites(root)),
-        "audio" => json_reply(inspect_audio(root)),
-        "deps" => json_reply(inspect_dependencies(root, asset)),
+    let refresh = query.contains_key(QUERY_REFRESH);
+    let indexed = || cached_index(root, refresh);
+    Some(match segments[1] {
+        "health" => json_reply(indexed().map(|index| inspect_health_with_index(root, &index))),
+        "sprites" => json_reply(indexed().map(|index| inspect_sprites_with_index(&index))),
+        "audio" => json_reply(indexed().map(|index| inspect_audio_with_index(&index))),
+        "deps" => {
+            json_reply(indexed().and_then(|index| inspect_dependencies_with_index(&index, asset)))
+        }
+        "prefabs" => json_reply(indexed().map(|index| list_prefabs(root, &index))),
+        "prefab" => json_reply(indexed().and_then(|index| inspect_prefab(root, &index, asset))),
+        "anims" => json_reply(indexed().map(|index| list_anims(root, &index))),
+        "anim" => json_reply(indexed().and_then(|index| inspect_anim(root, &index, asset))),
         _ => read_asset(root, asset),
     })
 }

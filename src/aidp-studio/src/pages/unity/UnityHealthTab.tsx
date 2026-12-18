@@ -12,7 +12,7 @@ const KIND_LABELS: Record<IssueKind, string> = {
   audio_import: 'Import audio',
   unused_asset: 'Asset orphelin',
 }
-const SEVERITY_TONE: Record<IssueSeverity, string> = { error: 'text-err', warning: 'text-accent', info: 'text-ink-muted' }
+const SEVERITY_TONE: Record<IssueSeverity, string> = { error: 'text-err', warning: 'text-amber-500', info: 'text-ink-muted' }
 
 function Kpi({ label, value, tone = '' }: { label: string; value: string | number; tone?: string }) {
   return (
@@ -35,7 +35,7 @@ function PathButton({ path, onPick }: { path: string; onPick: (path: string) => 
 function DepsPanel({ path, onPick }: { path: string; onPick: (path: string) => void }) {
   const query = useUnityDeps(path)
   return (
-    <section className={CARD} aria-label="Dépendances GUID">
+    <section className="rounded-card border border-line bg-card p-3" aria-label="Dépendances GUID">
       <h2 className={H2}>Dépendances GUID</h2>
       <Async query={query} what="Dépendances de l'asset">
         {(deps) => (
@@ -119,7 +119,7 @@ function HealthReport({ report }: { report: UnityHealthReport }) {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Kpi label="Total assets" value={report.total_assets} />
         <Kpi label="Erreurs" value={report.summary.errors} tone={report.summary.errors ? 'text-err' : ''} />
-        <Kpi label="Warnings" value={report.summary.warnings} tone={report.summary.warnings ? 'text-accent' : ''} />
+        <Kpi label="Warnings" value={report.summary.warnings} tone={report.summary.warnings ? 'text-amber-500' : ''} />
         <Kpi label={`Orphelins (${report.summary.unused_total})`} value={formatBytes(report.summary.unused_bytes)} />
       </div>
       <div className="flex flex-wrap gap-2">
@@ -144,7 +144,9 @@ function HealthReport({ report }: { report: UnityHealthReport }) {
           <h2 className={H2}>Problèmes ({issues.length})</h2>
           <IssueTable issues={issues} onPick={setPicked} />
         </section>
-        {picked ? <DepsPanel path={picked} onPick={setPicked} /> : <p className="text-sm text-ink-muted">Clique un asset pour voir ses dépendances GUID.</p>}
+        {picked ? <DepsPanel path={picked} onPick={setPicked} /> : (
+          <p className="h-fit rounded-card border border-line bg-card p-3 text-sm text-ink-muted">Clique un asset pour voir ses dépendances GUID.</p>
+        )}
       </div>
     </div>
   )

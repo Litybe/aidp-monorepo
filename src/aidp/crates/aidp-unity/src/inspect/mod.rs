@@ -1,16 +1,32 @@
 //! Static inspection of a Unity project's `Assets/`: GUID index, references, import settings.
 //! Feeds `aidp unity health|deps|sprites|audio` and the `/api/unity/{health,deps,sprites,audio}` routes.
 
+mod anims;
 mod audio;
 mod health;
+mod prefab_patch;
+mod prefabs;
 mod sprites;
+mod units;
 
-pub use audio::{inspect_audio, AudioClip};
-pub use health::{
-    inspect_dependencies, inspect_health, HealthIssue, HealthSummary, IssueKind, Severity,
-    UnityAssetDeps, UnityHealthReport,
+pub use anims::{
+    inspect_anim, list_anims, AnimDetail, AnimEvent, AnimFloatCurve, AnimFrame, AnimSummary,
 };
-pub use sprites::{inspect_sprites, SpriteInfo};
+pub use audio::{inspect_audio, inspect_audio_with_index, AudioClip};
+pub use health::{
+    inspect_dependencies, inspect_dependencies_with_index, inspect_health,
+    inspect_health_with_index, HealthIssue, HealthSummary, IssueKind, Severity, UnityAssetDeps,
+    UnityHealthReport,
+};
+pub use prefab_patch::{patch_prefab, PrefabFieldPatch, PrefabPatchResult};
+pub use prefabs::{
+    inspect_prefab, list_prefabs, PrefabComponent, PrefabDetail, PrefabField, PrefabGizmo2D,
+    PrefabNode, PrefabOverride, PrefabSummary,
+};
+pub use sprites::{
+    inspect_sprites, inspect_sprites_with_index, read_sprite_sheet, Rect, SpriteInfo, SpriteRef,
+    SpriteResolver, SpriteSheet, SpriteSlice,
+};
 
 use crate::UnityError;
 use regex::Regex;

@@ -74,6 +74,11 @@ fn tools_list_has_every_tool_with_an_object_schema() {
             "unity_asset_deps",
             "unity_sprites",
             "unity_audio",
+            "unity_prefabs",
+            "unity_prefab_inspect",
+            "unity_prefab_patch",
+            "unity_anims",
+            "unity_anim_inspect",
         ]
     );
     for tool in tools {
@@ -254,4 +259,54 @@ fn unknown_tool_is_a_protocol_error() {
     let backend = fake(vec![]);
     let reply = call(&backend, "aidp_delete_everything", json!({}));
     assert_eq!(reply["error"]["code"], -32602);
+}
+
+#[test]
+fn unity_prefab_and_anim_tools_hit_their_routes() {
+    let backend = fake(vec![]);
+    for (tool, path) in [
+        ("unity_prefabs", "/api/unity/prefabs"),
+        ("unity_prefab_inspect", "/api/unity/prefab"),
+        ("unity_anims", "/api/unity/anims"),
+        ("unity_anim_inspect", "/api/unity/anim"),
+    ] {
+        let reply = call(
+            &backend,
+            tool,
+            json!({ "project": "px", "path": "Assets/a" }),
+        );
+        assert_eq!(reply["result"]["isError"], false, "{tool}");
+        let seen = backend.seen.lock().unwrap().pop().unwrap();
+        assert_eq!((seen.method, seen.path.as_str()), ("GET", path), "{tool}");
+        assert!(seen.query.contains(&("project", "px".to_string())));
+    }
+    let missing = call(&backend, "unity_prefab_inspect", json!({}));
+    assert_eq!(missing["result"]["isError"], true);
+}
+
+#[test]
+fn unity_prefab_patch_posts_the_patches_and_requires_them() {
+    let backend = fake(vec![]);
+    let patches = json!([{ "file_id": "10", "property_path": "m_Name", "value": "Zed" }]);
+    let reply = call(
+        &backend,
+        "unity_prefab_patch",
+        json!({ "project": "px", "path": "Assets/a.prefab", "patches": patches, "dry_run": true }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        (seen.method, seen.path.as_str()),
+        ("POST", "/api/unity/prefab/patch")
+    );
+    let body = seen.body.unwrap();
+    assert_eq!(body["dry_run"], true);
+    assert_eq!(body["project"], "px");
+    assert_eq!(body["patches"], patches);
+    let none = call(
+        &backend,
+        "unity_prefab_patch",
+        json!({ "path": "Assets/a.prefab" }),
+    );
+    assert_eq!(none["result"]["isError"], true);
 }

@@ -183,6 +183,11 @@ impl McpControlServer<'_> {
             TOOL_UNITY_ASSET_DEPS => self.unity(UNITY_DEPS_PATH, arguments, true),
             TOOL_UNITY_SPRITES => self.unity(UNITY_SPRITES_PATH, arguments, false),
             TOOL_UNITY_AUDIO => self.unity(UNITY_AUDIO_PATH, arguments, false),
+            TOOL_UNITY_PREFABS => self.unity(UNITY_PREFABS_PATH, arguments, false),
+            TOOL_UNITY_PREFAB_INSPECT => self.unity(UNITY_PREFAB_PATH, arguments, true),
+            TOOL_UNITY_PREFAB_PATCH => self.prefab_patch(arguments),
+            TOOL_UNITY_ANIMS => self.unity(UNITY_ANIMS_PATH, arguments, false),
+            TOOL_UNITY_ANIM_INSPECT => self.unity(UNITY_ANIM_PATH, arguments, true),
             _ => Err(UNKNOWN_TOOL.to_string()),
         }
     }
@@ -204,6 +209,23 @@ impl McpControlServer<'_> {
                 .push(("path", required(&arguments.path, "path")?.to_string()));
         }
         self.fetch(request)
+    }
+
+    fn prefab_patch(&self, arguments: &ControlArguments) -> Result<Value, String> {
+        let patches = arguments
+            .patches
+            .as_ref()
+            .filter(|patches| patches.as_array().is_some_and(|list| !list.is_empty()))
+            .ok_or("missing argument `patches`")?;
+        let mut body = json!({
+            "path": required(&arguments.path, "path")?,
+            "patches": patches,
+            "dry_run": arguments.dry_run.unwrap_or(false),
+        });
+        if let Some(project) = arguments.project.as_deref().filter(|p| !p.is_empty()) {
+            body["project"] = json!(project);
+        }
+        self.fetch(post(UNITY_PREFAB_PATCH_PATH, body))
     }
 
     fn start_session(&self, arguments: &ControlArguments) -> Result<Value, String> {

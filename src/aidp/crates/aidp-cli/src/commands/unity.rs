@@ -4,7 +4,10 @@ use super::CommandOutput;
 use crate::args::unity::UnityOp;
 use crate::ctx::Ctx;
 use aidp_core::ExitStatus;
-use aidp_unity::inspect::{inspect_audio, inspect_dependencies, inspect_health, inspect_sprites};
+use aidp_unity::inspect::{
+    inspect_anim, inspect_audio, inspect_dependencies, inspect_health, inspect_prefab,
+    inspect_sprites, list_anims, list_prefabs, patch_prefab, PrefabFieldPatch, ProjectIndex,
+};
 use aidp_unity::{
     ensure_ready, run_tests, sync_project, TestRunRequest, UnityReadyRequest, UnitySyncMode,
     UnitySyncRequest,
@@ -54,6 +57,49 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
         }
         UnityOp::Sprites { project } => json(&inspect_sprites(&ctx.absolute(&project))?),
         UnityOp::Audio { project } => json(&inspect_audio(&ctx.absolute(&project))?),
+        UnityOp::Prefabs { project } => {
+            let root = ctx.absolute(&project);
+            json(&list_prefabs(&root, &ProjectIndex::build(&root)?))
+        }
+        UnityOp::Prefab { project, path } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_prefab(&root, &ProjectIndex::build(&root)?, &path)?)
+        }
+        UnityOp::PrefabPatch {
+            project,
+            path,
+            file_id,
+            property,
+            value,
+            patches_json,
+            dry_run,
+        } => {
+            let patches: Vec<PrefabFieldPatch> = match (file_id, property, value, patches_json) {
+                (_, _, _, Some(raw)) => serde_json::from_str(&raw)?,
+                (Some(file_id), Some(property_path), Some(value), None) => {
+                    vec![PrefabFieldPatch {
+                        file_id,
+                        property_path,
+                        value,
+                    }]
+                }
+                _ => anyhow::bail!("pass --file-id, --property and --value, or --patches-json"),
+            };
+            json(&patch_prefab(
+                &ctx.absolute(&project),
+                &path,
+                &patches,
+                dry_run,
+            )?)
+        }
+        UnityOp::Anims { project } => {
+            let root = ctx.absolute(&project);
+            json(&list_anims(&root, &ProjectIndex::build(&root)?))
+        }
+        UnityOp::Anim { project, path } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_anim(&root, &ProjectIndex::build(&root)?, &path)?)
+        }
         UnityOp::Sync {
             project,
             target_ref,

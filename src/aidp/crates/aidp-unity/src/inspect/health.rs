@@ -78,6 +78,10 @@ fn is_unused_candidate(path: &str, ext: &str) -> bool {
 
 pub fn inspect_health(project_root: &Path) -> Result<UnityHealthReport, UnityError> {
     let index = ProjectIndex::build(project_root)?;
+    Ok(inspect_health_with_index(project_root, &index))
+}
+
+pub fn inspect_health_with_index(project_root: &Path, index: &ProjectIndex) -> UnityHealthReport {
     let mut issues = Vec::new();
     let mut push = |kind, severity, i: usize, message: String| {
         let asset = &index.assets[i];
@@ -141,19 +145,25 @@ pub fn inspect_health(project_root: &Path) -> Result<UnityHealthReport, UnityErr
         unused_total,
         unused_bytes,
     };
-    Ok(UnityHealthReport {
+    UnityHealthReport {
         project_root: project_root.to_string_lossy().into_owned(),
         summary,
         issues,
         total_assets: index.assets.iter().filter(|a| !a.is_dir).count(),
-    })
+    }
 }
 
 pub fn inspect_dependencies(
     project_root: &Path,
     asset_path: &str,
 ) -> Result<UnityAssetDeps, UnityError> {
-    let index = ProjectIndex::build(project_root)?;
+    inspect_dependencies_with_index(&ProjectIndex::build(project_root)?, asset_path)
+}
+
+pub fn inspect_dependencies_with_index(
+    index: &ProjectIndex,
+    asset_path: &str,
+) -> Result<UnityAssetDeps, UnityError> {
     let i = index
         .find_path(asset_path)
         .ok_or_else(|| UnityError::InvalidValue {

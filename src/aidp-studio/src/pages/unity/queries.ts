@@ -4,7 +4,7 @@ import type { TestMode, TestRunReply } from './testRun'
 import { f2Keys } from '../../api/f2Keys'
 import { apiGet } from '../../api/client'
 import { authFetch } from '../../api/auth'
-import type { AudioClip, SpriteInfo, UnityAssetDeps, UnityHealthReport } from './inspectTypes'
+import type { AnimDetail, AnimSummary, AudioClip, PrefabDetail, PrefabFieldPatch, PrefabPatchResult, PrefabSummary, SpriteInfo, UnityAssetDeps, UnityHealthReport } from './inspectTypes'
 import { apiSend, retryOptional } from '../../api/send'
 import type { UnityConsoleResponse } from '../../api/generated/UnityConsoleResponse'
 import type { UnityCaptures, UnityStatus } from '../../api/types/unity'
@@ -125,6 +125,29 @@ export const useUnityHealth = () => useInspection<UnityHealthReport>('health')
 export const useUnitySprites = () => useInspection<SpriteInfo[]>('sprites')
 export const useUnityAudio = () => useInspection<AudioClip[]>('audio')
 export const useUnityDeps = (path: string | null) => useInspection<UnityAssetDeps>('deps', path ?? '', path !== null)
+
+export const useUnityPrefabs = () => useInspection<PrefabSummary[]>('prefabs')
+export const useUnityPrefab = (path: string | null) => useInspection<PrefabDetail>('prefab', path ?? '', path !== null)
+export const useUnityAnims = () => useInspection<AnimSummary[]>('anims')
+export const useUnityAnim = (path: string | null) => useInspection<AnimDetail>('anim', path ?? '', path !== null)
+
+/** `POST /api/unity/prefab/patch`: `dryRun` returns the diff only; a real patch refreshes the inspections. */
+export function usePatchPrefab() {
+  const { project } = useActiveProjectParam()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { path: string; patches: PrefabFieldPatch[]; dryRun: boolean }) =>
+      apiSend<PrefabPatchResult>('POST', '/unity/prefab/patch', {
+        ...(project ? { project } : {}),
+        path: input.path,
+        patches: input.patches,
+        dry_run: input.dryRun,
+      }),
+    onSuccess: (result) => {
+      if (!result.dry_run && result.applied > 0) void client.invalidateQueries({ queryKey: f2Keys.unity })
+    },
+  })
+}
 
 /** URL of a media file under `Assets/` (`GET /api/unity/file`), for `<img src>` or `authFetch`. */
 export function unityFileUrl(project: string | null, path: string): string {

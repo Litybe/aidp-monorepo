@@ -85,6 +85,60 @@ pub enum UnityOp {
         #[arg(long, value_name = "PATH")]
         project: PathBuf,
     },
+    /// Prefabs with counts, variant and missing script flags. Prints JSON.
+    Prefabs {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+    },
+    /// One prefab: hierarchy, components, overrides and 2D gizmos. Prints JSON.
+    Prefab {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Prefab path under the project, for example Assets/Prefab/Player.prefab.
+        #[arg(long, value_name = "ASSET")]
+        path: String,
+    },
+    /// Edit prefab fields as a surgical text patch. Prints JSON with the diff.
+    PrefabPatch {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Prefab path under the project.
+        #[arg(long, value_name = "ASSET")]
+        path: String,
+        /// fileID of the block to edit (with --property and --value).
+        #[arg(long, value_name = "ID", requires_all = ["property", "value"])]
+        file_id: Option<String>,
+        /// Field, for example m_Name or m_LocalPosition.x.
+        #[arg(long, value_name = "FIELD")]
+        property: Option<String>,
+        /// New value.
+        #[arg(long, value_name = "VALUE", allow_hyphen_values = true)]
+        value: Option<String>,
+        /// JSON array of {file_id, property_path, value}, instead of the three flags above.
+        #[arg(long, value_name = "JSON", conflicts_with = "file_id")]
+        patches_json: Option<String>,
+        /// Print the diff without writing the file.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Animation clips with frame, event and collider curve counts. Prints JSON.
+    Anims {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+    },
+    /// One animation clip: frames resolved to sprite rects, events, collider curves. Prints JSON.
+    Anim {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Clip path under the project, for example Assets/Animations/Run.anim.
+        #[arg(long, value_name = "ASSET")]
+        path: String,
+    },
     /// Sync the Editor checkout on a ref: discard the Editor noise, check out and pull, refresh the open editor. Prints the JSON report; exit 1 when not passed.
     Sync {
         /// Unity project root.

@@ -41,8 +41,13 @@ pub(super) fn audio_warnings(asset: &Asset) -> Vec<String> {
 }
 
 pub fn inspect_audio(project_root: &Path) -> Result<Vec<AudioClip>, UnityError> {
-    let index = ProjectIndex::build(project_root)?;
-    Ok(index
+    Ok(inspect_audio_with_index(&ProjectIndex::build(
+        project_root,
+    )?))
+}
+
+pub fn inspect_audio_with_index(index: &ProjectIndex) -> Vec<AudioClip> {
+    index
         .assets
         .iter()
         .enumerate()
@@ -64,5 +69,5 @@ pub fn inspect_audio(project_root: &Path) -> Result<Vec<AudioClip>, UnityError> 
                 warnings: audio_warnings(a),
             }
         })
-        .collect())
+        .collect()
 }
