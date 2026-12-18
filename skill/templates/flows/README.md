@@ -3,6 +3,8 @@
 This directory holds ticket workflow definitions read by the flow engine
 (`aidp flow ...`). They are validated against `schema/flow.schema.json`.
 
+Diagrammes visuels des 11 flows : [docs/flows/index.html](../../../docs/flows/index.html).
+
 They are not v7 pipelines: they carry no `stages:` and must not be run with
 `aidp run`. `aidp pipeline list` must not discover them.
 
