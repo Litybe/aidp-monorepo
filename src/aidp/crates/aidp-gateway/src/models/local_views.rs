@@ -12,14 +12,27 @@ pub struct LocalViews {
 }
 
 impl LocalViews {
-    /// Registers `directory` under a fresh random token; `None` when the table is full.
-    pub fn register(&self, directory: PathBuf) -> Option<String> {
-        let token = crate::ids::new_id().replace('-', "");
+    /// Token of `directory`: the live one when it has one, else a fresh random one. A full table evicts its least recently used entry.
+    pub fn register(&self, directory: PathBuf) -> String {
         let mut entries = crate::sync::lock(&self.entries);
         entries.retain(|_, entry| entry.last_used.elapsed() <= TOKEN_TTL);
-        if entries.len() >= MAX_TOKENS {
-            return None;
+        if let Some((token, entry)) = entries
+            .iter_mut()
+            .find(|(_, entry)| entry.directory == directory)
+        {
+            entry.last_used = Instant::now();
+            return token.clone();
         }
+        if entries.len() >= MAX_TOKENS {
+            let oldest = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(token, _)| token.clone());
+            if let Some(oldest) = oldest {
+                entries.remove(&oldest);
+            }
+        }
+        let token = crate::ids::new_id().replace('-', "");
         entries.insert(
             token.clone(),
             LocalViewEntry {
@@ -27,7 +40,7 @@ impl LocalViews {
                 last_used: Instant::now(),
             },
         );
-        Some(token)
+        token
     }
 
     /// The directory of a live token, which stays alive for another [`TOKEN_TTL`].
