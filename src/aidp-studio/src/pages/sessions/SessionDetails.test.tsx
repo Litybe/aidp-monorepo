@@ -42,3 +42,28 @@ describe('ToolPanel', () => {
     expect(screen.getByText(/the full output/)).toBeInTheDocument()
   })
 })
+
+describe('image generation placeholder', () => {
+  const ratioOf = () => {
+    const [width = NaN, height = 1] = (screen.getByTestId('image-skeleton') as HTMLElement).style.aspectRatio.split('/').map(Number)
+    return width / height
+  }
+  const generating = (name: string, input: unknown, result?: ToolCall['result']) => {
+    const l = line({ name, input, ...(result ? { result } : {}) })
+    render(<ul><ToolLine line={l} tool={l.tool as ToolCall} /></ul>)
+  }
+  it('shows a skeleton at the requested ratio while the tool runs', () => {
+    generating('mcp__pixellab__create_image_pro', { image_size: { width: 200, height: 100 } })
+    expect(screen.getByText(/Génération d'image/)).toBeInTheDocument()
+    expect(ratioOf()).toBe(2)
+  })
+  it('reads an aspect_ratio and defaults to a square', () => {
+    generating('generate_image', { aspect_ratio: '16:9' })
+    expect(ratioOf()).toBeCloseTo(16 / 9)
+  })
+  it('shows nothing once finished or for another tool', () => {
+    generating('generate_image', {}, { text: 'ok', isError: false })
+    generating('Read', {})
+    expect(screen.queryByTestId('image-skeleton')).toBeNull()
+  })
+})

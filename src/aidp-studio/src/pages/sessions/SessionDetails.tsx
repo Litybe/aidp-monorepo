@@ -12,7 +12,7 @@ import { liveTranscriptsOf, type StreamState } from '../issue/stream'
 import { ChatImage } from './ChatImage'
 import { AnsiText, hasAnsi } from './ansi'
 import { useCopy } from './ElementPreview'
-import { extractToolDiff, inputRows, resultRows, type ToolRow } from './toolView'
+import { extractToolDiff, generatingImageRatio, inputRows, resultRows, type ToolRow } from './toolView'
 
 const ROLE_BADGE = { skill: { label: 'Skill', tone: 'muted' }, agent: { label: 'Sous-agent', tone: 'accent' } } as const
 
@@ -232,6 +232,17 @@ function ToolPanel({ id, tool, sessionId, images }: { id: string; tool: ToolCall
   )
 }
 
+/** A sober skeleton at the ratio of the image being generated (at most 280 px wide or tall). */
+function GeneratingImage({ ratio }: { ratio: number }) {
+  const side = ratio >= 1 ? { width: 280, aspectRatio: ratio } : { height: 280, aspectRatio: ratio }
+  return (
+    <div className="my-1 ml-5">
+      <div data-testid="image-skeleton" className="animate-pulse rounded-card border border-line bg-raised" style={{ ...side, maxWidth: '100%' }} />
+      <p className="mt-1 text-xs text-ink-faint">Génération d'image…</p>
+    </div>
+  )
+}
+
 const ROW = 'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left font-mono text-xs leading-4 hover:bg-raised pointer-coarse:h-11'
 
 /** A tool call: one 28 px line (verb, target, state); Enter or a click shows the input and the result, a failure opens by itself. */
@@ -241,6 +252,7 @@ export function ToolLine({ line, tool, sessionId, images }: { line: StreamLine; 
   const state = stateOf(tool)
   const open = asked ?? state === 'failed'
   const diff = useMemo(() => extractToolDiff(tool), [tool])
+  const ratio = generatingImageRatio(tool)
   return (
     <li data-tool className={line.parent ? 'ml-3.5 border-l border-line pl-4' : undefined}>
       <button type="button" className={`${ROW} ${state === 'failed' ? 'text-err bg-err/8 border-b border-err/40' : 'text-ink'}`} aria-expanded={open} aria-controls={panel} onClick={() => setAsked(!open)}>
@@ -252,6 +264,7 @@ export function ToolLine({ line, tool, sessionId, images }: { line: StreamLine; 
         {images?.length ? <span className="shrink-0 text-ink-faint">{images.length} img</span> : null}
         <StateDot state={state} />
       </button>
+      {ratio !== null ? <GeneratingImage ratio={ratio} /> : null}
       {open ? <ToolPanel id={panel} tool={tool} sessionId={sessionId} images={images} /> : null}
     </li>
   )

@@ -80,6 +80,7 @@ pub mod run_event;
 pub mod session_checkpoints;
 pub mod session_elements;
 pub mod session_files;
+pub mod session_media;
 pub mod session_search;
 pub mod session_text_files;
 pub mod settings;

@@ -180,6 +180,7 @@ fn read_file(root: &Path, segments: &[String], accepted: &[ContentEncoding]) -> 
         content_type,
         cache_control: cache_control(segments),
         content_encoding,
+        content_disposition: None,
     })
 }
 
