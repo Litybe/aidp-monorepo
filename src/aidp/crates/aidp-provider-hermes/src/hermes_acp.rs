@@ -12,7 +12,7 @@ use std::time::Instant;
 use aidp_agents::redact::{redact_event, redact_text};
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentSpec,
-    ExitReason, TokenUsage,
+    ExitReason, PermissionMode, TokenUsage,
 };
 use aidp_core::sync::lock;
 use serde::Serialize;
@@ -30,7 +30,8 @@ use crate::models::constants::hermes_acp::{
     CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, KEY_CONFIG_OPTIONS,
     METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE, METHOD_NOT_FOUND_MESSAGE,
     METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SET_CONFIG,
-    MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, YOLO_ENV, YOLO_ENV_VALUE,
+    MODEL_OPTION_ID, MULTI_SELECT_SEPARATOR, PROTOCOL_VERSION, REVIEW_ID_PREFIX, YOLO_ENV,
+    YOLO_ENV_VALUE,
 };
 use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{CLOSE_GRACE, EXIT_GRACE, HERMES_EFFORTS, PUMP_POLL};
@@ -46,7 +47,8 @@ use crate::models::constants::hermes_stream::{ERROR_SUBTYPE, INTERRUPTED_SUBTYPE
 use crate::models::enums::{AcpAgentRequest, AcpPromptBlock};
 use crate::models::exit_signal::ExitSignal;
 use crate::models::{
-    AcpCancelParams, AcpClientCapabilities, AcpClientInfo, AcpConfigParams, AcpErrorResponse,
+    AcpCancelParams, AcpClientCapabilities, AcpClientInfo, AcpConfigParams,
+    AcpElicitationCapabilities, AcpErrorResponse, AcpFormElicitationCapabilities,
     AcpFsCapabilities, AcpInitializeParams, AcpLoadSessionParams, AcpNewSessionParams,
     AcpNotification, AcpPromptParams, AcpRequest, HermesAcpControl, HermesAcpPumpGuard,
     HermesAcpSession, HermesAcpState, HermesProvider,
@@ -85,7 +87,14 @@ impl HermesProvider {
         mut env: BTreeMap<String, String>,
         secrets: Vec<String>,
     ) -> Result<AgentHandle, AgentError> {
-        env.insert(YOLO_ENV.to_string(), YOLO_ENV_VALUE.to_string());
+        let ask_permissions = !spec.headless
+            && !matches!(
+                spec.permission_mode,
+                PermissionMode::Bypass | PermissionMode::DontAsk
+            );
+        if !ask_permissions {
+            env.insert(YOLO_ENV.to_string(), YOLO_ENV_VALUE.to_string());
+        }
         let process = hermes_process_spec(
             &program,
             vec![ACP_COMMAND.to_string()],
@@ -128,6 +137,7 @@ impl HermesProvider {
             startup_timeout: self.startup_timeout,
             inactivity_timeout: self.inactivity_timeout,
         });
+        lock(&session.state).translator.ask_permissions = ask_permissions;
         let (sender, lines) = mpsc::channel();
         read_lines(stdout, sender);
         let pumped = session.clone();
@@ -426,6 +436,9 @@ impl HermesAcpSession {
                         write_text_file: false,
                     },
                     terminal: false,
+                    elicitation: AcpElicitationCapabilities {
+                        form: AcpFormElicitationCapabilities {},
+                    },
                 },
                 client_info: AcpClientInfo {
                     name: CLIENT_NAME,
@@ -806,8 +819,15 @@ impl AgentControl for HermesAcpControl {
         self.finish_cancel()
     }
 
-    fn reply_permission(&self, _id: &str, _allow: bool) -> Result<(), AgentError> {
-        Err(AgentError::UnsupportedControl)
+    fn reply_permission(&self, id: &str, allow: bool) -> Result<(), AgentError> {
+        let session = &self.session;
+        let reply = lock(&session.state).translator.permission_reply(id, allow);
+        match reply {
+            Some(reply) => session.write_frame(&reply),
+            None => Err(AgentError::NotFound(
+                ACP_UNKNOWN_QUESTION_MESSAGE.to_string(),
+            )),
+        }
     }
 
     fn wait(&self) -> Result<ExitReason, AgentError> {
@@ -902,11 +922,12 @@ impl AgentControl for HermesAcpControl {
 
     fn answer_question(&self, id: &str, answers: &[AgentAnswer]) -> Result<(), AgentError> {
         let session = &self.session;
-        let choice = answers
+        let joined = answers
             .first()
-            .and_then(|answer| answer.labels.first())
-            .map(String::as_str);
-        let reply = lock(&session.state).translator.clarify_reply(id, choice);
+            .map(|answer| answer.labels.join(MULTI_SELECT_SEPARATOR));
+        let reply = lock(&session.state)
+            .translator
+            .clarify_reply(id, joined.as_deref());
         match reply {
             Some(reply) => session.write_frame(&reply),
             None => Err(AgentError::NotFound(
