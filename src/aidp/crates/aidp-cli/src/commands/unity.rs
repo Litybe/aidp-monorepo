@@ -4,6 +4,7 @@ use super::CommandOutput;
 use crate::args::unity::UnityOp;
 use crate::ctx::Ctx;
 use aidp_core::ExitStatus;
+use aidp_unity::inspect::{inspect_audio, inspect_dependencies, inspect_health, inspect_sprites};
 use aidp_unity::{ensure_ready, run_tests, TestRunRequest, UnityReadyRequest};
 
 pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
@@ -44,7 +45,17 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             let report = ensure_ready(&request)?;
             Ok(verdict(serde_json::to_string(&report)?, report.ok))
         }
+        UnityOp::Health { project } => json(&inspect_health(&ctx.absolute(&project))?),
+        UnityOp::Deps { project, path } => {
+            json(&inspect_dependencies(&ctx.absolute(&project), &path)?)
+        }
+        UnityOp::Sprites { project } => json(&inspect_sprites(&ctx.absolute(&project))?),
+        UnityOp::Audio { project } => json(&inspect_audio(&ctx.absolute(&project))?),
     }
+}
+
+fn json(value: &impl serde::Serialize) -> anyhow::Result<CommandOutput> {
+    Ok(CommandOutput::text(serde_json::to_string(value)?))
 }
 
 /// The JSON on stdout, and exit 1 when the verdict is not ok.

@@ -9,6 +9,9 @@ import { TestQueueCard } from './TestQueueCard'
 import { PlaytestCapturesCard } from './PlaytestCapturesCard'
 import { UnityConsoleCard } from './UnityConsoleCard'
 import { UnityTestRunCard } from './UnityTestRunCard'
+import { UnityAudioTab } from './UnityAudioTab'
+import { UnityHealthTab } from './UnityHealthTab'
+import { UnityLightLabTab } from './UnityLightLabTab'
 import { ticketLabel, useReleaseLock, useUnityStatus } from './queries'
 
 
@@ -143,11 +146,10 @@ const PlaytestCard = memo(function PlaytestCard({ playtest }: { playtest: UnityS
   )
 })
 
-export default function UnityPage() {
+function OpsTab() {
   const query = useUnityStatus()
   return (
     <section className="flex max-w-3xl flex-col gap-4">
-      <PageHeader title="Unity" />
       <Async query={query} what="État de l'éditeur Unity">
         {(status) => (
           <>
@@ -162,6 +164,41 @@ export default function UnityPage() {
       <TestQueueCard />
       <UnityTestRunCard />
       <PlaytestCapturesCard />
+    </section>
+  )
+}
+
+const TABS = [
+  { id: 'ops', label: 'Ops' },
+  { id: 'health', label: 'Health' },
+  { id: 'light', label: 'Light Lab' },
+  { id: 'audio', label: 'Audio' },
+] as const
+type TabId = (typeof TABS)[number]['id']
+
+export default function UnityPage() {
+  const [tab, setTab] = useState<TabId>('ops')
+  return (
+    <section className="flex flex-col gap-4">
+      <PageHeader title="Unity" />
+      <div role="tablist" aria-label="Outils Unity" className="flex gap-1 border-b border-line">
+        {TABS.map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className="-mb-px border-b-2 border-transparent px-3 py-1.5 text-sm text-ink-muted hover:text-ink aria-selected:border-accent aria-selected:text-ink"
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'ops' ? <OpsTab /> : null}
+      {tab === 'health' ? <UnityHealthTab /> : null}
+      {tab === 'light' ? <UnityLightLabTab /> : null}
+      {tab === 'audio' ? <UnityAudioTab /> : null}
     </section>
   )
 }

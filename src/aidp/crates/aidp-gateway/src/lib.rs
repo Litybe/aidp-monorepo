@@ -130,6 +130,7 @@ pub mod unified_sessions;
 pub mod unity_captures;
 pub mod unity_console;
 pub mod unity_diff_alerts;
+pub mod unity_inspect;
 pub mod unity_lock;
 pub mod unity_routes;
 pub mod unity_status;

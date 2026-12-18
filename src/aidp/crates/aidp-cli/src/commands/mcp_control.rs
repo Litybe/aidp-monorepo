@@ -179,8 +179,31 @@ impl McpControlServer<'_> {
                 .fetch(get(FLOWS_PATH))
                 .map(|value| cap_list(value, limit)),
             TOOL_DIAGNOSTICS => self.fetch(get(DIAGNOSTICS_PATH)),
+            TOOL_UNITY_HEALTH => self.unity(UNITY_HEALTH_PATH, arguments, false),
+            TOOL_UNITY_ASSET_DEPS => self.unity(UNITY_DEPS_PATH, arguments, true),
+            TOOL_UNITY_SPRITES => self.unity(UNITY_SPRITES_PATH, arguments, false),
+            TOOL_UNITY_AUDIO => self.unity(UNITY_AUDIO_PATH, arguments, false),
             _ => Err(UNKNOWN_TOOL.to_string()),
         }
+    }
+
+    /// A `/api/unity/*` inspection route, for `project` (optional) and, with `needs_path`, `path`.
+    fn unity(
+        &self,
+        route: &str,
+        arguments: &ControlArguments,
+        needs_path: bool,
+    ) -> Result<Value, String> {
+        let mut request = get(route);
+        if let Some(project) = arguments.project.as_deref().filter(|p| !p.is_empty()) {
+            request.query.push(("project", project.to_string()));
+        }
+        if needs_path {
+            request
+                .query
+                .push(("path", required(&arguments.path, "path")?.to_string()));
+        }
+        self.fetch(request)
     }
 
     fn start_session(&self, arguments: &ControlArguments) -> Result<Value, String> {

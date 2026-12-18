@@ -70,6 +70,10 @@ fn tools_list_has_every_tool_with_an_object_schema() {
             "aidp_tickets_list",
             "aidp_flows_list",
             "aidp_diagnostics",
+            "unity_health",
+            "unity_asset_deps",
+            "unity_sprites",
+            "unity_audio",
         ]
     );
     for tool in tools {

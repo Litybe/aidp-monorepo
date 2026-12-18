@@ -13,4 +13,6 @@ pub struct ControlArguments {
     pub prompt: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
+    pub project: Option<String>,
+    pub path: Option<String>,
 }
