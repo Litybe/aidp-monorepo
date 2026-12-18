@@ -1,0 +1,21 @@
+[package]
+name = "aidp-unity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "aidp Unity test runs (batchmode and editor bridge), NUnit results, known failures and editor readiness"
+
+[lints]
+workspace = true
+
+[dependencies]
+tracing = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
+
+[dev-dependencies]
+tempfile.workspace = true

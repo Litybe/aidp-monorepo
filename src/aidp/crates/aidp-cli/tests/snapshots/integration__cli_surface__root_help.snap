@@ -18,6 +18,7 @@ Commands:
   progress     Render run progress (markdown)
   gate         Gate lifecycle: approve/abort/pending. Persists the decision then hands back exactly what the driver needs to act on it
   gh           GitHub verbs (pull requests, checks, review threads, workflow runs) through the `gh` CLI
+  unity        Unity verbs: run the EditMode/PlayMode tests, make the editor ready
   project      Facts about a project directory (stack detection)
   mock         Run the local mock HTTP server
   workflow     v7 engine: compile a run into a Claude Code Workflow script
