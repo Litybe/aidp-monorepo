@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod memory;
 pub mod project;
 pub mod tickets;
+pub mod unity;
 
 /// Exit-code table appended to `aidp --help`, pointing at the full reference.
 const EXIT_CODES_AFTER_HELP: &str = "Exit codes: 0 success, 1 internal, 2 hook wake, 3 not found, 4 policy refusal, 5 upstream failure, 6 negative verdict, 7 usage. See the \"Exit codes\" section of README.md.";
@@ -177,6 +178,12 @@ pub enum Cmd {
         /// The GitHub operation.
         #[command(subcommand)]
         op: gh::Op,
+    },
+    /// Unity verbs: run the EditMode/PlayMode tests, make the editor ready.
+    Unity {
+        /// The Unity operation.
+        #[command(subcommand)]
+        op: unity::UnityOp,
     },
     /// Facts about a project directory (stack detection).
     Project {

@@ -527,6 +527,17 @@ pub fn register(registry: &mut Registry) {
     );
     register_action(
         registry,
+        BuiltinAction::UnityReady,
+        SubprocessAction::new([VERB_FLOW, VERB_FLOW_UNITY_READY, PLACEHOLDER_KEY_ARG])
+            .timeout_from(|| {
+                aidp_core::settings::current()
+                    .gateway
+                    .unity_refresh_timeout()
+                    .saturating_mul(2)
+            }),
+    );
+    register_action(
+        registry,
         BuiltinAction::WorktreeRemove,
         SubprocessAction::new([
             VERB_GATEWAY,

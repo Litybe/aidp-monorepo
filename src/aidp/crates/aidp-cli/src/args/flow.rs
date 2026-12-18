@@ -42,6 +42,14 @@ pub enum Op {
         #[arg(long = "wait-multiplier", value_name = "N", default_value_t = 1)]
         wait_multiplier: u32,
     },
+    /// Put the project checkout on the ticket branch and make the Unity editor ready (open and idle, compile green) before a test stage. Skipped without a Unity project; `blocked` in the JSON when the editor cannot be made ready.
+    UnityReady {
+        #[arg(value_name = "KEY")]
+        key: String,
+        /// Seconds to wait for the editor to open and for the compile result.
+        #[arg(long, value_name = "SECONDS", default_value_t = aidp_unity::models::constants::ready::DEFAULT_READY_TIMEOUT_SECONDS)]
+        timeout: u64,
+    },
     /// Bring the Unity editor open on the workspace to the foreground and answer its reload or save dialogs, so that a PlayMode run starts with the keyboard focus. Prints `focused`; run it before every PlayMode run.
     UnityFocus,
     /// Publish the worktree's branch as one commit GitHub signs, through its API: never `git push`.

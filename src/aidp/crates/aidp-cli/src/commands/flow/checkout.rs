@@ -41,7 +41,7 @@ const GIT_RESET: &str = "reset";
 const GIT_HARD_FLAG: &str = "--hard";
 
 /// The branch of the ticket: `fix/` for a bug, `feat/` otherwise, followed by the ticket key.
-fn ticket_branch(ctx: &Ctx, key: &str) -> anyhow::Result<String> {
+pub(super) fn ticket_branch(ctx: &Ctx, key: &str) -> anyhow::Result<String> {
     let ticket_key = flow_ticket(ctx, key)
         .as_ref()
         .and_then(|ticket| ticket.get(aidp_gateway::models::constants::flow_execution::TICKET_KEY))
