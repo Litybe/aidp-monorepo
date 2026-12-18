@@ -73,13 +73,14 @@ pub(super) fn role_of(state: &FlowState, key: &str) -> (Option<String>, Option<S
     (Some(key.to_string()), None)
 }
 
-/// True when the daemon must give the checkout back now: the run ended, or it is paused or
-/// waiting and not actively running between `git.checkout` and `git.restore`.
+/// True when the daemon must give the checkout back now: the run ended or is paused. A run
+/// waiting on an external event keeps the checkout.
 pub(super) fn must_restore(state: &FlowState) -> bool {
     is_project_flow(state)
         && !state.is_fresh()
         && !state.effects_applied.contains(RELEASED_MARKER)
         && !parked_on_resource(state)
+        && state.status != FlowStatus::WaitingExternal
         && (state.status.is_terminal() || !executing(state.status))
 }
 

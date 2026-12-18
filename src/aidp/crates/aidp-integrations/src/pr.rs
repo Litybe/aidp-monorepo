@@ -334,6 +334,9 @@ fn conclusion_outcome(conclusion: Option<CheckConclusion>) -> CheckOutcome {
 }
 
 fn run_outcome(status: CheckRunStatus, conclusion: Option<CheckConclusion>) -> CheckOutcome {
+    if conclusion.is_some() {
+        return conclusion_outcome(conclusion);
+    }
     match status {
         CheckRunStatus::Completed => conclusion_outcome(conclusion),
         CheckRunStatus::Queued
