@@ -20,6 +20,15 @@ impl Default for Autostart {
     }
 }
 
+/// UI theme (dark by default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
 /// Launcher configuration persisted next to the executable.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -47,6 +56,7 @@ pub struct Config {
     pub autostart: Autostart,
     /// Checks for, downloads and queues an update once per launch.
     pub auto_update_on_start: bool,
+    pub theme: Theme,
 }
 
 impl Default for Config {
@@ -68,6 +78,7 @@ impl Default for Config {
             desk_args: vec!["--url".into(), "http://127.0.0.1:3001".into()],
             autostart: Autostart::default(),
             auto_update_on_start: true,
+            theme: Theme::default(),
         }
     }
 }
@@ -168,5 +179,15 @@ mod tests {
             serde_json::from_str(r#"{"repo_root":"E:\\X","daemon_script":"old.ps1"}"#).unwrap();
         assert_eq!(c.repo_root, "E:\\X");
         assert_eq!(c.gateway_dir, Config::default().gateway_dir);
+        assert_eq!(c.theme, Theme::Dark);
+    }
+
+    #[test]
+    fn theme_serde_is_lowercase_and_round_trips() {
+        let c: Config = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(c.theme, Theme::Light);
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(json.contains(r#""theme":"light""#));
+        assert_eq!(Theme::default(), Theme::Dark);
     }
 }
