@@ -129,6 +129,9 @@ export const isReloadKey = (e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey'
   return k === 'f5' || k === 'f12' || ((e.ctrlKey || e.metaKey) && (k === 'r' || (e.shiftKey && k === 'i')))
 }
 
+/** Marks a link the session page opens itself in its browser tab on a plain click (Ctrl/Cmd+click still goes to the system). */
+export const SESSION_BROWSER_LINK = 'data-session-browser'
+
 /** Once per page: external links, file drops, no reload and no native webview menu in release, and fresh terminals. */
 export function installDeskNative(): void {
   const t = tauri()
@@ -141,6 +144,7 @@ export function installDeskNative(): void {
       const link = e.target instanceof Element ? e.target.closest('a[href]') : null
       const href = (link?.getAttribute('href') ?? '').trim()
       if (!link || !isExternalUrl(href)) return
+      if (link.hasAttribute(SESSION_BROWSER_LINK) && e.button === 0 && !e.ctrlKey && !e.metaKey) return
       e.preventDefault()
       void openExternal(href)
     },
