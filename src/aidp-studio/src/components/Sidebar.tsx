@@ -328,13 +328,13 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
           onDragEnd={onDragEnd}
           onContextMenu={onAppearance ? (event) => { event.preventDefault(); onAppearance() } : undefined}
           style={tint ? { color: tint } : undefined}
-          className={`group/project mt-1 flex h-6 items-center gap-1 px-1 font-serif text-[13.5px] font-medium italic ${tint ? '' : 'text-ink-faint hover:text-ink'} ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
+          className={`group/project mt-1 flex h-6 items-center gap-1 px-1 text-[13.5px] font-semibold ${tint ? '' : 'text-ink-faint hover:text-ink'} ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
         >
           <button type="button" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
             <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={12} className="shrink-0 not-italic" />
             {glyph}
             <span className="truncate">{label}</span>
-            <span className="font-pixel text-[11px] not-italic">{count}</span>
+            <span className="font-sans text-[11px] not-italic tabular-nums">{count}</span>
           </button>
           {actions || onAppearance || onAdd ? (
             <span className="flex opacity-0 group-hover/project:opacity-100 focus-within:opacity-100">
@@ -800,7 +800,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               <Link to="/sessions" className="hover:text-accent">
                 Sessions
               </Link>
-              <span className="font-pixel text-xs font-medium text-ink-faint">{totalSessions}</span>
+              <span className="font-sans text-xs font-medium text-ink-faint tabular-nums">{totalSessions}</span>
               <span className="flex-1" />
               <div role="group" aria-label="Groupement des sessions" className="inline-flex rounded-sm border border-line p-px text-[11px] font-medium">
                 {(['date', 'status', 'project'] as const).map((m) => (

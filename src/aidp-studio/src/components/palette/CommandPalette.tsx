@@ -147,7 +147,7 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
             placeholder="Chercher une action, une session, un worktree…"
             autoComplete="off"
             spellCheck={false}
-            className="h-10 flex-1 bg-transparent text-sm text-ink outline-none placeholder:font-serif placeholder:text-[17px] placeholder:italic placeholder:text-ink-faint"
+            className="h-10 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-sm placeholder:text-ink-faint"
             value={query}
             onChange={(event) => {
               setQuery(event.target.value)
@@ -157,13 +157,13 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
           <kbd aria-hidden="true">Esc</kbd>
         </div>
         <ul id="palette-list" role="listbox" className="max-h-[50vh] overflow-y-auto p-1.5">
-          {items.length === 0 ? <li className="px-3 py-6 text-center font-serif text-[17px] italic text-ink-faint">Aucun résultat.</li> : null}
+          {items.length === 0 ? <li className="px-3 py-6 text-center text-sm text-ink-faint">Aucun résultat.</li> : null}
           {items.map((item, position) => {
             const heading = items[position - 1]?.kind !== item.kind ? GROUP_LABEL[item.kind] : null
             const selected = item === active
             return (
               <li key={item.id} role="presentation">
-                {heading ? <p className="px-2.5 pb-0.5 pt-2 font-serif text-[13.5px] font-medium italic text-ink-faint">{heading}</p> : null}
+                {heading ? <p className="px-2.5 pb-0.5 pt-2 text-[13.5px] font-semibold text-ink-faint">{heading}</p> : null}
                 <button
                   type="button"
                   role="option"

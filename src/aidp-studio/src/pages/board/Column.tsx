@@ -120,7 +120,7 @@ export const Column = memo(function Column({ id, label, tickets, queue, selected
       <h2 className="sticky top-0 z-10 flex h-[34px] shrink-0 items-center gap-2 border-b border-line bg-panel px-2.5 text-[13px] font-semibold text-ink">
         <span aria-hidden="true" className={`size-2 rounded-full ${dot}`} />
         {label}
-        <span className="font-pixel text-xs font-medium text-ink-faint tabular-nums">{tickets.length}</span>
+        <span className="font-sans text-xs font-medium text-ink-faint tabular-nums">{tickets.length}</span>
         {onAdd ? (
           <button
             type="button"

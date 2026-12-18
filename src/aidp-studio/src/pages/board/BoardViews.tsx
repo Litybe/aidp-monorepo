@@ -250,7 +250,7 @@ export function RoadmapView({
             <header className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-panel px-3 py-2">
               <h2 className="text-sm font-semibold text-ink">{title}</h2>
               {due ? <span className="text-xs text-ink-muted">échéance {due}</span> : null}
-              <span className="ml-auto font-pixel text-[11px] text-ink-muted tabular-nums">
+              <span className="ml-auto font-sans text-[11px] text-ink-muted tabular-nums">
                 {group.done}/{group.total} terminés
               </span>
               <div role="progressbar" aria-label={`Progression ${title}`} aria-valuemin={0} aria-valuemax={group.total} aria-valuenow={group.done} className="h-1.5 w-full overflow-hidden rounded-xs bg-raised">

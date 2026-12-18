@@ -59,7 +59,7 @@ export function Modal({ title, onClose, children }: ModalProps) {
         aria-label={title}
         className="mt-6 max-h-[calc(100dvh-3rem)] w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-card border border-line-strong bg-panel p-4 text-sm text-ink shadow-[var(--shadow-popover)]"
       >
-        <h2 className="font-serif text-[17px] font-medium text-ink">{title}</h2>
+        <h2 className="text-[17px] font-semibold text-ink">{title}</h2>
         {children}
       </div>
     </div>
