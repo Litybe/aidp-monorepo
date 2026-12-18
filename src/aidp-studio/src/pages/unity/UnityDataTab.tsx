@@ -70,8 +70,8 @@ function Sheet({ table }: { table: ScriptableTable }) {
                   </button>
                 </th>
               ))}
-              <th className="px-1 py-1">Anomalies</th>
-              <th className="px-1 py-1" />
+              <th className="whitespace-nowrap px-1 py-1">Anomalies</th>
+              <th className="whitespace-nowrap px-1 py-1" />
             </tr>
           </thead>
           <tbody>
@@ -79,11 +79,11 @@ function Sheet({ table }: { table: ScriptableTable }) {
               <tr key={row.path} className="border-t border-line align-top">
                 <td className="whitespace-nowrap px-1 py-1 font-mono" title={row.path}>{row.name}</td>
                 {table.columns.map((column) => (
-                  <td key={column.name} className="px-1 py-1">
+                  <td key={column.name} className="whitespace-nowrap px-1 py-1">
                     <Cell row={row} column={column} edits={edits} onEdit={(value) => setEdits((current) => setEdit(current, row, column.name, value))} />
                   </td>
                 ))}
-                <td className="px-1 py-1">
+                <td className="whitespace-nowrap px-1 py-1">
                   {row.anomalies.length > 0 ? <span className="rounded bg-amber-500/20 px-1 text-amber-500" title={row.anomalies.join('\n')}>{row.anomalies.length}</span> : null}
                 </td>
                 <td className="px-1 py-1"><AgentRefActions reference={reference(row)} /></td>

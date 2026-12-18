@@ -85,6 +85,9 @@ fn tools_list_has_every_tool_with_an_object_schema() {
             "unity_scriptable_table",
             "unity_scriptable_patch",
             "unity_scenes",
+            "unity_palette",
+            "unity_build",
+            "unity_profiler_record",
         ]
     );
     for tool in tools {
@@ -279,6 +282,8 @@ fn unity_prefab_and_anim_tools_hit_their_routes() {
         ("unity_animator_inspect", "/api/unity/animator"),
         ("unity_scriptables", "/api/unity/scriptables"),
         ("unity_scenes", "/api/unity/scenes"),
+        ("unity_palette", "/api/unity/palette"),
+        ("unity_build", "/api/unity/build"),
     ] {
         let reply = call(
             &backend,
@@ -292,6 +297,53 @@ fn unity_prefab_and_anim_tools_hit_their_routes() {
     }
     let missing = call(&backend, "unity_prefab_inspect", json!({}));
     assert_eq!(missing["result"]["isError"], true);
+}
+
+#[test]
+fn unity_palette_forwards_its_options() {
+    let backend = fake(vec![]);
+    let reply = call(
+        &backend,
+        "unity_palette",
+        json!({ "palette": "#111111,#ffffff", "palette_file": "Assets/a.gpl", "tolerance": 4 }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert!(seen
+        .query
+        .contains(&("palette", "#111111,#ffffff".to_string())));
+    assert!(seen
+        .query
+        .contains(&("palette_file", "Assets/a.gpl".to_string())));
+    assert!(seen.query.contains(&("tolerance", "4".to_string())));
+}
+
+#[test]
+fn unity_profiler_record_posts_a_snapshot_and_validates() {
+    let backend = fake(vec![]);
+    let reply = call(
+        &backend,
+        "unity_profiler_record",
+        json!({ "project": "px", "label": "lights", "frame_time_ms": 12.5, "gc_alloc_kb": 3, "draw_calls": 40 }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        (seen.method, seen.path.as_str()),
+        ("POST", "/api/unity/profiler/snapshot")
+    );
+    let body = seen.body.unwrap();
+    assert_eq!(body["label"], "lights");
+    assert_eq!(body["frame_time_ms"], 12.5);
+    assert_eq!(body["draw_calls"], 40);
+    assert_eq!(body["project"], "px");
+    for bad in [
+        json!({ "gc_alloc_kb": 1 }),
+        json!({ "frame_time_ms": -1, "gc_alloc_kb": 1 }),
+    ] {
+        let reply = call(&backend, "unity_profiler_record", bad);
+        assert_eq!(reply["result"]["isError"], true);
+    }
 }
 
 #[test]

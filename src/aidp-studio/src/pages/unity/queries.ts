@@ -4,7 +4,7 @@ import type { TestMode, TestRunReply } from './testRun'
 import { f2Keys } from '../../api/f2Keys'
 import { apiGet } from '../../api/client'
 import { authFetch } from '../../api/auth'
-import type { AnimatorDetail, AnimatorSummary, AnimDetail, AnimSummary, AudioClip, PrefabDetail, PrefabFieldPatch, PrefabPatchResult, PrefabSummary, ScenesReport, ScriptableTable, ScriptableTypeSummary, SpriteInfo, UnityAssetDeps, UnityHealthReport } from './inspectTypes'
+import type { AnimatorDetail, AnimatorSummary, AnimDetail, AnimSummary, AudioClip, PrefabDetail, PrefabFieldPatch, PrefabPatchResult, PaletteReport, PrefabSummary, ProfilerSnapshot, BuildResponse, ScenesReport, ScriptableTable, ScriptableTypeSummary, SpriteInfo, UnityAssetDeps, UnityHealthReport } from './inspectTypes'
 import { apiSend, retryOptional } from '../../api/send'
 import type { UnityConsoleResponse } from '../../api/generated/UnityConsoleResponse'
 import type { UnityCaptures, UnityStatus } from '../../api/types/unity'
@@ -133,6 +133,44 @@ export const useUnityAnimators = () => useInspection<AnimatorSummary[]>('animato
 export const useUnityAnimator = (path: string | null) => useInspection<AnimatorDetail>('animator', path ?? '', path !== null)
 export const useUnityScriptables = () => useInspection<ScriptableTypeSummary[]>('scriptables')
 export const useUnityScriptableTable = (script: string | null) => useInspection<ScriptableTable>('scriptables/table', script ?? '', script !== null, 'script')
+export const useUnityBuild = () => useInspection<BuildResponse>('build')
+
+export interface PaletteParams {
+  palette: string
+  file: string
+  tolerance: number
+}
+
+/** `GET /api/unity/palette`: the guard scan; a new `params` triggers a new scan. */
+export function useUnityPalette(params: PaletteParams) {
+  const { project, ready } = useActiveProjectParam()
+  const search = new URLSearchParams()
+  if (project) search.set('project', project)
+  if (params.palette) search.set('palette', params.palette)
+  if (params.file) search.set('palette_file', params.file)
+  if (params.tolerance > 0) search.set('tolerance', String(params.tolerance))
+  const qs = search.toString()
+  return useQuery({
+    queryKey: f2Keys.unityInspect('palette', project, qs),
+    queryFn: ({ signal }) => apiGet<PaletteReport>(`/unity/palette${qs ? `?${qs}` : ''}`, signal),
+    enabled: ready,
+    retry: retryOptional,
+    staleTime: 60_000,
+  })
+}
+
+export type ProfilerInput = Pick<ProfilerSnapshot, 'label' | 'frame_time_ms' | 'gc_alloc_kb'> & Partial<Pick<ProfilerSnapshot, 'fps' | 'memory_mb' | 'draw_calls'>>
+
+/** `POST /api/unity/profiler/snapshot`: stores a reading in the daemon state, never in the project. */
+export function useRecordProfiler() {
+  const { project } = useActiveProjectParam()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: ProfilerInput) => apiSend<ProfilerSnapshot>('POST', '/unity/profiler/snapshot', { ...(project ? { project } : {}), ...input }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: f2Keys.unity }),
+  })
+}
+
 export const useUnityScenes = () => useInspection<ScenesReport>('scenes')
 export const useUnityAnim = (path: string | null) => useInspection<AnimDetail>('anim', path ?? '', path !== null)
 

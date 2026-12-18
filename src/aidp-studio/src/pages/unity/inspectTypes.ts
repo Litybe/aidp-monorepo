@@ -370,3 +370,102 @@ export interface ScenesReport {
   scenes: SceneSummary[]
   ldtk_maps: LdtkMap[]
 }
+
+export interface PaletteSource {
+  path: string
+  name: string
+  color_count: number
+}
+
+export interface PaletteColor {
+  hex: string
+  pixel_count: number
+  sprite_count: number
+}
+
+export interface SpritePalette {
+  path: string
+  guid: string
+  width: number
+  height: number
+  unique_colors: number
+  opaque_pixels: number
+  partial_alpha_pixels: number
+  off_palette_pixels: number
+  off_palette_samples: string[]
+}
+
+export interface PaletteReport {
+  palette_sources: PaletteSource[]
+  mode: 'custom' | 'file' | 'extracted'
+  active_palette: string[]
+  dominant_colors: PaletteColor[]
+  summary: {
+    sprites_scanned: number
+    sprites_skipped: number
+    sprites_with_partial_alpha: number
+    total_partial_alpha_pixels: number
+    sprites_with_off_palette: number
+    total_off_palette_pixels: number
+    total_unique_colors: number
+  }
+  sprites: SpritePalette[]
+}
+
+export interface BuildSceneEntry {
+  path: string
+  enabled: boolean
+  guid: string
+}
+
+export interface CategoryWeight {
+  category: string
+  count: number
+  bytes: number
+  share_pct: number
+}
+
+export interface FolderWeight {
+  path: string
+  count: number
+  bytes: number
+  share_pct: number
+}
+
+export interface HeavyAsset {
+  path: string
+  guid: string
+  category: string
+  size_bytes: number
+  is_unused: boolean
+}
+
+export interface BuildReport {
+  unity_version: string | null
+  build_scenes: BuildSceneEntry[]
+  has_build_report: boolean
+  build_report_size_bytes: number | null
+  last_build: { build_target: string | null; total_size_bytes: number | null; total_time_sec: number | null } | null
+  total_assets: number
+  total_bytes: number
+  unused_assets: number
+  unused_bytes: number
+  categories: CategoryWeight[]
+  top_folders: FolderWeight[]
+  top_assets: HeavyAsset[]
+}
+
+export interface ProfilerSnapshot {
+  timestamp: string
+  label: string
+  frame_time_ms: number
+  gc_alloc_kb: number
+  fps: number | null
+  memory_mb: number | null
+  draw_calls: number | null
+}
+
+export interface BuildResponse {
+  report: BuildReport
+  profiler_snapshots: ProfilerSnapshot[]
+}

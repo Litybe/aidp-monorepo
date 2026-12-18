@@ -52,7 +52,7 @@ pub fn inspect_sprites(project_root: &Path) -> Result<Vec<SpriteInfo>, UnityErro
     )?))
 }
 
-fn is_normal_map(asset: &super::Asset) -> bool {
+pub(super) fn is_normal_map(asset: &super::Asset) -> bool {
     if asset.texture.as_ref().and_then(|t| t.texture_type) == Some(TEXTURE_TYPE_NORMAL_MAP) {
         return true;
     }

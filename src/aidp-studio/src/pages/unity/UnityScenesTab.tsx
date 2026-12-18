@@ -52,8 +52,8 @@ function SceneTable({ scenes, layer }: { scenes: SceneSummary[]; layer: string |
             const budget = lightBudget(scene.light2d_count)
             return (
               <tr key={scene.path} className="border-t border-line align-top">
-                <td className="px-1 py-1">
-                  <button type="button" className="break-all text-left font-mono hover:underline" onClick={() => setOpen(open === scene.path ? null : scene.path)}>{scene.path}</button>
+                <td className="whitespace-nowrap px-1 py-1">
+                  <button type="button" className="whitespace-nowrap text-left font-mono hover:underline" onClick={() => setOpen(open === scene.path ? null : scene.path)}>{scene.path}</button>
                   {open === scene.path || layer ? (
                     <ul className="mt-1 text-[11px] text-ink-muted">
                       {Object.entries(scene.sorting_layer_usage).filter(([name]) => !layer || name === layer).map(([name, count]) => <li key={name}>{name}: {count}</li>)}

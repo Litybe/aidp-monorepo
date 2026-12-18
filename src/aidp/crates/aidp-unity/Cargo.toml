@@ -16,6 +16,7 @@ chrono.workspace = true
 regex.workspace = true
 serde_yaml.workspace = true
 walkdir.workspace = true
+png.workspace = true
 thiserror.workspace = true
 aidp-core = { path = "../aidp-core" }
 aidp-api-types = { path = "../aidp-api-types" }

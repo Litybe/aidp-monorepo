@@ -198,3 +198,53 @@ fn scriptable_patch_route_confines_to_assets_and_invalidates_cache() {
     };
     assert_eq!(status, 400);
 }
+
+#[test]
+fn palette_build_and_profiler_routes_match_by_method() {
+    assert!(is_inspect_route(&["unity", "palette"]));
+    assert!(is_inspect_route(&["unity", "build"]));
+    assert!(is_inspect_route(&["unity", "profiler", "snapshot"]));
+    assert!(!is_inspect_route(&["unity", "profiler"]));
+}
+
+#[test]
+fn palette_options_parse_the_query() {
+    let query: HashMap<String, String> = [
+        ("palette", "#111111,#fff"),
+        ("palette_file", "Assets/a.gpl"),
+        ("tolerance", "3"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let options = palette_options(&query).unwrap();
+    assert_eq!(options.custom_palette.unwrap(), ["#111111", "#ffffff"]);
+    assert_eq!(options.palette_file.as_deref(), Some("Assets/a.gpl"));
+    assert_eq!(options.tolerance, 3);
+    let bad: HashMap<String, String> = [("tolerance".to_string(), "x".to_string())].into();
+    assert!(palette_options(&bad).is_err());
+}
+
+#[test]
+fn snapshot_route_records_and_validates() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("unity-profiler/px.json");
+    let body = json!({ "label": "a", "frame_time_ms": 16.6, "gc_alloc_kb": 2.0, "fps": 60.0 });
+    let RunFilesReply::Json(status, reply) = snapshot_reply(&file, &body) else {
+        panic!()
+    };
+    assert_eq!(status, 201);
+    assert_eq!(reply["label"], "a");
+    assert_eq!(load_profiler_snapshots(&file).len(), 1);
+    for bad in [
+        json!({ "frame_time_ms": -1.0, "gc_alloc_kb": 1.0 }),
+        json!({ "frame_time_ms": 1.0, "gc_alloc_kb": -0.5 }),
+        json!({ "frame_time_ms": 1.0 }),
+    ] {
+        let RunFilesReply::Json(status, _) = snapshot_reply(&file, &bad) else {
+            panic!()
+        };
+        assert_eq!(status, 400);
+    }
+    assert_eq!(load_profiler_snapshots(&file).len(), 1);
+}

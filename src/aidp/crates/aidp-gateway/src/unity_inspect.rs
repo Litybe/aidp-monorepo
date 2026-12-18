@@ -1,5 +1,6 @@
 //! Static inspection of a project's `Assets/`: `GET /api/unity/{health,deps,sprites,audio,prefabs,prefab,anims,anim}`,
-//! `animators`, `animator`, `scriptables`, `scriptables/table`, `scenes`,
+//! `animators`, `animator`, `scriptables`, `scriptables/table`, `scenes`, `palette`, `build`,
+//! `POST /api/unity/profiler/snapshot`,
 //! `POST /api/unity/prefab/patch`, `POST /api/unity/scriptable/patch` and
 //! `GET /api/unity/file?path=Assets/...`, which serves one media file confined to `Assets/`.
 
@@ -9,11 +10,13 @@ use crate::models::static_file::StaticFile;
 use crate::run_files::{RunFilesReply, MAX_FILE_BYTES};
 use crate::unity_routes::resolve_project;
 use aidp_unity::inspect::{
-    inspect_anim, inspect_animator_with_index, inspect_audio_with_index,
-    inspect_dependencies_with_index, inspect_health_with_index, inspect_prefab,
-    inspect_scenes_with_index, inspect_scriptable_table_with_index, inspect_sprites_with_index,
-    list_animators_with_index, list_anims, list_prefabs, list_scriptable_types_with_index,
-    patch_prefab, patch_scriptable, PrefabFieldPatch, PrefabPatchResult, ProjectIndex,
+    append_profiler_snapshot, inspect_anim, inspect_animator_with_index, inspect_audio_with_index,
+    inspect_build_with_index, inspect_dependencies_with_index, inspect_health_with_index,
+    inspect_palette_with_index, inspect_prefab, inspect_scenes_with_index,
+    inspect_scriptable_table_with_index, inspect_sprites_with_index, list_animators_with_index,
+    list_anims, list_prefabs, list_scriptable_types_with_index, load_profiler_snapshots,
+    parse_palette_colors, patch_prefab, patch_scriptable, PaletteOptions, PrefabFieldPatch,
+    PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
 };
 use aidp_unity::UnityError;
 use serde::Serialize;
@@ -35,6 +38,12 @@ const STATUS_BAD_REQUEST: u16 = 400;
 const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_TOO_LARGE: u16 = 413;
 const STATUS_INTERNAL: u16 = 500;
+const QUERY_PALETTE: &str = "palette";
+const QUERY_PALETTE_FILE: &str = "palette_file";
+const QUERY_TOLERANCE: &str = "tolerance";
+const QUERY_MAX_SPRITES: &str = "max_sprites";
+const PROFILER_DIR: &str = "unity-profiler";
+const STATUS_CREATED: u16 = 201;
 const QUERY_REFRESH: &str = "refresh";
 const INDEX_TTL: Duration = Duration::from_secs(15);
 const NO_FILE: &str = "file not found";
@@ -185,6 +194,85 @@ fn patch_reply(root: &Path, body: &Value, patcher: Patcher) -> RunFilesReply {
     json_reply(result)
 }
 
+#[derive(serde::Deserialize)]
+struct SnapshotBody {
+    #[serde(default)]
+    label: String,
+    frame_time_ms: f32,
+    gc_alloc_kb: f32,
+    fps: Option<f32>,
+    memory_mb: Option<f32>,
+    draw_calls: Option<u32>,
+}
+
+fn bad_request(message: String) -> RunFilesReply {
+    RunFilesReply::Json(STATUS_BAD_REQUEST, json!({ "error": message }))
+}
+
+fn profiler_file(app: &App, project_id: &str) -> PathBuf {
+    let safe: String = project_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    app.state_dir
+        .join(PROFILER_DIR)
+        .join(format!("{safe}.json"))
+}
+
+fn snapshot_reply(file: &Path, body: &Value) -> RunFilesReply {
+    let request: SnapshotBody = match serde_json::from_value(body.clone()) {
+        Ok(request) => request,
+        Err(error) => return bad_request(error.to_string()),
+    };
+    let valid = |value: f32| value.is_finite() && value >= 0.0;
+    if !valid(request.frame_time_ms) || !valid(request.gc_alloc_kb) {
+        return bad_request("frame_time_ms and gc_alloc_kb must be >= 0".to_string());
+    }
+    let snapshot = ProfilerSnapshot {
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        label: request.label,
+        frame_time_ms: request.frame_time_ms,
+        gc_alloc_kb: request.gc_alloc_kb,
+        fps: request.fps,
+        memory_mb: request.memory_mb,
+        draw_calls: request.draw_calls,
+    };
+    match append_profiler_snapshot(file, snapshot.clone()) {
+        Ok(()) => RunFilesReply::Json(STATUS_CREATED, json!(snapshot)),
+        Err(error) => RunFilesReply::Json(STATUS_INTERNAL, json!({ "error": error.to_string() })),
+    }
+}
+
+fn palette_options(query: &HashMap<String, String>) -> Result<PaletteOptions, UnityError> {
+    let mut options = PaletteOptions::default();
+    if let Some(text) = query.get(QUERY_PALETTE).filter(|t| !t.is_empty()) {
+        options.custom_palette = Some(parse_palette_colors(text)?);
+    }
+    options.palette_file = query
+        .get(QUERY_PALETTE_FILE)
+        .filter(|f| !f.is_empty())
+        .cloned();
+    if let Some(text) = query.get(QUERY_TOLERANCE) {
+        options.tolerance = text.parse().map_err(|_| UnityError::InvalidValue {
+            name: QUERY_TOLERANCE,
+            value: text.clone(),
+        })?;
+    }
+    if let Some(text) = query.get(QUERY_MAX_SPRITES) {
+        options.max_sprites = Some(text.parse().map_err(|_| UnityError::InvalidValue {
+            name: QUERY_MAX_SPRITES,
+            value: text.clone(),
+        })?);
+    }
+    Ok(options)
+}
+
 fn is_inspect_route(segments: &[&str]) -> bool {
     matches!(
         segments,
@@ -203,7 +291,10 @@ fn is_inspect_route(segments: &[&str]) -> bool {
                 | "animator"
                 | "scriptables"
                 | "scenes"
-        ] | [UNITY_SEGMENT, "prefab" | "scriptable", "patch"]
+                | "palette"
+                | "build"
+        ] | [UNITY_SEGMENT, "profiler", "snapshot"]
+            | [UNITY_SEGMENT, "prefab" | "scriptable", "patch"]
             | [UNITY_SEGMENT, "scriptables", "table"]
     )
 }
@@ -225,7 +316,8 @@ pub fn handle(
         return None;
     }
     let is_patch = segments.last() == Some(&"patch");
-    if is_patch != (*method == Method::Post) || (!is_patch && *method != Method::Get) {
+    let is_post = is_patch || segments[1] == "profiler";
+    if is_post != (*method == Method::Post) || (!is_post && *method != Method::Get) {
         return None;
     }
     let requested = query
@@ -238,6 +330,9 @@ pub fn handle(
         Err((status, body)) => return Some(RunFilesReply::Json(status, body)),
     };
     let root = Path::new(project.checkout_path());
+    if segments[1] == "profiler" {
+        return Some(snapshot_reply(&profiler_file(app, &project.id), body));
+    }
     if is_patch {
         let patcher: Patcher = if segments[1] == "scriptable" {
             patch_scriptable
@@ -264,6 +359,14 @@ pub fn handle(
             json_reply(indexed().map(|index| list_scriptable_types_with_index(root, &index)))
         }
         "scenes" => json_reply(indexed().and_then(|index| inspect_scenes_with_index(root, &index))),
+        "palette" => json_reply(palette_options(query).and_then(|options| {
+            indexed().and_then(|i| inspect_palette_with_index(root, &i, &options))
+        })),
+        "build" => json_reply(indexed().and_then(|index| {
+            let report = inspect_build_with_index(root, &index)?;
+            let snapshots = load_profiler_snapshots(&profiler_file(app, &project.id));
+            Ok(json!({ "report": report, "profiler_snapshots": snapshots }))
+        })),
         "health" => json_reply(indexed().map(|index| inspect_health_with_index(root, &index))),
         "sprites" => json_reply(indexed().map(|index| inspect_sprites_with_index(&index))),
         "audio" => json_reply(indexed().map(|index| inspect_audio_with_index(&index))),
