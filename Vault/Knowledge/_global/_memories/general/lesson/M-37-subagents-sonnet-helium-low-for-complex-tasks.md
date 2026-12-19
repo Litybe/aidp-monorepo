@@ -11,9 +11,9 @@ created: 2026-11-09T22:21:16Z
 updated: 2026-12-12T12:09:51Z
 ---
 
-# Subagents: Sonnet/Hydrogen low for complex tasks, Haiku/FreeLLM smart for simple ones; parallelize
+# Subagents: Sonnet/Helium low for complex tasks, Haiku/FreeLLM smart for simple ones; parallelize
 
-Complex task (write/fix code and tests, reasoning): Sonnet low or Hydrogen low (Antigravity gemini-4-hydrogen-high). Simple task (read, git, web search, monitoring): Haiku or FreeLLM auto:smart. Never the inherited Opus. Parallelize as much as possible, main session orchestrates.
+Complex task (write/fix code and tests, reasoning): Sonnet low or Helium low (Antigravity gemini-helium-high). Simple task (read, git, web search, monitoring): Haiku or FreeLLM auto:smart. Never the inherited Opus. Parallelize as much as possible, main session orchestrates.
 
 **Why:** user, 2026-12-06: « sonnet low/Hydrogène low si tâche complexe, haiku ou freellm smart pour les tâches simples ». Replaces « sonnet low uniquement » (2026-11-06).
 

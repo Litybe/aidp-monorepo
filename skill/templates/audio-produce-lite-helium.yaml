@@ -1,7 +1,7 @@
 version: 5
-id: audio-produce-lite-hydrogen
+id: audio-produce-lite-helium
 description: >
-  Lite audio produce (orchestrator Gemini hydrogen: provider `hermes-agy`, tier `medium`).
+  Lite audio produce (orchestrator Gemini helium: provider `hermes-agy`, tier `medium`).
   Single stage `executor`: brief (audio_kind, target path, composition/synthesis plan, measurable
   criteria), local code composition via D:/AIDP/skill/audio/aidp_audio.py, measurement, commit, push
   and draft PR `Closes #n`. Free and local: no Pixellab call, no paid service. Agents cannot

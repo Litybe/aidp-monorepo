@@ -1,10 +1,10 @@
-# LITE HYDROGEN variant of `game-bug-code` (orchestrator Gemini 4 hydrogen): same bug lane (claim, worktree, branch `fix/GH-<bug>` from `origin/feat/GH-<parent>`,
-# PR toward the parent branch, automatic merge into it, `gh.issue_close`), but the agent steps are the single-stage pipelines of `game-full-lite-hydrogen`:
-# `unity-implement-lite-hydrogen`, then ONE `unity-review-fix-lite-hydrogen` (fix_from: review) instead of the review <-> fix loop. A review-fix verdict
-# that is not `clean` nor `fixed`: label `blocked`, run `escalated`, nothing is merged. The Unity test is the separate flow `game-test-code-lite-hydrogen`
-# (route `pixelhood-bug-lite-hydrogen`, `test_flow`); it syncs the editor on `fix/<key>` for a bug ticket. Routing: `pixelhood-bug-lite-hydrogen`.
+# LITE HELIUM variant of `game-bug-code` (orchestrator Gemini 4 helium): same bug lane (claim, worktree, branch `fix/GH-<bug>` from `origin/feat/GH-<parent>`,
+# PR toward the parent branch, automatic merge into it, `gh.issue_close`), but the agent steps are the single-stage pipelines of `game-full-lite-helium`:
+# `unity-implement-lite-helium`, then ONE `unity-review-fix-lite-helium` (fix_from: review) instead of the review <-> fix loop. A review-fix verdict
+# that is not `clean` nor `fixed`: label `blocked`, run `escalated`, nothing is merged. The Unity test is the separate flow `game-test-code-lite-helium`
+# (route `pixelhood-bug-lite-helium`, `test_flow`); it syncs the editor on `fix/<key>` for a bug ticket. Routing: `pixelhood-bug-lite-helium`.
 # Merge rules, approvals policy and merge-conflict fallback are those of `game-bug-code`.
-id: game-bug-code-lite-hydrogen
+id: game-bug-code-lite-helium
 version: 1
 inputs:
   ticket: { required: true }
@@ -19,9 +19,9 @@ steps:
   - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
   - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
-  - { id: implement, kind: pipeline, use: unity-implement-lite-hydrogen, phase: Réalisation, pushes: true }
+  - { id: implement, kind: pipeline, use: unity-implement-lite-helium, phase: Réalisation, pushes: true }
   - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
-  - { id: review_fix, kind: pipeline, use: unity-review-fix-lite-hydrogen, phase: Revue, pushes: true, with: { fix_from: review } }
+  - { id: review_fix, kind: pipeline, use: unity-review-fix-lite-helium, phase: Revue, pushes: true, with: { fix_from: review } }
   - id: review_fix_comment
     kind: action
     use: gh.issue_comment

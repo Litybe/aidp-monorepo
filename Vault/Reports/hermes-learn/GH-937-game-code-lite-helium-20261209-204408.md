@@ -1,7 +1,7 @@
 # Rapport d'apprentissage — GH-937
 
 - **Ticket** : GH-937
-- **Flow** : `game-code-lite-hydrogen`
+- **Flow** : `game-code-lite-helium`
 - **Statut** : Terminé (`done`), PR `#939` (`feat/GH-937`) validée.
 
 ## Leçons retenues et impact sur les skills

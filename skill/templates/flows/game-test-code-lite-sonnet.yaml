@@ -89,7 +89,7 @@ steps:
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
   # Merge review: ADVICE ONLY on a ready PR with finished CI. `done` (mergeable automatically) or `not-ready` (a person decides, no fix).
-  - { id: merge_review, kind: pipeline, use: merge-review-lite-hydrogen, phase: Merge, pushes: false, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true", on_error: warn }
+  - { id: merge_review, kind: pipeline, use: merge-review-lite-helium, phase: Merge, pushes: false, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true", on_error: warn }
   - id: merge_review_comment
     kind: action
     use: gh.pr_comment

@@ -216,7 +216,7 @@ fn a_clarify_reply_keeps_the_type_of_the_request_id() {
 
 fn picker() -> Vec<String> {
     [
-        "antigravity-subscription-directsdk:gemini-4-hydrogen",
+        "antigravity-subscription-directsdk:gemini-helium",
         "antigravity-subscription-directsdk:claude-sonnet-5-5",
         "anthropic:claude-sonnet-5-5",
         "anthropic:claude-haiku-5-5",
@@ -231,12 +231,12 @@ const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 #[test]
 fn a_model_resolves_to_the_picker_value_of_its_provider() {
     let choices = picker();
-    let agy = resolve_model(&choices, Some("antigravity"), "gemini-4-hydrogen", &EFFORTS);
+    let agy = resolve_model(&choices, Some("antigravity"), "gemini-helium", &EFFORTS);
     assert_eq!(
         agy.value,
-        "antigravity-subscription-directsdk:gemini-4-hydrogen"
+        "antigravity-subscription-directsdk:gemini-helium"
     );
-    assert_eq!(agy.bare, "gemini-4-hydrogen");
+    assert_eq!(agy.bare, "gemini-helium");
     assert_eq!(agy.effort, None);
     let free = resolve_model(&choices, Some("freellm"), "auto:smart", &EFFORTS);
     assert_eq!(free.value, "custom:freellm:auto:smart");
@@ -257,14 +257,14 @@ fn an_effort_suffix_is_split_from_the_model() {
     let split = resolve_model(
         &choices,
         Some("antigravity"),
-        "gemini-4-hydrogen-high",
+        "gemini-helium-high",
         &EFFORTS,
     );
     assert_eq!(
         split.value,
-        "antigravity-subscription-directsdk:gemini-4-hydrogen"
+        "antigravity-subscription-directsdk:gemini-helium"
     );
-    assert_eq!(split.bare, "gemini-4-hydrogen");
+    assert_eq!(split.bare, "gemini-helium");
     assert_eq!(split.effort.as_deref(), Some("high"));
     let medium = resolve_model(
         &choices,

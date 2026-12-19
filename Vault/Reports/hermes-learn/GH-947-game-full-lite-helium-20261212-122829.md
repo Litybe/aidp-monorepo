@@ -1,4 +1,4 @@
-# Rétrospective d'apprentissage — GH-947, flow game-full-lite-hydrogen
+# Rétrospective d'apprentissage — GH-947, flow game-full-lite-helium
 
 Flow : `failed` à l'étape finale `review_fix` (reason `pipeline-failed`, détail `pipeline run failed`).
 
@@ -16,7 +16,7 @@ Le travail demandé (sons de télégraphe du Grand-duc câblés + revue) est FAI
 
 1. **Étape marquée `failed` mais `result.json` du dernier run valide (verdict + lane_review) → ne jamais relancer l'agent de l'étape.** Comparer les run dirs du même step : un `executor/` vide sur une tentative = session jamais produite (refus/abort), et la tentative suivante peut avoir réussi alors que le flow enveloppe quand même `pipeline-failed`. Le triage vise alors la couche run/doctor (validation du run, plafond d'investigations `capped — N in 24 h` dans `doctor/<key>_<step>_<iter>/comment.md`), pas l'agent ; triage manuel via `state.db`, puis `aidp flow retry` avec le user.
    - Appliquée dans : skill `aidp-flow-triage` (nouvelle puce de triage, section procédure).
-   - Pourquoi réutilisable : le pattern « dernier run complet = travail fait, échec = enrobage » se reproduira sur tout flow multi-tentatives ; relancer l'agent aurait re-payé un run (~coût hydrogen + lane) pour le même verdict `clean`.
+   - Pourquoi réutilisable : le pattern « dernier run complet = travail fait, échec = enrobage » se reproduira sur tout flow multi-tentatives ; relancer l'agent aurait re-payé un run (~coût helium + lane) pour le même verdict `clean`.
 
 ## Skills modifiées
 

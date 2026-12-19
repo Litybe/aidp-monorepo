@@ -1,18 +1,18 @@
-# Rétrospective d'apprentissage — GH-947 (game-full-lite-hydrogen)
+# Rétrospective d'apprentissage — GH-947 (game-full-lite-helium)
 
 ## Ticket
 - **GH-947** : Implémentation SFX Grand-duc (2 ids, catalogue, règles, scénarios Playtest)
-- **Flow** : `game-full-lite-hydrogen` (implement → review-fix → to_test → clean)
+- **Flow** : `game-full-lite-helium` (implement → review-fix → to_test → clean)
 - **Statut final** : `done` (dernière étape `None`, détail `done`)
 
 ## Chronologie des runs
 | Run | Pipeline | Étapes | Résultat |
 |-----|----------|--------|----------|
-| 20261211-202431-dec8 | unity-implement-lite-hydrogen | executor | **Échec** — `workspace path is outside the allowed roots` (chemin `W:/wt\\PixelHood\\GH-947\\.worktree` avec backslashes échappés) |
-| 20261211-205720-0d3c | unity-review-fix-lite-hydrogen | executor | Exécuteur vide (échec précoce) |
-| 20261211-230502-8a3c | unity-implement-lite-hydrogen | executor | Exécuteur vide |
-| 20261212-104303-cb9c | unity-implement-lite-hydrogen | executor | **Succès** — réutilisation commit/PR existant, nettoyage CRLF/reimport, compteur SFX mis à jour |
-| 20261212-105718-2948 | unity-review-fix-lite-hydrogen | executor | **Succès** — revue propre, verdict `clean`, PR #949 prête |
+| 20261211-202431-dec8 | unity-implement-lite-helium | executor | **Échec** — `workspace path is outside the allowed roots` (chemin `W:/wt\\PixelHood\\GH-947\\.worktree` avec backslashes échappés) |
+| 20261211-205720-0d3c | unity-review-fix-lite-helium | executor | Exécuteur vide (échec précoce) |
+| 20261211-230502-8a3c | unity-implement-lite-helium | executor | Exécuteur vide |
+| 20261212-104303-cb9c | unity-implement-lite-helium | executor | **Succès** — réutilisation commit/PR existant, nettoyage CRLF/reimport, compteur SFX mis à jour |
+| 20261212-105718-2948 | unity-review-fix-lite-helium | executor | **Succès** — revue propre, verdict `clean`, PR #949 prête |
 
 ## Leçons réutilisables (3)
 
