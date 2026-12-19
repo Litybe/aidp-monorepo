@@ -1,7 +1,7 @@
 version: 5
-id: doc-review-fix-lite-hydrogen
+id: doc-review-fix-lite-helium
 description: >
-  Lite doc lane, review and fix step (orchestrator Gemini hydrogen: provider `hermes-agy`, tier `medium`). Single stage `executor`:
+  Lite doc lane, review and fix step (orchestrator Gemini helium: provider `hermes-agy`, tier `medium`). Single stage `executor`:
   devil's advocate review of the PR of a documentation issue against the canon (BIBLE read by index, 01_canon wins, then the owner
   document), then fix ONLY the blocking findings on the PR branch and push. Minor findings are listed, never fixed. No Unity.
   Verdict `clean` (nothing blocking, no commit), `fixed` (blocking findings fixed and pushed) or `blocked` (a blocking finding stays open).

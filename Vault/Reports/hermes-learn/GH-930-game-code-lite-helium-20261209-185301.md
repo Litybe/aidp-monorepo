@@ -1,11 +1,11 @@
 ---
 key: GH-930
-flow: game-code-lite-hydrogen
+flow: game-code-lite-helium
 run: 20261209-172007-b6b4
 status: done
 ---
 
-# Rétrospective — GH-930 (game-code-lite-hydrogen)
+# Rétrospective — GH-930 (game-code-lite-helium)
 
 ## Résultat
 

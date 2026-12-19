@@ -18,39 +18,39 @@ ul{margin:6px 0 0 18px;padding:0}li{margin:3px 0}
 <div class="mut">Orchestrateur Hermes (<code>hermes acp</code>) + sous-agents · flows <code>game-full-lite-&lt;v&gt;</code> (dev/review) puis <code>game-test-code-lite-&lt;v&gt;</code> (CI GitHub + test Unity + merge-review) · même feature pour les 3 variantes : <i>câbler les sons de télégraphe du Grand-duc</i> · 10 → 12 déc. 2026</div>
 
 <div class="card win" style="margin-top:18px">
-<b>Verdict : <span class="h">hydrogen</span> = meilleur rapport qualité/prix ; <span class="s">sonnet</span> = choix sûr par défaut ; <span class="o">opus</span> ne se justifie pas.</b>
+<b>Verdict : <span class="h">helium</span> = meilleur rapport qualité/prix ; <span class="s">sonnet</span> = choix sûr par défaut ; <span class="o">opus</span> ne se justifie pas.</b>
 <ul>
 <li>Qualité finale <b>identique</b> sur les 3 : CA 3/3, 0 nouveau test en échec, checks verts, merge-review <code>done</code> 0 constat bloquant.</li>
-<li>Coût du flux propre : <span class="h">hydrogen 1,46 $</span> · <span class="s">sonnet 1,88 $</span> · <span class="o">opus 3,15 $</span> (opus ≈ 2,2× hydrogen, dont dev seul 2,24 $).</li>
-<li>Aucun incident imputable au modèle chez opus et hydrogen ; 1 chez sonnet (.meta manquants, PR laissée en draft). Tous les autres incidents (19) sont de l'infra, corrigés depuis.</li>
-<li>Réserve : 1 seul ticket par variante → tendance, pas une preuve statistique. Hydrogen dépend de FreeLLM pour ses sous-agents (stall de 30 min observé) : à reconfirmer sur 2–3 tickets avec les correctifs (découpage FreeLLM, seuil 2 h).</li>
+<li>Coût du flux propre : <span class="h">helium 1,46 $</span> · <span class="s">sonnet 1,88 $</span> · <span class="o">opus 3,15 $</span> (opus ≈ 2,2× helium, dont dev seul 2,24 $).</li>
+<li>Aucun incident imputable au modèle chez opus et helium ; 1 chez sonnet (.meta manquants, PR laissée en draft). Tous les autres incidents (19) sont de l'infra, corrigés depuis.</li>
+<li>Réserve : 1 seul ticket par variante → tendance, pas une preuve statistique. Helium dépend de FreeLLM pour ses sous-agents (stall de 30 min observé) : à reconfirmer sur 2–3 tickets avec les correctifs (découpage FreeLLM, seuil 2 h).</li>
 </ul></div>
 
 <h2>Comparaison sur le flux propre</h2>
 <div class="grid">
 <div class="card kpi"><span class="tag s">sonnet · GH-942 · PR #943</span><b>1,88 $</b><span class="mut">dev ≈0,56 $ + test #3 1,32 $ · ≈96 min actives</span></div>
 <div class="card kpi"><span class="tag o">opus · GH-946 · PR #948</span><b>3,15 $</b><span class="mut">dev 2,24 $ + test #3 0,91 $ · ≈76 min actives</span></div>
-<div class="card kpi win"><span class="tag h">hydrogen · GH-947 · PR #949</span><b>1,46 $</b><span class="mut">implement 0,29 $ + review_fix 0,29 $ + test #4 0,88 $ · ≈62 min actives*</span></div>
+<div class="card kpi win"><span class="tag h">helium · GH-947 · PR #949</span><b>1,46 $</b><span class="mut">implement 0,29 $ + review_fix 0,29 $ + test #4 0,88 $ · ≈62 min actives*</span></div>
 </div>
 
 <div class="card"><b>Coût du flux propre ($)</b>
 <div class="row"><span class="s">sonnet</span><span class="bar" style="width:299px;background:var(--s)"></span><span>1,88</span></div>
 <div class="row"><span class="o">opus</span><span class="bar" style="width:500px;background:var(--o)"></span><span>3,15</span></div>
-<div class="row"><span class="h">hydrogen</span><span class="bar" style="width:232px;background:var(--h)"></span><span>1,46</span></div>
+<div class="row"><span class="h">helium</span><span class="bar" style="width:232px;background:var(--h)"></span><span>1,46</span></div>
 <b style="display:block;margin-top:14px">Coût total réel du ticket, gaspillage infra compris ($)</b>
 <div class="row"><span class="s">sonnet</span><span class="bar" style="width:369px;background:var(--s)"></span><span>4,16 <span class="mut">(6,26 avec sessions orchestrateur)</span></span></div>
 <div class="row"><span class="o">opus</span><span class="bar" style="width:500px;background:var(--o)"></span><span>5,63</span></div>
-<div class="row"><span class="h">hydrogen</span><span class="bar" style="width:243px;background:var(--h)"></span><span>2,74</span></div>
+<div class="row"><span class="h">helium</span><span class="bar" style="width:243px;background:var(--h)"></span><span>2,74</span></div>
 <b style="display:block;margin-top:14px">Durée active du flux propre (min)</b>
 <div class="row"><span class="s">sonnet</span><span class="bar" style="width:500px;background:var(--s)"></span><span>≈96</span></div>
 <div class="row"><span class="o">opus</span><span class="bar" style="width:396px;background:var(--o)"></span><span>≈76</span></div>
-<div class="row"><span class="h">hydrogen</span><span class="bar" style="width:323px;background:var(--h)"></span><span>≈62*</span></div>
-<div class="mut" style="margin-top:8px">* hydrogen : implement 14 min + review_fix (retry) ≈7 min + test #4 41 min ; la 1re tentative de review_fix a calé 31 min (stall FreeLLM, infra). La CI GitHub (~18 min) est incluse dans chaque test.</div>
+<div class="row"><span class="h">helium</span><span class="bar" style="width:323px;background:var(--h)"></span><span>≈62*</span></div>
+<div class="mut" style="margin-top:8px">* helium : implement 14 min + review_fix (retry) ≈7 min + test #4 41 min ; la 1re tentative de review_fix a calé 31 min (stall FreeLLM, infra). La CI GitHub (~18 min) est incluse dans chaque test.</div>
 </div>
 
 <h2>Tableau détaillé</h2>
 <div class="card"><table>
-<tr><th></th><th class="s">sonnet</th><th class="o">opus</th><th class="h">hydrogen</th></tr>
+<tr><th></th><th class="s">sonnet</th><th class="o">opus</th><th class="h">helium</th></tr>
 <tr><td>Ticket / PR</td><td>GH-942 / #943</td><td>GH-946 / #948</td><td>GH-947 / #949</td></tr>
 <tr><td>Taille PR</td><td>+53 −3 · 11 fichiers · 4 commits</td><td>+58 −4 · 11 fichiers · 4 commits</td><td>+96 −4 · 11 fichiers · 2 commits</td></tr>
 <tr><td>CA couverts</td><td>3/3</td><td>3/3</td><td>3/3</td></tr>
@@ -75,11 +75,11 @@ ul{margin:6px 0 0 18px;padding:0}li{margin:3px 0}
 <tr><td class="o">opus</td><td>dev game-full-lite</td><td>11/12 17:15→17:56</td><td>done, 1 tour de fix</td><td>2,24 $</td><td class="h">oui</td></tr>
 <tr><td class="o">opus</td><td>tests #1–#2</td><td>11/12 18:07→20:20</td><td>2 faux need-fix (draft/CI en cours), daemon down, abort</td><td>2,48 $</td><td class="bad">non</td></tr>
 <tr><td class="o">opus</td><td>test #3 (flow corrigé)</td><td>11/12 22:26→23:01</td><td>passed → ready → checks → done → merge_approval</td><td>0,91 $</td><td class="h">oui</td></tr>
-<tr><td class="h">hydrogen</td><td>implement #1 + review_fix abandonné</td><td>11/12 20:24→21:00</td><td>PR #949 créée ; review_fix abandonné (stop benchmarks)</td><td>0,71 $</td><td class="bad">non</td></tr>
-<tr><td class="h">hydrogen</td><td>implement #2</td><td>11/12 23:05</td><td>refusé : allowed_roots (infra)</td><td>0 $</td><td class="bad">non</td></tr>
-<tr><td class="h">hydrogen</td><td>implement #3 + review_fix</td><td>12/12 10:43→14:35</td><td>implement 14 min ; review_fix : stall FreeLLM 31 min puis retry clean</td><td>0,59 $</td><td>~</td></tr>
-<tr><td class="h">hydrogen</td><td>test #3</td><td>12/12 14:58→16:10</td><td>passed puis bloqué sur checks (head_sha figé)</td><td>0,56 $</td><td class="bad">non</td></tr>
-<tr><td class="h">hydrogen</td><td>test #4 (flow v10)</td><td>12/12 17:16→17:57</td><td>passed → ready → checks 3 s → done → merge_approval</td><td>0,88 $</td><td class="h">oui</td></tr>
+<tr><td class="h">helium</td><td>implement #1 + review_fix abandonné</td><td>11/12 20:24→21:00</td><td>PR #949 créée ; review_fix abandonné (stop benchmarks)</td><td>0,71 $</td><td class="bad">non</td></tr>
+<tr><td class="h">helium</td><td>implement #2</td><td>11/12 23:05</td><td>refusé : allowed_roots (infra)</td><td>0 $</td><td class="bad">non</td></tr>
+<tr><td class="h">helium</td><td>implement #3 + review_fix</td><td>12/12 10:43→14:35</td><td>implement 14 min ; review_fix : stall FreeLLM 31 min puis retry clean</td><td>0,59 $</td><td>~</td></tr>
+<tr><td class="h">helium</td><td>test #3</td><td>12/12 14:58→16:10</td><td>passed puis bloqué sur checks (head_sha figé)</td><td>0,56 $</td><td class="bad">non</td></tr>
+<tr><td class="h">helium</td><td>test #4 (flow v10)</td><td>12/12 17:16→17:57</td><td>passed → ready → checks 3 s → done → merge_approval</td><td>0,88 $</td><td class="h">oui</td></tr>
 </table></div>
 
 <h2>Incidents d'infra trouvés et corrigés pendant le bench</h2>
@@ -88,10 +88,10 @@ ul{margin:6px 0 0 18px;padding:0}li{margin:3px 0}
 <tr><td>Checkpoints Hermes (write_file jusqu'à 600 s)</td><td>sonnet</td><td><code>checkpoints.enabled false</code></td></tr>
 <tr><td>Merge-review need-fix sur PR draft / CI en cours</td><td>sonnet, opus</td><td>merge-review = avis seul ; <code>ready</code> + probe <code>pr.checks</code> avant (aidp 8.2.0, skill #153/#154)</td></tr>
 <tr><td>Re-test sans changement / fix inutile</td><td>opus</td><td>fix seulement si test KO ou check rouge</td></tr>
-<tr><td>allowed_roots refuse <code>W:/wt</code></td><td>hydrogen</td><td>fonctionnalité supprimée (aidp 8.3.0)</td></tr>
-<tr><td>Hermes tué après 30 min de silence pendant delegate_task</td><td>hydrogen</td><td>seuil 2 h, kill de l'arbre, vraie raison + coût remontés (aidp 8.4.0)</td></tr>
-<tr><td>Sous-agent FreeLLM trop large (stall, 502, compression 9,5 min)</td><td>hydrogen</td><td>SOUL.md : découpage en 3–4 sous-agents parallèles à petit contexte</td></tr>
-<tr><td>Probe checks sur head_sha figé</td><td>hydrogen</td><td>head courant (skill #163, flows v10)</td></tr>
+<tr><td>allowed_roots refuse <code>W:/wt</code></td><td>helium</td><td>fonctionnalité supprimée (aidp 8.3.0)</td></tr>
+<tr><td>Hermes tué après 30 min de silence pendant delegate_task</td><td>helium</td><td>seuil 2 h, kill de l'arbre, vraie raison + coût remontés (aidp 8.4.0)</td></tr>
+<tr><td>Sous-agent FreeLLM trop large (stall, 502, compression 9,5 min)</td><td>helium</td><td>SOUL.md : découpage en 3–4 sous-agents parallèles à petit contexte</td></tr>
+<tr><td>Probe checks sur head_sha figé</td><td>helium</td><td>head courant (skill #163, flows v10)</td></tr>
 <tr><td>Mauvais flow de test chaîné</td><td>les 3</td><td>poser le label <code>aidp:lite-&lt;v&gt;</code> avant la sync du ticket</td></tr>
 <tr><td>Unity fermé / dirty-checkout / runner CI</td><td>sonnet, opus</td><td>check <code>unity_open.ps1</code>, editor-sync, meta-sync</td></tr>
 </table></div>
@@ -102,17 +102,17 @@ ul{margin:6px 0 0 18px;padding:0}li{margin:3px 0}
 <h2>Limites de la mesure</h2>
 <div class="card"><ul>
 <li>Un seul ticket par variante ; aucun flux n'a tourné d'un bloc sans incident : les coûts « propres » sont recomposés à partir des runs propres.</li>
-<li>Hydrogen : l'implement #3 a réutilisé la PR de l'implement #1 → moins cher qu'un implement complet (avec #1 : 1,88 $, à égalité avec sonnet).</li>
+<li>Helium : l'implement #3 a réutilisé la PR de l'implement #1 → moins cher qu'un implement complet (avec #1 : 1,88 $, à égalité avec sonnet).</li>
 <li>Coûts = API coût AIDP (prix Carbon 4/20 $/M, gratuits à 0 $) ; sonnet affiche 2,10 $ de sessions orchestrateur non ventilées par run. Les abonnements (Claude, Antigravity) ne sont pas proratisés.</li>
 <li>Durées de fin parfois inférées depuis les fichiers Vault ; runs pré-bench (game-code-lite, GH-911→940) sans coût enregistré, exclus.</li>
 </ul></div>
 
 <h2>Recommandation</h2>
 <div class="card"><ul>
-<li>Orchestrateur par défaut : <b class="h">hydrogen</b> pour les tickets de code lite, à confirmer sur 2–3 tickets avec l'infra corrigée (cible ≤ 1,5 $/ticket, 0 intervention).</li>
-<li>Repli : <b class="s">sonnet</b> si hydrogen cale ou si Antigravity est saturé.</li>
+<li>Orchestrateur par défaut : <b class="h">helium</b> pour les tickets de code lite, à confirmer sur 2–3 tickets avec l'infra corrigée (cible ≤ 1,5 $/ticket, 0 intervention).</li>
+<li>Repli : <b class="s">sonnet</b> si helium cale ou si Antigravity est saturé.</li>
 <li><b class="o">Opus</b> : réserver aux tickets complexes ; son dev coûte ~4× celui des autres pour la même qualité ici.</li>
-<li>Prochain run de validation : poser <code>aidp:lite-hydrogen</code> avant la sync, Unity ouvert, et mesurer d'un bloc.</li>
+<li>Prochain run de validation : poser <code>aidp:lite-helium</code> avant la sync, Unity ouvert, et mesurer d'un bloc.</li>
 </ul></div>
-<div class="mut" style="margin-top:24px">Sources : <code>benchsum2/{sonnet,opus,hydrogen}.json</code> + <code>.sources.md</code>, <code>Vault/Reports/bench-lite/</code>, API <code>/api/tickets/&lt;K&gt;/cost/detail</code>, <code>gh pr view</code>.</div>
+<div class="mut" style="margin-top:24px">Sources : <code>benchsum2/{sonnet,opus,helium}.json</code> + <code>.sources.md</code>, <code>Vault/Reports/bench-lite/</code>, API <code>/api/tickets/&lt;K&gt;/cost/detail</code>, <code>gh pr view</code>.</div>
 </main></body></html>

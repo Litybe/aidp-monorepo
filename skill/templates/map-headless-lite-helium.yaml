@@ -1,7 +1,7 @@
 version: 5
-id: map-headless-lite-hydrogen
+id: map-headless-lite-helium
 description: >
-  Lite single-stage variant (Hydrogen): provider `hermes-agy`, tier `medium`.
+  Lite single-stage variant (Helium): provider `hermes-agy`, tier `medium`.
   Headless map test WITHOUT Unity Editor: syncs PR branch (ff-only), validates
   .ldtk JSON, world_graph.json, room_metrics.py, r1lint.py, inspects room PNGs,
   generates/commits missing .meta via unity_meta.py. Outputs passed and report.

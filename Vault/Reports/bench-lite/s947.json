@@ -2,7 +2,7 @@
   "current": "review_fix",
   "def": {
     "blocks": {},
-    "id": "game-full-lite-hydrogen",
+    "id": "game-full-lite-helium",
     "inputs": {
       "ticket": {
         "required": true
@@ -76,7 +76,7 @@
         "skip_on": [],
         "then": null,
         "until": null,
-        "use": "unity-implement-lite-hydrogen",
+        "use": "unity-implement-lite-helium",
         "when": null,
         "with": {}
       },
@@ -112,7 +112,7 @@
         "skip_on": [],
         "then": null,
         "until": null,
-        "use": "unity-review-fix-lite-hydrogen",
+        "use": "unity-review-fix-lite-helium",
         "when": null,
         "with": {
           "fix_from": "review"
@@ -337,7 +337,7 @@
           "skip_on": [],
           "then": null,
           "until": null,
-          "use": "unity-implement-lite-hydrogen",
+          "use": "unity-implement-lite-helium",
           "when": null,
           "with": {}
         },
@@ -373,7 +373,7 @@
           "skip_on": [],
           "then": null,
           "until": null,
-          "use": "unity-review-fix-lite-hydrogen",
+          "use": "unity-review-fix-lite-helium",
           "when": null,
           "with": {
             "fix_from": "review"
@@ -626,7 +626,7 @@
     "service": "PixelHood",
     "source": "github",
     "status": "todo",
-    "summary": "feat(audio): câbler les sons de télégraphe du Grand-duc [full-lite-hydrogen]",
+    "summary": "feat(audio): câbler les sons de télégraphe du Grand-duc [full-lite-helium]",
     "tags": [
       "aidp/ticket",
       "aidp/ticket/todo",

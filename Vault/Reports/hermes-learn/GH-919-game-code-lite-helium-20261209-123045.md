@@ -1,11 +1,11 @@
 ---
 key: GH-919
-flow: game-code-lite-hydrogen
+flow: game-code-lite-helium
 status: done
 run_id: 20261209-105805-34b4
 ---
 
-# Rétrospective — GH-919 (game-code-lite-hydrogen)
+# Rétrospective — GH-919 (game-code-lite-helium)
 
 ## Résultat
 Flow terminé avec statut `done`. PR draft #923 créée.
