@@ -113,6 +113,7 @@ fn index() -> StaticFile {
         cache_control: CACHE_REVALIDATE,
         content_encoding: None,
         content_disposition: None,
+        content_security_policy: None,
     }
 }
 

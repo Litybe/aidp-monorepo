@@ -42,6 +42,7 @@ pub mod launch_defaults;
 pub mod launch_gates;
 pub mod launcher;
 pub mod legacy_archive;
+pub mod local_view;
 pub mod manual_run;
 pub mod mcp_configurations;
 pub mod mcp_servers;
