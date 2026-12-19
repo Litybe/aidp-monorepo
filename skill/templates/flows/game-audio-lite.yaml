@@ -1,5 +1,5 @@
 # Lite game audio development lane: audio asset issue (music, music loop, sound effect) to merged PR.
-# Claim, worktree, branch, `audio-produce-lite-hydrogen`, ONE `audio-review-fix-lite-sonnet` (fix_from: review;
+# Claim, worktree, branch, `audio-produce-lite-helium`, ONE `audio-review-fix-lite-sonnet` (fix_from: review;
 # blocking findings only), ready (`gh.pr_ready`), CI checks (`pr.checks` wait), `merge-review-lite-sonnet` (advice only,
 # posted on PR), `awaiting-merge`, approvals policy or human ear-check merge approval, `merge_loop` (merge-conflict / gh.merge),
 # `done`, `clean`. No Unity test lane.
@@ -19,7 +19,7 @@ steps:
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
   - id: produce
     kind: pipeline
-    use: audio-produce-lite-hydrogen
+    use: audio-produce-lite-helium
     phase: Réalisation
     pushes: true
   - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }

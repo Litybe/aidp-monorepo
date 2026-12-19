@@ -3450,7 +3450,7 @@ The models a new session of provider `id` may pick, each with the efforts it acc
 takes none) and the one a picker selects first. `404 {"error": "provider not found"}` for an unknown id.
 
 ```json
-{ "models": [ { "id": "gemini-4-hydrogen", "label": "gemini-4-hydrogen", "efforts": ["low", "medium", "high"], "defaultEffort": "medium" } ] }
+{ "models": [ { "id": "gemini-helium", "label": "gemini-helium", "efforts": ["low", "medium", "high"], "defaultEffort": "medium" } ] }
 ```
 
 The provider builds the list (see [providers.md](providers.md#model-catalog)); Desk and Studio send the

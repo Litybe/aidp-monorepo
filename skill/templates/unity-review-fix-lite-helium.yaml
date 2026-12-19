@@ -1,7 +1,7 @@
 version: 5
-id: unity-review-fix-lite-hydrogen
+id: unity-review-fix-lite-helium
 description: >
-  Benchmark variant (orchestrator Gemini 4 hydrogen): provider `hermes-agy`, tier `medium`. Single stage `executor` that
+  Benchmark variant (orchestrator Gemini 4 helium): provider `hermes-agy`, tier `medium`. Single stage `executor` that
   Single stage `executor` that fixes ONLY what is BLOCKING (it breaks a CA-n, a test, the compilation or a blocking project rule).
   `fix_from: review` (default): review the branch diff against the checklist and the issue, fix the blocking findings, minor ones are
   listed and never fixed, no blocking finding is `clean` (no commit); verify with EditMode, push, comment the PR. `fix_from: test`: fix only

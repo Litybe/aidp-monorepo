@@ -1,4 +1,4 @@
-# Lite art bug flow: fix/ branch from parent feat/, art-produce-lite-hydrogen, art-review-fix-lite-sonnet, art-meta, merge into parent, issue_close.
+# Lite art bug flow: fix/ branch from parent feat/, art-produce-lite-helium, art-review-fix-lite-sonnet, art-meta, merge into parent, issue_close.
 id: game-bug-art-lite
 version: 1
 inputs:
@@ -12,7 +12,7 @@ steps:
   - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
   - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
-  - { id: produce, kind: pipeline, use: art-produce-lite-hydrogen, phase: Réalisation, pushes: true }
+  - { id: produce, kind: pipeline, use: art-produce-lite-helium, phase: Réalisation, pushes: true }
   - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
   - { id: review_fix, kind: pipeline, use: art-review-fix-lite-sonnet, phase: Revue, pushes: true, with: { fix_from: review } }
   - id: review_fix_comment

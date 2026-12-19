@@ -1,7 +1,7 @@
 version: 5
-id: map-produce-lite-hydrogen
+id: map-produce-lite-helium
 description: >
-  Lite single-stage variant (Hydrogen): provider `hermes-agy`, tier `medium`.
+  Lite single-stage variant (Helium): provider `hermes-agy`, tier `medium`.
   Gamedev route `map`, produce step: turns a GitHub map issue or prompt into a
   draft PR with the LDtk map and world_graph.json (graph first, geometry second).
   Outputs read by the flow: result.json {pr, branch, summary}, mirrored in signals.

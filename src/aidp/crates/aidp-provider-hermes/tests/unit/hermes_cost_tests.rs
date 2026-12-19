@@ -10,7 +10,7 @@ const SCHEMA: &str =
     billing_provider TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, \
     cache_write_tokens INTEGER, reasoning_tokens INTEGER, estimated_cost_usd REAL)";
 const ROWS: &str = "INSERT INTO sessions VALUES \
-    ('root', NULL, 'gemini-4-hydrogen-medium', 'antigravity-subscription-directsdk', 1000000, 100000, 2000000, 0, 0, 0.0), \
+    ('root', NULL, 'gemini-helium-medium', 'antigravity-subscription-directsdk', 1000000, 100000, 2000000, 0, 0, 0.0), \
     ('child-claude', 'root', 'claude-sonnet-5-5', 'anthropic', 100, 50, 1000, 10, 5, 0.25), \
     ('grandchild-free', 'child-claude', 'auto:smart', 'freellm', 9000, 600, 70000, 0, 0, 0.0), \
     ('other', NULL, 'claude-sonnet-5-5', 'anthropic', 7, 7, 7, 7, 7, 9.0)";
@@ -22,7 +22,7 @@ fn prices() -> BTreeMap<String, ModelPrice> {
         cache_read: Some(0.075),
         cache_write: None,
     };
-    BTreeMap::from([("gemini-4-hydrogen".to_string(), price)])
+    BTreeMap::from([("gemini-helium".to_string(), price)])
 }
 
 #[test]
@@ -40,8 +40,8 @@ fn the_tree_cost_sums_priced_estimated_and_free_sessions() {
     assert_eq!(usage.output, 100_650);
     assert_eq!(usage.cache_read, 2_071_000);
     assert_eq!(usage.cache_creation, 10);
-    let hydrogen = 1.5 + 0.75 + 0.15;
-    assert!((cost - (hydrogen + 0.25)).abs() < 1e-9, "{cost}");
+    let helium = 1.5 + 0.75 + 0.15;
+    assert!((cost - (helium + 0.25)).abs() < 1e-9, "{cost}");
 }
 
 #[test]
