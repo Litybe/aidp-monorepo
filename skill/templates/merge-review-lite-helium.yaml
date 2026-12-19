@@ -1,5 +1,5 @@
 version: 5
-id: merge-review-lite-hydrogen
+id: merge-review-lite-helium
 description: >
   Advice before the merge: can the PR of a ticket be merged automatically, with
   nobody reading it afterwards? One round, read only, on the head commit.

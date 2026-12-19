@@ -1,5 +1,5 @@
 version: 5
-id: art-headless-lite-hydrogen
+id: art-headless-lite-helium
 description: >
   Single-stage lite headless art test pipeline (provider `hermes-agy`, model `medium`).
   Verifies pixel art assets of a PR without Unity Editor (Aseprite MCP lint/inspect/unity_validate,

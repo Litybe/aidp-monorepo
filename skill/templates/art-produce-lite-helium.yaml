@@ -1,5 +1,5 @@
 version: 5
-id: art-produce-lite-hydrogen
+id: art-produce-lite-helium
 description: >
   Single-stage lite art produce pipeline (provider `hermes-agy`, model `medium`).
   Produces a pixel art asset from a GitHub issue or prompt: brief, Pixellab v3

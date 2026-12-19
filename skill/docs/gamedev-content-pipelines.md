@@ -4,10 +4,10 @@ Templates `version: 5` (lite `*-lite-*` en production, anciens multi-stages arch
 
 | Route | Produire | Revue / Correction | Test |
 |---|---|---|---|
-| `art` | `art-produce-lite-hydrogen` | `art-review-fix-lite-sonnet` | `art-headless-lite-hydrogen` |
-| `map` | `map-produce-lite-hydrogen` | `map-review-fix-lite-sonnet` | `map-headless-lite-hydrogen` |
-| `audio` | `audio-produce-lite-hydrogen` | `audio-review-fix-lite-sonnet` | aucun |
-| `doc` | `doc-write-lite-sonnet` | `doc-review-fix-lite-hydrogen` | aucun (pas d'éditeur Unity) |
+| `art` | `art-produce-lite-helium` | `art-review-fix-lite-sonnet` | `art-headless-lite-helium` |
+| `map` | `map-produce-lite-helium` | `map-review-fix-lite-sonnet` | `map-headless-lite-helium` |
+| `audio` | `audio-produce-lite-helium` | `audio-review-fix-lite-sonnet` | aucun |
+| `doc` | `doc-write-lite-sonnet` | `doc-review-fix-lite-helium` | aucun (pas d'éditeur Unity) |
 
 ## Sorties lues par les flows (contrats C4 et C9)
 
@@ -18,9 +18,9 @@ valeurs dans les `signals` de son enveloppe. Le daemon expose chaque clé de `re
 
 | Pipeline | Stage | `result.json` (champs) |
 |---|---|---|
-| `art-produce-lite-hydrogen`, `map-produce-lite-hydrogen`, `audio-produce-lite-hydrogen`, `doc-write-lite-sonnet` | `executor` | `pr` (numéro), `branch`, `summary` |
+| `art-produce-lite-helium`, `map-produce-lite-helium`, `audio-produce-lite-helium`, `doc-write-lite-sonnet` | `executor` | `pr` (numéro), `branch`, `summary` |
 | `*-review-fix-lite-*` | `executor` | `verdict` (`clean`, `fixed` ou `blocked`), `pr`, `branch`, `pushed`, `findings`, `fixed`, `open`, `summary` |
-| `art-headless-lite-hydrogen`, `map-headless-lite-hydrogen` | `executor` | `passed` (booléen), `report` (+ `pr`, `failed`, `blocked`) |
+| `art-headless-lite-helium`, `map-headless-lite-helium` | `executor` | `passed` (booléen), `report` (+ `pr`, `failed`, `blocked`) |
 
 Fichiers conservés : `pr.json` (`pr`, `branch`, `summary`, `url`, …), `verdict.json` (`fix_needed`,
 `blocking`, `next`, …), `findings.json` (`findings`, `fix_needed`, `criteria`), `review.md`
@@ -31,7 +31,7 @@ Ids de stage (C5) : `prepare`, `brief`, `generate`, `generate_reference`, `gener
 `rooms`, `write`, `review`, `verdict`, `report`. La politique de modèles du daemon (T5) remplace
 le modèle écrit dans le template ; les valeurs écrites sont les défauts.
 
-## art-produce-lite-hydrogen (legacy : templates/legacy/art-produce.yaml)
+## art-produce-lite-helium (legacy : templates/legacy/art-produce.yaml)
 
 Paliers de modele : `low` (type Haiku), `medium` (Sonnet), `high` (Opus), `fabulous` (Fable). Dans cette section, haiku/sonnet/opus se lisent low/medium/high ; chaque provider les mappe sur ses propres modeles dans `~/.aidp/config.json` `providers.<id>.models` (editable dans les reglages Studio/Desk).
 
@@ -60,7 +60,7 @@ la PR dans le dossier de stage) → `review` (sonnet, `pixel-reviewer` : `sprite
 sans mipmap, compression none, conformité au brief et à la palette, défauts IA) → `verdict` (haiku).
 Entrées : `issue`, `pr`, `palette`. Sorties : `findings.json`, `review.md`, `verdict.json`, `result.json`.
 
-## art-headless-lite-hydrogen (legacy : templates/legacy/art-import.yaml)
+## art-headless-lite-helium (legacy : templates/legacy/art-import.yaml)
 
 Test Unity d'un asset. `prepare` (haiku) → `import` (sonnet : compile gate C1, `.meta` vérifiés et
 corrigés par le MCP Unity si l'importeur ne les applique pas, sprite placé dans une scène de test
@@ -69,7 +69,7 @@ console propre) → `report` (haiku). Entrées : `issue`, `pr`, `scene`. Sorties
 `result.json`, `report.md`. Éditeur absent ou MCP muet : `blocked: unity-mcp`. Le verrou
 `unity-editor` (C3) est porté par l'étape du flow, pas par le template.
 
-## map-produce-lite-hydrogen (legacy : templates/legacy/map-produce.yaml)
+## map-produce-lite-helium (legacy : templates/legacy/map-produce.yaml)
 
 Suit `map-create`. `prepare` (haiku : issue, BIBLE par index, état de départ, branche
 `map/<n>-<slug>`) → `graph` (opus, `map-world-design` : `world_graph.json` étendu,
@@ -91,7 +91,7 @@ softlock, verrous vus avant leur clé), sauts calibrés sur le mouvement du joue
 cellules), cohérence BIBLE (règle `04_regle_de_conflit`). Puis les critères de l'issue. Sorties :
 `findings.json`, `review.md`, `verdict.json`.
 
-## map-headless-lite-hydrogen (legacy : templates/legacy/map-test.yaml)
+## map-headless-lite-helium (legacy : templates/legacy/map-test.yaml)
 
 `prepare` (haiku : salles touchées, chemins critiques calculés depuis `world_graph.json` en
 respectant `requiert`, sondes et commandes du jeu) → `import` (sonnet : compile gate C1, réimport du
@@ -102,7 +102,7 @@ commit et push des seuls fichiers de scénario). Une sonde ou commande absente d
 testable » et fait échouer `passed` si elle couvre un critère. Entrées : `issue`, `pr`, `scene`,
 `ldtk_file`, `graph_file`.
 
-## doc-write-lite-sonnet et doc-review-fix-lite-hydrogen (legacy : templates/legacy/doc-*.yaml)
+## doc-write-lite-sonnet et doc-review-fix-lite-helium (legacy : templates/legacy/doc-*.yaml)
 
 `doc-write` : `prepare` (haiku : plan de lecture par `00_INDEX`) → `write` (sonnet : édition de
 `.claude/BIBLE/`, `Docs/`, ROADMAP ; `01_canon` gagne, puis le document propriétaire ; une
@@ -167,11 +167,11 @@ finit `done`. Les stages de dev ne lancent ni compile gate C1 ni tests C8 (`veri
 
 | Voie de dev | Produire | Revue / correction | Fin | Voie de test (`test_flow`) | Test ⇄ correction |
 |---|---|---|---|---|---|
-| `game-full-lite-sonnet` | `unity-implement-lite-sonnet` | `unity-review-fix-lite-hydrogen` | `to-test` | `game-test-code-lite-sonnet` | `unity-test-lite-sonnet` ⇄ `unity-review-fix-lite-sonnet` |
-| `game-art-lite` | `art-produce-lite-hydrogen` | `art-review-fix-lite-sonnet` | `to-test` (+ `art-meta`) | `game-test-art-lite` | `art-headless-lite-hydrogen` ⇄ `art-review-fix-lite-sonnet` (sans éditeur, `.meta` créés par `art-meta` / `scripts/unity_meta.py`) |
-| `game-audio-lite` | `audio-produce-lite-hydrogen` (`audio-director`, `audio-producer`; copier `agents/audio-*.md` dans `~/.claude/agents` comme `pixel-*`) | `audio-review-fix-lite-sonnet` | merge | aucun | aucun |
-| `game-map-lite` | `map-produce-lite-hydrogen` | `map-review-fix-lite-sonnet` | `to-test` | `game-test-map-lite` | `map-headless-lite-hydrogen` ⇄ `map-review-fix-lite-sonnet` (sans éditeur) |
-| `game-doc-lite` | `doc-write-lite-sonnet` | `doc-review-fix-lite-hydrogen` | merge | aucun | aucun |
+| `game-full-lite-sonnet` | `unity-implement-lite-sonnet` | `unity-review-fix-lite-helium` | `to-test` | `game-test-code-lite-sonnet` | `unity-test-lite-sonnet` ⇄ `unity-review-fix-lite-sonnet` |
+| `game-art-lite` | `art-produce-lite-helium` | `art-review-fix-lite-sonnet` | `to-test` (+ `art-meta`) | `game-test-art-lite` | `art-headless-lite-helium` ⇄ `art-review-fix-lite-sonnet` (sans éditeur, `.meta` créés par `art-meta` / `scripts/unity_meta.py`) |
+| `game-audio-lite` | `audio-produce-lite-helium` (`audio-director`, `audio-producer`; copier `agents/audio-*.md` dans `~/.claude/agents` comme `pixel-*`) | `audio-review-fix-lite-sonnet` | merge | aucun | aucun |
+| `game-map-lite` | `map-produce-lite-helium` | `map-review-fix-lite-sonnet` | `to-test` | `game-test-map-lite` | `map-headless-lite-helium` ⇄ `map-review-fix-lite-sonnet` (sans éditeur) |
+| `game-doc-lite` | `doc-write-lite-sonnet` | `doc-review-fix-lite-helium` | merge | aucun | aucun |
 
 Boucle épuisée : l'`until` de chaque boucle s'arrête aussi à `settings.max_*_rounds` (une boucle arrêtée par `max` seul escalade le run aussitôt et rien ne s'exécute après), puis label `aidp:blocked` et `fail` avec `kind: business` : le run finit `escalated` (sans `kind`, `failed`). Le dernier tour `need-fix` est corrigé mais pas re-revu : issue bloquée, un humain regarde. Le daemon passe `issue`, `track` et `route` aux pipelines (ticket GitHub) : aucun `with: { issue }` dans les flows. Le verrou (C3) est tenu par le run (`workspace: project`), jamais par le template. Les labels sont
 posés par `gh.issue_label`, les rapports par `gh.issue_comment` avec `cost_footer: true`.
@@ -202,7 +202,7 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
 - **Notes de connaissance** : les mêmes stages écrivent aussi `knowledge-proposals.json` (5 au plus :
   `action` add|update|supersede, `domain`, `scope` global|project, `slug`, `title`, `body` en sections
   `##` de 8000 caractères au plus, `tags`, `agents`, `importance`, `target` pour update et supersede,
-  `evidence`), et les stages de production (`unity-implement-lite-sonnet`, `art-produce-lite-hydrogen`, `map-produce-lite-hydrogen`, `audio-produce-lite-hydrogen`, `doc-write-lite-sonnet`)
+  `evidence`), et les stages de production (`unity-implement-lite-sonnet`, `art-produce-lite-helium`, `map-produce-lite-helium`, `audio-produce-lite-helium`, `doc-write-lite-sonnet`)
   seulement si le run a établi quelque chose de nouveau (sinon liste vide). À proposer : un patron
   Unity/C# adopté, une règle de pixel art ou d'animation validée en revue, une règle de level design ou
   de salle, une décision de mécanique, un piège d'outil. À ne pas proposer : ce que le code ou git

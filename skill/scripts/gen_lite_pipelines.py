@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generator for single-stage `*-lite-<variant>` pipelines and flows.
 
-Active variants are `sonnet` and `hydrogen` (opus/free and multi-stage originals are archived
+Active variants are `sonnet` and `helium` (opus/free and multi-stage originals are archived
 under `templates/legacy/`). All remaining active lite pipelines and flows are hand-edited
 (`HAND_EDITED`) so running this script never overwrites them or recreates archived files.
 
@@ -14,19 +14,19 @@ TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
 VARIANTS = {
     "sonnet": ("hermes-claude", "medium", "orchestrator Sonnet"),
-    "hydrogen": ("hermes-agy", "medium", "orchestrator Gemini 4 hydrogen"),
+    "helium": ("hermes-agy", "medium", "orchestrator Gemini 4 helium"),
 }
 
 HAND_EDITED = {
     "unity-implement-lite-sonnet",
     "unity-test-lite-sonnet",
     "unity-test-and-fix-lite-sonnet",
-    "unity-review-fix-lite-hydrogen",
+    "unity-review-fix-lite-helium",
     "unity-review-fix-lite-sonnet",
-    "merge-review-lite-hydrogen",
+    "merge-review-lite-helium",
     "merge-review-lite-sonnet",
     "doc-write-lite-sonnet",
-    "doc-review-fix-lite-hydrogen",
+    "doc-review-fix-lite-helium",
     "flows/game-full-lite-sonnet",
     "flows/game-test-code-lite-sonnet",
     "flows/game-bug-code-lite-sonnet",

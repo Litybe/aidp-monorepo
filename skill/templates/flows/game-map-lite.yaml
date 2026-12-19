@@ -1,4 +1,4 @@
-# Lite map dev/review flow: Hydrogen for produce (`map-produce-lite-hydrogen`), Sonnet for review-fix (`map-review-fix-lite-sonnet`).
+# Lite map dev/review flow: Helium for produce (`map-produce-lite-helium`), Sonnet for review-fix (`map-review-fix-lite-sonnet`).
 # Claim, worktree, branch, map-produce, map-review-fix (fix_from: review), comment, then `to-test` and clean.
 # Verdict not `clean` nor `fixed`: label `blocked`, run `escalated`.
 id: game-map-lite
@@ -11,7 +11,7 @@ steps:
   - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
   - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
-  - { id: produce, kind: pipeline, use: map-produce-lite-hydrogen, phase: Réalisation, pushes: true }
+  - { id: produce, kind: pipeline, use: map-produce-lite-helium, phase: Réalisation, pushes: true }
   - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
   - { id: review_fix, kind: pipeline, use: map-review-fix-lite-sonnet, phase: Revue, pushes: true, with: { fix_from: review } }
   - id: review_fix_comment
