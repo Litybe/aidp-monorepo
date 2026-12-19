@@ -97,6 +97,7 @@ pub fn read_session_file(
         cache_control: CACHE_REVALIDATE,
         content_encoding: None,
         content_disposition: download.then(|| attachment_disposition(&path)),
+        content_security_policy: None,
     })
 }
 

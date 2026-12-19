@@ -9,10 +9,16 @@ import { SBTN_ICON } from '../../components/ui/classes'
  * Browser tab of the session panel. In Desk a child webview of the window is laid over the box (no `X-Frame-Options`
  * limit); elsewhere an iframe, which many sites refuse, with the external link as the way out.
  */
-export function SessionBrowserPane() {
-  const [url, setUrl] = useState(DEFAULT_ADDRESS)
-  const [draft, setDraft] = useState(DEFAULT_ADDRESS)
+export function SessionBrowserPane({ target = null }: { target?: { url: string; n: number } | null }) {
+  const [url, setUrl] = useState(target?.url ?? DEFAULT_ADDRESS)
+  const [draft, setDraft] = useState(target?.url ?? DEFAULT_ADDRESS)
   const [reloads, setReloads] = useState(0)
+  const [seen, setSeen] = useState(target?.n ?? 0)
+  if (target && target.n !== seen) {
+    setSeen(target.n)
+    setUrl(target.url)
+    setDraft(target.url)
+  }
   const box = useRef<HTMLDivElement>(null)
   const urlRef = useRef(url)
 
@@ -62,7 +68,7 @@ export function SessionBrowserPane() {
         </button>
       </form>
       <div ref={box} className="min-h-0 flex-1">
-        {IS_DESK ? null : <iframe key={`${url}#${reloads}`} title="Navigateur" src={url} sandbox="allow-scripts allow-forms allow-popups allow-same-origin" className="size-full border-0 bg-white" />}
+        {IS_DESK ? null : <iframe key={`${url}#${reloads}`} title="Navigateur" src={url} sandbox={url.includes('/api/local-view/') ? 'allow-scripts allow-forms allow-popups' : 'allow-scripts allow-forms allow-popups allow-same-origin'} className="size-full border-0 bg-white" />}
       </div>
       {IS_DESK ? null : <p className="shrink-0 border-t border-line px-2 py-1 text-[11px] text-ink-faint">Hors AIDP Desk, beaucoup de sites refusent l'affichage intégré : utilisez « Ouvrir dans le navigateur ».</p>}
     </div>
