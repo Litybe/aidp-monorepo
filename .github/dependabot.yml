@@ -8,6 +8,12 @@ updates:
       cargo-src-aidp:
         patterns: ["*"]
         update-types: [minor, patch]
+    # crates/aidp-workspace-hack généré par cargo-hakari; majeures syn/getrandom pilotées par les deps amont
+    ignore:
+      - dependency-name: "syn"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "getrandom"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: cargo
     directory: "/src/aidp-android/src-tauri"
     schedule: { interval: weekly }
