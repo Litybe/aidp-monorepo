@@ -3,8 +3,8 @@ use SessionEffect::{KillAgent, NotifyEnded, SpawnAgent};
 use SessionEvent as E;
 
 const FINAL: [SessionStatus; 4] = [Done, Failed, Cancelled, Orphaned];
-const LIVE: [SessionStatus; 3] = [Starting, Running, WaitingUser];
-const EVENTS: [SessionEvent; 10] = [
+const LIVE: [SessionStatus; 4] = [Starting, Running, WaitingUser, Idle];
+const EVENTS: [SessionEvent; 12] = [
     E::Launch,
     E::Started,
     E::QuestionAsked,
@@ -15,6 +15,8 @@ const EVENTS: [SessionEvent; 10] = [
     E::DaemonRestarted { resumable: false },
     E::LaunchFailed,
     E::TurnCompleted,
+    E::TurnEnded,
+    E::MessageSent,
 ];
 
 fn state(status: SessionStatus, resumed: bool) -> SessionMachineState {
@@ -29,6 +31,10 @@ fn every_listed_transition_matches_the_table() {
         (Running, E::QuestionAsked, WaitingUser, vec![]),
         (WaitingUser, E::QuestionAnswered, Running, vec![]),
         (WaitingUser, E::QuestionAsked, WaitingUser, vec![]),
+        (Running, E::TurnEnded, Idle, vec![]),
+        (Idle, E::TurnEnded, Idle, vec![]),
+        (Idle, E::MessageSent, Running, vec![]),
+        (Idle, E::QuestionAsked, WaitingUser, vec![]),
         (Cancelling, E::Cancel, Cancelling, vec![KillAgent]),
         (
             Cancelling,
@@ -132,7 +138,7 @@ fn second_resumable_restart_orphans() {
 #[test]
 fn cancelling_is_live_and_not_final_and_rejects_other_events() {
     assert!(Cancelling.is_live() && !Cancelling.is_final());
-    assert!(Starting.is_live() && Running.is_live() && WaitingUser.is_live());
+    assert!(Starting.is_live() && Running.is_live() && WaitingUser.is_live() && Idle.is_live());
     for status in [Queued, Done, Failed, Cancelled, Orphaned] {
         assert!(!status.is_live(), "{status:?}");
     }
@@ -147,7 +153,7 @@ fn cancelling_is_live_and_not_final_and_rejects_other_events() {
 
 #[test]
 fn a_completed_turn_clears_the_resumed_guard_of_a_running_session() {
-    for status in [Running, WaitingUser] {
+    for status in [Running, WaitingUser, Idle] {
         assert_eq!(
             SessionMachine::advance(state(status, true), E::TurnCompleted),
             Ok((state(status, false), vec![])),

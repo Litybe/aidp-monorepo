@@ -420,14 +420,20 @@ describe('SessionPage', () => {
 
 describe('session status helpers', () => {
   it('splits live from final, new statuses included', () => {
-    for (const status of ['starting', 'running', 'waiting_user', 'cancelling']) expect([status, isLive(status), isFinal(status)]).toEqual([status, true, false])
+    for (const status of ['starting', 'running', 'waiting_user', 'cancelling', 'idle']) expect([status, isLive(status), isFinal(status)]).toEqual([status, true, false])
     for (const status of ['done', 'failed', 'cancelled', 'orphaned']) expect([status, isLive(status), isFinal(status)]).toEqual([status, false, true])
     expect([isLive('queued'), isFinal('queued'), isLive(undefined)]).toEqual([false, false, false])
   })
 
   it('labels the new statuses', () => {
-    render(<>{['starting', 'waiting_user', 'cancelling'].map((status) => <SessionStatusPill key={status} status={status} />)}</>)
-    for (const label of ['Démarrage', 'En attente de réponse', 'Annulation…']) expect(screen.getByText(label)).toBeInTheDocument()
+    render(<>{['starting', 'waiting_user', 'cancelling', 'idle'].map((status) => <SessionStatusPill key={status} status={status} />)}</>)
+    for (const label of ['Démarrage', 'En attente de réponse', 'Annulation…', 'Inactif']) expect(screen.getByText(label)).toBeInTheDocument()
+  })
+
+  it('keeps an idle session in the active bucket, apart from « À répondre »', () => {
+    const chat = (id: string, status: string): SessionInfo => ({ id, status, startedAt: '2026-11-06T10:00:00Z' })
+    const items = buildSessionList([chat('a', 'idle'), chat('b', 'waiting_user')], [], new Map())
+    expect(Object.fromEntries(items.map((item) => [item.id, item.bucket]))).toEqual({ a: 'active', b: 'input' })
   })
 
   it('reads the new statuses in liveness', () => {

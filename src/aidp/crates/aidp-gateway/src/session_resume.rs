@@ -25,7 +25,10 @@ pub fn relaunch_request(
 ) -> Option<Value> {
     if !matches!(
         record.status,
-        SessionStatus::Starting | SessionStatus::Running | SessionStatus::WaitingUser
+        SessionStatus::Starting
+            | SessionStatus::Running
+            | SessionStatus::WaitingUser
+            | SessionStatus::Idle
     ) {
         return None;
     }

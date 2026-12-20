@@ -60,6 +60,9 @@ export function subagentRows(lines: readonly StreamLine[], activity: SessionActi
   return rows
 }
 
+/** The sub-agents the tabs show: only those still running (finished ones stay visible in the feed). `blocked` is a finished sub-agent whose result says it was blocked, so it is not kept. */
+export const runningSubagentRows = (rows: readonly SubagentRow[]): SubagentRow[] => rows.filter((row) => row.state === 'running')
+
 const normalizePath = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 
 /** Same label, or one is the start of the other (a goal cut at a different length). */
