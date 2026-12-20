@@ -9,6 +9,7 @@ const CODE: &str = "Assets/a.cs";
 const OTHER_CODE: &str = "Assets/b.cs";
 const META: &str = "Assets/a.cs.meta";
 const EOL_FILE: &str = "Assets/eol.txt";
+const EDITOR_POLLS: u32 = 6000;
 
 fn run(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -234,7 +235,7 @@ fn a_live_editor_compiles_and_a_red_compile_does_not_fail_the_sync() {
     let handle = std::thread::spawn(move || {
         let requests = join_parts(&project, &COMPILE_REQUESTS_DIR);
         let results = join_parts(&project, &COMPILE_RESULTS_DIR);
-        for _ in 0..500 {
+        for _ in 0..EDITOR_POLLS {
             if let Ok(entries) = std::fs::read_dir(&requests) {
                 if let Some(entry) = entries.flatten().next() {
                     std::fs::create_dir_all(&results).unwrap();

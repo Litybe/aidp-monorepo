@@ -191,7 +191,7 @@ fn get_on_an_empty_home_lists_claude_and_the_default_matrix() {
     let (status, view) = daemon.get(PROVIDERS_PATH);
     assert_eq!(status, STATUS_OK);
     assert_eq!(view["default"], Value::Null);
-    assert_eq!(view["tiers"], json!(["fable", "opus", "sonnet", "haiku"]));
+    assert_eq!(view["tiers"], json!(["low", "medium", "high", "fabulous"]));
     assert_eq!(
         view["runners"],
         json!(["claude", "gemini", "antigravity", "hermes"])
@@ -988,7 +988,7 @@ fn a_remote_peer_cannot_change_what_runs_or_with_which_environment() {
     body["routing"]["default"] = json!(["gemini", "claude"]);
     assert!(replace(&manager, &bus, &body, false).is_ok());
     let after: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(after["providers"]["free"]["models"]["sonnet"], "auto:cheap");
+    assert_eq!(after["providers"]["free"]["models"]["medium"], "auto:cheap");
     assert_eq!(after["routing"]["default"], json!(["gemini", "claude"]));
 }
 

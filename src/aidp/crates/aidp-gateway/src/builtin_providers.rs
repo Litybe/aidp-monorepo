@@ -132,6 +132,18 @@ pub fn production_runner() -> Arc<dyn ProcessRunner> {
     Arc::new(ClaudeProcessRunner)
 }
 
+/// The model map of the Hermes configuration, empty when it cannot be read.
+pub fn hermes_model_map() -> Vec<aidp_provider_hermes::hermes_config::MapOption> {
+    aidp_provider_hermes::hermes_config::parse_model_map(
+        &aidp_provider_hermes::hermes_config::read_config().unwrap_or_default(),
+    )
+}
+
+/// The text of a Hermes sub-agent transcript, `None` when it is missing.
+pub fn hermes_transcript(requested: &str) -> Option<String> {
+    aidp_provider_hermes::hermes_config::read_transcript(requested)
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/claude_argv_golden_tests.rs"]
 mod claude_argv_golden_tests;
