@@ -134,6 +134,8 @@ impl SessionManager {
             }
             // Persisted only after a successful send: no ghost message on error.
             self.push_event(id, &live, serde_json::to_value(event)?);
+            let _ = self.transition_best_effort(id, SessionEvent::MessageSent, |_| {});
+            self.emit_updated(id);
             if !inline.is_empty() {
                 self.push_images(id, &live, None, None, &inline, "");
             }

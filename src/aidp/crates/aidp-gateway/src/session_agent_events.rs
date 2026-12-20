@@ -330,6 +330,9 @@ impl SessionManager {
                 if relaunched && !is_error {
                     let _ = self.transition_best_effort(id, SessionEvent::TurnCompleted, |_| {});
                 }
+                if !auto_close {
+                    let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
+                }
                 self.push_event(
                     id,
                     live,

@@ -3730,6 +3730,7 @@ fn route(
                 None,
                 Some(SessionStatus::Running),
                 Some(SessionStatus::WaitingUser),
+                Some(SessionStatus::Idle),
             ] {
                 for record in visible_sessions(app, status, None, None, 200) {
                     if !records
@@ -3790,6 +3791,7 @@ fn route(
                 None,
                 Some(SessionStatus::Running),
                 Some(SessionStatus::WaitingUser),
+                Some(SessionStatus::Idle),
             ] {
                 for record in visible_sessions(app, status, None, None, want) {
                     if !records
