@@ -1,7 +1,11 @@
 use super::*;
-use crate::models::constants::limits::{TEXT_MAX_CHARS, TITLE_MAX_CHARS};
+use crate::models::constants::limits::{
+    MAX_ACTIVE_MEMORIES_PER_PROJECT, TEXT_MAX_CHARS, TITLE_MAX_CHARS,
+};
 use crate::models::constants::proposal_fields::TRUNCATION_MARK;
+use crate::models::enums::MemoryKind;
 use crate::models::enums::Route;
+use crate::models::new_memory::NewMemory;
 use crate::store::MemoryStore;
 
 const PROJECT: &str = "pixelhood";
@@ -51,7 +55,7 @@ fn proposal_json(count: usize) -> String {
 fn confident_proposals_are_active_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("memory-proposals.json");
-    std::fs::write(&file, proposal_json(3)).unwrap();
+    std::fs::write(&file, proposal_json(2).replace("0.8", "0.9")).unwrap();
     let store = MemoryStore::open_in_memory().unwrap();
     let manager = MemoryManager::new(&store);
     let report = manager.ingest(PROJECT, &file).unwrap();
@@ -62,7 +66,7 @@ fn confident_proposals_are_active_at_once() {
             report.deduplicated,
             report.activated
         ),
-        (1, 3, 0, 3)
+        (1, 2, 0, 2)
     );
     assert!(report.rejected.is_empty());
     let all = manager.list(PROJECT, &Default::default()).unwrap();
@@ -82,20 +86,74 @@ fn an_unsure_proposal_stays_proposed() {
 }
 
 #[test]
-fn more_than_five_proposals_is_refused_entirely() {
+fn only_the_two_most_confident_proposals_are_kept() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("memory-proposals.json");
-    std::fs::write(&file, proposal_json(6)).unwrap();
+    let mut json = proposal_json(4);
+    for (title, confidence) in [(TOPICS[1].0, "0.95"), (TOPICS[3].0, "0.85")] {
+        let start = json.find(title).unwrap();
+        let end = start + json[start..].find("\"confidence\":0.8").unwrap();
+        json.replace_range(end..end + 16, &format!("\"confidence\":{confidence}"));
+    }
+    std::fs::write(&file, json).unwrap();
     let store = MemoryStore::open_in_memory().unwrap();
     let manager = MemoryManager::new(&store);
     let report = manager.ingest(PROJECT, &file).unwrap();
-    assert_eq!(report.created, 0);
-    assert_eq!(report.rejected.len(), 1);
-    assert!(report.rejected[0].reason.contains("at most 5"));
-    assert!(manager
+    assert_eq!((report.created, report.rejected.len()), (2, 0));
+    let mut titles: Vec<String> = manager
         .list(PROJECT, &Default::default())
         .unwrap()
-        .is_empty());
+        .into_iter()
+        .map(|memory| memory.title)
+        .collect();
+    titles.sort();
+    let mut expected = vec![TOPICS[1].0.to_string(), TOPICS[3].0.to_string()];
+    expected.sort();
+    assert_eq!(titles, expected);
+}
+
+#[test]
+fn an_automatic_proposal_needs_ninety_percent_to_be_active() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MemoryStore::open_in_memory().unwrap();
+    let manager = MemoryManager::new(&store);
+    for (n, confidence) in ["0.7", "0.9"].into_iter().enumerate() {
+        let file = dir.path().join(format!("memory-proposals-{n}.json"));
+        let json = proposal_json(1)
+            .replace("GH-0", &format!("GH-{n}"))
+            .replace("Rigidbody", &format!("Rigidbody{n}"))
+            .replace("0.8", confidence);
+        std::fs::write(&file, json).unwrap();
+        assert_eq!(manager.ingest(PROJECT, &file).unwrap().activated, n);
+    }
+}
+
+#[test]
+fn the_automatic_activation_stops_at_the_active_cap() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let manager = MemoryManager::new(&store);
+    for number in 0..MAX_ACTIVE_MEMORIES_PER_PROJECT {
+        let mut new = NewMemory::proposal(
+            PROJECT,
+            MemoryKind::Lesson,
+            format!("Titre unique numero {number} zzz{number}"),
+            format!("Texte distinct {number} qqq{number}"),
+        );
+        new.status = MemoryStatus::Active;
+        manager.add(new).unwrap();
+    }
+    let file = tempfile::tempdir()
+        .unwrap()
+        .keep()
+        .join("memory-proposals.json");
+    std::fs::write(&file, proposal_json(1).replace("0.8", "0.95")).unwrap();
+    assert_eq!(manager.ingest(PROJECT, &file).unwrap().activated, 0);
+    let created = manager.get(PROJECT, "M-41").unwrap();
+    assert_eq!(created.status, MemoryStatus::Proposed);
+    assert_eq!(
+        manager.approve(PROJECT, "M-41").unwrap().status,
+        MemoryStatus::Active
+    );
 }
 
 #[test]
