@@ -17,7 +17,7 @@ export interface SubagentRow {
   startedAt: number | null
   /** Last tool or message of the sub-agent, when the feed carries it. */
   activity: string | null
-  /** Model (and effort) really used: the activity's while running, the `results[].route.model` of the result once done. */
+  /** Model (and effort) really used: the activity's while running, the model of the `Task N:` lines of the result once done. */
   model: string | null
 }
 
@@ -25,19 +25,11 @@ const BLOCKED = /bloqu|blocked/i
 
 const modelLabel = (model: string | null | undefined, effort: string | null | undefined): string | null => (model ? (effort ? `${model} · ${effort}` : model) : null)
 
-/** Models of a finished `delegate_task` (`results[].route.model`, else `results[].model`), deduplicated. */
+/** Models of a finished Hermes `delegate_task`, from its text lines `Task N: STATUS (MODEL, 12.3s)`, deduplicated. */
+const TASK_LINE = /^\W*Task \d+: [^(\n]*\((.+),\s*[\d.]+s\)\s*$/gm
 function resultModels(text: string): string | null {
-  try {
-    const results: unknown = (JSON.parse(text) as { results?: unknown }).results
-    if (!Array.isArray(results)) return null
-    const models = results.flatMap((r: { model?: unknown; route?: { model?: unknown } }) => {
-      const model = r?.route?.model ?? r?.model
-      return typeof model === 'string' && model ? [model] : []
-    })
-    return models.length ? [...new Set(models)].join(', ') : null
-  } catch {
-    return null
-  }
+  const models = [...text.matchAll(TASK_LINE)].map((m) => (m[1] ?? '').trim()).filter(Boolean)
+  return models.length ? [...new Set(models)].join(', ') : null
 }
 
 /** One row per sub-agent: those of the feed (`tool.role === 'agent'`), plus running ones only the activity endpoint knows. */

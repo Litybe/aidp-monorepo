@@ -22,13 +22,13 @@ describe('SubagentsStatusPanel', () => {
 
   it('shows the model of a running row (activity) and of a finished delegate (result route)', () => {
     const sa = { id: 'c', kind: 'delegate', label: 'LECTURE', startedAt: null, parentId: null, model: 'solar-mini-4-5:free', effort: null, transcriptPath: null }
-    const done = JSON.stringify({ results: [{ task_index: 0, model: 'a', route: { model: 'claude-sonnet-5-5', label: 'lecture' } }] })
+    const done = 'Delegation results: 2 tasks in 96.14s\n\n✅ Task 1: completed (claude-sonnet-5-5, 79.38s)\nrésumé\n❌ Task 2: failed (upstage/solar-mini-4-5:free, 95.82s)'
     const rows = subagentRows([agent('x', 'FINI', { text: done, isError: false })], { total: 1, background: [], subagents: [sa] })
-    expect(rows.map((r) => r.model)).toEqual(['claude-sonnet-5-5', 'solar-mini-4-5:free'])
+    expect(rows.map((r) => r.model)).toEqual(['claude-sonnet-5-5, upstage/solar-mini-4-5:free', 'solar-mini-4-5:free'])
     render(<SubagentsStatusPanel rows={rows} sessionId="s1" />)
     fireEvent.click(screen.getByRole('button', { name: /2 sous-agents/ }))
     expect(screen.getByText('solar-mini-4-5:free')).toBeInTheDocument()
-    expect(screen.getByText('claude-sonnet-5-5')).toBeInTheDocument()
+    expect(screen.getByText('claude-sonnet-5-5, upstage/solar-mini-4-5:free')).toBeInTheDocument()
   })
 
   it('reports finished and blocked tallies, and folds on header click', () => {
