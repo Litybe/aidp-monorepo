@@ -38,6 +38,10 @@ updates:
       npm-src-aidp-studio:
         patterns: ["*"]
         update-types: [minor, patch]
+    # TS 7.0 sans API JS, typescript-eslint peer <6.1.0; attendre 7.1 (PR #224 fermée)
+    ignore:
+      - dependency-name: "typescript"
+        versions: ["7.0.x"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: weekly }
