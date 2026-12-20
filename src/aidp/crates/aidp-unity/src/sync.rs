@@ -179,7 +179,11 @@ fn run_sync(request: &UnitySyncRequest, report: &mut UnitySyncReport) -> Result<
     };
     checkout_target(project, target)?;
     if git(project, &GIT_CURRENT_BRANCH)? != DETACHED_HEAD {
-        git(project, &GIT_PULL_FF_ONLY)?;
+        let remote = format!("{GIT_REMOTE_PREFIX}{target}");
+        git(
+            project,
+            &[GIT_MERGE_FF_ONLY[0], GIT_MERGE_FF_ONLY[1], &remote],
+        )?;
     }
     report.editor_refresh = request_refresh(project, request.refresh_timeout_seconds)?;
     report.passed = true;
