@@ -11,7 +11,7 @@ use aidp_agents::{
 use serde_json::Value;
 
 use crate::models::constants::hermes_usage::{
-    ANTHROPIC_PROVIDER, CREATE_NO_WINDOW, DEFAULT_GROUP_NAME, EMPTY_MESSAGE, JSON_FLAG,
+    ANTHROPIC_PROVIDER, DEFAULT_GROUP_NAME, EMPTY_MESSAGE, JSON_FLAG,
     MAX_ERROR_CHARS, PERCENT_SCALE, PROVIDER_FLAG, PROVIDER_FLAG_PREFIX, SESSION_WINDOW_LABEL,
     TIMEOUT_MESSAGE, USAGE_SUBCOMMAND, USAGE_TIMEOUT, WEEK_WINDOW_LABEL,
 };
@@ -96,7 +96,7 @@ pub fn read_usage(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(crate::models::constants::hermes_usage::CREATE_NO_WINDOW);
     }
     let spawned = command
         .arg(JSON_FLAG)
