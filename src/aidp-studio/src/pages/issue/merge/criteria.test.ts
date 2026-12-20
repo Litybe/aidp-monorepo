@@ -8,6 +8,7 @@ import {
   parseCriteria,
   parseJsonText,
   resultsFromCriteria,
+  resultsFromJson,
   resultsFromPlaytest,
   type CriterionResult,
 } from './criteria'
@@ -102,6 +103,15 @@ describe('results', () => {
     expect(isResultFile('review/findings.json')).toBe(true)
     expect(isResultFile('test/playtest.json')).toBe(true)
     expect(isResultFile('prepare/context.json')).toBe(false)
+  })
+
+  it('reads the criteria of a test result.json (EditMode proof)', () => {
+    expect(isResultFile('test/result.json')).toBe(true)
+    const proof = 'EditMode RootJawBrainTests.T3, CI run 50627074577'
+    const results = resultsFromJson({ passed: true, criteria: [{ id: 'CA-1', status: 'pass', proof }] }, 'test · result.json')
+    expect(results).toHaveLength(1)
+    expect(results[0]).toMatchObject({ id: 'CA-1', status: 'pass', proof })
+    expect(resultsFromJson({ passed: true, round: 1 }, 'test · result.json')).toEqual([])
   })
 })
 
