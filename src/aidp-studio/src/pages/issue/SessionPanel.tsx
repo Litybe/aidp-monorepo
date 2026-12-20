@@ -3,8 +3,12 @@ import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useSession } from '../../api/f1queries'
 import type { AskQuestion } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
-import { BUTTON, BUTTON_PRIMARY, BUTTON_SOFT } from '../../components/ui/classes'
+import { BUTTON_SOFT } from '../../components/ui/classes'
 import { useSessionStream } from './stream'
+
+/** Answer option: wraps and left-aligns long labels (the shared BUTTON classes are `whitespace-nowrap`). */
+const OPTION =
+  'mr-2 mb-1 inline-block min-h-11 max-w-full rounded-sm border px-3 py-1.5 text-left text-[13px] font-medium break-words [overflow-wrap:anywhere] whitespace-normal transition-colors duration-120'
 
 const KIND_STYLE = {
   user: 'text-ink-soft',
@@ -38,7 +42,7 @@ export function QuestionForm({
   }
   return (
     <form
-      className="space-y-2 rounded-card border border-accent/50 bg-accent-soft p-3"
+      className="w-full max-w-full min-w-0 space-y-2 rounded-card border border-accent/50 bg-accent-soft p-3"
       onSubmit={(event) => {
         event.preventDefault()
         reply.run({
@@ -49,8 +53,8 @@ export function QuestionForm({
       }}
     >
       {questions.map((question) => (
-        <fieldset key={question.question} className="space-y-1">
-          <legend className="text-sm font-medium text-ink">{question.question}</legend>
+        <fieldset key={question.question} className="m-0 min-w-0 space-y-1 border-0 p-0">
+          <legend className="max-w-full text-sm font-medium break-words [overflow-wrap:anywhere] text-ink">{question.question}</legend>
           {question.options?.map((option) => {
             const picked = (answers[question.question] ?? '').split(MULTI_SEP).includes(option.label)
             return (
@@ -58,7 +62,7 @@ export function QuestionForm({
                 key={option.label}
                 type="button"
                 aria-pressed={picked}
-                className={`${picked ? BUTTON_PRIMARY : BUTTON} mr-2 mb-1 min-h-11`}
+                className={`${OPTION} ${picked ? 'border-accent bg-accent text-on-accent hover:brightness-105' : 'border-line-strong bg-card text-ink hover:bg-raised'}`}
                 onClick={() => toggle(question, option.label)}
               >
                 {option.label}
@@ -67,7 +71,7 @@ export function QuestionForm({
           })}
           <input
             aria-label={`Réponse : ${question.question}`}
-            className="block w-full rounded border border-line-strong bg-card px-2 py-1 text-sm text-ink"
+            className="block w-full min-w-0 rounded border border-line-strong bg-card px-2 py-1 text-sm text-ink"
             value={answers[question.question] ?? ''}
             onChange={(event) => set(question.question, event.target.value)}
           />
