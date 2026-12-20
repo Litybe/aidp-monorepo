@@ -234,12 +234,18 @@ fn tool_input(update: &Value, name: &str) -> Value {
             .and_then(|(_, rest)| rest.split(SKILL_NAME_END).next());
         input["name"] = json!(skill);
     } else if name == DELEGATE_TOOL {
-        let tasks: Vec<Value> = text
-            .lines()
-            .filter_map(|line| line.split_once(NUMBER_SEPARATOR))
-            .filter(|(rank, _)| !rank.is_empty() && rank.bytes().all(|byte| byte.is_ascii_digit()))
-            .map(|(_, goal)| json!({"goal": goal}))
-            .collect();
+        let tasks: Vec<Value> = update["rawInput"]["tasks"]
+            .as_array()
+            .cloned()
+            .unwrap_or_else(|| {
+                text.lines()
+                    .filter_map(|line| line.split_once(NUMBER_SEPARATOR))
+                    .filter(|(rank, _)| {
+                        !rank.is_empty() && rank.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+                    .map(|(_, goal)| json!({"goal": goal}))
+                    .collect()
+            });
         input["tasks"] = json!(tasks);
     }
     input
