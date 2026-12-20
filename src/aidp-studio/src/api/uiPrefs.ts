@@ -180,7 +180,7 @@ export const setSidebarWidth = (width: number): void => update({ sidebarWidth: c
 export const setSessionPanelWidth = (width: number): void => update({ sessionPanelWidth: clampPanelWidth(width) })
 
 export function setProjectAppearance(projectId: string, patch: SessionAppearance): void {
-  const { [projectId]: _old, ...rest } = getUiPrefs().projectAppearance
+  const rest = Object.fromEntries(Object.entries(getUiPrefs().projectAppearance).filter(([key]) => key !== projectId))
   const clean = Object.fromEntries(Object.entries(patch).filter(([, value]) => value)) as SessionAppearance
   update({ projectAppearance: Object.keys(clean).length ? { ...rest, [projectId]: clean } : rest })
 }
@@ -193,7 +193,7 @@ export function toggleFavoriteModel(id: string): void {
 }
 
 export function setSessionAppearance(sessionId: string, appearance: SessionAppearance): void {
-  const { [sessionId]: _old, ...rest } = getUiPrefs().sessionAppearance
+  const rest = Object.fromEntries(Object.entries(getUiPrefs().sessionAppearance).filter(([key]) => key !== sessionId))
   const clean = Object.fromEntries(Object.entries(appearance).filter(([, value]) => value)) as SessionAppearance
   commit({ ...getUiPrefs(), sessionAppearance: Object.keys(clean).length ? { ...rest, [sessionId]: clean } : rest })
   void apiSend('PATCH', `/sessions/${encodeURIComponent(sessionId)}`, { color: clean.color ?? null, icon: clean.icon ?? null }).catch(() => {})
