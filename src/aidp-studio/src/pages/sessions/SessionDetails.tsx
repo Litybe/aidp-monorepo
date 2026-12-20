@@ -130,11 +130,11 @@ const ROW_TONE = { ok: 'text-ok', err: 'text-err' } as const
 /** `label → value` lines: a code value in a mono block, a long text wrapped. */
 function Rows({ rows, error }: { rows: ToolRow[]; error?: boolean }) {
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-3 py-1.5">
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-1.5">
       {rows.map((row, index) => (
         <div key={index} className="col-span-2 grid grid-cols-subgrid items-baseline">
           <dt className="text-ink-faint empty:hidden">{row.label}</dt>
-          <dd className={`m-0 min-w-0 break-words whitespace-pre-wrap ${row.label ? '' : 'col-span-2'} ${row.code ? 'rounded-sm bg-raised px-2 py-1 text-ink' : 'font-sans text-sm leading-5'} ${row.tone ? ROW_TONE[row.tone] : error ? 'text-err' : 'text-ink'}`}>{row.code && hasAnsi(row.text) ? <AnsiText text={row.text} /> : row.text}</dd>
+          <dd className={`m-0 min-w-0 break-words [overflow-wrap:anywhere] whitespace-pre-wrap ${row.label ? '' : 'col-span-2'} ${row.code ? 'rounded-sm bg-raised px-2 py-1 text-ink' : 'font-sans text-sm leading-5'} ${row.tone ? ROW_TONE[row.tone] : error ? 'text-err' : 'text-ink'}`}>{row.code && hasAnsi(row.text) ? <AnsiText text={row.text} /> : row.text}</dd>
         </div>
       ))}
     </dl>
@@ -182,7 +182,7 @@ function ToolPanel({ id, tool, sessionId, images }: { id: string; tool: ToolCall
         </button>
       </div>
       {raw ? (
-        <pre className="m-0 px-3 py-1.5 break-words whitespace-pre-wrap text-ink">{hasAnsi(rawBody) ? <AnsiText text={rawBody} /> : rawBody}</pre>
+        <pre className="m-0 px-3 py-1.5 break-words [overflow-wrap:anywhere] whitespace-pre-wrap text-ink">{hasAnsi(rawBody) ? <AnsiText text={rawBody} /> : rawBody}</pre>
       ) : (
         <>
           <Rows rows={input} />
@@ -245,12 +245,12 @@ function GeneratingImage({ ratio }: { ratio: number }) {
 
 const ROW = 'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left font-mono text-xs leading-4 hover:bg-raised pointer-coarse:h-11'
 
-/** A tool call: one 28 px line (verb, target, state); Enter or a click shows the input and the result, a failure opens by itself. */
+/** A tool call: one 28 px line (verb, target, state); Enter or a click shows the input and the result; folded by default, even on failure (the status dot and colour flag it). */
 export function ToolLine({ line, tool, sessionId, images }: { line: StreamLine; tool: ToolCall; sessionId?: string | undefined; images?: readonly string[] | undefined }) {
   const [asked, setAsked] = useState<boolean | null>(null)
   const panel = useId()
   const state = stateOf(tool)
-  const open = asked ?? state === 'failed'
+  const open = asked ?? false
   const diff = useMemo(() => extractToolDiff(tool), [tool])
   const ratio = generatingImageRatio(tool)
   return (
@@ -270,13 +270,13 @@ export function ToolLine({ line, tool, sessionId, images }: { line: StreamLine; 
   )
 }
 
-/** Consecutive plain tool calls: one folded line (`4 appels outils`) that opens on the calls; open by itself when one failed. */
+/** Consecutive plain tool calls: one folded line (`4 appels outils`) that opens on the calls; folded by default. */
 export function ToolGroup({ lines, sessionId, toolImages }: { lines: { line: StreamLine; tool: ToolCall }[]; sessionId?: string | undefined; toolImages?: ReadonlyMap<string, string[]> | undefined }) {
   const [asked, setAsked] = useState<boolean | null>(null)
   const body = useId()
   const failed = lines.filter(({ tool }) => stateOf(tool) === 'failed').length
   const running = lines.filter(({ tool }) => stateOf(tool) === 'running').length
-  const open = asked ?? failed > 0
+  const open = asked ?? false
   const sum = lines.reduce((acc, { tool }) => {
     const diff = extractToolDiff(tool)
     return { additions: acc.additions + (diff?.additions ?? 0), deletions: acc.deletions + (diff?.deletions ?? 0) }
