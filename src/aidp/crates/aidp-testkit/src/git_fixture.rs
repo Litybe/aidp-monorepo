@@ -13,11 +13,11 @@ const TARGET_DIR: &str = "target";
 const WORKSPACE_ROOT_FROM_CRATE: &str = "../..";
 const BUILD_PREFIX: &str = "build-";
 const WORKSPACE_DIR: &str = "workspace";
-const GIT_DIR: &str = ".git";
+const GIT_HEAD: &str = ".git/HEAD";
 const ORIGIN_DIR: &str = "origin.git";
 const ORIGIN_REMOTE: &str = "origin";
 const INITIAL_MESSAGE: &str = "initial";
-const FORMAT_VERSION: &str = "git-fixture-v1";
+const FORMAT_VERSION: &str = "git-fixture-v2";
 const AUTOCRLF_KEY: &str = "core.autocrlf";
 const AUTOCRLF_OFF: &str = "false";
 const IDENTITY_EMAIL_KEY: &str = "user.email";
@@ -66,7 +66,7 @@ impl GitFixture<'_> {
         let cache_root = cache_root();
         fs::create_dir_all(&cache_root).expect("the fixture cache directory is created");
         let final_path = cache_root.join(format!("{:016x}", hasher.finish()));
-        if final_path.join(WORKSPACE_DIR).join(GIT_DIR).is_dir() {
+        if final_path.join(WORKSPACE_DIR).join(GIT_HEAD).is_file() {
             return final_path;
         }
         // A template restored from a CI cache can lose its hidden `.git`: rebuild it.
