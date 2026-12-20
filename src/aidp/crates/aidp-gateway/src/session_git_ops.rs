@@ -18,7 +18,11 @@ pub fn validate_rel_path(path: &str) -> Result<&str, &'static str> {
         Err(ERR_PATH_FLAG)
     } else if path.contains("..") {
         Err(ERR_PATH_TRAVERSAL)
-    } else if Path::new(path).is_absolute() || path.starts_with('/') || path.starts_with('\\') {
+    } else if Path::new(path).is_absolute()
+        || path.starts_with('/')
+        || path.starts_with('\\')
+        || path.as_bytes().get(1) == Some(&b':')
+    {
         Err(ERR_PATH_ABSOLUTE)
     } else {
         Ok(path)
