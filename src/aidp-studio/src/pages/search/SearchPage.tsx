@@ -33,7 +33,7 @@ function StatusGlyph({ status }: { status: string }) {
   if (status === 'failed' || status === 'cancelled' || status === 'orphaned' || status === 'exited') {
     return <Icon name="x" size={12} className="text-err" />
   }
-  if (status === 'running' || status === 'starting' || status === 'queued' || status === 'waiting_user') {
+  if (status === 'running' || status === 'starting' || status === 'queued' || status === 'waiting_user' || status === 'idle') {
     return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
   }
   return <Icon name="check" size={12} className="text-ok" />

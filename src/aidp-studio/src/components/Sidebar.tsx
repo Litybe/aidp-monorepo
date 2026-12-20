@@ -161,7 +161,7 @@ function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: 
   )
 }
 
-const STATUS_LABEL: Record<string, string> = { queued: 'En attente', starting: 'Démarrage', running: 'En cours', waiting_user: 'À répondre', cancelling: 'Arrêt en cours', done: 'Terminée', completed: 'Terminée', failed: 'Échec', orphaned: 'Interrompue', exited: 'Terminée' }
+const STATUS_LABEL: Record<string, string> = { queued: 'En attente', starting: 'Démarrage', running: 'En cours', waiting_user: 'À répondre', cancelling: 'Arrêt en cours', idle: 'Inactif', done: 'Terminée', completed: 'Terminée', failed: 'Échec', orphaned: 'Interrompue', exited: 'Terminée' }
 
 /** Compact « bot + count » marker of a session with running sub-agents. `corner` pins it on a rail icon. */
 function SubagentBadge({ count, corner }: { count: number; corner?: boolean }) {
@@ -239,14 +239,22 @@ function ShortAge({ ms }: { ms: number }) {
   return <>{label}</>
 }
 
-/** Row tag: « N sous-agents » when some run, else « En cours » while the session works. */
+/** Row tag: « N sous-agents » when some run, else « À répondre » while the user is awaited, « Inactif » when the agent waits for a message, « En cours » while it works. */
 function StatusTag({ subagents, status }: { subagents: number; status: string }) {
   const working = status === 'starting' || status === 'running' || status === 'waiting_user' || status === 'cancelling'
+  if (subagents <= 0 && status === 'idle') {
+    return (
+      <span data-testid="idle-tag" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-raised px-1.5 text-[10px] leading-4 text-ink-muted">
+        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-ink-faint" />
+        Inactif
+      </span>
+    )
+  }
   if (subagents <= 0 && !working) return null
   return (
     <span data-testid={subagents > 0 ? 'subagent-badge' : 'running-tag'} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent/15 px-1.5 text-[10px] leading-4 text-accent">
       <span aria-hidden="true" className="size-2 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" />
-      {subagents > 0 ? `${subagents} sous-agent${subagents > 1 ? 's' : ''}` : 'En cours'}
+      {subagents > 0 ? `${subagents} sous-agent${subagents > 1 ? 's' : ''}` : status === 'waiting_user' ? 'À répondre' : 'En cours'}
     </span>
   )
 }
@@ -257,6 +265,9 @@ function SessionGlyph({ status }: { status: string }) {
   }
   if (status === 'done') {
     return <Icon name="check" size={12} className="text-ok" />
+  }
+  if (status === 'idle') {
+    return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-ink-faint" />
   }
   if (status === 'running' || status === 'starting' || status === 'queued' || status === 'cancelling') {
     return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent animate-pulse" />

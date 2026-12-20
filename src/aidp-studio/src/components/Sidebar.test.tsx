@@ -127,6 +127,22 @@ describe('Sidebar', () => {
     }
   })
 
+  it('tags a waiting_user row « À répondre » and an idle row « Inactif »', async () => {
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', status: 'waiting_user' }) }, { session: chat({ id: 's2', title: 'Beta', status: 'idle' }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const alpha = (await screen.findByText('Alpha')).closest('div.group\\/row') as HTMLElement
+    const beta = (await screen.findByText('Beta')).closest('div.group\\/row') as HTMLElement
+    expect(within(alpha).getByTestId('running-tag')).toHaveTextContent('À répondre')
+    expect(within(beta).getByTestId('idle-tag')).toHaveTextContent('Inactif')
+    expect(within(beta).queryByTestId('running-tag')).toBeNull()
+  })
+
   it('shows the sub-agent badge on the collapsed rail too', async () => {
     localStorage.setItem('aidp-studio.sidebar', 'collapsed')
     mockApi({

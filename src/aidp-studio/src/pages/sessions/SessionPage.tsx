@@ -36,7 +36,7 @@ import { setHideCodeDiffs, setHideToolProgress, useUiPrefs } from '../../api/uiP
 import { useIsMobile, useIsWidePanel } from '../../lib/media'
 import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
-import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel, useSubagentControls } from './SubagentsStatusPanel'
+import { backgroundRows, BackgroundPanel, runningSubagentRows, subagentRows, SubagentsStatusPanel, useSubagentControls } from './SubagentsStatusPanel'
 import { SessionStateLabel } from './SessionStatus'
 import { SessionTray } from './SessionTray'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
@@ -847,7 +847,7 @@ export function SessionConversation({
     return () => window.clearInterval(timer)
   }, [hasActivity])
   const stream = useSessionStream(id, session !== undefined)
-  const subagents = useMemo(() => subagentRows(stream.lines, activity.data), [stream.lines, activity.data])
+  const subagents = useMemo(() => runningSubagentRows(subagentRows(stream.lines, activity.data)), [stream.lines, activity.data])
   const background = useMemo(() => backgroundRows(stream.lines, activity.data), [stream.lines, activity.data])
   const [pending, setPending] = useState<Pending[]>([])
   // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the optimistic list when the session changes
@@ -867,7 +867,7 @@ export function SessionConversation({
   const plan = stream.lines.findLast((line) => line.todos)?.todos ?? (session.tasks?.length ? session.tasks.map((t) => ({ content: t.subject, status: t.status })) : undefined)
   const agent = providerName(session.provider || 'Claude')
   const model = stream.model ?? session.model ?? null
-  const busy = canReply(session.status) && !questions && !stream.turnEnded
+  const busy = canReply(session.status) && session.status !== 'idle' && !questions && !stream.turnEnded
   const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'
   const isPlanMode = activeMode === 'plan'
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
