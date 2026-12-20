@@ -7,8 +7,10 @@ pub const CHARS_PER_TOKEN: usize = 4;
 pub const TITLE_MAX_CHARS: usize = 120;
 /// Longest memory text, in characters.
 pub const TEXT_MAX_CHARS: usize = 600;
-/// Most proposals accepted in one `memory-proposals.json`.
-pub const MAX_PROPOSALS_PER_FILE: usize = 5;
+/// Most proposals kept from one `memory-proposals.json`, the most confident first.
+pub const MAX_PROPOSALS_PER_FILE: usize = 2;
+/// Most active memories a project holds before the automatic activation stops.
+pub const MAX_ACTIVE_MEMORIES_PER_PROJECT: usize = 40;
 /// Default number of search results.
 pub const DEFAULT_K: usize = 20;
 /// Default `rag search` budget, in tokens.
@@ -40,7 +42,7 @@ pub const AUTO_ACTIVATE_ISSUES: usize = 2;
 /// Confidence needed for the automatic activation.
 pub const AUTO_ACTIVATE_CONFIDENCE: f64 = 0.8;
 /// Confidence from which a memory written by an automatic source is active at once.
-pub const AUTO_SOURCE_ACTIVATE_CONFIDENCE: f64 = 0.7;
+pub const AUTO_SOURCE_ACTIVATE_CONFIDENCE: f64 = 0.9;
 /// Confidence given to a memory added without one.
 pub const DEFAULT_CONFIDENCE: f64 = 0.7;
 /// Most active memories considered for one context block.

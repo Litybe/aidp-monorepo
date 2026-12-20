@@ -58,7 +58,7 @@ stages:
     🧪 and goes to `unity-test`.'
   - The only GitHub write allowed is ONE review (`gh api repos/<repo>/pulls/<pr>/reviews --method POST`), event
     COMMENT.
-  - 'Memory proposals: write memory-proposals.json (`{"proposals": []}` when nothing qualifies), 5 max, non-obvious
+  - 'Memory proposals: write memory-proposals.json (`{"proposals": []}` when nothing qualifies), 2 max, non-obvious
     reusable lessons only. Rules: templates/recipes/memory.md §3.'
   - 'Each proposal has only these fields: kind (decision|convention|lesson|gotcha|preference|fact), title (120 chars
     max), text (600 chars max), scope {route, paths, tags}, refs, confidence (0 to 1). Never type, name, description,
