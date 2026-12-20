@@ -8,7 +8,7 @@ refs: []
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T22:21:13Z
-updated: 2026-12-13T20:46:46Z
+updated: 2026-12-14T22:21:13Z
 ---
 
 # Joueur : FSM Animancer unique, legacy supprimé le 2026-10-31
