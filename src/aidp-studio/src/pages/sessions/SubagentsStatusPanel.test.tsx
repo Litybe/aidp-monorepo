@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { StreamLine } from '../../api/types'
-import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel, subagentsSummary, type SubagentRow } from './SubagentsStatusPanel'
+import { backgroundRows, BackgroundPanel, runningSubagentRows, subagentRows, SubagentsStatusPanel, subagentsSummary, type SubagentRow } from './SubagentsStatusPanel'
 
 const agent = (id: string, label: string, result?: { text: string; isError: boolean }): StreamLine => ({
   id: Math.random(),
@@ -73,6 +73,16 @@ describe('SubagentsStatusPanel', () => {
     expect(screen.getByText('Bash · vite --port 4179')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /2 arrière-plan/ }))
     expect(screen.queryByText('Bash · vite --port 4179')).not.toBeInTheDocument()
+  })
+})
+
+describe('runningSubagentRows', () => {
+  it('keeps only the running sub-agents, so the tabs count and list them alone', () => {
+    const rows = subagentRows([agent('a', 'EN COURS'), agent('b', 'FINI', { text: 'ok', isError: false }), agent('c', 'ECHEC', { text: 'task blocked by policy', isError: true })], undefined)
+    const running = runningSubagentRows(rows)
+    expect(running.map((row) => row.id)).toEqual(['a'])
+    expect(subagentsSummary(running).text).toBe('1 sous-agent')
+    expect(runningSubagentRows([])).toEqual([])
   })
 })
 

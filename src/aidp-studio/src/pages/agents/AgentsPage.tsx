@@ -22,6 +22,7 @@ import { McpServersSection } from './McpServersSection'
 function coarseLiveness(session: SessionInfo): Liveness {
   if (session.pendingQuestion || session.status === 'waiting_user') return 'awaiting'
   if (session.status === 'queued' || session.status === 'starting') return 'queued'
+  if (session.status === 'idle') return 'idle'
   if (isLive(session.status)) return 'working'
   return session.status === 'done' ? 'done' : 'failed'
 }

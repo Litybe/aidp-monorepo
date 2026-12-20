@@ -147,6 +147,7 @@ const STATE_VIEW: Record<string, { label: string; cls: string; live: boolean }> 
   starting: { label: 'Démarrage', cls: 'text-accent', live: true },
   running: { label: 'En cours', cls: 'text-accent', live: true },
   waiting_user: { label: 'En attente de réponse', cls: 'text-accent', live: true },
+  idle: { label: 'Inactif', cls: 'text-ink-muted', live: false },
   cancelling: { label: 'Annulation…', cls: 'text-ink-muted', live: true },
   done: { label: 'Terminée', cls: 'text-ink-muted', live: false },
   failed: { label: 'Échec', cls: 'text-err', live: false },
@@ -189,6 +190,7 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   starting: { label: 'Démarrage', tone: 'warn' },
   running: { label: 'en cours', tone: 'accent' },
   waiting_user: { label: 'En attente de réponse', tone: 'warn' },
+  idle: { label: 'Inactif', tone: 'muted' },
   cancelling: { label: 'Annulation…', tone: 'muted' },
   done: { label: 'terminée', tone: 'ok' },
   failed: { label: 'échec', tone: 'danger' },
@@ -196,7 +198,7 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   orphaned: { label: 'interrompue', tone: 'warn' },
 }
 
-/** Daemon session status (`queued` | `starting` | `running` | `waiting_user` | `cancelling` | `done` | `failed` | `cancelled` | `orphaned`) as a pill. */
+/** Daemon session status (`queued` | `starting` | `running` | `waiting_user` | `cancelling` | `idle` | `done` | `failed` | `cancelled` | `orphaned`) as a pill. */
 export function SessionStatusPill({ status }: { status: string }) {
   const known = STATUS[status]
   return (

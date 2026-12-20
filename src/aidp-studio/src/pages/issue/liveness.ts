@@ -6,7 +6,7 @@ export const WORKING_MAX_MS = 60_000
 /** Last event younger than this (and older than WORKING_MAX_MS): silent. Older, with a running session: probably stuck. */
 export const SILENT_MAX_MS = 5 * 60_000
 
-export type Liveness = 'working' | 'silent' | 'stuck' | 'awaiting' | 'done' | 'failed' | 'queued' | 'unknown'
+export type Liveness = 'working' | 'silent' | 'stuck' | 'awaiting' | 'done' | 'failed' | 'queued' | 'idle' | 'unknown'
 
 export const LIVENESS_LABEL: Record<Liveness, string> = {
   working: 'travaille',
@@ -16,6 +16,7 @@ export const LIVENESS_LABEL: Record<Liveness, string> = {
   done: 'terminé',
   failed: 'échec',
   queued: 'en file',
+  idle: 'inactif',
   unknown: 'inconnu',
 }
 
@@ -27,6 +28,7 @@ export const LIVENESS_TONE: Record<Liveness, Tone> = {
   done: 'muted',
   failed: 'danger',
   queued: 'muted',
+  idle: 'muted',
   unknown: 'muted',
 }
 
@@ -51,6 +53,7 @@ export function livenessOf({ status, awaitingReply, lastEventAt, startedAt, now 
   if (status === 'done') return 'done'
   if (status === 'queued') return 'queued'
   if (status === 'starting') return 'queued'
+  if (status === 'idle') return 'idle'
   if (status === 'waiting_user') return 'awaiting'
   if (isFinal(status)) return 'failed'
   if (status !== 'running') return 'unknown'
