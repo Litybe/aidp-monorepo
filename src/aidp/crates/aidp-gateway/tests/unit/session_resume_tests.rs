@@ -28,6 +28,7 @@ const SECRET: &str = "s3cret-token-value";
 const PRIOR_SPEND: f64 = 0.5;
 const LAUNCH_TAG: &str = "launch";
 const STARTED_TAG: &str = "started";
+const TURN_ENDED_TAG: &str = "turn_ended";
 const RESTARTED_TAG: &str = "daemon_restarted";
 
 struct World {
@@ -191,7 +192,7 @@ fn a_clean_restart_resumes_a_free_standing_session_under_the_same_id() {
     assert!(second.provider.launched().is_empty());
     second.manager.drain_resumed();
     wait_until(
-        || status_of(&second.manager, &id) == SessionStatus::Running,
+        || status_of(&second.manager, &id) == SessionStatus::Idle,
         "the resumed session to run",
     );
     let launched = second.provider.launched();
@@ -224,11 +225,12 @@ fn a_clean_restart_resumes_a_free_standing_session_under_the_same_id() {
     let journal = crate::session_db::transitions_of(&second.manager.database, &id);
     let tags: Vec<_> = journal.iter().map(|(_, tag, to)| (*tag, *to)).collect();
     assert_eq!(
-        tags[tags.len() - 3..],
+        tags[tags.len() - 4..],
         [
             (RESTARTED_TAG, SessionStatus::Queued),
             (LAUNCH_TAG, SessionStatus::Starting),
             (STARTED_TAG, SessionStatus::Running),
+            (TURN_ENDED_TAG, SessionStatus::Idle),
         ]
     );
     second.manager.try_shutdown().unwrap();
@@ -245,7 +247,7 @@ fn a_second_restart_orphans_a_session_already_resumed() {
     let second = boot(&world, FakeProvider::new(script(true)));
     second.manager.drain_resumed();
     wait_until(
-        || status_of(&second.manager, &id) == SessionStatus::Running,
+        || status_of(&second.manager, &id) == SessionStatus::Idle,
         "the resumed session to run",
     );
     second.manager.try_shutdown().unwrap();
@@ -354,7 +356,7 @@ fn a_busy_workspace_keeps_the_resumed_session_queued_until_it_drains() {
     assert_eq!(second.provider.launched().len(), 1);
     second.manager.cancel(&other.id).unwrap();
     wait_until(
-        || status_of(&second.manager, &id) == SessionStatus::Running,
+        || status_of(&second.manager, &id) == SessionStatus::Idle,
         "the resumed session to drain",
     );
     let launched = second.provider.launched();
@@ -446,7 +448,7 @@ fn relaunched(world: &World, first: Boot, id: &str) -> Boot {
     let second = boot(world, FakeProvider::new(script(true)));
     second.manager.drain_resumed();
     wait_until(
-        || status_of(&second.manager, id) == SessionStatus::Running,
+        || status_of(&second.manager, id) == SessionStatus::Idle,
         "the resumed session to run",
     );
     second
@@ -689,7 +691,7 @@ fn no_public_output_carries_the_stored_request() {
     let second = boot(&world, FakeProvider::new(script(true)));
     second.manager.drain_resumed();
     wait_until(
-        || status_of(&second.manager, &id) == SessionStatus::Running,
+        || status_of(&second.manager, &id) == SessionStatus::Idle,
         "the resumed session to run",
     );
     let outputs = [
