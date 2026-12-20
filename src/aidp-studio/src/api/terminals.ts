@@ -36,6 +36,7 @@ export function useDaemonTerminals() {
         throw err
       }
     },
+    // eslint-disable-next-line no-restricted-syntax -- no SSE channel for the terminal list
     refetchInterval: 5000,
     retry: false,
   })
@@ -96,6 +97,7 @@ export function useTerminalStream(id: string | null) {
 
   useEffect(() => {
     if (!id) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the stream state when the terminal changes
     setOutput('')
     setExited(undefined)
     const ac = new AbortController()
