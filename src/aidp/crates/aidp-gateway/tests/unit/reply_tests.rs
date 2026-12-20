@@ -233,7 +233,7 @@ fn valid_escapes_are_kept() {
 /// `\f` and `\t` in a Windows output path decode to control characters; the file on disk is still found.
 #[cfg(windows)]
 #[test]
-fn an_output_path_with_decoded_backslash_escapes_is_restored() {
+fn windows_output_path_with_decoded_backslash_escapes_is_restored() {
     let dir = tempfile::tempdir().unwrap();
     let stage = dir.path().join("forge").join("tests");
     std::fs::create_dir_all(&stage).unwrap();
