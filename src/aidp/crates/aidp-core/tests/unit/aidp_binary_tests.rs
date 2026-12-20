@@ -127,7 +127,7 @@ fn unknown_times_produce_no_time_issue() {
 
 #[cfg(windows)]
 #[test]
-fn verbatim_prefix_and_case_are_normalized() {
+fn windows_verbatim_prefix_and_case_are_normalized() {
     let report = evaluate(facts(
         r"\\?\C:\Skill\rust\target\release\aidp.exe",
         r"c:\skill\rust\target\release\AIDP.exe",

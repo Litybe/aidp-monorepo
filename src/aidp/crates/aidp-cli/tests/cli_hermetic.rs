@@ -236,7 +236,7 @@ fn poisoned_parent_env_changes_nothing() {
 /// install is found and its canonical path appears in the `aidp_on_path` detail.
 #[cfg(windows)]
 #[test]
-fn doctor_resolves_cmd_only_aidp_on_path() {
+fn windows_doctor_resolves_cmd_only_aidp_on_path() {
     let ws = common::workspace();
     let bin_dir = ws.child("cmd-only-bin");
     std::fs::create_dir_all(&bin_dir).unwrap();
