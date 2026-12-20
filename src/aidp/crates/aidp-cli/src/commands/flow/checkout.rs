@@ -31,7 +31,6 @@ const GIT_UPDATE_INDEX: &str = "update-index";
 const SKIP_WORKTREE: &str = "--skip-worktree";
 const NO_SKIP_WORKTREE: &str = "--no-skip-worktree";
 const EDITOR_VERSION_FILE: &str = "ProjectSettings/ProjectVersion.txt";
-const GIT_PULL: &str = "pull";
 const GIT_FF_ONLY: &str = "--ff-only";
 const GIT_MERGE: &str = "merge";
 const FILES_SHOWN: usize = 20;
@@ -401,7 +400,7 @@ fn restore_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutput
         return detach_on_base(ctx, &workspace, &base, &current);
     }
     if current.is_empty() || current == base {
-        let pulled = pull_base(ctx, &workspace);
+        let pulled = pull_base(ctx, &workspace, &base);
         return output(
             json!({ "restored": false, "reason": "already-on-base", "base": base, "pulled": pulled }),
         );
@@ -423,7 +422,7 @@ fn restore_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutput
         }));
     }
     switch_with(ctx, &workspace, &[GIT_SWITCH, &base], force)?;
-    let pulled = pull_base(ctx, &workspace);
+    let pulled = pull_base(ctx, &workspace, &base);
     output(json!({ "restored": true, "from": current, "base": base, "pulled": pulled }))
 }
 
@@ -451,10 +450,13 @@ fn detach_on_base(
     output(json!({ "restored": true, "from": current, "base": base, "pulled": pulled }))
 }
 
-/// `git pull --ff-only` on the base branch, so the next test starts from `origin/<base>`.
+/// Explicit fetch then `git merge --ff-only origin/<base>` (never `pull`: concurrent fetches
+/// leave several heads in FETCH_HEAD), so the next test starts from `origin/<base>`.
 /// Best effort: false when it could not (no network, diverged, dirty).
-fn pull_base(ctx: &Ctx, workspace: &Path) -> bool {
-    git_succeeds(ctx, workspace, &[GIT_PULL, GIT_FF_ONLY]).unwrap_or(false)
+fn pull_base(ctx: &Ctx, workspace: &Path, base: &str) -> bool {
+    let remote_ref = format!("{ORIGIN_REMOTE}/{base}");
+    git_succeeds(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, base]).unwrap_or(false)
+        && git_succeeds(ctx, workspace, &[GIT_MERGE, GIT_FF_ONLY, &remote_ref]).unwrap_or(false)
 }
 
 /// Best effort: a comment that cannot be posted never fails the restore.
