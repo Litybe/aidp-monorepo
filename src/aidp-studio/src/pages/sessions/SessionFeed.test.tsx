@@ -19,24 +19,27 @@ describe('blocksOf', () => {
 })
 
 describe('tool rows', () => {
-  it('opens a failed call by itself and lets the user fold it', () => {
+  it('keeps a failed call folded by default and lets the user open then fold it', () => {
     const line = tool(1, 'Bash', { text: 'boom', isError: true })
     render(<ul><ToolLine line={line} tool={line.tool as ToolCall} /></ul>)
     const row = screen.getByRole('button', { name: /Bash/ })
-    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('boom')).toBeNull()
+    expect(screen.getByRole('img', { name: 'échec' })).toBeInTheDocument()
+    fireEvent.click(row)
     expect(screen.getByText('boom')).toBeInTheDocument()
     fireEvent.click(row)
     expect(screen.queryByText('boom')).toBeNull()
   })
 
-  it('keeps a group of good calls folded and opens one holding a failure', () => {
+  it('keeps a group of calls folded, even one holding a failure', () => {
     const ok = [tool(1, 'Read', { text: 'x', isError: false }), tool(2, 'Grep', { text: 'y', isError: false })]
     const items = (lines: StreamLine[]) => lines.map((line) => ({ line, tool: line.tool as ToolCall }))
     const { unmount } = render(<ul><ToolGroup lines={items(ok)} /></ul>)
     expect(screen.getByRole('button', { name: /2 appels outils/ })).toHaveAttribute('aria-expanded', 'false')
     unmount()
     render(<ul><ToolGroup lines={items([ok[0] as StreamLine, tool(3, 'Bash', { text: 'no', isError: true })])} /></ul>)
-    expect(screen.getByRole('button', { name: /2 appels outils/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: /2 appels outils/ })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByText('1 échec')).toBeInTheDocument()
   })
 })

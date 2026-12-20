@@ -120,7 +120,7 @@ function SteerRow({ id, onSteer, onStop }: { id: string } & SubagentControls) {
 }
 
 export function SubagentsStatusPanel({ rows, sessionId, now = Date.now(), onSteer, onStop }: { rows: readonly SubagentRow[]; sessionId: string; now?: number } & SubagentControls) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const list = useId()
   if (rows.length === 0) return null
@@ -181,7 +181,7 @@ export function backgroundRows(lines: readonly StreamLine[], activity: SessionAc
 
 /** Collapsible `N arrière-plan` drawer, one compact line per command. */
 export function BackgroundPanel({ rows }: { rows: readonly BackgroundRow[] }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const list = useId()
   if (rows.length === 0) return null
   return (
