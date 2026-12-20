@@ -293,17 +293,17 @@ fn an_interactive_session_continues_through_the_provider_session_id() {
     else {
         panic!("session must start");
     };
-    wait_until(&stack, &record.id, |session| session.turns == 1);
-    assert_eq!(
-        stack.manager.get(&record.id).unwrap().status,
-        SessionStatus::Running
-    );
+    wait_until(&stack, &record.id, |session| {
+        session.turns == 1 && session.status == SessionStatus::Idle
+    });
     stack
         .manager
         .reply(&record.id, &serde_json::json!({ "text": FOLLOW_UP }))
         .unwrap();
-    let session = wait_until(&stack, &record.id, |session| session.turns == 2);
-    assert_eq!(session.status, SessionStatus::Running);
+    let session = wait_until(&stack, &record.id, |session| {
+        session.turns == 2 && session.status == SessionStatus::Idle
+    });
+    assert_eq!(session.status, SessionStatus::Idle);
     let usage = session.usage.expect("usage accumulates");
     assert_eq!((usage.input, usage.output), (200, 60));
     {

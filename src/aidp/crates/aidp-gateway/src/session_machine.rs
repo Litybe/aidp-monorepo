@@ -3,7 +3,7 @@
 #[cfg(test)]
 use crate::models::constants::session_reject::{SESSION_ILLEGAL_CODE, SESSION_TERMINAL_CODE};
 use crate::models::enums::SessionStatus::{
-    Cancelled, Cancelling, Done, Failed, Orphaned, Queued, Running, Starting, WaitingUser,
+    Cancelled, Cancelling, Done, Failed, Idle, Orphaned, Queued, Running, Starting, WaitingUser,
 };
 use crate::models::enums::{SessionEffect, SessionEvent, SessionReject, SessionStatus};
 use crate::models::SessionMachineState;
@@ -27,14 +27,16 @@ impl Machine for SessionMachine {
         event: SessionEvent,
     ) -> Result<(SessionMachineState, Vec<SessionEffect>), SessionReject> {
         use SessionEvent as E;
-        let live = matches!(state.status, Starting | Running | WaitingUser);
+        let live = matches!(state.status, Starting | Running | WaitingUser | Idle);
         let ended = |status| (at(status, state), vec![SessionEffect::NotifyEnded(status)]);
         let moved = |status| (at(status, state), Vec::new());
         let outcome = match (state.status, event) {
             (Queued, E::Launch) => (at(Starting, state), vec![SessionEffect::SpawnAgent]),
             (Starting, E::Started) => moved(Running),
-            (Running | WaitingUser, E::QuestionAsked) => moved(WaitingUser),
+            (Running | WaitingUser | Idle, E::QuestionAsked) => moved(WaitingUser),
             (WaitingUser, E::QuestionAnswered) => moved(Running),
+            (Running | Idle, E::TurnEnded) => moved(Idle),
+            (Idle, E::MessageSent) => moved(Running),
             (Cancelling, E::Exited { .. }) => ended(Cancelled),
             (Cancelling, E::Cancel) => (at(Cancelling, state), vec![SessionEffect::KillAgent]),
             (Cancelling, E::DaemonRestarted { .. }) => ended(Orphaned),
@@ -55,7 +57,7 @@ impl Machine for SessionMachine {
                     ended(Orphaned)
                 }
             }
-            (Running | WaitingUser, E::TurnCompleted) => (
+            (Running | WaitingUser | Idle, E::TurnCompleted) => (
                 SessionMachineState {
                     resumed: false,
                     ..state
