@@ -101,5 +101,5 @@ Run from the repository root.
 ## Git
 
 - Work on a branch, then merge it into `main`; never commit to `main` directly.
-- Run the gate of "Rust commands" before merging: there is no remote CI.
+- CI (`.github/workflows/ci.yml`) runs the gate on every PR and must be green before merging. Tests that only exist on Windows are named `windows_*` (nextest profile `windows`).
 - Commit messages follow Conventional Commits.

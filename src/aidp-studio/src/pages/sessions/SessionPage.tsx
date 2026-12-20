@@ -517,6 +517,7 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
                         </button>
                       </div>
                     ) : (
+                      // eslint-disable-next-line react-hooks/refs -- refs are read in click handlers only
                       [
                         { label: 'Image', icon: 'image' as const, run: () => imageInput.current?.click() },
                         { label: 'Fichier', icon: 'file' as const, run: () => fileInput.current?.click() },
@@ -849,6 +850,7 @@ export function SessionConversation({
   const subagents = useMemo(() => subagentRows(stream.lines, activity.data), [stream.lines, activity.data])
   const background = useMemo(() => backgroundRows(stream.lines, activity.data), [stream.lines, activity.data])
   const [pending, setPending] = useState<Pending[]>([])
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the optimistic list when the session changes
   useEffect(() => setPending([]), [id])
   const merged = withPending(stream.lines, pending)
   const streamUsers = stream.lines.filter((line) => line.kind === 'user').length

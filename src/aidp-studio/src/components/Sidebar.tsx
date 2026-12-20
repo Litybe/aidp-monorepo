@@ -52,6 +52,7 @@ function useAnchoredPlacement(root: RefObject<HTMLDivElement | null>): CSSProper
     const left = a.right - el.offsetWidth >= 8 ? a.right - el.offsetWidth : a.right + 4
     const below = a.bottom + 4
     const top = below + el.offsetHeight <= window.innerHeight - 8 ? below : Math.max(8, window.innerHeight - el.offsetHeight - 8)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- layout effect measures the DOM before paint
     setStyle({ position: 'fixed', top, left })
   }, [root])
   return style
