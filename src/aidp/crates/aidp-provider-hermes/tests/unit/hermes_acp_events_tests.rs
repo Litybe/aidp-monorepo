@@ -152,6 +152,24 @@ fn background_turn_is_forwarded_without_synthetic_end() {
 }
 
 #[test]
+fn delegate_tasks_keep_their_option_and_model_when_the_call_carries_its_raw_input() {
+    let mut translator = HermesAcpTranslator::default();
+    let frame = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "d1",
+        "title": "delegate_task: 1 tasks: lire",
+        "content": [{"type": "content", "content": {"type": "text", "text": "Delegating 1 tasks\n\n1. lire"}}],
+        "rawInput": {"tasks": [{"goal": "lire", "option": "lecture", "model": "solar-mini-4-5:free"}]},
+    }}});
+    let events = translator.translate_incoming(&frame);
+    let [AgentEvent::ToolUse { input, .. }] = events.as_slice() else {
+        panic!("one tool use");
+    };
+    assert_eq!(input["tasks"][0]["model"], "solar-mini-4-5:free");
+    assert_eq!(input["tasks"][0]["option"], "lecture");
+}
+
+#[test]
 fn failed_load_is_surfaced_and_model_follows_fallback() {
     let (translator, events) = replay(ERROR);
     assert_eq!(translator.start_error(), Some(NOT_FOUND));

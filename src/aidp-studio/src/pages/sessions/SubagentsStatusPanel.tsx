@@ -17,9 +17,28 @@ export interface SubagentRow {
   startedAt: number | null
   /** Last tool or message of the sub-agent, when the feed carries it. */
   activity: string | null
+  /** Model (and effort) really used: the activity's while running, the `results[].route.model` of the result once done. */
+  model: string | null
 }
 
 const BLOCKED = /bloqu|blocked/i
+
+const modelLabel = (model: string | null | undefined, effort: string | null | undefined): string | null => (model ? (effort ? `${model} · ${effort}` : model) : null)
+
+/** Models of a finished `delegate_task` (`results[].route.model`, else `results[].model`), deduplicated. */
+function resultModels(text: string): string | null {
+  try {
+    const results: unknown = (JSON.parse(text) as { results?: unknown }).results
+    if (!Array.isArray(results)) return null
+    const models = results.flatMap((r: { model?: unknown; route?: { model?: unknown } }) => {
+      const model = r?.route?.model ?? r?.model
+      return typeof model === 'string' && model ? [model] : []
+    })
+    return models.length ? [...new Set(models)].join(', ') : null
+  } catch {
+    return null
+  }
+}
 
 /** One row per sub-agent: those of the feed (`tool.role === 'agent'`), plus running ones only the activity endpoint knows. */
 export function subagentRows(lines: readonly StreamLine[], activity: SessionActivity | undefined): SubagentRow[] {
@@ -38,13 +57,13 @@ export function subagentRows(lines: readonly StreamLine[], activity: SessionActi
     const fromResult = tool.result ? liveTranscriptsOf(tool.result.text)[0] ?? null : null
     const match = known.get(id) ?? (fromResult ? byPath.get(normalizePath(fromResult)) : undefined) ?? (state === 'running' ? subagents.find((s) => !claimed.has(s.id) && sameLabel(s.label, label)) : undefined)
     if (match) claimed.add(match.id)
-    rows.push({ id, label, state, startedAt: match?.startedAt ?? null, activity: last?.text ?? null, transcript: match?.transcriptPath ?? fromResult, result: tool.result?.text ?? null })
+    rows.push({ id, label, state, startedAt: match?.startedAt ?? null, activity: last?.text ?? null, transcript: match?.transcriptPath ?? fromResult, result: tool.result?.text ?? null, model: (tool.result ? resultModels(tool.result.text) : null) ?? modelLabel(match?.model, match?.effort) })
   }
   const seen = new Set(rows.map((row) => row.id))
   const paths = new Set(rows.flatMap((row) => (row.transcript ? [normalizePath(row.transcript)] : [])))
   for (const s of subagents) {
     if (seen.has(s.id) || claimed.has(s.id) || (s.transcriptPath && paths.has(normalizePath(s.transcriptPath)))) continue
-    rows.push({ id: s.id, label: s.label, state: 'running', transcript: s.transcriptPath, result: null, startedAt: s.startedAt, activity: null })
+    rows.push({ id: s.id, label: s.label, state: 'running', transcript: s.transcriptPath, result: null, startedAt: s.startedAt, activity: null, model: modelLabel(s.model, s.effort) })
   }
   return rows
 }
@@ -143,9 +162,12 @@ export function SubagentsStatusPanel({ rows, sessionId, now = Date.now(), onStee
                   <span className="block truncate text-ink">{row.label || row.id}</span>
                   {row.activity ? <span className="block truncate text-ink-faint">{row.activity}</span> : null}
                 </span>
-                <span className={`shrink-0 whitespace-nowrap font-mono text-[11px] ${STATE_TEXT[row.state]}`}>
-                  {STATE_LABEL[row.state]}
-                  {row.state === 'running' && duration(row.startedAt, now) ? <span className="text-ink-faint"> · {duration(row.startedAt, now)}</span> : null}
+                <span className="flex min-w-0 shrink-0 items-baseline gap-1.5 whitespace-nowrap font-mono text-[11px]">
+                  {row.model ? <span title={row.model} className="max-w-[9rem] truncate text-ink-faint">{row.model}</span> : null}
+                  <span className={STATE_TEXT[row.state]}>
+                    {STATE_LABEL[row.state]}
+                    {row.state === 'running' && duration(row.startedAt, now) ? <span className="text-ink-faint"> · {duration(row.startedAt, now)}</span> : null}
+                  </span>
                 </span>
               </button>
               {row.state === 'running' && (onSteer || onStop) ? <SteerRow id={row.id} onSteer={onSteer} onStop={onStop} /> : null}
