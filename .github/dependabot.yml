@@ -8,6 +8,12 @@ updates:
       cargo-src-aidp:
         patterns: ["*"]
         update-types: [minor, patch]
+    # crates/aidp-workspace-hack généré par cargo-hakari; majeures syn/getrandom pilotées par les deps amont
+    ignore:
+      - dependency-name: "syn"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "getrandom"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: cargo
     directory: "/src/aidp-android/src-tauri"
     schedule: { interval: weekly }
@@ -32,6 +38,10 @@ updates:
       npm-src-aidp-studio:
         patterns: ["*"]
         update-types: [minor, patch]
+    # TS 7.0 sans API JS, typescript-eslint peer <6.1.0; attendre 7.1 (PR #224 fermée)
+    ignore:
+      - dependency-name: "typescript"
+        versions: ["7.0.x"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: weekly }
