@@ -5,6 +5,7 @@ import type { UnityConsoleEntry } from '../../api/generated/UnityConsoleEntry'
 import { Async } from '../../components/Async'
 import { StatusDot } from '../../components/StatusDot'
 import { BUTTON, CARD, H2, INPUT, SELECT } from '../../components/ui/classes'
+import { isLive } from '../sessions/sessionState'
 import { useUnityConsole } from './queries'
 import { formatConsoleErrorForAgent, queueComposerDraft } from './unityConsole'
 
@@ -28,7 +29,7 @@ export const UnityConsoleCard = memo(function UnityConsoleCard() {
   const consoleQuery = useUnityConsole(level)
   const sessionsQuery = useChatSessions()
   const sessions = sessionsQuery.data ?? []
-  const activeSessions = sessions.filter((s) => s.status === 'running' || s.status === 'waiting_user' || s.status === 'starting')
+  const activeSessions = sessions.filter((s) => isLive(s.status))
   const targetList = activeSessions.length > 0 ? activeSessions : sessions
   const chosenSessionId = selectedSession && targetList.some((s) => s.id === selectedSession) ? selectedSession : (targetList[0]?.id ?? '')
 
