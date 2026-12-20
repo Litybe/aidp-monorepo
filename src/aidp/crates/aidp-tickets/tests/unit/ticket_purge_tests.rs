@@ -13,6 +13,7 @@ use test_support::{seed_exact, ticket as shared_ticket, SEED_BODY};
 
 const SERVICE_A: &str = "svc";
 const KEY: &str = "LOC-1";
+const SQLITE_CLOCK_TICK: std::time::Duration = std::time::Duration::from_millis(32);
 
 fn finished(key: &str) -> Ticket {
     let mut ticket = shared_ticket(key, Source::Local);
@@ -122,6 +123,7 @@ fn archiving_stamps_the_instant_and_reopening_clears_it() {
     seed_exact(&store, &old, false);
     assert_eq!(archive_instant(&store, KEY), 0);
     let before = chrono::Utc::now().timestamp_millis();
+    std::thread::sleep(SQLITE_CLOCK_TICK);
 
     assert_eq!(store.archive_sweep().unwrap(), 1);
 

@@ -4117,9 +4117,7 @@ fn route(
             if app.sessions.get(id).is_none() {
                 err(HTTP_NOT_FOUND, SESSION_NOT_FOUND)
             } else {
-                match aidp_provider_hermes::hermes_config::read_transcript(
-                    &qs("path").unwrap_or_default(),
-                ) {
+                match crate::builtin_providers::hermes_transcript(&qs("path").unwrap_or_default()) {
                     Some(text) => Reply::Json(HTTP_OK, json!({ "text": text })),
                     None => err(HTTP_NOT_FOUND, "transcript not found"),
                 }

@@ -156,6 +156,8 @@ impl Drop for Daemon {
     }
 }
 
+const HOME_TAG: &str = "gw-conc-home";
+
 /// A temp workspace that lives until the test process exits.
 fn leaked_workspace(tag: &str) -> &'static TempWorkspace {
     Box::leak(Box::new(TempWorkspace::new(tag)))
@@ -278,7 +280,21 @@ fn claude_bin_guard(fake: &FakeClaude) -> EnvGuard {
         .to_str()
         .expect("utf-8 fake path")
         .to_string();
-    EnvGuard::with(&[(CLAUDE_BIN_ENV, Some(&bin)), (MAX_INFLIGHT_ENV, None)])
+    claude_bin_guard_for(&bin)
+}
+
+fn claude_bin_guard_for(bin: &str) -> EnvGuard {
+    let home = leaked_workspace(HOME_TAG)
+        .path()
+        .to_str()
+        .expect("utf-8 home")
+        .to_string();
+    EnvGuard::with(&[
+        (CLAUDE_BIN_ENV, Some(bin)),
+        (MAX_INFLIGHT_ENV, None),
+        ("HOME", Some(&home)),
+        ("USERPROFILE", Some(&home)),
+    ])
 }
 
 #[test]
@@ -377,7 +393,7 @@ fn scenario_3_cancel_is_responsive_with_closed_stdout() {
     fs::set_permissions(&script, fs::Permissions::from_mode(SCRIPT_MODE)).expect("chmod script");
 
     let bin = script.to_str().expect("utf-8 script path").to_string();
-    let _env = EnvGuard::with(&[(CLAUDE_BIN_ENV, Some(&bin)), (MAX_INFLIGHT_ENV, None)]);
+    let _env = claude_bin_guard_for(&bin);
     let daemon = boot_daemon("gw-conc-cancel-sh", |_| {});
     let project = register_project(&daemon, "project");
     let id = start_session(&daemon, &project, SHORT_PROMPT);

@@ -101,6 +101,7 @@ struct Fixture {
     _state: TempWorkspace,
     _repos: TempWorkspace,
     _env: EnvGuard,
+    _home: Option<TempWorkspace>,
     project: PathBuf,
     handle: Option<ServeHandle>,
     port: u16,
@@ -108,10 +109,22 @@ struct Fixture {
 
 impl Fixture {
     fn start(cap_config: Option<&str>) -> Fixture {
+        let home = TempWorkspace::new("gw-wt-home");
+        let mut fixture = Fixture::start_in_home(cap_config, home.path());
+        fixture._home = Some(home);
+        fixture
+    }
+
+    fn start_in_home(cap_config: Option<&str>, home: &Path) -> Fixture {
         let vault = TempWorkspace::new("gw-wt-vault");
         let state = TempWorkspace::new("gw-wt-state");
         let repos = TempWorkspace::new("gw-wt-repos");
-        let env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+        let home_text = home.to_str().unwrap();
+        let env = EnvGuard::with(&[
+            (VAULT_ENV, Some(vault.path().to_str().unwrap())),
+            ("HOME", Some(home_text)),
+            ("USERPROFILE", Some(home_text)),
+        ]);
         let project = seed_project(repos.path());
         if let Some(config) = cap_config {
             let config_dir = project.join(AIDP_DIR);
@@ -145,6 +158,7 @@ impl Fixture {
             _state: state,
             _repos: repos,
             _env: env,
+            _home: None,
             project,
             handle: Some(handle),
             port,
@@ -357,12 +371,7 @@ fn branch_worktree_create_surfaces_an_unresolvable_default_provider() {
         r#"{"providers":{"default":"fake"}}"#,
     )
     .unwrap();
-    let home_path = home.path().to_str().unwrap().to_string();
-    let _home = EnvGuard::with(&[
-        ("HOME", Some(home_path.as_str())),
-        ("USERPROFILE", Some(home_path.as_str())),
-    ]);
-    let fixture = Fixture::start(None);
+    let fixture = Fixture::start_in_home(None, home.path());
     let response = ureq::post(&format!(
         "http://127.0.0.1:{}{API_BASE}/worktrees/create",
         fixture.port
