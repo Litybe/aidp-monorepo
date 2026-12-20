@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { authFetch } from './auth'
 import { apiBase } from './base'
@@ -36,8 +36,6 @@ export function useDaemonTerminals() {
         throw err
       }
     },
-    // eslint-disable-next-line no-restricted-syntax -- no SSE channel for the terminal list
-    refetchInterval: 5000,
     retry: false,
   })
 }
@@ -92,14 +90,13 @@ function decodeBase64Utf8(b64: string): string {
 
 /** Streams raw terminal output over SSE, stripping ANSI escape sequences for readable mobile/web display. */
 export function useTerminalStream(id: string | null) {
-  const [output, setOutput] = useState('')
-  const [exited, setExited] = useState<number | null | undefined>(undefined)
+  const queryClient = useQueryClient()
+  const [state, setState] = useState<{ id: string | null; output: string; exited: number | null | undefined }>({ id, output: '', exited: undefined })
+  if (state.id !== id) setState({ id, output: '', exited: undefined })
+  const fresh = state.id === id
 
   useEffect(() => {
     if (!id) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the stream state when the terminal changes
-    setOutput('')
-    setExited(undefined)
     const ac = new AbortController()
     let active = true
 
@@ -129,13 +126,15 @@ export function useTerminalStream(id: string | null) {
                 if (msg.type === 'data' && msg.b64) {
                   const text = decodeBase64Utf8(msg.b64).replace(ANSI_RE, '')
                   if (text) {
-                    setOutput((prev) => {
-                      const next = prev + text
-                      return next.length > MAX_OUTPUT_CHARS ? next.slice(-MAX_OUTPUT_CHARS) : next
+                    setState((prev) => {
+                      if (prev.id !== id) return prev
+                      const next = prev.output + text
+                      return { ...prev, output: next.length > MAX_OUTPUT_CHARS ? next.slice(-MAX_OUTPUT_CHARS) : next }
                     })
                   }
                 } else if (msg.type === 'exit') {
-                  setExited(msg.code ?? null)
+                  setState((prev) => (prev.id === id ? { ...prev, exited: msg.code ?? null } : prev))
+                  void queryClient.invalidateQueries({ queryKey: terminalKeys.all })
                 }
               } catch {
                 // ignore malformed SSE frame
@@ -152,7 +151,7 @@ export function useTerminalStream(id: string | null) {
       active = false
       ac.abort()
     }
-  }, [id])
+  }, [id, queryClient])
 
-  return { output, exited }
+  return fresh ? { output: state.output, exited: state.exited } : { output: '', exited: undefined }
 }
