@@ -36,6 +36,8 @@ export function useDaemonTerminals() {
         throw err
       }
     },
+    // eslint-disable-next-line no-restricted-syntax -- no SSE channel for the terminal list
+    refetchInterval: 5000,
     retry: false,
   })
 }
