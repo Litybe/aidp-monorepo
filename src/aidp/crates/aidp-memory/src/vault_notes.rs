@@ -9,8 +9,8 @@ use crate::manager::{
 };
 use crate::models::constants::limits::DEFAULT_CONFIDENCE;
 use crate::models::constants::notes::{
-    ARCHIVE_DIR, FRONTMATTER_FENCE, NOTE_DEFAULT_KIND, NOTE_FILE_ID_PATTERN, NOTE_REF_SEPARATOR,
-    NO_ROUTE_DIR, SLUG_MAX_CHARS, SLUG_SEPARATOR, TITLE_PREFIX,
+    FRONTMATTER_FENCE, NOTE_DEFAULT_KIND, NOTE_FILE_ID_PATTERN, NOTE_REF_SEPARATOR, NO_ROUTE_DIR,
+    SLUG_MAX_CHARS, SLUG_SEPARATOR, TITLE_PREFIX,
 };
 use crate::models::constants::paths::MARKDOWN_EXT;
 use crate::models::enums::{MemoryStatus, RefType};
@@ -274,7 +274,7 @@ fn archive_deleted(
             continue;
         }
         let mut memory = load(connection, project, *number)?;
-        if memory.status != MemoryStatus::Archived {
+        if matches!(memory.status, MemoryStatus::Active | MemoryStatus::Proposed) {
             memory.status = MemoryStatus::Archived;
             memory.updated_at = now.to_string();
             save(connection, &memory)?;
@@ -288,6 +288,12 @@ fn export(connection: &Connection, project: &str, notes_dir: &Path, walk: &mut W
     for memory in all_memories(connection, project)? {
         let number = parse_id(&memory.id)?;
         if walk.untouchable.contains(&number) {
+            continue;
+        }
+        if !matches!(memory.status, MemoryStatus::Active | MemoryStatus::Proposed) {
+            if let Some(previous) = walk.locations.get(&number) {
+                std::fs::remove_file(previous)?;
+            }
             continue;
         }
         let content = render_note(&memory)?;
@@ -320,21 +326,14 @@ fn all_memories(connection: &Connection, project: &str) -> Result<Vec<Memory>> {
 }
 
 fn note_path(notes_dir: &Path, memory: &Memory) -> PathBuf {
-    let folder = if matches!(
-        memory.status,
-        MemoryStatus::Archived | MemoryStatus::Superseded
-    ) {
-        notes_dir.join(ARCHIVE_DIR)
-    } else {
-        notes_dir
-            .join(
-                memory
-                    .scope
-                    .route
-                    .map_or(NO_ROUTE_DIR, |route| route.as_str()),
-            )
-            .join(memory.kind.as_str())
-    };
+    let folder = notes_dir
+        .join(
+            memory
+                .scope
+                .route
+                .map_or(NO_ROUTE_DIR, |route| route.as_str()),
+        )
+        .join(memory.kind.as_str());
     folder.join(format!(
         "{}{SLUG_SEPARATOR}{}.{MARKDOWN_EXT}",
         memory.id,

@@ -53,7 +53,7 @@ fn an_edited_note_updates_the_memory() {
 }
 
 #[test]
-fn a_status_change_in_a_note_moves_it_to_the_archive() {
+fn a_note_set_to_archived_is_removed_and_never_rewritten() {
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::open_in_memory().unwrap();
     let manager = MemoryManager::new(&store);
@@ -69,12 +69,50 @@ fn a_status_change_in_a_note_moves_it_to_the_archive() {
     manager.sync_vault(PROJECT, dir.path()).unwrap();
     assert_eq!(only_memory(&manager).status, MemoryStatus::Archived);
     assert!(!path.exists());
+    manager.sync_vault(PROJECT, dir.path()).unwrap();
+    assert_eq!(entry_files(dir.path()), 0);
+}
+
+#[test]
+fn an_archived_memory_loses_its_existing_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MemoryStore::open_in_memory().unwrap();
+    let manager = MemoryManager::new(&store);
+    let id = add_memory(&manager);
+    manager.sync_vault(PROJECT, dir.path()).unwrap();
+    let path = dir.path().join(NOTE_RELATIVE);
+    assert!(path.is_file());
+    manager.archive(PROJECT, &id).unwrap();
+    manager.sync_vault(PROJECT, dir.path()).unwrap();
+    assert!(!path.exists());
+    assert_eq!(entry_files(dir.path()), 0);
+}
+
+#[test]
+fn a_deleted_note_leaves_an_archived_memory_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MemoryStore::open_in_memory().unwrap();
+    let manager = MemoryManager::new(&store);
+    let id = add_memory(&manager);
+    manager.sync_vault(PROJECT, dir.path()).unwrap();
+    manager.archive(PROJECT, &id).unwrap();
+    let before = manager.get(PROJECT, &id).unwrap().updated_at;
+    std::fs::write(dir.path().join("autre.md"), HAND_WRITTEN).unwrap();
+    let report = manager.sync_vault(PROJECT, dir.path()).unwrap();
+    assert_eq!(report.archived, 0);
+    let after = manager.get(PROJECT, &id).unwrap();
     assert_eq!(
-        std::fs::read_dir(dir.path().join(ARCHIVE_DIR))
-            .unwrap()
-            .count(),
-        1
+        (after.status, after.updated_at),
+        (MemoryStatus::Archived, before)
     );
+}
+
+fn entry_files(root: &std::path::Path) -> usize {
+    std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| if path.is_dir() { entry_files(&path) } else { 1 })
+        .sum()
 }
 
 #[test]
