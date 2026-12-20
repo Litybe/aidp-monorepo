@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { IS_DESK } from '../api/base'
 import { requestOpenTab } from '../desk/tabs'
 import { useChatSessions, useRemoteSessions } from '../api/f1queries'
@@ -42,25 +42,27 @@ export const SESSION_COLORS: Record<string, string> = {
 export const SESSION_ICONS: readonly IconName[] = ['chat', 'code', 'bolt', 'sparkles', 'doc', 'alert', 'map', 'art', 'terminal', 'branch', 'bot', 'shield']
 
 /** Places a popover (`position: fixed`) under its parent, right-aligned, shifted into the viewport; right of it when that would leave the screen (collapsed rail). The session list scrolls and clips an absolute popover. */
-function useAnchoredPlacement(root: RefObject<HTMLDivElement | null>): CSSProperties {
+function useAnchoredPlacement(): { ref: (el: HTMLDivElement | null) => void; rootRef: RefObject<HTMLDivElement | null>; style: CSSProperties } {
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const [style, setStyle] = useState<CSSProperties>({ position: 'fixed', visibility: 'hidden' })
-  useLayoutEffect(() => {
-    const el = root.current
-    const anchor = el?.parentElement
-    if (!el || !anchor) return
-    const a = anchor.getBoundingClientRect()
-    const left = a.right - el.offsetWidth >= 8 ? a.right - el.offsetWidth : a.right + 4
-    const below = a.bottom + 4
-    const top = below + el.offsetHeight <= window.innerHeight - 8 ? below : Math.max(8, window.innerHeight - el.offsetHeight - 8)
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- layout effect measures the DOM before paint
-    setStyle({ position: 'fixed', top, left })
-  }, [root])
-  return style
+  const ref = useCallback(
+    (el: HTMLDivElement | null) => {
+      rootRef.current = el
+      const anchor = el?.parentElement
+      if (!el || !anchor) return
+      const a = anchor.getBoundingClientRect()
+      const left = a.right - el.offsetWidth >= 8 ? a.right - el.offsetWidth : a.right + 4
+      const below = a.bottom + 4
+      const top = below + el.offsetHeight <= window.innerHeight - 8 ? below : Math.max(8, window.innerHeight - el.offsetHeight - 8)
+      setStyle({ position: 'fixed', top, left })
+    },
+    [],
+  )
+  return { ref, rootRef, style }
 }
 
 /** Small popover: pick the colour and the icon of a session or of a project. */
 function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id: string; scope?: 'session' | 'project'; sessionIds?: readonly string[]; onClose: () => void }) {
-  const root = useRef<HTMLDivElement>(null)
   const prefs = useUiPrefs()
   const isProject = scope === 'project'
   const appearance = (isProject ? prefs.projectAppearance : prefs.sessionAppearance)[id] ?? {}
@@ -70,7 +72,7 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
     // A project colour is uniform: it reaches the project's visible sessions.
     if (next.color !== appearance.color && sessionIds?.length) applyColorToSessions(sessionIds, next.color)
   }
-  const placement = useAnchoredPlacement(root)
+  const { ref: placeRef, rootRef: root, style: placement } = useAnchoredPlacement()
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) onClose()
@@ -84,9 +86,9 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [onClose])
+  }, [onClose, root])
   return (
-    <div ref={root} role="dialog" aria-label={isProject ? 'Apparence du projet' : 'Apparence de la session'} style={placement} className="z-40 w-48 rounded-card border border-line-strong bg-card p-2 font-sans text-ink not-italic shadow-[var(--shadow-popover)]">
+    <div ref={placeRef} role="dialog" aria-label={isProject ? 'Apparence du projet' : 'Apparence de la session'} style={placement} className="z-40 w-48 rounded-card border border-line-strong bg-card p-2 font-sans text-ink not-italic shadow-[var(--shadow-popover)]">
       <div className="px-0.5 pb-1 text-[10px] uppercase text-ink-faint">Couleur</div>
       <div className="flex flex-wrap gap-1.5">
         {Object.entries(SESSION_COLORS).map(([name, hex]) => (
@@ -125,8 +127,7 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
 
 /** Right-click / `…` menu of a session: appearance, archive, delete. */
 function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: () => void; onAppearance: () => void; onArchive: () => void; onDelete: () => void }) {
-  const root = useRef<HTMLDivElement>(null)
-  const placement = useAnchoredPlacement(root)
+  const { ref: placeRef, rootRef: root, style: placement } = useAnchoredPlacement()
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) onClose()
@@ -140,14 +141,14 @@ function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: 
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [onClose])
+  }, [onClose, root])
   const item = 'block w-full rounded-sm px-2 py-1 text-left text-xs hover:bg-raised'
   const run = (action: () => void) => () => {
     onClose()
     action()
   }
   return (
-    <div ref={root} role="menu" aria-label="Actions de la session" style={placement} className="z-40 w-40 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
+    <div ref={placeRef} role="menu" aria-label="Actions de la session" style={placement} className="z-40 w-40 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
       <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onAppearance)}>
         Apparence
       </button>

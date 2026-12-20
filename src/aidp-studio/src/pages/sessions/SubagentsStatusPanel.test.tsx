@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { StreamLine } from '../../api/types'
-import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel, subagentsSummary } from './SubagentsStatusPanel'
+import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel, subagentsSummary, type SubagentRow } from './SubagentsStatusPanel'
 
 const agent = (id: string, label: string, result?: { text: string; isError: boolean }): StreamLine => ({
   id: Math.random(),
@@ -12,7 +12,7 @@ const agent = (id: string, label: string, result?: { text: string; isError: bool
 describe('SubagentsStatusPanel', () => {
   it('summarises running sub-agents and lists one row per sub-agent with its state', () => {
     const rows = subagentRows([agent('sa-0', 'LECTURE'), agent('sa-1', 'RECHERCHE'), agent('sa-2', 'REVUE', { text: 'ok', isError: false })], undefined)
-    render(<SubagentsStatusPanel rows={rows} sessionId="s1" />)
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" now={Date.now()} />)
     expect(screen.getByText('3 sous-agents')).toBeInTheDocument()
     expect(screen.queryByText('En cours')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /3 sous-agents/ }))
@@ -25,7 +25,7 @@ describe('SubagentsStatusPanel', () => {
     const done = 'Delegation results: 2 tasks in 96.14s\n\n✅ Task 1: completed (claude-sonnet-5-5, 79.38s)\nrésumé\n❌ Task 2: failed (upstage/solar-mini-4-5:free, 95.82s)'
     const rows = subagentRows([agent('x', 'FINI', { text: done, isError: false })], { total: 1, background: [], subagents: [sa] })
     expect(rows.map((r) => r.model)).toEqual(['claude-sonnet-5-5, upstage/solar-mini-4-5:free', 'solar-mini-4-5:free'])
-    render(<SubagentsStatusPanel rows={rows} sessionId="s1" />)
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" now={Date.now()} />)
     fireEvent.click(screen.getByRole('button', { name: /2 sous-agents/ }))
     expect(screen.getByText('solar-mini-4-5:free')).toBeInTheDocument()
     expect(screen.getByText('claude-sonnet-5-5, upstage/solar-mini-4-5:free')).toBeInTheDocument()
@@ -35,7 +35,7 @@ describe('SubagentsStatusPanel', () => {
     const rows = subagentRows([agent('a', 'X', { text: 'ok', isError: false }), agent('b', 'Y', { text: 'task blocked by policy', isError: true })], undefined)
     expect(subagentsSummary(rows).text).toBe('2 sous-agents')
     expect(subagentsSummary(subagentRows([agent('a', 'X', { text: 'ok', isError: false })], undefined)).text).toBe('1 sous-agent')
-    render(<SubagentsStatusPanel rows={rows} sessionId="s1" />)
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" now={Date.now()} />)
     expect(screen.getByRole('button', { name: /2 sous-agents/ })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText('Bloqué')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /2 sous-agents/ }))
@@ -47,7 +47,7 @@ describe('SubagentsStatusPanel', () => {
   it('opens the result of a row without transcript, and adds running sub-agents known only by the activity', () => {
     const rows = subagentRows([agent('b', 'Y', { text: 'résultat Y', isError: false })], { total: 1, background: [], subagents: [{ id: 'c', kind: 'task', label: 'Z', startedAt: null, parentId: null, model: null, effort: null, transcriptPath: null }] })
     expect(rows.map((row) => row.id)).toEqual(['b', 'c'])
-    render(<SubagentsStatusPanel rows={rows} sessionId="s1" />)
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" now={Date.now()} />)
     fireEvent.click(screen.getByRole('button', { name: /sous-agents/ }))
     fireEvent.click(screen.getByRole('button', { name: /^Y/ }))
     expect(screen.getByText('résultat Y')).toBeInTheDocument()
@@ -76,12 +76,21 @@ describe('SubagentsStatusPanel', () => {
   })
 })
 
+describe('SubagentsStatusPanel now', () => {
+  it('shows the running duration from the explicit `now`', () => {
+    const rows: SubagentRow[] = [{ id: 'a', label: 'X', state: 'running', transcript: null, result: null, startedAt: 1000, activity: null, model: null }]
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" now={66_000} />)
+    fireEvent.click(screen.getByRole('button', { name: /sous-agent/i }))
+    expect(screen.getByText(/1 : 05/)).toBeInTheDocument()
+  })
+})
+
 describe('SubagentsStatusPanel Steer & Stop', () => {
   it('shows Steer and Stop on running rows only, and steers with the typed message', () => {
     const rows = subagentRows([agent('a', 'EN COURS'), agent('b', 'FINI', { text: 'ok', isError: false })], undefined)
     const onSteer = vi.fn()
     const onStop = vi.fn()
-    render(<SubagentsStatusPanel rows={rows} sessionId="s1" onSteer={onSteer} onStop={onStop} />)
+    render(<SubagentsStatusPanel rows={rows} sessionId="s1" now={Date.now()} onSteer={onSteer} onStop={onStop} />)
     fireEvent.click(screen.getByRole('button', { name: /sous-agents/ }))
     expect(screen.getAllByRole('button', { name: 'Steer' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1)
@@ -94,7 +103,7 @@ describe('SubagentsStatusPanel Steer & Stop', () => {
   })
 
   it('shows no controls without handlers', () => {
-    render(<SubagentsStatusPanel rows={subagentRows([agent('a', 'X')], undefined)} sessionId="s1" />)
+    render(<SubagentsStatusPanel rows={subagentRows([agent('a', 'X')], undefined)} sessionId="s1" now={Date.now()} />)
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
   })
 })

@@ -271,6 +271,11 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
   const [linkMode, setLinkMode] = useState(false)
   const [linkDraft, setLinkDraft] = useState('')
   const [links, setLinks] = useState<string[]>([])
+  const attachTo = {
+    image: () => imageInput.current?.click(),
+    file: () => fileInput.current?.click(),
+    link: () => setLinkMode(true),
+  }
   useEffect(() => {
     if (!attachOpen) return
     const onDown = (event: MouseEvent) => {
@@ -517,11 +522,10 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
                         </button>
                       </div>
                     ) : (
-                      // eslint-disable-next-line react-hooks/refs -- refs are read in click handlers only
                       [
-                        { label: 'Image', icon: 'image' as const, run: () => imageInput.current?.click() },
-                        { label: 'Fichier', icon: 'file' as const, run: () => fileInput.current?.click() },
-                        { label: 'Lien externe', icon: 'external' as const, run: () => setLinkMode(true) },
+                        { label: 'Image', icon: 'image' as const, kind: 'image' as const },
+                        { label: 'Fichier', icon: 'file' as const, kind: 'file' as const },
+                        { label: 'Lien externe', icon: 'external' as const, kind: 'link' as const },
                       ].map((entry) => (
                         <button
                           key={entry.label}
@@ -529,7 +533,7 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
                           role="menuitem"
                           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-ink-muted hover:bg-accent/10 hover:text-ink pointer-coarse:min-h-11"
                           onClick={() => {
-                            entry.run()
+                            attachTo[entry.kind]()
                             if (entry.label !== 'Lien externe') setAttachOpen(false)
                           }}
                         >
@@ -850,8 +854,11 @@ export function SessionConversation({
   const subagents = useMemo(() => subagentRows(stream.lines, activity.data), [stream.lines, activity.data])
   const background = useMemo(() => backgroundRows(stream.lines, activity.data), [stream.lines, activity.data])
   const [pending, setPending] = useState<Pending[]>([])
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the optimistic list when the session changes
-  useEffect(() => setPending([]), [id])
+  const [pendingId, setPendingId] = useState(id)
+  if (pendingId !== id) {
+    setPendingId(id)
+    setPending([])
+  }
   const merged = withPending(stream.lines, pending)
   const streamUsers = stream.lines.filter((line) => line.kind === 'user').length
   const list = useRef<HTMLDivElement>(null)

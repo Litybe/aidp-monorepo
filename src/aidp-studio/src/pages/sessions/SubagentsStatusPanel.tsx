@@ -130,8 +130,7 @@ function SteerRow({ id, onSteer, onStop }: { id: string } & SubagentControls) {
   )
 }
 
-// eslint-disable-next-line react-hooks/purity -- default `now` is the render time
-export function SubagentsStatusPanel({ rows, sessionId, now = Date.now(), onSteer, onStop }: { rows: readonly SubagentRow[]; sessionId: string; now?: number } & SubagentControls) {
+export function SubagentsStatusPanel({ rows, sessionId, now, onSteer, onStop }: { rows: readonly SubagentRow[]; sessionId: string; now: number } & SubagentControls) {
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const list = useId()
