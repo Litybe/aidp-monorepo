@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Async } from '../../components/Async'
 import { BUTTON, BUTTON_PRIMARY, CARD, H2, INPUT } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
+import { FileTree } from './FileTree'
 import type { PrefabDetail, PrefabField, PrefabGizmo2D, PrefabNode, PrefabSummary } from './inspectTypes'
 import { buildPatches, diffLines, gizmoSize, hitGizmo, patchCommand, unityRectToCanvas, worldPosition, type FieldEdit } from './prefabAnim'
 import { usePatchPrefab, useUnityPrefab, useUnityPrefabs } from './queries'
@@ -333,28 +334,33 @@ function PrefabView({ detail }: { detail: PrefabDetail }) {
 
 function PrefabList({ prefabs, selected, onSelect }: { prefabs: PrefabSummary[]; selected: string | null; onSelect: (path: string) => void }) {
   const [search, setSearch] = useState('')
-  const shown = useMemo(() => {
+  const matches = (prefab: PrefabSummary, needle: string) =>
+    prefab.path.toLowerCase().includes(needle) || prefab.root_name.toLowerCase().includes(needle)
+  const count = useMemo(() => {
     const needle = search.trim().toLowerCase()
-    return prefabs.filter((prefab) => !needle || prefab.path.toLowerCase().includes(needle) || prefab.root_name.toLowerCase().includes(needle))
+    return needle ? prefabs.filter((prefab) => matches(prefab, needle)).length : prefabs.length
   }, [prefabs, search])
   return (
     <section className={CARD} aria-label="Prefabs">
-      <h2 className={H2}>Prefabs ({shown.length})</h2>
-      <input className={`${INPUT} mb-2 w-full`} aria-label="Recherche" placeholder="Rechercher un prefab" value={search} onChange={(event) => setSearch(event.target.value)} />
-      <ul className="flex max-h-[36rem] flex-col gap-1 overflow-auto">
-        {shown.map((prefab) => (
-          <li key={prefab.path}>
-            <button type="button" aria-current={prefab.path === selected} className="w-full rounded px-1 py-1 text-left hover:bg-raised aria-[current=true]:bg-raised" onClick={() => onSelect(prefab.path)}>
-              <span className="block break-all font-mono text-xs">{prefab.path}</span>
-              <span className="flex flex-wrap gap-1">
-                {prefab.is_variant ? badge('Variant', 'text-sky-400') : null}
-                {prefab.missing_script_count > 0 ? badge(`Missing Script ${prefab.missing_script_count}`, 'text-err') : null}
-                {badge(`${prefab.component_count} comp.`, 'text-ink-muted')}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <h2 className={H2}>Prefabs ({count})</h2>
+      <FileTree
+        items={prefabs}
+        storageKey="prefabs"
+        ariaLabel="Arbre des prefabs"
+        selected={selected}
+        onSelect={(prefab) => onSelect(prefab.path)}
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Rechercher un prefab"
+        matchesSearch={matches}
+        renderBadges={(prefab) => (
+          <>
+            {prefab.is_variant ? badge('Variant', 'text-accent') : null}
+            {prefab.missing_script_count > 0 ? badge(`Missing Script ${prefab.missing_script_count}`, 'text-err') : null}
+            {badge(`${prefab.component_count} comp.`, 'text-ink-muted')}
+          </>
+        )}
+      />
     </section>
   )
 }

@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Async } from '../../components/Async'
 import { BUTTON_PRIMARY, CARD, H2, INPUT, SELECT } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
+import { FileTree } from './FileTree'
 import type { BuildReport, ProfilerSnapshot } from './inspectTypes'
 import { FRAME_BUDGET_MS, frameTone, sparkline } from './paletteBuild'
 import { formatBytes, useRecordProfiler, useUnityBuild } from './queries'
@@ -91,25 +92,52 @@ function HeavyAssets({ report }: { report: BuildReport }) {
           <option value="unused">Orphelins</option>
         </select>
       </div>
-      <table className="w-full text-left text-xs">
-        <thead>
-          <tr className="text-ink-muted">{['Asset', 'Catégorie', 'Taille', ''].map((h) => <th key={h} className="whitespace-nowrap px-1 py-1">{h}</th>)}</tr>
-        </thead>
-        <tbody>
-          {rows.map((asset) => (
-            <tr key={asset.path} className="border-t border-line align-top">
-              <td className="whitespace-nowrap px-1 py-1 font-mono">
-                {asset.path}
-                {asset.is_unused ? <span className="ml-2 rounded bg-amber-500/20 px-1 text-amber-500">Orphelin</span> : null}
-              </td>
-              <td className="whitespace-nowrap px-1 py-1">{asset.category}</td>
-              <td className="whitespace-nowrap px-1 py-1">{formatBytes(asset.size_bytes)}</td>
-              <td className="whitespace-nowrap px-1 py-1"><AgentRefActions reference={{ path: asset.path, guid: asset.guid, detail: `${formatBytes(asset.size_bytes)}${asset.is_unused ? ', orphelin' : ''}`, command: COMMAND }} /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {rows.length === 0 ? <p className="text-sm text-ink-muted">Aucun asset.</p> : null}
+      <FileTree
+        items={rows}
+        storageKey="build-assets"
+        ariaLabel="Arbre des plus gros assets"
+        emptyMessage="Aucun asset."
+        primaryHeader="Assets / dossiers"
+        gridTemplateColumns="minmax(180px,1fr) 92px 84px auto"
+        getBytes={(asset) => asset.size_bytes}
+        defaultSort={{ field: 'size', dir: 'desc' }}
+        renderBadges={(asset) =>
+          asset.is_unused ? (
+            <span className="rounded-xs border border-line-strong px-1 text-[10px] text-ink-muted">Orphelin</span>
+          ) : null
+        }
+        columns={[
+          {
+            key: 'category',
+            label: 'Catégorie',
+            className: 'whitespace-nowrap text-ink-muted',
+            renderFile: (asset) => asset.category,
+          },
+          {
+            key: 'size',
+            label: 'Taille',
+            headerClassName: 'text-right',
+            className: 'whitespace-nowrap text-right font-mono text-[11px] tabular-nums',
+            renderFile: (asset) => formatBytes(asset.size_bytes),
+            renderFolder: (folder) => <span className="text-ink-faint">{formatBytes(folder.bytes)}</span>,
+          },
+          {
+            key: 'actions',
+            label: '',
+            className: 'whitespace-nowrap',
+            renderFile: (asset) => (
+              <AgentRefActions
+                reference={{
+                  path: asset.path,
+                  guid: asset.guid,
+                  detail: `${formatBytes(asset.size_bytes)}${asset.is_unused ? ', orphelin' : ''}`,
+                  command: COMMAND,
+                }}
+              />
+            ),
+          },
+        ]}
+      />
     </section>
   )
 }
