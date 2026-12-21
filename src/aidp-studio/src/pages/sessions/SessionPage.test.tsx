@@ -171,4 +171,49 @@ describe('SessionPage', () => {
     fireEvent.click(approveBtn)
     await waitFor(() => expect(modeBody).toMatchObject({ mode: 'build' }))
   })
+
+  it('renames the session from the desktop and mobile headers', async () => {
+    let patchBody: unknown = null
+    mockApi({
+      'GET /sessions/s1': { body: { id: 's1', title: 'Ancien', status: 'running', provider: 'claude' } },
+      'PATCH /sessions/s1': (req) => {
+        patchBody = req.body
+        return { body: { id: 's1', title: 'Renommé', status: 'running', provider: 'claude' } }
+      },
+      'GET /sessions/s1/git': { body: { branch: 'main', isWorktree: false, worktreeRoot: '', ci: null, pr: null } },
+      'GET /sessions/s1/activity': { body: { total: 0, subagents: [], background: [] } },
+      'GET /sessions/s1/changes': { body: { files: [] } },
+    })
+    renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Renommer Ancien' }))
+    const input = screen.getByLabelText('Renommer la session')
+    fireEvent.change(input, { target: { value: '  Renommé  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(patchBody).toEqual({ title: 'Renommé' }))
+  })
+
+  it('renames the session from the mobile header', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 767'), media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+    try {
+      let patchBody: unknown = null
+      mockApi({
+        'GET /sessions/s1': { body: { id: 's1', title: 'Mobile old', status: 'running', provider: 'claude' } },
+        'PATCH /sessions/s1': (req) => {
+          patchBody = req.body
+          return { body: { id: 's1', title: 'Mobile new', status: 'running', provider: 'claude' } }
+        },
+        'GET /sessions/s1/git': { body: { branch: 'main', isWorktree: false, worktreeRoot: '', ci: null, pr: null } },
+        'GET /sessions/s1/activity': { body: { total: 0, subagents: [], background: [] } },
+        'GET /sessions/s1/changes': { body: { files: [] } },
+      })
+      renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
+      fireEvent.click(await screen.findByRole('button', { name: 'Renommer Mobile old' }))
+      const input = screen.getByLabelText('Renommer la session')
+      fireEvent.change(input, { target: { value: '  Mobile new  ' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(patchBody).toEqual({ title: 'Mobile new' }))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

@@ -1324,7 +1324,8 @@ nothing.
 
 ### `GET /api/usage/provider-quotas`
 
-Cached 60 s. Returns `{ providers, subscriptions }`. `providers` is one entry per quota source (a
+Cached 60 s; if a refresh fails or returns no data, the entry keeps its last known data and original
+`fetchedAt` with `error` set. Returns `{ providers, subscriptions }`. `providers` is one entry per quota source (a
 provider's `groups` of windows, `usage`, `error`, `fetchedAt`), one per account (Hermes profiles on the
 same `--provider` count once). `subscriptions` is the aggregate per plan, already computed: `claude` (from
 the subscription snapshot a report carries) and `antigravity` (every source whose runner or group name
