@@ -378,6 +378,7 @@ pub mod slash_command_list;
 pub mod start_request;
 pub mod started_session;
 pub mod state_rebind_report;
+pub mod step_reject_request;
 pub mod ticket_cost_brief;
 pub mod token_usage;
 pub mod viewed_file_state;

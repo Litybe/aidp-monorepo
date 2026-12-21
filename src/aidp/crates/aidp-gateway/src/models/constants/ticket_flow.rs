@@ -14,3 +14,5 @@ pub const FLOW_ROUTE_MISSING: &str = "flow route is not served";
 pub const REPLY_ERROR_KEY: &str = "error";
 /// Body key carrying a reply's error code.
 pub const REPLY_CODE_KEY: &str = "code";
+/// Body key carrying a PR comment failure after an accepted rejection.
+pub const FIELD_COMMENT_ERROR: &str = "commentError";

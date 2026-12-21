@@ -597,7 +597,54 @@ impl FlowEngine {
     }
 
     pub fn reject(&self, key: &str, step: &str, actor: &str) -> anyhow::Result<FlowState> {
-        self.decide(key, step, HumanDecision::Reject, actor, None)
+        self.reject_with_report(key, step, actor, None)
+            .map(|(state, _)| state)
+    }
+
+    /// Records a rejection with an optional reason, posting a PR comment when present.
+    pub fn reject_with_report(
+        &self,
+        key: &str,
+        step: &str,
+        actor: &str,
+        report: Option<&str>,
+    ) -> anyhow::Result<(FlowState, Option<String>)> {
+        let reason = report
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        let state = self.decide(key, step, HumanDecision::Reject, actor, reason.clone())?;
+        let Some(text) = reason else {
+            return Ok((state, None));
+        };
+        let Some(pr) = facts::pull_request(&state) else {
+            let message = format!("no pull request on flow {key}");
+            tracing::warn!("rejection comment skipped for {key}/{step}: {message}");
+            return Ok((state, Some(message)));
+        };
+        let Some(repo) = pr.repository else {
+            let message = format!("no repository for pull request on flow {key}");
+            tracing::warn!("rejection comment skipped for {key}/{step}: {message}");
+            return Ok((state, Some(message)));
+        };
+        let comment = format!("Rejet de l'étape `{step}` par {actor} :\n\n{text}");
+        let comment_error = match aidp_integrations::pr_writes::comment_create(
+            self.executor.ports.runner.as_ref(),
+            &repo,
+            pr.number,
+            &comment,
+        ) {
+            Ok(_) => None,
+            Err(error) => {
+                let message = error.to_string();
+                tracing::warn!(
+                    "rejection comment failed on {repo}#{}: {message}",
+                    pr.number
+                );
+                Some(message)
+            }
+        };
+        Ok((state, comment_error))
     }
 
     pub fn click(&self, key: &str, step: &str, actor: &str) -> anyhow::Result<FlowState> {
