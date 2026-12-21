@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { isNotFound } from '../../api/actions'
 import { useFlow, useTicket, useTicketCost, useTicketPr } from '../../api/f1queries'
 import type { FlowRun, Ticket } from '../../api/types'
@@ -24,6 +24,7 @@ import { runIdsOf } from './flowTimeline'
 import { IssueActions } from './IssueActions'
 import { Markdown } from './markdown'
 import { NEEDS_ATTENTION } from './liveness'
+import { RejectMergeModal, resolveRejectPr } from './RejectMergeModal'
 import { isMergePending, MergeOverview } from './merge/MergeOverview'
 import { MergeStateBadge } from './MergeStateBadge'
 import { type TabDef, TabBar, TabPanel } from './TabBar'
@@ -54,6 +55,7 @@ const PANEL_PREFIX = 'issue'
 const isTabId = (value: unknown): value is IssueTabId => typeof value === 'string' && value in TAB_LABEL
 
 const BLOCKED_STEP = new Set(['failed', 'escalated'])
+const MERGE_STEP = 'merge_approval'
 
 /** Step needing a human: failed, escalated or waiting for a decision. */
 function hasBlockedStep(flow: FlowRun | undefined): boolean {
@@ -137,8 +139,10 @@ function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | un
   )
 }
 
-function Summary({ ticket, body, flow }: { ticket: Ticket; body: string | undefined; flow: FlowRun | undefined }) {
+function Summary({ ticket, body, flow, onFix }: { ticket: Ticket; body: string | undefined; flow: FlowRun | undefined; onFix: (step: string) => void }) {
   const pr = useTicketPr(ticket.key, true).data
+  const rejected = flow?.steps[MERGE_STEP]?.reason === 'rejected' && flow.status !== 'done' && flow.status !== 'aborted'
+  const canFix = rejected && resolveRejectPr(flow, pr) !== null
   const lane = ticket.phase === 'to-test' || ticket.phase === 'testing' ? 'test' : ticket.phase === 'dev' ? 'dev' : null
   return (
     <>
@@ -165,7 +169,7 @@ function Summary({ ticket, body, flow }: { ticket: Ticket; body: string | undefi
         <span>Complexité</span>
         <ComplexitySelect ticket={ticket} className="h-6 text-xs" />
       </div>
-      <UnblockBlock ticket={ticket} flow={flow} />
+      <UnblockBlock ticket={ticket} flow={flow} onFix={canFix ? () => onFix(MERGE_STEP) : undefined} />
       <ForceMove ticket={ticket} />
       {flow && (isMergePending(flow) || columnOf(ticket) === 'merge') ? <MergeOverview ticket={ticket} flow={flow} body={body ?? ""} /> : null}
       {body ? (
@@ -194,6 +198,10 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
   const activity = useSessionActivity(currentId)
   const liveness = useLiveness(activity)
   const { recovery } = useRecovery(ticket, flow)
+  // Held here: the gate and the unblock block unmount when the flow changes state.
+  const [rejectDialog, setRejectDialog] = useState<{ step: string; resume: boolean } | null>(null)
+  const prData = useTicketPr(ticket.key, true).data
+  const rejectPr = flow ? resolveRejectPr(flow, prData) : null
   const search = useSearch({ strict: false }) as { tab?: unknown }
   const navigate = useNavigate()
 
@@ -214,13 +222,13 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
     <>
       <Header ticket={ticket} flow={flow} activity={activity} />
       {flowError ? <p className={`text-sm ${flowError.startsWith('Pas de flow') ? 'text-ink-faint' : 'text-err'}`}>{flowError}</p> : null}
-      {flow ? <GateCard flow={flow} ticket={ticket} body={body} /> : null}
+      {flow ? <GateCard flow={flow} ticket={ticket} onReject={(step) => setRejectDialog({ step, resume: false })} /> : null}
       <TabBar tabs={tabs} selected={selected} onSelect={select} label="Sections de l'issue" idPrefix={PANEL_PREFIX} />
       <TabPanel idPrefix={PANEL_PREFIX} id={selected}>
-        {selected === 'resume' ? <Summary ticket={ticket} body={body} flow={flow} /> : null}
+        {selected === 'resume' ? <Summary ticket={ticket} body={body} flow={flow} onFix={(step) => setRejectDialog({ step, resume: true })} /> : null}
         {flow && selected === 'deroule' ? (
           <>
-            <Timeline key={flow.key} flow={flow} showGate={false} />
+            <Timeline key={flow.key} flow={flow} />
             <DoctorPanel flowKey={flow.key} />
           </>
         ) : null}
@@ -231,6 +239,17 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
         {flow && selected === 'journal' ? <JournalTab flowKey={flow.key} /> : null}
         {selected === 'couts' ? <CostSection ticketKey={ticket.key} /> : null}
       </TabPanel>
+      {flow && rejectPr && rejectDialog ? (
+        <RejectMergeModal
+          flow={flow}
+          step={rejectDialog.step}
+          resume={rejectDialog.resume}
+          ticket={ticket}
+          body={body}
+          pr={rejectPr}
+          onClose={() => setRejectDialog(null)}
+        />
+      ) : null}
     </>
   )
 }
@@ -253,7 +272,7 @@ export default function IssuePage() {
   const flowError = flow.isError ? (isNotFound(flow.error) ? 'Pas de flow actif pour cette issue.' : `Flow illisible : ${flow.error.message}`) : null
   return (
     <section className="w-full space-y-4">
-      <IssueView ticket={ticket.data.ticket} body={ticket.data.body} flow={flow.data} flowError={flowError} />
+      <IssueView key={ticket.data.ticket.key} ticket={ticket.data.ticket} body={ticket.data.body} flow={flow.data} flowError={flowError} />
     </section>
   )
 }

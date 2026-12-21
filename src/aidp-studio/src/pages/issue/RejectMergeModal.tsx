@@ -33,15 +33,28 @@ export function resolveRejectPr(flow: FlowRun, ticketPr: TicketPr | undefined): 
   return { repo, number, branch }
 }
 
-function formatFindings(raw: unknown): string {
-  if (typeof raw === 'string') return raw.trim()
-  if (Array.isArray(raw)) {
-    return raw
-      .map((item) => (typeof item === 'string' ? item : JSON.stringify(item)))
-      .join('\n- ')
-  }
-  if (raw && typeof raw === 'object') return JSON.stringify(raw, null, 2)
-  return ''
+const text = (value: unknown): string => (typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '')
+
+function formatFinding(item: unknown): string {
+  if (!item || typeof item !== 'object') return text(item)
+  const { check, title, file, line, evidence } = item as Record<string, unknown>
+  const where = [text(file), text(line)].filter(Boolean).join(':')
+  return [
+    text(check) ? `[${text(check)}]` : '',
+    text(title),
+    where ? `(${where})` : '',
+    text(evidence) ? `— ${text(evidence)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+/** One readable `- …` line per finding or reason. */
+function formatList(raw: unknown): string[] {
+  return (Array.isArray(raw) ? raw : [raw])
+    .map(formatFinding)
+    .filter(Boolean)
+    .map((line) => `- ${line}`)
 }
 
 export function buildRejectMergePrompt({
@@ -51,6 +64,7 @@ export function buildRejectMergePrompt({
   reason,
   failedCriteria,
   findings,
+  reasons,
 }: {
   ticketKey: string
   ticketSummary?: string | undefined
@@ -58,6 +72,7 @@ export function buildRejectMergePrompt({
   reason: string
   failedCriteria: readonly string[]
   findings?: unknown
+  reasons?: unknown
 }): string {
   const lines = [
     `Correction suite au rejet de l'approbation de merge.`,
@@ -71,10 +86,10 @@ export function buildRejectMergePrompt({
   if (failedCriteria.length > 0) {
     lines.push('', 'Critères non validés :', ...failedCriteria.map((entry) => `- ${entry}`))
   }
-  const formattedFindings = formatFindings(findings)
-  if (formattedFindings) {
-    lines.push('', 'Constats de la revue de merge :', formattedFindings)
-  }
+  const reasonLines = formatList(reasons)
+  if (reasonLines.length > 0) lines.push('', 'Raisons de la revue de merge :', ...reasonLines)
+  const findingLines = formatList(findings)
+  if (findingLines.length > 0) lines.push('', 'Constats de la revue de merge :', ...findingLines)
   lines.push(
     '',
     'Consignes :',
@@ -101,17 +116,20 @@ interface Props {
   ticket?: Ticket | undefined
   body?: string | undefined
   pr: RejectMergePr
+  /** Already rejected: only opens the fix session, with the recorded reason. */
+  resume?: boolean
   onClose: () => void
 }
 
-export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Props) {
+export function RejectMergeModal({ flow, step, ticket, body, pr, resume = false, onClose }: Props) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const projects = useProjects()
   const criteriaResults = useCriteriaResults(flow)
-  const [reason, setReason] = useState('')
+  const [reason, setReason] = useState(() => (resume ? text(flow.steps[step]?.outputs?.['report']) : ''))
   const [pending, setPending] = useState(false)
-  const [rejected, setRejected] = useState(false)
+  const [rejected, setRejected] = useState(resume)
+  const [queued, setQueued] = useState(false)
   const [commentError, setCommentError] = useState<string | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
   const [rejectError, setRejectError] = useState<string | null>(null)
@@ -123,10 +141,9 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Prop
       .map((row) => `${row.id} (${row.status})${row.label ? ` : ${row.label}` : ''}${row.proof ? ` — ${row.proof}` : ''}`)
   }, [body, criteriaResults.results])
 
-  const findings = useMemo(() => {
-    const item = [...(flow.inbox ?? [])].reverse().find((entry) => entry.step === step)
-    return item?.context?.findings
-  }, [flow.inbox, step])
+  const review = flow.steps['merge_review']?.outputs
+  const findings =
+    review?.['findings'] ?? [...(flow.inbox ?? [])].reverse().find((entry) => entry.step === step)?.context?.findings
 
   const startSession = async (trimmedReason: string) => {
     setSessionError(null)
@@ -134,7 +151,8 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Prop
       setSessionError('Branche de la PR introuvable.')
       return
     }
-    const project = matchProject(projects.data ?? [], pr.repo, flow.repo)
+    const known = projects.data ?? (await projects.refetch()).data ?? []
+    const project = matchProject(known, pr.repo, flow.repo)
     if (!project) {
       setSessionError(`Projet local introuvable pour ${pr.repo}.`)
       return
@@ -142,6 +160,7 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Prop
     const worktree = await apiPost<{ path: string; branch: string }>(routes.worktreeCreate, {
       path: project.path,
       branch: pr.branch,
+      pr: { repo: pr.repo, number: pr.number },
     })
     const prompt = buildRejectMergePrompt({
       ticketKey: ticket?.key ?? flow.key,
@@ -150,6 +169,7 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Prop
       reason: trimmedReason,
       failedCriteria: nonPassCriteria,
       findings,
+      reasons: review?.['reasons'],
     })
     const launched = await apiPost<Launched>('/sessions', {
       projectId: project.id,
@@ -159,6 +179,10 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Prop
       workspace: { kind: 'path', path: worktree.path },
     })
     void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+    if (launched.status === 'queued') {
+      setQueued(true)
+      return
+    }
     openSessionInWorkspace(launched.id)
     onClose()
     void navigate({ to: '/sessions/$id', params: { id: launched.id } })
@@ -175,6 +199,7 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Prop
           report: trimmed,
         })
         setRejected(true)
+        void queryClient.invalidateQueries({ queryKey: queryKeys.flow(flow.key) })
         if (reply?.commentError) setCommentError(reply.commentError)
       }
       try {
@@ -189,8 +214,19 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Prop
     }
   }
 
+  const title = resume ? 'Session de correction' : 'Rejeter le merge'
+  if (queued)
+    return (
+      <Modal title={title} onClose={onClose}>
+        <p className="text-sm text-ink">Projet occupé : la conversation est en file d'attente.</p>
+        <button type="button" className={`${BUTTON} mt-3 min-h-11`} onClick={onClose}>
+          Fermer
+        </button>
+      </Modal>
+    )
+
   return (
-    <Modal title="Rejeter le merge" onClose={() => { if (!pending) onClose() }}>
+    <Modal title={title} onClose={() => { if (!pending) onClose() }}>
       <form
         className="space-y-3"
         onSubmit={(event) => {
@@ -204,7 +240,7 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Prop
             required
             rows={4}
             value={reason}
-            disabled={pending || rejected}
+            disabled={pending || (rejected && !resume)}
             onChange={(event) => setReason(event.target.value)}
             placeholder="Décris ce qui doit être corrigé sur la PR…"
             className={`${INPUT} w-full`}
@@ -226,7 +262,7 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, onClose }: Prop
             className={BUTTON_DANGER}
             disabled={pending || reason.trim() === ''}
           >
-            {pending ? 'Envoi…' : rejected ? 'Réessayer la session' : 'Rejeter et corriger'}
+            {pending ? 'Envoi…' : sessionError ? 'Réessayer la session' : resume ? 'Ouvrir la session' : 'Rejeter et corriger'}
           </button>
         </div>
       </form>
