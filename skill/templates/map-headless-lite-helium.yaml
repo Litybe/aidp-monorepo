@@ -68,7 +68,8 @@ stages:
         OUTPUT. Write `test.json`, `meta.json`, `report.md` (headless notice, JSON/graph/room tables,
         criteria table, `.meta` commit, deferred items), `result.json` (`{"passed": <true only when .ldtk
         valid, graph passes, no room FAIL, no criterion ko, unity_meta.py has no errors and push worked>,
-        "pr": <n>, "rooms": <n>, "failed": [...], "deferred": [...], "report": "report.md",
+        "pr": <n>, "rooms": <n>, "failed": [...], "deferred": [...], "criteria": [{"id": "CA-n",
+        "status": "pass|fail|deferred", "proof": "<check or reason>"}], "report": "report.md",
         "blocked": <reason or null>}`) and `knowledge-proposals.json` (`{"proposals": []}` unless
         durable new knowledge). Mirror `passed` and `report` as signals.
     outputs: [test.json, meta.json, report.md, result.json, knowledge-proposals.json]
