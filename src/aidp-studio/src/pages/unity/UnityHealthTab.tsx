@@ -116,7 +116,7 @@ function HealthReport({ report }: { report: UnityHealthReport }) {
   }, [report.issues, severity, kind, search])
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 @lg:grid-cols-4">
         <Kpi label="Total assets" value={report.total_assets} />
         <Kpi label="Erreurs" value={report.summary.errors} tone={report.summary.errors ? 'text-err' : ''} />
         <Kpi label="Warnings" value={report.summary.warnings} tone={report.summary.warnings ? 'text-amber-500' : ''} />
@@ -139,7 +139,7 @@ function HealthReport({ report }: { report: UnityHealthReport }) {
         </select>
         <input className={`${INPUT} min-w-48 flex-1`} aria-label="Recherche" placeholder="Rechercher un asset ou un message" value={search} onChange={(event) => setSearch(event.target.value)} />
       </div>
-      <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+      <div className="grid gap-4 @3xl:grid-cols-[2fr_1fr]">
         <section className={`${CARD} overflow-x-auto`} aria-label="Problèmes">
           <h2 className={H2}>Problèmes ({issues.length})</h2>
           <IssueTable issues={issues} onPick={setPicked} />

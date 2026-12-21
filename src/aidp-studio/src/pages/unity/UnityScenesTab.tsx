@@ -83,7 +83,7 @@ function LdtkView({ map }: { map: LdtkMap }) {
   const center = (l: LdtkLevel) => ({ x: (l.world_x + l.px_wid / 2) * fit.scale + fit.ox, y: (l.world_y + l.px_hei / 2) * fit.scale + fit.oy })
   if (map.error) return <p role="alert" className="text-sm text-err">{map.path} : {map.error}</p>
   return (
-    <div className="grid gap-3 lg:grid-cols-[2fr_1fr]">
+    <div className="grid gap-3 @3xl:grid-cols-[2fr_1fr]">
       <svg viewBox={`0 0 ${MAP_W} ${MAP_H}`} role="img" aria-label="Mini-carte LDtk" className="w-full rounded border border-line bg-raised">
         {map.levels.flatMap((l) => l.neighbours.map((uid) => ({ l, other: byUid.get(uid) }))).map(({ l, other }) => {
           if (!other || other.uid < l.uid) return null

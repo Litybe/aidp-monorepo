@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
-import { useCurrentProject } from '../../components/ProjectSelector'
+import { useScopedProject } from '../../components/ProjectSelector'
 import { BUTTON } from '../../components/ui/classes'
 import { showToast } from '../../lib/toast'
 
@@ -29,7 +29,7 @@ export function refMarkdown(ref: AgentRef): string {
 
 /** `Copier ref @` and `Agent`: hand an asset or an alert to an agent. */
 export function AgentRefActions({ reference }: { reference: AgentRef }) {
-  const project = useCurrentProject()
+  const project = useScopedProject()
   const [open, setOpen] = useState(false)
   const markdown = refMarkdown(reference)
   const copy = () => {

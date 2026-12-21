@@ -28,7 +28,7 @@ import { setToken } from './api/auth'
 import { initDeskBase, IS_DESK } from './api/base'
 import { createQueryClient } from './api/queries'
 import { refreshAfterAction } from './api/targetedRefresh'
-import { installDeskNative } from './desk/native'
+import { installApkLinks, installDeskNative } from './desk/native'
 import './index.css'
 import { initTheme } from './lib/theme'
 import { RealtimeContext } from './realtime/context'
@@ -40,6 +40,7 @@ initTheme()
 const deskToken = await initDeskBase()
 if (deskToken) setToken(deskToken, false)
 if (IS_DESK) installDeskNative()
+installApkLinks()
 const queryClient = createQueryClient()
 const realtime = createRealtime(queryClient)
 setActionListener((path) => refreshAfterAction(path, queryClient))
