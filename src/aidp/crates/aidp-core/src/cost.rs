@@ -223,14 +223,19 @@ pub fn pricing_version() -> Option<&'static str> {
 /// ids observed in the wild (`claude-sonnet-5`, `claude-opus-4-8`,
 /// `claude-opus-5`, ...) do not follow one stable naming scheme, so a
 /// substring match against `haiku|sonnet|opus|fable` is the only robust approach.
-/// `opus-5-5` is checked before `opus`: Opus 5.5 has its own, lower price row.
+/// `sonnet-5-6` is checked before `sonnet`, and `opus-5-6`/`opus-5-5` before `opus`:
+/// each has its own, lower price row.
 /// Anything else maps to [`ModelTier::Unknown`] (priced at zero — see module docs).
 pub fn tier(model_id: &str) -> ModelTier {
     let lower = model_id.to_ascii_lowercase();
     if lower.contains("haiku") {
         ModelTier::Haiku
+    } else if lower.contains("sonnet-5-6") {
+        ModelTier::Sonnet56
     } else if lower.contains("sonnet") {
         ModelTier::Sonnet
+    } else if lower.contains("opus-5-6") {
+        ModelTier::Opus56
     } else if lower.contains("opus-5-5") {
         ModelTier::Opus55
     } else if lower.contains("opus") {
@@ -246,7 +251,9 @@ pub fn tier(model_id: &str) -> ModelTier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelTier {
     Haiku,
+    Sonnet56,
     Sonnet,
+    Opus56,
     Opus55,
     Opus,
     Fable,
@@ -258,7 +265,9 @@ impl ModelTier {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Haiku => "haiku",
+            Self::Sonnet56 => "sonnet-5-6",
             Self::Sonnet => "sonnet",
+            Self::Opus56 => "opus-5-6",
             Self::Opus55 => "opus-5-5",
             Self::Opus => "opus",
             Self::Fable => "fable",
@@ -354,12 +363,26 @@ mod tests {
     #[test]
     fn four_components_and_unknown_tier() {
         assert_eq!(tier("claude-sonnet-5"), ModelTier::Sonnet);
+        assert_eq!(tier("claude-sonnet-5-6"), ModelTier::Sonnet56);
         assert_eq!(tier("claude-opus-4-8"), ModelTier::Opus);
         assert_eq!(tier("claude-opus-5"), ModelTier::Opus);
         assert_eq!(tier("claude-opus-5-5"), ModelTier::Opus55);
+        assert_eq!(tier("claude-opus-5-6"), ModelTier::Opus56);
         assert_eq!(tier("claude-fable-5-1"), ModelTier::Fable);
         assert_eq!(price("fable").output, 50.0);
         assert_eq!(price("opus-5-5").input, 4.0);
+        let opus56 = price("opus-5-6");
+        assert_eq!(opus56.input, 4.0);
+        assert_eq!(opus56.output, 20.0);
+        assert_eq!(opus56.cache_write_5m, 5.0);
+        assert_eq!(opus56.cache_write_1h, 8.0);
+        assert_eq!(opus56.cache_read, 0.2);
+        let sonnet56 = price("sonnet-5-6");
+        assert_eq!(sonnet56.input, 2.0);
+        assert_eq!(sonnet56.output, 10.0);
+        assert_eq!(sonnet56.cache_write_5m, 2.5);
+        assert_eq!(sonnet56.cache_write_1h, 4.0);
+        assert_eq!(sonnet56.cache_read, 0.1);
         assert_eq!(tier("gpt-4"), ModelTier::Unknown);
 
         let unknown_price = price("unknown");

@@ -64,7 +64,7 @@ Un stage AIDP est un seul tour Hermes `--oneshot` : la revue automatique des ski
 1. Automation gateway `flow.ended` (action `command`, sans shell ; contexte dans `AIDP_AUTOMATION_CONTEXT`). Ignore `aborted` / `cancelled` et `flow-doctor`.
 2. Indexe `<vault>/Pipelines/<projet>/<KEY>/<run>/<stage>/` (findings, verdicts, result.json, rapports, plans).
 3. Une session `hermes chat --oneshot --profile=aidp-ro` : au plus 3 leçons réutilisables, de préférence en `skill_manage patch` d'une skill existante ; aucune modification si rien n'est généralisable.
-4. Routes essayées dans l'ordre jusqu'à une réponse JSON finale valide : `freellm:auto:smart`, `nous:upstage/solar-mini-4-5:free`, `anthropic:claude-sonnet-5-5` (`AIDP_LEARN_ROUTES` pour changer).
+4. Routes essayées dans l'ordre jusqu'à une réponse JSON finale valide : `freellm:auto:smart`, `nous:upstage/solar-mini-4-5:free`, `anthropic:claude-sonnet-5-6` (`AIDP_LEARN_ROUTES` pour changer).
 5. Rapport `<vault>/Reports/hermes-learn/<KEY>-<flow>-<date>.md`, journal `_ledger.jsonl` (route, statut, durée). Un verrou sérialise les apprentissages.
 
 Installation : `aidp gateway automations add skill/hermes/examples/automation.hermes-learn.json`, puis `aidp gateway automations list`. Rattrapage d'un ticket : `python skill/hermes/aidp_flow_learn.py --key GH-123 --flow game-code --status done` (`--dry-run` affiche le prompt).

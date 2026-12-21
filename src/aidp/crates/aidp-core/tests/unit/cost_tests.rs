@@ -64,9 +64,11 @@ fn tier_key_on_embedded_grid_matches_legacy_tier() {
     for id in [
         "claude-haiku-4",
         "claude-sonnet-5",
+        "claude-sonnet-5-6",
         "claude-opus-4-8",
         "claude-opus-5",
         "claude-opus-5-5",
+        "claude-opus-5-6",
         "claude-fable-5-1",
         "gpt-4",
     ] {
