@@ -6,10 +6,11 @@ Faire tourner les stages AIDP sur Hermes Agent (`runner: hermes`) avec un profil
 |---|---|
 | `aidp_guard.py` | Hook Hermes `pre_tool_call` : règles autonomes + lecture seule par profil/stage |
 | `aidp_flow_learn.py` | Rétrospective Hermes en fin de flow, patch des skills partagées |
+| `model_bump.py` | Suivi des nouveaux modèles Claude/Gemini (diff, test, rewrite Hermes + AIDP + prix) |
 | `examples/hermes-profiles.example.yaml` | Délégation `profile_routes` (default) et `model_map` (workers), hook |
 | `examples/aidp-config.hermes.example.json` | Providers `hermes-*` et règles de routage de `~/.aidp/config.json` |
 | `examples/automation.hermes-learn.json` | Automation gateway `flow.ended` → `aidp_flow_learn.py` |
-| `test_aidp_guard.py`, `test_aidp_flow_learn.py` | `python skill/hermes/test_<x>.py` |
+| `test_aidp_guard.py`, `test_aidp_flow_learn.py`, `test_model_bump.py` | `python skill/hermes/test_<x>.py` |
 
 ## Profils
 
@@ -72,3 +73,12 @@ Installation : `aidp gateway automations add skill/hermes/examples/automation.he
 Le repli de route ne juge pas la qualité : une règle médiocre rendue proprement par le modèle gratuit est gardée. Relire les rapports du Vault ; annuler via l'historique du curator ou une sauvegarde de `skills/`.
 
 Autres variables : `AIDP_LEARN_PROFILE` (`aidp-ro`), `AIDP_LEARN_REASONING` (`medium`), `AIDP_LEARN_MAX_TURNS` (`40`), `AIDP_LEARN_RUN_BUDGET` (`1200` s), `AIDP_LEARN_SKIP_FLOWS` (`flow-doctor`), `AIDP_HERMES_BIN`.
+
+## Suivi des modèles `model_bump.py`
+
+Détecte les nouveaux modèles Claude (`models_dev_cache.json` `anthropic`) et Gemini (`D:/DevTools/agy/agy models` + dates `google`). Les noms de code Gemini (`helium`, `neon`, ...) n'ont pas d'ordre : seul un numéro de version supérieur sur la même série est proposé automatiquement ; tout nouveau nom de code est signalé une fois (`nouveau, à choisir avec --map`).
+
+- `python skill/hermes/model_bump.py check` : affiche le diff (ancien → nouveau, cibles, prix in/out). Stdout vide si rien de nouveau (mode cron silencieux).
+- `python skill/hermes/model_bump.py apply [--map ancien=nouveau]` : teste chaque nouveau modèle via `hermes chat --oneshot`, sauvegarde, met à jour `config.yaml` (via `hermes config set`), `~/.aidp/config.json` (pour `hermes-agy` : IDs confirmés par `agy models`) et `~/.aidp/model-prices.json` (plus `AIDP_MODEL_PRICES` si absente).
+- `python skill/hermes/model_bump.py install` : copie dans `%LOCALAPPDATA%/hermes/scripts/` et crée le cron quotidien `--no-agent` (idempotent).
+- `python skill/hermes/model_bump.py init-prices` : initialise `~/.aidp/model-prices.json` depuis l'asset et pose `AIDP_MODEL_PRICES`.
