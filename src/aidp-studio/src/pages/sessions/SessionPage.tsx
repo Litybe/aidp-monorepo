@@ -14,7 +14,7 @@ import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
 import { Modal } from '../../components/run/Modal'
 import { appendText } from '../../components/useDictation'
-import { DROP_EVENT, quotePath } from '../../desk/native'
+import { DROP_EVENT, IN_APP_BROWSER_SCOPE, isApk, quotePath, setInAppBrowser } from '../../desk/native'
 import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
@@ -842,6 +842,9 @@ export function SessionConversation({
     }),
     [absolutePath, showInBrowser, openLocalFile],
   )
+  // In the APK, web links of the page open in its browser tab (an overlay WebView): the WebView opens no new window.
+  const inAppBrowser = isApk() && !compact
+  useEffect(() => (inAppBrowser ? setInAppBrowser(sessionBrowser.open) : undefined), [inAppBrowser, sessionBrowser])
   const hasActivity = (activity.data?.total ?? 0) > 0
   useEffect(() => {
     if (!hasActivity) return
@@ -890,7 +893,7 @@ export function SessionConversation({
     <OpenLocalFileContext.Provider value={openLocalFile}>
     <SessionBrowserContext.Provider value={sessionBrowser}>
     <SessionIdContext.Provider value={id}>
-    <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
+    <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`} {...(inAppBrowser ? { [IN_APP_BROWSER_SCOPE]: '' } : {})}>
       {mobile && !compact ? (
         <SessionMobileHeader
           session={session}
