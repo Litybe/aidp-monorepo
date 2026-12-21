@@ -24,6 +24,7 @@ fn it_ask_model_pipes_the_prompt_to_claude_and_returns_its_text_reply() {
     let workspace = aidp_testkit::TempWorkspace::new("ask-model");
     let shim = aidp_testkit::ProcShim::new("claude", &workspace);
     shim.set_stdout("distilled reply");
+    let _home = aidp_testkit::EnvGuard::home(workspace.path());
     let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
     let scratch = workspace.path().join("scratch");
     std::fs::create_dir_all(&scratch).unwrap();

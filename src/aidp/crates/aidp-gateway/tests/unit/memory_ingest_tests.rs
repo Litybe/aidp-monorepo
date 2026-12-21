@@ -4,7 +4,7 @@ use std::fs;
 
 const PROPOSALS: &str = r#"{ "proposals": [
   { "kind": "lesson", "title": "Rigidbody in FixedUpdate", "text": "Set velocity in FixedUpdate.",
-    "refs": [ { "type": "issue", "id": "GH-1" } ], "confidence": 0.7 } ] }"#;
+    "refs": [ { "type": "issue", "id": "GH-1" } ], "confidence": 0.9 } ] }"#;
 
 const LEGACY_PROPOSALS: &str = r#"{ "proposals": [ { "type": "feedback", "title": "Meta copie", "body": "Verifier le nom." } ] }"#;
 

@@ -179,7 +179,7 @@ export function resultsFromJson(json: unknown, source: string): CriterionResult[
 
 /** The files of a run that can carry criterion results. */
 export function isResultFile(path: string): boolean {
-  return /(^|\/)(findings|review|playtest)\.json$/.test(path)
+  return /(^|\/)(findings|review|playtest|result)\.json$/.test(path)
 }
 
 /**

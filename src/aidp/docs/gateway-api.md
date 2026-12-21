@@ -527,7 +527,7 @@ Lot; every other field predates it.
 | `model` | string? | Requested model, or the model the CLI reports once the session starts. |
 | `effort` | string? | Requested reasoning effort. |
 | `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. |
-| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. A clean daemon stop leaves a free-standing session `queued` again (see [Restart](#restart-and-automatic-resume)); a boot that finds a live record with no such stop ends it `orphaned`. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
+| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned` \| `idle`. `idle` is emitted while the process is alive, the agent finished its turn and no question is pending: a reply moves it back to `running`, and it counts as live everywhere (capacity, cancel, reply, restart requeue). A session relaunched after a clean daemon stop without any new prompt also comes back `idle`; a question pending at the stop is not restored because the resumed process cannot receive the answer. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. A clean daemon stop leaves a free-standing session `queued` again (see [Restart](#restart-and-automatic-resume)); a boot that finds a live record with no such stop ends it `orphaned`. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
 | `providerSessionId` | string? | The provider's own session id — what the resume needs. |
@@ -2605,6 +2605,15 @@ Events, forwarded over `GET /api/events`: `run.started`, `run.stage_changed`, `r
 
 CLI: `aidp run exec <template> --target <id> --inputs-file <path> [--foreground]` posts to `POST /api/runs`. The global `--vault` and `--no-vault` become `vault` and `noVault`; `--workspace-root` and `--vault` are made absolute against the current directory first, since the daemon does not share it.
 
+## Vue locale
+
+Shows a local HTML or SVG file in the browser tab of a session page, which sends no authentication header.
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /api/local-view` | `{path}` | `200 {url}`, `url` is `/api/local-view/:token/:name`. Normal authentication. `path` is absolute, free of `..`, under a project, the vault or its worktrees root, and ends in `.html`, `.htm` or `.svg`. `400` relative path, `403` `..`, outside the roots, other extension or denied name (`.env*`, keys, `.git`...), `404` missing file, `503` more than 256 live tokens. The token is random, bound to the file's directory, and expires after 1 hour without use |
+| `GET /api/local-view/:token/*path` | | `200` the file under that directory, no authentication header: the token is the credential. `Content-Security-Policy: sandbox allow-scripts allow-popups` (opaque origin: no call to the API, no Tauri IPC) and `X-Content-Type-Options: nosniff`; `Content-Type` from the UI MIME table. An `.html` or `.htm` file gets a script before `</body>` that posts `{type: "aidp-local-view-height", h}` to `parent`. `403` denied name on any segment, `404` unknown token, missing file, `..`, or a path leaving the directory (symbolic links included), `413` above 20 MiB |
+
 ## Bus events
 
 Every fact the daemon produces is also published on its internal event bus and forwarded over
@@ -3442,7 +3451,7 @@ The models a new session of provider `id` may pick, each with the efforts it acc
 takes none) and the one a picker selects first. `404 {"error": "provider not found"}` for an unknown id.
 
 ```json
-{ "models": [ { "id": "gemini-4-hydrogen", "label": "gemini-4-hydrogen", "efforts": ["low", "medium", "high"], "defaultEffort": "medium" } ] }
+{ "models": [ { "id": "gemini-helium", "label": "gemini-helium", "efforts": ["low", "medium", "high"], "defaultEffort": "medium" } ] }
 ```
 
 The provider builds the list (see [providers.md](providers.md#model-catalog)); Desk and Studio send the

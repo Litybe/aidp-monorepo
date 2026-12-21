@@ -123,7 +123,7 @@ export interface StreamLine {
   text: string
   /** The call behind a `tool` line. */
   tool?: ToolCall | undefined
-  /** The tool call that read this `image` line (vision tool). */
+  /** The tool call that read this `image` line (vision tool), or the id of a `question` line (paired with the user's reply). */
   toolUseId?: string | undefined
   /** Tool use that started the sub-agent this line comes from. */
   parent?: string | undefined
@@ -131,4 +131,10 @@ export interface StreamLine {
   at?: number
   /** The checklist of a `TodoWrite` call. */
   todos?: { content: string; status: string }[] | undefined
+  /** Every question of a `question` line (`text` is the first one); `detail` is what a tool permission prompt asks for. */
+  questions?: { question: string; header?: string | undefined; detail?: string | undefined }[] | undefined
+  /** The user's answer to each question of a `question` line, by question text, once replied. */
+  answers?: Record<string, string> | undefined
+  /** A `result` line that reports a failure (a turn or the session ended in error). */
+  isError?: boolean | undefined
 }

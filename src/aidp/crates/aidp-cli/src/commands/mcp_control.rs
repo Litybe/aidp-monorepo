@@ -179,8 +179,115 @@ impl McpControlServer<'_> {
                 .fetch(get(FLOWS_PATH))
                 .map(|value| cap_list(value, limit)),
             TOOL_DIAGNOSTICS => self.fetch(get(DIAGNOSTICS_PATH)),
+            TOOL_UNITY_HEALTH => self.unity(UNITY_HEALTH_PATH, arguments, false),
+            TOOL_UNITY_ASSET_DEPS => self.unity(UNITY_DEPS_PATH, arguments, true),
+            TOOL_UNITY_SPRITES => self.unity(UNITY_SPRITES_PATH, arguments, false),
+            TOOL_UNITY_AUDIO => self.unity(UNITY_AUDIO_PATH, arguments, false),
+            TOOL_UNITY_PREFABS => self.unity(UNITY_PREFABS_PATH, arguments, false),
+            TOOL_UNITY_PREFAB_INSPECT => self.unity(UNITY_PREFAB_PATH, arguments, true),
+            TOOL_UNITY_PREFAB_PATCH => self.patch(UNITY_PREFAB_PATCH_PATH, arguments),
+            TOOL_UNITY_ANIMS => self.unity(UNITY_ANIMS_PATH, arguments, false),
+            TOOL_UNITY_ANIM_INSPECT => self.unity(UNITY_ANIM_PATH, arguments, true),
+            TOOL_UNITY_ANIMATORS => self.unity(UNITY_ANIMATORS_PATH, arguments, false),
+            TOOL_UNITY_ANIMATOR_INSPECT => self.unity(UNITY_ANIMATOR_PATH, arguments, true),
+            TOOL_UNITY_SCRIPTABLES => self.unity(UNITY_SCRIPTABLES_PATH, arguments, false),
+            TOOL_UNITY_SCRIPTABLE_TABLE => self.scriptable_table(arguments),
+            TOOL_UNITY_SCRIPTABLE_PATCH => self.patch(UNITY_SCRIPTABLE_PATCH_PATH, arguments),
+            TOOL_UNITY_SCENES => self.unity(UNITY_SCENES_PATH, arguments, false),
+            TOOL_UNITY_PALETTE => self.palette(arguments),
+            TOOL_UNITY_BUILD => self.unity(UNITY_BUILD_PATH, arguments, false),
+            TOOL_UNITY_PROFILER_RECORD => self.profiler_record(arguments),
             _ => Err(UNKNOWN_TOOL.to_string()),
         }
+    }
+
+    /// A `/api/unity/*` inspection route, for `project` (optional) and, with `needs_path`, `path`.
+    fn unity(
+        &self,
+        route: &str,
+        arguments: &ControlArguments,
+        needs_path: bool,
+    ) -> Result<Value, String> {
+        let mut request = get(route);
+        if let Some(project) = arguments.project.as_deref().filter(|p| !p.is_empty()) {
+            request.query.push(("project", project.to_string()));
+        }
+        if needs_path {
+            request
+                .query
+                .push(("path", required(&arguments.path, "path")?.to_string()));
+        }
+        self.fetch(request)
+    }
+
+    fn palette(&self, arguments: &ControlArguments) -> Result<Value, String> {
+        let mut request = get(UNITY_PALETTE_PATH);
+        if let Some(project) = arguments.project.as_deref().filter(|p| !p.is_empty()) {
+            request.query.push(("project", project.to_string()));
+        }
+        if let Some(palette) = arguments.palette.as_deref().filter(|p| !p.is_empty()) {
+            request.query.push(("palette", palette.to_string()));
+        }
+        if let Some(file) = arguments.palette_file.as_deref().filter(|p| !p.is_empty()) {
+            request.query.push(("palette_file", file.to_string()));
+        }
+        if let Some(tolerance) = arguments.tolerance {
+            request.query.push(("tolerance", tolerance.to_string()));
+        }
+        self.fetch(request)
+    }
+
+    fn profiler_record(&self, arguments: &ControlArguments) -> Result<Value, String> {
+        let number = |value: Option<f64>, name: &str| {
+            value
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or_else(|| format!("missing or negative argument `{name}`"))
+        };
+        let mut body = json!({
+            "label": arguments.label.as_deref().unwrap_or("mcp"),
+            "frame_time_ms": number(arguments.frame_time_ms, "frame_time_ms")?,
+            "gc_alloc_kb": number(arguments.gc_alloc_kb, "gc_alloc_kb")?,
+        });
+        for (key, value) in [("fps", arguments.fps), ("memory_mb", arguments.memory_mb)] {
+            if let Some(value) = value {
+                body[key] = json!(number(Some(value), key)?);
+            }
+        }
+        if let Some(calls) = arguments.draw_calls {
+            body["draw_calls"] = json!(calls);
+        }
+        if let Some(project) = arguments.project.as_deref().filter(|p| !p.is_empty()) {
+            body["project"] = json!(project);
+        }
+        self.fetch(post(UNITY_PROFILER_SNAPSHOT_PATH, body))
+    }
+
+    fn scriptable_table(&self, arguments: &ControlArguments) -> Result<Value, String> {
+        let mut request = get(UNITY_SCRIPTABLE_TABLE_PATH);
+        if let Some(project) = arguments.project.as_deref().filter(|p| !p.is_empty()) {
+            request.query.push(("project", project.to_string()));
+        }
+        request
+            .query
+            .push(("script", required(&arguments.script, "script")?.to_string()));
+        self.fetch(request)
+    }
+
+    fn patch(&self, route: &str, arguments: &ControlArguments) -> Result<Value, String> {
+        let patches = arguments
+            .patches
+            .as_ref()
+            .filter(|patches| patches.as_array().is_some_and(|list| !list.is_empty()))
+            .ok_or("missing argument `patches`")?;
+        let mut body = json!({
+            "path": required(&arguments.path, "path")?,
+            "patches": patches,
+            "dry_run": arguments.dry_run.unwrap_or(false),
+        });
+        if let Some(project) = arguments.project.as_deref().filter(|p| !p.is_empty()) {
+            body["project"] = json!(project);
+        }
+        self.fetch(post(route, body))
     }
 
     fn start_session(&self, arguments: &ControlArguments) -> Result<Value, String> {

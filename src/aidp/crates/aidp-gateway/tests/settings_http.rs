@@ -218,11 +218,8 @@ fn routing_and_models_round_trip_over_http() {
         json!({ "models": { "code": { "report": "haiku" }, "art": { "review": "sonnet" } } }),
     );
     assert_eq!(status, STATUS_OK);
-    assert_eq!(models["models"]["art"]["review"], "sonnet");
-    assert_eq!(
-        daemon.get(MODELS_PATH).1["models"]["code"]["report"],
-        "haiku"
-    );
+    assert_eq!(models["models"]["art"]["review"], "medium");
+    assert_eq!(daemon.get(MODELS_PATH).1["models"]["code"]["report"], "low");
     assert_eq!(
         daemon.change_events(),
         vec![

@@ -25,4 +25,14 @@ pub enum UnityError {
     Git { command: String, stderr: String },
     #[error("invalid {name}: {value}")]
     InvalidValue { name: &'static str, value: String },
+    #[error("cow operation refused: {reason}")]
+    CowRefused { reason: String },
+    #[error("cow clone copied instead of cloned ({program}): {detail}")]
+    CowCloneCopied { program: String, detail: String },
+    #[error("{program} exited with code {code}: {stderr}")]
+    CowCommandFailed {
+        program: String,
+        code: i32,
+        stderr: String,
+    },
 }

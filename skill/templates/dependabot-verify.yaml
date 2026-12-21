@@ -1,0 +1,46 @@
+version: 5
+id: dependabot-verify
+description: >
+  Deterministic verification of a Dependabot PR. One stage, `verify`, on Sonnet at low effort:
+  checks out the PR head in its OWN temporary worktree, lists the changed manifests, runs the
+  matching commands and reports. Never edits code, never pushes, never merges.
+
+  Manifest -> commands: src/aidp-studio/package*.json -> `npm ci`, `npm run build`, `npm test`;
+  src/aidp, src/aidp-desk, src/aidp-android/src-tauri Cargo.toml/Cargo.lock -> `cargo check`,
+  `cargo test` in that directory; .github/workflows only -> nothing to run (passed true).
+
+  Output read by the flow: result.json {pr, passed, bump, conflict, manifests, failures, summary}, mirrored
+  in signals. `bump` is major, minor or patch (the highest of the PR). `conflict` is true when the PR is not mergeable (mergeable CONFLICTING).
+inputs:
+  pr: { required: true, kind: string, description: "Dependabot PR number." }
+  feature: { required: false, kind: string, description: "Feature or ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: false
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: verify
+    agent: executor
+    model: medium
+    effort: low
+    scope: { mode: repo_wide }
+    policy:
+      - "Work only in your own temporary worktree under your stage dir; never edit, switch, stash or reset the working directory of the flow."
+      - "Run the commands as written; never fix, edit, commit, push or merge anything."
+      - "A failing command is a result (passed false), not an error: reply completed."
+    inputs:
+      pr: "{{ inputs.pr }}"
+      task: >
+        (1) `gh pr view <pr> --json number,headRefName,title,files,mergeable`; closed or merged: reply blocked.
+        (2) `git fetch origin <head>` then `git worktree add <stage_dir>/wt origin/<head>`.
+        (3) From the changed files, pick the manifests: src/aidp-studio/package.json or
+        package-lock.json: in src/aidp-studio run `npm ci`, `npm run build`, `npm test`.
+        Cargo.toml or Cargo.lock under src/aidp, src/aidp-desk or src/aidp-android/src-tauri: in
+        each such directory run `cargo check` then `cargo test`. Workflow files only: nothing to run.
+        (4) Read the bump from the PR title (`from X to Y`): major, minor or patch; the highest
+        when grouped. (5) `git worktree remove --force <stage_dir>/wt`. (6) Write result.json:
+        {"pr": <number>, "passed": <bool>, "bump": "<major|minor|patch>", "manifests": ["<path>", ...],
+        "failures": ["<command>: <one line>", ...], "summary": "<two sentences>"}. Conflict is true iff mergeable is CONFLICTING. Mirror passed,
+        bump and conflict as signals.
+    outputs: [result.json]

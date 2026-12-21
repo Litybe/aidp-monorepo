@@ -12,6 +12,25 @@ describe('SessionPage', () => {
     expect(screen.getByLabelText('Commande terminal')).toBeInTheDocument()
   })
 
+  it('opens the matching file input from the attach menu (refs read in the click handler only)', async () => {
+    mockApi({
+      'GET /sessions/s1': { body: { id: 's1', title: 'Saut mural', status: 'running', provider: 'claude' } },
+      'GET /sessions/s1/git': { body: { branch: 'b', isWorktree: false, worktreeRoot: '', ci: null, pr: null } },
+      'GET /sessions/s1/activity': { body: { total: 0, subagents: [], background: [] } },
+      'GET /sessions/s1/changes': { body: { files: [] } },
+    })
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
+    renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Ajouter' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Image' }))
+    expect(click).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Lien externe' }))
+    expect(screen.getByLabelText('Adresse du lien')).toBeInTheDocument()
+    expect(click).toHaveBeenCalledTimes(1)
+    click.mockRestore()
+  })
+
   it('opens the side panel as a drawer below 1280px when toggled from the header (B4)', async () => {
     mockApi({
       'GET /sessions/s1': { body: { id: 's1', title: 'Saut mural', status: 'running', provider: 'claude' } },

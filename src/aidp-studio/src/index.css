@@ -115,6 +115,17 @@
   --color-st-pending: var(--color-ink-faint);
   --color-st-skipped: var(--color-ink-faint);
   --color-st-human: var(--color-ink-muted);
+
+  /* Session status colours (dark defaults, light overridden below): no violet. */
+  --color-ss-waiting: #fbbf24;
+  --color-ss-running: #3b82f6;
+  --color-ss-starting: #22d3ee;
+  --color-ss-queued: #94a3b8;
+  --color-ss-cancelling: #fb923c;
+  --color-ss-done: #4ade80;
+  --color-ss-failed: #f87171;
+  --color-ss-cancelled: #78716c;
+  --color-ss-orphaned: #f472b6;
 }
 
 :root {
@@ -144,6 +155,15 @@
   --color-code-k: #7a5a10;
   --color-code-s: #9a3f1c;
   --color-code-n: #1f5f78;
+  --color-ss-waiting: #b45309;
+  --color-ss-running: #1d4ed8;
+  --color-ss-starting: #0e7490;
+  --color-ss-queued: #475569;
+  --color-ss-cancelling: #c2410c;
+  --color-ss-done: #15803d;
+  --color-ss-failed: #b91c1c;
+  --color-ss-cancelled: #57534e;
+  --color-ss-orphaned: #be185d;
   --shadow-popover: 0 8px 24px rgba(60, 45, 15, 0.22), 0 1px 3px rgba(60, 45, 15, 0.2);
 }
 

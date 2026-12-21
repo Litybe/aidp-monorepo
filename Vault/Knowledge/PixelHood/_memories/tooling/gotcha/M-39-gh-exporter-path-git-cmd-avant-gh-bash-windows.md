@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T22:22:07Z
-updated: 2026-12-13T20:46:46Z
+updated: 2026-12-14T22:21:13Z
 ---
 
 # gh : exporter PATH Git/cmd avant gh (bash Windows)

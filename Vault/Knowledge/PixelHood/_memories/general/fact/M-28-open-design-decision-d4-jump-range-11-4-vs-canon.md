@@ -8,7 +8,7 @@ refs: []
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T22:21:12Z
-updated: 2026-11-09T22:21:12Z
+updated: 2026-12-14T22:21:13Z
 ---
 
 # Open design decision D4 (jump range 11.4 vs canon 23 cells) and where player/enemy numbers are pinned by tests

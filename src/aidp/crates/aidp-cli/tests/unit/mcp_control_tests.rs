@@ -70,6 +70,24 @@ fn tools_list_has_every_tool_with_an_object_schema() {
             "aidp_tickets_list",
             "aidp_flows_list",
             "aidp_diagnostics",
+            "unity_health",
+            "unity_asset_deps",
+            "unity_sprites",
+            "unity_audio",
+            "unity_prefabs",
+            "unity_prefab_inspect",
+            "unity_prefab_patch",
+            "unity_anims",
+            "unity_anim_inspect",
+            "unity_animators",
+            "unity_animator_inspect",
+            "unity_scriptables",
+            "unity_scriptable_table",
+            "unity_scriptable_patch",
+            "unity_scenes",
+            "unity_palette",
+            "unity_build",
+            "unity_profiler_record",
         ]
     );
     for tool in tools {
@@ -250,4 +268,145 @@ fn unknown_tool_is_a_protocol_error() {
     let backend = fake(vec![]);
     let reply = call(&backend, "aidp_delete_everything", json!({}));
     assert_eq!(reply["error"]["code"], -32602);
+}
+
+#[test]
+fn unity_prefab_and_anim_tools_hit_their_routes() {
+    let backend = fake(vec![]);
+    for (tool, path) in [
+        ("unity_prefabs", "/api/unity/prefabs"),
+        ("unity_prefab_inspect", "/api/unity/prefab"),
+        ("unity_anims", "/api/unity/anims"),
+        ("unity_anim_inspect", "/api/unity/anim"),
+        ("unity_animators", "/api/unity/animators"),
+        ("unity_animator_inspect", "/api/unity/animator"),
+        ("unity_scriptables", "/api/unity/scriptables"),
+        ("unity_scenes", "/api/unity/scenes"),
+        ("unity_palette", "/api/unity/palette"),
+        ("unity_build", "/api/unity/build"),
+    ] {
+        let reply = call(
+            &backend,
+            tool,
+            json!({ "project": "px", "path": "Assets/a" }),
+        );
+        assert_eq!(reply["result"]["isError"], false, "{tool}");
+        let seen = backend.seen.lock().unwrap().pop().unwrap();
+        assert_eq!((seen.method, seen.path.as_str()), ("GET", path), "{tool}");
+        assert!(seen.query.contains(&("project", "px".to_string())));
+    }
+    let missing = call(&backend, "unity_prefab_inspect", json!({}));
+    assert_eq!(missing["result"]["isError"], true);
+}
+
+#[test]
+fn unity_palette_forwards_its_options() {
+    let backend = fake(vec![]);
+    let reply = call(
+        &backend,
+        "unity_palette",
+        json!({ "palette": "#111111,#ffffff", "palette_file": "Assets/a.gpl", "tolerance": 4 }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert!(seen
+        .query
+        .contains(&("palette", "#111111,#ffffff".to_string())));
+    assert!(seen
+        .query
+        .contains(&("palette_file", "Assets/a.gpl".to_string())));
+    assert!(seen.query.contains(&("tolerance", "4".to_string())));
+}
+
+#[test]
+fn unity_profiler_record_posts_a_snapshot_and_validates() {
+    let backend = fake(vec![]);
+    let reply = call(
+        &backend,
+        "unity_profiler_record",
+        json!({ "project": "px", "label": "lights", "frame_time_ms": 12.5, "gc_alloc_kb": 3, "draw_calls": 40 }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        (seen.method, seen.path.as_str()),
+        ("POST", "/api/unity/profiler/snapshot")
+    );
+    let body = seen.body.unwrap();
+    assert_eq!(body["label"], "lights");
+    assert_eq!(body["frame_time_ms"], 12.5);
+    assert_eq!(body["draw_calls"], 40);
+    assert_eq!(body["project"], "px");
+    for bad in [
+        json!({ "gc_alloc_kb": 1 }),
+        json!({ "frame_time_ms": -1, "gc_alloc_kb": 1 }),
+    ] {
+        let reply = call(&backend, "unity_profiler_record", bad);
+        assert_eq!(reply["result"]["isError"], true);
+    }
+}
+
+#[test]
+fn unity_prefab_patch_posts_the_patches_and_requires_them() {
+    let backend = fake(vec![]);
+    let patches = json!([{ "file_id": "10", "property_path": "m_Name", "value": "Zed" }]);
+    let reply = call(
+        &backend,
+        "unity_prefab_patch",
+        json!({ "project": "px", "path": "Assets/a.prefab", "patches": patches, "dry_run": true }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        (seen.method, seen.path.as_str()),
+        ("POST", "/api/unity/prefab/patch")
+    );
+    let body = seen.body.unwrap();
+    assert_eq!(body["dry_run"], true);
+    assert_eq!(body["project"], "px");
+    assert_eq!(body["patches"], patches);
+    let none = call(
+        &backend,
+        "unity_prefab_patch",
+        json!({ "path": "Assets/a.prefab" }),
+    );
+    assert_eq!(none["result"]["isError"], true);
+}
+
+#[test]
+fn unity_scriptable_table_needs_a_script_and_patch_posts_to_its_route() {
+    let backend = fake(vec![]);
+    let reply = call(
+        &backend,
+        "unity_scriptable_table",
+        json!({ "project": "px", "script": "QuestDef" }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        (seen.method, seen.path.as_str()),
+        ("GET", "/api/unity/scriptables/table")
+    );
+    assert!(seen.query.contains(&("script", "QuestDef".to_string())));
+    let missing = call(&backend, "unity_scriptable_table", json!({}));
+    assert_eq!(missing["result"]["isError"], true);
+    let patches = json!([{ "file_id": "1", "property_path": "reward", "value": "9" }]);
+    let reply = call(
+        &backend,
+        "unity_scriptable_patch",
+        json!({ "path": "Assets/a.asset", "patches": patches, "dry_run": true }),
+    );
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = backend.seen.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        (seen.method, seen.path.as_str()),
+        ("POST", "/api/unity/scriptable/patch")
+    );
+    assert_eq!(seen.body.unwrap()["dry_run"], true);
+    let none = call(
+        &backend,
+        "unity_scriptable_patch",
+        json!({ "path": "Assets/a.asset" }),
+    );
+    assert_eq!(none["result"]["isError"], true);
 }

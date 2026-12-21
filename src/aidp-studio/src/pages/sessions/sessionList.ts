@@ -8,7 +8,7 @@ export type SessionItem =
   | { kind: 'remote'; id: string; bucket: Bucket; projectId: string; projectName: string; at: number; remote: RemoteSession }
 
 const BUCKET_ORDER: Record<Bucket, number> = { input: 0, active: 1, done: 2 }
-const ACTIVE_CHAT = new Set(['queued', 'starting', 'running', 'cancelling'])
+const ACTIVE_CHAT = new Set(['queued', 'starting', 'running', 'cancelling', 'idle'])
 
 /** À répondre (waiting for the user), En cours (working), Terminées (everything else). */
 export function chatBucket(chat: SessionInfo): Bucket {

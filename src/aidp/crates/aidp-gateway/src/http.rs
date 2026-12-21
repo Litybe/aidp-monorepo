@@ -253,6 +253,8 @@ pub struct App {
     /// Single-use tokens minted by `POST /api/events/token` for `EventSource`, which cannot
     /// send headers. Consumed on first use, valid [`SSE_TOKEN_TTL`].
     pub sse_tokens: Mutex<HashMap<String, Instant>>,
+    /// Directories served by `GET /api/local-view/:token/*path`.
+    pub local_views: crate::models::local_views::LocalViews,
     /// Request threads currently running, SSE connections included.
     pub inflight_requests: Arc<AtomicUsize>,
     /// Ceiling on [`App::inflight_requests`]; beyond it a request gets `503`.
@@ -1264,6 +1266,7 @@ fn serve_locked(
         max_body_bytes: max_body_bytes_from_env(),
         allowed_origins: config.allowed_origins,
         sse_tokens: Mutex::new(HashMap::new()),
+        local_views: crate::models::local_views::LocalViews::default(),
         inflight_requests: Arc::new(AtomicUsize::new(0)),
         max_inflight_requests: max_inflight_requests_from_env(),
         open_streams: Arc::new(AtomicUsize::new(0)),
@@ -2047,7 +2050,8 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
     let static_public = matches!(method, Method::Get | Method::Head)
         && app.static_ui.root().is_some()
         && !crate::static_ui::is_api_path(&path);
-    let decision = if static_public {
+    let local_view_public = crate::local_view::is_view_get(&method, &path);
+    let decision = if static_public || local_view_public {
         Gate::Allow
     } else if es_invalid
         || (confidential_configuration
@@ -2205,6 +2209,9 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
             r.add_header(hdr(HEADER_CONTENT_TYPE, file.content_type));
             r.add_header(hdr(HEADER_CACHE_CONTROL, file.cache_control));
             r.add_header(hdr(HEADER_CONTENT_TYPE_OPTIONS, NOSNIFF));
+            if let Some(policy) = file.content_security_policy {
+                r.add_header(hdr(HEADER_CONTENT_SECURITY_POLICY, policy));
+            }
             r.add_header(hdr(
                 HEADER_VARY,
                 crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
@@ -3522,6 +3529,13 @@ fn route(
     if let Some((status, reply)) = crate::unity_routes::handle(app, m, path, &q, &body) {
         return Ok(Reply::Json(status, reply));
     }
+    if let Some(reply) = crate::unity_inspect::handle(app, m, path, &q, &body) {
+        return Ok(match reply {
+            crate::run_files::RunFilesReply::Json(status, value) => Reply::Json(status, value),
+            crate::run_files::RunFilesReply::File(file) => Reply::Static(file),
+            crate::run_files::RunFilesReply::Error(status, message) => err(status, message),
+        });
+    }
     if let Some(reply) = crate::unity_captures::handle(app, m, path, &q) {
         return Ok(match reply {
             crate::run_files::RunFilesReply::Json(status, value) => Reply::Json(status, value),
@@ -3540,6 +3554,13 @@ fn route(
     }
     if let Some((status, reply)) = crate::art_assets::handle(&app.native_runs, m, path, &q) {
         return Ok(Reply::Json(status, reply));
+    }
+    if let Some(reply) = crate::local_view::handle(app, m, path, &body) {
+        return Ok(match reply {
+            crate::run_files::RunFilesReply::Json(status, value) => Reply::Json(status, value),
+            crate::run_files::RunFilesReply::File(file) => Reply::Static(file),
+            crate::run_files::RunFilesReply::Error(status, message) => err(status, message),
+        });
     }
     if let Some(reply) = crate::run_files::handle(&app.native_runs, m, path) {
         return Ok(match reply {
@@ -3709,6 +3730,7 @@ fn route(
                 None,
                 Some(SessionStatus::Running),
                 Some(SessionStatus::WaitingUser),
+                Some(SessionStatus::Idle),
             ] {
                 for record in visible_sessions(app, status, None, None, 200) {
                     if !records
@@ -3769,6 +3791,7 @@ fn route(
                 None,
                 Some(SessionStatus::Running),
                 Some(SessionStatus::WaitingUser),
+                Some(SessionStatus::Idle),
             ] {
                 for record in visible_sessions(app, status, None, None, want) {
                     if !records
@@ -4096,9 +4119,7 @@ fn route(
             if app.sessions.get(id).is_none() {
                 err(HTTP_NOT_FOUND, SESSION_NOT_FOUND)
             } else {
-                match aidp_provider_hermes::hermes_config::read_transcript(
-                    &qs("path").unwrap_or_default(),
-                ) {
+                match crate::builtin_providers::hermes_transcript(&qs("path").unwrap_or_default()) {
                     Some(text) => Reply::Json(HTTP_OK, json!({ "text": text })),
                     None => err(HTTP_NOT_FOUND, "transcript not found"),
                 }

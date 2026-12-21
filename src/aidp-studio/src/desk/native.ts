@@ -27,13 +27,75 @@ export const nativeAvailable = (): boolean => tauri()?.core !== undefined
 /** http(s) (also protocol-relative `//host`) and `mailto:` only: anything else (file:, javascript:) never reaches the system. */
 export const isExternalUrl = (href: string): boolean => /^((https?:)?\/\/|mailto:)/i.test(href.trim())
 
+/** The APK (`vite build --mode android`), read at call time so tests can switch it. */
+export const isApk = (): boolean => import.meta.env.MODE === 'android'
+
+/** The APK's link bridge (`AidpLinks` in `MainActivity.kt`): the phone's browser. Absent from an older APK. */
+const apkLinks = (): { open(url: string): boolean } | undefined => (isApk() ? (window as unknown as { AidpLinks?: { open(url: string): boolean } }).AidpLinks : undefined)
+
 /** Opens `url` in the system browser; false when it is not an external URL or the shell is absent. */
 export async function openExternal(url: string): Promise<boolean> {
-  const core = tauri()?.core
-  if (!core || !isExternalUrl(url)) return false
+  if (!isExternalUrl(url)) return false
   const u = url.trim()
-  await core.invoke('plugin:opener|open_url', { url: u.startsWith('//') ? `https:${u}` : u })
+  const full = u.startsWith('//') ? `https:${u}` : u
+  const links = apkLinks()
+  if (links) return links.open(full)
+  const core = tauri()?.core
+  if (!core) return false
+  await core.invoke('plugin:opener|open_url', { url: full })
   return true
+}
+
+let inAppBrowser: ((url: string) => void) | null = null
+
+/** Marks the part of the page whose web links open in the in-app browser `setInAppBrowser` registers. */
+export const IN_APP_BROWSER_SCOPE = 'data-in-app-browser'
+
+/** Set by a session page in the APK: its http(s) links open in its browser tab. Returns the unregister. */
+export function setInAppBrowser(open: (url: string) => void): () => void {
+  inAppBrowser = open
+  return () => {
+    if (inAppBrowser === open) inAppBrowser = null
+  }
+}
+
+/** A web address from the APK: the session's browser tab when one is registered, else the phone's browser. */
+export function openWeb(url: string): Promise<boolean> {
+  const u = url.trim()
+  if (isApk() && inAppBrowser && /^https?:\/\//i.test(u)) {
+    inAppBrowser(u)
+    return Promise.resolve(true)
+  }
+  return openExternal(u)
+}
+
+/**
+ * Once per page in the APK: its WebView opens no new window, so `target="_blank"` links and `window.open` would
+ * replace the app. External links go to the session's browser tab inside an `IN_APP_BROWSER_SCOPE`, else to the
+ * phone's browser; an APK without the bridge keeps the old behaviour.
+ */
+export function installApkLinks(): void {
+  if (!isApk()) return
+  const open = window.open.bind(window)
+  document.addEventListener(
+    'click',
+    (e) => {
+      const link = e.target instanceof Element ? e.target.closest('a[href]') : null
+      const href = (link?.getAttribute('href') ?? '').trim()
+      if (!link || e.button !== 0 || link.hasAttribute('download') || !isExternalUrl(href)) return
+      e.preventDefault()
+      const go = link.closest(`[${IN_APP_BROWSER_SCOPE}]`) ? openWeb(href) : openExternal(href)
+      void go.then((done) => done || open(href, '_blank', 'noopener'))
+    },
+    true,
+  )
+  window.open = (url, ...rest) => {
+    if (typeof url === 'string' && isExternalUrl(url) && apkLinks()) {
+      void openExternal(url)
+      return null
+    }
+    return open(url, ...rest)
+  }
 }
 
 /** Opens a local file with its default application (the shell refuses relative paths, executables and non-files); false outside the Desk. */
@@ -129,6 +191,9 @@ export const isReloadKey = (e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey'
   return k === 'f5' || k === 'f12' || ((e.ctrlKey || e.metaKey) && (k === 'r' || (e.shiftKey && k === 'i')))
 }
 
+/** Marks a link the session page opens itself in its browser tab on a plain click (Ctrl/Cmd+click still goes to the system). */
+export const SESSION_BROWSER_LINK = 'data-session-browser'
+
 /** Once per page: external links, file drops, no reload and no native webview menu in release, and fresh terminals. */
 export function installDeskNative(): void {
   const t = tauri()
@@ -141,6 +206,7 @@ export function installDeskNative(): void {
       const link = e.target instanceof Element ? e.target.closest('a[href]') : null
       const href = (link?.getAttribute('href') ?? '').trim()
       if (!link || !isExternalUrl(href)) return
+      if (link.hasAttribute(SESSION_BROWSER_LINK) && e.button === 0 && !e.ctrlKey && !e.metaKey) return
       e.preventDefault()
       void openExternal(href)
     },
