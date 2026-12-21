@@ -9,6 +9,7 @@ import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
 import { buildSessionList, type Bucket, type SessionItem } from './sessionList'
 import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
+import { RenameSessionButton, SessionTitleInput, useRenameSession } from './SessionTitleEditor'
 
 const NewConversationDialog = lazy(() => import('./NewConversationDialog'))
 
@@ -22,7 +23,8 @@ const FILTERS: { key: Filter; label: string; buckets: Bucket[]; empty: string }[
 const DONE_CAP = 30
 const ROW = 'flex flex-col gap-1 rounded-card border border-line bg-card px-3 py-2.5'
 
-function Row({ item }: { item: SessionItem }) {
+function Row({ item, onRename }: { item: SessionItem; onRename: (id: string, title: string) => void }) {
+  const [editing, setEditing] = useState(false)
   if (item.kind === 'remote') {
     const { remote } = item
     return (
@@ -44,11 +46,33 @@ function Row({ item }: { item: SessionItem }) {
     )
   }
   const { chat } = item
+  const title = chat.title || chat.prompt || item.id
+  if (editing) {
+    return (
+      <li className={`${ROW} min-h-14 justify-center`}>
+        <span className="flex items-center justify-between gap-2">
+          <SessionTitleInput
+            value={title}
+            className="min-w-0 flex-1"
+            onCommit={(next) => {
+              setEditing(false)
+              onRename(item.id, next)
+            }}
+            onCancel={() => setEditing(false)}
+          />
+          {chat.provider ? <Pill tone="muted">{chat.provider}</Pill> : null}
+          <SessionStatusPill status={chat.status} />
+        </span>
+        {item.projectName ? <span className="text-xs text-ink-faint">{item.projectName}</span> : null}
+      </li>
+    )
+  }
   return (
     <li>
       <Link to="/sessions/$id" params={{ id: item.id }} className={`${ROW} min-h-14 justify-center`}>
         <span className="flex items-center justify-between gap-2">
-          <span className="min-w-0 flex-1 truncate font-medium text-ink">{chat.title || chat.prompt || item.id}</span>
+          <span className="min-w-0 flex-1 truncate font-medium text-ink">{title}</span>
+          <RenameSessionButton title={title} onClick={() => setEditing(true)} />
           {chat.provider ? <Pill tone="muted">{chat.provider}</Pill> : null}
           <SessionStatusPill status={chat.status} />
         </span>
@@ -63,6 +87,7 @@ export function MobileSessionList() {
   const sessions = useRemoteSessions()
   const projects = useProjects().data
   const chatList = useChatSessions().data
+  const rename = useRenameSession()
   const [chatting, setChatting] = useState(false)
   const [filter, setFilter] = useState<Filter>('active')
   const [project, setProject] = useState('')
@@ -119,7 +144,7 @@ export function MobileSessionList() {
       {shown.length > 0 ? (
         <ul className="space-y-2">
           {shown.map((item) => (
-            <Row key={item.id} item={item} />
+            <Row key={item.id} item={item} onRename={(id, title) => rename.mutate({ id, title })} />
           ))}
         </ul>
       ) : null}
