@@ -1,24 +1,28 @@
 //! Translation of `hermes acp` JSON-RPC frames into the neutral events of `aidp-agents`.
 //! Checked against Hermes Agent 0.23.5 captures: replayed history, background turns, clarify cards.
 
-use aidp_agents::{AgentEvent, AgentTask, AgentTaskStatus, TokenUsage};
+use std::collections::HashMap;
+
+use aidp_agents::{AgentAnswer, AgentEvent, AgentTask, AgentTaskStatus, TokenUsage};
 use serde_json::{json, Value};
 
 use crate::models::constants::hermes_acp::{
-    ANSI_ESCAPE, CLARIFY_PREFIX, CONTENT_SEPARATOR, CUSTOM_PROVIDER_PREFIX, DELEGATE_TOOL,
-    EDIT_APPROVAL_PREFIX, KEY_AVAILABLE_COMMANDS, KEY_CACHED_READ_TOKENS, KEY_CONFIG_OPTIONS,
-    KEY_CURRENT_MODE_ID, KEY_CURRENT_VALUE, KEY_INPUT_TOKENS, KEY_MESSAGE_ID, KEY_OPTIONS,
-    KEY_OPTION_ID, KEY_OUTPUT_TOKENS, KEY_REQUESTED_SCHEMA, KEY_REVIEW_SUMMARY, KEY_SESSION_ID,
-    KEY_SESSION_UPDATE, KEY_STOP_REASON, KEY_TOOL_CALL, KEY_TOOL_CALL_ID, KEY_TOTAL_TOKENS,
-    KEY_VALUE, METHOD_ELICITATION, METHOD_REQUEST_PERMISSION, METHOD_SESSION_LOAD,
-    METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SESSION_UPDATE, MODEL_OPTION_ID,
-    MODEL_PROVIDER_JOINER, MULTI_SELECT_SEPARATOR, NOTICE_MODE, NUMBER_SEPARATOR,
-    OPTION_ALLOW_ONCE, OPTION_KIND_ALLOW_PREFIX, OPTION_KIND_REJECT_PREFIX, OPTION_REJECT_ONCE,
-    OPTION_SKIP, PROVIDER_SEPARATOR, REVIEW_MARKER, REVIEW_TOOL, SKILL_LOADING_PREFIX,
+    ANSI_ESCAPE, CLARIFY_PREFIX, CLARIFY_TOOL, CONTENT_SEPARATOR, CUSTOM_PROVIDER_PREFIX,
+    DELEGATE_TOOL, EDIT_APPROVAL_PREFIX, KEY_ANSWER, KEY_AVAILABLE_COMMANDS,
+    KEY_CACHED_READ_TOKENS, KEY_CHOICES, KEY_CONFIG_OPTIONS, KEY_CURRENT_MODE_ID,
+    KEY_CURRENT_VALUE, KEY_ENUM, KEY_INPUT_TOKENS, KEY_ITEMS, KEY_MESSAGE, KEY_MESSAGE_ID,
+    KEY_MULTI_SELECT, KEY_OPTIONS, KEY_OPTION_ID, KEY_OUTPUT_TOKENS, KEY_PROPERTIES, KEY_QUESTION,
+    KEY_QUESTIONS, KEY_REQUESTED_SCHEMA, KEY_REVIEW_SUMMARY, KEY_SESSION_ID, KEY_SESSION_UPDATE,
+    KEY_STOP_REASON, KEY_TOOL_CALL, KEY_TOOL_CALL_ID, KEY_TOTAL_TOKENS, KEY_TYPE, KEY_VALUE,
+    METHOD_ELICITATION, METHOD_REQUEST_PERMISSION, METHOD_SESSION_LOAD, METHOD_SESSION_NEW,
+    METHOD_SESSION_PROMPT, METHOD_SESSION_UPDATE, MODEL_OPTION_ID, MODEL_PROVIDER_JOINER,
+    MULTI_SELECT_SEPARATOR, NOTICE_MODE, NUMBER_SEPARATOR, OPTION_ALLOW_ONCE,
+    OPTION_KIND_ALLOW_PREFIX, OPTION_KIND_REJECT_PREFIX, OPTION_REJECT_ONCE, OPTION_SKIP,
+    PROVIDER_SEPARATOR, RECOMMENDED_SUFFIX, REVIEW_MARKER, REVIEW_TOOL, SKILL_LOADING_PREFIX,
     SKILL_NAME_END, SKILL_VIEW_TOOL, STATUS_COMPLETED, STATUS_FAILED, STOP_CANCELLED,
-    STOP_MAX_TOKENS, STOP_REFUSAL, TITLE_SEPARATOR, UPDATE_COMMANDS, UPDATE_CONFIG_OPTION,
-    UPDATE_MESSAGE_CHUNK, UPDATE_MODE, UPDATE_PLAN, UPDATE_THOUGHT_CHUNK, UPDATE_TOOL_CALL,
-    UPDATE_TOOL_CALL_UPDATE, UPDATE_USAGE,
+    STOP_MAX_TOKENS, STOP_REFUSAL, TITLE_SEPARATOR, TYPE_ARRAY, UPDATE_COMMANDS,
+    UPDATE_CONFIG_OPTION, UPDATE_MESSAGE_CHUNK, UPDATE_MODE, UPDATE_PLAN, UPDATE_THOUGHT_CHUNK,
+    UPDATE_TOOL_CALL, UPDATE_TOOL_CALL_UPDATE, UPDATE_USAGE,
 };
 use crate::models::constants::hermes_stream::{
     ERROR_SUBTYPE, INTERRUPTED_SUBTYPE, SUCCESS_SUBTYPE,
@@ -27,7 +31,7 @@ use crate::models::enums::AcpAgentRequest;
 use crate::models::enums::PendingClarifyKind;
 use crate::models::{
     cancelled_reply, elicitation_reply, selected_reply, HermesAcpTranslator, ModelResolution,
-    PendingClarify, PendingPermission,
+    PendingClarify, PendingClarifyBatch, PendingClarifyQuestion, PendingPermission,
 };
 
 /// A background self-improvement review line of Hermes (printed on stderr in ACP) as a tool call and its result under `id`; none for any other line.
@@ -216,6 +220,102 @@ pub(crate) fn error_text(frame: &Value) -> Option<String> {
     )
 }
 
+fn strip_recommended(label: &str) -> &str {
+    label.strip_suffix(RECOMMENDED_SUFFIX).unwrap_or(label)
+}
+
+fn match_enum_label(chosen: &str, enum_labels: &[String]) -> String {
+    enum_labels
+        .iter()
+        .find(|label| {
+            label.as_str() == chosen || strip_recommended(label) == strip_recommended(chosen)
+        })
+        .cloned()
+        .unwrap_or_else(|| chosen.to_string())
+}
+
+fn clean_labels(labels: &[String], multi_select: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in labels {
+        if multi_select {
+            out.extend(
+                item.split(MULTI_SELECT_SEPARATOR)
+                    .map(str::trim)
+                    .filter(|label| !label.is_empty())
+                    .map(str::to_string),
+            );
+        } else {
+            let label = item.trim();
+            if !label.is_empty() {
+                out.push(label.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn question_value(question: &str, labels: &[String], multi_select: bool) -> Value {
+    let options: Vec<Value> = labels.iter().map(|label| json!({"label": label})).collect();
+    json!({
+        KEY_QUESTION: question,
+        KEY_OPTIONS: options,
+        "multiSelect": multi_select,
+    })
+}
+
+fn elicitation_answer_value(
+    labels: &[String],
+    enum_labels: &[String],
+    multi_select: bool,
+) -> Option<Value> {
+    let matched: Vec<String> = labels
+        .iter()
+        .map(|label| match_enum_label(label, enum_labels))
+        .collect();
+    if matched.is_empty() {
+        return None;
+    }
+    if multi_select {
+        Some(json!(matched))
+    } else {
+        Some(json!(matched.join(MULTI_SELECT_SEPARATOR)))
+    }
+}
+
+fn parse_clarify_batch(update: &Value) -> Option<PendingClarifyBatch> {
+    let tool_call_id = update[KEY_TOOL_CALL_ID].as_str()?.to_string();
+    let parsed: Value = serde_json::from_str(&content_text(&update["content"])).ok()?;
+    let items = parsed[KEY_QUESTIONS].as_array()?;
+    if items.len() < 2 {
+        return None;
+    }
+    let mut questions = Vec::with_capacity(items.len());
+    for item in items {
+        let question = item[KEY_QUESTION].as_str()?.trim();
+        if question.is_empty() {
+            return None;
+        }
+        let choices = item[KEY_CHOICES]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|choice| choice.as_str().map(str::to_string))
+            .collect();
+        let multi_select = item[KEY_MULTI_SELECT].as_bool().unwrap_or(false);
+        questions.push(PendingClarifyQuestion {
+            question: question.to_string(),
+            choices,
+            multi_select,
+        });
+    }
+    Some(PendingClarifyBatch {
+        tool_call_id,
+        questions,
+        active: false,
+        answers: HashMap::new(),
+    })
+}
+
 fn request_id_text(id: &Value) -> String {
     id.as_str().map_or_else(|| id.to_string(), str::to_string)
 }
@@ -309,9 +409,8 @@ impl HermesAcpTranslator {
         }
     }
 
-    /// The reply to a clarify card: the option named or identified by `choice`, else `skip`.
-    /// For an elicitation the choice is the free text, or the labels joined by `MULTI_SELECT_SEPARATOR`.
-    pub fn clarify_reply(&mut self, request_id: &str, choice: Option<&str>) -> Option<Value> {
+    /// The reply to a clarify card from neutral answers; saves multi-question answers for later elicitations.
+    pub fn clarify_reply(&mut self, request_id: &str, answers: &[AgentAnswer]) -> Option<Value> {
         let rank = self
             .clarifies
             .iter()
@@ -321,26 +420,44 @@ impl HermesAcpTranslator {
             options,
             kind,
             multi_select,
+            question,
             ..
         } = self.clarifies.remove(rank);
         if kind == PendingClarifyKind::Elicitation {
-            let text = choice.map(str::trim).filter(|text| !text.is_empty());
-            let answer = text.map(|text| {
-                if multi_select {
-                    json!(text
-                        .split(MULTI_SELECT_SEPARATOR)
-                        .map(str::trim)
-                        .filter(|label| !label.is_empty())
-                        .collect::<Vec<_>>())
+            let enum_labels: Vec<String> = options.into_iter().map(|(_, label)| label).collect();
+            let raw_labels: Vec<String> =
+                if let Some(batch) = self.clarify_batch.as_mut().filter(|batch| batch.active) {
+                    for answer in answers {
+                        if !answer.labels.is_empty() {
+                            batch
+                                .answers
+                                .insert(answer.question.clone(), answer.labels.clone());
+                        }
+                    }
+                    question
+                        .as_deref()
+                        .and_then(|text| batch.answers.remove(text))
+                        .unwrap_or_default()
                 } else {
-                    json!(text)
-                }
-            });
+                    let chosen = question
+                        .as_deref()
+                        .and_then(|text| answers.iter().find(|answer| answer.question == text))
+                        .or_else(|| answers.first());
+                    chosen
+                        .map(|answer| answer.labels.clone())
+                        .unwrap_or_default()
+                };
+            let labels = clean_labels(&raw_labels, multi_select);
+            let answer = elicitation_answer_value(&labels, &enum_labels, multi_select);
             return Some(elicitation_reply(&id, answer));
         }
+        let choice = answers
+            .first()
+            .map(|answer| answer.labels.join(MULTI_SELECT_SEPARATOR));
+        let choice_ref = choice.as_deref();
         let option_id = options
             .iter()
-            .find(|(id, name)| Some(id.as_str()) == choice || Some(name.as_str()) == choice)
+            .find(|(id, name)| Some(id.as_str()) == choice_ref || Some(name.as_str()) == choice_ref)
             .map_or(OPTION_SKIP, |(id, _)| id.as_str());
         Some(selected_reply(&id, option_id))
     }
@@ -420,6 +537,9 @@ impl HermesAcpTranslator {
                 let name = title
                     .split_once(TITLE_SEPARATOR)
                     .map_or(title, |(name, _)| name);
+                if name == CLARIFY_TOOL {
+                    self.clarify_batch = parse_clarify_batch(update);
+                }
                 vec![AgentEvent::ToolUse {
                     id: update[KEY_TOOL_CALL_ID]
                         .as_str()
@@ -429,7 +549,19 @@ impl HermesAcpTranslator {
                     input: tool_input(update, name),
                 }]
             }
-            UPDATE_TOOL_CALL_UPDATE => Self::tool_result(update).into_iter().collect(),
+            UPDATE_TOOL_CALL_UPDATE => {
+                let event = Self::tool_result(update);
+                if let Some(AgentEvent::ToolResult { ref id, .. }) = event {
+                    if self
+                        .clarify_batch
+                        .as_ref()
+                        .is_some_and(|batch| batch.tool_call_id == *id)
+                    {
+                        self.clarify_batch = None;
+                    }
+                }
+                event.into_iter().collect()
+            }
             UPDATE_USAGE => vec![AgentEvent::ContextUsage {
                 tokens: update["used"].as_u64().unwrap_or(0),
                 model: self.model.clone(),
@@ -517,6 +649,7 @@ impl HermesAcpTranslator {
                 options: choices,
                 kind: PendingClarifyKind::Permission,
                 multi_select: false,
+                question: None,
             });
             self.agent_requests.push(AcpAgentRequest::Clarify {
                 request_id: request_id.clone(),
@@ -569,25 +702,57 @@ impl HermesAcpTranslator {
     }
 
     fn elicitation(&mut self, id: &Value, params: &Value) -> Vec<AgentEvent> {
-        let schema = &params[KEY_REQUESTED_SCHEMA]["properties"]["answer"];
-        let multi_select = schema["type"] == "array";
+        let schema = &params[KEY_REQUESTED_SCHEMA][KEY_PROPERTIES][KEY_ANSWER];
+        let multi_select = schema[KEY_TYPE] == TYPE_ARRAY;
         let items = if multi_select {
-            &schema["items"]
+            &schema[KEY_ITEMS]
         } else {
             schema
         };
-        let labels: Vec<String> = items["enum"]
+        let labels: Vec<String> = items[KEY_ENUM]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|label| label.as_str().map(str::to_string))
             .collect();
-        let options: Vec<Value> = labels.iter().map(|label| json!({"label": label})).collect();
-        let questions = json!([{
-            "question": params["message"],
-            "options": options,
-            "multiSelect": multi_select,
-        }]);
+        let message = params[KEY_MESSAGE].as_str().unwrap_or_default();
+        let mut grouped_questions: Option<Value> = None;
+        if let Some(batch) = self.clarify_batch.as_mut() {
+            let matches_batch = batch
+                .questions
+                .iter()
+                .any(|question| question.question == message);
+            if matches_batch && batch.active {
+                if let Some(saved) = batch.answers.remove(message) {
+                    let cleaned = clean_labels(&saved, multi_select);
+                    if let Some(answer) = elicitation_answer_value(&cleaned, &labels, multi_select)
+                    {
+                        self.agent_requests.push(AcpAgentRequest::AutoAccept {
+                            reply: elicitation_reply(id, Some(answer)),
+                        });
+                        return Vec::new();
+                    }
+                }
+            } else if matches_batch {
+                batch.active = true;
+                grouped_questions = Some(json!(batch
+                    .questions
+                    .iter()
+                    .map(|item| {
+                        let (item_labels, item_multi) = if item.question == message {
+                            (labels.as_slice(), multi_select)
+                        } else {
+                            (item.choices.as_slice(), item.multi_select)
+                        };
+                        question_value(&item.question, item_labels, item_multi)
+                    })
+                    .collect::<Vec<_>>()));
+            } else {
+                self.clarify_batch = None;
+            }
+        }
+        let questions = grouped_questions
+            .unwrap_or_else(|| json!([question_value(message, &labels, multi_select)]));
         let request_id = request_id_text(id);
         self.clarifies.push(PendingClarify {
             request_id: request_id.clone(),
@@ -598,6 +763,7 @@ impl HermesAcpTranslator {
                 .collect(),
             kind: PendingClarifyKind::Elicitation,
             multi_select,
+            question: Some(message.to_string()),
         });
         self.agent_requests.push(AcpAgentRequest::Clarify {
             request_id: request_id.clone(),

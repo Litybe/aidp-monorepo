@@ -30,8 +30,7 @@ use crate::models::constants::hermes_acp::{
     CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, KEY_CONFIG_OPTIONS,
     METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE, METHOD_NOT_FOUND_MESSAGE,
     METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SET_CONFIG,
-    MODEL_OPTION_ID, MULTI_SELECT_SEPARATOR, PROTOCOL_VERSION, REVIEW_ID_PREFIX, YOLO_ENV,
-    YOLO_ENV_VALUE,
+    MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, YOLO_ENV, YOLO_ENV_VALUE,
 };
 use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{CLOSE_GRACE, EXIT_GRACE, HERMES_EFFORTS, PUMP_POLL};
@@ -785,6 +784,7 @@ impl AgentControl for HermesAcpControl {
                 return Ok(());
             }
             state.cancelled = true;
+            state.translator.clear_clarify_batch();
             if !state.ready {
                 state.queued = None;
                 drop(state);
@@ -897,6 +897,7 @@ impl AgentControl for HermesAcpControl {
         let session = &self.session;
         {
             let mut state = lock(&session.state);
+            state.translator.clear_clarify_batch();
             if !state.ready {
                 state.queued = None;
                 return Ok(());
@@ -922,12 +923,7 @@ impl AgentControl for HermesAcpControl {
 
     fn answer_question(&self, id: &str, answers: &[AgentAnswer]) -> Result<(), AgentError> {
         let session = &self.session;
-        let joined = answers
-            .first()
-            .map(|answer| answer.labels.join(MULTI_SELECT_SEPARATOR));
-        let reply = lock(&session.state)
-            .translator
-            .clarify_reply(id, joined.as_deref());
+        let reply = lock(&session.state).translator.clarify_reply(id, answers);
         match reply {
             Some(reply) => session.write_frame(&reply),
             None => Err(AgentError::NotFound(

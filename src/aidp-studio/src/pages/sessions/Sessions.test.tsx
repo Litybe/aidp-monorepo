@@ -417,7 +417,7 @@ describe('SessionPage', () => {
     const calls = open(session({ pendingQuestion }))
     fireEvent.click(await screen.findByRole('button', { name: 'Autoriser' }))
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions/s1/reply')).toBe(true))
-    expect(calls.find((call) => call.path === '/sessions/s1/reply')?.body).toEqual({ answers: { 'Allow this Claude action?': { answer: 'Allow' } } })
+    expect(calls.find((call) => call.path === '/sessions/s1/reply')?.body).toEqual({ answers: { 'Allow this Claude action?': { answer: 'Allow' } }, toolUseId: 'r1' })
   })
 
   it('locks the reply box once the session is over', async () => {

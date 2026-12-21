@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
@@ -28,8 +28,7 @@ function coarseLiveness(session: SessionInfo): Liveness {
 }
 
 function AgentRow({ session, title }: { session: SessionInfo; title: string }) {
-  const queryClient = useQueryClient()
-  const cancel = useApiAction(() => apiPost(routes.sessionCancel(session.id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
+  const cancel = useApiAction(() => apiPost(routes.sessionCancel(session.id)))
   const activity = useSessionActivity(session.id)
   const liveness = useLiveness(activity)
   const ago = useTicker((now) => agoLabel(activity.stream.lastEventAt, now))

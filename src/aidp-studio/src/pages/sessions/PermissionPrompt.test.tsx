@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { testQueryClient } from '../../test/harness'
+import { mockApi, testQueryClient } from '../../test/harness'
 import { PermissionPrompt, permissionRequest, visibleLines } from './PermissionPrompt'
 
 const QUESTION = 'Allow this Claude action?'
@@ -93,5 +93,30 @@ describe('PermissionPrompt', () => {
   it('has no fold button when everything shows', () => {
     const prompt = renderPrompt('Bash\n{"command":"ls"}')
     expect(within(prompt).queryByRole('button', { name: 'Tout afficher' })).toBeNull()
+  })
+
+  it('sends toolUseId, shows Réponse envoyée, disables buttons and resets on new key', async () => {
+    const calls = mockApi({ 'POST /sessions/s1/reply': { body: { ok: true } } })
+    const client = testQueryClient()
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <PermissionPrompt key="p1" sessionId="s1" toolUseId="p1" question={QUESTION} detail='Bash\n{"command":"ls"}' />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Autoriser' }))
+    await screen.findByText('Réponse envoyée')
+    expect(screen.getByRole('button', { name: 'Autoriser' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Refuser' })).toBeDisabled()
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
+      answers: { [QUESTION]: { answer: 'Allow' } },
+      toolUseId: 'p1',
+    })
+    rerender(
+      <QueryClientProvider client={client}>
+        <PermissionPrompt key="p2" sessionId="s1" toolUseId="p2" question={QUESTION} detail='Bash\n{"command":"pwd"}' />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByText('Réponse envoyée')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Autoriser' })).toBeEnabled()
   })
 })

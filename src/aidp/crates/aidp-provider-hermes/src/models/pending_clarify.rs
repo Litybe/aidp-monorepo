@@ -11,4 +11,5 @@ pub struct PendingClarify {
     pub options: Vec<(String, String)>,
     pub kind: PendingClarifyKind,
     pub multi_select: bool,
+    pub question: Option<String>,
 }
