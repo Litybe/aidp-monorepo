@@ -46,11 +46,9 @@ import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 import { showToast } from '../../lib/toast'
 import { base64Of, isImageFile, normalizeUrl, readDataUrl, refusalOf, textWithFiles, textWithLinks, withPending, type Attached, type Pending } from './composerFiles'
 import { providerName } from '../../lib/providerLabel'
+import { ALLOW, DENY, isPermissionQuestion } from './permission'
+import { QuestionLine } from './QuestionLine'
 
-/** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
-const PERMISSION_QUESTION = /^Allow this .+ action\?$/
-const ALLOW = 'Allow'
-const DENY = 'Deny'
 /** The longest tool description (name and JSON input) shown in a permission prompt. */
 const PERMISSION_DETAIL_CHARS = 600
 /** How long a sent message stays shown before the daemon echoes it; after that it is dropped. */
@@ -59,7 +57,7 @@ const PENDING_GRACE_MS = 15_000
 /** The prompt of a tool permission, with what the tool wants to do; null for an `AskUserQuestion`. */
 export function permissionOf(questions: readonly AskQuestion[]): { question: string; detail: string } | null {
   const [only] = questions
-  if (questions.length !== 1 || !only || !PERMISSION_QUESTION.test(only.question)) return null
+  if (questions.length !== 1 || !only || !isPermissionQuestion(only.question)) return null
   const detail = only.options?.find((option) => option.label === ALLOW)?.description ?? ''
   return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
 }
@@ -161,7 +159,7 @@ const Message = memo(function Message({ line, sessionId, agent, kids, streaming 
       }
       return line.tool ? <ToolLine line={line} tool={line.tool} sessionId={sessionId} images={line.tool.id ? toolImages?.get(line.tool.id) : undefined} /> : <li className="truncate font-mono text-xs text-ink-muted">{`› ${line.text}`}</li>
     case 'question':
-      return <li className="text-xs text-accent">{`? ${line.text}`}</li>
+      return <QuestionLine line={line} />
     default:
       return <li className="text-center text-xs text-ink-faint">{line.text}</li>
   }

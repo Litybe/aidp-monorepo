@@ -8,6 +8,7 @@ import { Pill } from '../../components/ui/Pill'
 import { elapsedLabel, formatDateTime } from '../../lib/format'
 import { useTicker } from '../../realtime/context'
 import { agoLabel, LIVENESS_LABEL, LIVENESS_TONE, livenessOf, type Liveness } from './liveness'
+import { questionSummary } from '../sessions/QuestionLine'
 import { isLive } from '../sessions/sessionState'
 import { QuestionForm } from './SessionPanel'
 import { type StreamState, useSessionStream } from './stream'
@@ -104,6 +105,15 @@ const LINE_STYLE = {
   review: 'text-ink-faint',
 } as const
 
+function FeedLine({ line }: { line: StreamState['lines'][number] }) {
+  const text = line.kind === 'tool' ? `› ${line.text}` : line.kind === 'question' ? questionSummary(line) : line.text
+  return (
+    <li className={`truncate ${LINE_STYLE[line.kind]}`} title={text}>
+      {text}
+    </li>
+  )
+}
+
 function Feed({ lines }: { lines: StreamState['lines'] }) {
   const box = useRef<HTMLOListElement>(null)
   const [paused, setPaused] = useState(false)
@@ -125,9 +135,7 @@ function Feed({ lines }: { lines: StreamState['lines'] }) {
       >
         {lines.length === 0 ? <li className="text-ink-faint">Aucune activité reçue.</li> : null}
         {lines.map((line) => (
-          <li key={line.id} className={`truncate ${LINE_STYLE[line.kind]}`} title={line.text}>
-            {line.kind === 'tool' ? `› ${line.text}` : line.kind === 'question' ? `? ${line.text}` : line.text}
-          </li>
+          <FeedLine key={line.id} line={line} />
         ))}
       </ol>
       {paused ? (
