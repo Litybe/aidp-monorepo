@@ -269,7 +269,7 @@ function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>
     case 'turn_end':
       return event['isError'] === true ? [{ kind: 'result', isError: true, text: `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` }] : []
     case 'error':
-      return [{ kind: 'result', isError: true, text: `Erreur : ${clip(stringOf(event['message']))}` }]
+      return [{ kind: 'result', isError: true, text: `Erreur : ${clip(stringOf(event['message']) || text || 'erreur inconnue')}` }]
     default:
       return []
   }
