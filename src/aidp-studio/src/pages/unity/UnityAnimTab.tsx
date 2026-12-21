@@ -261,7 +261,8 @@ function AnimList({ anims, selected, onSelect }: { anims: AnimSummary[]; selecte
   )
 }
 
-function Selected({ path }: { path: string }) {
+/** One animation clip: player, timeline and events (also a chat card). */
+export function UnityAnimDetail({ path }: { path: string }) {
   const query = useUnityAnim(path)
   return (
     <Async query={query} what="Animation Unity">
@@ -270,15 +271,15 @@ function Selected({ path }: { path: string }) {
   )
 }
 
-export function UnityAnimTab() {
+export function UnityAnimTab({ initial = null }: { initial?: string | null }) {
   const query = useUnityAnims()
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(initial)
   return (
     <Async query={query} what="Animations du projet Unity">
       {(anims) => (
-        <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
+        <div className="grid gap-4 @3xl:grid-cols-[1fr_2fr]">
           <AnimList anims={anims} selected={selected} onSelect={setSelected} />
-          {selected ? <Selected path={selected} /> : <p className="text-sm text-ink-muted">Choisis une animation.</p>}
+          {selected ? <UnityAnimDetail path={selected} /> : <p className="text-sm text-ink-muted">Choisis une animation.</p>}
         </div>
       )}
     </Async>

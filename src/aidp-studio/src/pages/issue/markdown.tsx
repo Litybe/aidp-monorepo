@@ -11,6 +11,8 @@ import { ConnectionsCard, ThemeCard } from '../sessions/InteractiveCards'
 import { InlinePreview } from '../sessions/InlinePreview'
 import { LocalViewCard } from '../sessions/LocalViewCard'
 import { LinkChip, parseRefLink } from '../sessions/LinkChip'
+import { UnityChatCard } from '../sessions/UnityChatCard'
+import { parseUnityDirective, unityRefKey, unityRefsOf, type UnityRef } from '../sessions/unityRefs'
 import { AudioCard, FileCard, VideoCard } from '../sessions/MediaCards'
 import { DiagramBlock, download } from './diagramView'
 import { MathView } from './mathRender'
@@ -222,15 +224,18 @@ type Block =
   | { type: 'embed'; embed: Embed }
   | { type: 'preview'; file: string }
   | { type: 'card'; card: 'theme' | 'connections' }
+  | { type: 'unity'; ref: UnityRef }
   | { type: 'paragraph'; text: string }
 
 const PREVIEW_LINE = /^\s*::preview\{\s*file=(?:"([^"]+)"|'([^']+)')\s*\}\s*$/
 const CARD_LINE = /^\s*::(?:card\{\s*type=["'](theme|connections)["']\s*\}|(theme|connections))\s*$/
 
-/** A line that is a block of its own (`::preview`, `::theme`, a bare embeddable URL). */
+/** A line that is a block of its own (`::preview`, `::theme`, `::unity`, a bare embeddable URL). */
 function standaloneBlock(line: string): Block | null {
   const preview = PREVIEW_LINE.exec(line)
   if (preview) return { type: 'preview', file: preview[1] ?? preview[2] ?? '' }
+  const unity = parseUnityDirective(line)
+  if (unity) return { type: 'unity', ref: unity }
   const card = CARD_LINE.exec(line)
   if (card) return { type: 'card', card: (card[1] ?? card[2]) as 'theme' | 'connections' }
   const embed = /^\s*https?:\/\/\S+\s*$/.test(line) ? parseEmbedUrl(line) : null
@@ -602,6 +607,8 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
             return <InlinePreview key={index} file={block.file} />
           case 'card':
             return block.card === 'theme' ? <ThemeCard key={index} /> : <ConnectionsCard key={index} />
+          case 'unity':
+            return <UnityChatCard key={index} unityRef={block.ref} initiallyOpen />
           case 'alert':
             return <Alert key={index} kind={block.kind} text={block.text} />
           case 'table':
@@ -619,6 +626,18 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
           }
         }
       })}
+      {chat && !streaming ? <UnityAssetCards source={source} blocks={blocks} /> : null}
     </div>
   )
+}
+
+/** Under a session's chat message, the Unity assets it cites (`Assets/….prefab`, sprites, clips…), folded, minus those a `::unity` line shows. */
+function UnityAssetCards({ source, blocks }: { source: string; blocks: Block[] }) {
+  const sessionId = useContext(SessionIdContext)
+  const refs = useMemo(() => {
+    const shown = new Set(blocks.flatMap((block) => (block.type === 'unity' ? [unityRefKey(block.ref)] : [])))
+    return unityRefsOf(source).filter((ref) => !shown.has(unityRefKey(ref)))
+  }, [source, blocks])
+  if (sessionId === null || refs.length === 0) return null
+  return <div className="flex flex-col">{refs.map((ref) => <UnityChatCard key={unityRefKey(ref)} unityRef={ref} />)}</div>
 }

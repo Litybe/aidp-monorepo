@@ -20,6 +20,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { isLocalPath, Markdown, OpenLocalFileContext, renderInline, RunCommandContext, SessionBrowserContext, SessionIdContext, type SessionBrowser } from '../issue/markdown'
 import { localViewUrl } from './localView'
+import { SessionCwdContext } from './UnityChatCard'
 import { termAvailable } from '../terminals/deskTerm'
 import { runInSessionShell } from './sessionShell'
 import { ChatImage } from './ChatImage'
@@ -893,6 +894,7 @@ export function SessionConversation({
     <OpenLocalFileContext.Provider value={openLocalFile}>
     <SessionBrowserContext.Provider value={sessionBrowser}>
     <SessionIdContext.Provider value={id}>
+    <SessionCwdContext.Provider value={cwd ?? null}>
     <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`} {...(inAppBrowser ? { [IN_APP_BROWSER_SCOPE]: '' } : {})}>
       {mobile && !compact ? (
         <SessionMobileHeader
@@ -1143,6 +1145,7 @@ export function SessionConversation({
         />
       ) : null}
     </div>
+    </SessionCwdContext.Provider>
     </SessionIdContext.Provider>
     </SessionBrowserContext.Provider>
     </OpenLocalFileContext.Provider>
