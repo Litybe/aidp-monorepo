@@ -29,6 +29,7 @@ mod mcp_providers;
 mod mcp_resume;
 mod memory_http_routes;
 mod model_http_routes;
+mod model_update_http;
 mod native_launch_paths;
 mod native_plan_tasks;
 mod native_runs;

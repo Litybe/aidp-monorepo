@@ -1,0 +1,209 @@
+//! Integration tests for model update inbox entry, detail and decide routes.
+
+use aidp_gateway::http::{serve_on, HttpConfig};
+use aidp_gateway::models::enums::model_update_status::ModelUpdateStatus;
+use aidp_gateway::models::model_update_change::ModelUpdateChange;
+use aidp_gateway::models::model_update_codename::ModelUpdateCodename;
+use aidp_gateway::models::model_update_price::ModelUpdatePrice;
+use aidp_gateway::models::model_update_proposal::ModelUpdateProposal;
+use aidp_testkit::{EnvGuard, TempWorkspace};
+use serde_json::{json, Value};
+use std::fs;
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+
+const HTTP_ACCEPTED: u16 = 202;
+const HTTP_BAD_REQUEST: u16 = 400;
+const HTTP_CONFLICT: u16 = 409;
+const HTTP_NOT_FOUND: u16 = 404;
+const HTTP_OK: u16 = 200;
+const PROPOSAL_FILE: &str = "model-bump-proposal.json";
+
+fn sample_proposal() -> ModelUpdateProposal {
+    ModelUpdateProposal {
+        id: "prop-1".to_string(),
+        created_at: "2026-12-21T10:00:00Z".to_string(),
+        updated_at: "2026-12-21T10:00:00Z".to_string(),
+        status: ModelUpdateStatus::Pending,
+        message: None,
+        changes: vec![ModelUpdateChange {
+            old: "claude-sonnet-5-6".to_string(),
+            new: "claude-sonnet-5-7".to_string(),
+            provider: "anthropic".to_string(),
+            old_price: Some(ModelUpdatePrice {
+                input: 2.0,
+                output: 10.0,
+            }),
+            new_price: Some(ModelUpdatePrice {
+                input: 2.5,
+                output: 12.0,
+            }),
+            release_date: Some("2026-12-25".to_string()),
+        }],
+        codenames: vec![ModelUpdateCodename {
+            id: "gemini-4-hydrogen".to_string(),
+            series: "hydrogen".to_string(),
+            provider: "antigravity".to_string(),
+            price: Some(ModelUpdatePrice {
+                input: 1.5,
+                output: 7.5,
+            }),
+            release_date: Some("2026-12-21".to_string()),
+            replaceable: vec!["gemini-4-neon-medium".to_string()],
+        }],
+    }
+}
+
+fn write_fake_script(local_dir: &std::path::Path, log_path: &std::path::Path) {
+    let scripts_dir = local_dir.join("hermes").join("scripts");
+    fs::create_dir_all(&scripts_dir).unwrap();
+    let log_escaped = log_path.to_string_lossy().replace('\\', "/");
+    let script = format!(
+        "import json, os, sys\n\
+from pathlib import Path\n\
+Path(r'{log_escaped}').write_text(' '.join(sys.argv[1:]), encoding='utf-8')\n\
+p = Path(os.environ['AIDP_GATEWAY_DIR']) / 'model-bump-proposal.json'\n\
+data = json.loads(p.read_text(encoding='utf-8'))\n\
+data['status'] = 'ignored' if 'ignore' in sys.argv[1:] else 'applied'\n\
+data['message'] = 'ok'\n\
+p.write_text(json.dumps(data), encoding='utf-8')\n"
+    );
+    fs::write(scripts_dir.join("model_bump.py"), script).unwrap();
+}
+
+fn spawn_server(
+    state: &TempWorkspace,
+    read_only: bool,
+) -> (String, aidp_gateway::http::ServeHandle) {
+    fs::write(state.path().join(".defaults-seeded"), "").unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = serve_on(
+        listener,
+        HttpConfig {
+            state_dir: state.path().to_path_buf(),
+            vault_root: Default::default(),
+            hook_token: "hook-secret".to_string(),
+            ui_token: "ui-secret".to_string(),
+            read_only,
+            allowed_origins: vec![],
+        },
+    )
+    .unwrap();
+    (format!("http://127.0.0.1:{port}/api"), handle)
+}
+
+fn wait_for_status(url: &str, expected: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let value: Value = ureq::get(url).call().unwrap().into_json().unwrap();
+        if value["status"].as_str() == Some(expected) {
+            return value;
+        }
+        if Instant::now() >= deadline {
+            panic!("timed out waiting for status {expected}, last={value}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn model_update_inbox_detail_decide_and_validation() {
+    let home = TempWorkspace::new("model-update-home");
+    let state = TempWorkspace::new("model-update-state");
+    let local = home.child("local");
+    let log = home.child("args.log");
+    write_fake_script(&local, &log);
+    let local_text = local.to_string_lossy().to_string();
+    let home_text = home.path().to_string_lossy().to_string();
+    let _env = EnvGuard::with(&[
+        ("LOCALAPPDATA", Some(local_text.as_str())),
+        ("USERPROFILE", Some(home_text.as_str())),
+        ("HOME", Some(home_text.as_str())),
+    ]);
+    let (base, handle) = spawn_server(&state, false);
+    match ureq::get(&format!("{base}/inbox/model-update")).call() {
+        Err(ureq::Error::Status(code, _)) => assert_eq!(code, HTTP_NOT_FOUND),
+        other => panic!("expected 404 without proposal, got {other:?}"),
+    }
+    let prop_path = state.path().join(PROPOSAL_FILE);
+    fs::write(
+        &prop_path,
+        serde_json::to_vec_pretty(&sample_proposal()).unwrap(),
+    )
+    .unwrap();
+    let inbox: Value = ureq::get(&format!("{base}/inbox"))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert!(inbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["kind"] == "modelUpdate" && entry["fingerprint"] == "prop-1"));
+    let detail: Value = ureq::get(&format!("{base}/inbox/model-update"))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(detail["id"], "prop-1");
+    assert_eq!(detail["status"], "pending");
+    match ureq::post(&format!("{base}/inbox/model-update/decide"))
+        .send_json(json!({ "decision": "apply", "map": { "bad": "gemini-4-hydrogen" } }))
+    {
+        Err(ureq::Error::Status(code, _)) => assert_eq!(code, HTTP_BAD_REQUEST),
+        other => panic!("expected 400 for invalid map, got {other:?}"),
+    }
+    let reply = ureq::post(&format!("{base}/inbox/model-update/decide"))
+        .send_json(
+            json!({ "decision": "apply", "map": { "gemini-4-neon-medium": "gemini-4-hydrogen" } }),
+        )
+        .unwrap();
+    assert_eq!(reply.status(), HTTP_ACCEPTED);
+    let final_state = wait_for_status(&format!("{base}/inbox/model-update"), "applied");
+    assert_eq!(final_state["status"], "applied");
+    assert_eq!(
+        fs::read_to_string(&log).unwrap().trim(),
+        "apply --map gemini-4-neon-medium=gemini-4-hydrogen"
+    );
+    let inbox_after: Value = ureq::get(&format!("{base}/inbox"))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert!(!inbox_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["kind"] == "modelUpdate"));
+    match ureq::post(&format!("{base}/inbox/model-update/decide"))
+        .send_json(json!({ "decision": "ignore" }))
+    {
+        Err(ureq::Error::Status(code, _)) => assert_eq!(code, HTTP_CONFLICT),
+        other => panic!("expected 409 for already decided, got {other:?}"),
+    }
+    handle.stop();
+}
+
+#[test]
+fn model_update_decide_refuses_in_read_only_mode() {
+    let state = TempWorkspace::new("model-update-ro");
+    fs::write(
+        state.path().join(PROPOSAL_FILE),
+        serde_json::to_vec_pretty(&sample_proposal()).unwrap(),
+    )
+    .unwrap();
+    let (base, handle) = spawn_server(&state, true);
+    let resp = ureq::post(&format!("{base}/inbox/model-update/decide"))
+        .send_json(json!({ "decision": "ignore" }));
+    assert!(matches!(resp, Err(ureq::Error::Status(403, _))));
+    assert_eq!(
+        ureq::get(&format!("{base}/inbox/model-update"))
+            .call()
+            .unwrap()
+            .status(),
+        HTTP_OK
+    );
+    handle.stop();
+}

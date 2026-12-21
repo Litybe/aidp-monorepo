@@ -9,6 +9,7 @@ export type UnifiedInboxItem =
   | { id: string; category: 'pr'; kind: 'merge'; label: string; meta: string; decision: FlowDecision }
   | { id: string; category: 'blocked'; kind: 'budget' | 'decision'; label: string; meta: string; decision: FlowDecision }
   | { id: string; category: 'blocked'; kind: 'blocked'; label: string; meta: string; ticket: Ticket; reason: string | null }
+  | { id: string; category: 'blocked'; kind: 'modelUpdate'; label: string; meta: string; entry: InboxEntry }
   | { id: string; category: 'blocked'; kind: 'other'; label: string; meta: string; entry: InboxEntry }
 
 /** Flatten grouped inbox items into a single ordered queue: permissions/questions, PR merges, budget/decisions, blocked tickets, others. */
@@ -64,6 +65,16 @@ export function flattenInbox(groups: InboxGroups): UnifiedInboxItem[] {
       meta: `${ticketNumber(ticket)}${reason ? ` · ${reason}` : ''}`,
       ticket,
       reason,
+    })
+  }
+  for (const [index, entry] of groups.modelUpdates.entries()) {
+    items.push({
+      id: `mu:${entry.fingerprint ?? index}`,
+      category: 'blocked',
+      kind: 'modelUpdate',
+      label: entry.title,
+      meta: entry.detail ?? 'Nouveau modèle',
+      entry,
     })
   }
   for (const [index, entry] of groups.others.entries()) {

@@ -18,7 +18,7 @@ const isBudget = (stepId: string) => /budget/i.test(stepId)
  * is not a decision; a blocked issue is (and counts in the badge).
  */
 export function groupInbox(entries: readonly InboxEntry[], tickets: readonly Ticket[]): InboxGroups {
-  const groups: InboxGroups = { merges: [], budget: [], decisions: [], questions: [], others: [], blocked: [] }
+  const groups: InboxGroups = { merges: [], budget: [], decisions: [], questions: [], modelUpdates: [], others: [], blocked: [] }
   for (const entry of entries) {
     if (!needsDecision(entry)) continue
     const decision = parseFlowDecision(entry)
@@ -27,6 +27,7 @@ export function groupInbox(entries: readonly InboxEntry[], tickets: readonly Tic
       else if (isBudget(decision.stepId)) groups.budget.push(decision)
       else groups.decisions.push(decision)
     } else if (entry.kind === 'gate') groups.questions.push(entry)
+    else if (entry.kind === 'modelUpdate') groups.modelUpdates.push(entry)
     else groups.others.push(entry)
   }
   groups.blocked = tickets.filter((ticket) => isBlockedStatus(ticket.status))
@@ -39,6 +40,7 @@ export function inboxTotal(groups: InboxGroups): number {
     groups.budget.length +
     groups.decisions.length +
     groups.questions.length +
+    groups.modelUpdates.length +
     groups.others.length +
     groups.blocked.length
   )

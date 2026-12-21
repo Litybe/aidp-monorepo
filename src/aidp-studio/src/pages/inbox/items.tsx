@@ -11,6 +11,7 @@ import { Pill } from '../../components/ui/Pill'
 import { blockedReason, ticketNumber } from '../board/columns'
 import { QuestionForm } from '../issue/SessionPanel'
 import { PermissionPrompt, permissionOf } from '../sessions/SessionPage'
+import { ModelUpdateBody } from './ModelUpdateCard'
 
 export type GroupId = keyof InboxGroups
 
@@ -38,6 +39,7 @@ export const GROUPS: readonly GroupDef[] = [
   },
   { id: 'decisions', title: 'Décisions de flow', icon: 'bolt', tone: 'muted' },
   { id: 'blocked', title: 'Issues bloquées', icon: 'alert', tone: 'warn' },
+  { id: 'modelUpdates', title: 'Nouveau modèle', icon: 'sparkles', tone: 'accent' },
   { id: 'others', title: 'À consulter', icon: 'inbox', tone: 'muted' },
 ]
 
@@ -126,6 +128,14 @@ export function BlockedItem({ ticket }: { ticket: Ticket }) {
   )
 }
 
+export function ModelUpdateItem() {
+  return (
+    <Item tone="accent">
+      <ModelUpdateBody compact />
+    </Item>
+  )
+}
+
 export function OtherItem({ entry }: { entry: InboxEntry }) {
   return (
     <Item tone="muted">
@@ -150,6 +160,8 @@ export function groupRows(groups: InboxGroups, id: GroupId): ReactNode[] {
       return groups.decisions.map((item) => <DecisionItem key={keyOf(item)} decision={item} approve="Approuver" reject="Rejeter" tone="muted" />)
     case 'blocked':
       return groups.blocked.map((ticket) => <BlockedItem key={ticket.key} ticket={ticket} />)
+    case 'modelUpdates':
+      return groups.modelUpdates.map((entry, index) => <ModelUpdateItem key={entry.fingerprint ?? `mu-${index}`} />)
     case 'others':
       return groups.others.map((entry, index) => <OtherItem key={entry.fingerprint ?? `${entry.kind}-${index}`} entry={entry} />)
   }

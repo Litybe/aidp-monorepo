@@ -10,6 +10,9 @@ pub enum InboxKind {
     /// A native run waiting at a gate.
     #[serde(rename = "gate")]
     Gate,
+    /// A persisted model update proposal waiting for a decision.
+    #[serde(rename = "modelUpdate")]
+    ModelUpdate,
 }
 
 impl InboxKind {
@@ -19,6 +22,7 @@ impl InboxKind {
             InboxKind::Human => "flow.human",
             InboxKind::Attention => "pr.attention",
             InboxKind::Gate => "gate",
+            InboxKind::ModelUpdate => "modelUpdate",
         }
     }
 }
