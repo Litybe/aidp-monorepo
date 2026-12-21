@@ -97,3 +97,13 @@ describe('QuestionLine', () => {
     expect(denied ? questionSummary(denied) : '').toBe('? Autorisation · Bash → Refusé')
   })
 })
+
+describe('questions named like an object member', () => {
+  it('reads no answer from the prototype', () => {
+    const line: StreamLine = { id: 1, kind: 'question', text: 'constructor', questions: [{ question: 'constructor' }, { question: 'toString' }], answers: {} }
+    renderLine(line)
+    const card = screen.getByRole('listitem', { name: 'Questions et réponses' })
+    expect(within(card).getAllByText('→ sans réponse')).toHaveLength(2)
+    expect(questionSummary(line)).toBe('? constructor → — · toString → —')
+  })
+})

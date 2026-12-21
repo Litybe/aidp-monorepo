@@ -7,6 +7,9 @@ type ChatQuestion = NonNullable<StreamLine['questions']>[number]
 /** The questions of a `question` line (an older line only has the first one, in `text`). */
 const questionsOfLine = (line: StreamLine): ChatQuestion[] => (line.questions?.length ? line.questions : [{ question: line.text }])
 
+/** An own entry of a record: a question or an answer named like an `Object` member (`constructor`) reads nothing. */
+const own = <T,>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined => (record && Object.hasOwn(record, key) ? record[key] : undefined)
+
 /** The tool a permission prompt is about: the first line of what it asks for. */
 const toolOf = (question: ChatQuestion): string => question.detail?.split('\n', 1)[0]?.trim() ?? ''
 
@@ -15,7 +18,7 @@ function permissionOfLine(line: StreamLine): { tool: string; answer: string | un
   const questions = questionsOfLine(line)
   const [only] = questions
   if (questions.length !== 1 || !only || !isPermissionQuestion(only.question)) return null
-  return { tool: toolOf(only), answer: line.answers?.[only.question] }
+  return { tool: toolOf(only), answer: own(line.answers, only.question) }
 }
 
 const PERMISSION_ANSWER: Record<string, { label: string; tone: string }> = {
@@ -27,12 +30,12 @@ const PERMISSION_ANSWER: Record<string, { label: string; tone: string }> = {
 export function questionSummary(line: StreamLine): string {
   const permission = permissionOfLine(line)
   if (permission) {
-    const answer = permission.answer === undefined ? '' : ` → ${PERMISSION_ANSWER[permission.answer]?.label ?? permission.answer}`
+    const answer = permission.answer === undefined ? '' : ` → ${own(PERMISSION_ANSWER, permission.answer)?.label ?? permission.answer}`
     return `? Autorisation${permission.tool ? ` · ${permission.tool}` : ''}${answer}`
   }
   const questions = questionsOfLine(line)
   const answers = line.answers
-  if (answers) return `? ${questions.map((item) => `${item.question} → ${answers[item.question] || '—'}`).join(' · ')}`
+  if (answers) return `? ${questions.map((item) => `${item.question} → ${own(answers, item.question) || '—'}`).join(' · ')}`
   return questions.length > 1 ? `? ${questions.length} questions : ${questions.map((item) => item.question).join(' · ')}` : `? ${line.text}`
 }
 
@@ -43,7 +46,7 @@ export function questionSummary(line: StreamLine): string {
 export function QuestionLine({ line }: { line: StreamLine }) {
   const permission = permissionOfLine(line)
   if (permission) {
-    const answer = permission.answer === undefined ? null : (PERMISSION_ANSWER[permission.answer] ?? { label: permission.answer, tone: 'text-ink' })
+    const answer = permission.answer === undefined ? null : (own(PERMISSION_ANSWER, permission.answer) ?? { label: permission.answer, tone: 'text-ink' })
     return (
       <li className="flex min-w-0 items-center gap-1.5 text-xs text-ink-soft" aria-label="Autorisation d'outil">
         <Icon name="shield" size={13} className="shrink-0 text-accent" />
@@ -63,7 +66,7 @@ export function QuestionLine({ line }: { line: StreamLine }) {
       <p className="font-medium text-accent">{`? ${questions.length > 1 ? `${questions.length} questions` : 'Question'} · répondu`}</p>
       <dl className="mt-1.5 space-y-2">
         {questions.map((item) => {
-          const answer = answers[item.question] ?? ''
+          const answer = own(answers, item.question) ?? ''
           return (
             <div key={item.question} className="min-w-0">
               <dt className="break-words text-ink-soft [overflow-wrap:anywhere]">

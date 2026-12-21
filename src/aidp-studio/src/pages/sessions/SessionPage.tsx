@@ -46,12 +46,13 @@ import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 import { showToast } from '../../lib/toast'
 import { base64Of, isImageFile, normalizeUrl, readDataUrl, refusalOf, textWithFiles, textWithLinks, withPending, type Attached, type Pending } from './composerFiles'
 import { providerName } from '../../lib/providerLabel'
-import { ALLOW, DENY, isPermissionQuestion } from './permission'
+import { ALLOW, isPermissionQuestion } from './permission'
 import { QuestionLine } from './QuestionLine'
 import { ChatErrorLine } from './ChatCard'
+import { PermissionPrompt } from './PermissionPrompt'
 
-/** The longest tool description (name and JSON input) shown in a permission prompt. */
-const PERMISSION_DETAIL_CHARS = 600
+/** The longest tool description (name and JSON input) a permission prompt reads; the prompt folds what is long. */
+const PERMISSION_DETAIL_CHARS = 64_000
 /** How long a sent message stays shown before the daemon echoes it; after that it is dropped. */
 const PENDING_GRACE_MS = 15_000
 
@@ -61,61 +62,6 @@ export function permissionOf(questions: readonly AskQuestion[]): { question: str
   if (questions.length !== 1 || !only || !isPermissionQuestion(only.question)) return null
   const detail = only.options?.find((option) => option.label === ALLOW)?.description ?? ''
   return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
-}
-
-/** The fields of a tool input that say best what the tool will do, in this order. */
-const PERMISSION_FIELDS = ['command', 'file_path', 'path', 'url', 'pattern', 'query'] as const
-
-/** What a permission prompt asks for (`<tool>\n<input JSON>`): the tool, and its command, file or input made readable. */
-export function permissionRequest(detail: string): { tool: string; body: string } {
-  const cut = detail.indexOf('\n')
-  const tool = (cut < 0 ? detail : detail.slice(0, cut)).trim()
-  const raw = cut < 0 ? '' : detail.slice(cut + 1).trim()
-  try {
-    const input = JSON.parse(raw) as unknown
-    if (typeof input !== 'object' || input === null) return { tool, body: raw }
-    const record = input as Record<string, unknown>
-    const field = PERMISSION_FIELDS.map((key) => record[key]).find((value): value is string => typeof value === 'string' && value.trim() !== '')
-    return { tool, body: field ?? JSON.stringify(input, null, 2) }
-  } catch {
-    // Cut at PERMISSION_DETAIL_CHARS, or not JSON: shown as it came.
-    return { tool, body: raw }
-  }
-}
-
-/**
- * A tool permission prompt: the tool in the title, what it will run in a mono block, then « Refuser » and « Autoriser »,
- * which share the width when the dock is narrow (« Autoriser » on the right, under the thumb).
- */
-export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
-  const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
-  const request = permissionRequest(detail)
-  return (
-    <section className="@container space-y-2 rounded-card border border-accent bg-card p-3" aria-label="Demande d'autorisation">
-      <p className="m-0 flex items-center gap-2 text-sm font-medium text-ink">
-        <Icon name="shield" size={16} className="text-accent" />
-        {request.tool ? (
-          <span className="min-w-0 break-words [overflow-wrap:anywhere]">
-            Autoriser l'outil <span className="font-mono">{request.tool}</span> ?
-          </span>
-        ) : (
-          "L'agent demande l'autorisation d'utiliser un outil."
-        )}
-      </p>
-      {request.body ? (
-        <pre className="m-0 max-h-40 overflow-auto rounded-sm border border-line bg-canvas px-2 py-1.5 font-mono text-xs leading-[18px] break-words whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{request.body}</pre>
-      ) : null}
-      <div className="flex gap-2 @max-md:*:flex-1 @md:justify-end">
-        <button type="button" className={`${SBTN_SECONDARY} pointer-coarse:min-h-11`} disabled={reply.feedback.pending} onClick={() => reply.run(DENY)}>
-          Refuser
-        </button>
-        <button type="button" className={`${SBTN_PRIMARY} pointer-coarse:min-h-11`} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>
-          Autoriser
-        </button>
-      </div>
-      <FeedbackLine feedback={reply.feedback} />
-    </section>
-  )
 }
 
 /** The conversation column: 1100 px at most, centred. */

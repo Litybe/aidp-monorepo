@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Component, createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
 import { useProjects } from '../../api/queries'
-import { ProjectOverrideContext } from '../../components/ProjectSelector'
+import { ProjectOverrideContext, selectProject } from '../../components/ProjectSelector'
 import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, ChatCard, folderOf } from './ChatCard'
 import { projectOfPath, UNITY_TOOL_LABELS, UNITY_TOOL_TABS, type UnityRef } from './unityRefs'
 
@@ -47,7 +47,7 @@ export function UnityChatCard({ unityRef, initiallyOpen = false }: { unityRef: U
           <button type="button" className={open ? CARD_ACTION : CARD_ACTION_PRIMARY} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
             {open ? 'Replier' : 'Afficher ici'}
           </button>
-          <Link to="/unity" search={search} className={CARD_ACTION} title="Ouvrir dans la page Unity">
+          <Link to="/unity" search={search} className={CARD_ACTION} title="Ouvrir dans la page Unity" onClick={() => project && selectProject(project)}>
             Unity ↗
           </Link>
         </>

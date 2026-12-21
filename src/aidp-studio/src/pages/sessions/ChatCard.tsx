@@ -92,7 +92,13 @@ export function ChatCard({
 }
 
 /** The folder part of a path, without its trailing separator (empty for a bare name). */
-export const folderOf = (path: string): string => path.replace(/[\\/]*[^\\/]*$/, '')
+export function folderOf(path: string): string {
+  const isSeparator = (char: string | undefined) => char === '/' || char === '\\'
+  let end = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  if (end < 0) return ''
+  while (end > 0 && isSeparator(path[end - 1])) end--
+  return path.slice(0, end)
+}
 
 /** A turn or the session that failed: a red card with the message and a copy button, where it used to be a faint centred line. */
 export function ChatErrorLine({ text }: { text: string }) {
