@@ -2074,7 +2074,7 @@ The result body names the outcome and the session:
     "claimToken": "9f2c4d7e1b0a4c58a3d6e2f1b7c90a11",
     "sessionId": "host:3f2a9c1e5b7d4e0f8a6b2c4d6e8f0a1b",
     "provider": "claude",
-    "resolvedModel": "claude-sonnet-5-5",
+    "resolvedModel": "claude-sonnet-5-6",
     "durationMs": 412345,
     "exitCode": 0,
     "lastMessage": "...",
@@ -3389,7 +3389,7 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
 {
   "default": "auto",
   "providers": [
-    { "id": "claude", "models": { "opus": "claude-opus-5-5" }, "args": [], "env": [] },
+    { "id": "claude", "models": { "opus": "claude-opus-5-6" }, "args": [], "env": [] },
     { "id": "free", "runner": "claude", "program": null, "args": [],
       "models": { "sonnet": "auto:coding" },
       "env": [ { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" },

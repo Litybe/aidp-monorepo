@@ -113,7 +113,7 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
     "claude": {
       "program": "claude",
       "args": [],
-      "models": { "opus": "claude-opus-5-5" }
+      "models": { "opus": "claude-opus-5-6" }
     },
     "free": {
       "runner": "claude",
@@ -764,7 +764,7 @@ rules keep choosing a vendor per stage:
   "providers": {
     "default": "hermes-claude",
     "hermes-claude": { "runner": "hermes", "args": ["--provider", "anthropic"],
-      "models": { "low": "claude-haiku-5-5", "medium": "claude-sonnet-5-5", "high": "claude-opus-5-5", "fabulous": "claude-fable-5-2" } },
+      "models": { "low": "claude-haiku-5-5", "medium": "claude-sonnet-5-6", "high": "claude-opus-5-6", "fabulous": "claude-fable-5-2" } },
     "hermes-agy": { "runner": "hermes", "args": ["--provider", "antigravity"],
       "models": { "low": "claude-sonnet-5-5-medium", "medium": "gemini-4-hydrogen-medium", "high": "gemini-4-neon-high", "fabulous": "gemini-4-carbon-high" } },
     "hermes-free": { "runner": "hermes", "args": ["--provider", "freellm"],

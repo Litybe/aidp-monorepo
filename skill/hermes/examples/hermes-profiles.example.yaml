@@ -32,8 +32,8 @@ hooks:
 # --- profils workers : sous-délégation par modèle (model_map), MCP filtrés -----------------
 # Modèle / MCP par profil :
 #   aidp-ro        antigravity gemini-4-hydrogen-high, reasoning high   | mcp_servers: aidp-rag
-#   aidp-worktree  anthropic   claude-sonnet-5-5,      reasoning medium | mcp_servers: aidp-rag
-#   aidp-editor    anthropic   claude-sonnet-5-5,      reasoning medium | mcp_servers: aidp-rag, unity-mcp
+#   aidp-worktree  anthropic   claude-sonnet-5-6,      reasoning medium | mcp_servers: aidp-rag
+#   aidp-editor    anthropic   claude-sonnet-5-6,      reasoning medium | mcp_servers: aidp-rag, unity-mcp
 #   aidp-art       antigravity gemini-4-neon-high,     reasoning high   | mcp_servers: aidp-rag, aseprite, pixellab
 curator:
   enabled: false        # seul le profil default fait tourner le curator sur le dossier skills partagé
@@ -57,5 +57,5 @@ delegation:
         - name: code_sub      # absent de aidp-ro
           description: Sous-tâche isolée de développement, refactoring ciblé ou écriture de tests en effort bas.
           provider: anthropic
-          model: claude-sonnet-5-5
+          model: claude-sonnet-5-6
           reasoning_effort: low
