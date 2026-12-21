@@ -65,6 +65,8 @@ function Sheet({ table }: { table: ScriptableTable }) {
         storageKey="data"
         ariaLabel={`Arbre ${table.script_name}`}
         primaryHeader="Asset"
+        preserveFileOrder
+        getLabel={(row) => row.name}
         gridTemplateColumns={`minmax(180px,1fr) ${table.columns.map(() => 'minmax(88px,auto)').join(' ')} 68px auto`}
         toolbar={
           <div className="flex flex-wrap items-center gap-1 text-[11px]">

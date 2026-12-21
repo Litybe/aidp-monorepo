@@ -36,6 +36,7 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
   const [text, setText] = useState(applied.palette.split(',').filter(Boolean).join(', '))
   const [tolerance, setTolerance] = useState(applied.tolerance)
   const [filter, setFilter] = useState<Filter>('all')
+  const [filteredCount, setFilteredCount] = useState<number | null>(null)
   const parsed = parsePaletteInput(text)
   const { summary } = report
   const shown = report.sprites.filter((s) => (filter === 'alpha' ? s.partial_alpha_pixels > 0 : filter === 'off' ? s.off_palette_pixels > 0 : true))
@@ -78,7 +79,7 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
       </div>
       <section className={CARD} aria-label="Sprites">
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold">Sprites ({shown.length})</h2>
+          <h2 className="text-sm font-semibold">Sprites ({filteredCount ?? shown.length})</h2>
           <select className={`${SELECT} py-0.5 text-xs`} aria-label="Filtrer les sprites" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
             <option value="all">Tous</option>
             <option value="alpha">Alpha partiel</option>
@@ -92,6 +93,7 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
           searchPlaceholder="Rechercher un sprite"
           emptyMessage="Aucun sprite."
           primaryHeader="Sprite"
+          onFilteredCountChange={setFilteredCount}
           gridTemplateColumns="minmax(180px,1fr) 56px 92px 84px 92px auto"
           renderBadges={(sprite) => (
             <span className="flex items-center gap-1.5 text-[10px] text-ink-muted tabular-nums">

@@ -9,14 +9,17 @@ import {
   collectFolderPaths,
   collectSubtreeFolderPaths,
   copyToClipboard,
+  findAncestorFolderPaths,
   flattenTree,
   highlightMatch,
   joinProjectPath,
   loadOpenFolders,
+  normalizeAssetPath,
   saveOpenFolders,
   type TreeFolderNode,
   type TreeItem,
   type TreeNode,
+  type TreeSort,
 } from './fileTreeUtils'
 import { useUnityStatus } from './queries'
 
@@ -48,6 +51,12 @@ export interface FileTreeProps<T extends TreeItem> {
   renderBadges?: (item: T) => ReactNode
   /** Optional byte extractor so folders compute summed sizes. */
   getBytes?: (item: T) => number
+  /** Optional initial sort for table mode (folders always stay before files). */
+  defaultSort?: TreeSort
+  /** Keep input file order inside each folder when no sort is active. */
+  preserveFileOrder?: boolean
+  /** Optional custom label for file rows (file path remains in title). */
+  getLabel?: (item: T) => string
   /** Optional right-side columns for the table variant (with sticky header). */
   columns?: readonly FileTreeColumn<T>[]
   /** Label of the primary tree column header in table mode. */
@@ -145,6 +154,9 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
     toolbar,
     renderBadges,
     getBytes,
+    defaultSort,
+    preserveFileOrder,
+    getLabel,
     columns,
     primaryHeader = 'Nom',
     gridTemplateColumns,
@@ -158,12 +170,22 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
   const setSearch = onSearchChange ?? setInternalSearch
   const searchActive = search.trim().length > 0
 
+  const [prevStorageKey, setPrevStorageKey] = useState(storageKey)
   const [openFolders, setOpenFolders] = useState<Set<string>>(() => loadOpenFolders(storageKey))
+  if (prevStorageKey !== storageKey) {
+    setPrevStorageKey(storageKey)
+    setOpenFolders(loadOpenFolders(storageKey))
+  }
+  const [sort, setSort] = useState<TreeSort | undefined>(defaultSort)
   const [focusPath, setFocusPath] = useState<string | null>(null)
   const [menu, setMenu] = useState<ContextMenuState<T> | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const wasFocusInTreeRef = useRef(false)
+  const pendingScrollRef = useRef<string | null>(null)
   const typeAheadRef = useRef<{ buffer: string; timer: number | null }>({ buffer: '', timer: null })
+
+  const normSelected = selected ? normalizeAssetPath(selected) : null
 
   const statusQuery = useUnityStatus()
   const projectPath = statusQuery.data?.editor.projectPath ?? null
@@ -180,9 +202,46 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
     onFilteredCountChange?.(filtered.length)
   }, [filtered.length, onFilteredCountChange])
 
-  const tree = useMemo(() => buildFileTree(filtered, getBytes), [filtered, getBytes])
+  const treeOptions = useMemo(
+    () => ({ sort, preserveFileOrder, getLabel }),
+    [sort, preserveFileOrder, getLabel],
+  )
+  const tree = useMemo(() => buildFileTree(filtered, getBytes, treeOptions), [filtered, getBytes, treeOptions])
   const allFolderPaths = useMemo(() => collectFolderPaths(tree), [tree])
-  const rows = useMemo(() => flattenTree(tree, openFolders, searchActive), [tree, openFolders, searchActive])
+
+  const [revealedKey, setRevealedKey] = useState<string | null>(null)
+  const selectedAncestors = useMemo(
+    () => (normSelected ? findAncestorFolderPaths(tree, normSelected) : []),
+    [tree, normSelected],
+  )
+  const revealKey = normSelected && selectedAncestors.length > 0 ? `${storageKey}\0${normSelected}` : null
+  let effectiveOpenFolders = openFolders
+  if (revealKey && revealKey !== revealedKey) {
+    setRevealedKey(revealKey)
+    if (!selectedAncestors.every((p) => openFolders.has(p))) {
+      const next = new Set(openFolders)
+      for (const p of selectedAncestors) next.add(p)
+      effectiveOpenFolders = next
+      setOpenFolders(next)
+    }
+  }
+
+  const rows = useMemo(
+    () => flattenTree(tree, effectiveOpenFolders, searchActive),
+    [tree, effectiveOpenFolders, searchActive],
+  )
+
+  useEffect(() => {
+    if (!normSelected) {
+      pendingScrollRef.current = null
+      return
+    }
+    if (pendingScrollRef.current === normSelected) return
+    const el = rowRefs.current.get(normSelected)
+    if (!el) return
+    pendingScrollRef.current = normSelected
+    el.scrollIntoView?.({ block: 'nearest' })
+  }, [normSelected, rows])
 
   useEffect(() => {
     saveOpenFolders(storageKey, openFolders)
@@ -213,9 +272,15 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
 
   const activeFocusPath = useMemo(() => {
     if (focusPath && rows.some((r) => r.node.path === focusPath)) return focusPath
-    if (selected && rows.some((r) => r.node.path === selected)) return selected
+    if (normSelected && rows.some((r) => r.node.path === normSelected)) return normSelected
     return rows[0]?.node.path ?? null
-  }, [focusPath, selected, rows])
+  }, [focusPath, normSelected, rows])
+
+  useEffect(() => {
+    if (!focusPath || focusPath === activeFocusPath) return
+    if (!wasFocusInTreeRef.current) return
+    if (activeFocusPath) rowRefs.current.get(activeFocusPath)?.focus()
+  }, [focusPath, activeFocusPath, rows])
 
   const setAndFocus = (path: string) => {
     setFocusPath(path)
@@ -244,6 +309,8 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
   }
 
   const handleContainerKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement | null
+    if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT') return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
       if (searchRef.current) {
         event.preventDefault()
@@ -253,8 +320,6 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
       return
     }
     if (rows.length === 0) return
-    const target = event.target as HTMLElement | null
-    if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT') return
     const idx = rows.findIndex((r) => r.node.path === activeFocusPath)
     const current = idx >= 0 ? rows[idx] : rows[0]
     if (!current) return
@@ -338,12 +403,22 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
   const handleContextMenu = (event: ReactMouseEvent, node: TreeNode<T>) => {
     event.preventDefault()
     event.stopPropagation()
-    const x = Math.min(event.clientX, window.innerWidth - 200)
-    const y = Math.min(event.clientY, window.innerHeight - 160)
+    const x = Math.max(0, Math.min(event.clientX, window.innerWidth - 200))
+    const y = Math.max(0, Math.min(event.clientY, window.innerHeight - 160))
     setMenu({ x, y, node })
   }
 
   const isTable = columns !== undefined && columns.length > 0
+  const canSortSize = Boolean(getBytes) && Boolean(columns?.some((c) => c.key === 'size'))
+  const canSort = Boolean(defaultSort) || canSortSize
+  const toggleSort = (field: 'name' | 'size') => {
+    setSort((prev) => {
+      if (prev?.field === field) return { field, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+      return { field, dir: field === 'size' ? 'desc' : 'asc' }
+    })
+  }
+  const sortArrow = (field: 'name' | 'size') =>
+    sort?.field === field ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : ''
   const resolvedGrid = isTable
     ? (gridTemplateColumns ?? `minmax(0,1fr) ${columns.map(() => 'auto').join(' ')}`)
     : undefined
@@ -397,21 +472,56 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
               className="sticky top-0 z-10 grid items-center gap-2 border-b border-line bg-panel px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-faint"
               style={{ gridTemplateColumns: resolvedGrid }}
             >
-              <span>{primaryHeader}</span>
-              {columns.map((col) => (
-                <span key={col.key} className={col.headerClassName}>
-                  {col.label}
-                </span>
-              ))}
+              {canSort ? (
+                <button
+                  type="button"
+                  className="flex items-center gap-0.5 text-left uppercase tracking-wider hover:text-ink"
+                  onClick={() => toggleSort('name')}
+                >
+                  {primaryHeader}{sortArrow('name')}
+                </button>
+              ) : (
+                <span>{primaryHeader}</span>
+              )}
+              {columns.map((col) =>
+                col.key === 'size' && canSortSize ? (
+                  <button
+                    key={col.key}
+                    type="button"
+                    className={`uppercase tracking-wider hover:text-ink ${col.headerClassName ?? ''}`}
+                    onClick={() => toggleSort('size')}
+                  >
+                    {col.label}{sortArrow('size')}
+                  </button>
+                ) : (
+                  <span key={col.key} className={col.headerClassName}>
+                    {col.label}
+                  </span>
+                ),
+              )}
             </div>
           ) : null}
 
           {rows.length === 0 ? (
-            <p className="px-3 py-4 text-xs text-ink-muted">{emptyMessage}</p>
+            <p className="px-3 py-4 text-xs text-ink-muted">
+              {searchActive ? 'Aucun résultat' : emptyMessage}
+            </p>
           ) : (
-            <div role="tree" aria-label={ariaLabel} className="relative py-1">
+            <div
+              role="tree"
+              aria-label={ariaLabel}
+              className="relative py-1"
+              onFocus={() => {
+                wasFocusInTreeRef.current = true
+              }}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  wasFocusInTreeRef.current = false
+                }
+              }}
+            >
               {rows.map(({ node, depth, isOpen }) => {
-                const isSelected = node.kind === 'file' && node.path === selected
+                const isSelected = node.kind === 'file' && node.path === normSelected
                 const isFocused = node.path === activeFocusPath
                 const indentLeft = depth * INDENT_PX + 8
                 const rowContent = (

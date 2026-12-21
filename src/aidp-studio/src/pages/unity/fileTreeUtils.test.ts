@@ -2,10 +2,12 @@ import {
   buildFileTree,
   collectFolderPaths,
   collectSubtreeFolderPaths,
+  findAncestorFolderPaths,
   flattenTree,
   highlightMatch,
   joinProjectPath,
   loadOpenFolders,
+  normalizeAssetPath,
   saveOpenFolders,
   type TreeFolderNode,
 } from './fileTreeUtils'
@@ -104,5 +106,61 @@ describe('fileTree', () => {
     expect(window.localStorage.getItem('aidp.unity.tree.prefabs')).not.toBeNull()
     expect([...loadOpenFolders('prefabs')]).toEqual(['Assets', 'Assets/Enemies'])
     expect(loadOpenFolders('anim').size).toBe(0)
+  })
+
+  it('normalizes paths, ignores trailing slashes and deduplicates entries', () => {
+    expect(normalizeAssetPath('./Assets\\./Art//Hero.png')).toBe('Assets/Art/Hero.png')
+    const tree = buildFileTree(
+      [
+        { path: './Assets/Art/Hero.png', size: 100 },
+        { path: 'Assets\\./Art//Hero.png', size: 100 },
+        { path: 'Assets/Art/', size: 999 },
+        { path: './', size: 50 },
+      ],
+      (i) => i.size,
+    )
+    expect(tree).toHaveLength(1)
+    const root = tree[0] as TreeFolderNode<{ path: string; size: number }>
+    expect(root.label).toBe('Assets/Art')
+    expect(root.fileCount).toBe(1)
+    expect(root.bytes).toBe(100)
+    expect(findAncestorFolderPaths(tree, './Assets\\Art/Hero.png')).toEqual(['Assets/Art'])
+  })
+
+  it('sorts folders before files by descending size sum', () => {
+    const tree = buildFileTree(
+      [
+        { path: 'Assets/Small/a.png', size: 10 },
+        { path: 'Assets/Big/b.png', size: 200 },
+        { path: 'Assets/Big/c.png', size: 50 },
+        { path: 'Assets/z.png', size: 999 },
+        { path: 'Assets/a.png', size: 1000 },
+      ],
+      (i) => i.size,
+      { sort: { field: 'size', dir: 'desc' } },
+    )
+    const root = tree[0] as TreeFolderNode<{ path: string; size: number }>
+    expect(root.children.map((c) => `${c.kind}:${c.label}`)).toEqual([
+      'folder:Big',
+      'folder:Small',
+      'file:a.png',
+      'file:z.png',
+    ])
+  })
+
+  it('preserves input file order and supports custom labels', () => {
+    const tree = buildFileTree(
+      [
+        { path: 'Assets/z.asset', name: 'First' },
+        { path: 'Assets/a.asset', name: 'Second' },
+      ],
+      undefined,
+      { preserveFileOrder: true, getLabel: (i) => i.name },
+    )
+    const root = tree[0] as TreeFolderNode<{ path: string; name: string }>
+    expect(root.children.map((c) => `${c.label}:${c.name}`)).toEqual([
+      'First:z.asset',
+      'Second:a.asset',
+    ])
   })
 })
