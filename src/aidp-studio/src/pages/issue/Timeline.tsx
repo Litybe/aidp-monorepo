@@ -1,6 +1,6 @@
 import { GateContext } from '../../components/GateContext'
 import { memo, useCallback, useMemo, useState } from 'react'
-import type { FlowRun } from '../../api/types'
+import type { FlowRun, Ticket } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
 import { formatDateTime } from '../../lib/format'
 import { useIsMobile } from '../../lib/media'
@@ -112,7 +112,7 @@ function Sidebar({ flow, jobs, selected, onSelect }: { flow: FlowRun; jobs: read
 }
 
 /** The decision a human step waits for, like a deployment approval: prompt, then the buttons. */
-export function GateCard({ flow }: { flow: FlowRun }) {
+export function GateCard({ flow, ticket, body }: { flow: FlowRun; ticket?: Ticket | undefined; body?: string | undefined }) {
   const current = flow.current ?? null
   if (!current || flow.steps[current]?.status !== 'waiting_human') return null
   const item = [...(flow.inbox ?? [])].reverse().find((entry) => entry.step === current)
@@ -125,7 +125,7 @@ export function GateCard({ flow }: { flow: FlowRun }) {
         </span>
       </p>
       <GateContext prompt={item?.prompt} context={item?.context} outputs={flow.steps[current]?.outputs} />
-      <GateActions flow={flow} />
+      <GateActions flow={flow} ticket={ticket} body={body} />
     </div>
   )
 }

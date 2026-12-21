@@ -10,7 +10,8 @@ import { type FlowFacts, isFlowStuck, recoveryOf, TO_DEV_BODY, TO_TEST_BODY } fr
 /** The flow of a full flow page, reduced to what the unblock actions look at. */
 export function factsOfRun(flow: FlowRun): FlowFacts {
   const current = flow.current ?? null
-  return { key: flow.key, status: flow.status, stepId: current, stepStartedAt: current ? flow.steps[current]?.started_at ?? null : null }
+  const rejected = Object.values(flow.steps).some((step) => step.reason === 'rejected')
+  return { key: flow.key, status: flow.status, stepId: current, stepStartedAt: current ? flow.steps[current]?.started_at ?? null : null, rejected }
 }
 
 /** The flow of a board card. */
@@ -57,10 +58,10 @@ export function RecoveryButtons({ ticket, flow, stuck }: { ticket: Ticket; flow:
     <div className="flex flex-wrap items-center gap-2">
       {flow && recovery.abortAndTest ? (
         <ActionButton
-          label="Annuler le flow et remettre en test"
+          label={flow.rejected ? 'Renvoyer en test' : 'Annuler le flow et remettre en test'}
           tone="primary"
           icon="refresh"
-          confirm={`Annuler le flow de ${number} puis le remettre en test ?`}
+          confirm={flow.rejected ? `Renvoyer ${number} en test ?` : `Annuler le flow de ${number} puis le remettre en test ?`}
           onRun={() => both.run(flow.key)}
         />
       ) : null}
