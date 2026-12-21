@@ -181,7 +181,7 @@ function LayerView({ detail, layer }: { detail: AnimatorDetail; layer: AnimatorL
   const [pick, setPick] = useState<Pick>(null)
   const sim = useSim(detail, layer)
   return (
-    <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
+    <div className="grid gap-4 @5xl:grid-cols-[2fr_1fr]">
       <div className="flex flex-col gap-3">
         <Graph layer={layer} current={sim.current} pick={pick} onPick={setPick} />
         <SimPanel detail={detail} layer={layer} sim={sim} />
@@ -191,7 +191,8 @@ function LayerView({ detail, layer }: { detail: AnimatorDetail; layer: AnimatorL
   )
 }
 
-function Selected({ path }: { path: string }) {
+/** One animator controller: state graph, simulator and details (also a chat card). */
+export function UnityAnimatorDetail({ path }: { path: string }) {
   const query = useUnityAnimator(path)
   const [layerIndex, setLayerIndex] = useState(0)
   return (
@@ -246,15 +247,15 @@ function AnimatorList({ items, selected, onSelect }: { items: AnimatorSummary[];
   )
 }
 
-export function UnityAnimatorTab() {
+export function UnityAnimatorTab({ initial = null }: { initial?: string | null }) {
   const query = useUnityAnimators()
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(initial)
   return (
     <Async query={query} what="Animators du projet Unity">
       {(items) => (
-        <div className="grid gap-4 lg:grid-cols-[1fr_3fr]">
+        <div className="grid gap-4 @3xl:grid-cols-[1fr_3fr]">
           <AnimatorList items={items} selected={selected} onSelect={setSelected} />
-          {selected ? <Selected path={selected} /> : <p className="text-sm text-ink-muted">Choisis un animator.</p>}
+          {selected ? <UnityAnimatorDetail path={selected} /> : <p className="text-sm text-ink-muted">Choisis un animator.</p>}
         </div>
       )}
     </Async>

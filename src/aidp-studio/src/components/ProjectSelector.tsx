@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { createContext, useContext, useSyncExternalStore } from 'react'
 import { useProjects } from '../api/queries'
 import { Icon } from './ui/Icon'
 
@@ -39,13 +39,17 @@ export function useCurrentProject(): string | null {
   return (list.find((project) => project.id === selected) ?? list[0])?.id ?? null
 }
 
+/** A project other than the selected one for the queries below it: a Unity card of a chat follows its session's project. */
+export const ProjectOverrideContext = createContext<string | null>(null)
+
 /** Query parameter `?project=<id>` when multiple projects are registered; `ready` avoids firing before `/projects` resolves. */
 export function useActiveProjectParam(): { project: string | null; ready: boolean } {
   const projects = useProjects()
   const current = useCurrentProject()
+  const override = useContext(ProjectOverrideContext)
   const list = projects.data ?? []
   return {
-    project: list.length > 1 ? current : null,
+    project: list.length > 1 ? (override ?? current) : null,
     ready: !projects.isPending,
   }
 }

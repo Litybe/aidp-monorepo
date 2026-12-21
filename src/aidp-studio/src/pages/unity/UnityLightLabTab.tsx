@@ -147,7 +147,7 @@ function Lab({ sprite }: { sprite: SpriteInfo }) {
           Couleur <input type="color" value={params.color} onChange={(event) => set('color', event.target.value)} />
         </label>
       </div>
-      <div className="grid gap-1 md:grid-cols-2 md:gap-x-6">
+      <div className="grid gap-1 @lg:grid-cols-2 @lg:gap-x-6">
         <Slider label="Intensité" value={params.intensity} min={0} max={3} step={0.05} onChange={(value) => set('intensity', value)} />
         <Slider label="Hauteur Z" value={params.z} min={0.05} max={1.5} step={0.05} onChange={(value) => set('z', value)} />
         <Slider label="Force normal" value={params.normalStrength} min={0} max={3} step={0.05} onChange={(value) => set('normalStrength', value)} />
@@ -167,15 +167,28 @@ function Lab({ sprite }: { sprite: SpriteInfo }) {
 }
 
 /** Sprites with their normal map status, and a live 2D normal-map lighting preview. */
-export function UnityLightLabTab() {
+export function UnityLightLabTab({ initial = null }: { initial?: string | null }) {
   const query = useUnitySprites()
   const [search, setSearch] = useState('')
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(initial)
   return (
     <Async query={query} what="Sprites du projet Unity">
       {(sprites) => (
         <SpriteList sprites={sprites} search={search} onSearch={setSearch} selected={selected} onSelect={setSelected} />
       )}
+    </Async>
+  )
+}
+
+/** The live normal-map lighting of one sprite (a chat card). */
+export function UnitySpriteLab({ path }: { path: string }) {
+  const query = useUnitySprites()
+  return (
+    <Async query={query} what="Sprites du projet Unity">
+      {(sprites) => {
+        const sprite = sprites.find((item) => item.path === path)
+        return sprite ? <Lab key={sprite.path} sprite={sprite} /> : <p className="text-sm text-ink-muted">Sprite introuvable : <span className="break-all font-mono text-xs">{path}</span></p>
+      }}
     </Async>
   )
 }
@@ -194,7 +207,7 @@ function SpriteList({ sprites, search, onSearch, selected, onSelect }: { sprites
   }, [sprites, search, filter])
   const current = sprites.find((sprite) => sprite.path === selected)
   return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
+    <div className="grid gap-4 @3xl:grid-cols-[1fr_2fr]">
       <section className={CARD} aria-label="Sprites">
         <h2 className={H2}>Sprites ({shown.length})</h2>
         <input className={`${INPUT} mb-2 w-full`} aria-label="Recherche" placeholder="Rechercher un sprite" value={search} onChange={(event) => onSearch(event.target.value)} />

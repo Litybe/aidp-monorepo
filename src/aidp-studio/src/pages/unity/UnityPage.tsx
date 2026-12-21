@@ -1,5 +1,6 @@
 import { PageHeader } from '../../components/ui/PageHeader'
 import { CARD, H2 } from '../../components/ui/classes'
+import { useSearch } from '@tanstack/react-router'
 import { memo, useState } from 'react'
 import { Async } from '../../components/Async'
 import { StatusDot } from '../../components/StatusDot'
@@ -153,7 +154,8 @@ const PlaytestCard = memo(function PlaytestCard({ playtest }: { playtest: UnityS
   )
 })
 
-function OpsTab() {
+/** Editor, lock, compile, playtest, console, tests and captures (also a chat card). */
+export function UnityOpsTab() {
   const query = useUnityStatus()
   return (
     <section className="flex max-w-3xl flex-col gap-4">
@@ -190,10 +192,16 @@ const TABS = [
 ] as const
 type TabId = (typeof TABS)[number]['id']
 
+const isTab = (value: unknown): value is TabId => TABS.some((t) => t.id === value)
+const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
+
+/** `/unity?tab=prefabs&path=Assets/…` (or `&script=` for Data) opens a tab on one asset, as a chat card links it. */
 export default function UnityPage() {
-  const [tab, setTab] = useState<TabId>('ops')
+  const search = useSearch({ strict: false }) as { tab?: unknown; path?: unknown; script?: unknown }
+  const [tab, setTab] = useState<TabId>(isTab(search.tab) ? search.tab : 'ops')
+  const initial = text(search.path)
   return (
-    <section className="flex flex-col gap-4">
+    <section className="@container flex flex-col gap-4">
       <PageHeader title="Unity" />
       <div role="tablist" aria-label="Outils Unity" className="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-line">
         {TABS.map(({ id, label }) => (
@@ -209,17 +217,17 @@ export default function UnityPage() {
           </button>
         ))}
       </div>
-      {tab === 'ops' ? <OpsTab /> : null}
+      {tab === 'ops' ? <UnityOpsTab /> : null}
       {tab === 'health' ? <UnityHealthTab /> : null}
-      {tab === 'prefabs' ? <UnityPrefabsTab /> : null}
-      {tab === 'light' ? <UnityLightLabTab /> : null}
-      {tab === 'anim' ? <UnityAnimTab /> : null}
-      {tab === 'animator' ? <UnityAnimatorTab /> : null}
-      {tab === 'data' ? <UnityDataTab /> : null}
+      {tab === 'prefabs' ? <UnityPrefabsTab key={initial} initial={initial} /> : null}
+      {tab === 'light' ? <UnityLightLabTab key={initial} initial={initial} /> : null}
+      {tab === 'anim' ? <UnityAnimTab key={initial} initial={initial} /> : null}
+      {tab === 'animator' ? <UnityAnimatorTab key={initial} initial={initial} /> : null}
+      {tab === 'data' ? <UnityDataTab key={text(search.script)} initial={text(search.script)} /> : null}
       {tab === 'scenes' ? <UnityScenesTab /> : null}
       {tab === 'palette' ? <UnityPaletteTab /> : null}
       {tab === 'build' ? <UnityBuildTab /> : null}
-      {tab === 'audio' ? <UnityAudioTab /> : null}
+      {tab === 'audio' ? <UnityAudioTab key={initial} initial={initial} /> : null}
     </section>
   )
 }

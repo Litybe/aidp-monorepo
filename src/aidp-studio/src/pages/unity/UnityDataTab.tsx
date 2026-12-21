@@ -108,13 +108,26 @@ function Selected({ script }: { script: string }) {
   )
 }
 
-export function UnityDataTab() {
+/** The table of one ScriptableObject type, named by its script GUID or class name (a chat card). */
+export function UnityDataDetail({ script }: { script: string }) {
   const query = useUnityScriptables()
-  const [selected, setSelected] = useState<string | null>(null)
+  return (
+    <Async query={query} what="ScriptableObjects du projet Unity">
+      {(types: ScriptableTypeSummary[]) => {
+        const type = types.find((t) => t.script_guid === script || t.script_name === script)
+        return type ? <Selected script={type.script_guid} /> : <p className="text-sm text-ink-muted">Type ScriptableObject introuvable : <span className="font-mono text-xs">{script}</span></p>
+      }}
+    </Async>
+  )
+}
+
+export function UnityDataTab({ initial = null }: { initial?: string | null }) {
+  const query = useUnityScriptables()
+  const [selected, setSelected] = useState<string | null>(initial)
   return (
     <Async query={query} what="ScriptableObjects du projet Unity">
       {(types: ScriptableTypeSummary[]) => (
-        <div className="grid gap-4 lg:grid-cols-[1fr_3fr]">
+        <div className="grid gap-4 @3xl:grid-cols-[1fr_3fr]">
           <section className={CARD} aria-label="Types ScriptableObject">
             <h2 className={H2}>Types ({types.length})</h2>
             <ul className="flex max-h-[36rem] flex-col gap-1 overflow-auto">

@@ -284,7 +284,7 @@ function PrefabView({ detail }: { detail: PrefabDetail }) {
         {detail.source_prefab_path ? <span className="break-all font-mono text-xs text-ink-muted">← {detail.source_prefab_path}</span> : null}
         <AgentRefActions reference={{ path: detail.path, guid: detail.guid, detail: `${detail.nodes.length} GameObject(s), ${detail.overrides.length} override(s), ${detail.missing_script_count} script(s) manquant(s)`, command: `aidp unity prefab --project . --path ${detail.path}` }} />
       </div>
-      <div className="grid gap-3 xl:grid-cols-[2fr_1fr]">
+      <div className="grid gap-3 @5xl:grid-cols-[2fr_1fr]">
         <div className="flex flex-col gap-3">
           <GizmoCanvas detail={detail} selected={selected} onSelect={setSelected} />
           <section className={CARD} aria-label="Hiérarchie">
@@ -359,7 +359,8 @@ function PrefabList({ prefabs, selected, onSelect }: { prefabs: PrefabSummary[];
   )
 }
 
-function Selected({ path }: { path: string }) {
+/** One prefab: canvas, hierarchy, inspector, overrides and patch (also a chat card). */
+export function UnityPrefabDetail({ path }: { path: string }) {
   const query = useUnityPrefab(path)
   return (
     <Async query={query} what="Prefab Unity">
@@ -368,15 +369,15 @@ function Selected({ path }: { path: string }) {
   )
 }
 
-export function UnityPrefabsTab() {
+export function UnityPrefabsTab({ initial = null }: { initial?: string | null }) {
   const query = useUnityPrefabs()
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(initial)
   return (
     <Async query={query} what="Prefabs du projet Unity">
       {(prefabs) => (
-        <div className="grid gap-4 lg:grid-cols-[1fr_3fr]">
+        <div className="grid gap-4 @3xl:grid-cols-[1fr_3fr]">
           <PrefabList prefabs={prefabs} selected={selected} onSelect={setSelected} />
-          {selected ? <Selected path={selected} /> : <p className="text-sm text-ink-muted">Choisis un prefab.</p>}
+          {selected ? <UnityPrefabDetail path={selected} /> : <p className="text-sm text-ink-muted">Choisis un prefab.</p>}
         </div>
       )}
     </Async>
