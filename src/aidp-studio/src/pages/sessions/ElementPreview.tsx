@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { downloadAuthUrl, sessionFileUrl } from '../../api/actions'
 import { IS_DESK } from '../../api/base'
 import { ApiError } from '../../api/client'
@@ -7,9 +7,10 @@ import type { SessionElement } from '../../api/generated/SessionElement'
 import { AuthImage } from '../../components/AuthImage'
 import { Icon } from '../../components/ui/Icon'
 import { SBTN_ICON } from '../../components/ui/classes'
-import { openExternal, openLocalFile } from '../../desk/native'
+import { isApk, openExternal, openLocalFile, openWeb } from '../../desk/native'
 import { download } from '../issue/diagramView'
-import { Markdown } from '../issue/markdown'
+import { Markdown, SessionBrowserContext } from '../issue/markdown'
+import { VIEWABLE_FILE } from './localView'
 
 const HTTP_FORBIDDEN = 403
 const HTTP_TOO_LARGE = 413
@@ -26,9 +27,9 @@ function refusalText(error: unknown): string {
   return 'Fichier introuvable.'
 }
 
-/** Opens a link in the system browser (Desk) or a new tab. */
+/** Opens a link in the system browser (Desk), the session's browser tab (APK), or a new tab. */
 export function openLink(url: string): void {
-  void openExternal(url).then((done) => done || !HTTP_URL.test(url) || window.open(url, '_blank', 'noopener'))
+  void openWeb(url).then((done) => done || !HTTP_URL.test(url) || window.open(url, '_blank', 'noopener'))
 }
 
 const COPIED_MS = 1500
@@ -75,6 +76,15 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
   const { copied, copy } = useCopy()
   const loaded = !isImage && text.data !== undefined
   const canAct = isImage || loaded
+  const browser = useContext(SessionBrowserContext)
+  // The file route wants the Bearer token, which no browser sends: the APK opens an HTML or SVG file through its
+  // public local view, and has no way out for the others.
+  const apkView = isApk() && browser !== null && VIEWABLE_FILE.test(element.target)
+  const openOutside = () => {
+    if (IS_DESK) void openLocalFile(element.target).catch(() => undefined)
+    else if (apkView) void browser.localViewUrl(element.target).then(openExternal, () => undefined)
+    else window.open(url, '_blank', 'noopener')
+  }
   return (
     <section aria-label={`Aperçu de ${element.name}`} className="flex h-full min-h-0 flex-col">
       <header className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1.5">
@@ -101,15 +111,11 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
             </button>
           </>
         ) : null}
-        <button
-          type="button"
-          className={SBTN_ICON}
-          aria-label="Ouvrir à l’extérieur"
-          title="Ouvrir à l’extérieur"
-          onClick={() => (IS_DESK ? void openLocalFile(element.target).catch(() => undefined) : window.open(url, '_blank', 'noopener'))}
-        >
-          <Icon name="external" size={16} />
-        </button>
+        {isApk() && !apkView ? null : (
+          <button type="button" className={SBTN_ICON} aria-label="Ouvrir à l’extérieur" title="Ouvrir à l’extérieur" onClick={openOutside}>
+            <Icon name="external" size={16} />
+          </button>
+        )}
         <button type="button" className={SBTN_ICON} aria-label="Fermer l’aperçu" title="Fermer" onClick={onClose}>
           <Icon name="x" size={16} />
         </button>
