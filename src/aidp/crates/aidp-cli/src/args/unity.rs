@@ -247,4 +247,46 @@ pub enum UnityOp {
         #[arg(long = "refresh-timeout", value_name = "SECONDS", default_value_t = DEFAULT_REFRESH_TIMEOUT_SECONDS)]
         refresh_timeout: u64,
     },
+    /// Manage copy-on-write Unity `Library/` caches.
+    Cow {
+        #[command(subcommand)]
+        op: UnityCowOp,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum UnityCowOp {
+    /// Check copy-on-write readiness, editor lock state and golden cache metadata.
+    Doctor {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Override the cache root directory instead of `<git-common-dir>`.
+        #[arg(long = "cache-root", value_name = "PATH")]
+        cache_root: Option<PathBuf>,
+    },
+    /// Seed the shared golden `Library/` cache from a Unity project.
+    Seed {
+        /// Unity project root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Override the cache root directory instead of `<git-common-dir>`.
+        #[arg(long = "cache-root", value_name = "PATH")]
+        cache_root: Option<PathBuf>,
+        /// Replace an existing golden cache.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Hydrate a worktree `Library/` from the shared golden cache.
+    Hydrate {
+        /// Unity worktree root.
+        #[arg(long, value_name = "PATH")]
+        project: PathBuf,
+        /// Override the cache root directory instead of `<git-common-dir>`.
+        #[arg(long = "cache-root", value_name = "PATH")]
+        cache_root: Option<PathBuf>,
+        /// Replace an existing `Library/` directory.
+        #[arg(long)]
+        force: bool,
+    },
 }
