@@ -1263,7 +1263,8 @@ pub fn create_branch_worktree(
     let lock = project_lock(&project);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let wanted = normalize_path(&path);
-    if let Some(entry) = all_entries(runner, &project)
+    let entries = all_entries(runner, &project);
+    if let Some(entry) = entries
         .iter()
         .find(|entry| normalize_path(&entry.path) == wanted)
     {
@@ -1275,6 +1276,15 @@ pub fn create_branch_worktree(
             return Err(format!("{BRANCH_DIR_COLLISION}: {}", path.display()));
         }
         return Ok(response);
+    }
+    if let Some(holder) = entries
+        .iter()
+        .find(|entry| entry.branch.as_deref() == Some(branch))
+    {
+        return Ok(WorktreeCreateResponse {
+            path: holder.path.to_string_lossy().to_string(),
+            branch: branch.to_string(),
+        });
     }
     std::fs::create_dir_all(path.parent().unwrap_or(&project)).map_err(|e| e.to_string())?;
     let path_arg = path.to_string_lossy().to_string();
