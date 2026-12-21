@@ -9,6 +9,7 @@ import { queryKeys, useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
 import { applyColorToSessions, clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectAppearance, setProjectOrder, setSectionFolded, setSessionAppearance, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs, type SessionAppearance } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
+import { sessionStateView } from '../pages/sessions/SessionStatus'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
 import { useIsTablet } from '../lib/media'
@@ -252,26 +253,34 @@ function StatusTag({ subagents, status }: { subagents: number; status: string })
     )
   }
   if (subagents <= 0 && !working) return null
+  const tagTone: Record<string, string> = {
+    waiting_user: 'bg-ss-waiting/15 text-ss-waiting',
+    starting: 'bg-ss-starting/15 text-ss-starting',
+    running: 'bg-ss-running/15 text-ss-running',
+    cancelling: 'bg-ss-cancelling/15 text-ss-cancelling',
+  }
+  const tone = subagents > 0 ? 'bg-accent/15 text-accent' : (tagTone[status] ?? 'bg-accent/15 text-accent')
   return (
-    <span data-testid={subagents > 0 ? 'subagent-badge' : 'running-tag'} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent/15 px-1.5 text-[10px] leading-4 text-accent">
-      <span aria-hidden="true" className="size-2 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" />
+    <span data-testid={subagents > 0 ? 'subagent-badge' : 'running-tag'} className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 text-[10px] leading-4 ${tone}`}>
+      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${subagents <= 0 && status === 'waiting_user' ? 'bg-current animate-pulse' : 'animate-spin border-[1.5px] border-line-strong border-t-current'}`} />
       {subagents > 0 ? `${subagents} sous-agent${subagents > 1 ? 's' : ''}` : status === 'waiting_user' ? 'À répondre' : 'En cours'}
     </span>
   )
 }
 
 function SessionGlyph({ status }: { status: string }) {
+  const view = sessionStateView(status)
   if (status === 'failed' || status === 'cancelled' || status === 'orphaned' || status === 'exited') {
-    return <Icon name="x" size={12} className="text-err" />
+    return <Icon name="x" size={12} className={view.cls} />
   }
   if (status === 'done') {
-    return <Icon name="check" size={12} className="text-ok" />
+    return <Icon name="check" size={12} className={view.cls} />
   }
   if (status === 'idle') {
     return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-ink-faint" />
   }
-  if (status === 'running' || status === 'starting' || status === 'queued' || status === 'cancelling') {
-    return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent animate-pulse" />
+  if (status === 'running' || status === 'starting' || status === 'queued' || status === 'cancelling' || status === 'waiting_user') {
+    return <span aria-hidden="true" className={`size-2 shrink-0 rounded-full bg-current ${view.cls} ${view.live ? 'animate-pulse' : ''}`} />
   }
   return <span aria-hidden="true" className="size-2 shrink-0 rounded-full border-[1.5px] border-ink-faint" />
 }
