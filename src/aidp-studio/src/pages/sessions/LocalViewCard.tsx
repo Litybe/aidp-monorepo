@@ -1,12 +1,12 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Icon } from '../../components/ui/Icon'
 import { SessionBrowserContext } from '../issue/markdown'
+import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, ChatCard, folderOf } from './ChatCard'
 
 const MIN_H = 40
 const MAX_H = 1200
 const DEFAULT_H = 480
 const HEIGHT_MESSAGE = 'aidp-local-view-height'
-const BTN = 'rounded-sm border border-line px-1.5 py-0.5 text-xs text-ink-muted hover:text-ink pointer-coarse:min-h-11'
 
 /** A folded card under a message that links a local HTML or SVG file: « Afficher ici » loads its daemon view in a script-only sandbox. */
 export function LocalViewCard({ path }: { path: string }) {
@@ -30,20 +30,35 @@ export function LocalViewCard({ path }: { path: string }) {
     setFailed(false)
     browser.localViewUrl(path).then(setUrl, () => setFailed(true))
   }
+  const folder = folderOf(path)
+  const kind = /\.svg$/i.test(path) ? 'Image SVG' : 'Page HTML'
   return (
-    <div className="my-1 overflow-hidden rounded-card border border-line bg-card">
-      <div className="flex items-center gap-1 px-2 py-1">
-        <Icon name="doc" size={14} />
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-muted" title={path}>{name}</span>
-        {url === null ? (
-          <button type="button" className={BTN} onClick={show}>Afficher ici</button>
-        ) : (
-          <button type="button" className={BTN} onClick={() => setUrl(null)}>Replier</button>
-        )}
-        <button type="button" className={BTN} onClick={() => browser.open(path)}>Ouvrir dans le navigateur</button>
-      </div>
-      {failed ? <p role="alert" className="border-t border-line p-2 text-xs text-ink-muted">Fichier introuvable ou non autorisé.</p> : null}
-      {url === null ? null : <iframe ref={frame} src={url} sandbox="allow-scripts" title={name} style={{ height }} className="w-full resize-y border-0 border-t border-line bg-white" />}
-    </div>
+    <ChatCard
+      family="file"
+      icon="doc"
+      title={name}
+      hint={path}
+      meta={folder ? `${kind} · ${folder}` : kind}
+      actions={
+        <>
+          {url === null ? (
+            <button type="button" className={CARD_ACTION_PRIMARY} onClick={show}>Afficher ici</button>
+          ) : (
+            <button type="button" className={CARD_ACTION} onClick={() => setUrl(null)}>Replier</button>
+          )}
+          <button type="button" className={CARD_ACTION} aria-label="Ouvrir dans le navigateur" title="Ouvrir dans le navigateur" onClick={() => browser.open(path)}>
+            Ouvrir
+            <Icon name="external" size={12} />
+          </button>
+        </>
+      }
+    >
+      {failed ? <p role="alert" className={`${CARD_BODY} m-0 p-2 text-xs text-ink-muted`}>Fichier introuvable ou non autorisé.</p> : null}
+      {url === null ? null : (
+        <div className={CARD_BODY}>
+          <iframe ref={frame} src={url} sandbox="allow-scripts" title={name} style={{ height }} className="block w-full resize-y border-0 bg-white" />
+        </div>
+      )}
+    </ChatCard>
   )
 }

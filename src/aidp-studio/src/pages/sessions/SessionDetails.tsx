@@ -168,7 +168,7 @@ function ToolPanel({ id, tool, sessionId, images }: { id: string; tool: ToolCall
   const rawBody = `${rawInput}${tool.result ? `\n\n${tool.result.rawText ?? tool.result.text}` : ''}`
   const cut = tool.result?.rawText !== undefined || [...input, ...results].some((row) => row.truncated)
   return (
-    <div id={id} className="my-0.5 ml-5 max-h-72 overflow-auto rounded-sm border border-line bg-card font-mono text-xs leading-[18px]">
+    <div id={id} className="my-0.5 ml-5 max-h-72 overflow-auto rounded-sm border border-line bg-card font-mono text-xs leading-[18px] @max-md/chat:ml-0 @max-md/chat:max-h-[60vh]">
       <div className="flex items-center gap-1 border-b border-line px-2 py-1">
         <div role="group" aria-label="Affichage" className="flex gap-1">
           {([false, true] as const).map((value) => (
@@ -236,7 +236,7 @@ function ToolPanel({ id, tool, sessionId, images }: { id: string; tool: ToolCall
 function GeneratingImage({ ratio }: { ratio: number }) {
   const side = ratio >= 1 ? { width: 280, aspectRatio: ratio } : { height: 280, aspectRatio: ratio }
   return (
-    <div className="my-1 ml-5">
+    <div className="my-1 ml-5 @max-md/chat:ml-0">
       <div data-testid="image-skeleton" className="animate-pulse rounded-card border border-line bg-raised" style={{ ...side, maxWidth: '100%' }} />
       <p className="mt-1 text-xs text-ink-faint">Génération d'image…</p>
     </div>
@@ -254,11 +254,12 @@ export function ToolLine({ line, tool, sessionId, images }: { line: StreamLine; 
   const diff = useMemo(() => extractToolDiff(tool), [tool])
   const ratio = generatingImageRatio(tool)
   return (
-    <li data-tool className={line.parent ? 'ml-3.5 border-l border-line pl-4' : undefined}>
-      <button type="button" className={`${ROW} ${state === 'failed' ? 'text-err bg-err/8 border-b border-err/40' : 'text-ink'}`} aria-expanded={open} aria-controls={panel} onClick={() => setAsked(!open)}>
+    <li data-tool className={line.parent ? 'ml-3.5 border-l border-line pl-4 @max-md/chat:ml-1.5 @max-md/chat:pl-2' : undefined}>
+      <button type="button" title={`${tool.name} ${targetOf(line, tool)}`.trim()} className={`${ROW} ${state === 'failed' ? 'text-err bg-err/8 border-b border-err/40' : 'text-ink'}`} aria-expanded={open} aria-controls={panel} onClick={() => setAsked(!open)}>
         <Icon name="chevronRight" size={12} className={`text-ink-faint transition-transform duration-120 ${open ? 'rotate-90' : ''}`} />
         <Icon name={toolIcon(tool.name)} size={14} />
-        <span className={`shrink-0 ${state === 'failed' ? '' : 'text-ink-muted'}`}>{tool.name}</span>
+        {/* On a narrow conversation the icon says which tool it is: the name stays for screen readers and in the tooltip. */}
+        <span className={`shrink-0 @max-md/chat:sr-only ${state === 'failed' ? '' : 'text-ink-muted'}`}>{tool.name}</span>
         <span className="min-w-0 flex-1 truncate">{targetOf(line, tool)}</span>
         {diff ? <DiffBadge additions={diff.additions} deletions={diff.deletions} /> : null}
         {images?.length ? <span className="shrink-0 text-ink-faint">{images.length} img</span> : null}
@@ -327,29 +328,32 @@ export function SubAgentLine({ line, tool, agent, sessionId, children }: { line:
   const transcripts = tool.result ? liveTranscriptsOf(tool.result.text) : []
   return (
     <li data-tool>
-      <div className="flex min-h-9 items-center gap-2 rounded-sm border border-line bg-card px-2">
+      {/* Narrow conversation: state, agent and tool on the first row, then the whole task, then model and effort. */}
+      <div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-sm border border-line bg-card px-2 @max-md/chat:py-1">
         {state === 'running' ? <span role="img" aria-label="en cours" className="size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" /> : <StateDot state={state} />}
         <AgentId id={agent} />
-        <span className="min-w-0 flex-1 truncate text-[13px] leading-5">
-          <span className="mr-1.5 font-mono text-[11px] text-ink-faint">{tool.name}</span>
-          {targetOf(line, tool)}
-        </span>
-        {(['model', 'effort'] as const).map((field) => {
-          const value = (tool.input as Record<string, unknown> | null | undefined)?.[field]
-          return typeof value === 'string' && value ? (
-            <span key={field} className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-muted" title={field === 'model' ? 'Modèle du sous-agent' : 'Effort du sous-agent'}>
-              {value}
-            </span>
-          ) : null
-        })}
-        <button type="button" className={`${SBTN_ICON} h-7 w-7 pointer-coarse:h-11`} aria-expanded={open} aria-controls={panel} aria-label={open ? 'Replier le détail du sous-agent' : 'Déplier le détail du sous-agent'} onClick={() => setOpen(!open)}>
+        <span className="shrink-0 font-mono text-[11px] text-ink-faint">{tool.name}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] leading-5 @max-md/chat:order-1 @max-md/chat:line-clamp-2 @max-md/chat:basis-full @max-md/chat:pl-5 @max-md/chat:whitespace-normal">{targetOf(line, tool)}</span>
+        {(['model', 'effort'] as const).some((field) => typeof (tool.input as Record<string, unknown> | null | undefined)?.[field] === 'string') ? (
+          <span className="flex shrink-0 gap-1 @max-md/chat:order-2 @max-md/chat:basis-full @max-md/chat:pb-1 @max-md/chat:pl-5">
+            {(['model', 'effort'] as const).map((field) => {
+              const value = (tool.input as Record<string, unknown> | null | undefined)?.[field]
+              return typeof value === 'string' && value ? (
+                <span key={field} className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-muted" title={field === 'model' ? 'Modèle du sous-agent' : 'Effort du sous-agent'}>
+                  {value}
+                </span>
+              ) : null
+            })}
+          </span>
+        ) : null}
+        <button type="button" className={`${SBTN_ICON} h-7 w-7 pointer-coarse:h-11 @max-md/chat:ml-auto`} aria-expanded={open} aria-controls={panel} aria-label={open ? 'Replier le détail du sous-agent' : 'Déplier le détail du sous-agent'} onClick={() => setOpen(!open)}>
           <Icon name="chevronDown" size={16} className={`transition-transform duration-120 ${open ? 'rotate-180' : ''}`} />
         </button>
       </div>
       {open ? (
         <div id={panel}>
           <ToolPanel id={`${panel}-tool`} tool={tool} />
-          {children ? <ul className="my-1 ml-5 flex flex-col gap-1 border-l border-line pl-3">{children}</ul> : null}
+          {children ? <ul className="my-1 ml-5 flex flex-col gap-1 border-l border-line pl-3 @max-md/chat:ml-1.5 @max-md/chat:pl-2">{children}</ul> : null}
           {sessionId ? transcripts.map((path) => <TranscriptView key={path} sessionId={sessionId} path={path} />) : null}
         </div>
       ) : null}
