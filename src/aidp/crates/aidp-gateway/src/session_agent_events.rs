@@ -457,7 +457,7 @@ impl SessionManager {
         }
     }
 
-    /// Attaches a question raised as a request to the one already pending, else asks it.
+    /// Attaches a question raised as a request to an unattached pending question, else asks it.
     pub(super) fn queue_question_request(
         self: &Arc<Self>,
         id: &str,
@@ -465,12 +465,17 @@ impl SessionManager {
         request_id: String,
         questions: Value,
     ) {
-        let known = self
-            .snapshot(id)
-            .is_some_and(|record| record.pending_question.is_some());
-        if known {
+        let attachable = self.snapshot(id).is_some_and(|record| {
+            record.pending_question.as_ref().is_some_and(|question| {
+                question.control_request_id.is_none() && question.permission_request_id.is_none()
+            })
+        });
+        if attachable {
             self.update(id, |record| {
-                if let Some(question) = record.pending_question.as_mut() {
+                if let Some(question) = record.pending_question.as_mut().filter(|question| {
+                    question.control_request_id.is_none()
+                        && question.permission_request_id.is_none()
+                }) {
                     question.control_request_id = Some(request_id.clone());
                 }
             });
@@ -673,6 +678,16 @@ impl SessionManager {
             record.pending_question = Some(question)
         });
         matches!(stored, Some(Ok(_)))
+    }
+
+    /// Restores a cleared question after a failed reply, unless a newer question arrived meanwhile.
+    pub(super) fn restore_question_if_empty(&self, id: &str, question: PendingQuestion) {
+        if self
+            .snapshot(id)
+            .is_some_and(|record| record.pending_question.is_none())
+        {
+            self.ask_question(id, question);
+        }
     }
 
     /// Clears the pending question and moves back to running; a refused move still clears the field.

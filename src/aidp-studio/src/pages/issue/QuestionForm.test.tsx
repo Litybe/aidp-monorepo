@@ -108,4 +108,45 @@ describe('QuestionForm', () => {
       },
     })
   })
+
+  it('sends toolUseId, locks after success and resets for a new question key', async () => {
+    const calls = mockApi({ 'POST /sessions/s1/reply': { body: { ok: true } } })
+    const client = testQueryClient()
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <QuestionForm key="q1" sessionId="s1" toolUseId="q1" questions={[{ question: 'Style ?', options: [{ label: 'Pixel' }] }]} />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Pixel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Répondre' }))
+    await screen.findByText('Réponse envoyée')
+    expect(screen.getByRole('button', { name: 'Répondre' })).toBeDisabled()
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
+      answers: { 'Style ?': { answer: 'Pixel' } },
+      toolUseId: 'q1',
+    })
+    rerender(
+      <QueryClientProvider client={client}>
+        <QuestionForm key="q2" sessionId="s1" toolUseId="q2" questions={[{ question: 'Mode ?', options: [{ label: 'Fast' }] }]} />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByText('Réponse envoyée')).toBeNull()
+    expect(screen.getByLabelText('Réponse : Mode ?')).toHaveValue('')
+  })
+
+  it('reloads the session query when the daemon refuses a stale question', async () => {
+    mockApi({
+      'POST /sessions/s1/reply': { status: 400, body: { error: 'Reply question identity does not match the pending question' } },
+    })
+    const client = testQueryClient()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    render(
+      <QueryClientProvider client={client}>
+        <QuestionForm key="q1" sessionId="s1" toolUseId="q1" questions={[{ question: 'Style ?', options: [{ label: 'Pixel' }] }]} />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Pixel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Répondre' }))
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sessions', 'one', 's1'] }))
+  })
 })

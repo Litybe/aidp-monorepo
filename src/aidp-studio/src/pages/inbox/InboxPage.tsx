@@ -13,6 +13,7 @@ import { Pill } from '../../components/ui/Pill'
 import { isEditable } from '../../lib/shortcuts'
 import { ticketNumber } from '../board/columns'
 import { QuestionForm } from '../issue/SessionPanel'
+import { ALLOW, DENY, REPLY_SENT_LABEL, useSessionReply } from '../sessions/permission'
 import { permissionOf } from '../sessions/SessionPage'
 import { openSessionInWorkspace } from '../sessions/sessionMeta'
 import { groupInbox, inboxTotal } from './groups'
@@ -139,27 +140,31 @@ function DecisionDetail({
 function QuestionDetail({ entry, onActions }: { entry: InboxEntry; onActions: (actions: DetailActions) => void }) {
   const navigate = useNavigate()
   const session = useSession(entry.sessionId ?? null).data
+  const toolUseId = session?.pendingQuestion?.toolUseId
   const questions = session?.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
-  const reply = useApiAction((answer: string) =>
-    entry.sessionId && permission
-      ? apiPost(routes.sessionReply(entry.sessionId), { answers: { [permission.question]: { answer } } })
-      : Promise.resolve(),
+  const reply = useSessionReply(entry.sessionId ?? '', toolUseId)
+  const sendAnswer = useCallback(
+    (answer: string) => {
+      if (!entry.sessionId || !permission || reply.locked) return
+      reply.run({ answers: { [permission.question]: { answer } } })
+    },
+    [entry.sessionId, permission, reply],
   )
   const openSession = useCallback(() => {
     if (!entry.sessionId) return
     openSessionInWorkspace(entry.sessionId)
     void navigate({ to: '/sessions' })
   }, [entry.sessionId, navigate])
-  const runRef = useRef(reply.run)
+  const sendRef = useRef(sendAnswer)
   useEffect(() => {
-    runRef.current = reply.run
+    sendRef.current = sendAnswer
     onActions({
-      approve: permission ? () => runRef.current('Allow') : undefined,
-      reject: permission ? () => runRef.current('Deny') : undefined,
+      approve: permission && !reply.locked ? () => sendRef.current(ALLOW) : undefined,
+      reject: permission && !reply.locked ? () => sendRef.current(DENY) : undefined,
       open: entry.sessionId ? openSession : undefined,
     })
-  }, [onActions, permission, entry.sessionId, openSession, reply.run])
+  }, [onActions, permission, reply.locked, entry.sessionId, openSession, sendAnswer])
   return (
     <>
       <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-3.5">
@@ -169,21 +174,21 @@ function QuestionDetail({ entry, onActions }: { entry: InboxEntry; onActions: (a
             {permission.detail}
           </pre>
         ) : entry.sessionId && questions ? (
-          <QuestionForm sessionId={entry.sessionId} questions={questions} />
+          <QuestionForm key={toolUseId} sessionId={entry.sessionId} toolUseId={toolUseId} questions={questions} />
         ) : (
           <p className="text-xs text-ink-faint">Chargement de la session…</p>
         )}
-        <FeedbackLine feedback={reply.feedback} />
+        <FeedbackLine feedback={reply.feedback} doneLabel={REPLY_SENT_LABEL} keepDone />
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-line bg-panel px-5 py-3">
         {permission ? (
           <>
-            <button type="button" className={SBTN_PRIMARY} disabled={reply.feedback.pending} onClick={() => reply.run('Allow')}>
+            <button type="button" className={SBTN_PRIMARY} disabled={reply.locked} onClick={() => sendAnswer(ALLOW)}>
               <Icon name="check" size={14} />
               Autoriser
               <kbd className="ml-1 hidden sm:inline">a</kbd>
             </button>
-            <button type="button" className={SBTN_SECONDARY} disabled={reply.feedback.pending} onClick={() => reply.run('Deny')}>
+            <button type="button" className={SBTN_SECONDARY} disabled={reply.locked} onClick={() => sendAnswer(DENY)}>
               <Icon name="x" size={14} />
               Refuser
               <kbd className="ml-1 hidden sm:inline">r</kbd>
