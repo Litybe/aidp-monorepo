@@ -102,3 +102,19 @@ fn antigravity_without_windows_keeps_the_error() {
     assert_eq!(result[0].error.as_deref(), Some("no login"));
     assert!(result[0].five_hour.is_none());
 }
+
+#[test]
+fn antigravity_with_windows_and_error_keeps_the_windows() {
+    let mut source = quota(
+        "agy",
+        "antigravity",
+        "Gemini Models",
+        vec![window("5h", 0.25)],
+    );
+    source.report.error = Some("timeout".to_string());
+    let result = subscription_quotas(&[source]);
+    assert_eq!(result.len(), 1);
+    let five = result[0].five_hour.as_ref().expect("five hour");
+    assert_eq!((five.used_percent, five.level), (75, UsageLevel::Warn));
+    assert_eq!(result[0].error, None);
+}
