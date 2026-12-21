@@ -12,6 +12,7 @@ import { prefetchProps } from '../pages/prefetchProps'
 import { sessionStateView } from '../pages/sessions/SessionStatus'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
+import { SessionTitleInput, useRenameSession } from '../pages/sessions/SessionTitleEditor'
 import { useIsTablet } from '../lib/media'
 import { modelLabel, providerName } from '../lib/providerLabel'
 import { useTicker } from '../realtime/context'
@@ -126,8 +127,8 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
   )
 }
 
-/** Right-click / `…` menu of a session: appearance, archive, delete. */
-function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: () => void; onAppearance: () => void; onArchive: () => void; onDelete: () => void }) {
+/** Right-click / `…` menu of a session: rename, appearance, archive, delete. */
+function SessionMenu({ onClose, onRename, onAppearance, onArchive, onDelete }: { onClose: () => void; onRename?: (() => void) | undefined; onAppearance: () => void; onArchive: () => void; onDelete: () => void }) {
   const { ref: placeRef, rootRef: root, style: placement } = useAnchoredPlacement()
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
@@ -150,6 +151,11 @@ function SessionMenu({ onClose, onAppearance, onArchive, onDelete }: { onClose: 
   }
   return (
     <div ref={placeRef} role="menu" aria-label="Actions de la session" style={placement} className="z-40 w-40 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
+      {onRename ? (
+        <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onRename)}>
+          Renommer
+        </button>
+      ) : null}
       <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onAppearance)}>
         Apparence
       </button>
@@ -393,7 +399,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const [moreOpen, setMoreOpen] = useState(false)
   const [appearanceFor, setAppearanceFor] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [dragProject, setDragProject] = useState<string | null>(null)
+  const rename = useRenameSession()
   const [hover, setHover] = useState<{ item: SessionItem; title: string; rect: DOMRect } | null>(null)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const hideHover = () => {
@@ -465,7 +473,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       projectNames,
     )
     const nameOf = (item: SessionItem) =>
-      item.kind === 'chat' ? metas[item.id]?.title || item.chat.title || item.chat.prompt || item.id : item.remote.name
+      item.kind === 'chat' ? item.chat.title || metas[item.id]?.title || item.chat.prompt || item.id : item.remote.name
     const providerOf = (item: SessionItem) => (item.kind === 'chat' ? item.chat.provider ?? '' : 'remote')
     const matchesFilter = (item: SessionItem) =>
       !q || nameOf(item).toLowerCase().includes(q) || providerOf(item).toLowerCase().includes(q) || item.projectName.toLowerCase().includes(q)
@@ -508,7 +516,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   }
 
   const renderSessionRow = (item: SessionItem) => {
-    const title = item.kind === 'chat' ? metas[item.id]?.title || item.chat.title || item.chat.prompt || item.id : item.remote.name
+    const title = item.kind === 'chat' ? item.chat.title || metas[item.id]?.title || item.chat.prompt || item.id : item.remote.name
     const status = item.kind === 'chat' ? item.chat.status : item.remote.status
     const meta = item.kind === 'chat' ? [modelLabel(item.chat.model), item.chat.workspace?.branch].filter(Boolean).join(' · ') : 'remote'
     const isCurrent = pathname === `/sessions/${item.id}` || (pathname === '/sessions' && ws.activeId === item.id)
@@ -563,6 +571,26 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         </div>
       )
     }
+    if (editingId === item.id && item.kind === 'chat') {
+      return (
+        <div
+          key={item.id}
+          className="grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-center gap-x-2 rounded-sm bg-raised px-2 py-1.5"
+          style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
+        >
+          <span className="flex items-center justify-center">{glyph}</span>
+          <SessionTitleInput
+            value={title}
+            className="w-full"
+            onCommit={(next) => {
+              setEditingId(null)
+              rename.mutate({ id: item.id, title: next })
+            }}
+            onCancel={() => setEditingId(null)}
+          />
+        </div>
+      )
+    }
     return (
       <div key={item.id} className="group/row relative" {...hoverProps} onContextMenu={(event) => {
         event.preventDefault()
@@ -580,7 +608,21 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         >
           <span className="mt-1 flex items-center justify-center">{glyph}</span>
           <span className="min-w-0">
-            <span className="block truncate text-[13.5px] leading-snug text-ink">{title}</span>
+            <span
+              className="block truncate text-[13.5px] leading-snug text-ink"
+              onDoubleClick={
+                item.kind === 'chat'
+                  ? (event) => {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      hideHover()
+                      setEditingId(item.id)
+                    }
+                  : undefined
+              }
+            >
+              {title}
+            </span>
             <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
               {meta ? <span className="truncate">{meta}</span> : null}
               <StatusTag subagents={subagents} status={status} />
@@ -600,6 +642,14 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         {menuFor === item.id ? (
           <SessionMenu
             onClose={() => setMenuFor(null)}
+            onRename={
+              item.kind === 'chat'
+                ? () => {
+                    hideHover()
+                    setEditingId(item.id)
+                  }
+                : undefined
+            }
             onAppearance={() => setAppearanceFor(item.id)}
             onArchive={() => sessionAction.mutate({ id: item.id, action: 'archive' })}
             onDelete={() => {
@@ -941,7 +991,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           />
         </Suspense>
       ) : null}
-      {hover && menuFor === null && appearanceFor === null ? <SessionHoverCard item={hover.item} title={hover.title} rect={hover.rect} /> : null}
+      {hover && menuFor === null && appearanceFor === null && editingId === null ? <SessionHoverCard item={hover.item} title={hover.title} rect={hover.rect} /> : null}
     </nav>
   )
 }
