@@ -20,7 +20,7 @@ confidence: 0.75
 evidence: 2
 supersedes: M-307
 created: 2026-12-11T22:58:22Z
-updated: 2026-12-13T20:46:45Z
+updated: 2026-12-14T22:21:13Z
 ---
 
 # CI : job 'Tests Unity' SKIPPED n'est pas un échec ; un check vert ne valide pas le jeu

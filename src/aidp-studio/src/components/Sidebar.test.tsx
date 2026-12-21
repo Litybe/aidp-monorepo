@@ -89,6 +89,19 @@ describe('Sidebar', () => {
     expect(getUiPrefs().sessionAppearance['s1']).toEqual({ color: 'rose', icon: 'bolt' })
   })
 
+  it('places the session menu and the appearance popover under their anchor once measured', async () => {
+    setup()
+    await screen.findByText('Alpha')
+    fireEvent.click(screen.getByRole('button', { name: 'Actions de Alpha' }))
+    const menu = screen.getByRole('menu', { name: 'Actions de la session' })
+    expect(menu.style.position).toBe('fixed')
+    expect(menu.style.visibility).not.toBe('hidden')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Apparence' }))
+    const popover = screen.getByRole('dialog', { name: 'Apparence de la session' })
+    expect(popover.style.position).toBe('fixed')
+    expect(popover.style.visibility).not.toBe('hidden')
+  })
+
   it('sets the colour and the icon of a project from its header, in project mode', async () => {
     localStorage.setItem('aidp-studio.uiPrefs', JSON.stringify({ sessionGroupMode: 'project' }))
     resetUiPrefs()
@@ -125,6 +138,22 @@ describe('Sidebar', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('tags a waiting_user row « À répondre » and an idle row « Inactif »', async () => {
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', status: 'waiting_user' }) }, { session: chat({ id: 's2', title: 'Beta', status: 'idle' }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const alpha = (await screen.findByText('Alpha')).closest('div.group\\/row') as HTMLElement
+    const beta = (await screen.findByText('Beta')).closest('div.group\\/row') as HTMLElement
+    expect(within(alpha).getByTestId('running-tag')).toHaveTextContent('À répondre')
+    expect(within(beta).getByTestId('idle-tag')).toHaveTextContent('Inactif')
+    expect(within(beta).queryByTestId('running-tag')).toBeNull()
   })
 
   it('shows the sub-agent badge on the collapsed rail too', async () => {

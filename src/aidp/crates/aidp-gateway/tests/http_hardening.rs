@@ -280,8 +280,8 @@ fn scenario_8_invalid_json_is_named() {
 // Scenario 9: an empty body keeps today's answer
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// FROZEN: an absent body is still `{}` and fails `StartRequest` validation;
-/// the field is `projectId` because `StartRequest` is camelCase.
+/// FROZEN: an absent body is still `{}` and is refused because it names neither
+/// a `projectId` nor a workspace path.
 #[test]
 fn scenario_9_empty_body_is_unchanged() {
     let (handle, port) = boot_server(false);
@@ -292,7 +292,7 @@ fn scenario_9_empty_body_is_unchanged() {
         assert_eq!(resp.status(), 400);
         assert_eq!(
             resp.into_string().expect("response body"),
-            r#"{"code":"bad_request","error":"invalid body: missing field `projectId`"}"#
+            r#"{"code":"bad_request","error":"projectId or a workspace path is required"}"#
         );
     }
     handle.stop();

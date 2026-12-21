@@ -1,0 +1,26 @@
+# BENCHMARK dev/review flow (orchestrator Gemini 4 helium), every pipeline a single-stage `-lite-helium` version.
+# Game code dev lane: claim, worktree, branch, unity-implement, unity-review-fix (fix_from review), comment, then STOP: the issue
+# gets the `to-test` phase (`ticket.to_test`, same step as `game-code`) and the worktree is removed. A review-fix that is not
+# `clean` nor `fixed`: label `blocked` and the run ends `escalated` (`fail` with kind business), a human decides.
+# The Unity test runs in the separate flow `game-test-code-lite-helium` (Editor open), started by the dispatcher.
+id: game-full-lite-helium
+version: 1
+inputs:
+  ticket: { required: true }
+steps:
+  - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
+  - { id: implement, kind: pipeline, use: unity-implement-lite-helium, phase: Réalisation, pushes: true }
+  - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
+  - { id: review_fix, kind: pipeline, use: unity-review-fix-lite-helium, phase: Revue, pushes: true, with: { fix_from: review } }
+  - id: review_fix_comment
+    kind: action
+    use: gh.issue_comment
+    phase: Revue
+    with: { body: "Revue-correction unity-review-fix : {{ steps.review_fix.outputs.verdict }}", cost_footer: true }
+    on_error: warn
+  - { id: review_fix_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'" }
+  - { id: review_fix_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue-correction bloquée : issue bloquée" }, when: "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'" }
+  - { id: to_test, kind: action, use: ticket.to_test, phase: Passage en test }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }

@@ -30,7 +30,7 @@ const AUTONOMOUS_RULE: &str = "autonomous deny list";
 const ENV_KEY: &str = "AIDP_TEST_MARK";
 const ENV_VALUE: &str = "1";
 const MODEL_TIER: &str = "sonnet";
-const MAPPED_MODEL: &str = "gemini-4-hydrogen-high";
+const MAPPED_MODEL: &str = "gemini-helium-high";
 const SKIP_PERMISSIONS_FLAG: &str = "--dangerously-skip-permissions";
 const PERMISSION_MODE: &str = "bypass";
 const PROVIDER_SESSION_ID: &str = "716833ae-b39c-400d-a19e-0272241e010f";
@@ -288,17 +288,17 @@ fn an_interactive_session_continues_through_the_provider_session_id() {
     else {
         panic!("session must start");
     };
-    wait_until(&stack, &record.id, |session| session.turns == 1);
-    assert_eq!(
-        stack.manager.get(&record.id).unwrap().status,
-        SessionStatus::Running
-    );
+    wait_until(&stack, &record.id, |session| {
+        session.turns == 1 && session.status == SessionStatus::Idle
+    });
     stack
         .manager
         .reply(&record.id, &serde_json::json!({ "text": FOLLOW_UP }))
         .unwrap();
-    let session = wait_until(&stack, &record.id, |session| session.turns == 2);
-    assert_eq!(session.status, SessionStatus::Running);
+    let session = wait_until(&stack, &record.id, |session| {
+        session.turns == 2 && session.status == SessionStatus::Idle
+    });
+    assert_eq!(session.status, SessionStatus::Idle);
     let usage = session.usage.expect("usage accumulates");
     assert_eq!((usage.input, usage.output), (26584, 198));
     {

@@ -271,7 +271,8 @@ describe('1.7 mermaid and svg', () => {
   it('renders a mermaid preview as an <img>, toggles to source', async () => {
     const container = md('```mermaid', 'graph TD; A-->B', '```')
     await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:x'))
-    expect(container.querySelector('svg:not(button svg), script')).toBeNull()
+    // The card's icons are decorative (aria-hidden); the diagram itself is never inlined as svg markup.
+    expect(container.querySelector('svg:not([aria-hidden="true"]), script')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Source' }))
     expect(container.querySelector('pre')?.textContent).toBe('graph TD; A-->B')
     expect(container.querySelector('img')).toBeNull()

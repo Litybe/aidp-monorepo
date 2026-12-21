@@ -1,7 +1,7 @@
 {
   "ticket": "GH-947",
-  "flow": "game-full-lite-hydrogen",
-  "variant": "hydrogen",
+  "flow": "game-full-lite-helium",
+  "variant": "helium",
   "aidp": "8.3.0",
   "run_started_utc": "2026-12-12T10:42:48Z",
   "run_ended_utc": "2026-12-12T11:28:19Z",
@@ -33,7 +33,7 @@
       "end": "10:43:00"
     },
     {
-      "step": "implement (unity-implement-lite-hydrogen, run 20261212-104303-cb9c)",
+      "step": "implement (unity-implement-lite-helium, run 20261212-104303-cb9c)",
       "status": "done",
       "start": "10:43:00",
       "end": "10:57:04",
@@ -46,7 +46,7 @@
       "end": "10:57:09"
     },
     {
-      "step": "review_fix (unity-review-fix-lite-hydrogen, run 20261212-105718-2948)",
+      "step": "review_fix (unity-review-fix-lite-helium, run 20261212-105718-2948)",
       "status": "failed",
       "start": "10:57:09",
       "end": "11:28:19",
@@ -82,14 +82,14 @@
     "by_run": [
       {
         "runId": "20261212-104303-cb9c",
-        "pipeline": "unity-implement-lite-hydrogen",
+        "pipeline": "unity-implement-lite-helium",
         "stage": "executor",
         "costUsd": 0.29425275,
         "totalTokens": 1416286
       },
       {
         "runId": "20261212-105718-2948",
-        "pipeline": "unity-review-fix-lite-hydrogen",
+        "pipeline": "unity-review-fix-lite-helium",
         "stage": "executor",
         "costUsd": 0.0,
         "totalTokens": 0,
@@ -110,7 +110,7 @@
   "final_repo_state": null,
   "run_3": {
     "aidp": "8.4.0",
-    "flow": "game-full-lite-hydrogen (dev) then game-test-code (chained, WRONG) -> game-test-code-lite-hydrogen (test, relaunched by me)",
+    "flow": "game-full-lite-helium (dev) then game-test-code (chained, WRONG) -> game-test-code-lite-helium (test, relaunched by me)",
     "start_utc": "2026-12-12T14:28:30Z",
     "retry": "aidp flow retry GH-947 review_fix accepted (~14:28Z), flow status running",
     "status_final": "running at 16:02Z, stopped following by alert (test step > 60 min without new Vault file)",
@@ -129,7 +129,7 @@
         "status": "aborted by me (was at test step, run 20261212-143622-cd68 unity-test, cost 0)"
       },
       {
-        "step": "game-test-code-lite-hydrogen: sync (editor-sync gha)",
+        "step": "game-test-code-lite-helium: sync (editor-sync gha)",
         "start": "14:37:01",
         "end": "14:38:25",
         "status": "done passed (Editor sync GHA success 14:37:16Z)"
@@ -141,7 +141,7 @@
         "status": "done (GHA run 48986605430 success)"
       },
       {
-        "step": "test (unity-test-lite-hydrogen, run 20261212-150113-88e8)",
+        "step": "test (unity-test-lite-helium, run 20261212-150113-88e8)",
         "start": "14:58:14",
         "end": null,
         "status": "running 64 min at 16:02Z; executor run dir 'executor/' empty; last Vault write 15:04Z; no playtest request in W:/PixelHood/.aidp/playtest/requests",
@@ -177,27 +177,27 @@
       "by_run": [
         {
           "run": "20261211-202431-dec8",
-          "pipeline": "unity-implement-lite-hydrogen (run 1, failed)",
+          "pipeline": "unity-implement-lite-helium (run 1, failed)",
           "usd": 0.714
         },
         {
           "run": "20261211-205720-0d3c",
-          "pipeline": "unity-review-fix-lite-hydrogen (failed)",
+          "pipeline": "unity-review-fix-lite-helium (failed)",
           "usd": 0.0
         },
         {
           "run": "20261211-230502-8a3c",
-          "pipeline": "unity-implement-lite-hydrogen (failed run 2)",
+          "pipeline": "unity-implement-lite-helium (failed run 2)",
           "usd": 0.0
         },
         {
           "run": "20261212-104303-cb9c",
-          "pipeline": "unity-implement-lite-hydrogen (run 2 ok)",
+          "pipeline": "unity-implement-lite-helium (run 2 ok)",
           "usd": 0.2943
         },
         {
           "run": "20261212-105718-2948",
-          "pipeline": "unity-review-fix-lite-hydrogen (run 2 review_fix)",
+          "pipeline": "unity-review-fix-lite-helium (run 2 review_fix)",
           "usd": 0.291
         },
         {
@@ -207,13 +207,13 @@
         },
         {
           "run": "20261212-150113-88e8",
-          "pipeline": "unity-test-lite-hydrogen (running)",
+          "pipeline": "unity-test-lite-helium (running)",
           "usd": 0.0
         }
       ]
     },
     "anomalies": [
-      "dispatcher chained game-test-code (generic unity-test) instead of game-test-code-lite-hydrogen; aborted and relaunched by hand",
+      "dispatcher chained game-test-code (generic unity-test) instead of game-test-code-lite-helium; aborted and relaunched by hand",
       "test step 64 min with empty executor/ dir (alert, not aborted: user to decide)",
       "flow status 'pr' null while PR 949 exists",
       "failed runs show cost 0 (20261211-230502-8a3c, 20261211-205720-0d3c): failed-session cost not counted in this view",
@@ -289,10 +289,10 @@
         "total": 1.8597,
         "source": "cost/detail byAgent",
         "by_run_delta": {
-          "unity-test-lite-hydrogen 20261212-150113-88e8": 0.5608,
-          "unity-review-fix-lite-hydrogen 20261212-105718-2948": 0.291,
-          "unity-implement-lite-hydrogen 20261212-104303-cb9c": 0.2943,
-          "unity-implement-lite-hydrogen 20261211-202431-dec8": 0.7137
+          "unity-test-lite-helium 20261212-150113-88e8": 0.5608,
+          "unity-review-fix-lite-helium 20261212-105718-2948": 0.291,
+          "unity-implement-lite-helium 20261212-104303-cb9c": 0.2943,
+          "unity-implement-lite-helium 20261211-202431-dec8": 0.7137
         },
         "note": "remplace total 1.2989 de la section ci-dessus (ancienne valeur)"
       },
@@ -304,7 +304,7 @@
   },
   "run_4": {
     "note": "run_4 = re-test complet après le bug head_sha ; run_3 test déjà passé",
-    "start_utc": "2026-12-12T17:16:02Z (abort 17:15:5x, ticket in-review déjà, flow game-test-code-lite-hydrogen v10 démarré 17:16:04)",
+    "start_utc": "2026-12-12T17:16:02Z (abort 17:15:5x, ticket in-review déjà, flow game-test-code-lite-helium v10 démarré 17:16:04)",
     "unity_editor": "unity_open.ps1 exit 0 (W:/PixelHood ouvert), git status propre, branche main",
     "timeline_utc": [
       {
@@ -326,7 +326,7 @@
         "result": "success head cf502eb9"
       },
       {
-        "step": "test (unity-test-lite-hydrogen)",
+        "step": "test (unity-test-lite-helium)",
         "start": "17:35:34",
         "end": "17:46:23",
         "result": "passed"

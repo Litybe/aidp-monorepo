@@ -8,7 +8,7 @@ const files = [
   { path: 'a.ts', status: 'M', insertions: 10, deletions: 2 },
   { path: 'b.ts', status: 'A', insertions: 5 },
 ]
-const rows = [{ id: 't1', label: 'code', state: 'running', transcript: null, result: null, startedAt: null, activity: null }] as const
+const rows = [{ id: 't1', label: 'code', state: 'running', transcript: null, result: null, startedAt: null, activity: null, model: null }] as const
 
 describe('SessionTray', () => {
   it('shows branch, worktree path and the diff size', () => {

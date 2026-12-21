@@ -232,6 +232,8 @@ fn post_sessions_answers_conflict_when_the_ticket_has_no_worktree() {
 
 #[test]
 fn post_sessions_answers_not_found_for_an_unknown_external_session() {
+    let home = TempWorkspace::new("gw-validate-home");
+    let _home = aidp_testkit::EnvGuard::home(home.path());
     let (state_dir, handle, port) = boot_server();
     let (id, _) = register_project(&state_dir, port);
 

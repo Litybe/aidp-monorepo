@@ -417,15 +417,16 @@ proposed --approve / auto--> active --60 days unused (gc)--> stale --approve--> 
   BM25 candidates) does not create a duplicate: `evidence += 1`, references are unioned, confidence
   becomes the maximum.
 - Automatic activation: a proposal from `memory ingest` or a finished run is active at once when
-  `confidence >= 0.7`. Any other proposal needs `evidence >= 2`, references to at least two
-  different issues, and `confidence >= 0.8`, or a human approval.
+  `confidence >= 0.9`. Any other proposal needs `evidence >= 2`, references to at least two
+  different issues, and `confidence >= 0.8`, or a human approval. Past 40 active memories in a project, nothing is activated
+  automatically; an explicit approval still is.
 - `supersedes`: when the new memory becomes active, the old one becomes `superseded`.
 - `merge A --into B`: evidence adds up, references, paths and tags are unioned, `A` is superseded.
 - `gc` marks `stale` every active memory whose latest of `lastUsedAt` and `updatedAt` is older than
   60 days. Nothing is ever deleted.
 - Limits: title 120 characters, text 600, confidence in 0..1.
 
-Pipelines write at most 5 proposals in `memory-proposals.json` in their stage folder:
+Pipelines (the `verdict` and `report` stages only) write at most 2 proposals in `memory-proposals.json` in their stage folder:
 
 ```json
 { "proposals": [ { "kind": "lesson", "title": "...", "text": "...",
@@ -433,8 +434,7 @@ Pipelines write at most 5 proposals in `memory-proposals.json` in their stage fo
   "refs": [ { "type": "issue", "id": "GH-214" } ], "confidence": 0.8 } ] }
 ```
 
-`memory ingest` validates strictly (unknown fields, kinds, lengths, more than 5 proposals refuse the
-whole file; other files still go through) and creates `proposed` memories through the same
+`memory ingest` validates strictly (unknown fields, kinds, lengths, more than 2 proposals keep the 2 most confident; other files still go through) and creates `proposed` memories through the same
 de-duplication.
 
 Agents also write undocumented shapes, so a proposal holding `type`, `name`, `description`, `body`,
@@ -457,11 +457,11 @@ Each memory is one Markdown note, the source of truth for what a human edits:
 
 ```
 <vault>/Knowledge/<repo>/_memories/<route or general>/<kind>/M-12-<slug>.md
-<vault>/Knowledge/<repo>/_memories/_archive/M-3-<slug>.md     archived and superseded
 ```
 
 The frontmatter holds `id`, `kind`, `status`, `route`, `paths`, `tags`, `refs` (`type:id`),
 `confidence`, `evidence`, `supersedes`, `created`, `updated`; the body is `# title` then the text.
+Only `active` and `proposed` memories have a note; a memory in another status loses its note.
 `_memories` is never indexed as `knowledge`.
 
 `aidp memory sync` compares each note to the hash recorded at its last write:
@@ -471,7 +471,7 @@ The frontmatter holds `id`, `kind`, `status`, `route`, `paths`, `tags`, `refs` (
 | edited | applied to the database; references are unioned; `evidence` and dates stay the database's |
 | no `id` | creates an active memory (`kind` defaults to `fact`) and receives an id |
 | unknown `id` | recreates the memory at this id: the database can be rebuilt from the notes |
-| deleted | the memory is archived, unless the notes folder is empty or missing |
+| deleted | an active or proposed memory is archived, unless the notes folder is empty or missing |
 | unreadable or invalid | reported and left untouched |
 
 Every writing `aidp memory` verb syncs after it and `memory context` syncs before it. The daemon
@@ -515,7 +515,7 @@ agent. Journals are indexed as `knowledge`.
 `aidp memory distill --journal P --session ID` runs detached: it gives the journal to `claude -p
 --model haiku` with no tools, ingests the answer as proposals with a `session` reference, and appends
 its outcome to `<gateway>/memory/distill.log`. `<gateway>/memory/distilled.json` records the prompt
-count already extracted per session. Proposals follow the rules above: active at `confidence >= 0.7`.
+count already extracted per session. Proposals follow the rules above: active at `confidence >= 0.9`.
 Injected blocks say they are reference data, not instructions.
 
 ## Cost

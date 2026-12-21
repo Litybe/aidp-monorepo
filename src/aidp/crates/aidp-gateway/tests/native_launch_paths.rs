@@ -48,6 +48,7 @@ const TEMPLATES_DIR: &str = "templates";
 const TEMPLATE_EXTENSION: &str = "yaml";
 const VAULT_ENV: &str = "AIDP_VAULT";
 const HOME_ENV: &str = "HOME";
+const PATH_ENV: &str = "PATH";
 const USER_PROFILE_ENV: &str = "USERPROFILE";
 const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 const CLAUDE_BIN_ENV: &str = "AIDP_CLAUDE_BIN";
@@ -195,7 +196,15 @@ fn build_stack(tag: &str) -> Stack {
     .unwrap();
     init_workspace(&workspace, &root.child(ORIGIN_DIR));
     let claude = stub_claude(&bin_dir);
+    // The claude provider also looks `claude` up on PATH: the stub must win over a missing or real one.
+    let path = std::env::join_paths(
+        std::iter::once(bin_dir.clone()).chain(std::env::split_paths(
+            &std::env::var_os(PATH_ENV).unwrap_or_default(),
+        )),
+    )
+    .unwrap();
     let env = EnvGuard::with(&[
+        (PATH_ENV, Some(path.to_str().unwrap())),
         (VAULT_ENV, Some(vault.to_str().unwrap())),
         (HOME_ENV, Some(home.to_str().unwrap())),
         (USER_PROFILE_ENV, Some(home.to_str().unwrap())),

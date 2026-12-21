@@ -10,6 +10,8 @@ use crate::models::routing_config::RoutingConfig;
 
 pub const CLAUDE_PROVIDER: &str = "claude";
 pub const CLAUDE_PROGRAM: &str = "claude";
+pub const CLAUDE_HOME_DIR: &str = ".claude";
+pub const CLAUDE_HOME_JSON: &str = ".claude.json";
 pub const GEMINI_PROGRAM: &str = "gemini";
 pub const ANTIGRAVITY_PROGRAM: &str = "agy";
 pub const HERMES_PROGRAM: &str = "hermes";

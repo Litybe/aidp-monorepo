@@ -451,6 +451,7 @@ fn cleanup_body_carries_purged_sessions_and_the_worktree_sweep() {
 fn it_login_state_runs_the_claude_auth_status_probe() {
     let workspace = TempWorkspace::new("health-login");
     let state_dir = workspace.path();
+    let _home = aidp_testkit::EnvGuard::home(state_dir);
     let shim = aidp_testkit::ProcShim::new("claude", &workspace);
     let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
     *lock(&login_probe_slot().value) = None;
