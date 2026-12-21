@@ -4,6 +4,9 @@ import { openExternal } from '../../desk/native'
 import { Icon } from '../../components/ui/Icon'
 import { SBTN_ICON } from '../../components/ui/classes'
 
+/** Only a web address leaves for a new tab when the shell has no browser of its own. */
+const HTTP_URL = /^https?:\/\//i
+
 /** How long the APK overlay keeps following the pane after a layout change: the mobile drawer slides in. */
 const FOLLOW_MS = 600
 
@@ -100,7 +103,7 @@ export function SessionBrowserPane({ target = null }: { target?: { url: string; 
           <Icon name="refresh" size={14} />
         </button>
         <input aria-label="Adresse" value={draft} onChange={(event) => setDraft(event.target.value)} spellCheck={false} className="h-7 min-w-0 flex-1 rounded-sm border border-line bg-canvas px-2 text-xs text-ink outline-none focus:border-accent" />
-        <button type="button" className={SBTN_ICON} aria-label="Ouvrir dans le navigateur" title="Ouvrir dans le navigateur" onClick={() => void openExternal(shown.current).then((done) => done || window.open(shown.current, '_blank', 'noopener'))}>
+        <button type="button" className={SBTN_ICON} aria-label="Ouvrir dans le navigateur" title="Ouvrir dans le navigateur" onClick={() => void openExternal(shown.current).then((done) => done || !HTTP_URL.test(shown.current) || window.open(shown.current, '_blank', 'noopener'))}>
           <Icon name="external" size={14} />
         </button>
       </form>

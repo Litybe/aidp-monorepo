@@ -6,7 +6,17 @@ import { Markdown, SessionIdContext } from '../issue/markdown'
 import { SessionCwdContext } from './UnityChatCard'
 
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ to, search, children }: { to: string; search?: Record<string, string>; children: ReactNode }) => <a href={`${to}?${new URLSearchParams(search).toString()}`}>{children}</a>,
+  Link: ({ to, search, children, onClick }: { to: string; search?: Record<string, string>; children: ReactNode; onClick?: () => void }) => (
+    <a
+      href={`${to}?${new URLSearchParams(search).toString()}`}
+      onClick={(event) => {
+        event.preventDefault()
+        onClick?.()
+      }}
+    >
+      {children}
+    </a>
+  ),
 }))
 
 const PROJECTS = [
@@ -54,6 +64,24 @@ describe('Unity cards in a session chat', () => {
     expect(await screen.findByRole('button', { name: 'Replier' })).toBeInTheDocument()
     expect(screen.getAllByRole('region', { name: /^Unity / })).toHaveLength(1)
     await waitFor(() => expect(calls.some((call) => call.path === '/unity/prefab?project=game&path=Assets%2FPrefabs%2FHero.prefab')).toBe(true))
+  })
+
+  it('selects the session project before going to the Unity page', async () => {
+    mockFetch({ 'GET /projects': { body: PROJECTS } })
+    localStorage.setItem('aidp-studio.project', 'tools')
+    chat('Le son Assets/Audio/jump.wav')
+    await screen.findByRole('region', { name: 'Unity Audio jump.wav' })
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Unity ↗' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('link', { name: 'Unity ↗' }))
+    await waitFor(() => expect(localStorage.getItem('aidp-studio.project')).toBe('game'))
+  })
+
+  it('shows six ::unity cards at most and says how many are left', async () => {
+    mockFetch({ 'GET /projects': { body: PROJECTS } })
+    const lines = Array.from({ length: 8 }, (_, index) => `::unity{tool="prefab" path="Assets/P${index}.prefab"}`)
+    chat(lines.join('\n\n'))
+    expect(await screen.findAllByRole('region', { name: /^Unity / })).toHaveLength(6)
+    expect(screen.getByText('2 autres cartes Unity non affichées')).toBeInTheDocument()
   })
 
   it('adds nothing outside a session', () => {

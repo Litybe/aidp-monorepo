@@ -10,7 +10,8 @@ import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { blockedReason, ticketNumber } from '../board/columns'
 import { QuestionForm } from '../issue/SessionPanel'
-import { PermissionPrompt, permissionOf } from '../sessions/SessionPage'
+import { PermissionPrompt } from '../sessions/PermissionPrompt'
+import { permissionOf } from '../sessions/SessionPage'
 
 export type GroupId = keyof InboxGroups
 

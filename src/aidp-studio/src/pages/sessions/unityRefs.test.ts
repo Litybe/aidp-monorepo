@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assetPathOf, parseUnityDirective, projectOfPath, toolOfAsset, unityRefsOf } from './unityRefs'
+import { assetPathOf, parseUnityDirective, projectOfPath, toolOfAsset, unityRefKey, unityRefsOf } from './unityRefs'
 
 describe('Unity assets in a message', () => {
   it('maps each inspected extension to its tool', () => {
@@ -33,6 +33,18 @@ describe('Unity assets in a message', () => {
     ])
     expect(unityRefsOf('rien ici')).toEqual([])
   })
+
+  it('leaves out the cards already shown before counting three', () => {
+    const text = 'Assets/A.prefab, Assets/B.prefab, Assets/C.prefab et Assets/D.prefab'
+    expect(unityRefsOf(text, new Set([unityRefKey({ tool: 'prefab', path: 'Assets/A.prefab' })])).map((ref) => ref.path)).toEqual(['Assets/B.prefab', 'Assets/C.prefab', 'Assets/D.prefab'])
+  })
+
+  it('stays fast on a long text built to stall it', () => {
+    const started = performance.now()
+    unityRefsOf('Assets/'.repeat(20_000))
+    parseUnityDirective(`::unity{${'a'.repeat(1_900)}}`)
+    expect(performance.now() - started).toBeLessThan(500)
+  })
 })
 
 describe('::unity directive', () => {
@@ -49,6 +61,7 @@ describe('::unity directive', () => {
     expect(parseUnityDirective('::unity{tool="nope"}')).toBeNull()
     expect(parseUnityDirective('voir ::unity{tool="health"}')).toBeNull()
     expect(parseUnityDirective('::preview{file="a.html"}')).toBeNull()
+    expect(parseUnityDirective(`::unity{tool="health" note="${'x'.repeat(2_000)}"}`)).toBeNull()
   })
 })
 

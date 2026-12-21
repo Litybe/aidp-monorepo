@@ -1,7 +1,6 @@
 package dev.aidp.android
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -36,6 +35,8 @@ class MainActivity : TauriActivity() {
     const val PAUSE_MS = 5000L
     val WEB_SCHEMES = setOf("http", "https")
     val EXTERNAL_SCHEMES = setOf("http", "https", "mailto")
+    // Data no other app may be handed from a web page: the app's own files.
+    val LOCAL_SCHEMES = setOf("file", "content")
   }
 
   private val main = Handler(Looper.getMainLooper())
@@ -111,22 +112,26 @@ class MainActivity : TauriActivity() {
   private fun startOutside(intent: Intent) {
     try {
       startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: ActivityNotFoundException) {
-      // No app handles it: the link stays where it is.
+    } catch (_: Exception) {
+      // No app handles it, or Android refuses it: the link stays where it is.
     }
   }
 
   // A link of the session browser with another scheme (intent:, market:, tel:) goes to the app that handles
-  // it; an intent: URI is narrowed to a browsable one, never a named component.
+  // it; an intent: URI is narrowed to a browsable one, never a named component, a granted file or a local file.
   private fun openOtherScheme(url: String) {
+    if (schemeOf(url) in LOCAL_SCHEMES) return
     val intent = try {
       if (schemeOf(url) == "intent") Intent.parseUri(url, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, Uri.parse(url))
     } catch (_: Exception) {
       return
     }
+    if ((intent.data?.scheme?.lowercase() ?: "") in LOCAL_SCHEMES) return
     intent.addCategory(Intent.CATEGORY_BROWSABLE)
     intent.component = null
     intent.selector = null
+    intent.clipData = null
+    intent.flags = 0
     startOutside(intent)
   }
 
@@ -147,7 +152,8 @@ class MainActivity : TauriActivity() {
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
         if (schemeOf(url) in WEB_SCHEMES) return false
-        if (request.isForMainFrame) openOtherScheme(url)
+        // Another app opens only on a tap of the user, never on a page's own navigation.
+        if (request.isForMainFrame && request.hasGesture()) openOtherScheme(url)
         return true
       }
 

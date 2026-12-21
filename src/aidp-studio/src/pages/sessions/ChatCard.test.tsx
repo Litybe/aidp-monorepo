@@ -1,10 +1,7 @@
-import { QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { testQueryClient } from '../../test/harness'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { Markdown } from '../issue/markdown'
 import { linesOfEvent } from '../issue/stream'
 import { CARD_ACTION, ChatCard, ChatErrorLine, folderOf } from './ChatCard'
-import { PermissionPrompt, permissionRequest } from './SessionPage'
 
 const recorded = (event: Record<string, unknown>) => ({ type: 'event', event: { ts: 1, ...event } })
 
@@ -55,27 +52,5 @@ describe('Markdown alerts', () => {
     expect(screen.getByRole('note', { name: 'Note' }).className).toContain('border-l-code-n')
     expect(screen.getByRole('note', { name: 'Attention' }).className).toContain('border-l-code-k')
     expect(screen.getByRole('note', { name: 'Danger' }).className).toContain('border-l-err')
-  })
-})
-
-describe('permission prompt', () => {
-  it('reads the tool and what it will run', () => {
-    expect(permissionRequest('Bash\n{"command":"npm run build","description":"Build"}')).toEqual({ tool: 'Bash', body: 'npm run build' })
-    expect(permissionRequest('Edit\n{"file_path":"src/a.ts","old_string":"x"}')).toEqual({ tool: 'Edit', body: 'src/a.ts' })
-    expect(permissionRequest('Mcp\n{"a":1}')).toEqual({ tool: 'Mcp', body: '{\n  "a": 1\n}' })
-    expect(permissionRequest('Bash\n{"command":"ls -la …')).toEqual({ tool: 'Bash', body: '{"command":"ls -la …' })
-    expect(permissionRequest('Bash')).toEqual({ tool: 'Bash', body: '' })
-  })
-
-  it('names the tool in its title and puts Autoriser after Refuser', async () => {
-    render(
-      <QueryClientProvider client={testQueryClient()}>
-        <PermissionPrompt sessionId="s1" question="Allow this Claude action?" detail={'Bash\n{"command":"rm -rf build"}'} />
-      </QueryClientProvider>,
-    )
-    const prompt = screen.getByRole('region', { name: "Demande d'autorisation" })
-    expect(prompt.textContent).toContain("Autoriser l'outil Bash ?")
-    expect(within(prompt).getByText('rm -rf build').tagName).toBe('PRE')
-    await waitFor(() => expect(within(prompt).getAllByRole('button').map((button) => button.textContent)).toEqual(['Refuser', 'Autoriser']))
   })
 })

@@ -62,14 +62,16 @@ export function assetPathOf(raw: string): string | null {
   return path.slice(at.index + (path[at.index] === '/' ? 1 : 0))
 }
 
-/** An asset path with a known extension under an `Assets` folder, not part of a longer name, a trailing full stop left out. */
-const ASSET_IN_TEXT = /(?<![\w.-])Assets[\\/][^\s`'"()<>[\]{}|*?]+?\.(?:prefab|anim|controller|png|jpe?g|tga|webp|wav|ogg|mp3|aiff)(?!\w|\.\w)/gi
+/** An asset path with a known extension under an `Assets` folder, not part of a longer name, a trailing full stop left out (bounded: linear on any text). */
+const ASSET_IN_TEXT = /(?<![\w.-])Assets[\\/][^\s`'"()<>[\]{}|*?]{1,240}?\.(?:prefab|anim|controller|png|jpe?g|tga|webp|wav|ogg|mp3|aiff)(?!\w|\.\w)/gi
 
 /** At most this many cards under one message: a long listing of assets stays readable. */
 export const MAX_UNITY_CARDS = 3
+/** At most this many `::unity` cards under one message: each one opens and reads the project. */
+export const MAX_UNITY_DIRECTIVES = 6
 
-/** The Unity assets a text cites, each once, in order, at most `MAX_UNITY_CARDS`, with the tool that shows them. */
-export function unityRefsOf(text: string): UnityRef[] {
+/** The Unity assets a text cites, each once, in order, at most `MAX_UNITY_CARDS`, with the tool that shows them; `skip` holds the `unityRefKey` of cards already shown. */
+export function unityRefsOf(text: string, skip: ReadonlySet<string> = new Set()): UnityRef[] {
   const refs: UnityRef[] = []
   const seen = new Set<string>()
   for (const match of text.matchAll(ASSET_IN_TEXT)) {
@@ -77,6 +79,7 @@ export function unityRefsOf(text: string): UnityRef[] {
     const tool = toolOfAsset(path)
     if (!tool || seen.has(path)) continue
     seen.add(path)
+    if (skip.has(unityRefKey({ tool, path }))) continue
     refs.push({ tool, path })
     if (refs.length === MAX_UNITY_CARDS) break
   }
@@ -84,10 +87,14 @@ export function unityRefsOf(text: string): UnityRef[] {
 }
 
 const UNITY_LINE = /^\s*::unity(?:\{([^}]*)\})?\s*$/
-const ATTRIBUTE = /([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+/** Attribute names are short: the bound keeps a long line of letters linear. */
+const ATTRIBUTE = /([\w-]{1,32})\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+/** A directive line longer than this is text, not a directive. */
+const DIRECTIVE_MAX_CHARS = 2000
 
 /** `::unity{tool="prefab" path="Assets/…"}`, `::unity{tool="data" script="EnemyStats"}`, `::unity{tool="health"}`; null for any other line. */
 export function parseUnityDirective(line: string): UnityRef | null {
+  if (line.length > DIRECTIVE_MAX_CHARS) return null
   const match = UNITY_LINE.exec(line)
   if (!match) return null
   const attributes = new Map([...(match[1] ?? '').matchAll(ATTRIBUTE)].map(([, key = '', a, b]) => [key.toLowerCase(), (a ?? b ?? '').trim()]))

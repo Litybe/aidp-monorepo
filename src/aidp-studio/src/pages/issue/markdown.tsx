@@ -13,7 +13,7 @@ import { LocalViewCard } from '../sessions/LocalViewCard'
 import { LinkChip, parseRefLink } from '../sessions/LinkChip'
 import { UnityChatCard } from '../sessions/UnityChatCard'
 import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, CARD_TOOL, ChatCard } from '../sessions/ChatCard'
-import { parseUnityDirective, unityRefKey, unityRefsOf, type UnityRef } from '../sessions/unityRefs'
+import { MAX_UNITY_DIRECTIVES, parseUnityDirective, unityRefKey, unityRefsOf, type UnityRef } from '../sessions/unityRefs'
 import { AudioCard, FileCard, VideoCard } from '../sessions/MediaCards'
 import { DiagramBlock, download } from './diagramView'
 import { MathView } from './mathRender'
@@ -563,6 +563,8 @@ function LongMessage({ source }: { source: string }) {
 export function Markdown({ source, chat = false, streaming = false }: { source: string; chat?: boolean; streaming?: boolean }) {
   const tooLarge = source.length > MARKDOWN_MAX_CHARS
   const blocks = useMemo(() => (tooLarge ? [] : parseMarkdown(source)), [source, tooLarge])
+  const unityShown = useMemo(() => new Set(blocks.flatMap((block, index) => (block.type === 'unity' ? [index] : [])).slice(0, MAX_UNITY_DIRECTIVES)), [blocks])
+  const unityLeft = blocks.filter((block) => block.type === 'unity').length - unityShown.size
   if (tooLarge) return <LongMessage source={source} />
   return (
     <div className={chat ? 'flex flex-col gap-3 text-sm leading-[22px] text-ink' : 'space-y-2 text-sm text-ink-soft'}>
@@ -631,7 +633,7 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
           case 'card':
             return block.card === 'theme' ? <ThemeCard key={index} /> : <ConnectionsCard key={index} />
           case 'unity':
-            return <UnityChatCard key={index} unityRef={block.ref} initiallyOpen />
+            return unityShown.has(index) ? <UnityChatCard key={index} unityRef={block.ref} initiallyOpen /> : null
           case 'alert':
             return <Alert key={index} kind={block.kind} text={block.text} />
           case 'table':
@@ -649,6 +651,7 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
           }
         }
       })}
+      {unityLeft > 0 ? <p className="text-xs text-ink-faint">{`${unityLeft} autre${unityLeft > 1 ? 's' : ''} carte${unityLeft > 1 ? 's' : ''} Unity non affichée${unityLeft > 1 ? 's' : ''}`}</p> : null}
       {chat && !streaming ? <UnityAssetCards source={source} blocks={blocks} /> : null}
     </div>
   )
@@ -659,7 +662,7 @@ function UnityAssetCards({ source, blocks }: { source: string; blocks: Block[] }
   const sessionId = useContext(SessionIdContext)
   const refs = useMemo(() => {
     const shown = new Set(blocks.flatMap((block) => (block.type === 'unity' ? [unityRefKey(block.ref)] : [])))
-    return unityRefsOf(source).filter((ref) => !shown.has(unityRefKey(ref)))
+    return unityRefsOf(source, shown)
   }, [source, blocks])
   if (sessionId === null || refs.length === 0) return null
   return <div className="flex flex-col gap-2">{refs.map((ref) => <UnityChatCard key={unityRefKey(ref)} unityRef={ref} />)}</div>
