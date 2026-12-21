@@ -146,4 +146,7 @@ pub use provider_settings_failure::ProviderSettingsFailure;
 pub use settings_failure::SettingsFailure;
 pub use settings_section::SettingsSection;
 pub mod hermes_cron_error;
+pub mod model_update_decision;
+pub mod model_update_error;
+pub mod model_update_status;
 pub mod remote_session_status;

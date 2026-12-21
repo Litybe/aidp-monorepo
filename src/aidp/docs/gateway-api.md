@@ -611,6 +611,16 @@ Five kinds, most urgent first:
 
 The waiting `human` steps of flows follow, as `flow.human` entries.
 
+When `model-bump-proposal.json` exists in the gateway state directory with status `pending`, `applying`, or `failed`, `GET /api/inbox` also includes one `modelUpdate` entry (`action: "decide"`, `fingerprint: <proposal id>`, `urgency: 3`).
+
+### `GET /api/inbox/model-update`
+
+Returns the persisted `model-bump-proposal.json` object (`id`, `createdAt`, `updatedAt`, `status`, `message`, `changes`, `codenames`). Returns `404` when no proposal file exists.
+
+### `POST /api/inbox/model-update/decide`
+
+Body: `{ "decision": "apply" | "ignore", "map"?: { "<oldId>": "<codenameId>" } }`. Requires the same auth, origin and read-only checks as other mutating routes. Every `map` pair is validated against the proposal's `codenames[].replaceable` and `codenames[].id` (returns `400` otherwise). Marks status `applying` (`409` if already applying or already applied/ignored), returns `202` with the updated proposal, and spawns the fixed `%LOCALAPPDATA%/hermes/scripts/model_bump.py` script via Python (`apply [--map old=new ...]` or `ignore`) in the background.
+
 ### Agent questions in a flow
 
 A stage agent of a flow step may ask its owner (`AskUserQuestion`, one batch of at most 3

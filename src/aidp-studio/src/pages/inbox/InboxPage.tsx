@@ -16,6 +16,7 @@ import { QuestionForm } from '../issue/SessionPanel'
 import { permissionOf } from '../sessions/SessionPage'
 import { openSessionInWorkspace } from '../sessions/sessionMeta'
 import { groupInbox, inboxTotal } from './groups'
+import { ModelUpdateBody } from './ModelUpdateCard'
 import { countByCategory, filterInboxItems, flattenInbox, resolveInboxShortcut, type InboxFilter, type UnifiedInboxItem } from './queue'
 
 const ITEM_ICON: Record<UnifiedInboxItem['kind'], IconName> = {
@@ -24,6 +25,7 @@ const ITEM_ICON: Record<UnifiedInboxItem['kind'], IconName> = {
   budget: 'budget',
   decision: 'bolt',
   blocked: 'alert',
+  modelUpdate: 'sparkles',
   other: 'inbox',
 }
 
@@ -33,6 +35,7 @@ const ITEM_BADGE: Record<UnifiedInboxItem['kind'], string> = {
   budget: 'Budget',
   decision: 'Décision',
   blocked: 'Ticket bloqué',
+  modelUpdate: 'Nouveau modèle',
   other: 'À consulter',
 }
 
@@ -238,6 +241,17 @@ function BlockedDetail({ ticket, reason, onActions }: { ticket: Ticket; reason: 
   )
 }
 
+function ModelUpdateDetail({ onActions }: { onActions: (actions: DetailActions) => void }) {
+  useEffect(() => {
+    onActions({})
+  }, [onActions])
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5 sm:px-5">
+      <ModelUpdateBody />
+    </div>
+  )
+}
+
 function OtherDetail({ entry, onActions }: { entry: InboxEntry; onActions: (actions: DetailActions) => void }) {
   useEffect(() => {
     onActions({})
@@ -377,7 +391,7 @@ export default function InboxPage() {
                 <>
                   <div className="flex flex-col gap-1.5 border-b border-line px-5 pt-3.5 pb-3">
                     <div className="flex items-center gap-2.5">
-                      <span className="inline-flex h-5 items-center gap-1 rounded-xs border border-line px-1.5 text-[11px] font-medium text-ink-muted">
+                      <span className="inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-xs border border-line px-1.5 text-[11px] font-medium text-ink-muted">
                         <Icon name={ITEM_ICON[selected.kind]} size={12} />
                         {ITEM_BADGE[selected.kind]}
                       </span>
@@ -398,6 +412,8 @@ export default function InboxPage() {
                     <QuestionDetail key={selected.id} entry={selected.entry} onActions={setActions} />
                   ) : selected.kind === 'blocked' ? (
                     <BlockedDetail key={selected.id} ticket={selected.ticket} reason={selected.reason} onActions={setActions} />
+                  ) : selected.kind === 'modelUpdate' ? (
+                    <ModelUpdateDetail key={selected.id} onActions={setActions} />
                   ) : selected.kind === 'other' ? (
                     <OtherDetail key={selected.id} entry={selected.entry} onActions={setActions} />
                   ) : null}

@@ -49,6 +49,7 @@ pub mod memory_ingest;
 pub mod memory_routes;
 pub mod model_routes;
 pub mod model_service;
+pub mod model_update;
 pub mod models;
 pub mod native_run_machine;
 pub mod native_runs;

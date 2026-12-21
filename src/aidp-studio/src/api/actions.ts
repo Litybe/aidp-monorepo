@@ -152,6 +152,7 @@ export const routes = {
   subagentTranscript: (id: string, path: string) => `/sessions/${seg(id)}/subagent-transcript?path=${seg(path)}`,
   sessionRewind: (id: string) => `/sessions/${seg(id)}/rewind`,
   worktreeCreate: '/worktrees/create',
+  modelUpdateDecide: '/inbox/model-update/decide',
 }
 
 /** True when a human step answers `ok` / `ko` (game-art fix_approval): it then decides through `verdict`. */

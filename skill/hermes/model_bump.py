@@ -4,6 +4,7 @@
 Sous-commandes :
     check   (défaut) Détecte les remplacements ; stdout vide si rien de nouveau (cron silencieux).
     apply   [--map ancien=nouveau ...] [--dry-run] [--skip-test] Teste puis applique.
+    ignore  Marque la proposition courante comme ignorée.
     install Copie le script dans %LOCALAPPDATA%/hermes/scripts/ et crée le cron quotidien.
     init-prices  Initialise ~/.aidp/model-prices.json depuis l'asset et pose AIDP_MODEL_PRICES.
 
@@ -39,6 +40,9 @@ CRON_SCHEDULE = os.environ.get("MODEL_BUMP_SCHEDULE", "0 9 * * *")
 CRON_DELIVER = os.environ.get("MODEL_BUMP_DELIVER", "bot-chat")
 
 
+PROPOSAL_FILE_NAME = "model-bump-proposal.json"
+
+
 def resolve_paths() -> dict[str, Path]:
     local_app = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
     hermes_home = Path(
@@ -47,6 +51,8 @@ def resolve_paths() -> dict[str, Path]:
         or (local_app / "hermes")
     )
     aidp_home = Path(os.environ.get("MODEL_BUMP_AIDP_HOME") or (Path.home() / ".aidp"))
+    env_gateway = os.environ.get("AIDP_GATEWAY_DIR")
+    gateway_dir = Path(env_gateway) if env_gateway else (aidp_home / "gateway")
     asset_candidates = [
         Path(os.environ["MODEL_BUMP_ASSET_PRICES"]) if os.environ.get("MODEL_BUMP_ASSET_PRICES") else None,
         Path(__file__).resolve().parents[2] / "src" / "aidp" / "crates" / "aidp-core" / "assets" / "model-prices.json",
@@ -63,6 +69,8 @@ def resolve_paths() -> dict[str, Path]:
         "aidp_home": aidp_home,
         "aidp_config": aidp_home / "config.json",
         "aidp_prices": aidp_home / "model-prices.json",
+        "gateway_dir": gateway_dir,
+        "proposal_file": gateway_dir / PROPOSAL_FILE_NAME,
         "asset_prices": asset,
     }
 
@@ -195,18 +203,29 @@ def load_cache_models(cache_path: Path) -> tuple[dict[str, dict], dict[str, dict
     return anthropic, google
 
 
-def _price_summary(model_id: str, cache_models: dict[str, dict]) -> str:
+def _price_dict(model_id: str, cache_models: dict[str, dict]) -> dict[str, float] | None:
     base, _ = split_effort(model_id)
     entry = cache_models.get(base) or {}
     cost = entry.get("cost") or {}
     if "input" not in cost or "output" not in cost:
+        return None
+    return {"input": float(cost["input"]), "output": float(cost["output"])}
+
+
+def _price_summary(model_id: str, cache_models: dict[str, dict]) -> str:
+    price = _price_dict(model_id, cache_models)
+    if price is None:
         return "prix absent"
-    return f"in={cost['input']} out={cost['output']}"
+    return f"in={price['input']} out={price['output']}"
 
 
 def _release_date(model_id: str, cache_models: dict[str, dict]) -> str:
     base, _ = split_effort(model_id)
     return str((cache_models.get(base) or {}).get("release_date") or "?")
+
+
+def _now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
 def collect_refs(cfg_yaml: dict, aidp_cfg: dict) -> list[dict]:
@@ -426,11 +445,18 @@ def detect_proposals(
         {
             "id": base,
             "series": series,
+            "provider": "antigravity",
             "price": _price_summary(base, google_models),
+            "price_data": _price_dict(base, google_models),
             "release_date": _release_date(base, google_models),
+            "replaceable": sorted({r["model"] for r in refs if r["provider"] == "antigravity"}),
         }
         for series, base in sorted(seen_series.items())
     ]
+    for item in replacements:
+        cache_src = anthropic_models if parse_claude(item["new"]) else google_models
+        item["old_price_data"] = _price_dict(item["old"], cache_src)
+        item["new_price_data"] = _price_dict(item["new"], cache_src)
     return replacements, new_codenames
 
 
@@ -673,6 +699,65 @@ def _backup_file(path: Path, backup_dir: Path, stamp: str) -> Path | None:
     return dst
 
 
+def build_proposal_payload(sig: str, replacements: list[dict], codenames: list[dict]) -> dict:
+    now = _now_iso()
+    return {
+        "id": sig,
+        "createdAt": now,
+        "updatedAt": now,
+        "status": "pending",
+        "message": None,
+        "changes": [
+            {
+                "old": r["old"],
+                "new": r["new"],
+                "provider": r["provider"],
+                "oldPrice": r.get("old_price_data"),
+                "newPrice": r.get("new_price_data"),
+                "releaseDate": None if r.get("release_date") in (None, "?") else r["release_date"],
+            }
+            for r in replacements
+        ],
+        "codenames": [
+            {
+                "id": c["id"],
+                "series": c["series"],
+                "provider": c.get("provider", "antigravity"),
+                "price": c.get("price_data"),
+                "releaseDate": None if c.get("release_date") in (None, "?") else c["release_date"],
+                "replaceable": list(c.get("replaceable") or []),
+            }
+            for c in codenames
+        ],
+    }
+
+
+def _update_proposal_status(proposal_path: Path, status: str, message: str | None = None) -> None:
+    if not proposal_path.is_file():
+        return
+    data = _load_json(proposal_path, default={})
+    if not isinstance(data, dict) or not data.get("id"):
+        return
+    data["status"] = status
+    data["message"] = message
+    data["updatedAt"] = _now_iso()
+    _write_json(proposal_path, data)
+
+
+def _normalize_manual_map(manual_map: dict[str, str], agy_ids: set[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for old_id, new_id in manual_map.items():
+        if new_id in agy_ids or parse_claude(new_id):
+            out[old_id] = new_id
+            continue
+        _, effort = split_effort(old_id)
+        if effort and f"{new_id}-{effort}" in agy_ids:
+            out[old_id] = f"{new_id}-{effort}"
+        else:
+            out[old_id] = new_id
+    return out
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     cfg_yaml = _load_yaml(paths["config_yaml"]) if paths["config_yaml"].is_file() else {}
@@ -683,14 +768,35 @@ def cmd_check(args: argparse.Namespace) -> int:
     if not replacements and not codenames:
         return 0
     sig = proposals_signature(replacements, codenames)
+    existing_prop = _load_json(paths["proposal_file"], default={})
+    if args.reset_state or existing_prop.get("id") != sig:
+        _write_json(paths["proposal_file"], build_proposal_payload(sig, replacements, codenames))
     state = _load_json(paths["state_file"], default={})
     if not args.reset_state and state.get("last_signature") == sig:
         return 0
     print(format_report(replacements, codenames))
     _write_json(paths["state_file"], {
         "last_signature": sig,
-        "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "checked_at": _now_iso(),
     })
+    return 0
+
+
+def cmd_ignore(_args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    proposal_path = paths["proposal_file"]
+    if not proposal_path.is_file():
+        print("Aucune proposition à ignorer.")
+        return 0
+    data = _load_json(proposal_path, default={})
+    pid = data.get("id")
+    _update_proposal_status(proposal_path, "ignored", None)
+    if pid:
+        _write_json(paths["state_file"], {
+            "last_signature": pid,
+            "checked_at": _now_iso(),
+        })
+    print(f"Proposition ignorée : {pid}")
     return 0
 
 
@@ -710,10 +816,15 @@ def cmd_apply(args: argparse.Namespace) -> int:
     aidp_cfg = _load_json(paths["aidp_config"], default={})
     anthropic, google = load_cache_models(paths["models_cache"])
     agy_models = fetch_agy_models()
-    manual_map = parse_manual_map(args.map)
+    manual_map = _normalize_manual_map(parse_manual_map(args.map), set(agy_models.keys()))
+    if not args.dry_run:
+        _update_proposal_status(paths["proposal_file"], "applying", None)
     replacements, _ = detect_proposals(cfg_yaml, aidp_cfg, anthropic, google, agy_models, manual_map=manual_map)
     if not replacements:
-        print("Aucun remplacement à appliquer.")
+        msg = "Aucun remplacement à appliquer."
+        if not args.dry_run:
+            _update_proposal_status(paths["proposal_file"], "failed", msg)
+        print(msg)
         return 0
 
     # Teste chaque nouveau modèle (provider, new) une seule fois.
@@ -736,6 +847,9 @@ def cmd_apply(args: argparse.Namespace) -> int:
             approved_pairs[(r["old"], r["provider"])] = r["new"]
 
     if not approved_pairs:
+        msg = "; ".join(failed) if failed else "Aucun modèle validé ; aucune modification écrite."
+        if not args.dry_run:
+            _update_proposal_status(paths["proposal_file"], "failed", msg)
         print("Aucun modèle validé ; aucune modification écrite.")
         return 1
 
@@ -787,6 +901,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
             elif orig.is_file():
                 orig.unlink(missing_ok=True)
         print(f"[model_bump] ERREUR, restauré depuis sauvegardes : {exc}", file=sys.stderr)
+        _update_proposal_status(paths["proposal_file"], "failed", str(exc))
         return 1
 
     if set_user_env_if_missing("AIDP_MODEL_PRICES", str(paths["aidp_prices"]).replace("\\", "/")):
@@ -797,8 +912,15 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
     print(f"Appliqué : {len(approved_pairs)} remplacement(s), clés yaml={list(hermes_updates.keys())}, aidp={aidp_changed}, prices={prices_changed}.")
     if failed:
-        print(f"Ignorés (test échoué) : {', '.join(failed)}")
+        msg = f"Ignorés (test échoué) : {', '.join(failed)}"
+        _update_proposal_status(paths["proposal_file"], "failed", msg)
+        print(msg)
         return 1
+    _update_proposal_status(
+        paths["proposal_file"],
+        "applied",
+        f"{len(approved_pairs)} remplacement(s) appliqué(s).",
+    )
     return 0
 
 
@@ -866,6 +988,7 @@ def main(argv: list[str] | None = None) -> int:
     p_apply.add_argument("--dry-run", action="store_true")
     p_apply.add_argument("--skip-test", action="store_true")
 
+    sub.add_parser("ignore", help="Marque la proposition courante comme ignorée")
     sub.add_parser("install", help="Copie le script et crée le cron quotidien")
     sub.add_parser("init-prices", help="Initialise ~/.aidp/model-prices.json et AIDP_MODEL_PRICES")
 
@@ -877,6 +1000,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_check(args)
     if cmd == "apply":
         return cmd_apply(args)
+    if cmd == "ignore":
+        return cmd_ignore(args)
     if cmd == "install":
         return cmd_install(args)
     if cmd == "init-prices":

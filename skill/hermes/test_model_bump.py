@@ -103,6 +103,7 @@ def make_env(root: Path):
         "MODEL_BUMP_AIDP_HOME": str(aidp),
         "MODEL_BUMP_ASSET_PRICES": str(asset),
         "AIDP_MODEL_PRICES": str(aidp / "model-prices.json"),
+        "AIDP_GATEWAY_DIR": str(root / "gateway"),
     }
 
 
@@ -236,6 +237,53 @@ class ModelBumpTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertFalse((self.root / ".aidp" / "model-prices.json").exists())
         self.assertEqual((self.root / ".aidp" / "config.json").read_text(encoding="utf-8"), aidp_before)
+
+    def test_proposal_file_persists_and_tracks_apply_and_ignore(self):
+        prop_path = self.root / "gateway" / "model-bump-proposal.json"
+        rc, out1 = self._run(["check"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(out1)
+        data = json.loads(prop_path.read_text(encoding="utf-8"))
+        self.assertEqual(data["status"], "pending")
+        self.assertEqual(data["codenames"][0]["id"], "gemini-krypton")
+        self.assertIn("gemini-4-neon-medium", data["codenames"][0]["replaceable"])
+        # Répétition silencieuse : fichier conservé
+        rc, out2 = self._run(["check"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out2, "")
+        self.assertTrue(prop_path.is_file())
+        self.assertEqual(json.loads(prop_path.read_text(encoding="utf-8"))["status"], "pending")
+        # Ignore
+        rc, _ = self._run(["ignore"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(prop_path.read_text(encoding="utf-8"))["status"], "ignored")
+        # Check silencieux après ignore : reste ignored
+        rc, out3 = self._run(["check"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out3, "")
+        self.assertEqual(json.loads(prop_path.read_text(encoding="utf-8"))["status"], "ignored")
+        # Reset puis échec test -> status failed avec message
+        rc, _ = self._run(["check", "--reset-state"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(prop_path.read_text(encoding="utf-8"))["status"], "pending")
+
+        def fake_fail(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom")
+
+        rc, _ = self._run(["apply"], sub_run=fake_fail)
+        self.assertEqual(rc, 1)
+        after_fail = json.loads(prop_path.read_text(encoding="utf-8"))
+        self.assertEqual(after_fail["status"], "failed")
+        self.assertIn("boom", after_fail["message"])
+        # Succès -> applied
+        def fake_ok(cmd, **kw):
+            if len(cmd) >= 3 and cmd[1] == "chat":
+                return subprocess.CompletedProcess(cmd, 0, stdout="OK", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        rc, _ = self._run(["apply"], sub_run=fake_ok)
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(prop_path.read_text(encoding="utf-8"))["status"], "applied")
 
 
 if __name__ == "__main__":
