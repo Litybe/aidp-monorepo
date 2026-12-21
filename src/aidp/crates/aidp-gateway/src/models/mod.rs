@@ -386,5 +386,6 @@ pub mod worktree_create_request;
 pub mod worktree_create_response;
 pub mod worktree_ensure_response;
 pub mod worktree_key_request;
+pub mod worktree_pr_target;
 pub mod worktree_refused;
 pub mod worktree_remove_response;

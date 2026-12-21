@@ -34,6 +34,7 @@ mod native_plan_tasks;
 mod native_runs;
 mod pr_fix_route;
 mod pr_workspace_holder_native;
+mod pr_worktree;
 mod provider_alias_launch;
 mod provider_settings_http;
 mod real_claude_question;

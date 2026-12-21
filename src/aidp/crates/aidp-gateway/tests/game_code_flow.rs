@@ -1162,3 +1162,102 @@ fn review_entry_prepares_the_worktree_then_reviews_without_implementing() {
     assert_eq!(world.mock_labels("GH-1"), ["aidp:to-test"]);
     world.finish();
 }
+
+const TICKET_KEY: &str = "GH-1";
+const TICKET_BRANCH: &str = "feat/GH-1";
+const OTHER_BRANCH: &str = "feat/GH-2";
+const OTHER_PR_NUMBER: u64 = 8;
+const LOCAL_FILE: &str = "local.txt";
+const NOT_PUSHED: &str = "PR worktree fix is not pushed";
+
+fn git(directory: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+impl World {
+    /// The PR worktree of `number`, on the new branch `branch` pushed to origin.
+    fn pr_worktree(&self, number: u64, branch: &str) -> PathBuf {
+        let project = &self.cli.project;
+        let repo = aidp_core::vault::repo_segment(project);
+        let path = aidp_gateway::worktrees::pr_worktree_path(&self.vault, &repo, number);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let path_text = path.to_str().unwrap();
+        git(project, &["worktree", "add", "-b", branch, path_text]);
+        git(&path, &["push", "origin", branch]);
+        path
+    }
+}
+
+fn head_name(directory: &Path) -> String {
+    git(directory, &["rev-parse", "--abbrev-ref", "HEAD"])
+}
+
+fn passing_script() -> Script {
+    Script {
+        reviews: vec!["APPROVE"],
+        tests: vec![true],
+        hold: None,
+    }
+}
+
+#[test]
+fn a_clean_pushed_pr_worktree_releases_the_branch_before_the_checkout() {
+    let world = world("release-clean", passing_script(), &[TICKET_KEY]);
+    let held = world.pr_worktree(PR_NUMBER, TICKET_BRANCH);
+    let other = world.pr_worktree(OTHER_PR_NUMBER, OTHER_BRANCH);
+
+    world.start_test(TICKET_KEY);
+    world.wait_gate(TICKET_KEY);
+
+    assert_eq!(head_name(&held), "HEAD");
+    assert_eq!(head_name(&other), OTHER_BRANCH);
+}
+
+fn refused_release(tag: &str, spoil: impl FnOnce(&Path)) {
+    let world = world(tag, passing_script(), &[TICKET_KEY]);
+    let held = world.pr_worktree(PR_NUMBER, TICKET_BRANCH);
+    spoil(&held);
+    let head = git(&held, &["rev-parse", "HEAD"]);
+
+    world.start_test(TICKET_KEY);
+    let state = world.wait(
+        "the refused checkout",
+        |state| format!("{state:?}").contains(NOT_PUSHED),
+        TICKET_KEY,
+    );
+
+    assert!(format!("{state:?}").contains("PR-7"));
+    assert_eq!(head_name(&held), TICKET_BRANCH);
+    assert_eq!(git(&held, &["rev-parse", "HEAD"]), head);
+    assert!(!world
+        .cli
+        .verbs()
+        .contains(&format!("checkout:{TICKET_KEY}")));
+}
+
+#[test]
+fn a_modified_pr_worktree_keeps_the_branch_and_stops_the_checkout() {
+    refused_release("release-dirty", |held| {
+        std::fs::write(held.join(LOCAL_FILE), LOCAL_FILE).unwrap();
+    });
+}
+
+#[test]
+fn an_unpushed_pr_worktree_keeps_the_branch_and_stops_the_checkout() {
+    refused_release("release-ahead", |held| {
+        std::fs::write(held.join(LOCAL_FILE), LOCAL_FILE).unwrap();
+        git(held, &["add", "."]);
+        git(held, &["commit", "-m", LOCAL_FILE]);
+    });
+}
