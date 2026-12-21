@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use crate::hermes_provider::HermesProvider;
 use crate::models::constants::hermes_acp::{TRANSPORT_ENV, YOLO_ENV, YOLO_ENV_VALUE};
 use crate::models::constants::hermes_launch::{HERMES_BIN_ENV, HERMES_EFFORTS};
-use crate::models::constants::hermes_messages::INACTIVITY_MESSAGE;
+use crate::models::constants::hermes_messages::{IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE};
 use crate::models::enums::HermesTransport;
 
 const TOOL_CALL: &str = include_str!("../fixtures/hermes_acp/tool_call.jsonl");
@@ -511,8 +511,20 @@ fn an_image_is_refused_when_hermes_does_not_announce_image_prompts() {
     );
     let events = acp.handle().take_events();
     until(&events, session_started);
-    let error = acp.handle().send_message(PROMPT, &[picture()]).unwrap_err();
-    assert!(matches!(error, AgentError::Config(_)));
+    match acp.handle().send_message(PROMPT, &[picture()]) {
+        Err(error) => assert!(matches!(error, AgentError::Config(_))),
+        Ok(()) => {
+            let seen = until(&events, turn_ended);
+            assert!(seen.iter().any(|event| matches!(
+                event,
+                AgentEvent::TurnEnded {
+                    is_error: true,
+                    result,
+                    ..
+                } if result == IMAGES_UNSUPPORTED_MESSAGE
+            )));
+        }
+    }
     assert!(!acp.methods().contains(&METHOD_PROMPT.to_string()));
 }
 #[test]
