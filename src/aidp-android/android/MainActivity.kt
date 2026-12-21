@@ -99,7 +99,7 @@ class MainActivity : TauriActivity() {
     })
   }
 
-  private fun schemeOf(url: String) = Uri.parse(url.trim()).scheme?.lowercase()
+  private fun schemeOf(url: String): String = Uri.parse(url.trim()).scheme?.lowercase() ?: ""
 
   private fun openOutside(url: String): Boolean {
     if (schemeOf(url) !in EXTERNAL_SCHEMES) return false
