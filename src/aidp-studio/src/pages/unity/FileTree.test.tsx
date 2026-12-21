@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { mockFetch, renderPage } from '../../test/render'
@@ -138,5 +139,79 @@ describe('FileTree', () => {
       />,
     )
     expect(screen.getByText('240 o')).toBeInTheDocument()
+  })
+
+  it('expands ancestor folders when selected is inside collapsed folders', async () => {
+    function Harness() {
+      const [sel, setSel] = useState(ITEMS[0]!.path)
+      return (
+        <>
+          <button type="button" onClick={() => setSel(ITEMS[2]!.path)}>
+            Select Spark
+          </button>
+          <FileTree
+            items={ITEMS}
+            storageKey="scenes-ldtk"
+            ariaLabel="Arbre selection"
+            selected={sel}
+          />
+        </>
+      )
+    }
+    renderPage(<Harness />)
+    expect(screen.getByRole('treeitem', { name: /Golem\.prefab/ })).toHaveAttribute('aria-selected', 'true')
+    expect(JSON.parse(window.localStorage.getItem('aidp.unity.tree.scenes-ldtk') ?? '[]')).toContain(
+      'Assets/_Project/Prefabs/Enemies',
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Select Spark' }))
+    expect(screen.getByRole('treeitem', { name: /Spark\.prefab/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('shows Aucun resultat when search matches nothing', async () => {
+    renderPage(
+      <FileTree
+        items={ITEMS}
+        storageKey="empty-test"
+        ariaLabel="Arbre vide"
+        searchPlaceholder="Rechercher"
+        emptyMessage="Aucun asset."
+      />,
+    )
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Recherche' }), 'zzzznotfound')
+    expect(screen.getByText('Aucun résultat')).toBeInTheDocument()
+  })
+
+  it('sorts table mode by clicking Taille/Nom headers and keeps custom label order', async () => {
+    const items = [
+      { path: 'Assets/z.asset', size: 10, label: 'Alpha' },
+      { path: 'Assets/a.asset', size: 500, label: 'Zeta' },
+    ]
+    renderPage(
+      <FileTree
+        items={items}
+        storageKey="sort-test"
+        ariaLabel="Arbre tri"
+        selected={items[0]!.path}
+        getBytes={(i) => i.size}
+        defaultSort={{ field: 'size', dir: 'desc' }}
+        columns={[
+          {
+            key: 'size',
+            label: 'Taille',
+            renderFile: (i) => `${i.size} o`,
+            renderFolder: (f) => `${f.bytes} o`,
+          },
+        ]}
+      />,
+    )
+    const files = () => screen.getAllByRole('treeitem').filter((el) => el.getAttribute('aria-expanded') === null)
+    expect(files().map((el) => el.getAttribute('data-tree-path'))).toEqual(['Assets/a.asset', 'Assets/z.asset'])
+
+    await userEvent.click(screen.getByRole('button', { name: /Taille/ }))
+    expect(files().map((el) => el.getAttribute('data-tree-path'))).toEqual(['Assets/z.asset', 'Assets/a.asset'])
+
+    await userEvent.click(screen.getByRole('button', { name: /Nom/ }))
+    expect(files().map((el) => el.getAttribute('data-tree-path'))).toEqual(['Assets/a.asset', 'Assets/z.asset'])
   })
 })

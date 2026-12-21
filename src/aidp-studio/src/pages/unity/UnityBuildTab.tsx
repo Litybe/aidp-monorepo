@@ -100,6 +100,7 @@ function HeavyAssets({ report }: { report: BuildReport }) {
         primaryHeader="Assets / dossiers"
         gridTemplateColumns="minmax(180px,1fr) 92px 84px auto"
         getBytes={(asset) => asset.size_bytes}
+        defaultSort={{ field: 'size', dir: 'desc' }}
         renderBadges={(asset) =>
           asset.is_unused ? (
             <span className="rounded-xs border border-line-strong px-1 text-[10px] text-ink-muted">Orphelin</span>

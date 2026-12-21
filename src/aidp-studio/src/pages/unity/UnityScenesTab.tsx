@@ -140,7 +140,12 @@ function Maps({ maps }: { maps: LdtkMap[] }) {
             <span className="text-[10px] text-ink-faint tabular-nums">{m.levels.length} r.</span>
           )}
         />
-        <LdtkView key={map.path} map={map} />
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <p className="truncate font-mono text-xs text-ink-muted" title={map.path}>
+            {map.path.split(/[\\/]/).pop() ?? map.path}
+          </p>
+          <LdtkView key={map.path} map={map} />
+        </div>
       </div>
     </section>
   )

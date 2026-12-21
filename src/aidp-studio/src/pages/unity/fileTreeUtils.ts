@@ -40,12 +40,62 @@ interface RawFolder<T extends TreeItem> {
   files: Array<{ name: string; path: string; item: T }>
 }
 
+export type TreeSortField = 'name' | 'size'
+export type TreeSortDir = 'asc' | 'desc'
+
+export interface TreeSort {
+  field: TreeSortField
+  dir: TreeSortDir
+}
+
+export interface BuildFileTreeOptions<T extends TreeItem> {
+  sort?: TreeSort | undefined
+  preserveFileOrder?: boolean | undefined
+  getLabel?: ((item: T) => string) | undefined
+}
+
 const STORAGE_PREFIX = 'aidp.unity.tree.'
 
 const cmpAlpha = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' })
 
 export function normalizeAssetPath(raw: string): string {
-  return raw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  return raw
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((part) => part.length > 0 && part !== '.')
+    .join('/')
+}
+
+function compareFolders<T extends TreeItem>(
+  a: TreeFolderNode<T>,
+  b: TreeFolderNode<T>,
+  sort?: TreeSort,
+): number {
+  if (sort?.field === 'size') {
+    const diff = sort.dir === 'desc' ? b.bytes - a.bytes : a.bytes - b.bytes
+    if (diff !== 0) return diff
+    return cmpAlpha(a.name, b.name)
+  }
+  const diff = cmpAlpha(a.name, b.name)
+  return sort?.dir === 'desc' ? -diff : diff
+}
+
+function compareFiles<T extends TreeItem>(
+  a: TreeFileNode<T>,
+  b: TreeFileNode<T>,
+  getBytes?: (item: T) => number,
+  options?: BuildFileTreeOptions<T>,
+): number {
+  if (options?.sort?.field === 'size' && getBytes) {
+    const diff = options.sort.dir === 'desc'
+      ? getBytes(b.item) - getBytes(a.item)
+      : getBytes(a.item) - getBytes(b.item)
+    if (diff !== 0) return diff
+    return cmpAlpha(a.name, b.name)
+  }
+  if (options?.preserveFileOrder && !options.sort) return 0
+  const diff = cmpAlpha(a.name, b.name)
+  return options?.sort?.dir === 'desc' ? -diff : diff
 }
 
 function makeRawFolder<T extends TreeItem>(name: string, path: string): RawFolder<T> {
@@ -55,6 +105,7 @@ function makeRawFolder<T extends TreeItem>(name: string, path: string): RawFolde
 function finalizeFolder<T extends TreeItem>(
   raw: RawFolder<T>,
   getBytes?: (item: T) => number,
+  options?: BuildFileTreeOptions<T>,
 ): TreeFolderNode<T> {
   let current = raw
   const segments = [raw.name]
@@ -65,19 +116,19 @@ function finalizeFolder<T extends TreeItem>(
     segments.push(current.name)
   }
   const folderNodes = [...current.folders.values()]
-    .sort((a, b) => cmpAlpha(a.name, b.name))
-    .map((sub) => finalizeFolder(sub, getBytes))
-  const fileNodes: TreeFileNode<T>[] = [...current.files]
-    .sort((a, b) => cmpAlpha(a.name, b.name))
+    .map((sub) => finalizeFolder(sub, getBytes, options))
+    .sort((a, b) => compareFolders(a, b, options?.sort))
+  const fileNodes: TreeFileNode<T>[] = current.files
     .map((file) => ({
-      kind: 'file',
+      kind: 'file' as const,
       path: file.path,
       name: file.name,
-      label: file.name,
+      label: options?.getLabel ? options.getLabel(file.item) : file.name,
       item: file.item,
       depth: 0,
       parentPath: null,
     }))
+    .sort((a, b) => compareFiles(a, b, getBytes, options))
   const children: TreeNode<T>[] = [...folderNodes, ...fileNodes]
   let fileCount = fileNodes.length
   let bytes = fileNodes.reduce((sum, file) => sum + (getBytes ? getBytes(file.item) : 0), 0)
@@ -113,12 +164,16 @@ function assignHierarchy<T extends TreeItem>(
 export function buildFileTree<T extends TreeItem>(
   items: readonly T[],
   getBytes?: (item: T) => number,
+  options?: BuildFileTreeOptions<T>,
 ): TreeNode<T>[] {
   const root = makeRawFolder<T>('', '')
+  const seen = new Set<string>()
   for (const item of items) {
+    if (/[\\/]+$/.test(item.path)) continue
     const norm = normalizeAssetPath(item.path)
-    const parts = norm.split('/').filter(Boolean)
-    if (parts.length === 0) continue
+    if (!norm || seen.has(norm)) continue
+    seen.add(norm)
+    const parts = norm.split('/')
     let folder = root
     for (let i = 0; i < parts.length - 1; i++) {
       const part = parts[i] ?? ''
@@ -134,22 +189,42 @@ export function buildFileTree<T extends TreeItem>(
     folder.files.push({ name: fileName, path: norm, item })
   }
   const folderNodes = [...root.folders.values()]
-    .sort((a, b) => cmpAlpha(a.name, b.name))
-    .map((sub) => finalizeFolder(sub, getBytes))
-  const fileNodes: TreeFileNode<T>[] = [...root.files]
-    .sort((a, b) => cmpAlpha(a.name, b.name))
+    .map((sub) => finalizeFolder(sub, getBytes, options))
+    .sort((a, b) => compareFolders(a, b, options?.sort))
+  const fileNodes: TreeFileNode<T>[] = root.files
     .map((file) => ({
-      kind: 'file',
+      kind: 'file' as const,
       path: file.path,
       name: file.name,
-      label: file.name,
+      label: options?.getLabel ? options.getLabel(file.item) : file.name,
       item: file.item,
       depth: 0,
       parentPath: null,
     }))
+    .sort((a, b) => compareFiles(a, b, getBytes, options))
   const nodes: TreeNode<T>[] = [...folderNodes, ...fileNodes]
   assignHierarchy(nodes, 0, null)
   return nodes
+}
+
+export function findAncestorFolderPaths<T extends TreeItem>(
+  nodes: readonly TreeNode<T>[],
+  targetPath: string,
+): string[] {
+  const norm = normalizeAssetPath(targetPath)
+  if (!norm) return []
+  const walk = (list: readonly TreeNode<T>[], trail: string[]): string[] | null => {
+    for (const node of list) {
+      if (node.kind === 'file') {
+        if (node.path === norm) return trail
+      } else {
+        const found = walk(node.children, [...trail, node.path])
+        if (found) return found
+      }
+    }
+    return null
+  }
+  return walk(nodes, []) ?? []
 }
 
 export function collectFolderPaths<T extends TreeItem>(nodes: readonly TreeNode<T>[]): string[] {
