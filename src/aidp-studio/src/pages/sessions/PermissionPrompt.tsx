@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { apiPost, routes, useApiAction } from '../../api/actions'
 import { FeedbackLine } from '../../components/ActionControls'
 import { SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
-import { ALLOW, DENY } from './permission'
+import { ALLOW, DENY, REPLY_SENT_LABEL, useSessionReply } from './permission'
 
 /** The fields of a tool input that say best what the tool will do, in this order: the first one present leads the prompt. */
 const PERMISSION_FIELDS = ['command', 'file_path', 'path', 'url', 'pattern', 'query'] as const
@@ -157,8 +156,8 @@ const folds = (text: string, limit: number): boolean => {
  * count when it has several), every other field under its name. Blank runs and invisible characters show as markers, long
  * fields fold behind « Tout afficher ». « Refuser » and « Autoriser » share the width when the dock is narrow.
  */
-export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
-  const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
+export function PermissionPrompt({ sessionId, toolUseId, question, detail }: { sessionId: string; toolUseId?: string | undefined; question: string; detail: string }) {
+  const reply = useSessionReply(sessionId, toolUseId)
   const [open, setOpen] = useState(false)
   const request = permissionRequest(detail)
   const { main, fields } = request
@@ -195,14 +194,14 @@ export function PermissionPrompt({ sessionId, question, detail }: { sessionId: s
         </button>
       ) : null}
       <div className="flex gap-2 @max-md:*:flex-1 @md:justify-end">
-        <button type="button" className={`${SBTN_SECONDARY} pointer-coarse:min-h-11`} disabled={reply.feedback.pending} onClick={() => reply.run(DENY)}>
+        <button type="button" className={`${SBTN_SECONDARY} pointer-coarse:min-h-11`} disabled={reply.locked} onClick={() => reply.run({ answers: { [question]: { answer: DENY } } })}>
           Refuser
         </button>
-        <button type="button" className={`${SBTN_PRIMARY} pointer-coarse:min-h-11`} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>
+        <button type="button" className={`${SBTN_PRIMARY} pointer-coarse:min-h-11`} disabled={reply.locked} onClick={() => reply.run({ answers: { [question]: { answer: ALLOW } } })}>
           Autoriser
         </button>
       </div>
-      <FeedbackLine feedback={reply.feedback} />
+      <FeedbackLine feedback={reply.feedback} doneLabel={REPLY_SENT_LABEL} keepDone />
     </section>
   )
 }

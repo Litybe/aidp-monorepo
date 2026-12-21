@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { authFetch } from '../../api/auth'
 import { apiBase } from '../../api/base'
+import { backoffDelay } from '../../realtime/events'
 import type { StreamLine, StreamLineKind, ToolCall, ToolRole } from '../../api/types'
 import { Ring } from '../../lib/ring'
 import { documentVisibility } from '../../lib/visibility'
@@ -388,8 +389,8 @@ const FLUSH_MS = 300
 
 /**
  * Follows `GET /api/sessions/:id/stream` (SSE read with an authenticated `fetch`). Lines go into a bounded ring and reach React at
- * most every 300 ms; a hidden tab closes the stream (no work in the background) and a visible
- * tab reopens it (the daemon replays what was recorded). No reconnect loop on error.
+ * most every 300 ms; a hidden tab closes the stream and a visible tab reopens it. Drops reconnect with backoff until a `done`
+ * line arrives; 4xx responses mark the stream `unavailable` without retrying.
  */
 export function useSessionStream(sessionId: string | null, enabled: boolean): StreamState {
   const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, turnEnded: false, model: null, effort: null, skills: [], agents: 0, status: 'idle' })
@@ -398,8 +399,13 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     if (!enabled || sessionId === null) return undefined
     let controller: AbortController | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
     let status: StreamState['status'] = 'open'
     let buffer = new StreamBuffer()
+    let displayed: StreamLine[] = []
+    let reconnecting = false
+    let finished = false
+    let attempts = 0
     let lastEventAt: number | null = null
     let lastKind: StreamLineKind | null = null
     let turnEnded = false
@@ -410,14 +416,32 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
 
     const publish = () => {
       timer = null
-      setState({ lines: buffer.snapshot(), lastEventAt, lastKind, turnEnded, model, effort, skills: [...skills], agents, status })
+      const lines = reconnecting && buffer.total < displayed.length ? displayed : buffer.snapshot()
+      if (lines !== displayed) displayed = lines
+      setState({ lines, lastEventAt, lastKind, turnEnded, model, effort, skills: [...skills], agents, status })
     }
     const schedule = () => {
       timer ??= setTimeout(publish, FLUSH_MS)
     }
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer)
+        retryTimer = null
+      }
+    }
     const close = () => {
       controller?.abort()
       controller = null
+    }
+    const scheduleReconnect = () => {
+      if (finished) return
+      attempts += 1
+      if (documentVisibility.isHidden()) return
+      clearRetry()
+      retryTimer = setTimeout(() => {
+        retryTimer = null
+        if (!finished && !documentVisibility.isHidden()) open(displayed.length > 0)
+      }, backoffDelay(attempts))
     }
     const handle = (raw: string) => {
       try {
@@ -426,6 +450,7 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
         lastEventAt = lastEventAt === null ? at : Math.max(lastEventAt, at)
         const lines = linesOfEvent(data).map((line) => ({ ...line, at }))
         buffer.push(lines)
+        if (buffer.total > displayed.length) attempts = 0
         const outcome = resultOfEvent(data)
         if (outcome) buffer.attach(outcome.id, outcome.result)
         const reply = replyOfEvent(data)
@@ -440,8 +465,13 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
         if (lines.length > 0) turnEnded = lastKind === 'result' || lastKind === 'done'
         if (asRecord(asRecord(data)?.['event'])?.['kind'] === 'turn_end') turnEnded = true
         if (lines.some((line) => line.kind === 'done')) {
+          finished = true
+          reconnecting = false
           status = 'ended'
+          clearRetry()
           close()
+        } else if (reconnecting && buffer.total >= displayed.length) {
+          reconnecting = false
         }
       } catch {
         return
@@ -450,10 +480,19 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     }
     // `fetch` rather than `EventSource`: only `fetch` can send the `Authorization` header (the token never goes in the URL).
     const read = async (current: AbortController) => {
-      const fail = () => {
+      const fail = (unavailable: boolean) => {
         if (current.signal.aborted) return
-        status = buffer.total > 0 ? 'ended' : 'unavailable'
         close()
+        if (unavailable) {
+          finished = true
+          reconnecting = false
+          status = 'unavailable'
+          clearRetry()
+          schedule()
+          return
+        }
+        reconnecting = displayed.length > 0
+        scheduleReconnect()
         schedule()
       }
       try {
@@ -461,29 +500,36 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
           headers: { Accept: 'text/event-stream' },
           signal: current.signal,
         })
-        if (!response.ok || !response.body) return fail()
+        if (!response.ok || !response.body) {
+          const clientError = response.status >= 400 && response.status < 500
+          return fail(clientError)
+        }
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
         const parser = new SseParser()
         for (;;) {
           const { done, value } = await reader.read()
-          if (done) return fail()
+          if (done) return fail(false)
           if (current.signal.aborted) return
           for (const raw of parser.push(decoder.decode(value, { stream: true }))) handle(raw)
         }
       } catch {
-        fail()
+        fail(false)
       }
     }
-    const open = () => {
+    const open = (keepDisplayed = false) => {
+      reconnecting = keepDisplayed
       buffer = new StreamBuffer()
-      lastEventAt = null
-      lastKind = null
-      turnEnded = false
-      model = null
-      effort = null
       skills = new Set()
       agents = 0
+      if (!keepDisplayed) {
+        displayed = []
+        lastEventAt = null
+        lastKind = null
+        turnEnded = false
+        model = null
+        effort = null
+      }
       status = 'open'
       controller = new AbortController()
       void read(controller)
@@ -491,15 +537,18 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     }
     const onHidden = (hidden: boolean) => {
       if (hidden) {
+        clearRetry()
         close()
-      } else if (controller === null && status === 'open') {
-        open()
+      } else if (!finished && controller === null && retryTimer === null) {
+        open(displayed.length > 0)
       }
     }
-    if (!documentVisibility.isHidden()) open()
+    if (!documentVisibility.isHidden()) open(false)
     const unsubscribe = documentVisibility.subscribe(onHidden)
     return () => {
+      finished = true
       unsubscribe()
+      clearRetry()
       close()
       if (timer !== null) clearTimeout(timer)
     }

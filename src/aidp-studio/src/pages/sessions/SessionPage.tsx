@@ -29,7 +29,6 @@ import { groupByParent, imagesByTool, useSessionStream } from '../issue/stream'
 import { ModelEffortPicker } from './ModelEffortPicker'
 import { useDaemonTerminals } from '../../api/terminals'
 import { SessionTerminal } from './SessionTerminal'
-import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
 import { isReadOnlyTool } from './toolView'
@@ -186,7 +185,6 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
 function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
-  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const replyable = canReply(status)
   const mobile = useIsMobile()
@@ -232,8 +230,6 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
   const changeModel = (patch: { model?: string; effort?: string }) => {
     apiPost<{ sessionId?: string }>(routes.sessionModel(sessionId), patch)
       .then((res) => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
-        void queryClient.invalidateQueries({ queryKey: f1Keys.session(sessionId) })
         if (res.sessionId && res.sessionId !== sessionId) {
           if (onSwitchSession) onSwitchSession(res.sessionId)
           else return navigate({ to: '/sessions/$id', params: { id: res.sessionId } })
@@ -733,11 +729,10 @@ export function SessionConversation({
     }),
   )
   const queryClient = useQueryClient()
-  const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
+  const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)))
   const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(id)))
   const fork = useApiAction((turn: number) =>
     apiPost<ForkSessionResponse>(routes.sessionFork(id), { turn }).then((next) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
       if (onSwitchSession) onSwitchSession(next.id)
       else return navigate({ to: '/sessions/$id', params: { id: next.id } })
     }),
@@ -747,8 +742,6 @@ export function SessionConversation({
       mode: 'build',
       prompt: 'Plan validé. Implémente le plan proposé.',
     }).then((next) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
-      void queryClient.invalidateQueries({ queryKey: f1Keys.session(id) })
       if (next.sessionId !== id) {
         if (onSwitchSession) onSwitchSession(next.sessionId)
         else return navigate({ to: '/sessions/$id', params: { id: next.sessionId } })
@@ -1029,9 +1022,9 @@ export function SessionConversation({
       </div>
       <div className={`${COLUMN} shrink-0 space-y-2 empty:hidden`}>
         {permission ? (
-          <PermissionPrompt sessionId={id} question={permission.question} detail={permission.detail} />
+          <PermissionPrompt key={session.pendingQuestion?.toolUseId} sessionId={id} toolUseId={session.pendingQuestion?.toolUseId} question={permission.question} detail={permission.detail} />
         ) : questions ? (
-          <QuestionForm sessionId={id} questions={questions} />
+          <QuestionForm key={session.pendingQuestion?.toolUseId} sessionId={id} toolUseId={session.pendingQuestion?.toolUseId} questions={questions} />
         ) : null}
         {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
         {isPlanMode && proposedPlan && !busy ? (

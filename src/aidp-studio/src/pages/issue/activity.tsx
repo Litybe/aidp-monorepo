@@ -215,7 +215,7 @@ export function SessionCard({ session, activity, current }: { session: SessionRe
       ) : null}
       {activity.unavailable ? <p className="text-xs text-ink-faint">Session indisponible (run natif ou route absente).</p> : null}
       {info?.pendingQuestion ? (
-        <QuestionForm sessionId={info.id} questions={info.pendingQuestion.questions} />
+        <QuestionForm key={info.pendingQuestion.toolUseId} sessionId={info.id} toolUseId={info.pendingQuestion.toolUseId} questions={info.pendingQuestion.questions} />
       ) : activity.awaitingReply ? (
         <ReplyBox sessionId={info?.id ?? session.id} />
       ) : null}

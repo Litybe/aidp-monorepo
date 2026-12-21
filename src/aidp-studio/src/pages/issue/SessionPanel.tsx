@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useSession } from '../../api/f1queries'
 import type { AskQuestion } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
 import { BUTTON_SOFT } from '../../components/ui/classes'
+import { REPLY_SENT_LABEL, useSessionReply } from '../sessions/permission'
 import { questionSummary } from '../sessions/QuestionLine'
 import { useSessionStream } from './stream'
 
@@ -49,16 +49,18 @@ const isTyping = (target: EventTarget): boolean =>
  */
 export function QuestionForm({
   sessionId,
+  toolUseId,
   questions,
 }: {
   sessionId: string
+  toolUseId?: string | undefined
   questions: readonly AskQuestion[]
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [index, setIndex] = useState(0)
   const shown = useRef<HTMLFieldSetElement>(null)
   const advanced = useRef(false)
-  const reply = useApiAction((body: unknown) => apiPost(routes.sessionReply(sessionId), body))
+  const reply = useSessionReply(sessionId, toolUseId)
   const many = questions.length > 1
   const at = Math.min(index, questions.length - 1)
   const answered = (question: AskQuestion, from: Record<string, string> = answers) => (from[question.question] ?? '').trim() !== ''
@@ -167,14 +169,14 @@ export function QuestionForm({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="submit"
-          disabled={missing > 0 || reply.feedback.pending}
+          disabled={missing > 0 || reply.locked}
           className={`${BUTTON_SOFT} min-h-11`}
         >
           Répondre
         </button>
         {many && missing > 0 ? <span className="text-xs text-ink-faint">{`${missing} sans réponse`}</span> : null}
       </div>
-      <FeedbackLine feedback={reply.feedback} />
+      <FeedbackLine feedback={reply.feedback} doneLabel={REPLY_SENT_LABEL} keepDone />
     </form>
   )
 }
@@ -187,7 +189,7 @@ export function SessionPanel({ sessionId }: { sessionId: string | null }) {
   const question = info.data?.pendingQuestion
   return (
     <div className="space-y-2">
-      {question ? <QuestionForm sessionId={sessionId} questions={question.questions} /> : null}
+      {question ? <QuestionForm key={question.toolUseId} sessionId={sessionId} toolUseId={question.toolUseId} questions={question.questions} /> : null}
       {info.isError ? (
         <p className="text-xs text-ink-faint">Session indisponible (run natif ou route absente).</p>
       ) : null}
