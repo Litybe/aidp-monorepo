@@ -38,8 +38,8 @@ export function LinkChip({ refLink }: { refLink: RefLink }) {
   }
   const where = refLink.kind === 'linear' ? refLink.workspace : `${refLink.owner}/${refLink.repo}`
   return (
-    <span className="relative inline-block" onMouseEnter={show} onMouseLeave={() => setOpen(false)}>
-      <a href={refLink.url} target="_blank" rel="noreferrer noopener" onFocus={show} onBlur={() => setOpen(false)} className="inline-flex items-center gap-1 rounded-sm border border-line bg-raised px-1.5 py-0.5 font-mono text-xs text-ink hover:border-accent">
+    <span className="relative inline-block max-w-full align-bottom" onMouseEnter={show} onMouseLeave={() => setOpen(false)}>
+      <a href={refLink.url} target="_blank" rel="noreferrer noopener" onFocus={show} onBlur={() => setOpen(false)} title={refLink.label} className="inline-flex max-w-full items-center gap-1 truncate rounded-sm border border-line bg-raised px-1.5 py-0.5 font-mono text-xs text-ink hover:border-accent">
         {refLink.label}
       </a>
       {open ? (

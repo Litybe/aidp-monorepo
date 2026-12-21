@@ -520,6 +520,9 @@ impl SessionManager {
                     _ => bail!(QUEUED_SESSION_GONE),
                 }
             }
+            if resuming.is_some() {
+                let _ = self.transition_best_effort(&id, SessionEvent::TurnEnded, |_| {});
+            }
         }
         rec.status = SessionStatus::Running;
         let (events, control) = handle.split();

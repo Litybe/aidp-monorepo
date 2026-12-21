@@ -4,6 +4,14 @@ use super::CommandOutput;
 use crate::args::unity::UnityOp;
 use crate::ctx::Ctx;
 use aidp_core::ExitStatus;
+use aidp_unity::inspect::{
+    inspect_anim, inspect_animator_with_index, inspect_audio, inspect_build_with_index,
+    inspect_dependencies, inspect_health, inspect_palette_with_index, inspect_prefab,
+    inspect_scenes_with_index, inspect_scriptable_table_with_index, inspect_sprites,
+    list_animators_with_index, list_anims, list_prefabs, list_scriptable_types_with_index,
+    parse_palette_colors, patch_prefab, patch_scriptable, PaletteOptions, PrefabFieldPatch,
+    ProjectIndex,
+};
 use aidp_unity::{
     ensure_ready, run_tests, sync_project, TestRunRequest, UnityReadyRequest, UnitySyncMode,
     UnitySyncRequest,
@@ -47,6 +55,129 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             let report = ensure_ready(&request)?;
             Ok(verdict(serde_json::to_string(&report)?, report.ok))
         }
+        UnityOp::Health { project } => json(&inspect_health(&ctx.absolute(&project))?),
+        UnityOp::Deps { project, path } => {
+            json(&inspect_dependencies(&ctx.absolute(&project), &path)?)
+        }
+        UnityOp::Sprites { project } => json(&inspect_sprites(&ctx.absolute(&project))?),
+        UnityOp::Audio { project } => json(&inspect_audio(&ctx.absolute(&project))?),
+        UnityOp::Prefabs { project } => {
+            let root = ctx.absolute(&project);
+            json(&list_prefabs(&root, &ProjectIndex::build(&root)?))
+        }
+        UnityOp::Prefab { project, path } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_prefab(&root, &ProjectIndex::build(&root)?, &path)?)
+        }
+        UnityOp::PrefabPatch {
+            project,
+            path,
+            file_id,
+            property,
+            value,
+            patches_json,
+            dry_run,
+        } => {
+            let patches = patches_of(file_id, property, value, patches_json)?;
+            json(&patch_prefab(
+                &ctx.absolute(&project),
+                &path,
+                &patches,
+                dry_run,
+            )?)
+        }
+        UnityOp::Anims { project } => {
+            let root = ctx.absolute(&project);
+            json(&list_anims(&root, &ProjectIndex::build(&root)?))
+        }
+        UnityOp::Anim { project, path } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_anim(&root, &ProjectIndex::build(&root)?, &path)?)
+        }
+        UnityOp::Animators { project } => {
+            let root = ctx.absolute(&project);
+            json(&list_animators_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+            ))
+        }
+        UnityOp::Animator { project, path } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_animator_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+                &path,
+            )?)
+        }
+        UnityOp::Scriptables { project } => {
+            let root = ctx.absolute(&project);
+            json(&list_scriptable_types_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+            ))
+        }
+        UnityOp::ScriptableTable { project, script } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_scriptable_table_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+                &script,
+            )?)
+        }
+        UnityOp::ScriptablePatch {
+            project,
+            path,
+            file_id,
+            property,
+            value,
+            patches_json,
+            dry_run,
+        } => {
+            let patches = patches_of(file_id, property, value, patches_json)?;
+            json(&patch_scriptable(
+                &ctx.absolute(&project),
+                &path,
+                &patches,
+                dry_run,
+            )?)
+        }
+        UnityOp::Scenes { project } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_scenes_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+            )?)
+        }
+        UnityOp::Palette {
+            project,
+            palette,
+            palette_file,
+            tolerance,
+        } => {
+            let root = ctx.absolute(&project);
+            let options = PaletteOptions {
+                custom_palette: palette
+                    .as_deref()
+                    .map(parse_palette_colors)
+                    .transpose()?
+                    .filter(|colors| !colors.is_empty()),
+                palette_file,
+                tolerance,
+                ..PaletteOptions::default()
+            };
+            json(&inspect_palette_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+                &options,
+            )?)
+        }
+        UnityOp::Build { project } => {
+            let root = ctx.absolute(&project);
+            json(&inspect_build_with_index(
+                &root,
+                &ProjectIndex::build(&root)?,
+            )?)
+        }
         UnityOp::Sync {
             project,
             target_ref,
@@ -73,6 +204,27 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             Ok(verdict(serde_json::to_string(&report)?, report.passed))
         }
     }
+}
+
+fn patches_of(
+    file_id: Option<String>,
+    property: Option<String>,
+    value: Option<String>,
+    patches_json: Option<String>,
+) -> anyhow::Result<Vec<PrefabFieldPatch>> {
+    match (file_id, property, value, patches_json) {
+        (_, _, _, Some(raw)) => Ok(serde_json::from_str(&raw)?),
+        (Some(file_id), Some(property_path), Some(value), None) => Ok(vec![PrefabFieldPatch {
+            file_id,
+            property_path,
+            value,
+        }]),
+        _ => anyhow::bail!("pass --file-id, --property and --value, or --patches-json"),
+    }
+}
+
+fn json(value: &impl serde::Serialize) -> anyhow::Result<CommandOutput> {
+    Ok(CommandOutput::text(serde_json::to_string(value)?))
 }
 
 /// The JSON on stdout, and exit 1 when the verdict is not ok.

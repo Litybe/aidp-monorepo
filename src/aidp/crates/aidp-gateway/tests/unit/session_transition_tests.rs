@@ -306,6 +306,26 @@ fn exit_while_waiting_ends_without_pending_question() {
     assert_invariant(&manager, &id);
 }
 
+/// A turn end idles the session, a message wakes it, a question and an exit work from idle.
+#[test]
+fn turn_end_idles_and_a_message_wakes_the_session() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let live = idle_live();
+    lock(&manager.live).insert(id.clone(), live.clone());
+    manager.transition_best_effort(&id, SessionEvent::TurnEnded, |_| {});
+    assert_eq!(status_of(&manager, &id), SessionStatus::Idle);
+    manager.transition_best_effort(&id, SessionEvent::MessageSent, |_| {});
+    assert_eq!(status_of(&manager, &id), SessionStatus::Running);
+    manager.transition_best_effort(&id, SessionEvent::TurnEnded, |_| {});
+    assert!(manager.ask_question(&id, question()));
+    assert_eq!(status_of(&manager, &id), SessionStatus::WaitingUser);
+    manager.clear_question(&id);
+    manager.transition_best_effort(&id, SessionEvent::TurnEnded, |_| {});
+    manager.finish(&id, &live, Some(0), false);
+    assert_eq!(status_of(&manager, &id), SessionStatus::Done);
+}
+
 /// A cancel while waiting goes cancelling then cancelled; a question while cancelling is refused.
 #[test]
 fn cancel_while_waiting_goes_cancelling_then_cancelled() {

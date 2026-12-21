@@ -1,12 +1,12 @@
 import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useSessionFileText } from '../../api/f1queries'
 import { OpenLocalFileContext, SessionIdContext } from '../issue/markdown'
+import { CARD_ACTION, CARD_BODY, ChatCard } from './ChatCard'
 
 const HTML_FILE = /\.(html|htm)$/i
 const MIN_H = 40
 const MAX_H = 1200
 export const CHAT_INSERT_EVENT = 'aidp:chat-insert'
-const BTN = 'rounded-sm border border-line px-1.5 py-0.5 text-xs pointer-coarse:min-h-11'
 
 /** The page of a `::preview`: theme variables, then `window.hermes.send` and a height report to the parent. */
 export function buildPreviewSrcDoc(html: string, id: string, themeVars: Record<string, string>): string {
@@ -46,24 +46,33 @@ export function InlinePreview({ file }: { file: string }) {
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [widgetId])
-  const openBtn = open ? <button type="button" className={`${BTN} text-ink-muted hover:text-ink`} onClick={() => open(file)}>{sessionId && HTML_FILE.test(file) ? 'Panneau' : 'Ouvrir'}</button> : null
+  const openBtn = open ? <button type="button" className={CARD_ACTION} onClick={() => open(file)}>{sessionId && HTML_FILE.test(file) ? 'Panneau' : 'Ouvrir'}</button> : null
   if (!sessionId || !HTML_FILE.test(file)) {
-    return <div className="my-2 flex items-center gap-2 rounded-card border border-line bg-card p-2 text-sm"><span className="min-w-0 flex-1 truncate font-mono text-xs">{name}</span>{openBtn}</div>
+    return <ChatCard family="file" icon="doc" title={name} hint={file} meta="Fichier" actions={openBtn} />
   }
   return (
-    <div className="my-2 overflow-hidden rounded-card border border-line bg-card">
-      <div className="flex items-center gap-1 border-b border-line px-2 py-1">
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-muted" title={file}>{name}</span>
-        {(['preview', 'source'] as const).map((id) => (
-          <button key={id} type="button" aria-pressed={view === id} className={`${BTN} ${view === id ? 'text-accent' : 'text-ink-muted hover:text-ink'}`} onClick={() => setView(id)}>{id === 'preview' ? 'Aperçu' : 'Source'}</button>
-        ))}
-        {openBtn}
+    <ChatCard
+      family="file"
+      icon="doc"
+      title={name}
+      hint={file}
+      meta="Aperçu HTML"
+      actions={
+        <>
+          {(['preview', 'source'] as const).map((id) => (
+            <button key={id} type="button" aria-pressed={view === id} className={CARD_ACTION} onClick={() => setView(id)}>{id === 'preview' ? 'Aperçu' : 'Source'}</button>
+          ))}
+          {openBtn}
+        </>
+      }
+    >
+      <div className={CARD_BODY}>
+        {text.isPending ? <p className="m-0 p-3 text-xs text-ink-faint">Chargement…</p> : text.isError ? <p role="alert" className="m-0 p-3 text-xs text-ink-muted">Fichier introuvable.</p> : view === 'preview' ? (
+          <iframe ref={ref} sandbox="allow-scripts" srcDoc={srcDoc} style={{ height }} className="block w-full border-0" title={name} />
+        ) : (
+          <pre className="m-0 max-h-96 overflow-auto p-3 font-mono text-xs whitespace-pre-wrap text-ink-soft">{text.data}</pre>
+        )}
       </div>
-      {text.isPending ? <p className="p-3 text-xs text-ink-faint">Chargement…</p> : text.isError ? <p role="alert" className="p-3 text-xs text-ink-muted">Fichier introuvable.</p> : view === 'preview' ? (
-        <iframe ref={ref} sandbox="allow-scripts" srcDoc={srcDoc} style={{ height }} className="w-full border-0" title={name} />
-      ) : (
-        <pre className="m-0 max-h-96 overflow-auto p-3 font-mono text-xs whitespace-pre-wrap text-ink-soft">{text.data}</pre>
-      )}
-    </div>
+    </ChatCard>
   )
 }

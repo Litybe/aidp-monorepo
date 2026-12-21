@@ -13,6 +13,8 @@ pub enum SessionEvent {
     DaemonRestarted { resumable: bool },
     LaunchFailed,
     TurnCompleted,
+    TurnEnded,
+    MessageSent,
 }
 
 impl SessionEvent {
@@ -28,6 +30,8 @@ impl SessionEvent {
             SessionEvent::DaemonRestarted { .. } => "daemon_restarted",
             SessionEvent::LaunchFailed => "launch_failed",
             SessionEvent::TurnCompleted => "turn_completed",
+            SessionEvent::TurnEnded => "turn_ended",
+            SessionEvent::MessageSent => "message_sent",
         }
     }
 
@@ -43,6 +47,8 @@ impl SessionEvent {
             SessionEvent::DaemonRestarted { .. } => 7,
             SessionEvent::LaunchFailed => 8,
             SessionEvent::TurnCompleted => 9,
+            SessionEvent::TurnEnded => 10,
+            SessionEvent::MessageSent => 11,
         }
     }
 
@@ -58,6 +64,8 @@ impl SessionEvent {
             7 => Some("daemon_restarted"),
             8 => Some("launch_failed"),
             9 => Some("turn_completed"),
+            10 => Some("turn_ended"),
+            11 => Some("message_sent"),
             _ => None,
         }
     }

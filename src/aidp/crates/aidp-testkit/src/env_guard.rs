@@ -24,6 +24,12 @@ impl EnvGuard {
         EnvGuard::with(&[(key, Some(value))])
     }
 
+    /// Creates a guard that points `HOME` and `USERPROFILE` at `home`, so no test reads the developer's real `~/.aidp`.
+    pub fn home(home: &std::path::Path) -> EnvGuard {
+        let text = home.to_str().expect("utf-8 home path");
+        EnvGuard::with(&[("HOME", Some(text)), ("USERPROFILE", Some(text))])
+    }
+
     /// Creates a guard that unsets a single environment variable.
     pub fn unset(key: &str) -> EnvGuard {
         EnvGuard::with(&[(key, None)])

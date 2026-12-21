@@ -26,9 +26,9 @@ describe('daemon session events', () => {
     expect(linesOfEvent(recorded({ kind: 'question', questions: [{ question: 'Quel style ?' }] }))[0]?.text).toBe('Quel style ?')
     expect(kinds({ kind: 'turn_end', result: 'ok', isError: false })).toEqual([])
     expect(linesOfEvent(recorded({ kind: 'turn_end', result: 'boom', isError: true }))[0]?.text).toBe('Erreur : boom')
-    expect(linesOfEvent(recorded({ kind: 'error', message: 'envoi échoué' }))[0]).toEqual({ kind: 'result', text: 'Erreur : envoi échoué' })
-    expect(linesOfEvent(recorded({ kind: 'error', text: 'legacy' }))[0]).toEqual({ kind: 'result', text: 'Erreur : legacy' })
-    expect(linesOfEvent(recorded({ kind: 'error' }))[0]).toEqual({ kind: 'result', text: 'Erreur : erreur inconnue' })
+    expect(linesOfEvent(recorded({ kind: 'error', message: 'envoi échoué' }))[0]).toEqual({ kind: 'result', isError: true, text: 'Erreur : envoi échoué' })
+    expect(linesOfEvent(recorded({ kind: 'error', text: 'legacy' }))[0]).toEqual({ kind: 'result', isError: true, text: 'Erreur : legacy' })
+    expect(linesOfEvent(recorded({ kind: 'error' }))[0]).toEqual({ kind: 'result', isError: true, text: 'Erreur : erreur inconnue' })
     for (const kind of ['thinking', 'system', 'tool_result', 'raw', 'log', 'user_reply']) expect(kinds({ kind, text: 'x' })).toEqual([])
     expect(linesOfEvent({ type: 'done', status: 'done', exitCode: 0 })[0]?.kind).toBe('done')
   })
@@ -423,14 +423,20 @@ describe('SessionPage', () => {
 
 describe('session status helpers', () => {
   it('splits live from final, new statuses included', () => {
-    for (const status of ['starting', 'running', 'waiting_user', 'cancelling']) expect([status, isLive(status), isFinal(status)]).toEqual([status, true, false])
+    for (const status of ['starting', 'running', 'waiting_user', 'cancelling', 'idle']) expect([status, isLive(status), isFinal(status)]).toEqual([status, true, false])
     for (const status of ['done', 'failed', 'cancelled', 'orphaned']) expect([status, isLive(status), isFinal(status)]).toEqual([status, false, true])
     expect([isLive('queued'), isFinal('queued'), isLive(undefined)]).toEqual([false, false, false])
   })
 
   it('labels the new statuses', () => {
-    render(<>{['starting', 'waiting_user', 'cancelling'].map((status) => <SessionStatusPill key={status} status={status} />)}</>)
-    for (const label of ['Démarrage', 'En attente de réponse', 'Annulation…']) expect(screen.getByText(label)).toBeInTheDocument()
+    render(<>{['starting', 'waiting_user', 'cancelling', 'idle'].map((status) => <SessionStatusPill key={status} status={status} />)}</>)
+    for (const label of ['Démarrage', 'En attente de réponse', 'Annulation…', 'Inactif']) expect(screen.getByText(label)).toBeInTheDocument()
+  })
+
+  it('keeps an idle session in the active bucket, apart from « À répondre »', () => {
+    const chat = (id: string, status: string): SessionInfo => ({ id, status, startedAt: '2026-11-06T10:00:00Z' })
+    const items = buildSessionList([chat('a', 'idle'), chat('b', 'waiting_user')], [], new Map())
+    expect(Object.fromEntries(items.map((item) => [item.id, item.bucket]))).toEqual({ a: 'active', b: 'input' })
   })
 
   it('reads the new statuses in liveness', () => {

@@ -7,6 +7,24 @@ use std::time::{Duration, Instant};
 const URL: &str = "https://claude.ai/code/session_abc";
 const WAIT: Duration = Duration::from_secs(10);
 
+#[cfg(windows)]
+mod shell {
+    pub const PROGRAM: &str = "cmd";
+    pub const FLAG: &str = "/C";
+    pub const PAUSE: &str = "ping -n 31 127.0.0.1 >nul";
+    pub const FAIL: &str = "echo boom 1>&2 & exit 3";
+    pub const AND: &str = " & ";
+}
+
+#[cfg(not(windows))]
+mod shell {
+    pub const PROGRAM: &str = "sh";
+    pub const FLAG: &str = "-c";
+    pub const PAUSE: &str = "sleep 30";
+    pub const FAIL: &str = "echo boom >&2; exit 3";
+    pub const AND: &str = "; ";
+}
+
 fn project() -> Project {
     Project {
         id: "p1".into(),
@@ -33,7 +51,7 @@ impl AgentProvider for ScriptProvider {
 
     fn remote_control_command(&self, _name: &str, _work_dir: &str) -> Result<Command, AgentError> {
         let mut command = Command::new(self.program);
-        command.args(["-c", self.script]);
+        command.args([shell::FLAG, self.script]);
         Ok(command)
     }
 
@@ -75,7 +93,7 @@ fn manager_running(program: &'static str, script: &'static str) -> Manager {
 }
 
 fn manager(script: &'static str) -> Manager {
-    manager_running("sh", script)
+    manager_running(shell::PROGRAM, script)
 }
 
 fn wait_for(manager: &RemoteSessions, done: impl Fn(&RemoteSession) -> bool) -> RemoteSession {
@@ -91,7 +109,9 @@ fn wait_for(manager: &RemoteSessions, done: impl Fn(&RemoteSession) -> bool) -> 
 
 #[test]
 fn url_flips_starting_to_running_then_stop_removes_it() {
-    let manager = manager("echo https://claude.ai/code/session_abc; sleep 30");
+    let manager = manager(Box::leak(
+        format!("echo {URL}{}{}", shell::AND, shell::PAUSE).into_boxed_str(),
+    ));
     let created = manager.start(None);
     assert_eq!(created.name, "game");
     let running = wait_for(&manager, |s| s.status == RemoteSessionStatus::Running);
@@ -109,7 +129,7 @@ fn clean_exit_is_exited_and_nonzero_is_failed_with_output() {
     assert_eq!(done.name, "custom");
     assert!(done.ended_at.is_some());
 
-    let failed = manager("echo boom >&2; exit 3");
+    let failed = manager(shell::FAIL);
     failed.start(None);
     let done = wait_for(&failed, |s| s.status == RemoteSessionStatus::Failed);
     assert_eq!(done.error.as_deref(), Some("boom"));
@@ -129,7 +149,7 @@ fn spawn_error_is_a_failed_session() {
 
 #[test]
 fn list_is_newest_first() {
-    let manager = manager("sleep 30");
+    let manager = manager(shell::PAUSE);
     let first = manager.start(None);
     let second = manager.start(None);
     let ids: Vec<String> = manager.list().into_iter().map(|s| s.id).collect();
