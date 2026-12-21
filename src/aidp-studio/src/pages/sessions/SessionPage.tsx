@@ -14,12 +14,13 @@ import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
 import { Modal } from '../../components/run/Modal'
 import { appendText } from '../../components/useDictation'
-import { DROP_EVENT, quotePath } from '../../desk/native'
+import { DROP_EVENT, IN_APP_BROWSER_SCOPE, isApk, quotePath, setInAppBrowser } from '../../desk/native'
 import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { isLocalPath, Markdown, OpenLocalFileContext, renderInline, RunCommandContext, SessionBrowserContext, SessionIdContext, type SessionBrowser } from '../issue/markdown'
 import { localViewUrl } from './localView'
+import { SessionCwdContext } from './UnityChatCard'
 import { termAvailable } from '../terminals/deskTerm'
 import { runInSessionShell } from './sessionShell'
 import { ChatImage } from './ChatImage'
@@ -45,44 +46,22 @@ import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 import { showToast } from '../../lib/toast'
 import { base64Of, isImageFile, normalizeUrl, readDataUrl, refusalOf, textWithFiles, textWithLinks, withPending, type Attached, type Pending } from './composerFiles'
 import { providerName } from '../../lib/providerLabel'
+import { ALLOW, isPermissionQuestion } from './permission'
+import { QuestionLine } from './QuestionLine'
+import { ChatErrorLine } from './ChatCard'
+import { PermissionPrompt } from './PermissionPrompt'
 
-/** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
-const PERMISSION_QUESTION = /^Allow this .+ action\?$/
-const ALLOW = 'Allow'
-const DENY = 'Deny'
-/** The longest tool description (name and JSON input) shown in a permission prompt. */
-const PERMISSION_DETAIL_CHARS = 600
+/** The longest tool description (name and JSON input) a permission prompt reads; the prompt folds what is long. */
+const PERMISSION_DETAIL_CHARS = 64_000
 /** How long a sent message stays shown before the daemon echoes it; after that it is dropped. */
 const PENDING_GRACE_MS = 15_000
 
 /** The prompt of a tool permission, with what the tool wants to do; null for an `AskUserQuestion`. */
 export function permissionOf(questions: readonly AskQuestion[]): { question: string; detail: string } | null {
   const [only] = questions
-  if (questions.length !== 1 || !only || !PERMISSION_QUESTION.test(only.question)) return null
+  if (questions.length !== 1 || !only || !isPermissionQuestion(only.question)) return null
   const detail = only.options?.find((option) => option.label === ALLOW)?.description ?? ''
   return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
-}
-
-export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
-  const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
-  return (
-    <section className="space-y-2 rounded-md border border-accent bg-card p-3" aria-label="Demande d'autorisation">
-      <p className="flex items-center gap-2 text-sm font-medium text-ink">
-        <Icon name="shield" size={16} className="text-accent" />
-        L'agent demande l'autorisation d'utiliser un outil.
-      </p>
-      <pre className="max-h-32 overflow-auto rounded-sm border border-line bg-canvas px-2 py-1.5 font-mono text-xs leading-[18px] whitespace-pre-wrap text-ink">{detail}</pre>
-      <div className="flex gap-2">
-        <button type="button" className={SBTN_PRIMARY} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>
-          Autoriser
-        </button>
-        <button type="button" className={SBTN_SECONDARY} disabled={reply.feedback.pending} onClick={() => reply.run(DENY)}>
-          Refuser
-        </button>
-      </div>
-      <FeedbackLine feedback={reply.feedback} />
-    </section>
-  )
 }
 
 /** The conversation column: 1100 px at most, centred. */
@@ -160,9 +139,9 @@ const Message = memo(function Message({ line, sessionId, agent, kids, streaming 
       }
       return line.tool ? <ToolLine line={line} tool={line.tool} sessionId={sessionId} images={line.tool.id ? toolImages?.get(line.tool.id) : undefined} /> : <li className="truncate font-mono text-xs text-ink-muted">{`› ${line.text}`}</li>
     case 'question':
-      return <li className="text-xs text-accent">{`? ${line.text}`}</li>
+      return <QuestionLine line={line} />
     default:
-      return <li className="text-center text-xs text-ink-faint">{line.text}</li>
+      return line.isError ? <ChatErrorLine text={line.text} /> : <li className="text-center text-xs text-ink-faint">{line.text}</li>
   }
 })
 
@@ -842,6 +821,9 @@ export function SessionConversation({
     }),
     [absolutePath, showInBrowser, openLocalFile],
   )
+  // In the APK, web links of the page open in its browser tab (an overlay WebView): the WebView opens no new window.
+  const inAppBrowser = isApk() && !compact
+  useEffect(() => (inAppBrowser ? setInAppBrowser(sessionBrowser.open) : undefined), [inAppBrowser, sessionBrowser])
   const hasActivity = (activity.data?.total ?? 0) > 0
   useEffect(() => {
     if (!hasActivity) return
@@ -890,7 +872,8 @@ export function SessionConversation({
     <OpenLocalFileContext.Provider value={openLocalFile}>
     <SessionBrowserContext.Provider value={sessionBrowser}>
     <SessionIdContext.Provider value={id}>
-    <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
+    <SessionCwdContext.Provider value={cwd ?? null}>
+    <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`} {...(inAppBrowser ? { [IN_APP_BROWSER_SCOPE]: '' } : {})}>
       {mobile && !compact ? (
         <SessionMobileHeader
           session={session}
@@ -981,7 +964,7 @@ export function SessionConversation({
               </button>
             </div>
           ) : null}
-          <ol className="flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
+          <ol className="@container/chat flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
             {(() => {
               let userTurn = 0
               return blocks.map((block, index) => {
@@ -1052,7 +1035,7 @@ export function SessionConversation({
         ) : null}
         {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
         {isPlanMode && proposedPlan && !busy ? (
-          <section className="space-y-2 rounded-md border border-accent/40 bg-card p-3" aria-label="Plan proposé">
+          <section className="@container space-y-2 rounded-card border border-accent/40 bg-card p-3" aria-label="Plan proposé">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium text-ink">Plan proposé</span>
@@ -1060,7 +1043,7 @@ export function SessionConversation({
               </div>
               <button
                 type="button"
-                className={`${SBTN_PRIMARY} min-h-9 px-3 text-xs pointer-coarse:min-h-11`}
+                className={`${SBTN_PRIMARY} min-h-9 px-3 text-xs pointer-coarse:min-h-11 @max-md:w-full`}
                 disabled={approvePlan.feedback.pending}
                 onClick={() => approvePlan.run()}
               >
@@ -1140,6 +1123,7 @@ export function SessionConversation({
         />
       ) : null}
     </div>
+    </SessionCwdContext.Provider>
     </SessionIdContext.Provider>
     </SessionBrowserContext.Provider>
     </OpenLocalFileContext.Provider>

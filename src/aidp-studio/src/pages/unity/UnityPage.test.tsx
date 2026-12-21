@@ -21,9 +21,13 @@ const STATUS: UnityStatus = {
 }
 
 const navigate = vi.fn()
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
+const search = vi.hoisted(() => ({ value: {} as Record<string, string> }))
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate, useSearch: () => search.value }))
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  search.value = {}
+})
 
 describe('Unity', () => {
   it('summarises the editor and the lock for the top bar', () => {
@@ -81,6 +85,14 @@ describe('Unity', () => {
     renderPage(<UnityPage />)
     expect(await screen.findByText('Assets/Player.cs:12')).toBeInTheDocument()
     expect(calls.some((c) => c.path === '/unity/status?project=PixelHood')).toBe(true)
+  })
+
+  it('opens the tab and the asset a chat card links', async () => {
+    search.value = { tab: 'prefabs', path: 'Assets/Prefabs/Hero.prefab' }
+    const calls = mockFetch({ 'GET /unity/prefabs': { body: [{ path: 'Assets/Prefabs/Hero.prefab', root_name: 'Hero', is_variant: false, missing_script_count: 0, component_count: 3 }] } })
+    renderPage(<UnityPage />)
+    expect(screen.getByRole('tab', { name: 'Prefabs' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(calls.some((c) => c.path === '/unity/prefab?path=Assets%2FPrefabs%2FHero.prefab')).toBe(true))
   })
 
   it('filters console entries and queues formatted error into chosen session composer without sending', async () => {

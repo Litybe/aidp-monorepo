@@ -82,7 +82,7 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
           <button type="button" className={`${BUTTON_PRIMARY} px-3 py-1 text-xs`} onClick={analyse}>Analyser</button>
         </div>
       </section>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 @sm:grid-cols-2 @3xl:grid-cols-4">
         <Kpi label="Sprites scannés" value={summary.sprites_scanned} detail={summary.sprites_skipped > 0 ? `${summary.sprites_skipped} ignorés` : undefined} />
         <Kpi label="Alpha partiel" value={summary.sprites_with_partial_alpha} detail={`${summary.total_partial_alpha_pixels} px`} tone={summary.sprites_with_partial_alpha > 0 ? 'text-amber-500' : ''} />
         <Kpi label="Hors-palette" value={summary.sprites_with_off_palette} detail={`${summary.total_off_palette_pixels} px`} tone={summary.sprites_with_off_palette > 0 ? 'text-err' : ''} />

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,9 +12,14 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import org.json.JSONObject
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -27,6 +33,10 @@ class MainActivity : TauriActivity() {
     const val MAX_SILENT_RESTARTS = 4
     const val RESTART_DELAY_MS = 150L
     const val PAUSE_MS = 5000L
+    val WEB_SCHEMES = setOf("http", "https")
+    val EXTERNAL_SCHEMES = setOf("http", "https", "mailto")
+    // Data no other app may be handed from a web page: the app's own files.
+    val LOCAL_SCHEMES = setOf("file", "content")
   }
 
   private val main = Handler(Looper.getMainLooper())
@@ -35,6 +45,9 @@ class MainActivity : TauriActivity() {
   private var wanted = false
   private var silentRestarts = 0
   private var lang = "fr-FR"
+  // The session browser: a second WebView over the rectangle the studio page gives, the Android twin
+  // of the Desk child webview, so sites that refuse iframes (X-Frame-Options) still show in the app.
+  private var overlay: WebView? = null
 
   // Native dictation for the studio front: window.AidpSpeech.start(lang) / stop(), events back through
   // window.__aidpSpeech({type: partial|final|error|end, ...}). The webview has no Web Speech API.
@@ -48,6 +61,143 @@ class MainActivity : TauriActivity() {
       @JavascriptInterface
       fun stop() { main.post { wanted = false; recognizer?.stopListening() ?: emit("type" to "end") } }
     }, "AidpSpeech")
+
+    // The webview opens no new window: window.AidpLinks.open(url) hands http(s) and mailto: links to the
+    // phone's browser. False for any other scheme.
+    webView.addJavascriptInterface(object {
+      @JavascriptInterface
+      fun open(url: String): Boolean = openOutside(url)
+    }, "AidpLinks")
+
+    // window.AidpBrowser: the Desk browser_* commands. Rectangles are in CSS px of the page; the page owns
+    // them and resends one on every layout change. Address changes come back through window.__aidpBrowser(url).
+    webView.addJavascriptInterface(object {
+      @JavascriptInterface
+      fun open(url: String, x: Double, y: Double, w: Double, h: Double) { main.post { browserOpen(url, x, y, w, h) } }
+
+      @JavascriptInterface
+      fun resize(x: Double, y: Double, w: Double, h: Double) { main.post { place(x, y, w, h) } }
+
+      @JavascriptInterface
+      fun navigate(action: String, url: String) { main.post { browserNavigate(action, url) } }
+
+      @JavascriptInterface
+      fun close() { main.post { browserClose() } }
+    }, "AidpBrowser")
+
+    // Added after the webview's own back handler, so it runs first: back steps through the session browser.
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        val view = overlay
+        if (view != null && view.visibility == View.VISIBLE && view.canGoBack()) {
+          view.goBack()
+          return
+        }
+        isEnabled = false
+        onBackPressedDispatcher.onBackPressed()
+        isEnabled = true
+      }
+    })
+  }
+
+  private fun schemeOf(url: String): String = Uri.parse(url.trim()).scheme?.lowercase() ?: ""
+
+  private fun openOutside(url: String): Boolean {
+    if (schemeOf(url) !in EXTERNAL_SCHEMES) return false
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).addCategory(Intent.CATEGORY_BROWSABLE)
+    main.post { startOutside(intent) }
+    return true
+  }
+
+  private fun startOutside(intent: Intent) {
+    try {
+      startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+      // No app handles it, or Android refuses it: the link stays where it is.
+    }
+  }
+
+  // A link of the session browser with another scheme (intent:, market:, tel:) goes to the app that handles
+  // it; an intent: URI is narrowed to a browsable one, never a named component, a granted file or a local file.
+  private fun openOtherScheme(url: String) {
+    if (schemeOf(url) in LOCAL_SCHEMES) return
+    val intent = try {
+      if (schemeOf(url) == "intent") Intent.parseUri(url, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    } catch (_: Exception) {
+      return
+    }
+    if ((intent.data?.scheme?.lowercase() ?: "") in LOCAL_SCHEMES) return
+    intent.addCategory(Intent.CATEGORY_BROWSABLE)
+    intent.component = null
+    intent.selector = null
+    intent.clipData = null
+    intent.flags = 0
+    startOutside(intent)
+  }
+
+  private fun emitBrowserUrl(url: String) {
+    web?.evaluateJavascript("window.__aidpBrowser && window.__aidpBrowser(${JSONObject.quote(url)})", null)
+  }
+
+  private fun createOverlay(): WebView {
+    val view = WebView(this)
+    view.settings.javaScriptEnabled = true
+    view.settings.domStorageEnabled = true
+    view.settings.useWideViewPort = true
+    view.settings.loadWithOverviewMode = true
+    view.settings.builtInZoomControls = true
+    view.settings.displayZoomControls = false
+    view.setBackgroundColor(Color.WHITE)
+    view.webViewClient = object : WebViewClient() {
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val url = request.url.toString()
+        if (schemeOf(url) in WEB_SCHEMES) return false
+        // Another app opens only on a tap of the user, never on a page's own navigation.
+        if (request.isForMainFrame && request.hasGesture()) openOtherScheme(url)
+        return true
+      }
+
+      // Every history change, pushState included, so the address bar follows single-page sites too.
+      override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { emitBrowserUrl(url) }
+    }
+    // The content view lays its children inside its system-bar padding, where the page's (0, 0) is.
+    findViewById<ViewGroup>(android.R.id.content).addView(view, FrameLayout.LayoutParams(0, 0))
+    overlay = view
+    return view
+  }
+
+  private fun place(x: Double, y: Double, w: Double, h: Double) {
+    val view = overlay ?: return
+    val density = resources.displayMetrics.density
+    view.layoutParams = FrameLayout.LayoutParams((w * density).toInt(), (h * density).toInt()).apply {
+      leftMargin = (x * density).toInt()
+      topMargin = (y * density).toInt()
+    }
+    // A pane that is not laid out (closed drawer, hidden tab) reports 1 px or less.
+    view.visibility = if (w > 1 && h > 1) View.VISIBLE else View.GONE
+  }
+
+  private fun browserOpen(url: String, x: Double, y: Double, w: Double, h: Double) {
+    if (schemeOf(url) !in WEB_SCHEMES) return
+    val view = overlay ?: createOverlay()
+    place(x, y, w, h)
+    if (view.url != url.trim()) view.loadUrl(url.trim())
+  }
+
+  private fun browserNavigate(action: String, url: String) {
+    val view = overlay ?: return
+    when (action) {
+      "back" -> if (view.canGoBack()) view.goBack()
+      "reload" -> view.reload()
+      "url" -> if (schemeOf(url) in WEB_SCHEMES) view.loadUrl(url.trim())
+    }
+  }
+
+  private fun browserClose() {
+    val view = overlay ?: return
+    overlay = null
+    (view.parent as? ViewGroup)?.removeView(view)
+    view.destroy()
   }
 
   private fun emit(vararg fields: Pair<String, Any>) {
@@ -132,6 +282,7 @@ class MainActivity : TauriActivity() {
   override fun onDestroy() {
     wanted = false
     stopListening()
+    browserClose()
     super.onDestroy()
   }
 

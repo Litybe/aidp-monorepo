@@ -43,7 +43,7 @@ function Footprint({ report }: { report: BuildReport }) {
           <span key={c.category} title={`${c.category} ${formatBytes(c.bytes)}`} style={{ width: `${c.share_pct}%`, backgroundColor: CATEGORY_COLORS[c.category] ?? '#71717a' }} />
         ))}
       </div>
-      <div className="grid gap-4 overflow-x-auto lg:grid-cols-2">
+      <div className="grid gap-4 overflow-x-auto @3xl:grid-cols-2">
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="text-ink-muted">{['Catégorie', 'Fichiers', 'Poids', 'Part'].map((h) => <th key={h} className="whitespace-nowrap px-1 py-1">{h}</th>)}</tr>
@@ -166,7 +166,7 @@ function Profiler({ snapshots }: { snapshots: ProfilerSnapshot[] }) {
   return (
     <section className={`${CARD} flex flex-col gap-3`} aria-label="Profiler Trends">
       <h2 className={H2}>Profiler Trends ({snapshots.length})</h2>
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid gap-3 @3xl:grid-cols-2">
         <Chart title="Frame Time (ms, seuil 16.6 ms = 60 FPS)" values={snapshots.map((s) => s.frame_time_ms)} unit="ms" ceiling={FRAME_BUDGET_MS} />
         <Chart title="GC Alloc (Ko)" values={snapshots.map((s) => s.gc_alloc_kb)} unit="Ko" />
       </div>
@@ -205,7 +205,7 @@ export function UnityBuildTab() {
         const enabled = report.build_scenes.filter((s) => s.enabled).length
         return (
           <div className="flex flex-col gap-4">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="grid gap-3 @sm:grid-cols-2 @3xl:grid-cols-5">
               <Kpi label="Poids Assets/" value={formatBytes(report.total_bytes)} detail={`${report.total_assets} fichiers`} />
               <Kpi label="Orphelins récupérables" value={formatBytes(report.unused_bytes)} detail={`${report.unused_assets} assets`} tone={report.unused_assets > 0 ? 'text-amber-500' : ''} />
               <Kpi label="Version Unity" value={report.unity_version ?? 'inconnue'} />

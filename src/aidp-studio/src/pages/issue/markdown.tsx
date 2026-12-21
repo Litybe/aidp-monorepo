@@ -2,7 +2,7 @@ import { createContext, Fragment, type ReactNode, useContext, useEffect, useMemo
 import { IS_DESK } from '../../api/base'
 import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon, type IconName } from '../../components/ui/Icon'
-import { SBTN_GHOST, SBTN_ICON } from '../../components/ui/classes'
+import { SBTN_ICON } from '../../components/ui/classes'
 import { openExternal, SESSION_BROWSER_LINK } from '../../desk/native'
 import { VIEWABLE_FILE } from '../sessions/localView'
 import { extensionOf, highlight } from './codeHighlight'
@@ -11,6 +11,9 @@ import { ConnectionsCard, ThemeCard } from '../sessions/InteractiveCards'
 import { InlinePreview } from '../sessions/InlinePreview'
 import { LocalViewCard } from '../sessions/LocalViewCard'
 import { LinkChip, parseRefLink } from '../sessions/LinkChip'
+import { UnityChatCard } from '../sessions/UnityChatCard'
+import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, CARD_TOOL, ChatCard } from '../sessions/ChatCard'
+import { MAX_UNITY_DIRECTIVES, parseUnityDirective, unityRefKey, unityRefsOf, type UnityRef } from '../sessions/unityRefs'
 import { AudioCard, FileCard, VideoCard } from '../sessions/MediaCards'
 import { DiagramBlock, download } from './diagramView'
 import { MathView } from './mathRender'
@@ -222,15 +225,18 @@ type Block =
   | { type: 'embed'; embed: Embed }
   | { type: 'preview'; file: string }
   | { type: 'card'; card: 'theme' | 'connections' }
+  | { type: 'unity'; ref: UnityRef }
   | { type: 'paragraph'; text: string }
 
 const PREVIEW_LINE = /^\s*::preview\{\s*file=(?:"([^"]+)"|'([^']+)')\s*\}\s*$/
 const CARD_LINE = /^\s*::(?:card\{\s*type=["'](theme|connections)["']\s*\}|(theme|connections))\s*$/
 
-/** A line that is a block of its own (`::preview`, `::theme`, a bare embeddable URL). */
+/** A line that is a block of its own (`::preview`, `::theme`, `::unity`, a bare embeddable URL). */
 function standaloneBlock(line: string): Block | null {
   const preview = PREVIEW_LINE.exec(line)
   if (preview) return { type: 'preview', file: preview[1] ?? preview[2] ?? '' }
+  const unity = parseUnityDirective(line)
+  if (unity) return { type: 'unity', ref: unity }
   const card = CARD_LINE.exec(line)
   if (card) return { type: 'card', card: (card[1] ?? card[2]) as 'theme' | 'connections' }
   const embed = /^\s*https?:\/\/\S+\s*$/.test(line) ? parseEmbedUrl(line) : null
@@ -370,19 +376,20 @@ export const RunCommandContext = createContext<((command: string) => void) | nul
 
 const HEADING = ['text-lg', 'text-base', 'text-sm', 'text-sm', 'text-xs', 'text-xs']
 
-const ALERTS: Record<AlertKind, { label: string; icon: IconName }> = {
-  note: { label: 'Note', icon: 'info' },
-  tip: { label: 'Astuce', icon: 'bulb' },
-  important: { label: 'Important', icon: 'comment' },
-  warning: { label: 'Attention', icon: 'alert' },
-  caution: { label: 'Danger', icon: 'shield' },
+/** `tone`: the left border and the label take the kind's colour, so a « Danger » stands out from a « Note ». */
+const ALERTS: Record<AlertKind, { label: string; icon: IconName; tone: string }> = {
+  note: { label: 'Note', icon: 'info', tone: 'border-l-code-n text-code-n' },
+  tip: { label: 'Astuce', icon: 'bulb', tone: 'border-l-accent text-accent' },
+  important: { label: 'Important', icon: 'comment', tone: 'border-l-code-s text-code-s' },
+  warning: { label: 'Attention', icon: 'alert', tone: 'border-l-code-k text-code-k' },
+  caution: { label: 'Danger', icon: 'shield', tone: 'border-l-err text-err' },
 }
 
 function Alert({ kind, text }: { kind: AlertKind; text: string }) {
-  const { label, icon } = ALERTS[kind]
+  const { label, icon, tone } = ALERTS[kind]
   return (
-    <aside role="note" aria-label={label} className="rounded-sm border border-line bg-card px-3 py-2">
-      <p className="mb-0.5 flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+    <aside role="note" aria-label={label} data-kind={kind} className={`rounded-card border border-l-[3px] border-line bg-card px-3 py-2 ${tone}`}>
+      <p className="mb-0.5 flex items-center gap-1.5 text-xs font-medium">
         <Icon name={icon} size={14} />
         {label}
       </p>
@@ -455,55 +462,73 @@ function ChatCode({ text, lang, streaming }: { text: string; lang?: string | und
     return () => window.clearTimeout(timer)
   }, [copied])
   const lines = tokens?.text === text && tokens.lang === lang ? tokens.lines : null
-  const title = artifact ? (titleOf(text) ?? `${lang ?? 'texte'} — ${lineCount} lignes`) : null
-  const reveal = artifact ? '' : HOVER
-  const copy = (
-    <button type="button" aria-label={copied ? 'Code copié' : 'Copier le code'} title="Copier le code" className={`${SBTN_ICON} size-6 pointer-coarse:size-11 ${reveal}`} onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}>
-      <Icon name={copied ? 'check' : 'copy'} size={14} />
-    </button>
+  const body = (className: string) => (
+    <pre className={`overflow-auto px-3 py-2 font-mono text-[0.8125rem] leading-5 text-ink ${className}`}>
+      {lines
+        ? lines.map((line, row) => (
+            <Fragment key={row}>
+              {line.map((token, column) => (
+                <span key={column} style={{ color: token.color, fontStyle: (token.fontStyle ?? 0) & 1 ? 'italic' : undefined, fontWeight: (token.fontStyle ?? 0) & 2 ? 700 : undefined }}>
+                  {token.content}
+                </span>
+              ))}
+              {row < lines.length - 1 ? '\n' : null}
+            </Fragment>
+          ))
+        : text}
+    </pre>
   )
+  const copyCode = () => void navigator.clipboard?.writeText(text).then(() => setCopied(true))
+  if (artifact) {
+    const file = titleOf(text)
+    return (
+      <ChatCard
+        family="code"
+        icon="code"
+        title={file ?? (lang ? `Code ${lang}` : 'Bloc de code')}
+        meta={`${lang ?? 'texte'} · ${lineCount} lignes`}
+        actions={
+          <button type="button" aria-expanded={open} className={open ? CARD_ACTION : CARD_ACTION_PRIMARY} onClick={() => setOpen(!open)}>
+            {open ? 'Replier' : 'Ouvrir'}
+          </button>
+        }
+        tools={
+          <>
+            {runnable ? (
+              <button type="button" aria-label="Exécuter dans le terminal" title="Exécuter dans le terminal de la session" className={CARD_TOOL} onClick={() => run(text)}>
+                <Icon name="play" size={16} />
+              </button>
+            ) : null}
+            <button type="button" aria-label={copied ? 'Code copié' : 'Copier le code'} title="Copier le code" className={CARD_TOOL} onClick={copyCode}>
+              <Icon name={copied ? 'check' : 'copy'} size={16} />
+            </button>
+            <button type="button" aria-label="Télécharger le code" title="Télécharger" className={CARD_TOOL} onClick={() => download(text, file && /\.\w+$/.test(file) && !file.includes(' ') ? (file.split(/[/\\]/).pop() ?? file) : `code.${extensionOf(lang)}`)}>
+              <Icon name="download" size={16} />
+            </button>
+          </>
+        }
+      >
+        {open ? body(`${CARD_BODY} m-0 max-h-96`) : null}
+      </ChatCard>
+    )
+  }
   return (
-    <div className="group rounded-sm border border-line bg-card">
+    <div className="group rounded-card border border-line bg-card">
       <div className="flex min-h-7 items-center gap-2 px-2 text-xs text-ink-faint">
-        {artifact ? <Icon name="code" size={14} /> : null}
-        {title ? <span className="min-w-0 truncate font-medium text-ink-soft">{title}</span> : null}
         {lang ? <span className="rounded-xs border border-line px-1 font-mono text-[0.6875rem]">{lang}</span> : null}
         {streaming ? <span>En cours…</span> : null}
         <span className="ml-auto flex items-center gap-0.5">
-          {artifact ? (
-            <button type="button" aria-expanded={open} className={`${SBTN_GHOST} h-6 px-2 text-xs`} onClick={() => setOpen(!open)}>
-              {open ? 'Replier' : 'Ouvrir'}
-            </button>
-          ) : null}
           {runnable ? (
-            <button type="button" aria-label="Exécuter dans le terminal" title="Exécuter dans le terminal de la session" className={`${SBTN_ICON} size-6 pointer-coarse:size-11 ${reveal}`} onClick={() => run(text)}>
+            <button type="button" aria-label="Exécuter dans le terminal" title="Exécuter dans le terminal de la session" className={`${SBTN_ICON} size-6 pointer-coarse:size-11 ${HOVER}`} onClick={() => run(text)}>
               <Icon name="play" size={14} />
             </button>
           ) : null}
-          {copy}
-          {artifact ? (
-            <button type="button" aria-label="Télécharger le code" title="Télécharger" className={`${SBTN_ICON} size-6 pointer-coarse:size-11`} onClick={() => download(text, title && /\.\w+$/.test(title) && !title.includes(' ') ? (title.split(/[/\\]/).pop() ?? title) : `code.${extensionOf(lang)}`)}>
-              <Icon name="download" size={14} />
-            </button>
-          ) : null}
+          <button type="button" aria-label={copied ? 'Code copié' : 'Copier le code'} title="Copier le code" className={`${SBTN_ICON} size-6 pointer-coarse:size-11 ${HOVER}`} onClick={copyCode}>
+            <Icon name={copied ? 'check' : 'copy'} size={14} />
+          </button>
         </span>
       </div>
-      {shown ? (
-        <pre className={`overflow-auto border-t border-line px-3 py-2 font-mono text-[0.8125rem] leading-5 text-ink ${artifact ? 'max-h-96' : ''}`}>
-          {lines
-            ? lines.map((line, row) => (
-                <Fragment key={row}>
-                  {line.map((token, column) => (
-                    <span key={column} style={{ color: token.color, fontStyle: (token.fontStyle ?? 0) & 1 ? 'italic' : undefined, fontWeight: (token.fontStyle ?? 0) & 2 ? 700 : undefined }}>
-                      {token.content}
-                    </span>
-                  ))}
-                  {row < lines.length - 1 ? '\n' : null}
-                </Fragment>
-              ))
-            : text}
-        </pre>
-      ) : null}
+      {body('border-t border-line')}
     </div>
   )
 }
@@ -513,21 +538,24 @@ function LongMessage({ source }: { source: string }) {
   const [open, setOpen] = useState(false)
   const size = source.length.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')
   return (
-    <div className="rounded-sm border border-line bg-card">
-      <div className="flex min-h-8 items-center gap-2 px-2 text-xs text-ink-soft">
-        <Icon name="doc" size={14} />
-        <span className="min-w-0 truncate">{`Message long (${size} car.)`}</span>
-        <span className="ml-auto flex items-center gap-0.5">
-          <button type="button" aria-label="Copier le message" title="Copier le message" className={`${SBTN_ICON} size-6`} onClick={() => void navigator.clipboard?.writeText(source)}>
-            <Icon name="copy" size={14} />
-          </button>
-          <button type="button" aria-expanded={open} className={`${SBTN_GHOST} h-6 px-2 text-xs`} onClick={() => setOpen(!open)}>
-            {open ? 'Masquer' : 'Afficher'}
-          </button>
-        </span>
-      </div>
-      {open ? <pre className="max-h-96 overflow-auto border-t border-line px-3 py-2 text-xs whitespace-pre-wrap text-ink-soft">{source}</pre> : null}
-    </div>
+    <ChatCard
+      family="file"
+      icon="doc"
+      title={`Message long (${size} car.)`}
+      meta="Affiché en texte brut, sans mise en forme"
+      actions={
+        <button type="button" aria-expanded={open} className={open ? CARD_ACTION : CARD_ACTION_PRIMARY} onClick={() => setOpen(!open)}>
+          {open ? 'Masquer' : 'Afficher'}
+        </button>
+      }
+      tools={
+        <button type="button" aria-label="Copier le message" title="Copier le message" className={CARD_TOOL} onClick={() => void navigator.clipboard?.writeText(source)}>
+          <Icon name="copy" size={16} />
+        </button>
+      }
+    >
+      {open ? <pre className={`${CARD_BODY} m-0 max-h-96 overflow-auto px-3 py-2 text-xs whitespace-pre-wrap text-ink-soft`}>{source}</pre> : null}
+    </ChatCard>
   )
 }
 
@@ -535,6 +563,8 @@ function LongMessage({ source }: { source: string }) {
 export function Markdown({ source, chat = false, streaming = false }: { source: string; chat?: boolean; streaming?: boolean }) {
   const tooLarge = source.length > MARKDOWN_MAX_CHARS
   const blocks = useMemo(() => (tooLarge ? [] : parseMarkdown(source)), [source, tooLarge])
+  const unityShown = useMemo(() => new Set(blocks.flatMap((block, index) => (block.type === 'unity' ? [index] : [])).slice(0, MAX_UNITY_DIRECTIVES)), [blocks])
+  const unityLeft = blocks.filter((block) => block.type === 'unity').length - unityShown.size
   if (tooLarge) return <LongMessage source={source} />
   return (
     <div className={chat ? 'flex flex-col gap-3 text-sm leading-[22px] text-ink' : 'space-y-2 text-sm text-ink-soft'}>
@@ -602,6 +632,8 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
             return <InlinePreview key={index} file={block.file} />
           case 'card':
             return block.card === 'theme' ? <ThemeCard key={index} /> : <ConnectionsCard key={index} />
+          case 'unity':
+            return unityShown.has(index) ? <UnityChatCard key={index} unityRef={block.ref} initiallyOpen /> : null
           case 'alert':
             return <Alert key={index} kind={block.kind} text={block.text} />
           case 'table':
@@ -619,6 +651,19 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
           }
         }
       })}
+      {unityLeft > 0 ? <p className="text-xs text-ink-faint">{`${unityLeft} autre${unityLeft > 1 ? 's' : ''} carte${unityLeft > 1 ? 's' : ''} Unity non affichée${unityLeft > 1 ? 's' : ''}`}</p> : null}
+      {chat && !streaming ? <UnityAssetCards source={source} blocks={blocks} /> : null}
     </div>
   )
+}
+
+/** Under a session's chat message, the Unity assets it cites (`Assets/….prefab`, sprites, clips…), folded, minus those a `::unity` line shows. */
+function UnityAssetCards({ source, blocks }: { source: string; blocks: Block[] }) {
+  const sessionId = useContext(SessionIdContext)
+  const refs = useMemo(() => {
+    const shown = new Set(blocks.flatMap((block) => (block.type === 'unity' ? [unityRefKey(block.ref)] : [])))
+    return unityRefsOf(source, shown)
+  }, [source, blocks])
+  if (sessionId === null || refs.length === 0) return null
+  return <div className="flex flex-col gap-2">{refs.map((ref) => <UnityChatCard key={unityRefKey(ref)} unityRef={ref} />)}</div>
 }

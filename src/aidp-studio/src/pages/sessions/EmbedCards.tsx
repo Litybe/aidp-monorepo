@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Icon, type IconName } from '../../components/ui/Icon'
+import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, ChatCard } from './ChatCard'
 import { openLink } from './ElementPreview'
 
 export type Embed = { provider: 'youtube' | 'spotify' | 'x' | 'instagram'; id: string; kind: string; url: string }
@@ -24,8 +26,17 @@ export function parseEmbedUrl(url: string): Embed | null {
 }
 
 const NAMES = { youtube: 'YouTube', spotify: 'Spotify', x: 'X', instagram: 'Instagram' } as const
-const BTN = 'rounded-sm border border-line px-2 py-0.5 text-xs text-ink-muted hover:text-ink pointer-coarse:min-h-11'
+const ICONS = { youtube: 'play', spotify: 'audio', x: 'external', instagram: 'image' } as const satisfies Record<Embed['provider'], IconName>
+const KINDS: Record<string, string> = { video: 'vidéo', track: 'titre', album: 'album', playlist: 'playlist', episode: 'épisode', status: 'post', p: 'publication', reel: 'reel' }
 const SANDBOX = 'allow-scripts allow-same-origin allow-presentation'
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
 
 /** A third-party embed: nothing is requested until the user asks for the preview. */
 export function EmbedCard({ embed }: { embed: Embed }) {
@@ -33,21 +44,38 @@ export function EmbedCard({ embed }: { embed: Embed }) {
   const name = NAMES[embed.provider]
   const external = embed.provider === 'x' || embed.provider === 'instagram'
   const tall = embed.kind === 'album' || embed.kind === 'playlist'
-  if (loaded && embed.provider === 'youtube') {
-    return <iframe title="Vidéo YouTube" src={`https://www.youtube-nocookie.com/embed/${embed.id}`} sandbox={SANDBOX} loading="lazy" referrerPolicy="no-referrer" allowFullScreen className="my-2 block aspect-video w-full max-w-xl rounded-card border-0" />
-  }
-  if (loaded && embed.provider === 'spotify') {
-    return <iframe title="Lecteur Spotify" src={`https://open.spotify.com/embed/${embed.kind}/${embed.id}`} sandbox={SANDBOX} loading="lazy" referrerPolicy="no-referrer" className={`my-2 block w-full max-w-xl rounded-card border-0 ${tall ? 'h-[352px]' : 'h-[152px]'}`} />
-  }
+  const kind = KINDS[embed.kind] ?? embed.kind
   return (
-    <div className="my-2 flex max-w-xl flex-col gap-1 rounded-card border border-line bg-card p-3 text-sm">
-      <span className="font-medium text-ink">{name}</span>
-      <span className="truncate text-xs text-ink-muted" title={embed.url}>{embed.url}</span>
-      {external ? <span className="text-xs text-ink-faint">Aperçu externe</span> : null}
-      <div className="mt-1 flex gap-2">
-        {external ? null : <button type="button" className={BTN} onClick={() => setLoaded(true)}>Charger l'aperçu</button>}
-        <button type="button" className={BTN} onClick={() => openLink(embed.url)}>{external ? `Ouvrir sur ${name}` : 'Ouvrir'}</button>
-      </div>
-    </div>
+    <ChatCard
+      family="web"
+      icon={ICONS[embed.provider]}
+      title={name}
+      hint={embed.url}
+      meta={external ? 'Aperçu externe' : `${hostOf(embed.url)} · ${kind}`}
+      actions={
+        <>
+          {external ? null : loaded ? (
+            <button type="button" className={CARD_ACTION} onClick={() => setLoaded(false)}>Replier</button>
+          ) : (
+            <button type="button" className={CARD_ACTION_PRIMARY} onClick={() => setLoaded(true)}>Charger l'aperçu</button>
+          )}
+          <button type="button" className={CARD_ACTION} onClick={() => openLink(embed.url)}>
+            {external ? `Ouvrir sur ${name}` : 'Ouvrir'}
+            <Icon name="external" size={12} />
+          </button>
+        </>
+      }
+    >
+      {loaded && embed.provider === 'youtube' ? (
+        <div className={CARD_BODY}>
+          <iframe title="Vidéo YouTube" src={`https://www.youtube-nocookie.com/embed/${embed.id}`} sandbox={SANDBOX} loading="lazy" referrerPolicy="no-referrer" allowFullScreen className="block aspect-video w-full border-0" />
+        </div>
+      ) : null}
+      {loaded && embed.provider === 'spotify' ? (
+        <div className={CARD_BODY}>
+          <iframe title="Lecteur Spotify" src={`https://open.spotify.com/embed/${embed.kind}/${embed.id}`} sandbox={SANDBOX} loading="lazy" referrerPolicy="no-referrer" className={`block w-full border-0 ${tall ? 'h-[352px]' : 'h-[152px]'}`} />
+        </div>
+      ) : null}
+    </ChatCard>
   )
 }

@@ -132,16 +132,16 @@ function Player({ clip }: { clip: AudioClip }) {
   )
 }
 
-function ClipList({ clips }: { clips: AudioClip[] }) {
+function ClipList({ clips, initial }: { clips: AudioClip[]; initial: string | null }) {
   const [search, setSearch] = useState('')
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(initial)
   const shown = useMemo(() => {
     const needle = search.trim().toLowerCase()
     return clips.filter((clip) => !needle || clip.path.toLowerCase().includes(needle))
   }, [clips, search])
   const current = clips.find((clip) => clip.path === selected)
   return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
+    <div className="grid gap-4 @3xl:grid-cols-[1fr_2fr]">
       <section className={CARD} aria-label="Clips audio">
         <h2 className={H2}>Clips ({shown.length})</h2>
         <input className={`${INPUT} mb-2 w-full`} aria-label="Recherche" placeholder="Rechercher un clip" value={search} onChange={(event) => setSearch(event.target.value)} />
@@ -165,11 +165,24 @@ function ClipList({ clips }: { clips: AudioClip[] }) {
 }
 
 /** Audio clips: `.meta` audit, incoming references, waveform and a Web Audio player. */
-export function UnityAudioTab() {
+export function UnityAudioTab({ initial = null }: { initial?: string | null }) {
   const query = useUnityAudio()
   return (
     <Async query={query} what="Clips audio du projet Unity">
-      {(clips) => <ClipList clips={clips} />}
+      {(clips) => <ClipList clips={clips} initial={initial} />}
+    </Async>
+  )
+}
+
+/** One clip: waveform, `.meta` audit and player (a chat card). */
+export function UnityAudioClip({ path }: { path: string }) {
+  const query = useUnityAudio()
+  return (
+    <Async query={query} what="Clips audio du projet Unity">
+      {(clips) => {
+        const clip = clips.find((item) => item.path === path)
+        return clip ? <Player key={clip.path} clip={clip} /> : <p className="text-sm text-ink-muted">Clip introuvable : <span className="break-all font-mono text-xs">{path}</span></p>
+      }}
     </Async>
   )
 }
