@@ -3,6 +3,7 @@ import { Async } from '../../components/Async'
 import { BUTTON, BUTTON_PRIMARY, CARD, H2, INPUT } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
 import { rowPatches, setEdit, visibleRows } from './dataTable'
+import { FileTree } from './FileTree'
 import type { Edits, SortKey } from './dataTable'
 import type { ScriptableColumn, ScriptableRow, ScriptableTable, ScriptableTypeSummary } from './inspectTypes'
 import { usePatchScriptable, useUnityScriptableTable, useUnityScriptables } from './queries'
@@ -59,39 +60,50 @@ function Sheet({ table }: { table: ScriptableTable }) {
         <AgentRefActions reference={{ path: table.script_path ?? table.rows[0]?.path ?? 'Assets', guid: table.script_guid, detail: `type ScriptableObject ${table.script_name}, ${table.rows.length} assets`, command: `aidp unity scriptable-table --project . --script ${table.script_name}` }} />
         <input className={`${INPUT} ml-auto w-56`} aria-label="Filtrer les lignes" placeholder="Filtrer" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr>
-              {['name', ...table.columns.map((c) => c.name)].map((name) => (
-                <th key={name} className="whitespace-nowrap px-1 py-1">
-                  <button type="button" className="font-semibold hover:underline" onClick={() => toggle(name)}>
-                    {name}{sort?.column === name ? (sort.descending ? ' ↓' : ' ↑') : ''}
-                  </button>
-                </th>
-              ))}
-              <th className="whitespace-nowrap px-1 py-1">Anomalies</th>
-              <th className="whitespace-nowrap px-1 py-1" />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.path} className="border-t border-line align-top">
-                <td className="whitespace-nowrap px-1 py-1 font-mono" title={row.path}>{row.name}</td>
-                {table.columns.map((column) => (
-                  <td key={column.name} className="whitespace-nowrap px-1 py-1">
-                    <Cell row={row} column={column} edits={edits} onEdit={(value) => setEdits((current) => setEdit(current, row, column.name, value))} />
-                  </td>
-                ))}
-                <td className="whitespace-nowrap px-1 py-1">
-                  {row.anomalies.length > 0 ? <span className="rounded bg-amber-500/20 px-1 text-amber-500" title={row.anomalies.join('\n')}>{row.anomalies.length}</span> : null}
-                </td>
-                <td className="px-1 py-1"><AgentRefActions reference={reference(row)} /></td>
-              </tr>
+      <FileTree
+        items={rows}
+        storageKey="data"
+        ariaLabel={`Arbre ${table.script_name}`}
+        primaryHeader="Asset"
+        gridTemplateColumns={`minmax(180px,1fr) ${table.columns.map(() => 'minmax(88px,auto)').join(' ')} 68px auto`}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-1 text-[11px]">
+            {['name', ...table.columns.map((c) => c.name)].map((name) => (
+              <button key={name} type="button" className={`${BUTTON} px-1.5 py-0.5 text-[11px]`} onClick={() => toggle(name)}>
+                {name}{sort?.column === name ? (sort.descending ? ' ↓' : ' ↑') : ''}
+              </button>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </div>
+        }
+        columns={[
+          ...table.columns.map((column) => ({
+            key: column.name,
+            label: column.name,
+            className: 'whitespace-nowrap',
+            renderFile: (row: ScriptableRow) => (
+              <Cell row={row} column={column} edits={edits} onEdit={(value) => setEdits((current) => setEdit(current, row, column.name, value))} />
+            ),
+          })),
+          {
+            key: 'anomalies',
+            label: 'Anom.',
+            headerClassName: 'text-right',
+            className: 'text-right whitespace-nowrap',
+            renderFile: (row: ScriptableRow) =>
+              row.anomalies.length > 0 ? (
+                <span className="rounded-xs bg-accent-soft px-1 text-accent tabular-nums" title={row.anomalies.join('\n')}>
+                  {row.anomalies.length}
+                </span>
+              ) : null,
+          },
+          {
+            key: 'actions',
+            label: '',
+            className: 'whitespace-nowrap',
+            renderFile: (row: ScriptableRow) => <AgentRefActions reference={reference(row)} />,
+          },
+        ]}
+      />
       {modified.map((row) => (
         <RowActions key={row.path} row={row} columns={table.columns} edits={edits} onApplied={(path) => setEdits((current) => { const next = { ...current }; delete next[path]; return next })} />
       ))}

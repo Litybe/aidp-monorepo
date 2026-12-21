@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Async } from '../../components/Async'
-import { CARD, H2, SELECT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
+import { FileTree } from './FileTree'
 import type { LdtkLevel, LdtkMap, SceneSummary, ScenesReport } from './inspectTypes'
 import { useUnityScenes } from './queries'
 import { layerUsage, levelRect, lightBudget, mapFit } from './scenesView'
@@ -124,12 +125,23 @@ function Maps({ maps }: { maps: LdtkMap[] }) {
     <section className={`${CARD} flex flex-col gap-3`} aria-label="Maps LDtk">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className={H2}>Maps LDtk ({maps.length})</h2>
-        <select className={`${SELECT} py-0.5 text-xs`} aria-label="Map LDtk" value={map.path} onChange={(e) => setPath(e.target.value)}>
-          {maps.map((m) => <option key={m.path} value={m.path}>{m.path}</option>)}
-        </select>
         <span className="text-xs text-ink-muted">{map.levels.length} rooms · {map.world_layout ?? '?'} · grille {map.default_grid_size ?? '?'} · {map.entity_defs.length} entités</span>
       </div>
-      <LdtkView key={map.path} map={map} />
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <FileTree
+          items={maps}
+          storageKey="scenes-ldtk"
+          ariaLabel="Arbre des maps LDtk"
+          selected={map.path}
+          onSelect={(m) => setPath(m.path)}
+          searchPlaceholder="Rechercher une map"
+          maxHeightClass="max-h-[24rem]"
+          renderBadges={(m) => (
+            <span className="text-[10px] text-ink-faint tabular-nums">{m.levels.length} r.</span>
+          )}
+        />
+        <LdtkView key={map.path} map={map} />
+      </div>
     </section>
   )
 }

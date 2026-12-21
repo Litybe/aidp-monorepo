@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Async } from '../../components/Async'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
-import { BUTTON, CARD, H2, INPUT } from '../../components/ui/classes'
+import { BUTTON, CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions, depsCommand } from './AgentRefActions'
+import { FileTree } from './FileTree'
 import type { SpriteInfo } from './inspectTypes'
 import { renderLit, sobelNormalMap, type LightMode, type LightParams } from './lightLab'
 import { assetStem, fetchUnityFile, formatBytes, useUnitySprites } from './queries'
@@ -184,21 +185,20 @@ type NormalFilter = 'all' | 'with' | 'without'
 
 function SpriteList({ sprites, search, onSearch, selected, onSelect }: { sprites: SpriteInfo[]; search: string; onSearch: (value: string) => void; selected: string | null; onSelect: (path: string) => void }) {
   const [filter, setFilter] = useState<NormalFilter>('all')
-  const shown = useMemo(() => {
+  const byFilter = useMemo(
+    () => sprites.filter((sprite) => filter === 'all' || (filter === 'with') === (sprite.normal_map_path !== null)),
+    [sprites, filter],
+  )
+  const count = useMemo(() => {
     const needle = search.trim().toLowerCase()
-    return sprites.filter(
-      (sprite) =>
-        (!needle || sprite.path.toLowerCase().includes(needle)) &&
-        (filter === 'all' || (filter === 'with') === (sprite.normal_map_path !== null)),
-    )
-  }, [sprites, search, filter])
+    return needle ? byFilter.filter((sprite) => sprite.path.toLowerCase().includes(needle)).length : byFilter.length
+  }, [byFilter, search])
   const current = sprites.find((sprite) => sprite.path === selected)
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
       <section className={CARD} aria-label="Sprites">
-        <h2 className={H2}>Sprites ({shown.length})</h2>
-        <input className={`${INPUT} mb-2 w-full`} aria-label="Recherche" placeholder="Rechercher un sprite" value={search} onChange={(event) => onSearch(event.target.value)} />
-        <div role="group" aria-label="Filtre normal map" className="mb-2 flex gap-1">
+        <h2 className={H2}>Sprites ({count})</h2>
+        <div role="group" aria-label="Filtre normal map" className="mb-2 flex flex-wrap gap-1">
           {(
             [
               ['all', 'Tous'],
@@ -211,23 +211,28 @@ function SpriteList({ sprites, search, onSearch, selected, onSelect }: { sprites
             </button>
           ))}
         </div>
-        <ul className="flex max-h-[32rem] flex-col gap-1 overflow-auto">
-          {shown.map((sprite) => (
-            <li key={sprite.path}>
-              <button type="button" aria-current={sprite.path === selected} className="w-full rounded px-1 py-1 text-left hover:bg-raised aria-[current=true]:bg-raised" onClick={() => onSelect(sprite.path)}>
-                <span className="block break-all font-mono text-xs">{sprite.path}</span>
-                <span className="flex flex-wrap gap-2 text-[11px]">
-                  {normalBadges(sprite).map((badge) => (
-                    <span key={badge.label} className={badge.tone}>
-                      {badge.label}
-                    </span>
-                  ))}
-                  <span className="text-ink-faint">{formatBytes(sprite.size_bytes)}</span>
+        <FileTree
+          items={byFilter}
+          storageKey="lightlab"
+          ariaLabel="Arbre des sprites"
+          selected={selected}
+          onSelect={(sprite) => onSelect(sprite.path)}
+          search={search}
+          onSearchChange={onSearch}
+          searchPlaceholder="Rechercher un sprite"
+          maxHeightClass="max-h-[32rem]"
+          getBytes={(sprite) => sprite.size_bytes}
+          renderBadges={(sprite) => (
+            <span className="flex items-center gap-1.5 text-[10px]">
+              {normalBadges(sprite).map((badge) => (
+                <span key={badge.label} className={badge.tone}>
+                  {badge.label}
                 </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+              ))}
+              <span className="text-ink-faint tabular-nums">{formatBytes(sprite.size_bytes)}</span>
+            </span>
+          )}
+        />
       </section>
       {current ? <Lab key={current.path} sprite={current} /> : <p className="text-sm text-ink-muted">Choisis un sprite.</p>}
     </div>

@@ -4,6 +4,7 @@ import { BUTTON, CARD, H2, INPUT } from '../../components/ui/classes'
 import { borderPoint, conditionLabel, fitBounds, graphRects, initialValues, settle } from './animatorSim'
 import type { SimValues } from './animatorSim'
 import { AgentRefActions } from './AgentRefActions'
+import { FileTree } from './FileTree'
 import type { AnimatorDetail, AnimatorLayer, AnimatorState, AnimatorSummary, AnimatorTransition } from './inspectTypes'
 import { useUnityAnimator, useUnityAnimators } from './queries'
 
@@ -219,29 +220,34 @@ function Selected({ path }: { path: string }) {
 
 function AnimatorList({ items, selected, onSelect }: { items: AnimatorSummary[]; selected: string | null; onSelect: (path: string) => void }) {
   const [search, setSearch] = useState('')
-  const shown = useMemo(() => {
+  const matches = (a: AnimatorSummary, needle: string) =>
+    a.path.toLowerCase().includes(needle) || a.name.toLowerCase().includes(needle)
+  const count = useMemo(() => {
     const needle = search.trim().toLowerCase()
-    return items.filter((a) => !needle || a.path.toLowerCase().includes(needle) || a.name.toLowerCase().includes(needle))
+    return needle ? items.filter((a) => matches(a, needle)).length : items.length
   }, [items, search])
   return (
     <section className={CARD} aria-label="Animators">
-      <h2 className={H2}>Animators ({shown.length})</h2>
-      <input className={`${INPUT} mb-2 w-full`} aria-label="Recherche" placeholder="Rechercher un controller" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <ul className="flex max-h-[36rem] flex-col gap-1 overflow-auto">
-        {shown.map((a) => (
-          <li key={a.path}>
-            <button type="button" aria-current={a.path === selected} className="w-full rounded px-1 py-1 text-left hover:bg-raised aria-[current=true]:bg-raised" onClick={() => onSelect(a.path)}>
-              <span className="block break-all font-mono text-xs">{a.path}</span>
-              <span className="flex flex-wrap gap-2 text-[11px] text-ink-muted">
-                <span>{a.state_count} states</span>
-                <span>{a.param_count} params</span>
-                {a.orphan_state_count > 0 ? <span className="text-amber-500">{a.orphan_state_count} orphelins</span> : null}
-                {a.missing_motion_count > 0 ? <span className="text-err">{a.missing_motion_count} motions manquants</span> : null}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <h2 className={H2}>Animators ({count})</h2>
+      <FileTree
+        items={items}
+        storageKey="animator"
+        ariaLabel="Arbre des animators"
+        selected={selected}
+        onSelect={(a) => onSelect(a.path)}
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Rechercher un controller"
+        matchesSearch={matches}
+        renderBadges={(a) => (
+          <span className="flex items-center gap-1.5 text-[10px] text-ink-muted tabular-nums">
+            <span>{a.state_count} st.</span>
+            <span>{a.param_count} p.</span>
+            {a.orphan_state_count > 0 ? <span className="text-accent">{a.orphan_state_count} orph.</span> : null}
+            {a.missing_motion_count > 0 ? <span className="text-err">{a.missing_motion_count} manq.</span> : null}
+          </span>
+        )}
+      />
     </section>
   )
 }
