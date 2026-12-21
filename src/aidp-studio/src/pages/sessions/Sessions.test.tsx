@@ -181,6 +181,23 @@ describe('SessionsPage on a phone', () => {
     expect(screen.getByRole('button', { name: 'Nouvelle conversation' })).toHaveAttribute('title', 'Nouvelle conversation')
     expect(screen.queryByRole('button', { name: 'Nouvelle session' })).toBeNull()
   })
+
+  it('renames daemon sessions via the pencil button and omits it on remote sessions', async () => {
+    const calls = mockApi({
+      'GET /remote-sessions': { body: [remote({ id: 'r1', name: 'Distante' })] },
+      'GET /projects': { body: [project] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ id: 'c1', origin: 'studio-chat', session: session({ id: 'c1', title: 'Locale', projectId: 'p1', origin: { kind: 'studio-chat' } }) }] },
+      'PATCH /sessions/c1': { body: { id: 'c1', title: 'Nouveau' } },
+    })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByText('Distante')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Renommer Distante' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Renommer Locale' }))
+    const input = screen.getByLabelText('Renommer la session')
+    fireEvent.change(input, { target: { value: '  Nouveau  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH' && call.path === '/sessions/c1')?.body).toEqual({ title: 'Nouveau' }))
+  })
 })
 
 describe('buildSessionList', () => {

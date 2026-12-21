@@ -26,6 +26,7 @@ const PROVIDER_FLAG_PREFIX: &str = "--provider=";
 const ERROR_NO_KEY: &str = "no API key resolved for the gateway";
 const ERROR_PANICKED: &str = "quota read panicked";
 const ERROR_REFUSED: &str = "usage refused: the gateway needs its unified API key";
+const ERROR_STALE_QUOTA: &str = "quota refresh failed";
 
 type Cache = Mutex<HashMap<String, (Instant, Option<ProviderQuota>)>>;
 type Flights = Mutex<HashMap<String, Arc<Mutex<()>>>>;
@@ -106,6 +107,7 @@ pub fn subscription_snapshot(
 ) -> Option<crate::sessions::RateLimitInfo> {
     let subscription = quotas
         .iter()
+        .filter(|quota| quota.report.error.is_none())
         .find_map(|quota| quota.report.subscription.clone())?;
     Some(crate::sessions::RateLimitInfo {
         status: SUBSCRIPTION_STATUS.to_string(),
@@ -146,6 +148,35 @@ fn fresh(key: &str) -> Option<Option<ProviderQuota>> {
     (at.elapsed() < CACHE_TTL).then(|| quota.clone())
 }
 
+fn has_data(quota: &ProviderQuota) -> bool {
+    quota
+        .report
+        .groups
+        .iter()
+        .any(|group| !group.windows.is_empty())
+        || quota.report.usage.is_some()
+        || quota.report.subscription.is_some()
+}
+
+/// Keeps the last quota with data when a refresh fails, preserving `fetched_at` and surfacing the error.
+fn keep_last_known(
+    previous: Option<ProviderQuota>,
+    fetched: Option<ProviderQuota>,
+) -> Option<ProviderQuota> {
+    if fetched.as_ref().is_some_and(has_data) {
+        return fetched;
+    }
+    if let Some(mut previous) = previous.filter(has_data) {
+        previous.report.error = Some(
+            fetched
+                .and_then(|quota| quota.report.error)
+                .unwrap_or_else(|| ERROR_STALE_QUOTA.to_string()),
+        );
+        return Some(previous);
+    }
+    fetched
+}
+
 fn cached_quota(
     config: &ProvidersConfig,
     id: &str,
@@ -160,8 +191,11 @@ fn cached_quota(
     if let Some(quota) = fresh(&key) {
         return quota;
     }
-    let quota = fetch_quota(config, id, provider.as_ref());
-    locked(cache()).insert(key, (Instant::now(), quota.clone()));
+    let fetched = fetch_quota(config, id, provider.as_ref());
+    let mut guard = locked(cache());
+    let previous = guard.get(&key).and_then(|(_, quota)| quota.clone());
+    let quota = keep_last_known(previous, fetched);
+    guard.insert(key, (Instant::now(), quota.clone()));
     quota
 }
 

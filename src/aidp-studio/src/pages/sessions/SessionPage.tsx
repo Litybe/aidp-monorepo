@@ -38,6 +38,7 @@ import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
 import { backgroundRows, BackgroundPanel, runningSubagentRows, subagentRows, SubagentsStatusPanel, useSubagentControls } from './SubagentsStatusPanel'
 import { SessionStateLabel } from './SessionStatus'
+import { RenameSessionButton, SessionTitleInput, useRenameSession } from './SessionTitleEditor'
 import { SessionTray } from './SessionTray'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 import { insertMention, mentionTokenAt } from './mentionFiles'
@@ -828,11 +829,14 @@ export function SessionConversation({
   const stream = useSessionStream(id, session !== undefined)
   const subagents = useMemo(() => runningSubagentRows(subagentRows(stream.lines, activity.data)), [stream.lines, activity.data])
   const background = useMemo(() => backgroundRows(stream.lines, activity.data), [stream.lines, activity.data])
+  const rename = useRenameSession()
+  const [editingTitle, setEditingTitle] = useState(false)
   const [pending, setPending] = useState<Pending[]>([])
   const [pendingId, setPendingId] = useState(id)
   if (pendingId !== id) {
     setPendingId(id)
     setPending([])
+    setEditingTitle(false)
   }
   const merged = withPending(stream.lines, pending)
   const streamUsers = stream.lines.filter((line) => line.kind === 'user').length
@@ -880,6 +884,7 @@ export function SessionConversation({
           resuming={resume.feedback.pending}
           onCancel={() => cancel.run()}
           cancelling={cancel.feedback.pending}
+          onRename={(title) => rename.mutate({ id, title })}
           agent={<AgentInfo session={session} stream={stream} />}
         />
       ) : (
@@ -889,7 +894,22 @@ export function SessionConversation({
             <Icon name="chevronLeft" size={16} />
           </Link>
         )}
-        <h1 className="max-w-full min-w-0 flex-1 truncate max-sm:min-w-[14ch] text-base leading-6 font-semibold text-ink min-[900px]:max-w-[34ch] min-[900px]:flex-none min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
+        {editingTitle ? (
+          <SessionTitleInput
+            value={session.title || session.id}
+            className="max-w-full min-w-0 flex-1 max-sm:min-w-[14ch] min-[900px]:max-w-[34ch] min-[900px]:flex-none"
+            onCommit={(title) => {
+              setEditingTitle(false)
+              rename.mutate({ id, title })
+            }}
+            onCancel={() => setEditingTitle(false)}
+          />
+        ) : (
+          <div className="flex max-w-full min-w-0 flex-1 items-center gap-1 max-sm:min-w-[14ch] min-[900px]:max-w-[38ch] min-[900px]:flex-none">
+            <h1 className="min-w-0 truncate text-base leading-6 font-semibold text-ink min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
+            <RenameSessionButton title={session.title || session.id} onClick={() => setEditingTitle(true)} />
+          </div>
+        )}
         <div className="min-[900px]:flex-1" />
         <SessionStateLabel status={session.status} />
         {compact ? null : <SidePanelToggle open={panelOpen} onToggle={togglePanel} />}

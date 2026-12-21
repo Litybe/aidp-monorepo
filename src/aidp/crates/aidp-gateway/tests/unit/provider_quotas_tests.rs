@@ -83,3 +83,113 @@ fn hermes_profiles_on_one_account_are_queried_once() {
         .collect();
     assert_eq!(kept, ["agy", "hermes", "hermes-agy", "hermes-art-claude"]);
 }
+
+const PROVIDER_ID: &str = "hermes-agy";
+const RUNNER_NAME: &str = "hermes";
+const GROUP_NAME: &str = "Antigravity";
+const WINDOW_ID: &str = "5h";
+const FETCHED_AT_FIRST: &str = "2026-12-21T10:00:00Z";
+const FETCHED_AT_SECOND: &str = "2026-12-21T10:02:00Z";
+const ERROR_TIMEOUT: &str = "timed out";
+const ERROR_SECOND: &str = "exit 1";
+
+fn sample_quota(remaining_fraction: f64, fetched_at: &str) -> aidp_agents::ProviderQuota {
+    aidp_agents::ProviderQuota {
+        provider: PROVIDER_ID.to_string(),
+        runner: RUNNER_NAME.to_string(),
+        report: aidp_agents::QuotaReport {
+            groups: vec![aidp_agents::QuotaGroup {
+                name: GROUP_NAME.to_string(),
+                windows: vec![aidp_agents::QuotaWindow {
+                    id: WINDOW_ID.to_string(),
+                    label: WINDOW_ID.to_string(),
+                    window: WINDOW_ID.to_string(),
+                    remaining_fraction,
+                    reset_at: None,
+                }],
+            }],
+            ..Default::default()
+        },
+        fetched_at: fetched_at.to_string(),
+    }
+}
+
+fn failed_entry(message: &str) -> aidp_agents::ProviderQuota {
+    aidp_agents::ProviderQuota {
+        provider: PROVIDER_ID.to_string(),
+        runner: RUNNER_NAME.to_string(),
+        report: aidp_agents::QuotaReport::failed(message),
+        fetched_at: FETCHED_AT_SECOND.to_string(),
+    }
+}
+
+#[test]
+fn keep_last_known_preserves_previous_on_none() {
+    let previous = sample_quota(0.5, FETCHED_AT_FIRST);
+    let kept = super::keep_last_known(Some(previous.clone()), None).expect("kept");
+    assert_eq!(kept.report.groups, previous.report.groups);
+    assert_eq!(kept.fetched_at, FETCHED_AT_FIRST);
+    assert_eq!(kept.report.error.as_deref(), Some(super::ERROR_STALE_QUOTA));
+}
+
+#[test]
+fn keep_last_known_preserves_previous_on_failed_report() {
+    let previous = sample_quota(0.5, FETCHED_AT_FIRST);
+    let kept = super::keep_last_known(Some(previous.clone()), Some(failed_entry(ERROR_TIMEOUT)))
+        .expect("kept");
+    assert_eq!(kept.report.groups, previous.report.groups);
+    assert_eq!(kept.fetched_at, FETCHED_AT_FIRST);
+    assert_eq!(kept.report.error.as_deref(), Some(ERROR_TIMEOUT));
+}
+
+#[test]
+fn keep_last_known_survives_consecutive_failures() {
+    let previous = sample_quota(0.5, FETCHED_AT_FIRST);
+    let after_first = super::keep_last_known(Some(previous.clone()), None);
+    let after_second = super::keep_last_known(after_first, Some(failed_entry(ERROR_SECOND)))
+        .expect("kept after second");
+    assert_eq!(after_second.report.groups, previous.report.groups);
+    assert_eq!(after_second.fetched_at, FETCHED_AT_FIRST);
+    assert_eq!(after_second.report.error.as_deref(), Some(ERROR_SECOND));
+}
+
+#[test]
+fn keep_last_known_replaces_and_clears_error_on_good_fetch() {
+    let previous = sample_quota(0.5, FETCHED_AT_FIRST);
+    let errored = super::keep_last_known(Some(previous), None);
+    let fresh = sample_quota(0.8, FETCHED_AT_SECOND);
+    let replaced = super::keep_last_known(errored, Some(fresh.clone())).expect("replaced");
+    assert_eq!(replaced.report.groups, fresh.report.groups);
+    assert_eq!(replaced.fetched_at, FETCHED_AT_SECOND);
+    assert_eq!(replaced.report.error, None);
+}
+
+#[test]
+fn keep_last_known_returns_fetched_without_previous() {
+    assert!(super::keep_last_known(None, None).is_none());
+    let failed = failed_entry(ERROR_TIMEOUT);
+    let kept = super::keep_last_known(None, Some(failed.clone())).expect("failed");
+    assert_eq!(kept, failed);
+}
+
+#[test]
+fn subscription_snapshot_ignores_errored_reports() {
+    let window = aidp_agents::RateLimitWindow {
+        utilization: 0.66,
+        resets_at: 10,
+    };
+    let quota = aidp_agents::ProviderQuota {
+        provider: PROVIDER_ID.to_string(),
+        runner: RUNNER_NAME.to_string(),
+        report: aidp_agents::QuotaReport {
+            subscription: Some(aidp_agents::QuotaSubscription {
+                five_hour: Some(window),
+                seven_day: None,
+            }),
+            error: Some(ERROR_TIMEOUT.to_string()),
+            ..Default::default()
+        },
+        fetched_at: FETCHED_AT_FIRST.to_string(),
+    };
+    assert!(super::subscription_snapshot(&[quota], 7).is_none());
+}

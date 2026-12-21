@@ -223,4 +223,35 @@ describe('Sidebar', () => {
     const ext = await screen.findByText('Past prompt')
     expect(within(ext.closest('button')!).getByText('fix/old')).toBeInTheDocument()
   })
+
+  it('renames a daemon session from menu and double-click, rejects empty, and ignores remote', async () => {
+    localStorage.setItem('aidp-studio-sessions-meta', JSON.stringify({ s1: { title: 'Vieux local' } }))
+    const calls = mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [{ id: 'r1', name: 'Remote run', status: 'running', updatedAt: '2026-11-06T10:00:00Z' }] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha' }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+      'PATCH /sessions/s1': { body: { id: 's1', title: 'Nouveau' } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByText('Alpha')).toBeInTheDocument()
+    expect(screen.queryByText('Vieux local')).toBeNull()
+
+    fireEvent.contextMenu(screen.getByText('Alpha'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Renommer' }))
+    const emptyInput = screen.getByLabelText('Renommer la session')
+    fireEvent.change(emptyInput, { target: { value: '   ' } })
+    fireEvent.keyDown(emptyInput, { key: 'Enter' })
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(0)
+
+    fireEvent.doubleClick(screen.getByText('Alpha'))
+    const input = screen.getByLabelText('Renommer la session')
+    fireEvent.change(input, { target: { value: '  Nouveau  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH' && call.path === '/sessions/s1')?.body).toEqual({ title: 'Nouveau' }))
+
+    fireEvent.doubleClick(screen.getByText('Remote run'))
+    expect(screen.queryByLabelText('Renommer la session')).toBeNull()
+  })
 })
