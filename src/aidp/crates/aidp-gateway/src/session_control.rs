@@ -128,7 +128,7 @@ impl SessionManager {
                 self.push_event(
                     id,
                     &live,
-                    json!({ "kind": SessionEventKind::Error, "text": error.to_string() }),
+                    json!({ "kind": SessionEventKind::Error, "message": error.to_string() }),
                 );
                 return Err(error);
             }
