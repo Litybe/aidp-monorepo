@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import type { FlowRun, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
-import { H3 } from '../../components/ui/classes'
+import { BUTTON, H3 } from '../../components/ui/classes'
 import { useTicker } from '../../realtime/context'
 import { ticketNumber } from '../board/columns'
 import { type FlowFacts, isFlowStuck, recoveryOf, TO_DEV_BODY, TO_TEST_BODY } from './unblockState'
@@ -44,7 +44,7 @@ export function StepActions({ flowKey, stepId }: { flowKey: string; stepId: stri
 }
 
 /** Abort the flow, put the ticket back in test or dev. Renders only what the state allows. */
-export function RecoveryButtons({ ticket, flow, stuck }: { ticket: Ticket; flow: FlowFacts | null; stuck: boolean }) {
+export function RecoveryButtons({ ticket, flow, stuck, onFix }: { ticket: Ticket; flow: FlowFacts | null; stuck: boolean; onFix?: (() => void) | undefined }) {
   const recovery = recoveryOf(ticket, flow, stuck)
   const status = useApiAction((body: unknown) => apiPost(routes.ticketStatus(ticket.key), body))
   const abort = useApiAction((key: string) => apiPost(routes.flowAbort(key)))
@@ -64,6 +64,11 @@ export function RecoveryButtons({ ticket, flow, stuck }: { ticket: Ticket; flow:
           confirm={flow.rejected ? `Renvoyer ${number} en test ?` : `Annuler le flow de ${number} puis le remettre en test ?`}
           onRun={() => both.run(flow.key)}
         />
+      ) : null}
+      {onFix ? (
+        <button type="button" className={BUTTON} onClick={onFix}>
+          Ouvrir une session de correction
+        </button>
       ) : null}
       {recovery.resetTicket ? (
         <>
@@ -94,7 +99,7 @@ export function useRecovery(ticket: Ticket, flow: FlowRun | undefined) {
 }
 
 /** Top of the flow page: shown only when the ticket is blocked or its flow is failed, escalated, pausing or stuck. */
-export function UnblockBlock({ ticket, flow }: { ticket: Ticket; flow: FlowRun | undefined }) {
+export function UnblockBlock({ ticket, flow, onFix }: { ticket: Ticket; flow: FlowRun | undefined; onFix?: (() => void) | undefined }) {
   const { facts, stuck, recovery } = useRecovery(ticket, flow)
   if (!recovery.needed) return null
   return (
@@ -103,7 +108,7 @@ export function UnblockBlock({ ticket, flow }: { ticket: Ticket; flow: FlowRun |
       <p className="text-xs text-ink-muted">
         Un flow mort empêche le dispatcher de reprendre le ticket tant qu'il existe : annule-le, puis remets le ticket dans la bonne voie.
       </p>
-      <RecoveryButtons ticket={ticket} flow={facts} stuck={stuck} />
+      <RecoveryButtons ticket={ticket} flow={facts} stuck={stuck} onFix={onFix} />
     </section>
   )
 }
