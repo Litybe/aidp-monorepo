@@ -195,4 +195,32 @@ describe('Sidebar', () => {
       vi.useRealTimers()
     }
   })
+
+  it('shows formatted model and branch instead of provider on chat rows, keeps remote, and shows gitBranch for past sessions', async () => {
+    localStorage.setItem('aidp-studio.uiPrefs', JSON.stringify({ sessionGroupMode: 'status', collapsedSections: { external: false } }))
+    resetUiPrefs()
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [{ id: 'r1', name: 'Remote run', status: 'running', updatedAt: '2026-11-06T10:00:00Z' }] },
+      'GET /sessions/unified?origin=studio-chat': {
+        body: [
+          { session: chat({ id: 's1', title: 'Alpha', provider: 'hermes-claude', model: 'claude-sonnet-5-5', workspace: { kind: 'worktree', path: 'C:/w', branch: 'feat/sidebar' } }) },
+        ],
+      },
+      'GET /sessions/unified?origin=external': {
+        body: [
+          { provider: 'hermes', id: 'ext1', cwd: 'C:/p', firstPrompt: 'Past prompt', modified: '2026-11-05T10:00:00Z', gitBranch: 'fix/old' },
+        ],
+      },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const alpha = (await screen.findByText('Alpha')).closest('div.group\\/row') as HTMLElement
+    expect(within(alpha).getByText('Sonnet 5.5 · feat/sidebar')).toBeInTheDocument()
+    expect(within(alpha).queryByText('Hermes')).toBeNull()
+    const remote = (await screen.findByText('Remote run')).closest('div.group\\/row') as HTMLElement
+    expect(within(remote).getByText('remote')).toBeInTheDocument()
+    const ext = await screen.findByText('Past prompt')
+    expect(within(ext.closest('button')!).getByText('fix/old')).toBeInTheDocument()
+  })
 })

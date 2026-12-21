@@ -12,7 +12,7 @@ import { prefetchProps } from '../pages/prefetchProps'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
 import { useIsTablet } from '../lib/media'
-import { providerName } from '../lib/providerLabel'
+import { modelLabel, providerName } from '../lib/providerLabel'
 import { useTicker } from '../realtime/context'
 import { groupByDate, groupByStatus, type SessionSectionData } from './sessionGroups'
 import { DaemonIndicator } from './DaemonIndicator'
@@ -501,7 +501,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const renderSessionRow = (item: SessionItem) => {
     const title = item.kind === 'chat' ? metas[item.id]?.title || item.chat.title || item.chat.prompt || item.id : item.remote.name
     const status = item.kind === 'chat' ? item.chat.status : item.remote.status
-    const provider = item.kind === 'chat' ? item.chat.provider ?? '' : 'remote'
+    const meta = item.kind === 'chat' ? [modelLabel(item.chat.model), item.chat.workspace?.branch].filter(Boolean).join(' · ') : 'remote'
     const isCurrent = pathname === `/sessions/${item.id}` || (pathname === '/sessions' && ws.activeId === item.id)
     const look = prefs.sessionAppearance[item.id]
     const subagents = item.kind === 'chat' ? item.chat.activeSubagents ?? 0 : 0
@@ -573,7 +573,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <span className="min-w-0">
             <span className="block truncate text-[13.5px] leading-snug text-ink">{title}</span>
             <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-              {provider ? <span className="truncate">{providerName(provider)}</span> : null}
+              {meta ? <span className="truncate">{meta}</span> : null}
               <StatusTag subagents={subagents} status={status} />
               <span className="ml-auto shrink-0"><ShortAge ms={item.at} /></span>
             </span>
@@ -661,7 +661,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <span className="min-w-0">
               <span className="block truncate text-[13.5px] leading-snug text-ink">{label}</span>
               <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-                <span className="truncate">{providerName(p.provider)}</span>
+                {p.gitBranch ? <span className="truncate">{p.gitBranch}</span> : null}
                 <span className="ml-auto shrink-0"><ShortAge ms={Date.parse(p.modified)} /></span>
               </span>
             </span>
