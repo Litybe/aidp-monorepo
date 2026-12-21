@@ -1,6 +1,9 @@
 use super::CommandOutput;
 use crate::ctx::Ctx;
 use crate::models::enums::shared_target::SharedTarget;
+use aidp_agents::config::{
+    CLAUDE_HOME_DIR as CLAUDE_DIR, CLAUDE_HOME_JSON as CLAUDE_JSON, CLAUDE_PROGRAM,
+};
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::ExitStatus;
 use serde_json::{Map, Value};
@@ -9,17 +12,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const AGENTS_DIR: &str = ".agents";
-const CLAUDE_DIR: &str = ".claude";
 const SKILLS_DIR: &str = "skills";
 const MCP_FILE: &str = "mcp.json";
-const CLAUDE_JSON: &str = ".claude.json";
 const AGY_CONFIG_DIR: [&str; 2] = [".gemini", "config"];
 const AGY_MCP_FILE: &str = "mcp_config.json";
 const AGY_BACKUP_EXTENSION: &str = "json.bak";
 const AGY_TEMP_EXTENSION: &str = "json.tmp";
 const SERVERS_KEY: &str = "mcpServers";
 const SKIPPED_SKILL_ENTRIES: [&str; 2] = ["synced", ".trash"];
-const CLAUDE_PROGRAM: &str = "claude";
 const TYPE_KEY: &str = "type";
 const TYPE_SSE: &str = "sse";
 const COMMAND_KEY: &str = "command";
@@ -104,7 +104,7 @@ fn plan_instructions(
     let claude_md = read_text(&home.join(CLAUDE_DIR).join(CLAUDE_MD))?.unwrap_or_default();
     if !claude_md.contains(CLAUDE_IMPORT) {
         report.warnings.push(format!(
-            "instructions: ~/.claude/CLAUDE.md does not contain {CLAUDE_IMPORT}"
+            "instructions: ~/{CLAUDE_DIR}/CLAUDE.md does not contain {CLAUDE_IMPORT}"
         ));
     }
     let label = SharedTarget::Antigravity.label();
@@ -196,17 +196,17 @@ fn plan_skills(home: &Path, report: &mut SharedReport) -> SkillsPlan {
         }
         if !path.is_dir() {
             report.warnings.push(format!(
-                "skills: ~/.claude/skills/{name} is not a directory, skipped"
+                "skills: ~/{CLAUDE_DIR}/skills/{name} is not a directory, skipped"
             ));
         } else if unsafe_name(&name, report) {
             continue;
         } else if agents.join(&name).symlink_metadata().is_ok() {
             report.conflicts.push(format!(
-                "skills: {name} exists in both ~/.claude/skills and ~/.agents/skills"
+                "skills: {name} exists in both ~/{CLAUDE_DIR}/skills and ~/.agents/skills"
             ));
         } else {
             report.lines.push(format!(
-                "skills: move ~/.claude/skills/{name} to ~/.agents/skills/{name}"
+                "skills: move ~/{CLAUDE_DIR}/skills/{name} to ~/.agents/skills/{name}"
             ));
             names.insert(name.clone());
             moves.push(name);
@@ -225,11 +225,11 @@ fn plan_skills(home: &Path, report: &mut SharedReport) -> SkillsPlan {
         if moves.contains(&name) || link.symlink_metadata().is_err() {
             report
                 .lines
-                .push(format!("skills: link ~/.claude/skills/{name}"));
+                .push(format!("skills: link ~/{CLAUDE_DIR}/skills/{name}"));
             links.push(name);
         } else if !linked {
             report.warnings.push(format!(
-                "skills: ~/.claude/skills/{name} exists and is not the shared link, skipped"
+                "skills: ~/{CLAUDE_DIR}/skills/{name} exists and is not the shared link, skipped"
             ));
         }
     }
@@ -339,7 +339,7 @@ struct AgyWrite {
 #[derive(Default)]
 struct McpPlan {
     seed: Option<(PathBuf, String)>,
-    claude: Vec<ClaudeOp>,
+    cli_ops: Vec<ClaudeOp>,
     agy: Option<AgyWrite>,
 }
 
@@ -360,16 +360,16 @@ fn plan_mcp(home: &Path, report: &mut SharedReport) -> anyhow::Result<McpPlan> {
         None => match &current {
             Some(servers) => {
                 report.lines.push(format!(
-                    "mcp: seed ~/.agents/mcp.json from ~/.claude.json ({})",
+                    "mcp: seed ~/.agents/mcp.json from ~/{CLAUDE_JSON} ({})",
                     names(servers)
                 ));
                 plan.seed = Some((source, servers_text(servers)?));
                 servers.clone()
             }
             None => {
-                report.warnings.push(
-                    "mcp: no ~/.agents/mcp.json and no ~/.claude.json servers, skipped".to_string(),
-                );
+                report.warnings.push(format!(
+                    "mcp: no ~/.agents/mcp.json and no ~/{CLAUDE_JSON} servers, skipped"
+                ));
                 return Ok(plan);
             }
         },
@@ -411,7 +411,7 @@ fn plan_claude(
             "add"
         };
         report.lines.push(format!("mcp {label}: {verb} {name}"));
-        plan.claude.push(ClaudeOp {
+        plan.cli_ops.push(ClaudeOp {
             name: name.clone(),
             previous: current.get(name).cloned(),
             next: next.clone(),
@@ -495,7 +495,7 @@ fn apply_mcp(
             .map_err(|e| anyhow::anyhow!("seed {}: {e}", path.display()))?;
         file.write_all(text.as_bytes())?;
     }
-    apply_claude(runner, &plan.claude, report)?;
+    apply_claude(runner, &plan.cli_ops, report)?;
     if let Some(write) = &plan.agy {
         apply_antigravity(write)?;
     }

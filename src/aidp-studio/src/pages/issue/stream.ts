@@ -4,6 +4,7 @@ import { apiBase } from '../../api/base'
 import type { StreamLine, StreamLineKind, ToolCall, ToolRole } from '../../api/types'
 import { Ring } from '../../lib/ring'
 import { documentVisibility } from '../../lib/visibility'
+import { ALLOW, isPermissionQuestion } from '../sessions/permission'
 
 /** The stream keeps the last lines only: RAM stays flat however long a session runs. */
 export const STREAM_CAPACITY = 300
@@ -206,6 +207,48 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 
 const stringOf = (value: unknown): string => (typeof value === 'string' ? value : '')
 
+type ChatQuestion = NonNullable<StreamLine['questions']>[number]
+
+/** A question header is a short label (`AskUserQuestion` caps it at 12 chars). */
+const HEADER_CHARS = 40
+/** What a permission prompt asks for (tool name, then its input) is cut here in the chat. */
+const PERMISSION_DETAIL_CHARS = 200
+
+/** The questions of a recorded `question` event or an `AskUserQuestion` input, cut to what the chat shows (no options). */
+export function questionsOf(value: unknown): ChatQuestion[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((raw): ChatQuestion[] => {
+    const rec = asRecord(raw)
+    const question = stringOf(rec?.['question'])
+    if (!rec || !question) return []
+    const header = stringOf(rec['header'])
+    const options: unknown[] = Array.isArray(rec['options']) ? rec['options'] : []
+    const allow = isPermissionQuestion(question) ? options.map(asRecord).find((option) => option?.['label'] === ALLOW) : undefined
+    const detail = stringOf(allow?.['description'])
+    return [{ question: clip(question), ...(header ? { header: clip(header, HEADER_CHARS) } : {}), ...(detail ? { detail: clip(detail, PERMISSION_DETAIL_CHARS) } : {}) }]
+  })
+}
+
+/** A `question` line: every question, and the id the user's reply carries. */
+function questionLine(questions: unknown, id: string, fallback: string): Omit<StreamLine, 'id'> {
+  const list = questionsOf(questions)
+  return { kind: 'question', text: list[0]?.question ?? clip(fallback), ...(list.length > 0 ? { questions: list } : {}), ...(id ? { toolUseId: id } : {}) }
+}
+
+/** The user's reply a recorded `user_reply` event carries (`answers: {question: {answer}}`): the id of its question line and each answer. */
+export function replyOfEvent(data: unknown): { id: string; answers: Record<string, string> } | null {
+  const event = asRecord(data)
+  const recorded = event?.['type'] === 'event' ? asRecord(event['event']) : null
+  if (recorded?.['kind'] !== 'user_reply') return null
+  const id = stringOf(recorded['toolUseId'])
+  const given = asRecord(recorded['answers'])
+  if (!id || !given) return null
+  const answers: Record<string, string> = {}
+  // Keys are cut like the questions of the line, so they still match.
+  for (const [question, value] of Object.entries(given)) answers[clip(question)] = clip(typeof value === 'string' ? value : stringOf(asRecord(value)?.['answer']), MESSAGE_MAX_CHARS)
+  return { id, answers }
+}
+
 /** One event the daemon recorded (`GET /api/sessions/:id/stream` frame `{type: "event", event}`, `kind` is snake_case). */
 function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>[] {
   const text = stringOf(event['text'])
@@ -221,15 +264,12 @@ function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>
       const path = stringOf(event['path'])
       return path ? [{ kind: 'image', text: path, ...(stringOf(event['toolUseId']) ? { toolUseId: stringOf(event['toolUseId']) } : {}) }] : []
     }
-    case 'question': {
-      const questions = event['questions']
-      const first = Array.isArray(questions) ? stringOf(asRecord(questions[0])?.['question']) : ''
-      return [{ kind: 'question', text: clip(first || 'question') }]
-    }
+    case 'question':
+      return [questionLine(event['questions'], stringOf(event['toolUseId']), 'question')]
     case 'turn_end':
-      return event['isError'] === true ? [{ kind: 'result', text: `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` }] : []
+      return event['isError'] === true ? [{ kind: 'result', isError: true, text: `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` }] : []
     case 'error':
-      return [{ kind: 'result', text: `Erreur : ${clip(stringOf(event['message']))}` }]
+      return [{ kind: 'result', isError: true, text: `Erreur : ${clip(stringOf(event['message']) || text || 'erreur inconnue')}` }]
     default:
       return []
   }
@@ -247,6 +287,7 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
   if (type === 'done') return [{ kind: 'done', text: `session terminée (${String(event['status'] ?? '?')})` }]
   if (type === 'result') {
     const result = typeof event['result'] === 'string' ? event['result'] : ''
+    if (event['is_error'] === true) return [{ kind: 'result', isError: true, text: `Erreur : ${clip(result || stringOf(event['subtype']) || 'tour échoué')}` }]
     return result ? [{ kind: 'result', text: clip(result) }] : []
   }
   if (type === 'assistant') {
@@ -256,8 +297,7 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
     for (const raw of content as Block[]) {
       if (raw.type === 'text' && raw.text) out.push({ kind: 'text', text: clip(raw.text) })
       else if (raw.type === 'tool_use') {
-        const kind: StreamLineKind = raw.name === 'AskUserQuestion' ? 'question' : 'tool'
-        out.push(kind === 'tool' ? toolLine(raw.name ?? 'outil', raw.input, raw.id) : { kind, text: raw.name ?? 'outil' })
+        out.push(raw.name === 'AskUserQuestion' ? questionLine(asRecord(raw.input)?.['questions'], raw.id ?? '', raw.name) : toolLine(raw.name ?? 'outil', raw.input, raw.id))
       }
     }
     return out
@@ -288,6 +328,12 @@ export class StreamBuffer {
       (line) => line.tool?.id === id,
       (line) => ({ ...line, tool: { ...(line.tool as ToolCall), result } }),
     )
+  }
+  /** Pairs the user's reply with its question line (new line object); when the question already left the ring, the reply gets a line of its own. */
+  answer(id: string, answers: Record<string, string>, at?: number): void {
+    if (this.ring.replaceLast((line) => line.kind === 'question' && line.toolUseId === id, (line) => ({ ...line, answers }))) return
+    const questions = Object.keys(answers).map((question) => ({ question }))
+    this.push([{ kind: 'question', text: questions[0]?.question ?? 'question', toolUseId: id, questions, answers, ...(at === undefined ? {} : { at }) }])
   }
   snapshot(): StreamLine[] {
     return this.ring.toArray()
@@ -382,6 +428,8 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
         buffer.push(lines)
         const outcome = resultOfEvent(data)
         if (outcome) buffer.attach(outcome.id, outcome.result)
+        const reply = replyOfEvent(data)
+        if (reply) buffer.answer(reply.id, reply.answers, at)
         model = modelOfEvent(data) ?? model
         effort = effortOfEvent(data) ?? effort
         for (const line of lines) {

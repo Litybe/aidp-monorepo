@@ -80,7 +80,12 @@ impl SessionManager {
     pub fn query(&self, query: &SessionQuery) -> Vec<SessionRecord> {
         let open_only = matches!(
             query.status,
-            Some(SessionStatus::Queued | SessionStatus::Running | SessionStatus::WaitingUser)
+            Some(
+                SessionStatus::Queued
+                    | SessionStatus::Running
+                    | SessionStatus::WaitingUser
+                    | SessionStatus::Idle
+            )
         ) && query.from.is_none()
             && query.to.is_none()
             && query.ticket.is_none()

@@ -244,6 +244,26 @@ fn a_failed_initial_prompt_is_stored_as_an_error_event() {
     );
 }
 
+/// A refused reply is stored as an error event carrying `message`, not `text`.
+#[test]
+fn a_failed_reply_is_stored_as_an_error_event_with_message() {
+    let rig = Rig::new("contract_reply_failure", true, true);
+    let id = rig.launch(rig.request());
+    assert!(rig.manager.reply(&id, &json!({ "text": PROMPT })).is_err());
+    let events = rig.manager.events(&id);
+    let error = events
+        .iter()
+        .find(|event| event["kind"] == "error" && event["message"] != EXPECTED_PROMPT_FAILURE)
+        .expect("reply error event");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.contains(PROMPT_FAILURE)),
+        "{error:?}"
+    );
+    assert!(error.get("text").is_none(), "{error:?}");
+}
+
 /// A provider that cannot close its input is cancelled when an auto-close session ends its turn.
 #[test]
 fn an_unsupported_close_input_cancels_an_auto_close_session() {

@@ -1,0 +1,30 @@
+# Dependabot lane: deterministic verify (once), rebase on conflict, squash merge of a green patch/minor bump.
+# Anything else (major, red verify, unresolved conflict): label `aidp:blocked` and comment.
+id: dependabot-auto
+version: 15
+inputs:
+  ticket: { required: true }
+settings:
+  max_merge_rounds: 2
+steps:
+  - { id: verify, kind: pipeline, use: dependabot-verify, pushes: false, phase: Verify }
+  - { id: rebase, kind: pipeline, use: merge-conflict, pushes: true, phase: Rebase, when: "steps.verify.outputs.conflict == true && steps.verify.outputs.bump != 'major'", on_error: warn }
+  - id: merge_loop
+    kind: loop
+    phase: Merge
+    when: "steps.verify.outputs.passed == true && steps.verify.outputs.bump != 'major'"
+    max: 2
+    until: "steps.merge.outputs.merged == true || !(steps.merge_loop.iteration < settings.max_merge_rounds)"
+    body:
+      - { id: merge_fix, kind: pipeline, use: merge-conflict, pushes: true, when: "steps.merge.outputs.conflict == true" }
+      - { id: merge, kind: action, use: gh.merge, with: { method: squash } }
+  - { id: blocked_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true" }
+  - id: blocked_comment
+    kind: action
+    use: gh.issue_comment
+    phase: Merge
+    with: { body: "dependabot-auto blocked: bump={{ steps.verify.outputs.bump }} passed={{ steps.verify.outputs.passed }} merged={{ steps.merge.outputs.merged }}." }
+    when: "steps.merge.outputs.merged != true"
+    on_error: warn
+  - { id: blocked_stop, kind: action, use: fail, phase: Merge, with: { kind: business, message: "dependabot PR not merged: blocked" }, when: "steps.merge.outputs.merged != true" }
+  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge, when: "steps.merge.outputs.merged == true" }

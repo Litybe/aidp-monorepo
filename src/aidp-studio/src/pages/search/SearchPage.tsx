@@ -36,6 +36,7 @@ function StatusGlyph({ status }: { status: string }) {
   if (status === 'running' || status === 'starting' || status === 'queued' || status === 'waiting_user') {
     return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
   }
+  if (status === 'idle') return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-ink-faint" />
   return <Icon name="check" size={12} className="text-ok" />
 }
 

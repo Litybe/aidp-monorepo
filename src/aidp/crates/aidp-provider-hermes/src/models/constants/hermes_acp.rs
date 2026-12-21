@@ -9,6 +9,7 @@ pub const METHOD_SESSION_LOAD: &str = "session/load";
 pub const METHOD_SESSION_PROMPT: &str = "session/prompt";
 pub const METHOD_SESSION_UPDATE: &str = "session/update";
 pub const METHOD_REQUEST_PERMISSION: &str = "session/request_permission";
+pub const METHOD_ELICITATION: &str = "elicitation/create";
 
 pub const UPDATE_MESSAGE_CHUNK: &str = "agent_message_chunk";
 pub const UPDATE_THOUGHT_CHUNK: &str = "agent_thought_chunk";
@@ -16,6 +17,8 @@ pub const UPDATE_TOOL_CALL: &str = "tool_call";
 pub const UPDATE_TOOL_CALL_UPDATE: &str = "tool_call_update";
 pub const UPDATE_USAGE: &str = "usage_update";
 pub const UPDATE_COMMANDS: &str = "available_commands_update";
+pub const UPDATE_PLAN: &str = "plan";
+pub const UPDATE_MODE: &str = "current_mode_update";
 pub const UPDATE_CONFIG_OPTION: &str = "config_option_update";
 
 pub const STATUS_COMPLETED: &str = "completed";
@@ -34,6 +37,15 @@ pub const OPTION_ALLOW_ONCE: &str = "allow_once";
 pub const OPTION_KIND_ALLOW_PREFIX: &str = "allow_";
 pub const OPTION_SKIP: &str = "skip";
 pub const OUTCOME_SELECTED: &str = "selected";
+pub const OUTCOME_CANCELLED: &str = "cancelled";
+pub const ACTION_ACCEPT: &str = "accept";
+pub const ACTION_CANCEL: &str = "cancel";
+pub const OPTION_REJECT_ONCE: &str = "reject_once";
+pub const OPTION_KIND_REJECT_PREFIX: &str = "reject_";
+pub const KEY_REQUESTED_SCHEMA: &str = "requestedSchema";
+pub const KEY_CURRENT_MODE_ID: &str = "currentModeId";
+pub const NOTICE_MODE: &str = "current_mode";
+pub const MULTI_SELECT_SEPARATOR: &str = ", ";
 pub const JSON_RPC_VERSION: &str = "2.0";
 
 pub const REVIEW_MARKER: &str = "Self-improvement review:";

@@ -89,6 +89,19 @@ describe('Sidebar', () => {
     expect(getUiPrefs().sessionAppearance['s1']).toEqual({ color: 'rose', icon: 'bolt' })
   })
 
+  it('places the session menu and the appearance popover under their anchor once measured', async () => {
+    setup()
+    await screen.findByText('Alpha')
+    fireEvent.click(screen.getByRole('button', { name: 'Actions de Alpha' }))
+    const menu = screen.getByRole('menu', { name: 'Actions de la session' })
+    expect(menu.style.position).toBe('fixed')
+    expect(menu.style.visibility).not.toBe('hidden')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Apparence' }))
+    const popover = screen.getByRole('dialog', { name: 'Apparence de la session' })
+    expect(popover.style.position).toBe('fixed')
+    expect(popover.style.visibility).not.toBe('hidden')
+  })
+
   it('sets the colour and the icon of a project from its header, in project mode', async () => {
     localStorage.setItem('aidp-studio.uiPrefs', JSON.stringify({ sessionGroupMode: 'project' }))
     resetUiPrefs()
@@ -125,6 +138,22 @@ describe('Sidebar', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('tags a waiting_user row « À répondre » and an idle row « Inactif »', async () => {
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', status: 'waiting_user' }) }, { session: chat({ id: 's2', title: 'Beta', status: 'idle' }) }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const alpha = (await screen.findByText('Alpha')).closest('div.group\\/row') as HTMLElement
+    const beta = (await screen.findByText('Beta')).closest('div.group\\/row') as HTMLElement
+    expect(within(alpha).getByTestId('running-tag')).toHaveTextContent('À répondre')
+    expect(within(beta).getByTestId('idle-tag')).toHaveTextContent('Inactif')
+    expect(within(beta).queryByTestId('running-tag')).toBeNull()
   })
 
   it('shows the sub-agent badge on the collapsed rail too', async () => {
@@ -165,5 +194,33 @@ describe('Sidebar', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('shows formatted model and branch instead of provider on chat rows, keeps remote, and shows gitBranch for past sessions', async () => {
+    localStorage.setItem('aidp-studio.uiPrefs', JSON.stringify({ sessionGroupMode: 'status', collapsedSections: { external: false } }))
+    resetUiPrefs()
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [{ id: 'r1', name: 'Remote run', status: 'running', updatedAt: '2026-11-06T10:00:00Z' }] },
+      'GET /sessions/unified?origin=studio-chat': {
+        body: [
+          { session: chat({ id: 's1', title: 'Alpha', provider: 'hermes-claude', model: 'claude-sonnet-5-5', workspace: { kind: 'worktree', path: 'C:/w', branch: 'feat/sidebar' } }) },
+        ],
+      },
+      'GET /sessions/unified?origin=external': {
+        body: [
+          { provider: 'hermes', id: 'ext1', cwd: 'C:/p', firstPrompt: 'Past prompt', modified: '2026-11-05T10:00:00Z', gitBranch: 'fix/old' },
+        ],
+      },
+      'GET /terminals': { body: { items: [] } },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const alpha = (await screen.findByText('Alpha')).closest('div.group\\/row') as HTMLElement
+    expect(within(alpha).getByText('Sonnet 5.5 · feat/sidebar')).toBeInTheDocument()
+    expect(within(alpha).queryByText('Hermes')).toBeNull()
+    const remote = (await screen.findByText('Remote run')).closest('div.group\\/row') as HTMLElement
+    expect(within(remote).getByText('remote')).toBeInTheDocument()
+    const ext = await screen.findByText('Past prompt')
+    expect(within(ext.closest('button')!).getByText('fix/old')).toBeInTheDocument()
   })
 })

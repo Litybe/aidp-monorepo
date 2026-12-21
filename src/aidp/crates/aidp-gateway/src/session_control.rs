@@ -122,18 +122,25 @@ impl SessionManager {
             ) {
                 warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot create turn checkpoint");
             }
+            let resumed = self
+                .transition_best_effort(id, SessionEvent::MessageSent, |_| {})
+                .is_some_and(|result| result.is_ok());
             if let Err(error) = Self::with_agent(&live, |handle| {
                 handle.send_message(text.unwrap_or_default(), &images)
             }) {
+                if resumed {
+                    let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
+                }
                 self.push_event(
                     id,
                     &live,
-                    json!({ "kind": SessionEventKind::Error, "text": error.to_string() }),
+                    json!({ "kind": SessionEventKind::Error, "message": error.to_string() }),
                 );
                 return Err(error);
             }
             // Persisted only after a successful send: no ghost message on error.
             self.push_event(id, &live, serde_json::to_value(event)?);
+            self.emit_updated(id);
             if !inline.is_empty() {
                 self.push_images(id, &live, None, None, &inline, "");
             }

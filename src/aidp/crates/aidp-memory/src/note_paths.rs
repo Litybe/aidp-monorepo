@@ -38,6 +38,7 @@ pub fn knowledge_rel_path(raw: &str) -> Result<String> {
     let relative = unified.strip_prefix(&prefix).unwrap_or(&unified);
     let path = Path::new(relative);
     let escapes = path.is_absolute()
+        || relative.as_bytes().get(1) == Some(&b':')
         || relative.is_empty()
         || path
             .components()

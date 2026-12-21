@@ -1,6 +1,6 @@
 # LITE SONNET variant of `game-bug-code`: same bug lane (claim, worktree, branch `fix/GH-<bug>` from `origin/feat/GH-<parent>`,
 # PR toward the parent branch, automatic merge into it, `gh.issue_close`). Agent steps: `unity-implement-lite-sonnet` (orchestrator Sonnet),
-# then ONE `unity-review-fix-lite-hydrogen` (fix_from: review, Gemini hydrogen) instead of the review <-> fix loop. A review-fix verdict
+# then ONE `unity-review-fix-lite-helium` (fix_from: review, Gemini helium) instead of the review <-> fix loop. A review-fix verdict
 # that is not `clean` nor `fixed`: label `blocked`, run `escalated`, nothing is merged. The Unity test is the separate flow
 # `game-test-code-lite-sonnet` (`test_flow` of the bug route); it syncs the editor on `fix/<key>` for a bug ticket.
 # Merge rules, approvals policy and merge-conflict fallback are those of the former `game-bug-code`.
@@ -21,7 +21,7 @@ steps:
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
   - { id: implement, kind: pipeline, use: unity-implement-lite-sonnet, phase: Réalisation, pushes: true }
   - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
-  - { id: review_fix, kind: pipeline, use: unity-review-fix-lite-hydrogen, phase: Revue, pushes: true, with: { fix_from: review } }
+  - { id: review_fix, kind: pipeline, use: unity-review-fix-lite-helium, phase: Revue, pushes: true, with: { fix_from: review } }
   - id: review_fix_comment
     kind: action
     use: gh.issue_comment

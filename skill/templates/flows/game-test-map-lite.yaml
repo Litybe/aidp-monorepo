@@ -1,5 +1,5 @@
 # Lite map test lane: headless test in worktree (no editor-sync, no GHA CI, no Unity restore).
-# Loop: `map-headless-lite-hydrogen` -> `map-review-fix-lite-sonnet` (fix_from: test) only if KO or red checks.
+# Loop: `map-headless-lite-helium` -> `map-review-fix-lite-sonnet` (fix_from: test) only if KO or red checks.
 # No bug creation: test KO after max rounds or unknown verdict -> label `blocked` + escalate.
 # Passed test + green checks -> `merge-review-lite-sonnet` (advice only) -> policy -> merge_approval -> merge_loop -> done -> clean.
 id: game-test-map-lite
@@ -22,7 +22,7 @@ steps:
     max: 5
     until: "(steps.test.outputs.passed == true && steps.checks.outputs.passed == true) || (steps.test.outputs.passed != true && steps.test.outputs.passed != false) || (steps.test.outputs.passed == false && (steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true)) || (steps.test.outputs.passed == true && steps.checks.outputs.passed != true && (steps.checks.outputs.passed != false || steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true))"
     body:
-      - { id: test, kind: pipeline, use: map-headless-lite-hydrogen, pushes: true }
+      - { id: test, kind: pipeline, use: map-headless-lite-helium, pushes: true }
       - id: test_comment
         kind: action
         use: gh.issue_comment

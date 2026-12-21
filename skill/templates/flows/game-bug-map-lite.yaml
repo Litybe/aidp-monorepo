@@ -1,5 +1,5 @@
 # Lite map BUG lane: fix/GH-<bug> from origin/feat/GH-<parent>, PR toward parent branch, merge into parent, issue_close.
-# `map-produce-lite-hydrogen` (Hydrogen), then ONE `map-review-fix-lite-sonnet` (fix_from: review, Sonnet).
+# `map-produce-lite-helium` (Helium), then ONE `map-review-fix-lite-sonnet` (fix_from: review, Sonnet).
 # Verdict not `clean` nor `fixed`: label `blocked`, run `escalated`, nothing merged.
 id: game-bug-map-lite
 version: 1
@@ -14,7 +14,7 @@ steps:
   - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
   - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
-  - { id: produce, kind: pipeline, use: map-produce-lite-hydrogen, phase: Réalisation, pushes: true }
+  - { id: produce, kind: pipeline, use: map-produce-lite-helium, phase: Réalisation, pushes: true }
   - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
   - { id: review_fix, kind: pipeline, use: map-review-fix-lite-sonnet, phase: Revue, pushes: true, with: { fix_from: review } }
   - id: review_fix_comment

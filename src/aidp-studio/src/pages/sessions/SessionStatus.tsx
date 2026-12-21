@@ -5,7 +5,7 @@ import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { SessionCi } from '../../api/generated/SessionCi'
 import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionPr } from '../../api/generated/SessionPr'
-import type { Tone } from '../../components/ui/classes'
+import { PILL, type Tone } from '../../components/ui/classes'
 
 /** Tone of the PR badge: muted draft/closed, danger failed/blocked, warn pending, ok otherwise. */
 export function prTone(pr: SessionPr): Tone {
@@ -142,26 +142,29 @@ export function SessionActivityBadge({ activity, now }: { activity: SessionActiv
   )
 }
 
-const STATE_VIEW: Record<string, { label: string; cls: string; live: boolean }> = {
-  queued: { label: 'En attente', cls: 'text-ink-muted', live: false },
-  starting: { label: 'Démarrage', cls: 'text-accent', live: true },
-  running: { label: 'En cours', cls: 'text-accent', live: true },
-  waiting_user: { label: 'En attente de réponse', cls: 'text-accent', live: true },
-  cancelling: { label: 'Annulation…', cls: 'text-ink-muted', live: true },
-  done: { label: 'Terminée', cls: 'text-ink-muted', live: false },
-  failed: { label: 'Échec', cls: 'text-err', live: false },
-  cancelled: { label: 'Annulée', cls: 'text-ink-muted', live: false },
-  orphaned: { label: 'Interrompue', cls: 'text-ink-muted', live: false },
+type StateView = { label: string; cls: string; live: boolean; pillCls?: string }
+
+const STATE_VIEW: Record<string, StateView> = {
+  queued: { label: 'En attente', cls: 'text-ss-queued', live: false },
+  starting: { label: 'Démarrage', cls: 'text-ss-starting', live: true },
+  running: { label: 'En cours', cls: 'text-ss-running', live: true },
+  waiting_user: { label: 'En attente de réponse', cls: 'text-ss-waiting', live: true, pillCls: 'rounded-full bg-ss-waiting/15 px-1.5 py-0.5' },
+  idle: { label: 'Inactif', cls: 'text-ink-muted', live: false },
+  cancelling: { label: 'Annulation…', cls: 'text-ss-cancelling', live: true },
+  done: { label: 'Terminée', cls: 'text-ss-done', live: false },
+  failed: { label: 'Échec', cls: 'text-ss-failed', live: false },
+  cancelled: { label: 'Annulée', cls: 'text-ss-cancelled', live: false },
+  orphaned: { label: 'Interrompue', cls: 'text-ss-orphaned', live: false },
 }
 
-/** The session state as a word, with its tone and whether it is live. */
-export function sessionStateView(status: string): { label: string; cls: string; live: boolean } {
+/** The session state as a word, with its colour class and whether it is live. */
+export function sessionStateView(status: string): StateView {
   return STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
 }
 
 /** The session state in the conversation header: a dot (pulsing while live) and the word, never the colour alone. */
 export function SessionStateLabel({ status }: { status: string }) {
-  const view = STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
+  const view = sessionStateView(status)
   return (
     <span role="status" title={view.label} className={`inline-flex size-7 items-center justify-center ${view.cls}`}>
       <span aria-hidden="true" className={`size-2 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
@@ -172,11 +175,11 @@ export function SessionStateLabel({ status }: { status: string }) {
 
 /** Phone header: the state as one round indicator (spinner while the agent works, coloured dot otherwise); the label is its title. */
 export function SessionStateDot({ status, busy }: { status: string; busy: boolean }) {
-  const view = STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
+  const view = sessionStateView(status)
   return (
     <span role="status" aria-label={view.label} title={view.label} className={`flex size-10 shrink-0 items-center justify-center rounded-full bg-raised ${view.cls}`}>
       {busy ? (
-        <span aria-hidden="true" className="size-4 animate-spin rounded-full border-2 border-line-strong border-t-accent" />
+        <span aria-hidden="true" className="size-4 animate-spin rounded-full border-2 border-line-strong border-t-current" />
       ) : (
         <span aria-hidden="true" className={`size-2.5 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
       )}
@@ -184,25 +187,14 @@ export function SessionStateDot({ status, busy }: { status: string; busy: boolea
   )
 }
 
-const STATUS: Record<string, { label: string; tone: Tone }> = {
-  queued: { label: 'en attente', tone: 'muted' },
-  starting: { label: 'Démarrage', tone: 'warn' },
-  running: { label: 'en cours', tone: 'accent' },
-  waiting_user: { label: 'En attente de réponse', tone: 'warn' },
-  cancelling: { label: 'Annulation…', tone: 'muted' },
-  done: { label: 'terminée', tone: 'ok' },
-  failed: { label: 'échec', tone: 'danger' },
-  cancelled: { label: 'annulée', tone: 'muted' },
-  orphaned: { label: 'interrompue', tone: 'warn' },
-}
-
-/** Daemon session status (`queued` | `starting` | `running` | `waiting_user` | `cancelling` | `done` | `failed` | `cancelled` | `orphaned`) as a pill. */
+/** Daemon session status (`queued` | `starting` | `running` | `waiting_user` | `cancelling` | `idle` | `done` | `failed` | `cancelled` | `orphaned`) as a pill. */
 export function SessionStatusPill({ status }: { status: string }) {
-  const known = STATUS[status]
+  const view = sessionStateView(status)
   return (
-    <Pill tone={known?.tone ?? 'muted'} dot>
-      {known?.label ?? status}
-    </Pill>
+    <span className={`${PILL} ${view.cls} ${view.pillCls ?? ''}`}>
+      <span aria-hidden="true" className={`size-1.5 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
+      {view.label}
+    </span>
   )
 }
 
