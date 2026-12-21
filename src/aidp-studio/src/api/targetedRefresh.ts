@@ -5,6 +5,7 @@ import { queryKeys } from './queries'
 import type { Ticket, TicketDetail } from './types'
 
 const TICKET_OR_FLOW_PATH = /^\/(tickets|flows)\/([^/?]+)\//
+const SESSION_PATH = /^\/sessions\/([^/?]+)\//
 const QUEUE_PATH = /^\/queue\//
 const DISPATCHER_PATH = /^\/dispatcher\//
 
@@ -42,6 +43,11 @@ export function refreshAfterAction(path: string, client: QueryClient): void {
   if (ticket) {
     void refreshTicket(client, ticket)
     void client.invalidateQueries({ queryKey: f1Keys.queue, exact: true })
+    return
+  }
+  if (SESSION_PATH.test(path)) {
+    void client.invalidateQueries({ queryKey: queryKeys.sessions })
+    void client.invalidateQueries({ queryKey: queryKeys.inbox })
     return
   }
   if (QUEUE_PATH.test(path)) void client.invalidateQueries({ queryKey: f1Keys.queue, exact: true })

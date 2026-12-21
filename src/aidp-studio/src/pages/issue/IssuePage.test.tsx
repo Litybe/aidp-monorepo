@@ -295,7 +295,7 @@ describe('ticket tabs', () => {
     expect((await screen.findAllByText('attend une réponse')).length).toBeGreaterThan(0)
     fireEvent.change(await screen.findByLabelText('Réponse : Quelle voie ?'), { target: { value: 'la 2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Répondre' }))
-    await waitFor(() => expect(calls.find((call) => call.path === '/sessions/run-b/reply')?.body).toEqual({ answers: { 'Quelle voie ?': { answer: 'la 2' } } }))
+    await waitFor(() => expect(calls.find((call) => call.path === '/sessions/run-b/reply')?.body).toEqual({ answers: { 'Quelle voie ?': { answer: 'la 2' } }, toolUseId: 't' }))
   })
 })
 

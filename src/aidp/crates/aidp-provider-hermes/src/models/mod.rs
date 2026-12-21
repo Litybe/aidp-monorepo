@@ -37,6 +37,8 @@ pub mod hermes_translator;
 pub mod hermes_turn_state;
 pub mod model_resolution;
 pub mod pending_clarify;
+pub mod pending_clarify_batch;
+pub mod pending_clarify_question;
 pub mod pending_permission;
 
 pub use acp_cancel_params::AcpCancelParams;
@@ -77,4 +79,6 @@ pub use hermes_translator::HermesTranslator;
 pub use hermes_turn_state::HermesTurnState;
 pub use model_resolution::ModelResolution;
 pub use pending_clarify::PendingClarify;
+pub use pending_clarify_batch::PendingClarifyBatch;
+pub use pending_clarify_question::PendingClarifyQuestion;
 pub use pending_permission::PendingPermission;

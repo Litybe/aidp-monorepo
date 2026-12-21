@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { renderHook, act } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StreamLine } from '../../api/types'
-import { effortOfEvent, groupByParent, groupByProvider, imagesByTool, linesOfEvent, liveTranscriptsOf, modelOfEvent, reviewDetail, shortModelLabel, StreamBuffer } from './stream'
+import { effortOfEvent, groupByParent, groupByProvider, imagesByTool, linesOfEvent, liveTranscriptsOf, modelOfEvent, reviewDetail, shortModelLabel, StreamBuffer, useSessionStream } from './stream'
 
 const agentLine = (id: number, toolId: string): StreamLine => ({ id, kind: 'tool', text: 'Task', tool: { id: toolId, name: 'Task', role: 'agent', label: '', inputText: '' } })
 
@@ -85,5 +86,113 @@ describe('imagesByTool', () => {
       { id: 4, kind: 'image', text: 'c.png' },
     ]
     expect([...imagesByTool(lines)]).toEqual([['t1', ['a.png']]])
+  })
+})
+
+const sseResponse = (chunks: string[]) => {
+  const encoder = new TextEncoder()
+  let index = 0
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks[index++]
+        if (chunk === undefined) controller.close()
+        else controller.enqueue(encoder.encode(chunk))
+      },
+    }),
+    { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+  )
+}
+
+describe('useSessionStream reconnect', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('reconnects after a drop without clearing or duplicating lines', async () => {
+    const line1 = 'data: ' + JSON.stringify({ type: 'event', event: { kind: 'text', text: 'hello' } }) + '\n\n'
+    const line2 = 'data: ' + JSON.stringify({ type: 'event', event: { kind: 'text', text: 'world' } }) + '\n\n'
+    const done = 'data: ' + JSON.stringify({ type: 'done' }) + '\n\n'
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(sseResponse([line1]))
+      .mockResolvedValueOnce(sseResponse([line1, line2, done]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { result } = renderHook(() => useSessionStream('s-reconnect', true))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result.current.lines.map((line) => line.text)).toEqual(['hello'])
+    expect(result.current.status).toBe('open')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350)
+    })
+    expect(result.current.lines.map((line) => line.text)).toEqual(['helloworld', 'session terminée (?)'])
+    expect(result.current.status).toBe('ended')
+  })
+
+  it('marks stream unavailable on 404 without retrying', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { result } = renderHook(() => useSessionStream('s-404', true))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(result.current.status).toBe('unavailable')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('increases reconnect delay on repeated immediate closes', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(sseResponse([])))
+    vi.stubGlobal('fetch', fetchMock)
+
+    renderHook(() => useSessionStream('s-flapping', true))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1999)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3999)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 })

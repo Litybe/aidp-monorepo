@@ -8,7 +8,7 @@ use crate::models::constants::hermes_acp::{
 use crate::models::enums::AcpAgentRequest;
 use crate::models::{
     AcpElicitationAnswer, AcpElicitationResult, AcpOutcome, AcpOutcomeResult, AcpResponse,
-    PendingClarify, PendingPermission,
+    PendingClarify, PendingClarifyBatch, PendingPermission,
 };
 
 /// Turns the JSON-RPC frames of one `hermes acp` process into neutral agent events.
@@ -25,6 +25,7 @@ pub struct HermesAcpTranslator {
     pub(crate) message_text: String,
     pub(crate) agent_requests: Vec<AcpAgentRequest>,
     pub(crate) clarifies: Vec<PendingClarify>,
+    pub(crate) clarify_batch: Option<PendingClarifyBatch>,
     pub(crate) permissions: Vec<PendingPermission>,
     /// Relay `session/request_permission` to the host instead of accepting it.
     pub ask_permissions: bool,
@@ -78,9 +79,15 @@ impl HermesAcpTranslator {
         self.reset_turn();
     }
 
+    /// Drops any pending multi-question clarify batch so later questions never reuse stale answers.
+    pub(crate) fn clear_clarify_batch(&mut self) {
+        self.clarify_batch = None;
+    }
+
     pub(crate) fn reset_turn(&mut self) {
         self.message_id = None;
         self.message_text.clear();
+        self.clarify_batch = None;
     }
 }
 

@@ -80,7 +80,8 @@ export function DecisionItem({ decision, approve, reject, tone }: { decision: Fl
 
 export function QuestionItem({ entry }: { entry: InboxEntry }) {
   const session = useSession(entry.sessionId ?? null).data
-  const questions = session?.pendingQuestion?.questions
+  const pending = session?.pendingQuestion
+  const questions = pending?.questions
   const permission = questions ? permissionOf(questions) : null
   return (
     <Item tone="warn">
@@ -89,9 +90,9 @@ export function QuestionItem({ entry }: { entry: InboxEntry }) {
       {entry.sessionId && questions ? (
         <div className="mt-2">
           {permission ? (
-            <PermissionPrompt sessionId={entry.sessionId} question={permission.question} detail={permission.detail} />
+            <PermissionPrompt key={pending?.toolUseId} sessionId={entry.sessionId} toolUseId={pending?.toolUseId} question={permission.question} detail={permission.detail} />
           ) : (
-            <QuestionForm sessionId={entry.sessionId} questions={questions} />
+            <QuestionForm key={pending?.toolUseId} sessionId={entry.sessionId} toolUseId={pending?.toolUseId} questions={questions} />
           )}
         </div>
       ) : null}

@@ -117,7 +117,7 @@ export function useApiAction<V = void>(send: (variables: V) => Promise<unknown>)
     soon: isNotFound(mutation.error),
     done: mutation.isSuccess,
   }
-  return { run: mutation.mutate, feedback }
+  return { run: mutation.mutate, reset: mutation.reset, feedback }
 }
 
 const seg = encodeURIComponent
