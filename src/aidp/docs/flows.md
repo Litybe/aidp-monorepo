@@ -601,6 +601,8 @@ The decision, actor, time and optional `report` remain in the step outputs. Foll
 Retry creates a fresh inbox entry and waits for another decision. Skip returns a conflict for a rejected gate.
 These rules also apply to frozen definitions and expanded block step IDs. A `ko` test verdict still advances to the correction path.
 
+A fix session of a rejected PR works in the PR worktree, which then holds the ticket branch. Before a project flow checks that branch out (`git.checkout`, `unity.sync`, a pipeline start), the daemon detaches that PR worktree when it is clean and pushed. With local changes or unpushed commits it is left as it is and the step fails, naming the worktree. No other worktree is ever detached.
+
 ### Bug tickets raised by a failed test
 
 `game-test-code`, `game-test-art` and `game-test-map` (version 2) no longer loop on a fix. When `steps.test.outputs.passed == false`, `bug.create` opens a bug issue under the ticket and `ticket.to_test` leaves the ticket in the `to-test` phase. The run ends `done`, not failed.

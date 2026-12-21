@@ -5126,19 +5126,23 @@ fn route(
             app.route_caches.worktrees.clear();
             let request: crate::models::worktree_create_request::WorktreeCreateRequest =
                 serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
-            match app.sessions.default_provider() {
-                Err(error) => api_err(ApiError {
-                    status: ApiStatus::Config,
-                    message: error.to_string(),
-                }),
-                Ok(provider) => match crate::worktrees::create_branch_worktree(
-                    &OsProcessRunner,
-                    &request,
-                    provider.workspace_dir().as_deref(),
-                ) {
-                    Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
-                    Err(message) => err(HTTP_BAD_REQUEST, message),
-                },
+            if let Some(pr) = request.pr.clone() {
+                pr_reply(crate::pr_fix::create_pr_worktree(app, &request, &pr))
+            } else {
+                match app.sessions.default_provider() {
+                    Err(error) => api_err(ApiError {
+                        status: ApiStatus::Config,
+                        message: error.to_string(),
+                    }),
+                    Ok(provider) => match crate::worktrees::create_branch_worktree(
+                        &OsProcessRunner,
+                        &request,
+                        provider.workspace_dir().as_deref(),
+                    ) {
+                        Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
+                        Err(message) => err(HTTP_BAD_REQUEST, message),
+                    },
+                }
             }
         }
         (Method::Post, ["worktrees", "ensure"]) => {

@@ -1826,6 +1826,7 @@ entry saved without a workspace key waits on its project id.
 
 **Routes.**
 
+- `POST /api/worktrees/create` accepts `{path, branch, base?, pr?: {repo, number}}` and returns `{path, branch}`. Without `pr`, it creates or reuses the branch worktree under `<repo>/.aidp/worktrees/<branch>`. With `pr` (`repo` as `owner/name`, PR `number`), it reuses the ticket worktree when one exists for a ticket branch, otherwise fetches `origin` and creates or refreshes the PR worktree on `branch` (attaching a clean detached HEAD and fast-forwarding when clean; leaving local edits untouched). Returns `409` with the holding path when the branch is checked out in another worktree.
 - `GET /api/worktrees[?project=<id>]` returns rows `{key, project, path, branch, exists, modified,
   prunable}`. `modified` counts changed or untracked, non-ignored paths. `prunable` is true when
   the owning ticket is `done`, `cancelled` or unknown.
