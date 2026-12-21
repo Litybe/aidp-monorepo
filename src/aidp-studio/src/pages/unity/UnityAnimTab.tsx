@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Async } from '../../components/Async'
-import { BUTTON, CARD, H2, INPUT, SELECT } from '../../components/ui/classes'
+import { BUTTON, CARD, H2, SELECT } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
+import { FileTree } from './FileTree'
 import type { AnimDetail, AnimFrame, AnimSummary } from './inspectTypes'
 import { advanceTime, colliderBoxesAt, curveValueAt, frameAt, neighbourFrame, unityRectToCanvas } from './prefabAnim'
 import { useUnityAnim, useUnityAnims } from './queries'
@@ -233,30 +234,35 @@ function Player({ detail }: { detail: AnimDetail }) {
 
 function AnimList({ anims, selected, onSelect }: { anims: AnimSummary[]; selected: string | null; onSelect: (path: string) => void }) {
   const [search, setSearch] = useState('')
-  const shown = useMemo(() => {
+  const matches = (anim: AnimSummary, needle: string) =>
+    anim.path.toLowerCase().includes(needle) || anim.name.toLowerCase().includes(needle)
+  const count = useMemo(() => {
     const needle = search.trim().toLowerCase()
-    return anims.filter((anim) => !needle || anim.path.toLowerCase().includes(needle) || anim.name.toLowerCase().includes(needle))
+    return needle ? anims.filter((anim) => matches(anim, needle)).length : anims.length
   }, [anims, search])
   return (
     <section className={CARD} aria-label="Animations">
-      <h2 className={H2}>Animations ({shown.length})</h2>
-      <input className={`${INPUT} mb-2 w-full`} aria-label="Recherche" placeholder="Rechercher une animation" value={search} onChange={(event) => setSearch(event.target.value)} />
-      <ul className="flex max-h-[36rem] flex-col gap-1 overflow-auto">
-        {shown.map((anim) => (
-          <li key={anim.path}>
-            <button type="button" aria-current={anim.path === selected} className="w-full rounded px-1 py-1 text-left hover:bg-raised aria-[current=true]:bg-raised" onClick={() => onSelect(anim.path)}>
-              <span className="block break-all font-mono text-xs">{anim.path}</span>
-              <span className="flex flex-wrap gap-2 text-[11px] text-ink-muted">
-                <span>{anim.frame_count} frames</span>
-                <span>{anim.sample_rate} FPS</span>
-                {anim.loop_time ? <span>loop</span> : null}
-                {anim.event_count > 0 ? <span className="text-amber-500">{anim.event_count} events</span> : null}
-                {anim.collider_curve_count > 0 ? <span className="text-ok">{anim.collider_curve_count} hitbox</span> : null}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <h2 className={H2}>Animations ({count})</h2>
+      <FileTree
+        items={anims}
+        storageKey="anim"
+        ariaLabel="Arbre des animations"
+        selected={selected}
+        onSelect={(anim) => onSelect(anim.path)}
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Rechercher une animation"
+        matchesSearch={matches}
+        renderBadges={(anim) => (
+          <span className="flex items-center gap-1.5 text-[10px] text-ink-muted tabular-nums">
+            <span>{anim.frame_count}f</span>
+            <span>{anim.sample_rate} FPS</span>
+            {anim.loop_time ? <span>loop</span> : null}
+            {anim.event_count > 0 ? <span className="text-accent">{anim.event_count} ev.</span> : null}
+            {anim.collider_curve_count > 0 ? <span className="text-ok">{anim.collider_curve_count} hb</span> : null}
+          </span>
+        )}
+      />
     </section>
   )
 }

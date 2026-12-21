@@ -3,6 +3,7 @@ import { Async } from '../../components/Async'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
 import { BUTTON, BUTTON_PRIMARY, CARD, H2, INPUT, SELECT } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
+import { FileTree } from './FileTree'
 import type { PaletteReport, SpritePalette } from './inspectTypes'
 import { parsePaletteInput } from './paletteBuild'
 import { unityFileUrl, useUnityPalette } from './queries'
@@ -26,21 +27,8 @@ function Swatch({ hex, title }: { hex: string; title?: string }) {
   return <span className="inline-block h-4 w-4 rounded-sm border border-line-strong" style={{ backgroundColor: hex }} title={title ?? hex} aria-label={hex} />
 }
 
-function SpriteRow({ sprite, project }: { sprite: SpritePalette; project: string | null }) {
-  const detail = `${sprite.partial_alpha_pixels} px alpha partiel, ${sprite.off_palette_pixels} px hors-palette ${sprite.off_palette_samples.join(' ')}`.trim()
-  return (
-    <li className="flex flex-wrap items-center gap-3 border-t border-line py-2 text-xs">
-      <img src={unityFileUrl(project, sprite.path)} alt="" loading="lazy" className="h-12 w-12 shrink-0 rounded border border-line bg-raised object-contain [image-rendering:pixelated]" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-mono" title={sprite.path}>{sprite.path}</span>
-        <span className="text-ink-muted">{sprite.width}×{sprite.height} · {sprite.unique_colors} couleurs</span>
-      </span>
-      <span className={sprite.partial_alpha_pixels > 0 ? 'whitespace-nowrap text-amber-500' : 'whitespace-nowrap text-ink-muted'}>{sprite.partial_alpha_pixels} alpha partiel</span>
-      <span className={sprite.off_palette_pixels > 0 ? 'whitespace-nowrap text-err' : 'whitespace-nowrap text-ink-muted'}>{sprite.off_palette_pixels} hors-palette</span>
-      <span className="flex gap-1">{sprite.off_palette_samples.map((hex) => <Swatch key={hex} hex={hex} />)}</span>
-      <AgentRefActions reference={{ path: sprite.path, guid: sprite.guid, detail, command: COMMAND }} />
-    </li>
-  )
+function spriteDetail(sprite: SpritePalette): string {
+  return `${sprite.partial_alpha_pixels} px alpha partiel, ${sprite.off_palette_pixels} px hors-palette ${sprite.off_palette_samples.join(' ')}`.trim()
 }
 
 function Body({ report, applied, onApply }: { report: PaletteReport; applied: PaletteParams; onApply: (params: PaletteParams) => void }) {
@@ -97,8 +85,63 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
             <option value="off">Hors-palette</option>
           </select>
         </div>
-        <ul>{shown.map((sprite) => <SpriteRow key={sprite.path} sprite={sprite} project={project} />)}</ul>
-        {shown.length === 0 ? <p className="text-sm text-ink-muted">Aucun sprite.</p> : null}
+        <FileTree
+          items={shown}
+          storageKey="palette"
+          ariaLabel="Arbre des sprites palette"
+          searchPlaceholder="Rechercher un sprite"
+          emptyMessage="Aucun sprite."
+          primaryHeader="Sprite"
+          gridTemplateColumns="minmax(180px,1fr) 56px 92px 84px 92px auto"
+          renderBadges={(sprite) => (
+            <span className="flex items-center gap-1.5 text-[10px] text-ink-muted tabular-nums">
+              <span>{sprite.width}×{sprite.height}</span>
+              <span>{sprite.unique_colors}c</span>
+            </span>
+          )}
+          columns={[
+            {
+              key: 'thumb',
+              label: '',
+              renderFile: (sprite) => (
+                <img src={unityFileUrl(project, sprite.path)} alt="" loading="lazy" className="h-8 w-8 rounded border border-line bg-raised object-contain [image-rendering:pixelated]" />
+              ),
+            },
+            {
+              key: 'alpha',
+              label: 'Alpha',
+              headerClassName: 'text-right',
+              className: 'text-right tabular-nums whitespace-nowrap',
+              renderFile: (sprite) => (
+                <span className={sprite.partial_alpha_pixels > 0 ? 'text-accent' : 'text-ink-muted'}>{sprite.partial_alpha_pixels}</span>
+              ),
+            },
+            {
+              key: 'off',
+              label: 'Hors-pal.',
+              headerClassName: 'text-right',
+              className: 'text-right tabular-nums whitespace-nowrap',
+              renderFile: (sprite) => (
+                <span className={sprite.off_palette_pixels > 0 ? 'text-err' : 'text-ink-muted'}>{sprite.off_palette_pixels}</span>
+              ),
+            },
+            {
+              key: 'samples',
+              label: 'Échant.',
+              renderFile: (sprite) => (
+                <span className="flex gap-1">{sprite.off_palette_samples.map((hex) => <Swatch key={hex} hex={hex} />)}</span>
+              ),
+            },
+            {
+              key: 'actions',
+              label: '',
+              className: 'whitespace-nowrap',
+              renderFile: (sprite) => (
+                <AgentRefActions reference={{ path: sprite.path, guid: sprite.guid, detail: spriteDetail(sprite), command: COMMAND }} />
+              ),
+            },
+          ]}
+        />
       </section>
     </div>
   )
