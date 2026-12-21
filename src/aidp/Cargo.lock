@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-agents"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-api-types",
  "chrono",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-api-types"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-api-types",
  "serde",
@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-cli"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-core"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-state",
  "aidp-testkit",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-flows"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-fsm",
  "serde",
@@ -128,14 +128,14 @@ dependencies = [
 
 [[package]]
 name = "aidp-fsm"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-workspace-hack",
 ]
 
 [[package]]
 name = "aidp-gateway"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-api-types",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-integrations"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-core",
  "aidp-flows",
@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-memory"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-core",
  "aidp-tickets",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-provider-antigravity"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-provider-claude"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-provider-gemini"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-provider-hermes"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-state"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-state",
  "aidp-workspace-hack",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-testkit"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-state",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-tickets"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-core",
  "aidp-fsm",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-unity"
-version = "8.4.6"
+version = "8.4.7"
 dependencies = [
  "aidp-api-types",
  "aidp-core",

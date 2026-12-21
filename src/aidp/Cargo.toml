@@ -25,7 +25,7 @@ members = [
 tiny_http = { path = "vendor/tiny_http" }
 
 [workspace.package]
-version = "8.4.6"
+version = "8.4.7"
 edition = "2021"
 license = "MIT"
 authors = ["aidp v4"]
