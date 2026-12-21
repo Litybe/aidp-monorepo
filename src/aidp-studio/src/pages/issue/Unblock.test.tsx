@@ -114,6 +114,17 @@ describe('IssuePage unblock', () => {
     expect(posts(calls)[1]?.body).toEqual(TO_TEST)
   })
 
+  it('shows Renvoyer en test after a human rejection', async () => {
+    const rejectedFlow: FlowRun = {
+      ...flowOf('escalated'),
+      steps: { plan: { status: 'done' }, implement: { status: 'escalated', reason: 'rejected' } },
+    }
+    mockApi(routesFor(rejectedFlow))
+    renderIssue()
+    const block = await screen.findByRole('region', { name: 'Débloquer' })
+    expect(within(block).getByRole('button', { name: 'Renvoyer en test' })).toBeInTheDocument()
+  })
+
   it('shows the daemon 409 and does not move the ticket when the abort fails', async () => {
     const calls = mockApi({
       ...routesFor(flowOf('escalated')),

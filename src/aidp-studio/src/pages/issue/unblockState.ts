@@ -9,6 +9,8 @@ export interface FlowFacts {
   stepId: string | null
   /** When that step started, if known (stuck detection). */
   stepStartedAt?: string | null
+  /** True when a step escalated because of a human rejection. */
+  rejected?: boolean
 }
 
 /** A step in one of these states can be retried or skipped by hand. */

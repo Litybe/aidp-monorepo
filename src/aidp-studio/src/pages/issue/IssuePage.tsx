@@ -214,7 +214,7 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
     <>
       <Header ticket={ticket} flow={flow} activity={activity} />
       {flowError ? <p className={`text-sm ${flowError.startsWith('Pas de flow') ? 'text-ink-faint' : 'text-err'}`}>{flowError}</p> : null}
-      {flow ? <GateCard flow={flow} /> : null}
+      {flow ? <GateCard flow={flow} ticket={ticket} body={body} /> : null}
       <TabBar tabs={tabs} selected={selected} onSelect={select} label="Sections de l'issue" idPrefix={PANEL_PREFIX} />
       <TabPanel idPrefix={PANEL_PREFIX} id={selected}>
         {selected === 'resume' ? <Summary ticket={ticket} body={body} flow={flow} /> : null}
