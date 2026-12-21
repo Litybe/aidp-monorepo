@@ -198,7 +198,7 @@ export function SessionPanel({ sessionId }: { sessionId: string | null }) {
         data-testid="stream"
       >
         {stream.lines.map((line) => (
-          <li key={line.id} className={`whitespace-pre-wrap ${KIND_STYLE[line.kind]}`}>
+          <li key={line.id} className={`whitespace-pre-wrap ${line.isError ? 'text-err' : KIND_STYLE[line.kind]}`}>
             {line.kind === 'tool' ? `› ${line.text}` : line.kind === 'question' ? questionSummary(line) : line.text}
           </li>
         ))}

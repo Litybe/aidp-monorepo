@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon } from '../../components/ui/Icon'
-import { SBTN_GHOST, SBTN_ICON } from '../../components/ui/classes'
+import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, CARD_TOOL, ChatCard } from '../sessions/ChatCard'
 import { RENDER_MAX_CHARS } from './mathRender'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -106,48 +106,67 @@ export function DiagramBlock({ kind, text, streaming, long }: { kind: 'mermaid' 
   }, [copied])
   const preview = !streaming && !invalid && view === 'preview' && url !== null
   const tab = (name: 'preview' | 'source', label: string) => (
-    <button type="button" aria-pressed={view === name} className={`${SBTN_GHOST} h-6 px-2 text-xs ${view === name ? 'text-ink' : ''}`} onClick={() => setView(name)}>
+    <button type="button" aria-pressed={view === name} className={CARD_ACTION} onClick={() => setView(name)}>
       {label}
     </button>
   )
   const asSvg = svgText !== null && !streaming
+  const status = streaming ? 'En cours…' : invalid ? (tooLarge ? 'Trop volumineux — source affichée' : 'Rendu impossible — source affichée') : artifact ? `${lineCount} lignes` : null
+  const toggles = shown && !streaming && !invalid
   return (
-    <div className="group rounded-sm border border-line bg-card">
-      <div className="flex min-h-7 items-center gap-2 px-2 text-xs text-ink-faint">
-        {artifact ? <Icon name="code" size={14} /> : null}
-        {artifact ? <span className="min-w-0 truncate font-medium text-ink-soft">{`svg — ${lineCount} lignes`}</span> : null}
-        <span className="rounded-xs border border-line px-1 font-mono text-[0.6875rem]">{kind}</span>
-        {streaming ? <span>En cours…</span> : null}
-        {invalid ? <span>{tooLarge ? 'Trop volumineux — source affichée' : 'Rendu impossible — source affichée'}</span> : null}
-        <span className="ml-auto flex items-center gap-0.5">
-          {shown && !streaming && !invalid ? (
+    <ChatCard
+      family="code"
+      icon={kind === 'mermaid' ? 'split' : 'image'}
+      title={kind === 'mermaid' ? 'Diagramme' : 'Image SVG'}
+      meta={
+        <>
+          {kind}
+          {status ? (
             <>
-              {tab('preview', 'Aperçu')}
-              {tab('source', 'Source')}
+              {' · '}
+              <span>{status}</span>
             </>
           ) : null}
-          {artifact ? (
-            <button type="button" aria-expanded={open} className={`${SBTN_GHOST} h-6 px-2 text-xs`} onClick={() => setOpen(!open)}>
-              {open ? 'Replier' : 'Ouvrir'}
-            </button>
-          ) : null}
-          <button type="button" aria-label={copied ? 'Source copiée' : 'Copier la source'} title="Copier la source" className={`${SBTN_ICON} size-6 pointer-coarse:size-11`} onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}>
-            <Icon name={copied ? 'check' : 'copy'} size={14} />
+        </>
+      }
+      actionsLabel={toggles ? 'Affichage' : undefined}
+      actions={
+        toggles || artifact ? (
+          <>
+            {toggles ? (
+              <>
+                {tab('preview', 'Aperçu')}
+                {tab('source', 'Source')}
+              </>
+            ) : null}
+            {artifact ? (
+              <button type="button" aria-expanded={open} className={open ? CARD_ACTION : CARD_ACTION_PRIMARY} onClick={() => setOpen(!open)}>
+                {open ? 'Replier' : 'Ouvrir'}
+              </button>
+            ) : null}
+          </>
+        ) : null
+      }
+      tools={
+        <>
+          <button type="button" aria-label={copied ? 'Source copiée' : 'Copier la source'} title="Copier la source" className={CARD_TOOL} onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}>
+            <Icon name={copied ? 'check' : 'copy'} size={16} />
           </button>
-          <button type="button" aria-label="Télécharger" title="Télécharger" className={`${SBTN_ICON} size-6 pointer-coarse:size-11`} onClick={() => (asSvg ? download(svgText, `${kind}.svg`, 'image/svg+xml;charset=utf-8') : download(text, kind === 'svg' ? 'image.svg' : 'diagram.mmd'))}>
-            <Icon name="download" size={14} />
+          <button type="button" aria-label="Télécharger" title="Télécharger" className={CARD_TOOL} onClick={() => (asSvg ? download(svgText, `${kind}.svg`, 'image/svg+xml;charset=utf-8') : download(text, kind === 'svg' ? 'image.svg' : 'diagram.mmd'))}>
+            <Icon name="download" size={16} />
           </button>
-        </span>
-      </div>
+        </>
+      }
+    >
       {shown ? (
         preview ? (
-          <div className="flex justify-center overflow-auto border-t border-line p-2">
+          <div className={`${CARD_BODY} flex justify-center overflow-auto p-2`}>
             <button type="button" title="Agrandir" className="max-w-full" onClick={() => setZoom(true)}>
               <img src={url} alt={kind} className="max-h-72 max-w-full object-contain" />
             </button>
           </div>
         ) : (
-          <pre className={`overflow-auto border-t border-line px-3 py-2 font-mono text-[0.8125rem] leading-5 text-ink ${artifact ? 'max-h-96' : ''}`}>{text}</pre>
+          <pre className={`${CARD_BODY} m-0 overflow-auto px-3 py-2 font-mono text-[0.8125rem] leading-5 text-ink ${artifact ? 'max-h-96' : ''}`}>{text}</pre>
         )
       ) : null}
       {zoom && url !== null ? (
@@ -155,6 +174,6 @@ export function DiagramBlock({ kind, text, streaming, long }: { kind: 'mermaid' 
           <img src={url} alt={kind} className="max-h-full max-w-full bg-card object-contain p-2" />
         </ImageLightbox>
       ) : null}
-    </div>
+    </ChatCard>
   )
 }

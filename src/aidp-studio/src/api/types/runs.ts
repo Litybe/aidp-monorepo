@@ -135,4 +135,6 @@ export interface StreamLine {
   questions?: { question: string; header?: string | undefined; detail?: string | undefined }[] | undefined
   /** The user's answer to each question of a `question` line, by question text, once replied. */
   answers?: Record<string, string> | undefined
+  /** A `result` line that reports a failure (a turn or the session ended in error). */
+  isError?: boolean | undefined
 }

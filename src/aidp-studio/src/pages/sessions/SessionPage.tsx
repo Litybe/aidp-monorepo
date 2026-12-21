@@ -48,6 +48,7 @@ import { base64Of, isImageFile, normalizeUrl, readDataUrl, refusalOf, textWithFi
 import { providerName } from '../../lib/providerLabel'
 import { ALLOW, DENY, isPermissionQuestion } from './permission'
 import { QuestionLine } from './QuestionLine'
+import { ChatErrorLine } from './ChatCard'
 
 /** The longest tool description (name and JSON input) shown in a permission prompt. */
 const PERMISSION_DETAIL_CHARS = 600
@@ -62,21 +63,54 @@ export function permissionOf(questions: readonly AskQuestion[]): { question: str
   return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
 }
 
+/** The fields of a tool input that say best what the tool will do, in this order. */
+const PERMISSION_FIELDS = ['command', 'file_path', 'path', 'url', 'pattern', 'query'] as const
+
+/** What a permission prompt asks for (`<tool>\n<input JSON>`): the tool, and its command, file or input made readable. */
+export function permissionRequest(detail: string): { tool: string; body: string } {
+  const cut = detail.indexOf('\n')
+  const tool = (cut < 0 ? detail : detail.slice(0, cut)).trim()
+  const raw = cut < 0 ? '' : detail.slice(cut + 1).trim()
+  try {
+    const input = JSON.parse(raw) as unknown
+    if (typeof input !== 'object' || input === null) return { tool, body: raw }
+    const record = input as Record<string, unknown>
+    const field = PERMISSION_FIELDS.map((key) => record[key]).find((value): value is string => typeof value === 'string' && value.trim() !== '')
+    return { tool, body: field ?? JSON.stringify(input, null, 2) }
+  } catch {
+    // Cut at PERMISSION_DETAIL_CHARS, or not JSON: shown as it came.
+    return { tool, body: raw }
+  }
+}
+
+/**
+ * A tool permission prompt: the tool in the title, what it will run in a mono block, then « Refuser » and « Autoriser »,
+ * which share the width when the dock is narrow (« Autoriser » on the right, under the thumb).
+ */
 export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
   const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
+  const request = permissionRequest(detail)
   return (
-    <section className="space-y-2 rounded-md border border-accent bg-card p-3" aria-label="Demande d'autorisation">
-      <p className="flex items-center gap-2 text-sm font-medium text-ink">
+    <section className="@container space-y-2 rounded-card border border-accent bg-card p-3" aria-label="Demande d'autorisation">
+      <p className="m-0 flex items-center gap-2 text-sm font-medium text-ink">
         <Icon name="shield" size={16} className="text-accent" />
-        L'agent demande l'autorisation d'utiliser un outil.
+        {request.tool ? (
+          <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+            Autoriser l'outil <span className="font-mono">{request.tool}</span> ?
+          </span>
+        ) : (
+          "L'agent demande l'autorisation d'utiliser un outil."
+        )}
       </p>
-      <pre className="max-h-32 overflow-auto rounded-sm border border-line bg-canvas px-2 py-1.5 font-mono text-xs leading-[18px] whitespace-pre-wrap text-ink">{detail}</pre>
-      <div className="flex gap-2">
-        <button type="button" className={SBTN_PRIMARY} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>
-          Autoriser
-        </button>
-        <button type="button" className={SBTN_SECONDARY} disabled={reply.feedback.pending} onClick={() => reply.run(DENY)}>
+      {request.body ? (
+        <pre className="m-0 max-h-40 overflow-auto rounded-sm border border-line bg-canvas px-2 py-1.5 font-mono text-xs leading-[18px] break-words whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{request.body}</pre>
+      ) : null}
+      <div className="flex gap-2 @max-md:*:flex-1 @md:justify-end">
+        <button type="button" className={`${SBTN_SECONDARY} pointer-coarse:min-h-11`} disabled={reply.feedback.pending} onClick={() => reply.run(DENY)}>
           Refuser
+        </button>
+        <button type="button" className={`${SBTN_PRIMARY} pointer-coarse:min-h-11`} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>
+          Autoriser
         </button>
       </div>
       <FeedbackLine feedback={reply.feedback} />
@@ -161,7 +195,7 @@ const Message = memo(function Message({ line, sessionId, agent, kids, streaming 
     case 'question':
       return <QuestionLine line={line} />
     default:
-      return <li className="text-center text-xs text-ink-faint">{line.text}</li>
+      return line.isError ? <ChatErrorLine text={line.text} /> : <li className="text-center text-xs text-ink-faint">{line.text}</li>
   }
 })
 
@@ -984,7 +1018,7 @@ export function SessionConversation({
               </button>
             </div>
           ) : null}
-          <ol className="flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
+          <ol className="@container/chat flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
             {(() => {
               let userTurn = 0
               return blocks.map((block, index) => {
@@ -1055,7 +1089,7 @@ export function SessionConversation({
         ) : null}
         {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
         {isPlanMode && proposedPlan && !busy ? (
-          <section className="space-y-2 rounded-md border border-accent/40 bg-card p-3" aria-label="Plan proposé">
+          <section className="@container space-y-2 rounded-card border border-accent/40 bg-card p-3" aria-label="Plan proposé">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium text-ink">Plan proposé</span>
@@ -1063,7 +1097,7 @@ export function SessionConversation({
               </div>
               <button
                 type="button"
-                className={`${SBTN_PRIMARY} min-h-9 px-3 text-xs pointer-coarse:min-h-11`}
+                className={`${SBTN_PRIMARY} min-h-9 px-3 text-xs pointer-coarse:min-h-11 @max-md:w-full`}
                 disabled={approvePlan.feedback.pending}
                 onClick={() => approvePlan.run()}
               >

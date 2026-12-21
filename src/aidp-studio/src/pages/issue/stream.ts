@@ -267,9 +267,9 @@ function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>
     case 'question':
       return [questionLine(event['questions'], stringOf(event['toolUseId']), 'question')]
     case 'turn_end':
-      return event['isError'] === true ? [{ kind: 'result', text: `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` }] : []
+      return event['isError'] === true ? [{ kind: 'result', isError: true, text: `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` }] : []
     case 'error':
-      return [{ kind: 'result', text: `Erreur : ${clip(stringOf(event['message']))}` }]
+      return [{ kind: 'result', isError: true, text: `Erreur : ${clip(stringOf(event['message']))}` }]
     default:
       return []
   }
@@ -287,6 +287,7 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
   if (type === 'done') return [{ kind: 'done', text: `session terminée (${String(event['status'] ?? '?')})` }]
   if (type === 'result') {
     const result = typeof event['result'] === 'string' ? event['result'] : ''
+    if (event['is_error'] === true) return [{ kind: 'result', isError: true, text: `Erreur : ${clip(result || stringOf(event['subtype']) || 'tour échoué')}` }]
     return result ? [{ kind: 'result', text: clip(result) }] : []
   }
   if (type === 'assistant') {

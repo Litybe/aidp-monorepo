@@ -108,7 +108,7 @@ const LINE_STYLE = {
 function FeedLine({ line }: { line: StreamState['lines'][number] }) {
   const text = line.kind === 'tool' ? `› ${line.text}` : line.kind === 'question' ? questionSummary(line) : line.text
   return (
-    <li className={`truncate ${LINE_STYLE[line.kind]}`} title={text}>
+    <li className={`truncate ${line.isError ? 'text-err' : LINE_STYLE[line.kind]}`} title={text}>
       {text}
     </li>
   )
