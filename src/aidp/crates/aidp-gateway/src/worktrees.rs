@@ -667,6 +667,7 @@ fn ensure_locked(
     }
     .map_err(EnsureError::Git)?;
     copy_local_files(runner, project, &path, copy)?;
+    try_hydrate_unity_worktree(runner, project, &path);
     Ok(Ensured {
         workspace: worktree_workspace(path, branch),
         reused: false,
@@ -1300,7 +1301,39 @@ pub fn create_branch_worktree(
             ],
         )
     }?;
+    try_hydrate_unity_worktree(runner, &project, &path);
     Ok(response)
+}
+
+fn try_hydrate_unity_worktree(runner: &dyn ProcessRunner, project: &Path, worktree: &Path) {
+    if !aidp_unity::project::is_unity_project(worktree) {
+        return;
+    }
+    let git_common_dir = match aidp_unity::cow::resolve_git_common_dir(runner, project) {
+        Ok(dir) => dir,
+        Err(err) => {
+            tracing::warn!(
+                worktree = %worktree.display(),
+                error = %err,
+                "unity cow: cannot resolve git common dir"
+            );
+            return;
+        }
+    };
+    let golden = aidp_unity::cow::golden_root(&git_common_dir, None);
+    if !golden
+        .join(aidp_unity::models::constants::cow::GOLDEN_META_FILE)
+        .is_file()
+    {
+        return;
+    }
+    if let Err(err) = aidp_unity::cow::hydrate(runner, worktree, &git_common_dir, None, false) {
+        tracing::warn!(
+            worktree = %worktree.display(),
+            error = %err,
+            "unity cow hydrate failed"
+        );
+    }
 }
 
 #[cfg(test)]

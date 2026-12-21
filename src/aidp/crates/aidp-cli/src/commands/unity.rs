@@ -1,7 +1,7 @@
 //! `aidp unity test`, `ready`, `sync` and `restore`: thin front over the `aidp-unity` crate.
 
 use super::CommandOutput;
-use crate::args::unity::UnityOp;
+use crate::args::unity::{UnityCowOp, UnityOp};
 use crate::ctx::Ctx;
 use aidp_core::ExitStatus;
 use aidp_unity::inspect::{
@@ -202,6 +202,61 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             request.refresh_timeout_seconds = refresh_timeout;
             let report = sync_project(&request)?;
             Ok(verdict(serde_json::to_string(&report)?, report.passed))
+        }
+        UnityOp::Cow { op } => run_cow(ctx, op),
+    }
+}
+
+fn run_cow(ctx: &Ctx, op: UnityCowOp) -> anyhow::Result<CommandOutput> {
+    match op {
+        UnityCowOp::Doctor {
+            project,
+            cache_root,
+        } => {
+            let project = ctx.absolute(&project);
+            let cache_root = cache_root.map(|path| ctx.absolute(&path));
+            let git_common_dir = aidp_unity::cow::resolve_git_common_dir(&*ctx.runner, &project)?;
+            let report = aidp_unity::cow::doctor(
+                &*ctx.runner,
+                &project,
+                &git_common_dir,
+                cache_root.as_deref(),
+            );
+            Ok(verdict(serde_json::to_string(&report)?, report.ok))
+        }
+        UnityCowOp::Seed {
+            project,
+            cache_root,
+            force,
+        } => {
+            let project = ctx.absolute(&project);
+            let cache_root = cache_root.map(|path| ctx.absolute(&path));
+            let git_common_dir = aidp_unity::cow::resolve_git_common_dir(&*ctx.runner, &project)?;
+            let report = aidp_unity::cow::seed(
+                &*ctx.runner,
+                &project,
+                &git_common_dir,
+                cache_root.as_deref(),
+                force,
+            )?;
+            Ok(verdict(serde_json::to_string(&report)?, report.ok))
+        }
+        UnityCowOp::Hydrate {
+            project,
+            cache_root,
+            force,
+        } => {
+            let project = ctx.absolute(&project);
+            let cache_root = cache_root.map(|path| ctx.absolute(&path));
+            let git_common_dir = aidp_unity::cow::resolve_git_common_dir(&*ctx.runner, &project)?;
+            let report = aidp_unity::cow::hydrate(
+                &*ctx.runner,
+                &project,
+                &git_common_dir,
+                cache_root.as_deref(),
+                force,
+            )?;
+            Ok(verdict(serde_json::to_string(&report)?, report.ok))
         }
     }
 }

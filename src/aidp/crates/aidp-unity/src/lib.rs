@@ -5,6 +5,7 @@ pub mod batch;
 pub mod bridge_file;
 pub mod captures;
 pub mod console;
+pub mod cow;
 pub mod diff_alerts;
 pub mod editor_bridge;
 pub mod error;
