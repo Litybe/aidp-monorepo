@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Popover as PopoverPrimitive } from '@base-ui/react/popover'
+import { cn } from 'cn'
+import { useState, type ReactNode } from 'react'
 import { useIsMobile } from '../../lib/media'
-import { useDismiss } from '../../lib/useDismiss'
 import { BottomSheet } from '../BottomSheet'
+import { POPUP } from './classes'
 import { Icon, type IconName } from './Icon'
 
 /** A quiet text trigger: icon, label, chevron. */
@@ -27,37 +29,51 @@ interface PopoverProps {
   children: (close: () => void) => ReactNode
 }
 
-/** A trigger and its anchored panel: a press outside or Escape closes it. */
-export function Popover({ label, panelLabel = label, title, trigger, className = POPOVER_TRIGGER, role = 'dialog', side = 'bottom', align = 'left', panelClass = 'w-72 p-1.5', sheet = false, disabled, children }: PopoverProps) {
+/** A trigger and its anchored panel: a press outside or Escape closes it, focus goes back to the trigger. */
+export function Popover({ label, panelLabel = label, title, trigger, className = POPOVER_TRIGGER, role = 'dialog', side = 'bottom', align = 'left', panelClass = 'w-72 p-1.5', sheet = false, disabled = false, children }: PopoverProps) {
   const [open, setOpen] = useState(false)
-  const root = useRef<HTMLDivElement>(null)
   const asSheet = useIsMobile() && sheet
-  const button = useRef<HTMLButtonElement>(null)
   const close = () => setOpen(false)
-  // A focused field that goes away with the panel leaves the focus on the page: back to the trigger.
-  useEffect(() => {
-    if (!open) return
-    const trigger = button.current
-    return () => {
-      if (document.activeElement === document.body) trigger?.focus()
-    }
-  }, [open])
-  useDismiss(root, open, close)
   return (
-    <div ref={root} className="relative min-w-0 shrink-0">
-      <button ref={button} type="button" aria-label={label} aria-haspopup={role} aria-expanded={open} title={title} disabled={disabled} className={className} onClick={() => setOpen((value) => !value)}>
-        {trigger}
-      </button>
-      {!open ? null : asSheet ? (
+    <PopoverPrimitive.Root open={open && !asSheet} onOpenChange={setOpen}>
+      <div className="relative min-w-0 shrink-0">
+        <PopoverPrimitive.Trigger aria-label={label} aria-haspopup={role} title={title} disabled={disabled} className={className}>
+          {trigger}
+        </PopoverPrimitive.Trigger>
+      </div>
+      {open && asSheet ? (
         <BottomSheet title={panelLabel} onClose={close}>
           {children(close)}
         </BottomSheet>
       ) : (
-        <div role={role} aria-label={panelLabel} className={`absolute z-40 max-w-[calc(100vw-1rem)] rounded-card border border-line-strong bg-card shadow-[var(--shadow-popover)] ${side === 'top' ? 'bottom-full mb-2' : 'top-full mt-1'} ${align === 'right' ? 'right-0' : 'left-0'} ${panelClass}`}>
+        <Panel role={role} label={panelLabel} side={side} align={align === 'right' ? 'end' : 'start'} className={panelClass}>
           {children(close)}
-        </div>
+        </Panel>
       )}
-    </div>
+    </PopoverPrimitive.Root>
+  )
+}
+
+function Panel({ role = 'dialog', label, side = 'bottom', align = 'end', anchor, className, children }: { role?: 'dialog' | 'menu'; label: string; side?: 'top' | 'bottom'; align?: 'start' | 'end'; anchor?: Element; className: string; children: ReactNode }) {
+  return (
+    <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Positioner side={side} align={align} anchor={anchor} sideOffset={4} collisionPadding={8} className="z-50">
+        <PopoverPrimitive.Popup role={role} aria-label={label} className={cn(POPUP, 'max-w-[calc(100vw-1rem)]', className)}>
+          {children}
+        </PopoverPrimitive.Popup>
+      </PopoverPrimitive.Positioner>
+    </PopoverPrimitive.Portal>
+  )
+}
+
+/** A panel hung from an element that is not its trigger, mounted while open. */
+export function AnchoredPopover({ label, anchor, onClose, className, children }: { label: string; anchor: Element; onClose: () => void; className: string; children: ReactNode }) {
+  return (
+    <PopoverPrimitive.Root open onOpenChange={(open) => { if (!open) onClose() }}>
+      <Panel label={label} anchor={anchor} className={className}>
+        {children}
+      </Panel>
+    </PopoverPrimitive.Root>
   )
 }
 

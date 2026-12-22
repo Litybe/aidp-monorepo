@@ -1,6 +1,6 @@
 import { Button } from './ui/Button'
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { IS_DESK } from '../api/base'
 import { useAllSessions } from '../api/f1queries'
 import type { SessionInfo } from '../api/types'
@@ -24,7 +24,9 @@ import {
 } from '../desk/tabs'
 import { pageTitle } from './nav'
 
-interface TabMenu {
+const TabMenu = lazy(() => import('./DeskTabMenu').then((m) => ({ default: m.DeskTabMenu })))
+
+interface TabMenuState {
   id: string
   x: number
   y: number
@@ -47,7 +49,7 @@ function DeskTabs() {
   const path = pathname + search
   const title = tabTitle(pathname, sessions)
   const [state, setState] = useState<TabsState>(() => initialTabs(path, title))
-  const [menu, setMenu] = useState<TabMenu | null>(null)
+  const [menu, setMenu] = useState<TabMenuState | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   /** Where a dragged tab would land in this bar: before this tab (null: at the end). */
   const [slot, setSlot] = useState<{ before: string | null } | null>(null)
@@ -117,20 +119,6 @@ function DeskTabs() {
       off?.()
     }
   }, [])
-
-  useEffect(() => {
-    if (!menu) return
-    const close = () => setMenu(null)
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && close()
-    window.addEventListener('click', close)
-    window.addEventListener('blur', close)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('click', close)
-      window.removeEventListener('blur', close)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [menu])
 
   /** Applies a new tab list; follows the route of the tab that became active (an emptied window keeps one `/` tab). */
   const commit = (next: TabsState) => {
@@ -285,16 +273,18 @@ function DeskTabs() {
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M5 0v10M0 5h10" stroke="currentColor" strokeWidth="1.2" /></svg>
       </Button>
       {menu && menuTab ? (
-        <div role="menu" aria-label="Onglet" data-tab-ui style={{ position: 'fixed', top: Math.min(menu.y, window.innerHeight - 160), left: Math.min(menu.x, window.innerWidth - 230) }} className="z-50 w-56 rounded-card border border-line-strong bg-card py-1 shadow-[var(--shadow-popover)]" onClick={(event) => event.stopPropagation()}>
-          <Button role="menuitem" disabled={sole} variant="menu" className="block truncate" onClick={() => { setMenu(null); detach(menu.id) }}>Détacher dans une fenêtre</Button>
-          {menu.windows.map((target) => (
-            <Button key={target.label} role="menuitem" variant="menu" className="block truncate" onClick={() => { setMenu(null); moveToWindow(menu.id, target.label) }}>
-              Déplacer vers {target.title || target.label}
-            </Button>
-          ))}
-          <Button role="menuitem" variant="menu" className="block truncate" onClick={() => { setMenu(null); close(menu.id) }}>Fermer</Button>
-          <Button role="menuitem" disabled={sole} variant="menu" className="block truncate" onClick={() => { setMenu(null); commit(closeOthers(state, menu.id)) }}>Fermer les autres</Button>
-        </div>
+        <Suspense fallback={null}>
+          <TabMenu
+            at={menu}
+            windows={menu.windows}
+            sole={sole}
+            onDetach={() => detach(menu.id)}
+            onMove={(label) => moveToWindow(menu.id, label)}
+            onCloseTab={() => close(menu.id)}
+            onCloseOthers={() => commit(closeOthers(state, menu.id))}
+            onClose={() => setMenu(null)}
+          />
+        </Suspense>
       ) : null}
     </>
   )
