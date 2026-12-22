@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
@@ -5,7 +6,7 @@ import { apiPost, routes } from '../../api/actions'
 import { queryKeys, useProjects } from '../../api/queries'
 import type { FlowRun, Project, Ticket, TicketPr } from '../../api/types'
 import { Modal } from '../../components/run/Modal'
-import { BUTTON, BUTTON_DANGER, INPUT } from '../../components/ui/classes'
+import { INPUT } from '../../components/ui/classes'
 import { openSessionInWorkspace } from '../sessions/sessionMeta'
 import { buildRows, parseCriteria } from './merge/criteria'
 import { useCriteriaResults } from './merge/queries'
@@ -219,9 +220,9 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, resume = false,
     return (
       <Modal title={title} onClose={onClose}>
         <p className="text-sm text-ink">Projet occupé : la conversation est en file d'attente.</p>
-        <button type="button" className={`${BUTTON} mt-3 min-h-11`} onClick={onClose}>
+        <Button className="mt-3 min-h-11" onClick={onClose}>
           Fermer
-        </button>
+        </Button>
       </Modal>
     )
 
@@ -254,16 +255,16 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, resume = false,
           </p>
         ) : null}
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <button type="button" className={BUTTON} disabled={pending} onClick={onClose}>
+          <Button disabled={pending} onClick={onClose}>
             {rejected ? 'Fermer' : 'Annuler'}
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
-            className={BUTTON_DANGER}
+            variant="danger"
             disabled={pending || reason.trim() === ''}
           >
             {pending ? 'Envoi…' : sessionError ? 'Réessayer la session' : resume ? 'Ouvrir la session' : 'Rejeter et corriger'}
-          </button>
+          </Button>
         </div>
       </form>
     </Modal>

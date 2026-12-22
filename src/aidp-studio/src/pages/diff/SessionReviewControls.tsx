@@ -1,7 +1,7 @@
+import { Button } from '../../components/ui/Button'
 import { useState, type ReactNode } from 'react'
 import { useApiAction } from '../../api/actions'
 import { FeedbackLine } from '../../components/ActionControls'
-import { BUTTON_PRIMARY } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import type { DiffScope, FileTreeNode } from './diffModel'
 import { commitSession, revertSessionFile, stageSessionFile, unstageSessionFile } from './diffQueries'
@@ -13,15 +13,14 @@ const SCOPES: readonly { id: DiffScope; label: string }[] = [
 ]
 
 const SEGMENT = 'inline-flex h-6 items-center rounded-[2px] px-2 text-xs'
-const MINI = 'rounded-sm border border-line px-1.5 text-[11px] text-ink-muted hover:text-ink disabled:opacity-50'
 
 export function SegmentedChoice<T extends string>({ label, options, value, onChange }: { label: string; options: readonly { id: T; label: string }[]; value: T; onChange: (id: T) => void }) {
   return (
     <div className="inline-flex rounded-sm border border-line bg-canvas p-0.5" role="group" aria-label={label}>
       {options.map((option) => (
-        <button key={option.id} type="button" aria-pressed={value === option.id} onClick={() => onChange(option.id)} className={`${SEGMENT} ${value === option.id ? 'bg-raised text-ink' : 'text-ink-muted hover:text-ink'}`}>
+        <Button variant="bare" key={option.id} aria-pressed={value === option.id} onClick={() => onChange(option.id)} className={`${SEGMENT} ${value === option.id ? 'bg-raised text-ink' : 'text-ink-muted hover:text-ink'}`}>
           {option.label}
-        </button>
+        </Button>
       ))}
     </div>
   )
@@ -49,16 +48,16 @@ export function FileRowActions({ sessionId, path, onDone }: { sessionId: string;
   const busy = action.feedback.pending
   return (
     <div className="flex flex-wrap items-center gap-1 pb-1 pl-5">
-      <button type="button" className={MINI} disabled={busy} onClick={() => action.run('stage')}>Stage</button>
-      <button type="button" className={MINI} disabled={busy} onClick={() => action.run('unstage')}>Unstage</button>
+      <Button size="xs" className="disabled:opacity-50" disabled={busy} onClick={() => action.run('stage')}>Stage</Button>
+      <Button size="xs" className="disabled:opacity-50" disabled={busy} onClick={() => action.run('unstage')}>Unstage</Button>
       {confirming ? (
         <>
           <span className="text-[11px] text-err">Confirmer ?</span>
-          <button type="button" className={`${MINI} text-err`} disabled={busy} onClick={() => { setConfirming(false); action.run('revert') }}>Annuler</button>
-          <button type="button" className={MINI} onClick={() => setConfirming(false)}>Non</button>
+          <Button size="xs" className="disabled:opacity-50" disabled={busy} onClick={() => { setConfirming(false); action.run('revert') }}>Annuler</Button>
+          <Button size="xs" className="disabled:opacity-50" onClick={() => setConfirming(false)}>Non</Button>
         </>
       ) : (
-        <button type="button" className={MINI} disabled={busy} onClick={() => setConfirming(true)}>Annuler</button>
+        <Button size="xs" className="disabled:opacity-50" disabled={busy} onClick={() => setConfirming(true)}>Annuler</Button>
       )}
       <FeedbackLine feedback={action.feedback} />
     </div>
@@ -77,7 +76,7 @@ export function CommitForm({ sessionId, onDone }: { sessionId: string; onDone: (
   return (
     <form className="mt-auto flex flex-col gap-1 border-t border-line px-1.5 pt-2" aria-label="Commit" onSubmit={(event) => { event.preventDefault(); setSummary(null); commit.run() }}>
       <input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Message de commit" aria-label="Message de commit" className="h-7 rounded-sm border border-line bg-canvas px-2 text-xs text-ink" />
-      <button type="submit" className={BUTTON_PRIMARY} disabled={commit.feedback.pending || message.trim() === ''}>Commiter</button>
+      <Button type="submit" variant="primary" disabled={commit.feedback.pending || message.trim() === ''}>Commiter</Button>
       <FeedbackLine feedback={commit.feedback} />
       {summary && commit.feedback.done ? <p className="text-xs text-ok" role="status">{summary}</p> : null}
     </form>
@@ -91,11 +90,11 @@ export function FileTree({ nodes, depth = 0, activePath, onSelect, renderExtra }
         <li key={`${node.file ? 'f' : 'd'}:${node.path}`}>
           {node.file ? (
             <>
-              <button type="button" aria-current={activePath === node.path ? 'true' : undefined} onClick={() => onSelect(node.path)} style={{ paddingLeft: depth * 12 + 8 }} className={`flex h-[28px] w-full items-center gap-1.5 rounded-sm pr-1.5 text-left font-mono text-xs ${activePath === node.path ? 'bg-raised text-ink' : 'text-ink-soft hover:bg-card'}`}>
+              <Button variant="bare" aria-current={activePath === node.path ? 'true' : undefined} onClick={() => onSelect(node.path)} style={{ paddingLeft: depth * 12 + 8 }} className={`flex h-[28px] w-full items-center gap-1.5 rounded-sm pr-1.5 text-left font-mono text-xs ${activePath === node.path ? 'bg-raised text-ink' : 'text-ink-soft hover:bg-card'}`}>
                 <Icon name="file" size={13} className="text-ink-faint" />
                 <span className="truncate">{node.name}</span>
                 <span className="ml-auto text-[11px] tabular-nums"><span className="text-ok">+{node.file.additions}</span> <span className="text-err">−{node.file.deletions}</span></span>
-              </button>
+              </Button>
               {renderExtra?.(node.path)}
             </>
           ) : (

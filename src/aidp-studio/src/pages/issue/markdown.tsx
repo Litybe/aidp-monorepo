@@ -1,9 +1,9 @@
+import { Button } from '../../components/ui/Button'
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { copyOrTell, useCopy } from '../../lib/clipboard'
 import { IS_DESK } from '../../api/base'
 import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon, type IconName } from '../../components/ui/Icon'
-import { SBTN_ICON } from '../../components/ui/classes'
 import { openExternal, SESSION_BROWSER_LINK } from '../../desk/native'
 import { VIEWABLE_FILE } from '../sessions/localView'
 import { extensionOf, highlight } from './codeHighlight'
@@ -13,7 +13,7 @@ import { InlinePreview } from '../sessions/InlinePreview'
 import { LocalViewCard } from '../sessions/LocalViewCard'
 import { LinkChip, parseRefLink } from '../sessions/LinkChip'
 import { UnityChatCard } from '../sessions/UnityChatCard'
-import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, CARD_TOOL, ChatCard } from '../sessions/ChatCard'
+import { CARD_BODY, ChatCard } from '../sessions/ChatCard'
 import { MAX_UNITY_DIRECTIVES, parseUnityDirective, unityRefKey, unityRefsOf, type UnityRef } from '../sessions/unityRefs'
 import { AudioCard, FileCard, VideoCard } from '../sessions/MediaCards'
 import { DiagramBlock, download } from './diagramView'
@@ -120,9 +120,9 @@ function LocalFile({ path, label }: { path: string; label: ReactNode }) {
   if (open === null) return <code className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem]">{label}</code>
   const viewable = browser !== null && VIEWABLE_FILE.test(path)
   return (
-    <button type="button" title={viewable ? 'Ouvrir dans le navigateur' : "Ouvrir l'aperçu"} className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem] text-accent underline" onClick={() => (viewable ? browser.open(path) : open(path))}>
+    <Button variant="bare" title={viewable ? 'Ouvrir dans le navigateur' : "Ouvrir l'aperçu"} className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem] text-accent underline" onClick={() => (viewable ? browser.open(path) : open(path))}>
       {label}
-    </button>
+    </Button>
   )
 }
 
@@ -147,9 +147,9 @@ function RemoteImage({ alt, src }: { alt: string; src: string }) {
   const image = (className: string) => <img src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" className={className} onError={() => setState('failed')} />
   return (
     <>
-      <button type="button" title={alt || src} className="my-1 block max-w-full rounded-sm border border-line bg-card p-0.5" onClick={() => setState('open')}>
+      <Button variant="bare" title={alt || src} className="my-1 block max-w-full rounded-sm border border-line bg-card p-0.5" onClick={() => setState('open')}>
         {image('max-h-72 max-w-full object-contain')}
-      </button>
+      </Button>
       {state === 'open' ? <ImageLightbox onClose={() => setState('ok')} title={alt || src} onDownload={saveRemote}>{image('max-h-full max-w-full object-contain')}</ImageLightbox> : null}
     </>
   )
@@ -484,23 +484,23 @@ function ChatCode({ text, lang, streaming }: { text: string; lang?: string | und
         title={file ?? (lang ? `Code ${lang}` : 'Bloc de code')}
         meta={`${lang ?? 'texte'} · ${lineCount} lignes`}
         actions={
-          <button type="button" aria-expanded={open} className={open ? CARD_ACTION : CARD_ACTION_PRIMARY} onClick={() => setOpen(!open)}>
+          <Button aria-expanded={open} variant={open ? 'secondary' : 'soft'} size="sm" onClick={() => setOpen(!open)}>
             {open ? 'Replier' : 'Ouvrir'}
-          </button>
+          </Button>
         }
         tools={
           <>
             {runnable ? (
-              <button type="button" aria-label="Exécuter dans le terminal" title="Exécuter dans le terminal de la session" className={CARD_TOOL} onClick={() => run(text)}>
+              <Button aria-label="Exécuter dans le terminal" title="Exécuter dans le terminal de la session" variant="icon" className="size-8" onClick={() => run(text)}>
                 <Icon name="play" size={16} />
-              </button>
+              </Button>
             ) : null}
-            <button type="button" aria-label={copied ? 'Code copié' : 'Copier le code'} title="Copier le code" className={CARD_TOOL} onClick={copyCode}>
+            <Button aria-label={copied ? 'Code copié' : 'Copier le code'} title="Copier le code" variant="icon" className="size-8" onClick={copyCode}>
               <Icon name={copied ? 'check' : 'copy'} size={16} />
-            </button>
-            <button type="button" aria-label="Télécharger le code" title="Télécharger" className={CARD_TOOL} onClick={() => download(text, file && /\.\w+$/.test(file) && !file.includes(' ') ? (file.split(/[/\\]/).pop() ?? file) : `code.${extensionOf(lang)}`)}>
+            </Button>
+            <Button aria-label="Télécharger le code" title="Télécharger" variant="icon" className="size-8" onClick={() => download(text, file && /\.\w+$/.test(file) && !file.includes(' ') ? (file.split(/[/\\]/).pop() ?? file) : `code.${extensionOf(lang)}`)}>
               <Icon name="download" size={16} />
-            </button>
+            </Button>
           </>
         }
       >
@@ -515,13 +515,13 @@ function ChatCode({ text, lang, streaming }: { text: string; lang?: string | und
         {streaming ? <span>En cours…</span> : null}
         <span className="ml-auto flex items-center gap-0.5">
           {runnable ? (
-            <button type="button" aria-label="Exécuter dans le terminal" title="Exécuter dans le terminal de la session" className={`${SBTN_ICON} size-6 pointer-coarse:size-11 ${HOVER}`} onClick={() => run(text)}>
+            <Button aria-label="Exécuter dans le terminal" title="Exécuter dans le terminal de la session" variant="icon" size="sm" className={`pointer-coarse:size-11 ${HOVER}`} onClick={() => run(text)}>
               <Icon name="play" size={14} />
-            </button>
+            </Button>
           ) : null}
-          <button type="button" aria-label={copied ? 'Code copié' : 'Copier le code'} title="Copier le code" className={`${SBTN_ICON} size-6 pointer-coarse:size-11 ${HOVER}`} onClick={copyCode}>
+          <Button aria-label={copied ? 'Code copié' : 'Copier le code'} title="Copier le code" variant="icon" size="sm" className={`pointer-coarse:size-11 ${HOVER}`} onClick={copyCode}>
             <Icon name={copied ? 'check' : 'copy'} size={14} />
-          </button>
+          </Button>
         </span>
       </div>
       {body('border-t border-line')}
@@ -540,14 +540,14 @@ function LongMessage({ source }: { source: string }) {
       title={`Message long (${size} car.)`}
       meta="Affiché en texte brut, sans mise en forme"
       actions={
-        <button type="button" aria-expanded={open} className={open ? CARD_ACTION : CARD_ACTION_PRIMARY} onClick={() => setOpen(!open)}>
+        <Button aria-expanded={open} variant={open ? 'secondary' : 'soft'} size="sm" onClick={() => setOpen(!open)}>
           {open ? 'Masquer' : 'Afficher'}
-        </button>
+        </Button>
       }
       tools={
-        <button type="button" aria-label="Copier le message" title="Copier le message" className={CARD_TOOL} onClick={() => copyOrTell(source)}>
+        <Button aria-label="Copier le message" title="Copier le message" variant="icon" className="size-8" onClick={() => copyOrTell(source)}>
           <Icon name="copy" size={16} />
-        </button>
+        </Button>
       }
     >
       {open ? <pre className={`${CARD_BODY} m-0 max-h-96 overflow-auto px-3 py-2 text-xs whitespace-pre-wrap text-ink-soft`}>{source}</pre> : null}

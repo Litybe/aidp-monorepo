@@ -1,3 +1,4 @@
+import { Button } from '../../../components/ui/Button'
 import { memo, useMemo, useState } from 'react'
 import type { PrFileEntry } from '../../../api/types'
 import {
@@ -40,13 +41,12 @@ export function DiffBody({ patch, showLineNumbers = false }: { patch: string; sh
         ))}
       </pre>
       {total > shown.length ? (
-        <button
-          type="button"
-          className="m-2 min-h-10 rounded border border-line px-3 text-sm text-ink-soft hover:bg-raised"
+        <Button
+          className="m-2 min-h-10"
           onClick={() => setAll(true)}
         >
           Afficher les {total - shown.length} lignes suivantes
-        </button>
+        </Button>
       ) : null}
     </div>
   )
@@ -129,13 +129,12 @@ export const CodeChanges = memo(function CodeChanges({ files, hasMore, repo, num
         ))}
       </ul>
       {files.length > shown.length ? (
-        <button
-          type="button"
-          className="min-h-10 rounded border border-line px-3 text-sm text-ink-soft hover:bg-raised"
+        <Button
+          className="min-h-10"
           onClick={() => setAll(true)}
         >
           Afficher les {files.length - shown.length} autres fichiers
-        </button>
+        </Button>
       ) : null}
     </div>
   )

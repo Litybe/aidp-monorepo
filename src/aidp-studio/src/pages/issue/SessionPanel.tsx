@@ -1,8 +1,8 @@
+import { Button } from '../../components/ui/Button'
 import { useEffect, useRef, useState } from 'react'
 import { useSession } from '../../api/f1queries'
 import type { AskQuestion } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
-import { BUTTON_SOFT } from '../../components/ui/classes'
 import { REPLY_SENT_LABEL, useSessionReply } from '../sessions/permission'
 import { questionSummary } from '../sessions/QuestionLine'
 import { useSessionStream } from './stream'
@@ -110,23 +110,23 @@ export function QuestionForm({
       {many ? (
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5">
-            <button type="button" className={STEP} aria-label="Question précédente" disabled={at === 0} onClick={() => go(at - 1)}>
+            <Button variant="bare" className={STEP} aria-label="Question précédente" disabled={at === 0} onClick={() => go(at - 1)}>
               ‹
-            </button>
+            </Button>
             <span className="min-w-[10ch] text-center text-xs font-medium text-ink-soft tabular-nums" aria-live="polite">
               {`Question ${at + 1}/${questions.length}`}
             </span>
-            <button type="button" className={STEP} aria-label="Question suivante" disabled={at === questions.length - 1} onClick={() => go(at + 1)}>
+            <Button variant="bare" className={STEP} aria-label="Question suivante" disabled={at === questions.length - 1} onClick={() => go(at + 1)}>
               ›
-            </button>
+            </Button>
           </div>
           <div className="flex flex-wrap gap-1" role="group" aria-label="Questions">
             {questions.map((question, position) => {
               const done = answered(question)
               return (
-                <button
+                <Button
+                  variant="bare"
                   key={question.question}
-                  type="button"
                   title={question.question}
                   aria-label={`Question ${position + 1} : ${chipLabel(question)}${done ? ' (répondue)' : ''}`}
                   aria-current={position === at ? 'step' : undefined}
@@ -135,7 +135,7 @@ export function QuestionForm({
                 >
                   {done ? <span className="text-ok">✓ </span> : null}
                   {chipLabel(question)}
-                </button>
+                </Button>
               )
             })}
           </div>
@@ -147,15 +147,15 @@ export function QuestionForm({
           {question.options?.map((option) => {
             const picked = (answers[question.question] ?? '').split(MULTI_SEP).includes(option.label)
             return (
-              <button
+              <Button
+                variant="bare"
                 key={option.label}
-                type="button"
                 aria-pressed={picked}
                 className={`${OPTION} ${picked ? 'border-accent bg-accent text-on-accent hover:brightness-105' : 'border-line-strong bg-card text-ink hover:bg-raised'}`}
                 onClick={() => toggle(question, option.label)}
               >
                 {option.label}
-              </button>
+              </Button>
             )
           })}
           <input
@@ -167,13 +167,14 @@ export function QuestionForm({
         </fieldset>
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <button
+        <Button
           type="submit"
           disabled={missing > 0 || reply.locked}
-          className={`${BUTTON_SOFT} min-h-11`}
+          variant="soft"
+          className="min-h-11"
         >
           Répondre
-        </button>
+        </Button>
         {many && missing > 0 ? <span className="text-xs text-ink-faint">{`${missing} sans réponse`}</span> : null}
       </div>
       <FeedbackLine feedback={reply.feedback} doneLabel={REPLY_SENT_LABEL} keepDone />

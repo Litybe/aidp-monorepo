@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
@@ -6,7 +7,6 @@ import type { SessionSearchRole } from '../../api/generated/SessionSearchRole'
 import { isNotFound } from '../../api/actions'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals } from '../../api/terminals'
 import { Icon } from '../../components/ui/Icon'
-import { BUTTON } from '../../components/ui/classes'
 
 const CHIP = 'inline-flex h-[26px] items-center gap-1.5 rounded-sm border border-line bg-card px-2.5 text-xs text-ink-muted hover:border-line-strong hover:text-ink'
 const CHIP_ACTIVE = 'inline-flex h-[26px] items-center gap-1.5 rounded-sm border border-accent bg-accent-soft px-2.5 text-xs text-ink'
@@ -122,24 +122,24 @@ export default function SearchPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 pb-2.5">
-          <button
-            type="button"
+          <Button
+            variant="bare"
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((v) => !v)}
             className={filters.providers.length > 0 ? CHIP_ACTIVE : CHIP}
           >
             Fournisseur <b>{filters.providers.length > 0 ? filters.providers.join(', ') : 'Tous'}</b>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="bare"
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((v) => !v)}
             className={filters.projects.length > 0 ? CHIP_ACTIVE : CHIP}
           >
             Projet <b>{filters.projects.length > 0 ? filters.projects.join(', ') : 'Tous'}</b>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="bare"
             className={filters.days !== null ? CHIP_ACTIVE : CHIP}
             onClick={() =>
               setFilters((prev) => {
@@ -149,15 +149,15 @@ export default function SearchPage() {
             }
           >
             Date <b>{PERIOD_OPTIONS.find((p) => p.days === filters.days)?.label ?? 'Tout'}</b>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="bare"
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((v) => !v)}
             className={filters.roles.length > 0 ? CHIP_ACTIVE : CHIP}
           >
             Rôle <b>{filters.roles.length > 0 ? filters.roles.map((r) => ROLE_LABEL[r]).join(', ') : 'Tous'}</b>
-          </button>
+          </Button>
           <span className="ml-auto text-xs text-ink-faint">
             {data?.truncated ? 'Scan borné · ' : ''}Tri : récence
           </span>
@@ -174,15 +174,15 @@ export default function SearchPage() {
                   providers.map((facet) => {
                     const on = filters.providers.includes(facet.key.toLowerCase())
                     return (
-                      <button
+                      <Button
+                        variant="bare"
                         key={facet.key}
-                        type="button"
                         aria-pressed={on}
                         onClick={() => setFilters((prev) => ({ ...prev, providers: toggleValue(prev.providers, facet.key.toLowerCase()), offset: 0 }))}
                         className={on ? CHIP_ACTIVE : CHIP}
                       >
                         <span className="capitalize">{facet.label}</span> ({facet.count})
-                      </button>
+                      </Button>
                     )
                   })
                 )}
@@ -197,15 +197,15 @@ export default function SearchPage() {
                   projects.map((facet) => {
                     const on = filters.projects.includes(facet.key.toLowerCase())
                     return (
-                      <button
+                      <Button
+                        variant="bare"
                         key={facet.key}
-                        type="button"
                         aria-pressed={on}
                         onClick={() => setFilters((prev) => ({ ...prev, projects: toggleValue(prev.projects, facet.key.toLowerCase()), offset: 0 }))}
                         className={on ? CHIP_ACTIVE : CHIP}
                       >
                         {facet.label} ({facet.count})
-                      </button>
+                      </Button>
                     )
                   })
                 )}
@@ -218,15 +218,15 @@ export default function SearchPage() {
                   const role = facet.key as SessionSearchRole
                   const on = filters.roles.includes(role)
                   return (
-                    <button
+                    <Button
+                      variant="bare"
                       key={facet.key}
-                      type="button"
                       aria-pressed={on}
                       onClick={() => setFilters((prev) => ({ ...prev, roles: toggleValue(prev.roles, role), offset: 0 }))}
                       className={on ? CHIP_ACTIVE : CHIP}
                     >
                       {facet.label} ({facet.count})
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
@@ -249,9 +249,9 @@ export default function SearchPage() {
                   ? 'Recherche indisponible : daemon à mettre à jour'
                   : `Impossible d’interroger l’historique : ${(search.error as Error).message}`}
               </span>
-              <button type="button" className={BUTTON} onClick={() => void search.refetch()}>
+              <Button onClick={() => void search.refetch()}>
                 Réessayer
-              </button>
+              </Button>
             </div>
           ) : search.isLoading && !data ? (
             <p className="py-6 text-center text-xs text-ink-faint">Recherche en cours…</p>
@@ -266,13 +266,13 @@ export default function SearchPage() {
                 <section key={`${group.provider}:${group.sessionId}`} className="space-y-0.5">
                   <header className="flex min-h-[30px] items-center gap-2">
                     <StatusGlyph status={group.status} />
-                    <button
-                      type="button"
+                    <Button
+                      variant="bare"
                       onClick={() => openGroup(group)}
                       className="truncate text-left text-sm font-semibold text-ink hover:text-accent"
                     >
                       {group.title}
-                    </button>
+                    </Button>
                     <span className="shrink-0 text-xs text-ink-faint">
                       {group.provider}
                       {group.model ? ` · ${group.model}` : ''}
@@ -283,9 +283,9 @@ export default function SearchPage() {
                   </header>
                   <div className="space-y-0.5">
                     {group.hits.map((hit, idx) => (
-                      <button
+                      <Button
+                        variant="bare"
                         key={`${group.sessionId}:${idx}`}
-                        type="button"
                         onClick={() => openGroup(group)}
                         className="grid w-full grid-cols-[48px_minmax(0,1fr)_auto] items-baseline gap-2.5 rounded-sm px-2 py-1.5 text-left hover:bg-card"
                       >
@@ -307,32 +307,28 @@ export default function SearchPage() {
                         <span className="font-mono text-[11px] text-ink-faint">
                           {formatHitTimestamp(hit.timestampMs, nowMs)}
                         </span>
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </section>
               ))}
               {filters.offset > 0 || data.nextOffset !== null ? (
                 <div className="flex items-center justify-between border-t border-line pt-3">
-                  <button
-                    type="button"
-                    className={BUTTON}
+                  <Button
                     disabled={filters.offset === 0}
                     onClick={() => setFilters((prev) => ({ ...prev, offset: Math.max(0, prev.offset - prev.limit) }))}
                   >
                     Précédent
-                  </button>
+                  </Button>
                   <span className="font-mono text-xs text-ink-faint">
                     {filters.offset + 1}–{Math.min(filters.offset + data.groups.length, data.totalSessions)} / {data.totalSessions}
                   </span>
-                  <button
-                    type="button"
-                    className={BUTTON}
+                  <Button
                     disabled={data.nextOffset === null}
                     onClick={() => setFilters((prev) => ({ ...prev, offset: data.nextOffset ?? prev.offset }))}
                   >
                     Suivant
-                  </button>
+                  </Button>
                 </div>
               ) : null}
             </>
@@ -352,9 +348,9 @@ export default function SearchPage() {
             providers.map((facet) => {
               const on = filters.providers.includes(facet.key.toLowerCase())
               return (
-                <button
+                <Button
+                  variant="bare"
                   key={facet.key}
-                  type="button"
                   aria-pressed={on}
                   onClick={() => setFilters((prev) => ({ ...prev, providers: toggleValue(prev.providers, facet.key.toLowerCase()), offset: 0 }))}
                   className={`flex h-7 w-full items-center gap-2 rounded-sm px-1 text-left text-[13px] ${on ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
@@ -368,7 +364,7 @@ export default function SearchPage() {
                   </span>
                   <span className="truncate capitalize">{facet.label}</span>
                   <span className="ml-auto font-mono text-xs text-ink-faint">{facet.count}</span>
-                </button>
+                </Button>
               )
             })
           )}
@@ -382,9 +378,9 @@ export default function SearchPage() {
             projects.map((facet) => {
               const on = filters.projects.includes(facet.key.toLowerCase())
               return (
-                <button
+                <Button
+                  variant="bare"
                   key={facet.key}
-                  type="button"
                   aria-pressed={on}
                   onClick={() => setFilters((prev) => ({ ...prev, projects: toggleValue(prev.projects, facet.key.toLowerCase()), offset: 0 }))}
                   className={`flex h-7 w-full items-center gap-2 rounded-sm px-1 text-left text-[13px] ${on ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
@@ -398,7 +394,7 @@ export default function SearchPage() {
                   </span>
                   <span className="truncate">{facet.label}</span>
                   <span className="ml-auto font-mono text-xs text-ink-faint">{facet.count}</span>
-                </button>
+                </Button>
               )
             })
           )}
@@ -409,9 +405,9 @@ export default function SearchPage() {
           {PERIOD_OPTIONS.map((opt) => {
             const on = filters.days === opt.days
             return (
-              <button
+              <Button
+                variant="bare"
                 key={opt.label}
-                type="button"
                 aria-pressed={on}
                 onClick={() => setFilters((prev) => ({ ...prev, days: opt.days, offset: 0 }))}
                 className={`flex h-7 w-full items-center gap-2 rounded-sm px-1 text-left text-[13px] ${on ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
@@ -424,7 +420,7 @@ export default function SearchPage() {
                   {on ? <Icon name="check" size={10} /> : null}
                 </span>
                 <span className="truncate">{opt.label}</span>
-              </button>
+              </Button>
             )
           })}
         </section>
@@ -435,9 +431,9 @@ export default function SearchPage() {
             const role = facet.key as SessionSearchRole
             const on = filters.roles.includes(role)
             return (
-              <button
+              <Button
+                variant="bare"
                 key={facet.key}
-                type="button"
                 aria-pressed={on}
                 onClick={() => setFilters((prev) => ({ ...prev, roles: toggleValue(prev.roles, role), offset: 0 }))}
                 className={`flex h-7 w-full items-center gap-2 rounded-sm px-1 text-left text-[13px] ${on ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
@@ -451,7 +447,7 @@ export default function SearchPage() {
                 </span>
                 <span className="truncate">{facet.label}</span>
                 <span className="ml-auto font-mono text-xs text-ink-faint">{facet.count}</span>
-              </button>
+              </Button>
             )
           })}
         </section>

@@ -1,8 +1,9 @@
+import { Button } from '../../components/ui/Button'
 import { useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import type { FlowRun, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
-import { BUTTON, H3 } from '../../components/ui/classes'
+import { H3 } from '../../components/ui/classes'
 import { useTicker } from '../../realtime/context'
 import { ticketNumber } from '../board/columns'
 import { type FlowFacts, isFlowStuck, recoveryOf, TO_DEV_BODY, TO_TEST_BODY } from './unblockState'
@@ -66,9 +67,9 @@ export function RecoveryButtons({ ticket, flow, stuck, onFix }: { ticket: Ticket
         />
       ) : null}
       {onFix ? (
-        <button type="button" className={BUTTON} onClick={onFix}>
+        <Button onClick={onFix}>
           Ouvrir une session de correction
-        </button>
+        </Button>
       ) : null}
       {recovery.resetTicket ? (
         <>

@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
 import { Fragment, useEffect, useMemo, useState } from 'react'
@@ -6,7 +7,7 @@ import { useTicketPr } from '../../api/f1queries'
 import type { DiffFile } from '../../api/generated/DiffFile'
 import type { DiffLine } from '../../api/generated/DiffLine'
 import { FeedbackLine } from '../../components/ActionControls'
-import { BUTTON, BUTTON_PRIMARY, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
+import { BUTTON } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
@@ -103,9 +104,9 @@ function InlineCommentComposer({
         <span className="grid size-[18px] place-items-center rounded-[2px] bg-raised font-mono text-[11px] text-ink">PR</span>
         <b className="font-semibold text-ink">Nouveau commentaire</b>
         <span className="font-mono text-ink-faint">ligne {target.line} ({target.side})</span>
-        <button type="button" onClick={onClose} aria-label="Fermer le commentaire" className="ml-auto text-ink-faint hover:text-ink">
+        <Button variant="bare" onClick={onClose} aria-label="Fermer le commentaire" className="ml-auto text-ink-faint hover:text-ink">
           <Icon name="x" size={14} />
-        </button>
+        </Button>
       </div>
       <div className="p-2.5">
         <textarea
@@ -120,18 +121,17 @@ function InlineCommentComposer({
         <FeedbackLine feedback={post.feedback} />
       </div>
       <div className="flex items-center gap-2 border-t border-line px-2.5 py-1.5">
-        <button
-          type="button"
-          className={SBTN_PRIMARY}
+        <Button
+          variant="primary"
           disabled={!canPost || post.feedback.pending || body.trim() === ''}
           onClick={() => post.run()}
         >
           <Icon name="comment" size={13} />
           Commenter
-        </button>
-        <button type="button" className={SBTN_SECONDARY} onClick={onClose}>
+        </Button>
+        <Button onClick={onClose}>
           Annuler
-        </button>
+        </Button>
       </div>
     </div>
   )
@@ -171,8 +171,8 @@ function UnifiedHunks({
                   } ${isSelected ? 'shadow-[inset_0_0_0_1px_var(--color-accent)]' : ''}`}
                 >
                   {target ? (
-                    <button
-                      type="button"
+                    <Button
+                      variant="bare"
                       aria-label={`Commenter la ligne ${target.line} (${target.side})`}
                       onClick={(e) => {
                         e.stopPropagation()
@@ -181,7 +181,7 @@ function UnifiedHunks({
                       className={`px-1 text-right tabular-nums select-none hover:underline ${GUTTER_CLS[line.kind]}`}
                     >
                       {line.oldLine ?? ''}
-                    </button>
+                    </Button>
                   ) : (
                     <span className={`px-1 text-right tabular-nums select-none ${GUTTER_CLS[line.kind]}`}>{line.oldLine ?? ''}</span>
                   )}
@@ -243,8 +243,8 @@ function SplitHunks({
                       } ${leftSelected ? 'shadow-[inset_0_0_0_1px_var(--color-accent)]' : ''}`}
                     >
                       {leftTarget ? (
-                        <button
-                          type="button"
+                        <Button
+                          variant="bare"
                           aria-label={`Commenter la ligne ${leftTarget.line} (${leftTarget.side})`}
                           onClick={(e) => {
                             e.stopPropagation()
@@ -253,7 +253,7 @@ function SplitHunks({
                           className={`px-1 text-right tabular-nums select-none hover:underline ${row.left ? GUTTER_CLS[row.left.kind] : ''}`}
                         >
                           {row.left?.oldLine ?? ''}
-                        </button>
+                        </Button>
                       ) : (
                         <span className={`px-1 text-right tabular-nums select-none ${row.left ? GUTTER_CLS[row.left.kind] : ''}`}>
                           {row.left?.oldLine ?? ''}
@@ -271,8 +271,8 @@ function SplitHunks({
                       } ${rightSelected ? 'shadow-[inset_0_0_0_1px_var(--color-accent)]' : ''}`}
                     >
                       {rightTarget ? (
-                        <button
-                          type="button"
+                        <Button
+                          variant="bare"
                           aria-label={`Commenter la ligne ${rightTarget.line} (${rightTarget.side})`}
                           onClick={(e) => {
                             e.stopPropagation()
@@ -281,7 +281,7 @@ function SplitHunks({
                           className={`px-1 text-right tabular-nums select-none hover:underline ${row.right ? GUTTER_CLS[row.right.kind] : ''}`}
                         >
                           {row.right?.newLine ?? ''}
-                        </button>
+                        </Button>
                       ) : (
                         <span className={`px-1 text-right tabular-nums select-none ${row.right ? GUTTER_CLS[row.right.kind] : ''}`}>
                           {row.right?.newLine ?? ''}
@@ -427,24 +427,21 @@ export default function DiffPage() {
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {effectiveRepo && effectiveNumber ? (
               <>
-                <button
-                  type="button"
-                  className={BUTTON}
+                <Button
                   disabled={submitReview.feedback.pending}
                   onClick={() => submitReview.run('REQUEST_CHANGES')}
                 >
                   <Icon name="x" size={14} />
                   Demander des changements
-                </button>
-                <button
-                  type="button"
-                  className={BUTTON_PRIMARY}
+                </Button>
+                <Button
+                  variant="primary"
                   disabled={submitReview.feedback.pending}
                   onClick={() => submitReview.run('APPROVE')}
                 >
                   <Icon name="check" size={14} />
                   Approuver la PR
-                </button>
+                </Button>
               </>
             ) : null}
           </div>
@@ -514,8 +511,8 @@ export default function DiffPage() {
                 const current = activeFile?.path === file.path
                 return (
                   <Fragment key={file.path}>
-                  <button
-                    type="button"
+                  <Button
+                    variant="bare"
                     aria-current={current ? 'true' : undefined}
                     onClick={() => {
                       setSelectedPath(file.path)
@@ -543,7 +540,7 @@ export default function DiffPage() {
                     >
                       {file.viewed ? <Icon name="check" size={9} /> : null}
                     </span>
-                  </button>
+                  </Button>
                   {rowActions(file.path)}
                   </Fragment>
                 )
@@ -575,8 +572,8 @@ export default function DiffPage() {
                 </span>
                 <div className="ml-auto flex max-w-full flex-wrap items-center gap-2 whitespace-nowrap">
                   <div className="inline-flex rounded-sm border border-line bg-canvas p-0.5" role="group" aria-label="Mode d'affichage">
-                    <button
-                      type="button"
+                    <Button
+                      variant="bare"
                       aria-pressed={viewMode === 'unified'}
                       onClick={() => setViewMode('unified')}
                       className={`inline-flex h-6 items-center gap-1 rounded-[2px] px-2 text-xs ${
@@ -585,9 +582,9 @@ export default function DiffPage() {
                     >
                       <Icon name="unified" size={13} />
                       Unifié
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="bare"
                       aria-pressed={viewMode === 'split'}
                       onClick={() => setViewMode('split')}
                       className={`inline-flex h-6 items-center gap-1 rounded-[2px] px-2 text-xs ${
@@ -596,18 +593,16 @@ export default function DiffPage() {
                     >
                       <Icon name="split" size={13} />
                       Côte à côte
-                    </button>
+                    </Button>
                   </div>
                   {effectiveRepo && effectiveNumber ? (
-                    <button
-                      type="button"
-                      className={BUTTON}
+                    <Button
                       disabled={markViewed.feedback.pending}
                       onClick={() => markViewed.run()}
                     >
                       <Icon name="check" size={13} />
                       {activeFile.viewed ? 'Vu' : 'Marquer comme vu'}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               </div>
