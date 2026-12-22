@@ -1,4 +1,5 @@
 import type { SubscriptionQuota } from '../api/generated/SubscriptionQuota'
+import type { UsageLevel } from '../api/generated/UsageLevel'
 import { formatCountdown, toResetMs } from './gauge'
 
 export interface QuotaWindow {
@@ -6,6 +7,7 @@ export interface QuotaWindow {
   label: string
   window: string
   remainingFraction: number | null
+  level: UsageLevel
   resetAt: string | null
 }
 
@@ -23,10 +25,10 @@ export interface ProviderQuotas {
   subscriptions: SubscriptionQuota[]
 }
 
-/** Lowest remaining fraction over every window of a provider; null when none is known. */
-export function minRemaining(quota: ProviderQuota | undefined): number | null {
+/** Highest used fraction over every window of a provider; null when none is known. */
+export function maxUsed(quota: ProviderQuota | undefined): number | null {
   const values = (quota?.groups ?? []).flatMap((group) => group.windows).map((window) => window.remainingFraction).filter((value): value is number => value !== null && Number.isFinite(value))
-  return values.length === 0 ? null : Math.min(...values)
+  return values.length === 0 ? null : 1 - Math.min(...values)
 }
 
 export function percentLabel(fraction: number): string {
@@ -77,16 +79,9 @@ export function providerColor(provider: string): string {
   return found ? PROVIDER_COLORS[found]! : FALLBACK_COLOR
 }
 
-/** Bar fill: the provider colour while all is well, amber then red as the quota runs low. */
+/** Bar fill: the provider colour while all is well, amber then red as the quota is used up. */
 export function quotaFill(provider: string, level: QuotaLevel): string {
   if (level === 'danger') return DANGER_COLOR
   if (level === 'warn') return WARN_COLOR
   return level === 'unknown' ? 'var(--color-line-strong)' : providerColor(provider)
-}
-
-/** Level of a window by what is left of it (`remainingFraction`, 0..1); `unknown` without a value. */
-export function levelOfRemaining(fraction: number | null): QuotaLevel {
-  if (fraction === null) return 'unknown'
-  if (fraction < 0.15) return 'danger'
-  return fraction < 0.4 ? 'warn' : 'ok'
 }

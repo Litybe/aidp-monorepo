@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { copyOrTell } from '../lib/clipboard'
 import { contextActionsFor, type ContextAction } from '../lib/contextActions'
 import { showToast } from '../lib/toast'
 import { canRedo, canUndo, redoLast, undoLast } from '../lib/undo'
@@ -30,22 +31,6 @@ function fieldOf(target: Element): Field | null {
 const selectedText = (field: Field | null): string =>
   field ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0) : (window.getSelection()?.toString() ?? '')
 
-/** Clipboard write; `navigator.clipboard` is missing outside a secure context (plain http), so fall back to a temporary textarea. */
-function copyText(text: string): void {
-  const fallback = () => {
-    const area = document.createElement('textarea')
-    area.value = text
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    document.body.appendChild(area)
-    area.select()
-    document.execCommand('copy')
-    area.remove()
-  }
-  if (!navigator.clipboard?.writeText) return fallback()
-  navigator.clipboard.writeText(text).catch(fallback)
-}
-
 function buildItems(target: Element): (Item | 'sep')[] {
   const field = fieldOf(target)
   const editable = target instanceof HTMLElement && target.isContentEditable
@@ -59,7 +44,7 @@ function buildItems(target: Element): (Item | 'sep')[] {
   const owner = target.closest('[data-ctx-id]')
   if (owner instanceof HTMLElement) {
     const { ctxId, ctxTitle } = owner.dataset
-    const copy = (text: string) => () => copyText(text)
+    const copy = (text: string) => () => copyOrTell(text)
     if (ctxTitle) items.push({ label: 'Copier le titre', run: copy(ctxTitle) })
     if (ctxId) items.push({ label: "Copier l'ID", run: copy(ctxId) })
     const actions: ContextAction[] = ctxId ? contextActionsFor(ctxId) : []
@@ -72,7 +57,7 @@ function buildItems(target: Element): (Item | 'sep')[] {
       label: 'Copier',
       hint: 'Ctrl+C',
       disabled: !hasSelection,
-      run: () => (field ? exec('copy')() : copyText(selectedText(null))),
+      run: () => (field ? exec('copy')() : copyOrTell(selectedText(null))),
     },
     {
       label: 'Coller',

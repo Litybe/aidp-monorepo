@@ -11,7 +11,7 @@ import { DiffBody } from '../issue/merge/CodeChanges'
 import { liveTranscriptsOf, type StreamState } from '../issue/stream'
 import { ChatImage } from './ChatImage'
 import { AnsiText, hasAnsi } from './ansi'
-import { useCopy } from './ElementPreview'
+import { useCopy } from '../../lib/clipboard'
 import { extractToolDiff, generatingImageRatio, inputRows, resultRows, type ToolRow } from './toolView'
 
 const ROLE_BADGE = { skill: { label: 'Skill', tone: 'muted' }, agent: { label: 'Sous-agent', tone: 'accent' } } as const

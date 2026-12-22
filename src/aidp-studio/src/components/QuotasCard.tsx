@@ -1,6 +1,7 @@
 import { memo, type ReactNode } from 'react'
 import { useProviderQuotas } from '../api/queries'
-import { levelOfRemaining, percentLabel, resetIn, usageLabel } from '../lib/quotas'
+import { gaugeLevel } from '../lib/gauge'
+import { percentLabel, resetIn, usageLabel } from '../lib/quotas'
 import { useTicker } from '../realtime/context'
 import { QuotaBar } from './QuotaBar'
 import { Card } from './ui/Card'
@@ -22,15 +23,14 @@ export const QuotasCard = memo(function QuotasCard({ embedded = false }: { embed
               <div key={group.name} className="space-y-1.5">
                 <p className="text-xs text-ink-muted">{group.name}</p>
                 {group.windows.map((window) => {
-                  const fraction = window.remainingFraction
-                  const percent = fraction === null ? 0 : Math.round(Math.min(1, Math.max(0, fraction)) * 100)
+                  const used = window.remainingFraction === null ? null : 1 - window.remainingFraction
                   return (
                     <div key={window.id} className="space-y-0.5">
                       <div className="flex justify-between gap-2 text-xs text-ink-soft">
                         <span className="min-w-0 truncate">{window.label}</span>
-                        <span className="shrink-0">{fraction === null ? '—' : percentLabel(fraction)}</span>
+                        <span className="shrink-0">{used === null ? '—' : `${percentLabel(used)} utilisé`}</span>
                       </div>
-                      <QuotaBar provider={quota.provider} percent={percent} level={levelOfRemaining(fraction)} label={window.label} />
+                      <QuotaBar provider={quota.provider} percent={used === null ? null : Math.round(used * 100)} level={used === null ? 'unknown' : gaugeLevel(window.level)} label={window.label} />
                       <p className="text-xs text-ink-faint">{resetIn(window.resetAt, nowMs)}</p>
                     </div>
                   )

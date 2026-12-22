@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
+import { useCopy } from '../../lib/clipboard'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { renderInline } from '../issue/markdown'
 
@@ -103,13 +104,8 @@ export function folderOf(path: string): string {
 
 /** A turn or the session that failed: a red card with the message and a copy button, where it used to be a faint centred line. */
 export function ChatErrorLine({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopy()
   const message = text.replace(/^Erreur : /, '')
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1500)
-    return () => window.clearTimeout(timer)
-  }, [copied])
   return (
     <li aria-label="Erreur" className="flex min-w-0 items-start gap-2.5 rounded-card border border-err/45 bg-err/8 px-2.5 py-2">
       <span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center rounded-sm ${CARD_TILE.error}`}>
@@ -119,7 +115,7 @@ export function ChatErrorLine({ text }: { text: string }) {
         <p className="m-0 text-[13.5px] leading-[18px] font-medium text-err">Erreur</p>
         <p className="m-0 text-[13px] leading-5 break-words whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{message}</p>
       </div>
-      <button type="button" className={CARD_TOOL} aria-label={copied ? 'Erreur copiée' : "Copier l'erreur"} title="Copier l'erreur" onClick={() => void navigator.clipboard?.writeText(message).then(() => setCopied(true))}>
+      <button type="button" className={CARD_TOOL} aria-label={copied ? 'Erreur copiée' : "Copier l'erreur"} title="Copier l'erreur" onClick={() => copy(message)}>
         <Icon name={copied ? 'check' : 'copy'} size={16} />
       </button>
     </li>

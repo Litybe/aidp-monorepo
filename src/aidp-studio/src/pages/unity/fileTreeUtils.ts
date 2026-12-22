@@ -311,30 +311,3 @@ export function highlightMatch(text: string, query: string): HighlightPart[] {
   }
   return parts
 }
-
-export async function copyToClipboard(text: string): Promise<boolean> {
-  const fallback = (): boolean => {
-    try {
-      const area = document.createElement('textarea')
-      area.value = text
-      area.style.position = 'fixed'
-      area.style.opacity = '0'
-      document.body.appendChild(area)
-      area.select()
-      const ok = document.execCommand('copy')
-      area.remove()
-      return ok
-    } catch {
-      return false
-    }
-  }
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-      return fallback()
-    }
-  }
-  return fallback()
-}

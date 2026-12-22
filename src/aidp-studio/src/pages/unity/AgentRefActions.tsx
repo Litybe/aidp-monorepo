@@ -1,6 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useScopedProject } from '../../components/ProjectSelector'
 import { BUTTON } from '../../components/ui/classes'
+import { copyText } from '../../lib/clipboard'
 import { showToast } from '../../lib/toast'
 import { NEW_SESSION_DRAFT } from '../sessions/newSession'
 import { queueComposerDraft } from './unityConsole'
@@ -33,12 +34,7 @@ export function AgentRefActions({ reference }: { reference: AgentRef }) {
   const project = useScopedProject()
   const navigate = useNavigate()
   const markdown = refMarkdown(reference)
-  const copy = () => {
-    navigator.clipboard.writeText(markdown).then(
-      () => showToast('Référence copiée'),
-      () => showToast('Copie impossible'),
-    )
-  }
+  const copy = () => void copyText(markdown).then((ok) => showToast(ok ? 'Référence copiée' : 'Copie impossible'))
   const ask = () => {
     queueComposerDraft(NEW_SESSION_DRAFT, `Analyse cette référence Unity et corrige le problème si c'est justifié :\n\n${markdown}`)
     void navigate({ to: '/sessions/new', search: project ? { project } : {} })

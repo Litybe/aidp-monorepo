@@ -39,6 +39,7 @@ pub mod http;
 pub mod ids;
 pub mod inbox;
 pub mod issue_cost;
+pub mod json_store;
 pub mod launch_defaults;
 pub mod launch_gates;
 pub mod launcher;

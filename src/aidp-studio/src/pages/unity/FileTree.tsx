@@ -3,12 +3,12 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent
 import { IS_DESK } from '../../api/base'
 import { BUTTON_GHOST, INPUT } from '../../components/ui/classes'
 import { revealInExplorer } from '../../desk/native'
+import { copyText } from '../../lib/clipboard'
 import { showToast } from '../../lib/toast'
 import {
   buildFileTree,
   collectFolderPaths,
   collectSubtreeFolderPaths,
-  copyToClipboard,
   findAncestorFolderPaths,
   flattenTree,
   highlightMatch,
@@ -621,7 +621,7 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
             role="menuitem"
             className={menuItemClass}
             onClick={() => {
-              void copyToClipboard(menu.node.path).then((ok) => showToast(ok ? 'Chemin copié' : 'Copie impossible'))
+              void copyText(menu.node.path).then((ok) => showToast(ok ? 'Chemin copié' : 'Copie impossible'))
               setMenu(null)
             }}
           >
@@ -632,7 +632,7 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
             role="menuitem"
             className={menuItemClass}
             onClick={() => {
-              void copyToClipboard(menu.node.name).then((ok) => showToast(ok ? 'Nom copié' : 'Copie impossible'))
+              void copyText(menu.node.name).then((ok) => showToast(ok ? 'Nom copié' : 'Copie impossible'))
               setMenu(null)
             }}
           >

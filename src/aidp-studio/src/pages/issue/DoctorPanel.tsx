@@ -22,6 +22,7 @@ export const DOCTOR_TRIGGER: Record<DoctorTrigger, string> = {
   run_paused: 'run en pause',
   step_stuck: 'étape bloquée',
   waiting_too_long: 'attente externe trop longue',
+  bugs_not_converging: 'plafond de bugs atteint',
 }
 
 function Incident({ incident }: { incident: DoctorIncident }) {

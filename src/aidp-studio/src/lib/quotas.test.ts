@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { minRemaining, percentLabel, resetIn, usageLabel, type ProviderQuota } from './quotas'
+import { maxUsed, percentLabel, resetIn, usageLabel, type ProviderQuota } from './quotas'
 
 const quota = (fractions: (number | null)[]): ProviderQuota => ({
   provider: 'agy', runner: 'antigravity', usage: null, error: null, fetchedAt: '',
-  groups: [{ name: 'g', windows: fractions.map((remainingFraction, i) => ({ id: `${i}`, label: '', window: '5h', remainingFraction, resetAt: null })) }],
+  groups: [{ name: 'g', windows: fractions.map((remainingFraction, i) => ({ id: `${i}`, label: '', window: '5h', remainingFraction, resetAt: null, level: 'ok' as const })) }],
 })
 
 describe('quotas', () => {
-  it('takes the lowest known remaining fraction', () => {
-    expect(minRemaining(quota([0.9, null, 0.4]))).toBe(0.4)
-    expect(minRemaining(quota([null]))).toBeNull()
-    expect(minRemaining(undefined)).toBeNull()
+  it('takes the highest known used fraction', () => {
+    expect(maxUsed(quota([0.9, null, 0.4]))).toBe(0.6)
+    expect(maxUsed(quota([null]))).toBeNull()
+    expect(maxUsed(undefined)).toBeNull()
   })
   it('formats', () => {
     expect(percentLabel(0.874)).toBe('87 %')

@@ -13,7 +13,7 @@ import { BUTTON, TOUCH_LINK } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { formatDateTime, formatUsd } from '../../lib/format'
-import { computeGauge, gaugeInputs, resetLabel, RESET_PASSED, type GaugeLevel } from '../../lib/gauge'
+import { computeGauge, gaugeInputs, gaugeLevel, resetLabel, RESET_PASSED, type GaugeInput, type GaugeLevel } from '../../lib/gauge'
 import { resetIn } from '../../lib/quotas'
 import { useTicker } from '../../realtime/context'
 import { blockedReason, displayTitle, ticketNumber } from '../board/columns'
@@ -143,9 +143,9 @@ function QuotaMeter({ provider, label, percent, level, sub }: { provider: string
   )
 }
 
-function ClaudeQuotaRow({ label, utilization, resetsAtMs, limit }: { label: string; utilization: number | null; resetsAtMs: number | null; limit: number }) {
+function ClaudeQuotaRow({ label, utilization, resetsAtMs, level }: { label: string } & GaugeInput) {
   const reset = useTicker((nowMs) => resetLabel(resetsAtMs, nowMs))
-  const model = computeGauge({ utilization, resetsAtMs, limit }, reset === RESET_PASSED)
+  const model = computeGauge({ utilization, resetsAtMs, level }, reset === RESET_PASSED)
   return <QuotaMeter provider="claude" label={label} percent={model.percent} level={model.level} sub={reset} />
 }
 
@@ -182,7 +182,7 @@ const QuotasSection = memo(function QuotasSection() {
             provider={quota.subscription}
             label={`${name} · ${suffix}`}
             percent={win.usedPercent}
-            level={win.level === 'critical' ? 'danger' : win.level}
+            level={gaugeLevel(win.level)}
             sub={resetIn(win.resetsAt, nowMs)}
           />
         ))

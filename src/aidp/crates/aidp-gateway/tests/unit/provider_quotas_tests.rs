@@ -105,6 +105,7 @@ fn sample_quota(remaining_fraction: f64, fetched_at: &str) -> aidp_agents::Provi
                     label: WINDOW_ID.to_string(),
                     window: WINDOW_ID.to_string(),
                     remaining_fraction,
+                    level: aidp_api_types::UsageLevel::of_used(1.0 - remaining_fraction),
                     reset_at: None,
                 }],
             }],

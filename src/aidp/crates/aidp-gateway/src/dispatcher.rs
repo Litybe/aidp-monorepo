@@ -134,6 +134,7 @@ const FIELD_SESSION_ID: &str = "sessionId";
 const FIELD_PR: &str = "pr";
 const FIELD_REASON: &str = "reason";
 const FIELD_RESETS_AT: &str = "resetsAt";
+const FIELD_LEVEL: &str = "level";
 const FIELD_IS_USING_OVERAGE: &str = "isUsingOverage";
 const FIELD_FIVE_HOUR: &str = "fiveHour";
 const FIELD_SEVEN_DAY: &str = "sevenDay";
@@ -674,21 +675,6 @@ fn patched_paused_text(path: &Path, paused: bool) -> Option<String> {
         .as_bool()?
         == paused)
         .then_some(patched)
-}
-
-/// tmp + rename write of plain text — the same atomic-write idiom as
-/// `write_inputs_file`, for `config.yaml` (`Dispatcher::set_paused`).
-fn write_text_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension(format!("yaml.tmp{}", std::process::id()));
-    std::fs::write(&tmp, text)?;
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-    std::fs::rename(&tmp, path)?;
-    Ok(())
 }
 
 /// Read `pr.json`, the first hit in the PR search order.
@@ -2024,6 +2010,7 @@ impl Dispatcher {
                 json!({
                     FIELD_UTILIZATION: w.utilization,
                     FIELD_RESETS_AT: millis_to_rfc3339(w.resets_at * 1000),
+                    FIELD_LEVEL: aidp_api_types::UsageLevel::of_used(w.utilization),
                 })
             };
             json!({
@@ -2082,7 +2069,7 @@ impl Dispatcher {
             Some(text) => text,
             None => serde_yaml::to_string(&cfg)?,
         };
-        write_text_atomic(&path, &text)?;
+        crate::store::write_text(&path, &text)?;
         {
             let mut state = lock(&self.state);
             state.paused = paused;

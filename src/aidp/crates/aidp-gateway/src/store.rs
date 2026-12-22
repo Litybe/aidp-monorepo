@@ -85,6 +85,9 @@ pub fn unreadable_documents(state_dir: &Path) -> Vec<UnreadableDocument> {
         crate::queue::document_error(state_dir),
         crate::doctor::store::document_error(state_dir),
         crate::pr_marks::document_error(state_dir),
+        crate::pr_drafts::document_error(state_dir),
+        crate::pr_viewed::document_error(state_dir),
+        crate::pr_attention::document_error(state_dir),
     ]
     .into_iter()
     .flatten()

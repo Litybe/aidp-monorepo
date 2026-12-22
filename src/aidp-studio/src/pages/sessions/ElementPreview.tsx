@@ -6,6 +6,7 @@ import { useSessionFileText } from '../../api/f1queries'
 import type { SessionElement } from '../../api/generated/SessionElement'
 import { AuthImage } from '../../components/AuthImage'
 import { Icon } from '../../components/ui/Icon'
+import { useCopy } from '../../lib/clipboard'
 import { SBTN_ICON } from '../../components/ui/classes'
 import { isApk, openExternal, openLocalFile, openWeb } from '../../desk/native'
 import { download } from '../issue/diagramView'
@@ -32,24 +33,8 @@ export function openLink(url: string): void {
   void openWeb(url).then((done) => done || !HTTP_URL.test(url) || window.open(url, '_blank', 'noopener'))
 }
 
-const COPIED_MS = 1500
 const MD_FILE = /\.(md|markdown)$/i
 const HTML_FILE = /\.(html|htm)$/i
-
-/** Copies a text; `copied` stays true for 1.5 s. */
-export function useCopy(): { copied: boolean; copy: (text: string) => void } {
-  const [copied, setCopied] = useState(false)
-  const copy = (text: string) => {
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), COPIED_MS)
-      })
-      .catch(() => undefined)
-  }
-  return { copied, copy }
-}
 
 function TextBody({ text, source, html, name }: { text: ReturnType<typeof useSessionFileText>; source: boolean; html: boolean; name: string }) {
   if (text.isPending) return <p className="p-3 text-xs text-ink-faint">Chargement…</p>

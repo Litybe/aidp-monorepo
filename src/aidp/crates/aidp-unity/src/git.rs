@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn command(project: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = Command::new(aidp_core::program::configured_now(GIT_PROGRAM));
     command.arg(GIT_CHANGE_DIR).arg(project).args(args);
     command
 }

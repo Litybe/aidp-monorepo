@@ -1348,7 +1348,8 @@ the subscription snapshot a report carries) and `antigravity` (every source whos
 is `antigravity`, merged on the tightest window); a plan with no source is omitted. Each item is
 `{ subscription, fiveHour, weekly, error }`; `fiveHour` and `weekly` are `null` or
 `{ label, window, usedPercent, remainingFraction, resetsAt, level }` with `resetsAt` RFC 3339 or `null` and
-`level` one of `ok`, `warn` (used >= 0.65), `critical` (used >= 0.85). Window names are matched by
+`level` one of `ok`, `warn` (used >= 0.65), `critical` (used >= 0.85). Each window of `providers[].groups`
+carries the same `level`. Window names are matched by
 substring (`5h`, `Gemini (5h)`; `weekly`, `7d`). `error` is set only when no window was read.
 
 ### `GET /api/usage/rate-limit`
@@ -1358,7 +1359,7 @@ same shape as the `rateLimit` object of `GET /api/gateway/status`:
 
 ```json
 [
-  { "status": "ok", "isUsingOverage": false, "fiveHour": { "utilization": 0.42, "resetsAt": 1757500000 }, "sevenDay": { "utilization": 0.18, "resetsAt": 1757900000 }, "observedAt": 1757500000000 }
+  { "status": "ok", "isUsingOverage": false, "fiveHour": { "utilization": 0.42, "resetsAt": 1757500000, "level": "ok" }, "sevenDay": { "utilization": 0.18, "resetsAt": 1757900000, "level": "ok" }, "observedAt": 1757500000000 }
 ]
 ```
 
@@ -1661,8 +1662,8 @@ per-template history:
     "unreflected": 1, "resetsAt5h": "2026-09-14T14:35:00.000Z", "waitWindow": "5h",
     "observedAt": "2026-09-14T09:07:40.000Z" },
   "live": { "status": "ok", "isUsingOverage": false,
-    "fiveHour": { "utilization": 0.87, "resetsAt": "2026-09-14T14:35:00.000Z" },
-    "sevenDay": { "utilization": 0.31, "resetsAt": "2026-09-18T09:07:40.000Z" },
+    "fiveHour": { "utilization": 0.87, "resetsAt": "2026-09-14T14:35:00.000Z", "level": "critical" },
+    "sevenDay": { "utilization": 0.31, "resetsAt": "2026-09-18T09:07:40.000Z", "level": "ok" },
     "observedAt": "2026-09-14T09:07:40.000Z" },
   "reserves": { "fiveHour": 0.1, "sevenDay": 0.02, "learned": true },
   "unreflected": 1,
