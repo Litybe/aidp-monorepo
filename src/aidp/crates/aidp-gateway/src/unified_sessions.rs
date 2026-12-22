@@ -3,7 +3,9 @@
 use crate::models::constants::unified_sessions::{DEFAULT_PROVIDER, ORIGIN_EXTERNAL, STUDIO_CHAT};
 use crate::models::{SessionRecord, UnifiedSession};
 use aidp_agents::ExternalSessionSummary;
+use aidp_core::vault::{checked_out_branch, is_linked_worktree};
 use std::collections::HashSet;
+use std::path::Path;
 
 fn from_file(provider: String, file: ExternalSessionSummary) -> UnifiedSession {
     UnifiedSession {
@@ -23,8 +25,36 @@ fn from_file(provider: String, file: ExternalSessionSummary) -> UnifiedSession {
     }
 }
 
+/// The daemon origin kinds a list request shows: those of the comma-separated `origin`, else the studio chats.
+pub fn daemon_origins(origin: Option<&str>) -> Vec<String> {
+    origin
+        .unwrap_or(STUDIO_CHAT)
+        .split(',')
+        .map(|kind| kind.trim().to_string())
+        .collect()
+}
+
+/// The branch of a session: the one checked out now while it is live, else the one recorded at launch.
+/// An old record without one reads its own linked worktree, never a shared checkout that has moved on.
+fn branch_of(record: &SessionRecord) -> Option<String> {
+    let recorded = record.workspace.as_ref().and_then(|w| w.branch.clone());
+    let cwd = Path::new(&record.cwd);
+    if record.status.is_live() {
+        return checked_out_branch(cwd).or(recorded);
+    }
+    recorded.or_else(|| {
+        is_linked_worktree(cwd)
+            .then(|| checked_out_branch(cwd))
+            .flatten()
+    })
+}
+
 fn from_record(mut record: SessionRecord) -> UnifiedSession {
     record.use_plain_paths();
+    let branch = branch_of(&record);
+    if let Some(workspace) = record.workspace.as_mut() {
+        workspace.branch.clone_from(&branch);
+    }
     UnifiedSession {
         id: record
             .session_id_for_resume()
@@ -35,7 +65,7 @@ fn from_record(mut record: SessionRecord) -> UnifiedSession {
             .unwrap_or_else(|| DEFAULT_PROVIDER.to_string()),
         origin: record.origin.kind.clone(),
         cwd: record.cwd.clone(),
-        git_branch: None,
+        git_branch: branch,
         first_prompt: record
             .title
             .clone()
@@ -57,7 +87,7 @@ fn from_record(mut record: SessionRecord) -> UnifiedSession {
 /// Merges the provider transcripts with the daemon sessions, newest `modified` first.
 /// Without `origin`: transcripts plus the `studio-chat` sessions that have a provider id and a folder and
 /// are not already a transcript. `origin=external`: transcripts only. Any other `origin`: the daemon
-/// sessions of that kind, unfiltered.
+/// sessions of these comma-separated kinds, unfiltered.
 pub fn merge(
     files: Vec<(String, ExternalSessionSummary)>,
     records: Vec<SessionRecord>,
@@ -72,12 +102,12 @@ pub fn merge(
         );
     }
     if origin != Some(ORIGIN_EXTERNAL) {
-        let kind = origin.unwrap_or(STUDIO_CHAT);
+        let kinds = daemon_origins(origin);
         let known: HashSet<String> = merged.iter().map(|session| session.id.clone()).collect();
         let mut seen = HashSet::new();
         for record in records
             .into_iter()
-            .filter(|record| record.origin.kind == kind)
+            .filter(|record| kinds.contains(&record.origin.kind))
         {
             let entry = from_record(record);
             let joinable = entry.daemon_id.as_deref() != Some(entry.id.as_str())

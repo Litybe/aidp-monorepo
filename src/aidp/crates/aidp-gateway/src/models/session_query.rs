@@ -5,6 +5,8 @@ use crate::models::enums::SessionStatus;
 pub struct SessionQuery {
     pub status: Option<SessionStatus>,
     pub project_id: Option<String>,
+    /// Origin kinds to keep; `None` keeps every origin.
+    pub origins: Option<Vec<String>>,
     /// Free text over title, template, target and project name.
     pub text: Option<String>,
     /// Inclusive lower bound on `started_at`.

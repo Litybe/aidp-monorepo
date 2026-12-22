@@ -361,8 +361,13 @@ impl SessionManager {
                         );
                     });
                 }
-                if auto_close {
+                let (closes_now, idle) = self.snapshot(id).map_or((auto_close, false), |record| {
+                    (record.auto_close, record.status == SessionStatus::Idle)
+                });
+                if closes_now && (auto_close || idle) {
                     Self::close_input(live);
+                } else if auto_close {
+                    let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
                 }
             }
             AgentEvent::RateLimit {

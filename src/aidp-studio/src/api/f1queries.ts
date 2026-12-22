@@ -1,5 +1,5 @@
 import { keepPreviousData, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { isNotFound } from './actions'
 import { authFetch } from './auth'
 import { apiBase } from './base'
@@ -423,16 +423,29 @@ export function useLaunchDefaults(provider: string | undefined) {
   })
 }
 
-/** The `studio-chat` daemon sessions: the 30 newest plus every running or waiting one (`GET /sessions/unified?origin=studio-chat`). */
+/** Origins of the sessions a run, a flow or a PR fix starts on its own. */
+export const WORKFLOW_ORIGINS: readonly string[] = ['run', 'flow', 'pr-fix']
+
+/** The daemon sessions of these origins: the 30 newest plus every running or waiting one. */
+const daemonSessionsQuery = (origins: string) => ({
+  queryKey: [...queryKeys.sessions, 'list', origins] as const,
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    const rows = await apiGet<{ session?: SessionInfo }[]>(`/sessions/unified?origin=${origins}`, signal)
+    return rows.flatMap((row) => (row.session ? [row.session] : []))
+  },
+  ...NO_RETRY,
+})
+
+/** The conversations started from the studio. */
 export function useChatSessions() {
-  return useQuery({
-    queryKey: [...queryKeys.sessions, 'list'] as const,
-    queryFn: async ({ signal }) => {
-      const rows = await apiGet<{ session?: SessionInfo }[]>('/sessions/unified?origin=studio-chat', signal)
-      return rows.flatMap((row) => (row.session ? [row.session] : []))
-    },
-    ...NO_RETRY,
-  })
+  return useQuery(daemonSessionsQuery('studio-chat'))
+}
+
+/** The conversations of the studio, then the sessions the workflows started on their own. */
+export function useAllSessions(): SessionInfo[] {
+  const chats = useChatSessions().data
+  const workflows = useQuery(daemonSessionsQuery(WORKFLOW_ORIGINS.join(','))).data
+  return useMemo(() => [...(chats ?? []), ...(workflows ?? [])], [chats, workflows])
 }
 
 export interface WorktreeRow {
