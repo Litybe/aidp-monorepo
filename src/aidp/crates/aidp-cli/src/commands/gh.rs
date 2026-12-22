@@ -115,8 +115,7 @@ fn squad_prs_command(
     }
     let fetched = squad::squad_prs(&repos, &me, &runner, ctx.clock.as_ref(), None);
     degraded.extend(fetched.degraded);
-    let marks =
-        aidp_gateway::pr_marks::read_marks(&state_dir().join(aidp_gateway::pr_marks::MARKS_FILE));
+    let marks = aidp_gateway::pr_marks::PrMarks::new(&state_dir()).all();
     let prs = fetched
         .prs
         .into_iter()

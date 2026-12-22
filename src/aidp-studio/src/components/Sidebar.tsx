@@ -142,8 +142,6 @@ function SessionMenu({ onClose, onRename, onAppearance, onArchive, onDelete }: {
   )
 }
 
-const STATUS_LABEL: Record<string, string> = { queued: 'En attente', starting: 'Démarrage', running: 'En cours', waiting_user: 'À répondre', cancelling: 'Arrêt en cours', idle: 'Inactif', done: 'Terminée', completed: 'Terminée', failed: 'Échec', orphaned: 'Interrompue', exited: 'Terminée' }
-
 /** Compact « bot + count » marker of a session with running sub-agents. `corner` pins it on a rail icon. */
 function SubagentBadge({ count, corner }: { count: number; corner?: boolean }) {
   if (count <= 0) return null
@@ -171,7 +169,7 @@ function SessionHoverCard({ item, title, rect }: { item: SessionItem; title: str
     <div role="tooltip" data-testid="session-hover" style={{ position: 'fixed', top, left, width: WIDTH, maxHeight: window.innerHeight - 16 }} className="pointer-events-none z-50 overflow-hidden rounded-card border border-line-strong bg-card p-2.5 text-xs shadow-[var(--shadow-popover)]">
       <p className="mb-1.5 line-clamp-3 text-[13px] font-medium break-words text-ink">{title}</p>
       <dl className="space-y-0.5">
-        {row('Statut', STATUS_LABEL[status] ?? status)}
+        {row('Statut', sessionStateView(status).label)}
         {row('Projet', item.projectName)}
         {row('Branche', branch)}
         {row('Modèle', model)}

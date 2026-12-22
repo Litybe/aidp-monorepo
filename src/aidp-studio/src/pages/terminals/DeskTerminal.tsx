@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { copyText } from '../../lib/clipboard'
 import { getFrame, gridSize, keyAction, runStyle, setActive, subscribeFrame, term } from './deskTerm'
 
 const FONT = '12.5px var(--font-mono)'
@@ -49,7 +50,7 @@ export function DeskTerminal({ id, active = true, onSendToChat }: { id: number; 
   }
   const copy = () =>
     term<string | null>('term_copy', { id }).then((text) => {
-      if (text) void navigator.clipboard.writeText(text).catch(() => undefined)
+      if (text) void copyText(text)
       return text
     })
 

@@ -1,7 +1,7 @@
 // The incidents of the pipeline doctor, as `GET /api/flows/:key/doctor` serves them (camelCase;
 // `diagnosis` keeps the snake_case keys of `diagnosis.json`).
 
-export type DoctorTrigger = 'flow_failed' | 'flow_escalated' | 'run_paused' | 'step_stuck' | 'waiting_too_long'
+export type DoctorTrigger = 'flow_failed' | 'flow_escalated' | 'run_paused' | 'step_stuck' | 'waiting_too_long' | 'bugs_not_converging'
 
 export type DoctorStatus =
   | 'detected'

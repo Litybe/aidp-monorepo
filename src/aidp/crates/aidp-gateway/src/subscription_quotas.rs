@@ -4,8 +4,7 @@ use aidp_agents::{ProviderQuota, QuotaWindow, RateLimitWindow};
 use aidp_api_types::{SubscriptionQuota, SubscriptionWindow, UsageLevel};
 
 use crate::models::constants::subscription_quotas::{
-    CRITICAL_USED_FRACTION, FIVE_HOUR_NEEDLES, SUBSCRIPTION_ANTIGRAVITY, SUBSCRIPTION_CLAUDE,
-    WARN_USED_FRACTION, WEEKLY_NEEDLES,
+    FIVE_HOUR_NEEDLES, SUBSCRIPTION_ANTIGRAVITY, SUBSCRIPTION_CLAUDE, WEEKLY_NEEDLES,
 };
 
 const FIVE_HOUR_LABEL: &str = "5h";
@@ -26,16 +25,6 @@ fn matches_any(window: &QuotaWindow, needles: &[&str]) -> bool {
     needles.iter().any(|needle| name.contains(needle))
 }
 
-pub fn usage_level(used: f64) -> UsageLevel {
-    if used >= CRITICAL_USED_FRACTION {
-        UsageLevel::Critical
-    } else if used >= WARN_USED_FRACTION {
-        UsageLevel::Warn
-    } else {
-        UsageLevel::Ok
-    }
-}
-
 fn window_from_fraction(
     label: &str,
     window: &str,
@@ -49,7 +38,7 @@ fn window_from_fraction(
         used_percent: (used * PERCENT).round() as u32,
         remaining_fraction,
         resets_at,
-        level: usage_level(used),
+        level: UsageLevel::of_used(used),
     }
 }
 

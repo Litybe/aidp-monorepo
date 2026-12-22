@@ -31,6 +31,7 @@ import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
 import { isReadOnlyTool } from './toolView'
 import { setHideCodeDiffs, setHideToolProgress, useUiPrefs } from '../../api/uiPrefs'
+import { copyOrTell } from '../../lib/clipboard'
 import { useIsMobile, useIsWidePanel } from '../../lib/media'
 import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
@@ -659,7 +660,7 @@ export function SessionConversation({
                           className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink pointer-coarse:size-11"
                           title="Copier"
                           aria-label="Copier"
-                          onClick={() => void navigator.clipboard?.writeText(block.type === 'line' ? block.line.text : '')}
+                          onClick={() => copyOrTell(block.type === 'line' ? block.line.text : '')}
                         >
                           <Icon name="copy" size={14} />
                         </button>

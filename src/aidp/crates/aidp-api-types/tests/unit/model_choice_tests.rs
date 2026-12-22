@@ -14,3 +14,10 @@ fn usage_level_serializes_lowercase() {
         "\"critical\""
     );
 }
+
+#[test]
+fn usage_level_follows_the_thresholds() {
+    assert_eq!(UsageLevel::of_used(0.64), UsageLevel::Ok);
+    assert_eq!(UsageLevel::of_used(0.65), UsageLevel::Warn);
+    assert_eq!(UsageLevel::of_used(0.85), UsageLevel::Critical);
+}

@@ -15,7 +15,7 @@ import { Popover, PopoverItem } from '../../components/ui/Popover'
 import { Switch } from '../../components/ui/Switch'
 import { useIsMobile } from '../../lib/media'
 import { providerName } from '../../lib/providerLabel'
-import { minRemaining, percentLabel } from '../../lib/quotas'
+import { maxUsed, percentLabel } from '../../lib/quotas'
 import { showToast } from '../../lib/toast'
 import { UserBubble } from './ChatCard'
 import { MODE_LABELS, type PermissionMode } from './chatCapabilities'
@@ -125,7 +125,7 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
   // The worktree and the permission mode depend on these answers.
   const settling = providers.isLoading || launchDefaults.isLoading || branchList.isLoading
   const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === (defaults?.provider ?? pickedProvider))
-  const remaining = minRemaining(quota)
+  const used = maxUsed(quota)
   const offered = (defaults?.permissionModes ?? []) as PermissionMode[]
   const effectiveMode = mode && offered.includes(mode) ? mode : ((defaults?.permissionMode ?? 'default') as PermissionMode)
   const catalog = defaults?.models ?? []
@@ -311,7 +311,7 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
             <div className="mb-2 border-b border-line pb-2">
               <div className="flex justify-between px-1 pb-1 text-[10px] text-ink-faint uppercase">
                 Fournisseur
-                {remaining !== null ? <span className="normal-case">quota {percentLabel(remaining)}</span> : null}
+                {used !== null ? <span className="normal-case">quota {percentLabel(used)} utilisé</span> : null}
               </div>
               <PillChoices
                 value={pickedProvider}

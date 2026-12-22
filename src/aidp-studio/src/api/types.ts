@@ -1,6 +1,8 @@
 // Types of the aidp gateway API, written by hand from docs/gateway-api.md (aidp repository).
 // Only the routes F0 reads. The types shared with the daemon live in `./generated` (ts-rs, crate aidp-api-types).
 
+import type { UsageLevel } from './generated/UsageLevel'
+
 /** `{"error": "...", "code": "..."}`, the body of every daemon error. */
 export interface ApiErrorBody {
   error: string
@@ -13,6 +15,7 @@ export interface RateLimitWindow {
   utilization: number
   /** UNIX seconds. */
   resetsAt: number
+  level: UsageLevel
 }
 
 /** A rate-limit snapshot (`rateLimit` of the status, items of `GET /api/usage/rate-limit`). */
@@ -65,6 +68,7 @@ export interface BudgetVerdict {
 export interface LiveWindow {
   utilization: number
   resetsAt: string
+  level: UsageLevel
 }
 
 export interface LiveRateLimit {

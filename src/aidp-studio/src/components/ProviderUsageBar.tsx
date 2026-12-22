@@ -1,21 +1,18 @@
 import { memo } from 'react'
 import { useDispatcherBudget, useLastRateLimit, useSubscriptionQuotas } from '../api/queries'
 import type { DispatcherBudget } from '../api/types'
-import { computeGauge, gaugeInputs, resetLabel, RESET_PASSED, type GaugeLevel } from '../lib/gauge'
+import { computeGauge, gaugeInputs, gaugeLevel, resetLabel, RESET_PASSED, type GaugeInput } from '../lib/gauge'
 import { QuotaBar, quotaTextClass } from './QuotaBar'
 import type { SubscriptionQuota } from '../api/generated/SubscriptionQuota'
 import type { SubscriptionWindow } from '../api/generated/SubscriptionWindow'
-import type { UsageLevel } from '../api/generated/UsageLevel'
 import { resetIn } from '../lib/quotas'
 import { useTicker } from '../realtime/context'
 
 const selectBudget = (budget: DispatcherBudget) => budget
 
-const LEVEL: Record<UsageLevel, GaugeLevel> = { ok: 'ok', warn: 'warn', critical: 'danger' }
-
-function ClaudeWindow({ label, utilization, resetsAtMs, limit }: { label: string; utilization: number | null; resetsAtMs: number | null; limit: number }) {
+function ClaudeWindow({ label, utilization, resetsAtMs, level }: { label: string } & GaugeInput) {
   const reset = useTicker((nowMs) => resetLabel(resetsAtMs, nowMs))
-  const model = computeGauge({ utilization, resetsAtMs, limit }, reset === RESET_PASSED)
+  const model = computeGauge({ utilization, resetsAtMs, level }, reset === RESET_PASSED)
   const pct = model.percent === null ? '—' : `${model.percent}%`
   return (
     <span className="inline-flex items-center gap-1" title={`Claude ${label} : ${pct} · ${reset}`}>
@@ -45,7 +42,7 @@ function SubscriptionItem({ quota, nowMs }: { quota: SubscriptionQuota; nowMs: n
     <span className="inline-flex shrink-0 items-center gap-2">
       <span className="text-[0.6875rem] font-medium text-ink-muted">{label}</span>
       {windows.map(({ suffix, window }) => {
-        const level = LEVEL[window.level]
+        const level = gaugeLevel(window.level)
         return (
           <span key={suffix} className="inline-flex items-center gap-1" title={`${window.label} (${window.window}) : ${window.usedPercent}% · ${resetIn(window.resetsAt, nowMs)}`}>
             <span className="text-[0.6875rem] text-ink-faint">{suffix}</span>

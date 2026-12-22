@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useCopy } from '../../lib/clipboard'
 import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon } from '../../components/ui/Icon'
 import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, CARD_TOOL, ChatCard } from '../sessions/ChatCard'
@@ -90,7 +91,7 @@ export function DiagramBlock({ kind, text, streaming, long }: { kind: 'mermaid' 
   const [view, setView] = useState<'preview' | 'source'>('preview')
   const [open, setOpen] = useState(false)
   const [zoom, setZoom] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopy()
   const lineCount = text.split('\n').length
   const tooLarge = text.length > RENDER_MAX_CHARS
   const mermaid = useMermaidSvg(text, kind === 'mermaid' && !streaming && !tooLarge)
@@ -99,11 +100,6 @@ export function DiagramBlock({ kind, text, streaming, long }: { kind: 'mermaid' 
   const invalid = !streaming && (tooLarge || (kind === 'svg' ? svgText === null : mermaid.failed))
   const artifact = kind === 'svg' && !streaming && long
   const shown = !artifact || open
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1500)
-    return () => window.clearTimeout(timer)
-  }, [copied])
   const preview = !streaming && !invalid && view === 'preview' && url !== null
   const tab = (name: 'preview' | 'source', label: string) => (
     <button type="button" aria-pressed={view === name} className={CARD_ACTION} onClick={() => setView(name)}>
@@ -149,7 +145,7 @@ export function DiagramBlock({ kind, text, streaming, long }: { kind: 'mermaid' 
       }
       tools={
         <>
-          <button type="button" aria-label={copied ? 'Source copiée' : 'Copier la source'} title="Copier la source" className={CARD_TOOL} onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}>
+          <button type="button" aria-label={copied ? 'Source copiée' : 'Copier la source'} title="Copier la source" className={CARD_TOOL} onClick={() => copy(text)}>
             <Icon name={copied ? 'check' : 'copy'} size={16} />
           </button>
           <button type="button" aria-label="Télécharger" title="Télécharger" className={CARD_TOOL} onClick={() => (asSvg ? download(svgText, `${kind}.svg`, 'image/svg+xml;charset=utf-8') : download(text, kind === 'svg' ? 'image.svg' : 'diagram.mmd'))}>

@@ -1,4 +1,5 @@
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+import { copyOrTell, useCopy } from '../../lib/clipboard'
 import { IS_DESK } from '../../api/base'
 import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon, type IconName } from '../../components/ui/Icon'
@@ -440,7 +441,7 @@ const HOVER = 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 point
  * Long and finished: a folded artefact card (open, copy, download). Streaming: plain text, no card.
  */
 function ChatCode({ text, lang, streaming }: { text: string; lang?: string | undefined; streaming: boolean }) {
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopy()
   const [open, setOpen] = useState(false)
   const [tokens, setTokens] = useState<{ text: string; lang: string | undefined; lines: Awaited<ReturnType<typeof highlight>> } | null>(null)
   const run = useContext(RunCommandContext)
@@ -456,11 +457,6 @@ function ChatCode({ text, lang, streaming }: { text: string; lang?: string | und
       live = false
     }
   }, [text, lang, streaming, shown])
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1500)
-    return () => window.clearTimeout(timer)
-  }, [copied])
   const lines = tokens?.text === text && tokens.lang === lang ? tokens.lines : null
   const body = (className: string) => (
     <pre className={`overflow-auto px-3 py-2 font-mono text-[0.8125rem] leading-5 text-ink ${className}`}>
@@ -478,7 +474,7 @@ function ChatCode({ text, lang, streaming }: { text: string; lang?: string | und
         : text}
     </pre>
   )
-  const copyCode = () => void navigator.clipboard?.writeText(text).then(() => setCopied(true))
+  const copyCode = () => copy(text)
   if (artifact) {
     const file = titleOf(text)
     return (
@@ -549,7 +545,7 @@ function LongMessage({ source }: { source: string }) {
         </button>
       }
       tools={
-        <button type="button" aria-label="Copier le message" title="Copier le message" className={CARD_TOOL} onClick={() => void navigator.clipboard?.writeText(source)}>
+        <button type="button" aria-label="Copier le message" title="Copier le message" className={CARD_TOOL} onClick={() => copyOrTell(source)}>
           <Icon name="copy" size={16} />
         </button>
       }

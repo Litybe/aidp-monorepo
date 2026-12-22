@@ -207,6 +207,18 @@ fn child_exited(session: &GeminiSession) -> bool {
         .is_none_or(|child| matches!(child.try_wait(), Ok(Some(_)) | Err(_)))
 }
 
+/// Translates one stdout line, as bytes, and forwards its events; a blank line is skipped.
+fn forward_line(session: &Arc<GeminiSession>, translator: &mut GeminiTranslator, bytes: &[u8]) {
+    let line = String::from_utf8_lossy(bytes);
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    for event in translator.translate(trimmed) {
+        session.forward(event);
+    }
+}
+
 /// Reads stdout until it ends, the child has been gone for the grace period, or it stays silent
 /// too long (then the process tree is killed); returns the message of a silence.
 fn read_turn(
@@ -224,14 +236,7 @@ fn read_turn(
             Ok(bytes) => {
                 heard = true;
                 last_output = Instant::now();
-                let line = String::from_utf8_lossy(&bytes);
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                for event in translator.translate(trimmed) {
-                    session.forward(event);
-                }
+                forward_line(session, translator, &bytes);
             }
             Err(RecvTimeoutError::Disconnected) => return None,
             Err(RecvTimeoutError::Timeout) => {
@@ -239,6 +244,9 @@ fn read_turn(
                     exited_at = Some(Instant::now());
                 }
                 if exited_at.is_some_and(|at| at.elapsed() >= EXIT_GRACE) {
+                    while let Ok(bytes) = lines.try_recv() {
+                        forward_line(session, translator, &bytes);
+                    }
                     return None;
                 }
                 let (limit, message) = if heard {
