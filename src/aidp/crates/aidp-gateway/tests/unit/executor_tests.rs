@@ -1636,6 +1636,7 @@ fn manager_sessions_start_a_flow_origin_session_in_the_ticket_workspace() {
         autonomous: false,
         headless: false,
         engine: Some(Engine::Workflow),
+        effort: None,
         agent_executor: crate::models::enums::agent_executor::AgentExecutor::Internal,
         project_checkout: false,
     };
@@ -1723,6 +1724,7 @@ fn project_flow_session_cwd(tag: &str, with_test_checkout: bool) -> (String, Pat
         autonomous: false,
         headless: false,
         engine: Some(Engine::Workflow),
+        effort: None,
         agent_executor: crate::models::enums::agent_executor::AgentExecutor::Internal,
         project_checkout: true,
     };
@@ -1898,6 +1900,7 @@ fn manual_busy_launch_records_the_workspace_refusal() {
             MANUAL_LABEL,
             PIPELINE_TEMPLATE,
             &BTreeMap::new(),
+            None,
         )
         .unwrap();
     assert_eq!(harness.sessions.launch_count(), 0);

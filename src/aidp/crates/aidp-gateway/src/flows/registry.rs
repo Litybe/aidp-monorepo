@@ -944,6 +944,7 @@ pub fn pipeline_start_request(launch: &PipelineLaunch) -> StartRequest {
         target: Some(launch.ticket_key.clone()),
         provider: launch.provider.clone(),
         permission_mode: launch.permission_mode.clone(),
+        effort: launch.effort.clone(),
         strict_mcp_config: launch.strict_mcp_config,
         mcp_config_id: launch.mcp_config_id.clone(),
         mcp_servers: launch.mcp_servers.clone(),

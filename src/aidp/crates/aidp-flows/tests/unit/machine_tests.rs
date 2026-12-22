@@ -1731,6 +1731,105 @@ fn a_failed_pipeline_run_without_reason_keeps_the_bare_detail() {
     );
 }
 
+const RETRY_EFFORT_HIGH: &str = "high";
+const RETRY_EFFORT_FIELD: &str = "retry_effort";
+const EFFECT_EFFORT_FIELD: &str = "effort";
+
+fn start_pipeline_effort(stepped: &(FlowState, Vec<Effect>), expected_id: &str) -> Option<String> {
+    stepped
+        .1
+        .iter()
+        .find(|effect| effect.id == expected_id)
+        .and_then(|effect| match &effect.kind {
+            EffectKind::StartPipeline { effort, .. } => effort.clone(),
+            _ => None,
+        })
+}
+
+#[test]
+fn pipeline_retry_effort_is_unset_on_first_run_and_set_on_loop_second_iteration() {
+    let mut step = pipeline(STEP_BUILD);
+    step.retry_effort = Some(RETRY_EFFORT_HIGH.to_string());
+    let mut loop_step = Step::new("retry_loop", StepKind::Loop);
+    loop_step.max = Some(2);
+    loop_step.until = Some("steps.build.outputs.ok == true".to_string());
+    loop_step.body = vec![step];
+    let def = def_with(vec![loop_step]);
+
+    let first = start(&def);
+    let first_id = effect_id(STEP_BUILD, 0, EffectName::StartPipeline.as_str());
+    assert_eq!(start_pipeline_effort(&first, &first_id), None);
+
+    let second = send(&def, first, finish(STEP_BUILD, 0));
+    let second_id = effect_id(STEP_BUILD, 1, EffectName::StartPipeline.as_str());
+    assert!(has_effect(&second, &second_id));
+    assert_eq!(
+        start_pipeline_effort(&second, &second_id).as_deref(),
+        Some(RETRY_EFFORT_HIGH)
+    );
+}
+
+#[test]
+fn pipeline_retry_effort_is_set_on_manual_retry_after_failure() {
+    let mut step = pipeline(STEP_BUILD);
+    step.retry_effort = Some(RETRY_EFFORT_HIGH.to_string());
+    let def = def_with(vec![step]);
+
+    let first = start(&def);
+    let first_id = effect_id(STEP_BUILD, 0, EffectName::StartPipeline.as_str());
+    assert_eq!(start_pipeline_effort(&first, &first_id), None);
+
+    let failed = send(
+        &def,
+        first,
+        Event::PipelineFinished {
+            effect_id: first_id,
+            run_status: PipelineRunStatus::Failed,
+            outputs: BTreeMap::new(),
+            at: AT.to_string(),
+        },
+    );
+    let retried = send(
+        &def,
+        failed,
+        Event::Retry {
+            step: STEP_BUILD.to_string(),
+            at: AT.to_string(),
+        },
+    );
+    let second_id = effect_id(STEP_BUILD, 1, EffectName::StartPipeline.as_str());
+    assert!(has_effect(&retried, &second_id));
+    assert_eq!(
+        start_pipeline_effort(&retried, &second_id).as_deref(),
+        Some(RETRY_EFFORT_HIGH)
+    );
+}
+
+#[test]
+fn pipeline_without_retry_effort_keeps_effort_absent_and_omitted_from_json() {
+    let step = pipeline(STEP_BUILD);
+    let step_json = serde_json::to_value(&step).unwrap();
+    assert!(step_json.get(RETRY_EFFORT_FIELD).is_none());
+
+    let mut loop_step = Step::new("retry_loop", StepKind::Loop);
+    loop_step.max = Some(2);
+    loop_step.until = Some("steps.build.outputs.ok == true".to_string());
+    loop_step.body = vec![step];
+    let def = def_with(vec![loop_step]);
+
+    let first = start(&def);
+    let second = send(&def, first, finish(STEP_BUILD, 0));
+    let second_id = effect_id(STEP_BUILD, 1, EffectName::StartPipeline.as_str());
+    let effect = second
+        .1
+        .iter()
+        .find(|effect| effect.id == second_id)
+        .expect("second start_pipeline effect");
+    let effect_json = serde_json::to_value(&effect.kind).unwrap();
+    assert!(effect_json.get(EFFECT_EFFORT_FIELD).is_none());
+    assert_eq!(start_pipeline_effort(&second, &second_id), None);
+}
+
 #[test]
 fn approve_only_gate_accepts_reject_and_keeps_report_while_ok_ko_stays_strict() {
     let approve_def = FlowDef::from_yaml(

@@ -22,6 +22,9 @@ pub struct Step {
     /// Daemon resource the step holds while it runs, e.g. `unity-editor`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<String>,
+    /// Reasoning effort passed to the pipeline run when the step is re-executed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_effort: Option<String>,
     #[serde(rename = "use", default)]
     pub use_: Option<String>,
     #[serde(default)]
