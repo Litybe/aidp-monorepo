@@ -1,31 +1,33 @@
 import { Button as ButtonPrimitive } from '@base-ui/react/button'
-import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from 'cn'
+import { BUTTON, BUTTON_DANGER, BUTTON_GHOST, BUTTON_ICON, BUTTON_PRIMARY, BUTTON_SOFT } from './classes'
 
-const buttonVariants = cva('disabled:pointer-events-none disabled:opacity-40', {
-  variants: {
-    variant: {
-      primary: 'border-accent bg-accent text-on-accent hover:brightness-105 active:brightness-95',
-      secondary: 'border-line-strong bg-card text-ink hover:bg-raised',
-      soft: 'border-accent/40 bg-accent-soft text-accent hover:bg-accent/25',
-      ghost: 'border-transparent bg-transparent text-ink-muted hover:bg-raised hover:text-ink',
-      danger: 'border-err/50 bg-err/10 text-err hover:bg-err/20',
-      /** No look at all: a clickable row or card that brings its own classes. */
-      bare: '',
-    },
-    size: { sm: 'h-6 px-2 text-xs', md: 'h-7 px-3 text-[13px]' },
-  },
-  compoundVariants: [
-    {
-      variant: ['primary', 'secondary', 'soft', 'ghost', 'danger'],
-      className: 'inline-flex items-center justify-center gap-1.5 rounded-sm border font-medium whitespace-nowrap transition-colors duration-120 pointer-coarse:min-h-11 pointer-coarse:min-w-11',
-    },
-  ],
-})
+const PRESSED = 'aria-pressed:border-accent/45 aria-pressed:bg-accent-soft aria-pressed:text-accent'
 
-type ButtonProps = Omit<ButtonPrimitive.Props, 'className'> & Omit<VariantProps<typeof buttonVariants>, 'size'> & { className?: string; size?: 'sm' | 'md' }
+const VARIANT = {
+  primary: BUTTON_PRIMARY,
+  secondary: `${BUTTON} ${PRESSED}`,
+  soft: BUTTON_SOFT,
+  ghost: BUTTON_GHOST,
+  danger: BUTTON_DANGER,
+  /** A square icon button: give it an `aria-label`. */
+  icon: BUTTON_ICON,
+  /** An entry of a menu. */
+  menu: 'flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs text-ink hover:bg-raised disabled:text-ink-faint disabled:hover:bg-transparent pointer-coarse:min-h-11',
+  /** No look at all: a clickable row, card or tab that brings its own classes. */
+  bare: '',
+}
+type Variant = keyof typeof VARIANT
+
+const TEXT_SIZE = { xs: 'h-5 px-1.5 text-[11px]', sm: 'h-6 px-2 text-xs', md: '' }
+/** `xs` fits inside a line of text, so it keeps its size on a touch screen. */
+const ICON_SIZE = { xs: 'size-5 pointer-coarse:min-h-0 pointer-coarse:min-w-0', sm: 'size-6', md: 'size-7' }
+
+type ButtonProps = Omit<ButtonPrimitive.Props, 'className'> & { className?: string; variant?: Variant; size?: 'xs' | 'sm' | 'md' }
 
 /** The button of the Studio (shadcn/ui on Base UI, Studio tokens). `type="button"` unless told otherwise. */
 export function Button({ className, variant = 'secondary', size = 'md', ...props }: ButtonProps) {
-  return <ButtonPrimitive className={cn(buttonVariants({ variant, size: variant === 'bare' ? null : size }), className)} {...props} />
+  const own = variant === 'bare' || variant === 'menu'
+  const sizing = own ? '' : variant === 'icon' ? ICON_SIZE[size] : TEXT_SIZE[size]
+  return <ButtonPrimitive className={variant === 'bare' ? className : cn(VARIANT[variant], sizing, className)} {...props} />
 }
