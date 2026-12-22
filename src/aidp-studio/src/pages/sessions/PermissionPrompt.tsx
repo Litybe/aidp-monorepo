@@ -1,6 +1,6 @@
+import { Button } from '../../components/ui/Button'
 import { useState } from 'react'
 import { FeedbackLine } from '../../components/ActionControls'
-import { SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { ALLOW, DENY, REPLY_SENT_LABEL, useSessionReply } from './permission'
 
@@ -189,17 +189,17 @@ export function PermissionPrompt({ sessionId, toolUseId, question, detail }: { s
         })}
       </div>
       {foldable ? (
-        <button type="button" className="text-xs font-medium text-accent underline-offset-2 hover:underline pointer-coarse:min-h-11" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <Button variant="bare" className="text-xs font-medium text-accent underline-offset-2 hover:underline pointer-coarse:min-h-11" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
           {open ? 'Réduire' : 'Tout afficher'}
-        </button>
+        </Button>
       ) : null}
       <div className="flex gap-2 @max-md:*:flex-1 @md:justify-end">
-        <button type="button" className={`${SBTN_SECONDARY} pointer-coarse:min-h-11`} disabled={reply.locked} onClick={() => reply.run({ answers: { [question]: { answer: DENY } } })}>
+        <Button className="pointer-coarse:min-h-11" disabled={reply.locked} onClick={() => reply.run({ answers: { [question]: { answer: DENY } } })}>
           Refuser
-        </button>
-        <button type="button" className={`${SBTN_PRIMARY} pointer-coarse:min-h-11`} disabled={reply.locked} onClick={() => reply.run({ answers: { [question]: { answer: ALLOW } } })}>
+        </Button>
+        <Button variant="primary" className="pointer-coarse:min-h-11" disabled={reply.locked} onClick={() => reply.run({ answers: { [question]: { answer: ALLOW } } })}>
           Autoriser
-        </button>
+        </Button>
       </div>
       <FeedbackLine feedback={reply.feedback} doneLabel={REPLY_SENT_LABEL} keepDone />
     </section>

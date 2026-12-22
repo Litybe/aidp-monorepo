@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useState, type ReactNode } from 'react'
 import type { ModelChoice } from '../../api/generated/ModelChoice'
 import { favoritesFirst, toggleFavoriteModel, useUiPrefs } from '../../api/uiPrefs'
@@ -83,8 +84,8 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
               return (
                 <div key={group.provider}>
                   {group.provider ? (
-                    <button
-                      type="button"
+                    <Button
+                      variant="bare"
                       aria-expanded={!folded}
                       onClick={() => setFolds((current) => ({ ...current, [group.provider]: !isOpen(group) }))}
                       className="flex w-full items-center gap-1 rounded-md px-2 pt-1 text-left text-[10px] uppercase text-ink-faint hover:text-ink"
@@ -92,7 +93,7 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
                       <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={10} />
                       <span>{group.provider}</span>
                       <span className="ml-auto">{group.choices.length}</span>
-                    </button>
+                    </Button>
                   ) : null}
                   {folded
                     ? null
@@ -101,8 +102,8 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
                         const starred = favorites.includes(choice.id)
                         return (
                           <div key={choice.id} className={`flex items-center rounded-md hover:bg-accent/10 ${active ? 'bg-accent/15' : ''}`}>
-                            <button
-                              type="button"
+                            <Button
+                              variant="bare"
                               aria-pressed={active}
                               onClick={() => {
                                 onChangeModel(choice.id)
@@ -112,9 +113,9 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
                             >
                               <span className="truncate">{labelOf(choice)}</span>
                               {active ? <span aria-hidden>✓</span> : null}
-                            </button>
-                            <button
-                              type="button"
+                            </Button>
+                            <Button
+                              variant="bare"
                               aria-pressed={starred}
                               aria-label={starred ? `Retirer ${labelOf(choice)} des favoris` : `Ajouter ${labelOf(choice)} aux favoris`}
                               title={starred ? 'Retirer des favoris' : 'Ajouter aux favoris'}
@@ -122,7 +123,7 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
                               className={`px-2 py-1.5 text-xs ${starred ? 'text-accent' : 'text-ink-faint hover:text-ink'}`}
                             >
                               {starred ? '★' : '☆'}
-                            </button>
+                            </Button>
                           </div>
                         )
                       })}

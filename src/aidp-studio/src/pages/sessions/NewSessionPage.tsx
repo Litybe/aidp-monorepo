@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
@@ -8,7 +9,7 @@ import { apiSend } from '../../api/send'
 import type { Project } from '../../api/types'
 import { BrowseButton } from '../../components/BrowseButton'
 import { useCurrentProject } from '../../components/ProjectSelector'
-import { INPUT, SBTN_ICON } from '../../components/ui/classes'
+import { INPUT, BUTTON_ICON } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { PillChoices } from '../../components/ui/PillChoices'
 import { Popover, PopoverItem } from '../../components/ui/Popover'
@@ -339,7 +340,7 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
   return (
     <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col max-md:min-h-0 max-md:overflow-y-auto md:min-h-full md:justify-center md:pb-[12vh]">
       {mobile ? (
-        <Link to="/sessions" className={`${SBTN_ICON} size-11 self-start`} aria-label="Retour aux sessions" title="Retour aux sessions">
+        <Link to="/sessions" className={`${BUTTON_ICON} size-11 self-start`} aria-label="Retour aux sessions" title="Retour aux sessions">
           <Icon name="chevronLeft" size={20} />
         </Link>
       ) : null}
@@ -360,9 +361,9 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
       {start.error ? (
         <div role="alert" className="mx-4 mb-2 flex items-center gap-3 rounded-md border border-err/50 bg-err/10 px-3 py-2 text-xs text-err min-[900px]:mx-5">
           <span className="min-w-0 flex-1">{start.error.message}</span>
-          <button type="submit" form={FORM_ID} className="shrink-0 underline pointer-coarse:min-h-11">
+          <Button variant="bare" type="submit" form={FORM_ID} className="shrink-0 underline pointer-coarse:min-h-11">
             Réessayer
-          </button>
+          </Button>
         </div>
       ) : null}
       {mobile && !launching ? options : null}

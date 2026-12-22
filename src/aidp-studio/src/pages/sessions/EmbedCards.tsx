@@ -1,6 +1,7 @@
+import { Button } from '../../components/ui/Button'
 import { useState } from 'react'
 import { Icon, type IconName } from '../../components/ui/Icon'
-import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, ChatCard } from './ChatCard'
+import { CARD_BODY, ChatCard } from './ChatCard'
 import { openLink } from './ElementPreview'
 
 export type Embed = { provider: 'youtube' | 'spotify' | 'x' | 'instagram'; id: string; kind: string; url: string }
@@ -55,14 +56,14 @@ export function EmbedCard({ embed }: { embed: Embed }) {
       actions={
         <>
           {external ? null : loaded ? (
-            <button type="button" className={CARD_ACTION} onClick={() => setLoaded(false)}>Replier</button>
+            <Button size="sm" onClick={() => setLoaded(false)}>Replier</Button>
           ) : (
-            <button type="button" className={CARD_ACTION_PRIMARY} onClick={() => setLoaded(true)}>Charger l'aperçu</button>
+            <Button variant="soft" size="sm" onClick={() => setLoaded(true)}>Charger l'aperçu</Button>
           )}
-          <button type="button" className={CARD_ACTION} onClick={() => openLink(embed.url)}>
+          <Button size="sm" onClick={() => openLink(embed.url)}>
             {external ? `Ouvrir sur ${name}` : 'Ouvrir'}
             <Icon name="external" size={12} />
-          </button>
+          </Button>
         </>
       }
     >

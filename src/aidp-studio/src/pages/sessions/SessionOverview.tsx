@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { apiPut, downloadAuthUrl, sessionFileUrl } from '../../api/actions'
@@ -131,31 +132,28 @@ const typeBadge = (element: SessionElement): string => {
   return dot > 0 ? element.name.slice(dot + 1, dot + 6) : 'fichier'
 }
 
-/** Files, images, links and attachments of the session, filtered Tout / Fichiers / Web; a click opens the element. */
-const ACTION = 'grid size-6 shrink-0 place-items-center rounded-sm text-ink-faint hover:text-ink pointer-coarse:size-11'
-
 /** Quick actions of an element row: copy, download (images), open. */
 function ElementActions({ element, sessionId, onOpen }: { element: SessionElement; sessionId?: string | undefined; onOpen: (element: SessionElement) => void }) {
   const { copied, copy } = useCopy()
   const open = () => (element.kind === 'web' ? openLink(element.target) : IS_DESK ? void openLocalFile(element.target).catch(() => undefined) : onOpen(element))
   return (
     <span className="flex shrink-0 items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
-      <button type="button" className={ACTION} aria-label="Copier le chemin" title="Copier" onClick={() => copy(element.target)}>
+      <Button variant="icon" size="sm" aria-label="Copier le chemin" title="Copier" onClick={() => copy(element.target)}>
         <Icon name={copied ? 'check' : 'copy'} size={14} />
-      </button>
+      </Button>
       {element.kind !== 'web' && sessionId ? (
-        <button type="button" className={ACTION} aria-label="Télécharger" title="Télécharger" onClick={() => void downloadAuthUrl(sessionFileUrl(sessionId, element.target, { download: true }), element.name)}>
+        <Button variant="icon" size="sm" aria-label="Télécharger" title="Télécharger" onClick={() => void downloadAuthUrl(sessionFileUrl(sessionId, element.target, { download: true }), element.name)}>
           <Icon name="download" size={14} />
-        </button>
+        </Button>
       ) : null}
       {element.kind !== 'web' && IS_DESK ? (
-        <button type="button" className={ACTION} aria-label="Révéler" title="Révéler" onClick={() => void revealInExplorer(element.target).catch(() => undefined)}>
+        <Button variant="icon" size="sm" aria-label="Révéler" title="Révéler" onClick={() => void revealInExplorer(element.target).catch(() => undefined)}>
           <Icon name="file" size={14} />
-        </button>
+        </Button>
       ) : null}
-      <button type="button" className={ACTION} aria-label="Ouvrir" title="Ouvrir" onClick={open}>
+      <Button variant="icon" size="sm" aria-label="Ouvrir" title="Ouvrir" onClick={open}>
         <Icon name="external" size={14} />
-      </button>
+      </Button>
     </span>
   )
 }
@@ -173,15 +171,15 @@ export function ElementsSection({ elements, onOpen, sessionId }: { elements: rea
     <OverviewSection title="Éléments" count={elements.length}>
       <div role="group" aria-label="Filtrer les éléments" className="mb-1.5 flex flex-wrap gap-1.5">
         {FILTERS.map((item) => (
-          <button
+          <Button
+            variant="bare"
             key={item.id}
-            type="button"
             aria-pressed={filter === item.id}
             onClick={() => setFilter(item.id)}
             className={`rounded-md bg-card px-2 py-0.5 text-xs pointer-coarse:min-h-11 ${filter === item.id ? 'text-accent' : 'text-ink-muted hover:text-ink'}`}
           >
             {item.label} <span className="tabular-nums text-ink-faint">{counts[item.id]}</span>
-          </button>
+          </Button>
         ))}
       </div>
       {elements.length > 0 ? (
@@ -193,11 +191,11 @@ export function ElementsSection({ elements, onOpen, sessionId }: { elements: rea
         <ul className="rounded-card bg-card py-1">
           {shown.map((element) => (
             <li key={element.target} className="group flex items-center pr-1 hover:bg-raised">
-              <button type="button" className={`${ROW} min-w-0 flex-1`} title={element.target} onClick={() => onOpen(element)}>
+              <Button variant="bare" className={`${ROW} min-w-0 flex-1`} title={element.target} onClick={() => onOpen(element)}>
                 <Icon name={KIND_ICON[element.kind]} size={14} className="shrink-0 text-ink-faint" />
                 <span className="min-w-0 flex-1 truncate font-mono">{element.name}</span>
                 <span className={BADGE}>{typeBadge(element)}</span>
-              </button>
+              </Button>
               <ElementActions element={element} sessionId={sessionId} onOpen={onOpen} />
             </li>
           ))}
