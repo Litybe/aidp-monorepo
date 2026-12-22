@@ -1,7 +1,9 @@
 //! The launch side of the session manager: `start`, provider resolution, admission and spawn.
 
 use super::*;
+use crate::models::constants::session_elements::{IMAGES_ONLY_PROMPT, UPLOADED_FILES_HEADING};
 use crate::models::constants::session_project as project_const;
+use aidp_agents::AgentImage;
 
 impl SessionManager {
     /// Starts `req`, or queues it as a `queued` session; with a claimed `existing` entry it launches
@@ -13,6 +15,7 @@ impl SessionManager {
     )]
     pub(super) fn launch(
         self: &Arc<Self>,
+        id: String,
         mut req: StartRequest,
         existing: Option<QueuedLaunch>,
     ) -> anyhow::Result<Launch> {
@@ -84,6 +87,8 @@ impl SessionManager {
         {
             bail!("templateId is required");
         }
+        let images = crate::attachments::validate_and_build(&req.attachments)
+            .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;
         if engine == ENGINE_PROMPT
             && req
                 .prompt
@@ -149,14 +154,14 @@ impl SessionManager {
             &route_request,
             Some(&screening_spec),
         )?;
+        if !images.is_empty() && !provider.capabilities().images {
+            bail!(crate::models::constants::launch_policy::IMAGES_UNSUPPORTED);
+        }
         let resume_session_id = match &resuming {
             Some(record) => Some(Self::own_session_id(&provider, record)?),
             None => self.resume_session_id(&provider, &req, &project)?,
         };
 
-        let id = existing
-            .as_ref()
-            .map_or_else(new_id, |entry| entry.id.clone());
         let span = tracing::Span::current();
         span.record(FIELD_SESSION_ID, id.as_str());
         if let Some(ticket_key) = req.origin.as_ref().and_then(|o| o.r#ref.as_deref()) {
@@ -567,7 +572,7 @@ impl SessionManager {
             {
                 warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot create initial checkpoint");
             }
-            self.send_initial_prompt(&id, &live, &prompt);
+            self.send_initial_prompt(&id, &live, &prompt, &images);
         }
         {
             let (mgr, live2, id2) = (self.clone(), live.clone(), id.clone());
@@ -580,15 +585,49 @@ impl SessionManager {
     }
 
     pub fn start(self: &Arc<Self>, req: StartRequest) -> anyhow::Result<Launch> {
-        self.launch(req, None)
+        let id = new_id();
+        let launched = self
+            .store_launch_files(&id, req)
+            .and_then(|req| self.launch(id.clone(), req, None));
+        if launched.is_err() {
+            self.remove_attachments(&id);
+        }
+        launched
     }
 
-    /// Keeps `req` without the prompt and inputs the cold row already holds, so a clean restart can
+    /// Saves the files of `req` as uploads of session `id` and lists their paths in its prompt.
+    fn store_launch_files(&self, id: &str, mut req: StartRequest) -> anyhow::Result<StartRequest> {
+        if req.files.is_empty() {
+            let blank = req
+                .prompt
+                .as_deref()
+                .is_none_or(|text| text.trim().is_empty());
+            if blank && !req.attachments.is_empty() {
+                req.prompt = Some(IMAGES_ONLY_PROMPT.to_string());
+            }
+            return Ok(req);
+        }
+        let mut lines = vec![UPLOADED_FILES_HEADING.to_string()];
+        for file in std::mem::take(&mut req.files) {
+            let path = self.write_upload(id, &file.filename, &file.data_base64)?;
+            lines.push(format!("- {}", path.display()));
+        }
+        let text = req.prompt.take().unwrap_or_default();
+        req.prompt = Some(
+            format!("{}\n\n{}", text.trim(), lines.join("\n"))
+                .trim()
+                .to_string(),
+        );
+        Ok(req)
+    }
+
+    /// Keeps `req` without its images and the prompt and inputs the cold row already holds, so a clean restart can
     /// relaunch the session; a failure only makes it not resumable.
     pub(super) fn keep_launch_request(&self, id: &str, req: &StartRequest) {
         let slim = StartRequest {
             prompt: None,
             inputs: None,
+            attachments: Vec::new(),
             ..req.clone()
         };
         let kept = serde_json::to_value(slim)
@@ -600,9 +639,26 @@ impl SessionManager {
     }
 
     /// Sends the first prompt once the session is live, before its events are read; a failure becomes an error event.
-    pub(super) fn send_initial_prompt(&self, id: &str, live: &Live, prompt: &str) {
-        if let Err(error) = Self::with_agent(live, |handle| handle.send_prompt(prompt)) {
+    pub(super) fn send_initial_prompt(
+        &self,
+        id: &str,
+        live: &Live,
+        prompt: &str,
+        images: &[AgentImage],
+    ) {
+        let sent = Self::with_agent(live, |handle| {
+            if images.is_empty() {
+                handle.send_prompt(prompt)
+            } else {
+                handle.send_message(prompt, images)
+            }
+        });
+        if let Err(error) = sent {
             self.push_event(id, live, json!({ "kind": SessionEventKind::Error, "message": format!("{INITIAL_PROMPT_FAILED}: {error}") }));
+        } else if !images.is_empty() {
+            let inline: Vec<crate::session_images::InlineImage> =
+                images.iter().map(Into::into).collect();
+            self.push_images(id, live, None, None, &inline, "");
         }
     }
 

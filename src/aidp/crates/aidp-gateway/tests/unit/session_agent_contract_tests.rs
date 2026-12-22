@@ -1,4 +1,6 @@
 use super::*;
+use crate::models::constants::launch_policy::IMAGES_UNSUPPORTED;
+use crate::models::constants::session_elements::IMAGES_ONLY_PROMPT;
 use aidp_agents::AgentHandle;
 use aidp_agents::{AgentControl, Capabilities, ExitReason};
 use aidp_core::process_runner::ScriptedProcessRunner;
@@ -20,10 +22,16 @@ const PROMPT_REQUIRED: &str = "prompt is required";
 const BAD_DENY_RULE: &str = "git push:*";
 const REQUEST_ID: &str = "control-1";
 const TOOL_USE_ID: &str = "tool-use-1";
+const FILE_NAME: &str = "notes.txt";
+const FILE_BASE64: &str = "aGVsbG8=";
+const FILE_TEXT: &str = "hello";
+const BAD_BASE64: &str = "%%%";
+const IMAGE_KIND: &str = "image";
 
 #[derive(Default)]
 struct Calls {
     prompts: Vec<String>,
+    images: usize,
     cancels: usize,
     closes: usize,
     status_at_first_cancel: Option<SessionStatus>,
@@ -67,11 +75,16 @@ impl AgentControl for ContractControl {
     fn wait(&self) -> Result<ExitReason, AgentError> {
         Ok(ExitReason::Cancelled)
     }
-    fn send_message(&self, text: &str, _: &[aidp_agents::AgentImage]) -> Result<(), AgentError> {
+    fn send_message(
+        &self,
+        text: &str,
+        images: &[aidp_agents::AgentImage],
+    ) -> Result<(), AgentError> {
         if self.prompt_fails {
             return Err(AgentError::Io(std::io::Error::other(PROMPT_FAILURE)));
         }
         lock(&self.calls).prompts.push(text.to_string());
+        lock(&self.calls).images += images.len();
         if let Some((_, released)) = &self.prompt_gate {
             let _ = lock(released).recv();
             return Err(AgentError::Io(std::io::ErrorKind::BrokenPipe.into()));
@@ -101,7 +114,10 @@ impl AgentProvider for ContractProvider {
         PROVIDER_ID
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities {
+            images: self.close_supported,
+            ..Capabilities::default()
+        }
     }
     fn start(&self, _spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -228,6 +244,90 @@ fn the_initial_prompt_is_sent_through_the_control_after_the_launch() {
     let record = rig.manager.get(&id).unwrap();
     assert_eq!(lock(&rig.calls).prompts, vec![record.prompt]);
     assert!(rig.manager.is_running(&id));
+}
+
+fn launch_file(data_base64: &str) -> crate::models::launch_file::LaunchFile {
+    crate::models::launch_file::LaunchFile {
+        filename: FILE_NAME.to_string(),
+        data_base64: data_base64.to_string(),
+    }
+}
+
+/// The first message carries its images, and its files as saved uploads named in the prompt.
+#[test]
+fn a_launch_sends_its_images_and_saves_its_files() {
+    let rig = Rig::new("contract_launch_files", true, false);
+    let id = rig.launch(StartRequest {
+        attachments: vec![crate::models::Attachment {
+            media_type: crate::models::enums::ImageMediaType::Png,
+            data_base64: FILE_BASE64.to_string(),
+        }],
+        files: vec![launch_file(FILE_BASE64), launch_file(FILE_BASE64)],
+        ..rig.request()
+    });
+    let saved = rig.manager.uploads_dir(&id).join(FILE_NAME);
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), FILE_TEXT);
+    let calls = lock(&rig.calls);
+    assert_eq!(calls.images, 1);
+    assert!(calls.prompts[0].starts_with(PROMPT));
+    assert!(calls.prompts[0].contains(&saved.display().to_string()));
+    drop(calls);
+    assert_eq!(
+        std::fs::read_dir(saved.parent().unwrap()).unwrap().count(),
+        2
+    );
+    let events = rig.manager.events(&id);
+    assert!(
+        events.iter().any(|event| event["kind"] == IMAGE_KIND),
+        "{events:?}"
+    );
+    rig.manager.cancel(&id).unwrap();
+    rig.wait_for("the deletion", |rig| rig.manager.delete(&id));
+    assert!(!saved.exists());
+}
+
+/// A message of images only still has a prompt; a provider without images refuses it at once.
+#[test]
+fn a_launch_with_only_images_has_a_prompt_and_needs_the_capability() {
+    let attachments = || {
+        vec![crate::models::Attachment {
+            media_type: crate::models::enums::ImageMediaType::Png,
+            data_base64: FILE_BASE64.to_string(),
+        }]
+    };
+    let rig = Rig::new("contract_launch_image_only", true, false);
+    let id = rig.launch(StartRequest {
+        prompt: None,
+        attachments: attachments(),
+        ..rig.request()
+    });
+    assert_eq!(rig.manager.get(&id).unwrap().prompt, IMAGES_ONLY_PROMPT);
+    let text_only = Rig::new("contract_launch_text_only", false, false);
+    let refused = text_only.manager.start(StartRequest {
+        attachments: attachments(),
+        ..text_only.request()
+    });
+    assert_eq!(refused.err().unwrap().to_string(), IMAGES_UNSUPPORTED);
+}
+
+/// A refused launch leaves no uploaded file behind.
+#[test]
+fn a_refused_launch_removes_its_uploads() {
+    let rig = Rig::new("contract_launch_files_refused", true, false);
+    let refused = rig.manager.start(StartRequest {
+        files: vec![launch_file(FILE_BASE64), launch_file(BAD_BASE64)],
+        ..rig.request()
+    });
+    assert!(refused.is_err());
+    let left = std::fs::read_dir(&rig.manager.dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().join(FILE_NAME).exists())
+                .count()
+        })
+        .unwrap_or_default();
+    assert_eq!(left, 0);
 }
 
 /// A refused first prompt is stored as the error event the session always used.

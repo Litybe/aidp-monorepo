@@ -12,6 +12,13 @@ export interface Attached {
   preview: string | null
 }
 
+/** What the composer hands over on send. */
+export interface ComposerMessage {
+  text: string
+  files: Attached[]
+  links: string[]
+}
+
 /** A message shown before the daemon echoes it. `base` is how many user lines the stream had at send time. */
 export interface Pending {
   id: number
@@ -40,6 +47,14 @@ export function readDataUrl(file: File): Promise<string> {
 }
 
 export const base64Of = (dataUrl: string): string => dataUrl.slice(dataUrl.indexOf(',') + 1)
+
+const dataUrlOf = async (item: Attached) => item.preview ?? (await readDataUrl(item.file))
+
+/** An image as the daemon takes it (`attachments`). */
+export const imagePayload = async (item: Attached) => ({ mediaType: item.file.type, dataBase64: base64Of(await dataUrlOf(item)) })
+
+/** Any other file as the daemon takes it (`files`, or an upload). */
+export const filePayload = async (item: Attached) => ({ filename: item.file.name, dataBase64: base64Of(await dataUrlOf(item)) })
 
 /** The message text with the paths of the uploaded files appended. */
 export function textWithFiles(text: string, paths: readonly string[]): string {

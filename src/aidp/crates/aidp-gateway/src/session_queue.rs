@@ -146,7 +146,7 @@ impl SessionManager {
         let project_id = entry.project_id.clone();
         let outcome = serde_json::from_value::<StartRequest>(entry.request.clone())
             .map_err(anyhow::Error::from)
-            .and_then(|req| self.launch(req, Some(entry.clone())));
+            .and_then(|req| self.launch(entry.id.clone(), req, Some(entry.clone())));
         match outcome {
             Ok(Launch::Started(rec)) => {
                 self.bus.emit(
@@ -290,6 +290,7 @@ impl SessionManager {
         };
         lock(&self.index).remove(id);
         let _ = std::fs::remove_file(self.events_file(id));
+        self.remove_attachments(id);
         Ok(Some(cancelled.public()))
     }
 
@@ -301,6 +302,7 @@ impl SessionManager {
             idx.remove(&record.id);
         }
         let _ = std::fs::remove_file(self.events_file(&record.id));
+        self.remove_attachments(&record.id);
         self.bus.emit(
             EVENT_DEQUEUED,
             json!({

@@ -15,3 +15,7 @@ pub const MARKDOWN_LINK_OPEN: &str = "](";
 pub const KIND_IMAGE_EVENT: &str = "image";
 pub const MAX_ELEMENTS: usize = 200;
 pub const UPLOADS_SUFFIX: &str = "uploads";
+/// Heading of the uploaded paths in a message, as Studio writes it for a reply.
+pub const UPLOADED_FILES_HEADING: &str = "Fichiers joints :";
+/// Prompt of a first message made of images only: a session needs a text to be titled and resumed.
+pub const IMAGES_ONLY_PROMPT: &str = "Image jointe.";

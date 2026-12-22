@@ -120,13 +120,8 @@ impl SessionManager {
                 text: text.unwrap_or_default().to_string(),
                 attachments: images.len(),
             };
-            let inline: Vec<crate::session_images::InlineImage> = images
-                .iter()
-                .map(|image| crate::session_images::InlineImage {
-                    media_type: image.media_type.clone(),
-                    data_base64: image.data_base64.clone(),
-                })
-                .collect();
+            let inline: Vec<crate::session_images::InlineImage> =
+                images.iter().map(Into::into).collect();
             if let Err(error) = crate::session_checkpoints::create_checkpoint(
                 Path::new(&rec.cwd),
                 id,
@@ -196,9 +191,19 @@ impl SessionManager {
         filename: &str,
         data_base64: &str,
     ) -> anyhow::Result<PathBuf> {
-        use base64::Engine;
         self.snapshot(id)
             .ok_or_else(|| anyhow!("session not found"))?;
+        self.write_upload(id, filename, data_base64)
+    }
+
+    /// Writes an upload of session `id`, which a launch does before the session exists.
+    pub(super) fn write_upload(
+        &self,
+        id: &str,
+        filename: &str,
+        data_base64: &str,
+    ) -> anyhow::Result<PathBuf> {
+        use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data_base64.as_bytes())
             .map_err(|_| anyhow!("dataBase64 is not valid base64"))?;
@@ -208,7 +213,13 @@ impl SessionManager {
         );
         let dir = self.uploads_dir(id);
         std::fs::create_dir_all(&dir)?;
-        let path = dir.join(sanitize_filename(filename));
+        let name = sanitize_filename(filename);
+        let mut path = dir.join(&name);
+        let mut copy = 1;
+        while path.exists() {
+            copy += 1;
+            path = dir.join(format!("{copy}-{name}"));
+        }
         std::fs::write(&path, bytes)?;
         Ok(path)
     }
@@ -317,7 +328,7 @@ impl SessionManager {
         }
         self.close_events(id);
         let _ = std::fs::remove_file(self.events_file(id));
-        let _ = std::fs::remove_dir_all(self.images_dir(id));
+        self.remove_attachments(id);
         true
     }
 
@@ -338,7 +349,7 @@ impl SessionManager {
         }
         for id in &ids {
             let _ = std::fs::remove_file(self.events_file(id));
-            let _ = std::fs::remove_dir_all(self.images_dir(id));
+            self.remove_attachments(id);
         }
         self.bus.emit(
             EVENT_PURGED,

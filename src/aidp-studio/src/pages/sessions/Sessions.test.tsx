@@ -178,7 +178,7 @@ describe('SessionsPage on a phone', () => {
     expect(await screen.findByText('Aucune session en cours.')).toBeInTheDocument()
     expect(screen.queryByText('Corriger le saut')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Reprendre' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Nouvelle conversation' })).toHaveAttribute('title', 'Nouvelle conversation')
+    expect(screen.getByRole('link', { name: 'Nouvelle conversation' })).toHaveAttribute('title', 'Nouvelle conversation')
     expect(screen.queryByRole('button', { name: 'Nouvelle session' })).toBeNull()
   })
 

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { IS_DESK } from '../api/base'
 import { requestOpenTab } from '../desk/tabs'
 import { useChatSessions, useRemoteSessions } from '../api/f1queries'
@@ -14,6 +14,7 @@ import { buildSessionList, type SessionItem } from '../pages/sessions/sessionLis
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
 import { SessionTitleInput, useRenameSession } from '../pages/sessions/SessionTitleEditor'
 import { useIsTablet } from '../lib/media'
+import { useDismiss } from '../lib/useDismiss'
 import { modelLabel, providerName } from '../lib/providerLabel'
 import { useTicker } from '../realtime/context'
 import { groupByDate, groupByStatus, type SessionSectionData } from './sessionGroups'
@@ -23,8 +24,6 @@ import { MemoryBadge } from './MemoryBadge'
 import { SIDEBAR_MORE_ITEMS, SIDEBAR_PRIMARY_ITEMS, type NavItem } from './nav'
 import { ProjectSelector } from './ProjectSelector'
 import { Icon, type IconName } from './ui/Icon'
-
-const NewConversationDialog = lazy(() => import('../pages/sessions/NewConversationDialog'))
 
 const STORAGE_KEY = 'aidp-studio.sidebar'
 const PAST_LIMIT = 100
@@ -75,20 +74,7 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
     if (next.color !== appearance.color && sessionIds?.length) applyColorToSessions(sessionIds, next.color)
   }
   const { ref: placeRef, rootRef: root, style: placement } = useAnchoredPlacement()
-  useEffect(() => {
-    const onDown = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) onClose()
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [onClose, root])
+  useDismiss(root, true, onClose)
   return (
     <div ref={placeRef} role="dialog" aria-label={isProject ? 'Apparence du projet' : 'Apparence de la session'} style={placement} className="z-40 w-48 rounded-card border border-line-strong bg-card p-2 font-sans text-ink not-italic shadow-[var(--shadow-popover)]">
       <div className="px-0.5 pb-1 text-[10px] uppercase text-ink-faint">Couleur</div>
@@ -130,20 +116,7 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
 /** Right-click / `…` menu of a session: rename, appearance, archive, delete. */
 function SessionMenu({ onClose, onRename, onAppearance, onArchive, onDelete }: { onClose: () => void; onRename?: (() => void) | undefined; onAppearance: () => void; onArchive: () => void; onDelete: () => void }) {
   const { ref: placeRef, rootRef: root, style: placement } = useAnchoredPlacement()
-  useEffect(() => {
-    const onDown = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) onClose()
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [onClose, root])
+  useDismiss(root, true, onClose)
   const item = 'block w-full rounded-sm px-2 py-1 text-left text-xs hover:bg-raised'
   const run = (action: () => void) => () => {
     onClose()
@@ -394,8 +367,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const collapsed = manualCollapsed || isTablet
   const [filter, setFilter] = useState('')
   const [dragWidth, setDragWidth] = useState<number | null>(null)
-  const [creating, setCreating] = useState(false)
-  const [creatingIn, setCreatingIn] = useState<string | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
   const [appearanceFor, setAppearanceFor] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -832,15 +803,14 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <NavRow key={item.to} item={item} collapsed={collapsed} />
           ))}
         </ul>
-        <button
-          type="button"
-          onClick={() => setCreating(true)}
+        <Link
+          to="/sessions/new"
           aria-label="Nouvelle conversation"
           title="Nouvelle conversation"
           className={`flex h-[30px] items-center justify-center rounded-sm bg-accent text-on-accent hover:brightness-105 ${collapsed ? 'w-10 pointer-coarse:w-11 pointer-coarse:min-h-11' : 'w-[30px] self-start pointer-coarse:size-11'}`}
         >
           <Icon name="plus" size={14} />
-        </button>
+        </Link>
         <button
           type="button"
           aria-expanded={moreOpen}
@@ -935,7 +905,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                       },
                       look: prefs.projectAppearance[section.key.slice(8)],
                       onAppearance: () => setAppearanceFor(section.key),
-                      onAdd: () => setCreatingIn(section.key.slice(8)),
+                      onAdd: () => void navigate({ to: '/sessions/new', search: { project: section.key.slice(8) } }),
                       popover: appearanceFor === section.key ? <AppearancePopover id={section.key.slice(8)} scope="project" sessionIds={section.items.map((item) => item.id)} onClose={() => setAppearanceFor(null)} /> : null,
                       actions: (
                         <>
@@ -980,17 +950,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         )}
       </div>
 
-      {creating || creatingIn !== null ? (
-        <Suspense fallback={null}>
-          <NewConversationDialog
-            initialProjectId={creatingIn ?? undefined}
-            onClose={() => {
-              setCreating(false)
-              setCreatingIn(null)
-            }}
-          />
-        </Suspense>
-      ) : null}
       {hover && menuFor === null && appearanceFor === null && editingId === null ? <SessionHoverCard item={hover.item} title={hover.title} rect={hover.rect} /> : null}
     </nav>
   )
