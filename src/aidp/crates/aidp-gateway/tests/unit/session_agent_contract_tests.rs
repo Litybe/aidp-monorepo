@@ -943,7 +943,14 @@ fn an_idle_session_ends_when_handed_back_and_a_chat_is_refused() {
         origin: Some(Origin::new("studio-chat")),
         ..rig.request()
     });
-    rig.emit(turn_ended());
+    rig.emit(AgentEvent::TurnEnded {
+        is_error: true,
+        subtype: None,
+        result: String::new(),
+        cost_usd: None,
+        usage: None,
+        duration_ms: None,
+    });
     rig.wait_for("the idle session", |rig| {
         rig.manager.get(&id).unwrap().status == SessionStatus::Idle
     });
@@ -953,4 +960,11 @@ fn an_idle_session_ends_when_handed_back_and_a_chat_is_refused() {
     });
     rig.manager.hand_back(&id).unwrap();
     assert_eq!(lock(&rig.calls).closes, 1);
+    rig.emit(AgentEvent::Exited {
+        code: Some(0),
+        reason: ExitReason::Completed,
+    });
+    rig.wait_for("the end", |rig| !rig.manager.is_running(&id));
+    let status = rig.manager.get(&id).unwrap().status;
+    assert_eq!(status, SessionStatus::Done, "the cut turn is no failure");
 }

@@ -4024,6 +4024,9 @@ fn route(
         (Method::Post, ["sessions", id, "resume"]) => resume(app, id, &body),
         (Method::Post, ["sessions", id, "mode"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) if rec.is_automatic() && rec.status.is_live() => {
+                err(HTTP_CONFLICT, ckpt::RELAUNCH_BREAKS_RUN)
+            }
             Some(rec) => {
                 let req: crate::models::set_mode_request::SetModeRequest =
                     serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
@@ -4122,6 +4125,9 @@ fn route(
         },
         (Method::Post, ["sessions", id, "model"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) if rec.is_automatic() && rec.status.is_live() => {
+                err(HTTP_CONFLICT, ckpt::RELAUNCH_BREAKS_RUN)
+            }
             Some(rec) => {
                 let pick = |name: &str| {
                     body[name]

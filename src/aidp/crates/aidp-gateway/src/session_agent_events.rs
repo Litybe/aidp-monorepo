@@ -361,11 +361,13 @@ impl SessionManager {
                         );
                     });
                 }
-                let handed_back = self.snapshot(id).is_some_and(|record| {
-                    record.auto_close && record.status == SessionStatus::Idle
+                let (closes_now, idle) = self.snapshot(id).map_or((auto_close, false), |record| {
+                    (record.auto_close, record.status == SessionStatus::Idle)
                 });
-                if auto_close || handed_back {
+                if closes_now && (auto_close || idle) {
                     Self::close_input(live);
+                } else if auto_close {
+                    let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
                 }
             }
             AgentEvent::RateLimit {

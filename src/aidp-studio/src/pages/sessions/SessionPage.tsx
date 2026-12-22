@@ -177,7 +177,7 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
 }
 
 /** The message bar of a session: its model and effort, `/compact`, and replies with their attachments. */
-function SessionComposer({ sessionId, status, locked, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; locked: boolean; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
+function SessionComposer({ sessionId, status, locked, fixedModel, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; locked: boolean; fixedModel: boolean; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const navigate = useNavigate()
   const replyable = canReply(status) && !locked
   const mobile = useIsMobile()
@@ -245,7 +245,7 @@ function SessionComposer({ sessionId, status, locked, agent, model, effort, busy
                 fallbackLabel={model ?? 'Modèle par défaut'}
                 efforts={effortChoices}
                 effort={shownEffort}
-                disabled={!replyable}
+                disabled={!replyable || fixedModel}
                 onChangeModel={(id) => changeModel({ model: id })}
                 onChangeEffort={(level) => changeModel({ effort: level })}
               />
@@ -383,6 +383,8 @@ export function SessionConversation({
       autoClose: false,
       title: sessionTitle(from),
       ...(isWorkflowSession(from) ? { prompt: TAKE_UP_PROMPT } : {}),
+      // A PR fix denies whatever its own allowlist does not name; the chat asks the user instead.
+      ...(from.origin?.kind === 'pr-fix' ? { permissionMode: 'ask' } : {}),
     }).then((next) => {
       if (next.status === 'queued') setQueued(true)
       else if (onSwitchSession) onSwitchSession(next.id)
@@ -752,7 +754,7 @@ export function SessionConversation({
       ) : (
         <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} {...subagentControls} />
       )}
-      <SessionComposer key={id} sessionId={id} status={session.status} locked={isRunByWorkflow(session)} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      <SessionComposer key={id} sessionId={id} status={session.status} locked={isRunByWorkflow(session)} fixedModel={isWorkflowSession(session)} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel
