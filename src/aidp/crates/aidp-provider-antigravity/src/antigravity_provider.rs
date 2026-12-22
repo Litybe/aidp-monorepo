@@ -92,6 +92,7 @@ impl AgentProvider for AntigravityProvider {
             resume: true,
             cost_reporting: false,
             fork: false,
+            images: false,
         }
     }
 

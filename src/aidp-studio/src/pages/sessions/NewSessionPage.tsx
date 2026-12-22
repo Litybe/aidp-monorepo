@@ -103,23 +103,27 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
   const [sending, setSending] = useState('')
   // What a failed launch already made is reused on retry.
   const createdWorktree = useRef<{ from: string; base: string; path: string } | null>(null)
-  const clonedRepo = useRef<{ repo: string; project: Project } | null>(null)
 
   const newRepos = (repos.data ?? []).filter((repo) => !repo.projectId)
   const known = projects.some((project) => project.id === projectId) || newRepos.some((repo) => REPO_PREFIX + repo.nameWithOwner === projectId)
   const projectValue = known ? projectId : (current ?? '')
   const chosenProject = projects.find((project) => project.id === projectValue)
-  const branches = useGitBranches(chosenProject?.path).data
+  const branchList = useGitBranches(chosenProject?.path)
+  const branches = branchList.data
   const commands = useFolderCommands(chosenProject?.path).data
   const canWorktree = branches?.isRepo !== false
   const inWorktree = worktree && canWorktree
   const baseShown = base || branches?.current || ''
 
   const usable = (providers.data?.providers ?? []).filter((provider) => provider.found && provider.sessionPickable)
-  const wantedProvider = providerId ?? usable.find((provider) => provider.id === 'hermes')?.id ?? ''
+  const ready = usable.filter((provider) => !provider.unavailableReason && !provider.cooldownUntil)
+  const wantedProvider = providerId ?? ready.find((provider) => provider.id === 'hermes')?.id ?? ''
   // Only an explicit, usable choice pins the launch; « Par défaut » leaves the routing to the daemon.
-  const pickedProvider = usable.some((provider) => provider.id === wantedProvider) ? wantedProvider : ''
-  const defaults = useLaunchDefaults(pickedProvider || undefined).data
+  const pickedProvider = ready.some((provider) => provider.id === wantedProvider) ? wantedProvider : ''
+  const launchDefaults = useLaunchDefaults(pickedProvider || undefined)
+  const defaults = launchDefaults.data
+  // The worktree and the permission mode depend on these answers.
+  const settling = providers.isLoading || launchDefaults.isLoading || branchList.isLoading
   const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === (defaults?.provider ?? pickedProvider))
   const remaining = minRemaining(quota)
   const offered = (defaults?.permissionModes ?? []) as PermissionMode[]
@@ -133,27 +137,26 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
     mutationFn: async ({ text, files, links }: ComposerMessage) => {
       let target = chosenProject
       if (!target) {
-        const repo = projectValue.slice(REPO_PREFIX.length)
-        if (clonedRepo.current?.repo !== repo) {
-          setStep('Clonage du dépôt…')
-          clonedRepo.current = { repo, project: await apiSend<Project>('POST', '/projects/clone', { repo }) }
-        }
-        target = clonedRepo.current.project
+        setStep('Clonage du dépôt…')
+        target = await apiSend<Project>('POST', '/projects/clone', { repo: projectValue.slice(REPO_PREFIX.length) })
+        // A retry then starts from the cloned project.
+        await queryClient.invalidateQueries({ queryKey: queryKeys.projects })
+        setProjectId(target.id)
       }
-      if (inWorktree && (createdWorktree.current?.from !== target.id || createdWorktree.current.base !== base)) {
+      if (inWorktree && (createdWorktree.current?.from !== target.id || createdWorktree.current.base !== baseShown)) {
         setStep(`Création du worktree${baseShown ? ` depuis ${baseShown}` : ''}…`)
         const { path } = await apiSend<{ path: string }>('POST', routes.worktreeCreate, { path: target.path, branch: sessionBranch(), ...(base ? { base } : {}) })
-        createdWorktree.current = { from: target.id, base, path }
+        createdWorktree.current = { from: target.id, base: baseShown, path }
       }
       setStep('Démarrage de la session…')
       const attachments = await Promise.all(files.filter((item) => isImageFile(item.file)).map(imagePayload))
       const others = await Promise.all(files.filter((item) => !isImageFile(item.file)).map(filePayload))
-      return apiSend<{ id: string }>('POST', '/sessions', {
+      const { id } = await apiSend<{ id: string }>('POST', '/sessions', {
         projectId: target.id,
         prompt: textWithLinks(text, links),
         origin: { kind: 'studio-chat' },
         autoClose: false,
-        permissionMode: effectiveMode,
+        ...(defaults ? { permissionMode: effectiveMode } : {}),
         ...(attachments.length ? { attachments } : {}),
         ...(others.length ? { files: others } : {}),
         ...(pickedProvider ? { provider: pickedProvider } : {}),
@@ -161,10 +164,15 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
         ...(chosen && chosenEffort ? { effort: chosenEffort } : {}),
         ...(inWorktree && createdWorktree.current ? { workspace: { kind: 'path', path: createdWorktree.current.path } } : {}),
       })
+      return { id, projectId: target.id }
     },
-    onSuccess: ({ id }) => {
-      const remembered: Remembered = { projectId: projectValue, providerId: pickedProvider, model: chosen?.id ?? '', effort: chosenEffort, mode: effectiveMode, worktree }
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(remembered))
+    onSuccess: ({ id, projectId: launchedIn }) => {
+      const remembered: Remembered = { projectId: launchedIn, providerId: pickedProvider, model: chosen?.id ?? '', effort: chosenEffort, mode: effectiveMode, worktree }
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(remembered))
+      } catch {
+        // Blocked storage: the next launch starts from the defaults.
+      }
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects })
       void queryClient.invalidateQueries({ queryKey: f1Keys.githubRepos })
@@ -329,7 +337,7 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
     </div>
   )
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-1 flex-col md:justify-center md:pb-[12vh]">
+    <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col max-md:min-h-0 max-md:overflow-y-auto md:min-h-full md:justify-center md:pb-[12vh]">
       {mobile ? (
         <Link to="/sessions" className={`${SBTN_ICON} size-11 self-start`} aria-label="Retour aux sessions" title="Retour aux sessions">
           <Icon name="chevronLeft" size={20} />
@@ -365,7 +373,7 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
         placeholder="Décrivez une tâche ou posez une question"
         tall
         disabled={launching}
-        sendDisabled={!projectValue}
+        sendDisabled={!projectValue || settling}
         commands={commands}
         filesOwner={chosenProject ? `/projects/${encodeURIComponent(chosenProject.id)}` : null}
         onSend={(message) => {

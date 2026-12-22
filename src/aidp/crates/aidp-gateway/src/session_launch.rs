@@ -1,7 +1,7 @@
 //! The launch side of the session manager: `start`, provider resolution, admission and spawn.
 
 use super::*;
-use crate::models::constants::session_elements::UPLOADED_FILES_HEADING;
+use crate::models::constants::session_elements::{IMAGES_ONLY_PROMPT, UPLOADED_FILES_HEADING};
 use crate::models::constants::session_project as project_const;
 use aidp_agents::AgentImage;
 
@@ -90,7 +90,6 @@ impl SessionManager {
         let images = crate::attachments::validate_and_build(&req.attachments)
             .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;
         if engine == ENGINE_PROMPT
-            && images.is_empty()
             && req
                 .prompt
                 .as_deref()
@@ -155,6 +154,9 @@ impl SessionManager {
             &route_request,
             Some(&screening_spec),
         )?;
+        if !images.is_empty() && !provider.capabilities().images {
+            bail!(crate::models::constants::launch_policy::IMAGES_UNSUPPORTED);
+        }
         let resume_session_id = match &resuming {
             Some(record) => Some(Self::own_session_id(&provider, record)?),
             None => self.resume_session_id(&provider, &req, &project)?,
@@ -588,7 +590,7 @@ impl SessionManager {
             .store_launch_files(&id, req)
             .and_then(|req| self.launch(id.clone(), req, None));
         if launched.is_err() {
-            let _ = std::fs::remove_dir_all(self.uploads_dir(&id));
+            self.remove_attachments(&id);
         }
         launched
     }
@@ -596,6 +598,13 @@ impl SessionManager {
     /// Saves the files of `req` as uploads of session `id` and lists their paths in its prompt.
     fn store_launch_files(&self, id: &str, mut req: StartRequest) -> anyhow::Result<StartRequest> {
         if req.files.is_empty() {
+            let blank = req
+                .prompt
+                .as_deref()
+                .is_none_or(|text| text.trim().is_empty());
+            if blank && !req.attachments.is_empty() {
+                req.prompt = Some(IMAGES_ONLY_PROMPT.to_string());
+            }
             return Ok(req);
         }
         let mut lines = vec![UPLOADED_FILES_HEADING.to_string()];

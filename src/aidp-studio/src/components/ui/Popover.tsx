@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useIsMobile } from '../../lib/media'
 import { useDismiss } from '../../lib/useDismiss'
 import { BottomSheet } from '../BottomSheet'
@@ -32,11 +32,20 @@ export function Popover({ label, panelLabel = label, title, trigger, className =
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const asSheet = useIsMobile() && sheet
+  const button = useRef<HTMLButtonElement>(null)
   const close = () => setOpen(false)
+  // A focused field that goes away with the panel leaves the focus on the page: back to the trigger.
+  useEffect(() => {
+    if (!open) return
+    const trigger = button.current
+    return () => {
+      if (document.activeElement === document.body) trigger?.focus()
+    }
+  }, [open])
   useDismiss(root, open, close)
   return (
     <div ref={root} className="relative min-w-0 shrink-0">
-      <button type="button" aria-label={label} aria-haspopup={role} aria-expanded={open} title={title} disabled={disabled} className={className} onClick={() => setOpen((value) => !value)}>
+      <button ref={button} type="button" aria-label={label} aria-haspopup={role} aria-expanded={open} title={title} disabled={disabled} className={className} onClick={() => setOpen((value) => !value)}>
         {trigger}
       </button>
       {!open ? null : asSheet ? (

@@ -698,6 +698,7 @@ names the allowed values:
   `auto` lets the [routing matrix](providers.md#automatic-routing) choose when the launch really
   starts (a queued one is routed when it replays); the session record carries the chosen id, never `auto`.
 - `attachments` — images of the first message, `[{mediaType, dataBase64}]` as in a reply (5 MiB each); with one, `prompt` may be empty.
+  `400` when the provider takes no image.
 - `files` — other files of the first message, `[{filename, dataBase64}]` (10 MiB each): saved as uploads of the
   session, their paths are appended to the prompt. The whole body stays under the request body limit.
 - `resumeFrom` — the stored claude session id it resumes is checked against the same allow-list.

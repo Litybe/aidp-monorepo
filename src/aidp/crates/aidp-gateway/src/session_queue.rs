@@ -290,6 +290,7 @@ impl SessionManager {
         };
         lock(&self.index).remove(id);
         let _ = std::fs::remove_file(self.events_file(id));
+        self.remove_attachments(id);
         Ok(Some(cancelled.public()))
     }
 
@@ -301,6 +302,7 @@ impl SessionManager {
             idx.remove(&record.id);
         }
         let _ = std::fs::remove_file(self.events_file(&record.id));
+        self.remove_attachments(&record.id);
         self.bus.emit(
             EVENT_DEQUEUED,
             json!({
