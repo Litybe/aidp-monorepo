@@ -7,7 +7,7 @@
 >
 > **Two repositories.** This skill holds the templates, agents, commands and hooks. The `aidp`
 > binary, its JSON schemas and its own docs live in the aidp repository
-> ([AlexisVuk/ai-dev-pipeline-v7](https://github.com/AlexisVuk/ai-dev-pipeline-v7)), checked out at `AIDP_SRC` (`D:\AIDP\src\aidp` in the gamedev profile).
+> ([Litybe/aidp-monorepo](https://github.com/Litybe/aidp-monorepo), `src/aidp`), checked out at `AIDP_SRC` (`D:\AIDP\src\aidp` in the gamedev profile).
 > Below, a `crates/` or `schema/` path, and a `docs/` path other than this file, belongs to that
 > repository.
 >
@@ -165,11 +165,11 @@ daemon reads `AIDP_UI_TOKEN` (off-loopback callers get `401` without it; distinc
 `aidp gateway <cmd>` sends `AIDP_UI_TOKEN` when set. **LOC-25:** that gate now runs before a single
 body byte is read, and `AIDP_MAX_BODY_BYTES` (default 8 MiB) bounds the request body — anything
 larger gets `413`, and a non-empty body that is not valid JSON gets `400 {"error":"invalid JSON body"}`;
-see [Request body bound — LOC-25](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#request-body-bound--loc-25) for the full rules.
+see [Request body bound — LOC-25](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#request-body-bound--loc-25) for the full rules.
 **LOC-26:** a mutating request whose `Origin` is not in `AIDP_ALLOWED_ORIGINS` gets `403` even from
 loopback, CORS echoes only allowed origins, tokens are read from headers only (no `?token=`), SSE uses
 single-use tokens and webhooks accept a `X-Hub-Signature-256` HMAC — see
-[Access policy — LOC-26](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#access-policy--loc-26).
+[Access policy — LOC-26](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#access-policy--loc-26).
 **LOC-29:** Ctrl-C on `aidp gateway serve` calls `ServeHandle::stop()` (children killed, sessions
 marked `orphaned`); in-flight request threads are capped by `AIDP_MAX_INFLIGHT_REQUESTS` (default
 256, `503` beyond it — distinct from LOC-25's `413`); bus subscriptions and SSE streams are bounded,
@@ -179,12 +179,12 @@ in `crates/*/src/`; `POST /api/dispatcher/tick` runs the local tick, and any tic
 `{"mode":"busy"}`; the automations scheduler never overlaps two runs of one automation
 (`automation.skipped`, `skipped: "already running"`); `GET /api/diagnostics` gains a `threads` object and
 caches its probes; `tokio` is gone from the dependency tree — see
-[Concurrency and resource bounds — LOC-29](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#concurrency-and-resource-bounds--loc-29).
+[Concurrency and resource bounds — LOC-29](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#concurrency-and-resource-bounds--loc-29).
 Gateway HTTP errors go through `ApiError`, a typed enum mapped to a status and a body of
 `{"error": <message>, "code": <slug>}`: `NotFound` → 404, `Conflict` → 409, `Unauthorized` → 401,
 `Config`/`ShuttingDown` → 503, `Upstream` → 502, `Io` → 500, and an untyped validation failure → 400.
 See
-[Error responses](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#error-responses) for the full status table.
+[Error responses](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#error-responses) for the full status table.
 The daemon resolves the vault with `aidp_core::vault::resolve_global` (`AIDP_VAULT`, then
 `~/.aidp/config.json`, no auto-detection) and honours the disable values of `aidp run init`
 (`off|none|0|false|-`, case-insensitive): `/api/status` reports `vault: null`, `/api/dispatcher/plan`
@@ -200,7 +200,7 @@ failure), and the dispatcher path is validated identically, so a `config.yaml` t
 loudly. Since **Lot 6a**, a session launch can chain
 off a previous one via `contextFrom` (a gateway session id): the daemon injects that session's run
 summary and artefacts into the new session's opening prompt — see
-[Launch chaining — Lot 6a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#launch-chaining--lot-6a) for the full rules
+[Launch chaining — Lot 6a](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#launch-chaining--lot-6a) for the full rules
 (resolution timing, graceful degradation, the anti-loop refusal, and budget inheritance). While a
 headless session runs a pipeline through the `Workflow` tool, the daemon tails its journal and
 publishes a `session.workflow_progress` bus event per sub-agent start/finish/failure — see
@@ -210,7 +210,7 @@ publishes a `session.workflow_progress` bus event per sub-agent start/finish/fai
 |---|---|---|
 | `aidp gateway serve` | Start the resident daemon (sessions, automations, HTTP API + SSE). | — |
 | `aidp gateway sessions` | List sessions the daemon is tracking. | session ids + status |
-| `aidp gateway start` | Start a new session (pipeline or free prompt) in the daemon. `--provider <id>` runs it on that provider of `~/.aidp/config.json`, a Claude alias or a Gemini entry, or `auto` to let the routing matrix choose (`docs/providers.md`). `--context-from <sessionId>` chains it off a previous session — see [Launch chaining — Lot 6a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#launch-chaining--lot-6a). | session id |
+| `aidp gateway start` | Start a new session (pipeline or free prompt) in the daemon. `--provider <id>` runs it on that provider of `~/.aidp/config.json`, a Claude alias or a Gemini entry, or `auto` to let the routing matrix choose (`docs/providers.md`). `--context-from <sessionId>` chains it off a previous session — see [Launch chaining — Lot 6a](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#launch-chaining--lot-6a). | session id |
 | `aidp agents run --provider <id\|auto> [--agent <name>] [--model <tier>] (--prompt <text> \| --prompt-file <path>)` | Run one task on another provider, outside the daemon, and print the agent's final reply. `auto` lets the routing matrix choose. See [Delegating to another provider](#delegating-to-another-provider). | the reply |
 | `aidp agents route [--role <r>] [--model <tier>] [--kind stage\|session\|delegation] [--template <id>] [--stage <name>] [--prompt <text> \| --prompt-file <path>]` | Print, as JSON, the rule, chain, availability and provider the routing matrix would pick; starts nothing. | JSON |
 | `aidp gateway presets list` | List saved session presets. | preset ids |
@@ -235,15 +235,15 @@ cancelled ticket's worktree is saved under `refs/aidp-wip/<KEY>-<sha12>`, then r
 **PR status (Lot 12a).** The daemon serves a read-only merge gate at `GET /api/prs/status?repo=&number=`
 (20 s cache) and `GET /api/tickets/:key/pr`. A GitHub webhook delivery on one of six PR events drops
 the cache entry and publishes `pr.status`. See
-[PR endpoints — Lot 12a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#pr-endpoints--lot-12a).
+[PR endpoints — Lot 12a](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#pr-endpoints--lot-12a).
 
-**PR detail (Lot 26a).** The daemon serves one PR in full (header, files, per-file diff, comments, review threads, checks) and accepts comment, review and CI-rerun actions through the `aidp gh` verbs listed below. Drafts and per-file viewed marks persist in `~/.aidp/gateway/pr-drafts.json` and `~/.aidp/gateway/pr-viewed.json`. See [PR detail — Lot 26a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#pr-detail--lot-26a).
+**PR detail (Lot 26a).** The daemon serves one PR in full (header, files, per-file diff, comments, review threads, checks) and accepts comment, review and CI-rerun actions through the `aidp gh` verbs listed below. Drafts and per-file viewed marks persist in `~/.aidp/gateway/pr-drafts.json` and `~/.aidp/gateway/pr-viewed.json`. See [PR detail — Lot 26a](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#pr-detail--lot-26a).
 
 **PR attention (Lot 28a).** The daemon computes PR signals (`new_comment`, `changes_requested`,
 `ci_red`, `conflict`, `mergeable`, `review_requested`) on refresh and GitHub webhook. Each new one is deduplicated by fingerprint in `~/.aidp/gateway/pr-attention.json`,
 creates a `pr.attention` inbox entry and bus event, and is served at `GET /api/prs/attention`. Toggle
 signals under `notifications.pr` in `~/.aidp/config.json`. See
-[PR attention — Lot 28a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#pr-attention--lot-28a).
+[PR attention — Lot 28a](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#pr-attention--lot-28a).
 
 **Native runs.** The daemon executes a v7 run itself (`aidp-gateway/src/native_runs/`): one session per stage, started by `POST /api/runs` or `aidp run exec`, with gates in the inbox and bus events `run.started`, `run.stage_changed`, `run.waiting_gate`, `run.ended`. Workflow mode is unchanged. See `docs/native-execution.md` and `docs/gateway-api.md` ("Runs natifs").
 
@@ -1184,11 +1184,11 @@ and listed by `aidp status`; with no vault configured, v7 behaves exactly like v
 
 Rust formatting (`rustfmt.toml`), reproducing the CI gate, the fast build and test loop, and branch
 protection are concerns of the aidp repository: they moved with the code to its
-[`docs/development.md`](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/development.md). To change `aidp`, launch `dev-aidp`
+[`docs/development.md`](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/development.md). To change `aidp`, launch `dev-aidp`
 from a checkout of the aidp repository (`D:\AIDP\src\aidp`), with `AIDP_SKILL_ROOT` pointing at this skill (§12). Its
 checks run `cargo run -p aidp-cli -- validate --all` against this skill, so an emitter change that
 breaks a real template is caught there. The end-to-end suite, which runs the installed binary
-against this skill with no mock, lives in [AlexisVuk/aidp-e2e](https://github.com/AlexisVuk/aidp-e2e).
+against this skill with no mock, lives in `src/aidp-e2e`.
 
 `SKILL.md` declares `min_aidp_version` in its frontmatter: the oldest `aidp` this skill works with.
 Raise it in the same change as a template or driver rule that needs a newer binary. `aidp doctor`
@@ -1244,7 +1244,7 @@ session. A cargo build alone does not change the `aidp` on PATH. On Windows, an 
 ## 15. File map
 
 ```
-ai-dev-pipeline-v7/     # this skill (repository AlexisVuk/ai-dev-pipeline-skill)
+ai-dev-pipeline-v7/     # this skill (`skill/` in Litybe/aidp-monorepo)
 ├── SKILL.md            # short trigger-time procedure (loaded each session); declares min_aidp_version
 ├── docs/driver/        # driver detail files SKILL.md points to: recovery, plan-and-composite, paused-and-loops,
 │                       #   reconcile-notes, vault-knowledge, environment, native-and-plan-exec, reference
@@ -1266,7 +1266,7 @@ ai-dev-pipeline-v7/     # this skill (repository AlexisVuk/ai-dev-pipeline-skill
 
 The `aidp` workspace, its JSON schemas (`schema/`, §9), the install scripts and the docs of the
 gateway, tickets, flows and providers live in the aidp repository; its file map is in that
-repository's [`docs/development.md`](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/development.md). In the gamedev
+repository's [`docs/development.md`](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/development.md). In the gamedev
 profile the binary lives in `D:\AIDP\bin`, copied there by hand after a build.
 
 Output does **not** live here. It lives in the vault:

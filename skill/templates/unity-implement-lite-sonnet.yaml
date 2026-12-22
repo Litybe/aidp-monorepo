@@ -1,7 +1,7 @@
 version: 5
 id: unity-implement-lite-sonnet
 description: >
-  Benchmark variant (orchestrator Sonnet): provider `hermes-claude`, tier `medium`.
+  Provider `hermes-claude`, tier `medium`.
   Experimental single-stage variant of `unity-implement`, run by a Hermes provider: one `executor` stage
   orchestrates everything (Hermes routes its sub-agents) (read the demand, check the environment, plan in its head,
   repro test on the bug track, code, EditMode tests, unity_lane verify, draft
@@ -55,7 +55,7 @@ stages:
         `<prefix><n>-<slug>` (ASCII kebab-case slug, 40 chars max). When a PR
         is already linked to the issue, commit and push on it and update its
         body instead of opening a new one.
-        (2) Think before coding, in your head, no plan file: list every CA-n
+        (2) Before coding, without writing a plan file, list every CA-n
         and T-n of the issue, the files to touch, the tier of
         each proof (L: EditMode on a pure class, time injected; A: EditMode on
         prefab or scene; P: PlayMode or scenario, only when L and A cannot
@@ -72,7 +72,7 @@ stages:
         blocked `blocked: no-repro`. The fix must turn it green, never edit
         or delete it.
         (4) Implement the demand, with the EditMode tests of the tiers above.
-        (5) MANDATORY written checklist before opening the PR: re-read the full
+        (5) Written checklist before opening the PR: re-read the full
         diff and the unity-csharp-dev rules, then write one line per row of the
         issue's Files table, per CA-n, per T-n and per Definition of Done box,
         each ticked with a `file:line` of the diff. A line not delivered forbids

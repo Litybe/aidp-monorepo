@@ -6,11 +6,11 @@ Moved from `SKILL.md` "Prerequisites". Read before acting on a failing `aidp doc
 
 `aidp` must be built (with the `workflow` subcommand) and on PATH: `D:\AIDP\bin\aidp.exe` in the gamedev
 profile. Run `/pipeline-setup-gamedev-v7` if needed, then `/pipeline-doctor-v7`. The binary is built
-from the **aidp repository** (`https://github.com/AlexisVuk/ai-dev-pipeline-v7`, checked out at
+from `src/aidp` of the monorepo (`https://github.com/Litybe/aidp-monorepo`, checked out at
 `AIDP_SRC`, `D:\AIDP\src\aidp`) with its toolchain on D:, then copied into `D:\AIDP\bin`. This skill
 holds only the templates, agents, commands and hooks. A cargo build alone does not update the installed
 copy, and `cargo clean` never breaks a running session. In this skill, a `docs/` path other than
-`docs/agents-reference.md`, and every `crates/` path, belongs to the aidp repository.
+`docs/agents-reference.md`, and every `crates/` path, belongs to `src/aidp`.
 `aidp doctor`'s `aidp_on_path` check fails (exit 6) when the first `aidp` on PATH is absent, a
 `target/debug` or worktree build, a different binary from the running one, or older than the sources
 (slugs `absent`, `target_build`, `mismatch`, `older_than_running`, `older_than_sources`); the fix is a
