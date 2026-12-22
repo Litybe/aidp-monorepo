@@ -1,4 +1,6 @@
 use super::*;
+use crate::models::constants::launch_policy::IMAGES_UNSUPPORTED;
+use crate::models::constants::session_elements::IMAGES_ONLY_PROMPT;
 use aidp_agents::AgentHandle;
 use aidp_agents::{AgentControl, Capabilities, ExitReason};
 use aidp_core::process_runner::ScriptedProcessRunner;
@@ -112,7 +114,10 @@ impl AgentProvider for ContractProvider {
         PROVIDER_ID
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities {
+            images: self.close_supported,
+            ..Capabilities::default()
+        }
     }
     fn start(&self, _spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -257,7 +262,7 @@ fn a_launch_sends_its_images_and_saves_its_files() {
             media_type: crate::models::enums::ImageMediaType::Png,
             data_base64: FILE_BASE64.to_string(),
         }],
-        files: vec![launch_file(FILE_BASE64)],
+        files: vec![launch_file(FILE_BASE64), launch_file(FILE_BASE64)],
         ..rig.request()
     });
     let saved = rig.manager.uploads_dir(&id).join(FILE_NAME);
@@ -267,11 +272,42 @@ fn a_launch_sends_its_images_and_saves_its_files() {
     assert!(calls.prompts[0].starts_with(PROMPT));
     assert!(calls.prompts[0].contains(&saved.display().to_string()));
     drop(calls);
+    assert_eq!(
+        std::fs::read_dir(saved.parent().unwrap()).unwrap().count(),
+        2
+    );
     let events = rig.manager.events(&id);
     assert!(
         events.iter().any(|event| event["kind"] == IMAGE_KIND),
         "{events:?}"
     );
+    rig.manager.cancel(&id).unwrap();
+    rig.wait_for("the deletion", |rig| rig.manager.delete(&id));
+    assert!(!saved.exists());
+}
+
+/// A message of images only still has a prompt; a provider without images refuses it at once.
+#[test]
+fn a_launch_with_only_images_has_a_prompt_and_needs_the_capability() {
+    let attachments = || {
+        vec![crate::models::Attachment {
+            media_type: crate::models::enums::ImageMediaType::Png,
+            data_base64: FILE_BASE64.to_string(),
+        }]
+    };
+    let rig = Rig::new("contract_launch_image_only", true, false);
+    let id = rig.launch(StartRequest {
+        prompt: None,
+        attachments: attachments(),
+        ..rig.request()
+    });
+    assert_eq!(rig.manager.get(&id).unwrap().prompt, IMAGES_ONLY_PROMPT);
+    let text_only = Rig::new("contract_launch_text_only", false, false);
+    let refused = text_only.manager.start(StartRequest {
+        attachments: attachments(),
+        ..text_only.request()
+    });
+    assert_eq!(refused.err().unwrap().to_string(), IMAGES_UNSUPPORTED);
 }
 
 /// A refused launch leaves no uploaded file behind.

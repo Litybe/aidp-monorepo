@@ -103,6 +103,7 @@ impl AgentProvider for HermesProvider {
             resume: true,
             cost_reporting: false,
             fork: false,
+            images: true,
         }
     }
 

@@ -94,6 +94,7 @@ impl AgentProvider for GeminiProvider {
             resume: true,
             cost_reporting: false,
             fork: false,
+            images: false,
         }
     }
 

@@ -213,7 +213,13 @@ impl SessionManager {
         );
         let dir = self.uploads_dir(id);
         std::fs::create_dir_all(&dir)?;
-        let path = dir.join(sanitize_filename(filename));
+        let name = sanitize_filename(filename);
+        let mut path = dir.join(&name);
+        let mut copy = 1;
+        while path.exists() {
+            copy += 1;
+            path = dir.join(format!("{copy}-{name}"));
+        }
         std::fs::write(&path, bytes)?;
         Ok(path)
     }
@@ -322,7 +328,7 @@ impl SessionManager {
         }
         self.close_events(id);
         let _ = std::fs::remove_file(self.events_file(id));
-        let _ = std::fs::remove_dir_all(self.images_dir(id));
+        self.remove_attachments(id);
         true
     }
 
@@ -343,7 +349,7 @@ impl SessionManager {
         }
         for id in &ids {
             let _ = std::fs::remove_file(self.events_file(id));
-            let _ = std::fs::remove_dir_all(self.images_dir(id));
+            self.remove_attachments(id);
         }
         self.bus.emit(
             EVENT_PURGED,

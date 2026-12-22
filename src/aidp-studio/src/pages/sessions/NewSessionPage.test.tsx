@@ -27,7 +27,10 @@ const write = async (text = 'Salut') => {
   await screen.findByRole('button', { name: 'Permissions' })
   fireEvent.change(screen.getByLabelText('Premier message'), { target: { value: text } })
 }
-const send = () => fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
+const send = async () => {
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
+}
 const pick = (menu: string, name: string) => {
   fireEvent.click(screen.getByRole('button', { name: menu }))
   fireEvent.click(screen.getByRole('button', { name }))
@@ -44,7 +47,7 @@ describe('NewSessionPage', () => {
     open()
     await write()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
-    send()
+    await send()
     expect(await screen.findByText('/sessions/$id')).toBeInTheDocument()
     const posts = calls.filter((call) => call.method === 'POST')
     expect(posts.map((call) => call.path)).toEqual(['/worktrees/create', '/sessions'])
@@ -62,7 +65,7 @@ describe('NewSessionPage', () => {
     pick('Permissions', 'Accepter les éditions')
     pick("Changer de modèle et d'effort", 'Opus')
     pick("Changer de modèle et d'effort", 'low')
-    send()
+    await send()
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     expect(calls.find((call) => call.path === '/worktrees/create')?.body).toMatchObject({ base: 'feat/x' })
     expect(calls.find((call) => call.path === '/sessions')?.body).toMatchObject({ permissionMode: 'acceptEdits', model: 'opus', effort: 'low' })
@@ -76,7 +79,7 @@ describe('NewSessionPage', () => {
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions/launch-defaults?provider=hermes')).toBe(true))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Permissions' })).toBeNull())
     await waitFor(() => expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled())
-    send()
+    await send()
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     expect(calls.find((call) => call.path === '/sessions')?.body).toMatchObject({ provider: 'hermes', permissionMode: 'bypass' })
   })
@@ -87,7 +90,7 @@ describe('NewSessionPage', () => {
     await write()
     fireEvent.click(screen.getByRole('button', { name: 'Worktree et branche de départ' }))
     fireEvent.click(screen.getByRole('switch', { name: 'Nouveau worktree' }))
-    send()
+    await send()
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     expect(calls.some((call) => call.path === '/worktrees/create')).toBe(false)
     expect(calls.find((call) => call.path === '/sessions')?.body).not.toHaveProperty('workspace')
@@ -98,7 +101,7 @@ describe('NewSessionPage', () => {
     const calls = mockApi({ ...base, 'POST /sessions': () => (refused ? { status: 500, body: { error: 'boom' } } : { body: { id: 's9', status: 'running' } }) })
     open()
     await write()
-    send()
+    await send()
     expect(await screen.findByRole('alert')).toHaveTextContent('boom')
     await waitFor(() => expect(screen.getByLabelText('Premier message')).toHaveValue('Salut'))
     refused = false
@@ -114,7 +117,7 @@ describe('NewSessionPage', () => {
     const inputs = container.querySelectorAll('input[type=file]')
     fireEvent.change(inputs[0]!, { target: { files: [new File(['a'], 'a.png', { type: 'image/png' })] } })
     fireEvent.change(inputs[1]!, { target: { files: [new File(['b'], 'b.txt', { type: 'text/plain' })] } })
-    send()
+    await send()
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     expect(calls.find((call) => call.path === '/sessions')?.body).toMatchObject({
       prompt: 'Salut',
@@ -129,12 +132,50 @@ describe('NewSessionPage', () => {
     await write()
     fireEvent.click(screen.getByRole('button', { name: 'Projet' }))
     fireEvent.click(await screen.findByRole('button', { name: 'acme/web' }))
-    send()
+    await send()
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     const posts = calls.filter((call) => call.method === 'POST')
     expect(posts.map((call) => call.path)).toEqual(['/projects/clone', '/worktrees/create', '/sessions'])
     expect(posts[1]?.body).toMatchObject({ path: 'C:/clones/web' })
     expect(posts[2]?.body).toMatchObject({ projectId: 'p3' })
+  })
+
+  it('retries in the cloned project after a failed launch', async () => {
+    let refused = true
+    let cloned = false
+    const web = { id: 'p3', name: 'web', path: 'C:/clones/web', runsCount: 0 }
+    const calls = mockApi({
+      ...base,
+      'GET /projects': () => ({ body: [...base['GET /projects'].body, ...(cloned ? [web] : [])] }),
+      'POST /projects/clone': () => {
+        cloned = true
+        return { body: web }
+      },
+      'POST /sessions': () => (refused ? { status: 500, body: { error: 'boom' } } : { body: { id: 's9', status: 'running' } }),
+    })
+    open()
+    await write()
+    fireEvent.click(screen.getByRole('button', { name: 'Projet' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'acme/web' }))
+    await send()
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom')
+    expect(screen.getByRole('button', { name: 'Projet' })).toHaveTextContent('web')
+    refused = false
+    await send()
+    await waitFor(() => expect(calls.filter((call) => call.path === '/sessions')).toHaveLength(2))
+    expect(calls.filter((call) => call.path === '/projects/clone')).toHaveLength(1)
+    expect(calls.findLast((call) => call.path === '/sessions')?.body).toMatchObject({ projectId: 'p3' })
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem('aidp.quickLaunch') ?? '{}')).toMatchObject({ projectId: 'p3' }))
+  })
+
+  it('does not pin a remembered provider that is unavailable', async () => {
+    window.localStorage.setItem('aidp.quickLaunch', JSON.stringify({ providerId: 'hermes' }))
+    const calls = mockApi({ ...base, 'GET /settings/providers': { body: { default: 'claude', providers: [{ ...provider('hermes'), unavailableReason: 'quota' }] } } })
+    open()
+    await write()
+    await send()
+    await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
+    expect(calls.find((call) => call.path === '/sessions')?.body).not.toHaveProperty('provider')
   })
 
   it('takes its project from the address and its text from a queued draft; a gone remembered project is dropped', async () => {

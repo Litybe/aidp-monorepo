@@ -11,4 +11,7 @@ pub struct Capabilities {
     pub cost_reporting: bool,
     #[serde(default)]
     pub fork: bool,
+    /// Takes images in a message; the gateway refuses a launch carrying some without it.
+    #[serde(default)]
+    pub images: bool,
 }

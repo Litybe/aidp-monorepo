@@ -752,6 +752,7 @@ impl AgentProvider for ClaudeCodeProvider {
             resume: true,
             cost_reporting: true,
             fork: true,
+            images: true,
         }
     }
 

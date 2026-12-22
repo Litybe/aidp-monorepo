@@ -29,7 +29,7 @@ describe('ModelEffortPicker', () => {
     fireEvent.click(trigger)
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.mouseDown(document.body)
+    fireEvent.pointerDown(document.body)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
@@ -59,8 +59,10 @@ describe('ModelEffortPicker', () => {
   it('closes on Escape', () => {
     const { trigger } = setup()
     fireEvent.click(trigger)
+    screen.getByRole('button', { name: 'low' }).focus()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger).toHaveFocus()
   })
 
   it('folds and unfolds a provider group from its header', () => {
