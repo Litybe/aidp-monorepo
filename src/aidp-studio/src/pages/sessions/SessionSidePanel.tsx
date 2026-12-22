@@ -1,4 +1,5 @@
 import { Button } from '../../components/ui/Button'
+import { Dialog } from '../../components/ui/Dialog'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
@@ -123,14 +124,6 @@ export function SessionSidePanel({
   const prefs = useUiPrefs()
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   const width = dragWidth ?? prefs.sessionPanelWidth ?? (tab === 'details' ? 320 : 544)
-  useEffect(() => {
-    if (!drawer || !onClose) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [drawer, onClose])
   const tabs = onTab ? (
     <div role="tablist" aria-label="Onglets du panneau" className="flex shrink-0 gap-1 border-b border-line px-2 pt-1">
       {TABS.map((item) => (
@@ -219,26 +212,21 @@ export function SessionSidePanel({
   const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} onSendToChat={onSendToChat} /></div> : tab === 'browser' ? <SessionBrowserPane target={browserTarget} /> : preview ? <ElementPreview sessionId={sessionId} element={preview} onClose={() => setPreviewed(null)} /> : sections
   if (drawer) {
     return (
-      <div
-        className="fixed inset-0 z-40 flex justify-end bg-[var(--color-scrim)]"
-        onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}
+      <Dialog
+        label="Panneau de session"
+        onClose={() => onClose?.()}
+        placement="right"
+        className="flex h-full w-[340px] max-w-[92vw] flex-col border-l border-line-strong bg-panel shadow-[var(--shadow-popover)]"
       >
-        <aside
-          role="dialog"
-          aria-modal="true"
-          aria-label="Panneau de session"
-          className="flex h-full w-[340px] max-w-[92vw] flex-col border-l border-line-strong bg-panel shadow-[var(--shadow-popover)]"
-        >
-          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-3.5">
-            <span className="text-[18px] font-semibold text-ink">Panneau</span>
-            <Button variant="icon" className="ml-auto" aria-label="Fermer le panneau" onClick={onClose}>
-              <Icon name="x" size={16} />
-            </Button>
-          </div>
-          {tabs}
-          <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
-        </aside>
-      </div>
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-3.5">
+          <span className="text-[18px] font-semibold text-ink">Panneau</span>
+          <Button variant="icon" className="ml-auto" aria-label="Fermer le panneau" onClick={onClose}>
+            <Icon name="x" size={16} />
+          </Button>
+        </div>
+        {tabs}
+        <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+      </Dialog>
     )
   }
   return (

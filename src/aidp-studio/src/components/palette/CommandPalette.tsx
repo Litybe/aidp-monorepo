@@ -1,6 +1,7 @@
 import { Button } from '../ui/Button'
+import { Dialog } from '../ui/Dialog'
 import { useNavigate } from '@tanstack/react-router'
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, useMemo, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useChatSessions, useRemoteSessions, useTickets, useWorktrees } from '../../api/f1queries'
 import { useDispatcherPaused, useProjects } from '../../api/queries'
@@ -36,8 +37,6 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const input = useRef<HTMLInputElement>(null)
   const tickets = useTickets().data ?? NO_DATA
   const chats = useChatSessions().data ?? NO_DATA
   const remotes = useRemoteSessions().data ?? NO_DATA
@@ -68,12 +67,6 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
     [query, tickets, paused, theme, sessions, worktrees],
   )
   const active = items[Math.min(index, Math.max(0, items.length - 1))]
-
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    input.current?.focus()
-    return () => opener?.focus()
-  }, [])
 
   const runAction = (action: PaletteAction) => {
     if (action === 'new-run') onNewRun()
@@ -113,32 +106,15 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
     } else if (event.key === 'Enter') {
       event.preventDefault()
       pick(active)
-    } else if (event.key === 'Tab' && dialogRef.current) {
-      const focusables = [...dialogRef.current.querySelectorAll<HTMLElement>('input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])')]
-      if (focusables.length === 0) return
-      const first = focusables[0]!
-      const last = focusables[focusables.length - 1]!
-      const current = document.activeElement as HTMLElement | null
-      if (event.shiftKey && (current === first || !dialogRef.current.contains(current))) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && (current === last || !dialogRef.current.contains(current))) {
-        event.preventDefault()
-        first.focus()
-      }
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      onClose()
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--color-scrim)] p-4 pt-[12vh]" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Rechercher ou agir" onKeyDown={onKeyDown} className="w-full max-w-[660px] overflow-hidden rounded-card border border-line-strong bg-panel shadow-[var(--shadow-popover)]">
+    <Dialog label="Rechercher ou agir" onClose={onClose} className="mt-[calc(12vh-0.75rem)] w-full max-w-[660px] overflow-hidden rounded-card border border-line-strong bg-panel shadow-[var(--shadow-popover)]">
+      <div onKeyDown={onKeyDown}>
         <div className="flex h-[46px] items-center gap-2.5 border-b border-line px-3.5">
           <Icon name="search" size={16} className="text-ink-faint" />
           <input
-            ref={input}
             type="text"
             role="combobox"
             aria-expanded="true"
@@ -197,6 +173,6 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
           </span>
         </div>
       </div>
-    </div>
+    </Dialog>
   )
 }

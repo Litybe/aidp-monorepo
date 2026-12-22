@@ -50,3 +50,9 @@ export const DOT_TONE: Record<Tone, string> = {
 
 /** A square icon link; an icon button is `<Button variant="icon">`. */
 export const BUTTON_ICON = `${BUTTON_GHOST} w-7 shrink-0 px-0 aria-pressed:bg-raised aria-pressed:text-ink aria-expanded:bg-raised aria-expanded:text-ink`
+
+/** Surface of what floats above the page: menus and popovers. */
+export const POPUP = 'rounded-card border border-line-strong bg-card text-ink shadow-[var(--shadow-popover)] outline-none'
+/** An entry of a menu, as a button or as a `MenuItem`. */
+export const MENU_ITEM =
+  'flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs text-ink hover:bg-raised data-highlighted:bg-raised disabled:text-ink-faint disabled:hover:bg-transparent data-disabled:bg-transparent data-disabled:text-ink-faint pointer-coarse:min-h-11'

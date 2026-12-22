@@ -1,7 +1,9 @@
 import { Button } from './ui/Button'
+import { Menu, MenuItem } from './ui/Menu'
+import { AnchoredPopover } from './ui/Popover'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { IS_DESK } from '../api/base'
 import { requestOpenTab } from '../desk/tabs'
 import { useAllSessions, useRemoteSessions } from '../api/f1queries'
@@ -15,7 +17,6 @@ import { buildSessionList, isWorkflowSession, ofKind, sessionTitle, type Session
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
 import { SessionTitleInput, useRenameSession } from '../pages/sessions/SessionTitleEditor'
 import { useIsTablet } from '../lib/media'
-import { useDismiss } from '../lib/useDismiss'
 import { modelLabel, providerName } from '../lib/providerLabel'
 import { useTicker } from '../realtime/context'
 import { groupByDate, groupByStatus, type SessionSectionData } from './sessionGroups'
@@ -46,24 +47,15 @@ export const SESSION_COLORS: Record<string, string> = {
 }
 export const SESSION_ICONS: readonly IconName[] = ['chat', 'code', 'bolt', 'sparkles', 'doc', 'alert', 'map', 'art', 'terminal', 'branch', 'bot', 'shield']
 
-/** Places a popover (`position: fixed`) under its parent, right-aligned, shifted into the viewport; right of it when that would leave the screen (collapsed rail). The session list scrolls and clips an absolute popover. */
-function useAnchoredPlacement(): { ref: (el: HTMLDivElement | null) => void; rootRef: RefObject<HTMLDivElement | null>; style: CSSProperties } {
-  const rootRef = useRef<HTMLDivElement | null>(null)
-  const [style, setStyle] = useState<CSSProperties>({ position: 'fixed', visibility: 'hidden' })
-  const ref = useCallback(
-    (el: HTMLDivElement | null) => {
-      rootRef.current = el
-      const anchor = el?.parentElement
-      if (!el || !anchor) return
-      const a = anchor.getBoundingClientRect()
-      const left = a.right - el.offsetWidth >= 8 ? a.right - el.offsetWidth : a.right + 4
-      const below = a.bottom + 4
-      const top = below + el.offsetHeight <= window.innerHeight - 8 ? below : Math.max(8, window.innerHeight - el.offsetHeight - 8)
-      setStyle({ position: 'fixed', top, left })
-    },
-    [],
+/** Hands its parent element to `children`, as the anchor of a menu or of a popover. */
+function ParentAnchor({ children }: { children: (anchor: Element) => ReactNode }) {
+  const [anchor, setAnchor] = useState<Element | null>(null)
+  return (
+    <>
+      <span hidden ref={(el) => setAnchor(el?.parentElement ?? null)} />
+      {anchor ? children(anchor) : null}
+    </>
   )
-  return { ref, rootRef, style }
 }
 
 /** Small popover: pick the colour and the icon of a session or of a project. */
@@ -77,71 +69,61 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
     // A project colour is uniform: it reaches the project's visible sessions.
     if (next.color !== appearance.color && sessionIds?.length) applyColorToSessions(sessionIds, next.color)
   }
-  const { ref: placeRef, rootRef: root, style: placement } = useAnchoredPlacement()
-  useDismiss(root, true, onClose)
   return (
-    <div ref={placeRef} role="dialog" aria-label={isProject ? 'Apparence du projet' : 'Apparence de la session'} style={placement} className="z-40 w-48 rounded-card border border-line-strong bg-card p-2 font-sans text-ink not-italic shadow-[var(--shadow-popover)]">
-      <div className="px-0.5 pb-1 text-[10px] uppercase text-ink-faint">Couleur</div>
-      <div className="flex flex-wrap gap-1.5">
-        {Object.entries(SESSION_COLORS).map(([name, hex]) => (
-          <Button
-            variant="bare"
-            key={name}
-            aria-label={`Couleur ${name}`}
-            aria-pressed={appearance.color === name}
-            onClick={() => apply({ ...appearance, color: appearance.color === name ? undefined : name })}
-            className={`size-5 rounded-full border-2 ${appearance.color === name ? 'border-ink' : 'border-transparent'}`}
-            style={{ backgroundColor: hex }}
-          />
-        ))}
-      </div>
-      <div className="px-0.5 pt-2 pb-1 text-[10px] uppercase text-ink-faint">Icône</div>
-      <div className="flex flex-wrap gap-1">
-        {SESSION_ICONS.map((name) => (
-          <Button
-            key={name}
-            aria-label={`Icône ${name}`}
-            aria-pressed={appearance.icon === name}
-            onClick={() => apply({ ...appearance, icon: appearance.icon === name ? undefined : name })}
-            variant="icon"
-            className={appearance.icon === name ? 'bg-raised text-ink' : ''}
-          >
-            <Icon name={name} size={14} />
+    <ParentAnchor>
+      {(anchor) => (
+        <AnchoredPopover label={isProject ? 'Apparence du projet' : 'Apparence de la session'} anchor={anchor} onClose={onClose} className="w-48 p-2 font-sans not-italic">
+          <div className="px-0.5 pb-1 text-[10px] uppercase text-ink-faint">Couleur</div>
+          <div className="flex flex-wrap gap-1.5">
+            {Object.entries(SESSION_COLORS).map(([name, hex]) => (
+              <Button
+                variant="bare"
+                key={name}
+                aria-label={`Couleur ${name}`}
+                aria-pressed={appearance.color === name}
+                onClick={() => apply({ ...appearance, color: appearance.color === name ? undefined : name })}
+                className={`size-5 rounded-full border-2 ${appearance.color === name ? 'border-ink' : 'border-transparent'}`}
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+          </div>
+          <div className="px-0.5 pt-2 pb-1 text-[10px] uppercase text-ink-faint">Icône</div>
+          <div className="flex flex-wrap gap-1">
+            {SESSION_ICONS.map((name) => (
+              <Button
+                key={name}
+                aria-label={`Icône ${name}`}
+                aria-pressed={appearance.icon === name}
+                onClick={() => apply({ ...appearance, icon: appearance.icon === name ? undefined : name })}
+                variant="icon"
+                className={appearance.icon === name ? 'bg-raised text-ink' : ''}
+              >
+                <Icon name={name} size={14} />
+              </Button>
+            ))}
+          </div>
+          <Button variant="bare" onClick={() => apply({})} className="mt-2 w-full rounded-sm px-1 py-1 text-left text-xs text-ink-faint hover:bg-raised hover:text-ink">
+            Réinitialiser
           </Button>
-        ))}
-      </div>
-      <Button variant="bare" onClick={() => apply({})} className="mt-2 w-full rounded-sm px-1 py-1 text-left text-xs text-ink-faint hover:bg-raised hover:text-ink">
-        Réinitialiser
-      </Button>
-    </div>
+        </AnchoredPopover>
+      )}
+    </ParentAnchor>
   )
 }
 
 /** Right-click / `…` menu of a session: rename, appearance, archive, delete. */
 function SessionMenu({ onClose, onRename, onAppearance, onArchive, onDelete }: { onClose: () => void; onRename?: (() => void) | undefined; onAppearance: () => void; onArchive: () => void; onDelete: () => void }) {
-  const { ref: placeRef, rootRef: root, style: placement } = useAnchoredPlacement()
-  useDismiss(root, true, onClose)
-  const run = (action: () => void) => () => {
-    onClose()
-    action()
-  }
   return (
-    <div ref={placeRef} role="menu" aria-label="Actions de la session" style={placement} className="z-40 w-40 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
-      {onRename ? (
-        <Button role="menuitem" variant="menu" onClick={run(onRename)}>
-          Renommer
-        </Button>
-      ) : null}
-      <Button role="menuitem" variant="menu" onClick={run(onAppearance)}>
-        Apparence
-      </Button>
-      <Button role="menuitem" variant="menu" onClick={run(onArchive)}>
-        Archiver
-      </Button>
-      <Button role="menuitem" variant="menu" className="text-err" onClick={run(onDelete)}>
-        Supprimer
-      </Button>
-    </div>
+    <ParentAnchor>
+      {(anchor) => (
+        <Menu label="Actions de la session" anchor={anchor} onClose={onClose} className="w-40">
+          {onRename ? <MenuItem onClick={onRename}>Renommer</MenuItem> : null}
+          <MenuItem onClick={onAppearance}>Apparence</MenuItem>
+          <MenuItem onClick={onArchive}>Archiver</MenuItem>
+          <MenuItem danger onClick={onDelete}>Supprimer</MenuItem>
+        </Menu>
+      )}
+    </ParentAnchor>
   )
 }
 

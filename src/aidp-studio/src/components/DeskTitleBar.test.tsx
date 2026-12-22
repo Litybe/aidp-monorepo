@@ -105,8 +105,8 @@ describe('DeskTitleBar', () => {
     await waitFor(() => expect(tabs()).toHaveLength(1))
     // the only tab left cannot be detached, nor can its siblings be closed
     fireEvent.contextMenu(tabs()[0]!)
-    expect(screen.getByRole('menuitem', { name: 'Détacher dans une fenêtre' })).toBeDisabled()
-    expect(screen.getByRole('menuitem', { name: 'Fermer les autres' })).toBeDisabled()
+    expect(screen.getByRole('menuitem', { name: 'Détacher dans une fenêtre' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('menuitem', { name: 'Fermer les autres' })).toHaveAttribute('aria-disabled', 'true')
     // moving the only tab closes this window
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Déplacer vers Board · AIDP Desk' }))
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('transfer_tab', { targetLabel: 'detached-1', path: '/', title: 'Accueil' }))

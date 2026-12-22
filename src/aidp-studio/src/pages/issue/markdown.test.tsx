@@ -184,7 +184,7 @@ describe('2.1 http images', () => {
     expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer')
     fireEvent.click(screen.getByRole('button', { name: 'logo' }))
     expect(screen.getByRole('dialog')).toBeDefined()
-    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.error(container.querySelector('img') as HTMLImageElement)
     expect(container.querySelector('img')).toBeNull()
