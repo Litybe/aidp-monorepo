@@ -89,17 +89,14 @@ describe('Sidebar', () => {
     expect(getUiPrefs().sessionAppearance['s1']).toEqual({ color: 'rose', icon: 'bolt' })
   })
 
-  it('places the session menu and the appearance popover under their anchor once measured', async () => {
+  it('opens the session menu, then the appearance popover, which stays open', async () => {
     setup()
     await screen.findByText('Alpha')
     fireEvent.click(screen.getByRole('button', { name: 'Actions de Alpha' }))
-    const menu = screen.getByRole('menu', { name: 'Actions de la session' })
-    expect(menu.style.position).toBe('fixed')
-    expect(menu.style.visibility).not.toBe('hidden')
+    expect(screen.getByRole('menu', { name: 'Actions de la session' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('menuitem', { name: 'Apparence' }))
-    const popover = screen.getByRole('dialog', { name: 'Apparence de la session' })
-    expect(popover.style.position).toBe('fixed')
-    expect(popover.style.visibility).not.toBe('hidden')
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    expect(screen.getByRole('dialog', { name: 'Apparence de la session' })).toBeInTheDocument()
   })
 
   it('sets the colour and the icon of a project from its header, in project mode', async () => {

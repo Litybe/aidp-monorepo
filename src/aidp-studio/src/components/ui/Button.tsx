@@ -1,6 +1,6 @@
 import { Button as ButtonPrimitive } from '@base-ui/react/button'
 import { cn } from 'cn'
-import { BUTTON, BUTTON_DANGER, BUTTON_GHOST, BUTTON_ICON, BUTTON_PRIMARY, BUTTON_SOFT } from './classes'
+import { BUTTON, BUTTON_DANGER, BUTTON_GHOST, BUTTON_ICON, BUTTON_PRIMARY, BUTTON_SOFT, MENU_ITEM } from './classes'
 
 const PRESSED = 'aria-pressed:border-accent/45 aria-pressed:bg-accent-soft aria-pressed:text-accent'
 
@@ -13,7 +13,7 @@ const VARIANT = {
   /** A square icon button: give it an `aria-label`. */
   icon: BUTTON_ICON,
   /** An entry of a menu. */
-  menu: 'flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs text-ink hover:bg-raised disabled:text-ink-faint disabled:hover:bg-transparent pointer-coarse:min-h-11',
+  menu: MENU_ITEM,
   /** No look at all: a clickable row, card or tab that brings its own classes. */
   bare: '',
 }
