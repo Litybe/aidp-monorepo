@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
+aidp-api-types = { path = "../aidp/crates/aidp-api-types" }
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 egui = { version = "0.31", default-features = false }
 ureq = { version = "2", default-features = false }

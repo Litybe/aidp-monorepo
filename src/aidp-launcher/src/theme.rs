@@ -274,13 +274,40 @@ pub fn set_titlebar(_theme: Theme) -> bool {
 mod tests {
     use super::*;
 
+    const STUDIO_CSS: &str = include_str!("../../aidp-studio/src/index.css");
+    const DARK_BLOCK: &str = "@theme {";
+    const LIGHT_BLOCK: &str = ":root[data-theme='light'] {";
+
+    /// `--color-<name>` as declared in the CSS block that starts with `block`.
+    fn css_color(block: &str, name: &str) -> Color32 {
+        let body = STUDIO_CSS.split(block).nth(1).expect(block);
+        let declaration = format!("--color-{name}: #");
+        let value = body.split(&declaration).nth(1).expect(name);
+        hex(u32::from_str_radix(&value[..6], 16).expect(name))
+    }
+
     #[test]
     fn tokens_match_studio_css() {
-        let d = Theme::Dark.palette();
-        assert_eq!(d.canvas, Color32::from_rgb(0x16, 0x13, 0x0f));
-        assert_eq!(d.accent, Color32::from_rgb(0x7b, 0xd8, 0x8f));
-        let l = Theme::Light.palette();
-        assert_eq!(l.accent, Color32::from_rgb(0x0b, 0x6b, 0x2f));
-        assert_eq!(l.term, d.term);
+        for (theme, block) in [(Theme::Dark, DARK_BLOCK), (Theme::Light, LIGHT_BLOCK)] {
+            let palette = theme.palette();
+            for (name, color) in [
+                ("canvas", palette.canvas),
+                ("panel", palette.panel),
+                ("card", palette.card),
+                ("raised", palette.raised),
+                ("line", palette.line),
+                ("line-strong", palette.line_strong),
+                ("ink", palette.ink),
+                ("ink-soft", palette.ink_soft),
+                ("ink-muted", palette.ink_muted),
+                ("accent", palette.accent),
+                ("on-accent", palette.on_accent),
+                ("err", palette.err),
+                ("term", palette.term),
+                ("code-k", palette.code_k),
+            ] {
+                assert_eq!(color, css_color(block, name), "{block} {name}");
+            }
+        }
     }
 }

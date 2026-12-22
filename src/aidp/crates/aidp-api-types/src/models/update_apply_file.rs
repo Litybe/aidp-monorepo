@@ -1,5 +1,6 @@
-use aidp_api_types::UpdateWhen;
 use serde::{Deserialize, Serialize};
+
+use crate::models::enums::update_when::UpdateWhen;
 
 /// `updates/apply.json`: the install the launcher performs. The daemon writes it, never applies it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

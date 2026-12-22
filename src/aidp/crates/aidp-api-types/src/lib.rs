@@ -36,4 +36,5 @@ pub use models::subscription_quota::SubscriptionQuota;
 pub use models::subscription_window::SubscriptionWindow;
 pub use models::unity_console_entry::UnityConsoleEntry;
 pub use models::unity_console_response::UnityConsoleResponse;
+pub use models::update_apply_file::UpdateApplyFile;
 pub use models::update_status::UpdateStatus;
