@@ -101,6 +101,12 @@ impl SessionManager {
                         .as_deref()
                         .is_none_or(|p| s.project_id == p)
                 })
+                .filter(|s| {
+                    query
+                        .origins
+                        .as_ref()
+                        .is_none_or(|kinds| kinds.contains(&s.origin.kind))
+                })
                 .filter(|s| query.text.as_deref().is_none_or(|n| matches_q(s, n)))
                 .cloned()
                 .collect();

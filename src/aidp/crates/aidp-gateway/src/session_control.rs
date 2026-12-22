@@ -236,6 +236,55 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Hands an automatic session to the user: it stops working and stays open after its turns.
+    /// Its run keeps waiting until `hand_back`. A session asking a question is not interrupted.
+    pub fn take_over(&self, id: &str) -> anyhow::Result<()> {
+        let live = self.live_of(id)?;
+        let record = self
+            .snapshot(id)
+            .filter(|record| record.is_automatic() && record.auto_close)
+            .ok_or_else(|| SessionError::Conflict(NOT_AUTOMATIC.to_string()))?;
+        if record.session_id_for_resume().is_none() {
+            return Err(SessionError::Conflict(STILL_STARTING.to_string()).into());
+        }
+        self.update(id, |record| record.auto_close = false);
+        if record.status != SessionStatus::WaitingUser {
+            if let Err(error) = Self::with_agent(&live, |handle| handle.interrupt()) {
+                self.update(id, |record| record.auto_close = true);
+                return Err(error);
+            }
+        }
+        self.push_event(
+            id,
+            &live,
+            json!({ "kind": SessionEventKind::Log, "text": TAKEN_OVER_LOG, "stream": SYSTEM_STREAM }),
+        );
+        self.emit_updated(id);
+        Ok(())
+    }
+
+    /// Gives a taken over session back to its run: it ends now when idle, else after its turn.
+    pub fn hand_back(&self, id: &str) -> anyhow::Result<()> {
+        let live = self.live_of(id)?;
+        self.snapshot(id)
+            .filter(|record| record.is_automatic() && !record.auto_close)
+            .ok_or_else(|| SessionError::Conflict(NOT_TAKEN_OVER.to_string()))?;
+        let status = self.update(id, |record| {
+            record.auto_close = true;
+            record.status
+        });
+        self.push_event(
+            id,
+            &live,
+            json!({ "kind": SessionEventKind::Log, "text": HANDED_BACK_LOG, "stream": SYSTEM_STREAM }),
+        );
+        self.emit_updated(id);
+        if status == Some(SessionStatus::Idle) {
+            Self::close_input(&live);
+        }
+        Ok(())
+    }
+
     pub fn cancel(&self, id: &str) -> anyhow::Result<()> {
         let Ok(live) = self.live_of(id) else {
             if self.queue_cancel(id)?.is_some() {

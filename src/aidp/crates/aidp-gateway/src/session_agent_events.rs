@@ -361,7 +361,10 @@ impl SessionManager {
                         );
                     });
                 }
-                if auto_close {
+                let handed_back = self.snapshot(id).is_some_and(|record| {
+                    record.auto_close && record.status == SessionStatus::Idle
+                });
+                if auto_close || handed_back {
                     Self::close_input(live);
                 }
             }

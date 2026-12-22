@@ -328,7 +328,10 @@ impl SessionManager {
             },
             None => self.resolve_workspace(&req, &origin, &project)?,
         };
-        let workspace = resolved.workspace;
+        let mut workspace = resolved.workspace;
+        if workspace.branch.is_none() {
+            workspace.branch = aidp_core::vault::checked_out_branch(&workspace.path);
+        }
         agent_spec.work_dir.clone_from(&workspace.path);
         if resuming.is_some() && !workspace.path.is_dir() {
             bail!(crate::models::constants::session_resume::RESUME_WORKSPACE_GONE);
