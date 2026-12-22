@@ -1,13 +1,13 @@
 //! Loads model update proposals and triggers the fixed `model_bump.py` script in the background.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::inbox::InboxEntry;
+use crate::models::constants::flow_execution::GATEWAY_DIR_ENV;
 use crate::models::constants::model_update::*;
 use crate::models::enums::inbox_action::InboxAction;
 use crate::models::enums::inbox_kind::InboxKind;
@@ -28,20 +28,12 @@ pub fn proposal_path(state_dir: &Path) -> PathBuf {
     state_dir.join(PROPOSAL_FILE_NAME)
 }
 
-pub fn load_proposal(state_dir: &Path) -> Option<ModelUpdateProposal> {
-    let raw = fs::read_to_string(proposal_path(state_dir)).ok()?;
-    serde_json::from_str(&raw).ok()
+pub fn load_proposal(state_dir: &Path) -> Result<Option<ModelUpdateProposal>, String> {
+    crate::store::read_json_checked(&proposal_path(state_dir))
 }
 
 pub fn save_proposal(state_dir: &Path, proposal: &ModelUpdateProposal) -> Result<(), String> {
-    let path = proposal_path(state_dir);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    let body = serde_json::to_vec_pretty(proposal).map_err(|error| error.to_string())?;
-    fs::write(&tmp, body).map_err(|error| error.to_string())?;
-    fs::rename(&tmp, &path).map_err(|error| error.to_string())
+    crate::store::write_json(&proposal_path(state_dir), proposal).map_err(|error| error.to_string())
 }
 
 /// Builds the inbox entry for an active proposal; returns `None` once applied or ignored.
@@ -105,15 +97,7 @@ pub fn validate_map(
 }
 
 pub fn script_path() -> Option<PathBuf> {
-    let local = std::env::var_os(LOCAL_APP_DATA_ENV).map(|dir| PathBuf::from(dir).join(HERMES_DIR));
-    let home = std::env::var_os(USER_PROFILE_ENV)
-        .or_else(|| std::env::var_os(HOME_ENV))
-        .map(|dir| PathBuf::from(dir).join(HERMES_HOME_DIR));
-    [local, home]
-        .into_iter()
-        .flatten()
-        .map(|dir| dir.join(SCRIPTS_DIR).join(SCRIPT_FILE_NAME))
-        .find(|path| path.is_file())
+    crate::hermes_home::find_file(&PathBuf::from(SCRIPTS_DIR).join(SCRIPT_FILE_NAME))
 }
 
 fn python_binary() -> Option<PathBuf> {
@@ -148,8 +132,17 @@ pub fn recover_interrupted(state_dir: &Path) {
 }
 
 fn mark_failed_if_still_applying(state_dir: &Path, message: String) {
-    let Some(mut latest) = load_proposal(state_dir) else {
-        return;
+    let mut latest = match load_proposal(state_dir) {
+        Ok(Some(proposal)) => proposal,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::error!(
+                path = %proposal_path(state_dir).display(),
+                error = %error,
+                "failed to read model update proposal"
+            );
+            return;
+        }
     };
     if latest.status == ModelUpdateStatus::Applying {
         latest.status = ModelUpdateStatus::Failed;
@@ -173,7 +166,9 @@ pub fn decide(
         return Err(ModelUpdateError::AlreadyRunning);
     }
     let guard = InFlightGuard(Arc::clone(&in_flight));
-    let mut proposal = load_proposal(state_dir).ok_or(ModelUpdateError::NotFound)?;
+    let mut proposal = load_proposal(state_dir)
+        .map_err(ModelUpdateError::Io)?
+        .ok_or(ModelUpdateError::NotFound)?;
     if proposal.status == ModelUpdateStatus::Applying {
         return Err(ModelUpdateError::AlreadyRunning);
     }

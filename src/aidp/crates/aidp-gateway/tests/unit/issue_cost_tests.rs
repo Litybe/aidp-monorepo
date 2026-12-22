@@ -113,9 +113,7 @@ fn a_stage_without_a_recorded_cost_is_priced_from_its_model() {
         &table,
     );
 
-    let expected = table
-        .price(aidp_core::cost::tier("claude-sonnet-5").as_str())
-        .input;
+    let expected = table.price(table.tier_key("claude-sonnet-5")).input;
     assert!(expected > 0.0, "the embedded grid prices sonnet");
     assert!((run.amount.cost_usd - expected).abs() < 1e-9);
 }

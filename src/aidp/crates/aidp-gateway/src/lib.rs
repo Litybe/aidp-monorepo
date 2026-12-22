@@ -34,6 +34,7 @@ pub mod github_rate_limit;
 pub mod github_repos;
 pub mod health;
 pub mod hermes_cron;
+pub mod hermes_home;
 pub mod http;
 pub mod ids;
 pub mod inbox;

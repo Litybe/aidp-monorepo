@@ -1,6 +1,7 @@
 //! Skills, slash commands and MCP servers a session can use, merged from its events and the disk.
 //! Every directory walk is bounded in depth and in entries.
 
+use crate::models::constants::hermes_home::{HERMES_DIR, HERMES_HOME_DIR, LOCAL_APP_DATA_ENV};
 use crate::models::constants::slash_commands::*;
 use crate::models::enums::slash_command_kind::SlashCommandKind;
 use crate::models::slash_command_item::SlashCommandItem;
@@ -53,11 +54,11 @@ pub fn collect_for_provider(
     if let Some(home) = sources.home {
         skill_roots.push(home.join(CLAUDE_DIR).join(SKILLS_DIR));
         skill_roots.push(home.join(AGENTS_DIR).join(SKILLS_DIR));
-        skill_roots.push(home.join(HERMES_DIR).join(SKILLS_DIR));
+        skill_roots.push(home.join(HERMES_HOME_DIR).join(SKILLS_DIR));
         command_roots.push(home.join(CLAUDE_DIR).join(COMMANDS_DIR));
     }
     if let Some(local) = sources.local_app_data {
-        skill_roots.push(local.join(HERMES_LOCAL_DIR).join(SKILLS_DIR));
+        skill_roots.push(local.join(HERMES_DIR).join(SKILLS_DIR));
     }
     for root in &skill_roots {
         disk_skills(root, &mut merged);
@@ -254,7 +255,7 @@ fn disk_mcp(sources: &SlashCommandSources, merged: &mut Merged) {
         json_servers(&project, merged);
     }
     if let Some(home) = sources.home {
-        yaml_servers(&home.join(HERMES_DIR).join(HERMES_CONFIG_FILE), merged);
+        yaml_servers(&home.join(HERMES_HOME_DIR).join(HERMES_CONFIG_FILE), merged);
         if let Some(user) = read_json(&home.join(CLAUDE_JSON_FILE)) {
             json_servers(&user, merged);
             let cwd_key = sources.cwd.to_string_lossy();
@@ -264,10 +265,7 @@ fn disk_mcp(sources: &SlashCommandSources, merged: &mut Merged) {
         }
     }
     if let Some(local) = sources.local_app_data {
-        yaml_servers(
-            &local.join(HERMES_LOCAL_DIR).join(HERMES_CONFIG_FILE),
-            merged,
-        );
+        yaml_servers(&local.join(HERMES_DIR).join(HERMES_CONFIG_FILE), merged);
     }
 }
 

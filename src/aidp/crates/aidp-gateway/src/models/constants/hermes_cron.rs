@@ -1,10 +1,5 @@
 //! Where the Hermes cron store lives and which keys of a job the API reads.
 
-pub const LOCAL_APP_DATA_ENV: &str = "LOCALAPPDATA";
-pub const USER_PROFILE_ENV: &str = "USERPROFILE";
-pub const HOME_ENV: &str = "HOME";
-pub const HERMES_DIR: &str = "hermes";
-pub const HERMES_HOME_DIR: &str = ".hermes";
 pub const CRON_DIR: &str = "cron";
 pub const JOBS_FILE: &str = "jobs.json";
 pub const JOBS_KEY: &str = "jobs";

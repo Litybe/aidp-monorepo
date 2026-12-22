@@ -3692,11 +3692,20 @@ fn route(
             let attention = app.pr_attention.list(true);
             let mut entries =
                 crate::inbox::build_inbox(&sessions, &runs, &attention, &crate::time::now_iso());
-            if let Some(entry) = crate::model_update::load_proposal(&app.state_dir)
-                .as_ref()
-                .and_then(crate::model_update::inbox_entry)
-            {
-                entries.push(entry);
+            match crate::model_update::load_proposal(&app.state_dir) {
+                Ok(Some(proposal)) => {
+                    if let Some(entry) = crate::model_update::inbox_entry(&proposal) {
+                        entries.push(entry);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::error!(
+                        path = %crate::model_update::proposal_path(&app.state_dir).display(),
+                        error = %error,
+                        "failed to read model update proposal"
+                    );
+                }
             }
             if let Some(engine) = app.flows.as_ref() {
                 let asked = engine.inbox_entries();
@@ -3713,11 +3722,12 @@ fn route(
             Method::Get,
             [crate::models::constants::model_update::INBOX_SEGMENT, crate::models::constants::model_update::MODEL_UPDATE_SEGMENT],
         ) => match crate::model_update::load_proposal(&app.state_dir) {
-            Some(proposal) => Reply::Json(HTTP_OK, serde_json::to_value(proposal)?),
-            None => err(
+            Ok(Some(proposal)) => Reply::Json(HTTP_OK, serde_json::to_value(proposal)?),
+            Ok(None) => err(
                 HTTP_NOT_FOUND,
                 crate::models::constants::model_update::NOT_FOUND_MESSAGE,
             ),
+            Err(error) => err(HTTP_INTERNAL_ERROR, error),
         },
         (
             Method::Post,

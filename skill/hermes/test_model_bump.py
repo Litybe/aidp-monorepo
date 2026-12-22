@@ -285,6 +285,54 @@ class ModelBumpTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(prop_path.read_text(encoding="utf-8"))["status"], "applied")
 
+    def test_build_prices_data_missing_cache_fields(self):
+        asset = self.root / "b4-asset.json"
+        user = self.root / "b4-user.json"
+        asset.write_text(
+            json.dumps({
+                "pricing_version": "2026-12-21",
+                "tiers": {
+                    "sonnet-5-6": {
+                        "input": 2.0,
+                        "output": 10.0,
+                        "cache_write_5m": 2.5,
+                        "cache_write_1h": 4.0,
+                        "cache_read": 0.1,
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        anthropic = {
+            "claude-sonnet-5-6": {"cost": {"input": 2.2, "output": 11.0}},
+            "claude-sonnet-5-8": {"cost": {"input": 4.0, "output": 20.0}},
+        }
+        google = {
+            "gemini-4-flash": {"cost": {"input": 1.0, "output": 5.0}},
+        }
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            data, missing, changed = mb.build_prices_data(
+                asset, user, ["claude-sonnet-5-6", "claude-sonnet-5-8", "gemini-4-flash"], anthropic, google
+            )
+        self.assertEqual(missing, [])
+        self.assertTrue(changed)
+        s56 = data["tiers"]["sonnet-5-6"]
+        self.assertEqual(s56["cache_write_5m"], 2.5)
+        self.assertEqual(s56["cache_read"], 0.1)
+        s58 = data["tiers"]["sonnet-5-8"]
+        self.assertEqual(s58["cache_write_5m"], 5.0)
+        self.assertEqual(s58["cache_read"], 0.0)
+        g4 = data["tiers"]["gemini-4-flash"]
+        self.assertEqual(g4["cache_write_5m"], 0.0)
+        self.assertEqual(g4["cache_read"], 0.0)
+        stderr = err.getvalue()
+        self.assertNotIn("claude-sonnet-5-6", stderr)
+        self.assertIn("cache_read absent pour claude-sonnet-5-8", stderr)
+        self.assertNotIn("cache_write absent pour claude-sonnet-5-8", stderr)
+        self.assertIn("cache_read absent pour gemini-4-flash", stderr)
+        self.assertIn("cache_write absent pour gemini-4-flash", stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
