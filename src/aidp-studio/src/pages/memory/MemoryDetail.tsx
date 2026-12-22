@@ -1,11 +1,10 @@
-import { INPUT } from '../../components/ui/classes'
+import { Button } from '../../components/ui/Button'
+import { Select, TextArea, TextInput } from '../../components/ui/Fields'
 import { useState } from 'react'
 import { ApiValidationError } from '../../api/send'
 import { MEMORY_KINDS, type Memory, type MemoryKind } from '../../api/types/memory'
 import { formatDateTime } from '../../lib/format'
 import { KIND_LABEL, STATUS_LABEL, useApprove, useArchive, useEditMemory, useMerge } from './queries'
-
-const BUTTON = 'rounded border border-line-strong px-2 py-1 text-xs hover:bg-raised disabled:opacity-50'
 
 function ErrorLine({ error }: { error: unknown }) {
   if (!(error instanceof Error)) return null
@@ -31,22 +30,22 @@ function EditForm({ memory, onDone }: { memory: Memory; onDone: () => void }) {
         edit.mutate({ id: memory.id, patch: { title, text, kind } }, { onSuccess: onDone })
       }}
     >
-      <input className={INPUT} value={title} onChange={(event) => setTitle(event.target.value)} aria-label="Titre" />
-      <select className={INPUT} value={kind} onChange={(event) => setKind(event.target.value as MemoryKind)} aria-label="Type">
+      <TextInput value={title} onChange={(event) => setTitle(event.target.value)} aria-label="Titre" />
+      <Select value={kind} onChange={(event) => setKind(event.target.value as MemoryKind)} aria-label="Type">
         {MEMORY_KINDS.map((value) => (
           <option key={value} value={value}>
             {KIND_LABEL[value]}
           </option>
         ))}
-      </select>
-      <textarea className={`${INPUT} min-h-24`} value={text} maxLength={600} onChange={(event) => setText(event.target.value)} aria-label="Texte" />
+      </Select>
+      <TextArea value={text} maxLength={600} onChange={(event) => setText(event.target.value)} aria-label="Texte" />
       <div className="flex gap-2">
-        <button type="submit" className="rounded bg-accent-strong px-3 py-1 text-xs font-medium text-white hover:bg-accent disabled:opacity-50" disabled={edit.isPending}>
+        <Button type="submit" variant="primary" disabled={edit.isPending}>
           Enregistrer
-        </button>
-        <button type="button" className={BUTTON} onClick={onDone}>
+        </Button>
+        <Button onClick={onDone}>
           Annuler
-        </button>
+        </Button>
       </div>
       <ErrorLine error={edit.error} />
     </form>
@@ -112,18 +111,18 @@ export function MemoryDetail({ memory }: { memory: Memory }) {
           </dl>
           <div className="flex flex-wrap items-center gap-2">
             {canApprove ? (
-              <button type="button" className="rounded-sm border border-accent bg-accent px-3 py-1 text-xs font-medium text-on-accent hover:brightness-105 disabled:opacity-40" disabled={approve.isPending} onClick={() => approve.mutate(memory.id)}>
+              <Button variant="primary" disabled={approve.isPending} onClick={() => approve.mutate(memory.id)}>
                 Approuver
-              </button>
+              </Button>
             ) : null}
             {canArchive ? (
-              <button type="button" className={BUTTON} disabled={archive.isPending} onClick={() => archive.mutate(memory.id)}>
+              <Button disabled={archive.isPending} onClick={() => archive.mutate(memory.id)}>
                 Archiver
-              </button>
+              </Button>
             ) : null}
-            <button type="button" className={BUTTON} onClick={() => setEditing(true)}>
+            <Button onClick={() => setEditing(true)}>
               Éditer
-            </button>
+            </Button>
           </div>
           <form
             className="flex flex-wrap items-center gap-2"
@@ -133,10 +132,10 @@ export function MemoryDetail({ memory }: { memory: Memory }) {
               if (into.trim() !== '') merge.mutate({ id: memory.id, into: into.trim() }, { onSuccess: () => setInto('') })
             }}
           >
-            <input className={`${INPUT} w-28`} value={into} onChange={(event) => setInto(event.target.value)} placeholder="M-12" aria-label="Fusionner dans" />
-            <button type="submit" className={BUTTON} disabled={merge.isPending || into.trim() === ''}>
+            <TextInput className="w-28" value={into} onChange={(event) => setInto(event.target.value)} placeholder="M-12" aria-label="Fusionner dans" />
+            <Button type="submit" disabled={merge.isPending || into.trim() === ''}>
               Fusionner
-            </button>
+            </Button>
           </form>
           <ErrorLine error={error} />
         </>

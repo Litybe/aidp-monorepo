@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import type { MemoryModel, MemoryModelState } from '../../api/types/memoryModel'
 import { Async } from '../../components/Async'
-import { BUTTON, BUTTON_PRIMARY, type Tone } from '../../components/ui/classes'
+import { Button } from '../../components/ui/Button'
+import type { Tone } from '../../components/ui/classes'
 import { Card } from '../../components/ui/Card'
 import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
@@ -43,9 +44,9 @@ function InstallHelp({ path }: { path: string }) {
       <p className="text-ink-soft">Le modèle n'est pas installé. Tant qu'il manque, la recherche se rabat sur BM25 et le glossaire.</p>
       <div className="flex items-center gap-2">
         <code className="min-w-0 flex-1 overflow-x-auto rounded-md border border-line bg-canvas px-2 py-1.5 font-mono text-ink">{command}</code>
-        <button type="button" className={BUTTON} onClick={() => void copy()}>
+        <Button onClick={() => void copy()}>
           {copied ? 'Copié' : 'Copier'}
-        </button>
+        </Button>
       </div>
     </div>
   )
@@ -63,16 +64,16 @@ function Controls({ model }: { model: MemoryModel }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={BUTTON_PRIMARY} disabled={running || loading || !model.installed} onClick={() => start.mutate()}>
+        <Button variant="primary" disabled={running || loading || !model.installed} onClick={() => start.mutate()}>
           Démarrer
-        </button>
-        <button type="button" className={BUTTON} disabled={model.state === 'stopped' || stop.isPending} onClick={() => stop.mutate()}>
+        </Button>
+        <Button disabled={model.state === 'stopped' || stop.isPending} onClick={() => stop.mutate()}>
           Arrêter
-        </button>
+        </Button>
         {running && pending > 0 ? (
-          <button type="button" className={BUTTON} disabled={embed.isPending} onClick={() => embed.mutate()}>
+          <Button disabled={embed.isPending} onClick={() => embed.mutate()}>
             Vectoriser les chunks en attente
-          </button>
+          </Button>
         ) : null}
         <label className="ml-auto flex items-center gap-2 text-xs text-ink-soft">
           <input type="checkbox" checked={model.autostart} disabled={autostart.isPending} onChange={(event) => autostart.mutate(event.target.checked)} />

@@ -1,5 +1,7 @@
 import { PageHeader } from '../../components/ui/PageHeader'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { Button } from '../../components/ui/Button'
+import { Select, TextInput } from '../../components/ui/Fields'
+import { CARD, H2 } from '../../components/ui/classes'
 import { memo, useState, type FormEvent } from 'react'
 import { MEMORY_KINDS, MEMORY_STATUSES } from '../../api/types/memory'
 import { Async } from '../../components/Async'
@@ -23,17 +25,17 @@ const SearchCard = memo(function SearchCard() {
     <section className={CARD} aria-label="Recherche RAG">
       <h2 className={H2}>Recherche dans le corpus</h2>
       <form onSubmit={submit} className="mb-2 flex flex-wrap gap-2">
-        <input className={`${INPUT} min-w-64 flex-1`} value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Requête" placeholder="vitesse du Rigidbody2D" />
-        <select className={INPUT} value={source} onChange={(event) => setSource(event.target.value)} aria-label="Source">
+        <TextInput className="min-w-64 flex-1" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Requête" placeholder="vitesse du Rigidbody2D" />
+        <Select value={source} onChange={(event) => setSource(event.target.value)} aria-label="Source">
           {SOURCES.map((value) => (
             <option key={value} value={value}>
               {value === '' ? 'toutes les sources' : value}
             </option>
           ))}
-        </select>
-        <button type="submit" className="rounded bg-accent-strong px-3 py-1.5 font-medium text-white hover:bg-accent">
+        </Select>
+        <Button type="submit" variant="primary" className="h-auto">
           Chercher
-        </button>
+        </Button>
       </form>
       {submitted === '' ? null : (
         <Async query={search} what="Recherche RAG">
@@ -64,9 +66,9 @@ function ReindexButton() {
   const result = reindex.data
   return (
     <span className="flex items-center gap-2 text-xs">
-      <button type="button" className="rounded border border-line-strong px-2 py-1 hover:bg-raised disabled:opacity-50" disabled={reindex.isPending} onClick={() => reindex.mutate()}>
+      <Button disabled={reindex.isPending} onClick={() => reindex.mutate()}>
         Réindexer
-      </button>
+      </Button>
       {reindex.isPending ? <span className="text-ink-muted">indexation…</span> : null}
       {result ? (
         <span className="text-ok">
@@ -103,26 +105,26 @@ export default function MemoryPage() {
           setQ(draft.trim())
         }}
       >
-        <select className={INPUT} value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Statut">
+        <Select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Statut">
           <option value="">tous les statuts</option>
           {MEMORY_STATUSES.map((value) => (
             <option key={value} value={value}>
               {STATUS_LABEL[value]}
             </option>
           ))}
-        </select>
-        <select className={INPUT} value={kind} onChange={(event) => setKind(event.target.value)} aria-label="Type">
+        </Select>
+        <Select value={kind} onChange={(event) => setKind(event.target.value)} aria-label="Type">
           <option value="">tous les types</option>
           {MEMORY_KINDS.map((value) => (
             <option key={value} value={value}>
               {KIND_LABEL[value]}
             </option>
           ))}
-        </select>
-        <input className={`${INPUT} min-w-48`} value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Filtrer" placeholder="texte, titre, tag" />
-        <button type="submit" className="rounded border border-line-strong px-3 py-1 hover:bg-raised">
+        </Select>
+        <TextInput className="min-w-48" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Filtrer" placeholder="texte, titre, tag" />
+        <Button type="submit" className="h-auto">
           Filtrer
-        </button>
+        </Button>
       </form>
       <Async query={query} what="Gestionnaire de mémoire">
         {(memories) => {
