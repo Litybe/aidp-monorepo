@@ -1,6 +1,7 @@
 //! Antigravity CLI provider: command-line construction and stream-json events over a [`ProcessRunner`].
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -12,7 +13,7 @@ use aidp_agents::{
 };
 use aidp_core::process_runner::ProcessRunner;
 
-use crate::antigravity_catalog::{antigravity_catalog, launch_slug};
+use crate::antigravity_catalog::{antigravity_catalog, launch_slug, list_models};
 use crate::antigravity_launch::{unenforced_restrictions, validate_launch};
 use crate::antigravity_program::antigravity_program;
 use crate::models::constants::antigravity_launch::{
@@ -40,6 +41,8 @@ impl AntigravityProvider {
             entry: entry.clone(),
             startup_timeout: STARTUP_TIMEOUT,
             inactivity_timeout: INACTIVITY_TIMEOUT,
+            listed_models: Arc::default(),
+            listing_started: Arc::default(),
         }
     }
 
@@ -103,8 +106,21 @@ impl AgentProvider for AntigravityProvider {
         is_reserved_env(name)
     }
 
+    /// The catalog with what `agy models` printed; the first call starts that run in the background.
     fn models(&self) -> Vec<ModelChoice> {
-        antigravity_catalog(&self.entry)
+        if !self.listing_started.swap(true, Ordering::SeqCst) {
+            if let (Ok(program), Ok(env)) = (self.executable(), self.provider_env()) {
+                let listed = Arc::clone(&self.listed_models);
+                let env: Vec<(String, String)> = env.into_iter().collect();
+                std::thread::spawn(move || {
+                    if let Some(models) = list_models(&program, &env) {
+                        *aidp_core::sync::lock(&listed) = models;
+                    }
+                });
+            }
+        }
+        let listed = aidp_core::sync::lock(&self.listed_models).clone();
+        antigravity_catalog(&self.entry, &listed)
     }
 
     fn launched_model(&self, model: Option<&str>, effort: Option<&str>) -> Option<String> {

@@ -11,11 +11,47 @@ export interface FlowDecision {
   itemId: string | null
 }
 
+export interface ModelUpdatePrice {
+  input: number
+  output: number
+}
+
+export interface ModelUpdateChange {
+  old: string
+  new: string
+  provider: string
+  oldPrice?: ModelUpdatePrice | null
+  newPrice?: ModelUpdatePrice | null
+  releaseDate?: string | null
+}
+
+export interface ModelUpdateCodename {
+  id: string
+  series: string
+  provider: string
+  price?: ModelUpdatePrice | null
+  releaseDate?: string | null
+  replaceable: string[]
+}
+
+export type ModelUpdateStatus = 'pending' | 'applying' | 'applied' | 'ignored' | 'failed'
+
+export interface ModelUpdateProposal {
+  id: string
+  createdAt: string
+  updatedAt: string
+  status: ModelUpdateStatus
+  message?: string | null
+  changes: ModelUpdateChange[]
+  codenames: ModelUpdateCodename[]
+}
+
 export interface InboxGroups {
   merges: FlowDecision[]
   budget: FlowDecision[]
   decisions: FlowDecision[]
   questions: InboxEntry[]
+  modelUpdates: InboxEntry[]
   others: InboxEntry[]
   blocked: Ticket[]
 }

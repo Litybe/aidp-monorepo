@@ -137,7 +137,7 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
             let tier_key = a
                 .model
                 .as_deref()
-                .map_or(crate::cost::ModelTier::Unknown.as_str(), |model| {
+                .map_or(crate::models::constants::cost::UNKNOWN_TIER, |model| {
                     ports.prices.tier_key(model)
                 });
             let cost_here = ports.prices.cost_usd(tier_key, &a.usage, None);
