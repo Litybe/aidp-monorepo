@@ -1,7 +1,9 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useState } from 'react'
 import { Async } from '../../components/Async'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
-import { BUTTON, BUTTON_PRIMARY, CARD, H2, INPUT, SELECT } from '../../components/ui/classes'
+import { CARD, H2, INPUT } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
 import { FileTree } from './FileTree'
 import type { PaletteReport, SpritePalette } from './inspectTypes'
@@ -51,9 +53,9 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-ink-muted">Sources détectées :</span>
             {report.palette_sources.map((source) => (
-              <button key={source.path} type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} aria-pressed={applied.file === source.path} onClick={() => onApply({ palette: '', file: source.path, tolerance })}>
+              <Button key={source.path} size="sm" aria-pressed={applied.file === source.path} onClick={() => onApply({ palette: '', file: source.path, tolerance })}>
                 {source.name} ({source.color_count})
-              </button>
+              </Button>
             ))}
           </div>
         ) : null}
@@ -63,12 +65,12 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
         <textarea className={`${INPUT} h-20 font-mono text-xs`} aria-label="Palette canonique" placeholder="#111111, #ffffff, ..." value={text} onChange={(e) => setText(e.target.value)} />
         {parsed.invalid.length > 0 ? <p role="alert" className="text-xs text-err">Couleurs invalides : {parsed.invalid.join(', ')}</p> : null}
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={() => setText(report.dominant_colors.slice(0, TOP_USED).map((c) => c.hex).join(', '))}>Utiliser top 16 dominantes</button>
+          <Button size="sm" onClick={() => setText(report.dominant_colors.slice(0, TOP_USED).map((c) => c.hex).join(', '))}>Utiliser top 16 dominantes</Button>
           <label className="flex items-center gap-2">
             Tolérance RGB (0-32) : {tolerance}
             <input type="range" min={0} max={32} value={tolerance} onChange={(e) => setTolerance(Number(e.target.value))} />
           </label>
-          <button type="button" className={`${BUTTON_PRIMARY} px-3 py-1 text-xs`} onClick={analyse}>Analyser</button>
+          <Button variant="primary" size="sm" onClick={analyse}>Analyser</Button>
         </div>
       </section>
       <div className="grid gap-3 @sm:grid-cols-2 @3xl:grid-cols-4">
@@ -80,11 +82,11 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
       <section className={CARD} aria-label="Sprites">
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-semibold">Sprites ({filteredCount ?? shown.length})</h2>
-          <select className={`${SELECT} py-0.5 text-xs`} aria-label="Filtrer les sprites" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
+          <Select className="py-0.5 text-xs" aria-label="Filtrer les sprites" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
             <option value="all">Tous</option>
             <option value="alpha">Alpha partiel</option>
             <option value="off">Hors-palette</option>
-          </select>
+          </Select>
         </div>
         <FileTree
           items={shown}

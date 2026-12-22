@@ -1,9 +1,10 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useProviders } from '../../api/f1queries'
 import { useProjects } from '../../api/queries'
 import { useDaemonTerminals } from '../../api/terminals'
 import { useCurrentProject } from '../../components/ProjectSelector'
-import { BUTTON, BUTTON_PRIMARY, SELECT } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
@@ -27,14 +28,14 @@ function TabButton({ tab, active }: { tab: DeskTab; active: boolean }) {
   const frame = useTabFrame(tab.id)
   return (
     <span className={`flex items-center gap-1 rounded-sm border px-2 py-1 text-xs ${active ? 'border-accent-strong bg-accent-soft text-ink' : 'border-line bg-card text-ink-muted'}`}>
-      <button type="button" className="max-w-48 truncate" onClick={() => setActive(tab.id)} title={tab.cwd}>
+      <Button variant="bare" className="max-w-48 truncate" onClick={() => setActive(tab.id)} title={tab.cwd}>
         <Icon name={tab.kind === 'shell' ? 'terminal' : 'sparkles'} size={12} className="mr-1 inline" />
         {frame?.title || tab.title}
         {frame?.dead ? ' (terminé)' : ''}
-      </button>
+      </Button>
       {tab.remoteId ? (
-        <button
-          type="button"
+        <Button
+          variant="bare"
           aria-label={`Ouvrir ${tab.title} dans une nouvelle fenêtre`}
           title="Ouvrir dans une nouvelle fenêtre"
           onClick={() => {
@@ -43,16 +44,16 @@ function TabButton({ tab, active }: { tab: DeskTab; active: boolean }) {
           }}
         >
           <Icon name="external" size={12} />
-        </button>
+        </Button>
       ) : null}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         aria-label={tab.kind === 'shell' ? `Fermer ${tab.title}` : `Détacher ${tab.title} (la session continue)`}
         title={tab.kind === 'shell' ? 'Fermer le shell' : 'Détacher (la session continue)'}
         onClick={() => void closeTab(tab.id, false)}
       >
         <Icon name="x" size={12} />
-      </button>
+      </Button>
     </span>
   )
 }
@@ -82,15 +83,15 @@ export default function TerminalsPage() {
       <PageHeader title="Terminaux" subtitle={cwd ? `Nouveau shell dans ${cwd}` : 'Aucun projet : le shell démarre dans le dossier courant'}>
         <div role="group" aria-label="Disposition" className="flex gap-1">
           {LAYOUTS.map((l) => (
-            <button key={l.id} type="button" aria-pressed={layout === l.id} className={`${BUTTON} px-2 py-1 text-xs aria-pressed:border-accent-strong aria-pressed:text-ink`} onClick={() => setLayout(l.id)}>
+            <Button key={l.id} aria-pressed={layout === l.id} size="sm" className="aria-pressed:border-accent-strong aria-pressed:text-ink" onClick={() => setLayout(l.id)}>
               {l.label}
-            </button>
+            </Button>
           ))}
         </div>
         {attachable.length > 0 ? (
-          <select
+          <Select
             aria-label="Attacher une session"
-            className={`${SELECT} text-xs`}
+            className="text-xs"
             value=""
             onChange={(e) => {
               const t = attachable.find((x) => x.id === e.target.value)
@@ -103,23 +104,23 @@ export default function TerminalsPage() {
                 {t.title}
               </option>
             ))}
-          </select>
+          </Select>
         ) : null}
-        <button type="button" className={`${BUTTON_PRIMARY} px-3 py-1 text-xs`} onClick={() => void openShell(cwd)}>
+        <Button variant="primary" size="sm" onClick={() => void openShell(cwd)}>
           <Icon name="plus" size={14} /> Nouveau shell
-        </button>
+        </Button>
         {pickable.length > 0 ? (
           <span className="flex gap-1">
-            <select aria-label="Fournisseur de la session" className={`${SELECT} text-xs`} value={provider} onChange={(e) => setProviderId(e.target.value)}>
+            <Select aria-label="Fournisseur de la session" className="text-xs" value={provider} onChange={(e) => setProviderId(e.target.value)}>
               {pickable.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.id}
                 </option>
               ))}
-            </select>
-            <button type="button" className={`${BUTTON} px-3 py-1 text-xs`} onClick={() => void openSession({ cwd, title: provider, kind: 'claude', provider }, provider).catch((e: unknown) => showToast(e instanceof Error ? e.message : String(e)))}>
+            </Select>
+            <Button size="sm" onClick={() => void openSession({ cwd, title: provider, kind: 'claude', provider }, provider).catch((e: unknown) => showToast(e instanceof Error ? e.message : String(e)))}>
               <Icon name="sparkles" size={14} /> Nouvelle session agent
-            </button>
+            </Button>
           </span>
         ) : null}
       </PageHeader>

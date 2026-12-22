@@ -1,6 +1,8 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useMemo, useState } from 'react'
 import { Async } from '../../components/Async'
-import { BUTTON, CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2, INPUT } from '../../components/ui/classes'
 import { borderPoint, conditionLabel, fitBounds, graphRects, initialValues, settle } from './animatorSim'
 import type { SimValues } from './animatorSim'
 import { AgentRefActions } from './AgentRefActions'
@@ -112,9 +114,9 @@ function SimPanel({ detail, layer, sim }: { detail: AnimatorDetail; layer: Anima
             ) : null}
             {p.kind === 'trigger' ? (
               <>
-                <button type="button" className={`${BUTTON} px-2 py-0.5`} onClick={() => sim.apply({ ...sim.values, [p.name]: true })}>
+                <Button className="px-2" onClick={() => sim.apply({ ...sim.values, [p.name]: true })}>
                   Fire
-                </button>
+                </Button>
                 {sim.values[p.name] ? <span className="text-amber-500">armé</span> : null}
               </>
             ) : null}
@@ -122,12 +124,12 @@ function SimPanel({ detail, layer, sim }: { detail: AnimatorDetail; layer: Anima
         ))}
       </ul>
       <div className="flex gap-2">
-        <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={() => sim.apply(sim.values, true)}>
+        <Button size="sm" onClick={() => sim.apply(sim.values, true)}>
           Fin de clip
-        </button>
-        <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={sim.reset}>
+        </Button>
+        <Button size="sm" onClick={sim.reset}>
           Reset
-        </button>
+        </Button>
       </div>
     </section>
   )
@@ -204,11 +206,11 @@ export function UnityAnimatorDetail({ path }: { path: string }) {
           <section className="flex min-w-0 flex-col gap-3" aria-label={`Animator ${detail.name}`}>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className={H2}>{detail.name || detail.path}</h2>
-              <select className={`${INPUT} py-0.5 text-xs`} aria-label="Layer" value={layerIndex} onChange={(e) => setLayerIndex(Number(e.target.value))}>
+              <Select className="py-0.5 text-xs" aria-label="Layer" value={layerIndex} onChange={(e) => setLayerIndex(Number(e.target.value))}>
                 {detail.layers.map((l, i) => (
                   <option key={l.name} value={i}>{l.name}</option>
                 ))}
-              </select>
+              </Select>
               <AgentRefActions reference={{ path: detail.path, guid: detail.guid, detail: `${detail.issues.length} issue(s)`, command: `aidp unity animator --project . --path ${detail.path}` }} />
             </div>
             {layer ? <LayerView key={`${detail.path}:${layer.name}`} detail={detail} layer={layer} /> : <p className="text-sm text-ink-muted">Aucun layer.</p>}

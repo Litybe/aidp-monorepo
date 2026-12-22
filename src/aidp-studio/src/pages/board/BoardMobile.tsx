@@ -1,3 +1,5 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
@@ -40,7 +42,6 @@ const PILL_OFF = 'border-line-strong bg-card text-ink-muted'
 const PILL_ON = 'border-accent bg-raised font-semibold text-ink'
 const ROUTES: readonly (TicketRoute | '')[] = ['', 'code', 'art', 'map', 'doc', 'audio']
 const TOUCH = 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-sm px-2 text-sm'
-const PRIMARY = `${TOUCH} border border-accent bg-accent font-medium text-on-accent`
 
 /** Primary action of a state, shown on the card: Merger (two taps), or Remettre prête when blocked. */
 function PrimaryAction({ ticket }: { ticket: Ticket }) {
@@ -55,22 +56,22 @@ function PrimaryAction({ ticket }: { ticket: Ticket }) {
   )
   if (column === 'merge' && flow?.stepId) {
     return (
-      <button
-        type="button"
-        className={PRIMARY}
+      <Button
+        variant="primary"
+        className="min-h-11 min-w-11 shrink-0"
         disabled={merge.feedback.pending}
         onBlur={() => setConfirming(false)}
         onClick={() => (confirming ? merge.run() : setConfirming(true))}
       >
         {confirming ? 'Confirmer ?' : 'Merger'}
-      </button>
+      </Button>
     )
   }
   if (column === 'blocked' || column === 'triage') {
     return (
-      <button type="button" className={PRIMARY} disabled={retry.feedback.pending} onClick={() => retry.run()}>
+      <Button variant="primary" className="min-h-11 min-w-11 shrink-0" disabled={retry.feedback.pending} onClick={() => retry.run()}>
         Remettre prête
-      </button>
+      </Button>
     )
   }
   return null
@@ -98,14 +99,14 @@ const MobileCard = memo(function MobileCard({ ticket, onMenu }: { ticket: Ticket
         </span>
       </Link>
       <PrimaryAction ticket={ticket} />
-      <button
-        type="button"
+      <Button
+        variant="bare"
         className={`${TOUCH} text-ink-muted`}
         aria-label={`Actions ${ticketNumber(ticket)}`}
         onClick={() => onMenu(ticket)}
       >
         ⋯
-      </button>
+      </Button>
     </article>
   )
 })
@@ -161,15 +162,15 @@ function FiltersSheet({ filters, options, onChange, onClose }: FiltersSheetProps
           Route
           <div className="flex flex-wrap gap-2">
             {ROUTES.map((route) => (
-              <button
+              <Button
+                variant="bare"
                 key={route || 'all'}
-                type="button"
                 aria-pressed={filters.route === route}
                 className={`${PILL} ${filters.route === route ? PILL_ON : PILL_OFF}`}
                 onClick={() => onChange({ route })}
               >
                 {route ? ROUTE_ICON[route].label : 'Tout'}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -185,37 +186,36 @@ function FiltersSheet({ filters, options, onChange, onClose }: FiltersSheetProps
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Milestone
-          <select className={FIELD} value={filters.milestone} onChange={(event) => onChange({ milestone: event.target.value })}>
+          <Select className={FIELD} value={filters.milestone} onChange={(event) => onChange({ milestone: event.target.value })}>
             <option value="">Tous les milestones</option>
             {options.milestones.map((title) => (
               <option key={title} value={title}>
                 {title}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Label
-          <select className={FIELD} value={filters.label} onChange={(event) => onChange({ label: event.target.value })}>
+          <Select className={FIELD} value={filters.label} onChange={(event) => onChange({ label: event.target.value })}>
             <option value="">Tous les labels</option>
             {options.labels.map((label) => (
               <option key={label} value={label}>
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <div className="flex gap-2">
-          <button
-            type="button"
-            className="flex-1 rounded border border-line-strong text-ink-soft"
+          <Button
+            className="flex-1"
             onClick={() => onChange({ route: '', milestone: '', label: '', query: '' })}
           >
             Effacer
-          </button>
-          <button type="button" className="min-h-11 flex-1 rounded-sm border border-accent bg-accent font-medium text-on-accent" onClick={onClose}>
+          </Button>
+          <Button variant="primary" className="min-h-11 flex-1" onClick={onClose}>
             Voir les tickets
-          </button>
+          </Button>
         </div>
       </div>
     </BottomSheet>
@@ -259,24 +259,24 @@ export default function BoardMobile() {
       <div className="-mx-3 -mt-3 flex shrink-0 items-center gap-1 border-b border-line bg-canvas px-3 py-1.5">
         <div className={`min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] ${view === 'kanban' ? 'flex' : 'hidden'}`} role="group" aria-label="État">
           {shown.map((state) => (
-            <button
+            <Button
+              variant="bare"
               key={state.id}
               ref={state.id === active ? activePill : undefined}
-              type="button"
               aria-pressed={state.id === active}
               className={`${PILL} ${state.id === active ? PILL_ON : PILL_OFF}`}
               onClick={() => chooseState(state.id)}
             >
               {state.label} <span className="tabular-nums">{grouped[state.id].length}</span>
-            </button>
+            </Button>
           ))}
         </div>
-        <button type="button" className={`${PILL} ${filterCount ? PILL_ON : PILL_OFF}`} onClick={() => setSheet('filters')}>
+        <Button variant="bare" className={`${PILL} ${filterCount ? PILL_ON : PILL_OFF}`} onClick={() => setSheet('filters')}>
           Filtres{filterCount ? ` ${filterCount}` : ''}
-        </button>
-        <button type="button" className={`${TOUCH} text-ink-soft`} aria-label="Actions du board" onClick={() => setSheet('menu')}>
+        </Button>
+        <Button variant="bare" className={`${TOUCH} text-ink-soft`} aria-label="Actions du board" onClick={() => setSheet('menu')}>
           ⋯
-        </button>
+        </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <ViewSwitch value={view} onChange={setView} />

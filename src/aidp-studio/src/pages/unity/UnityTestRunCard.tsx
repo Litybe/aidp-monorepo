@@ -1,6 +1,7 @@
+import { Button } from '../../components/ui/Button'
 import { memo, useState } from 'react'
 import { StatusDot } from '../../components/StatusDot'
-import { BUTTON, CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2, INPUT } from '../../components/ui/classes'
 import { ApiError } from '../../api/client'
 import { useUnityTestRun } from './queries'
 import { testRunSummary, type TestMode } from './testRun'
@@ -33,9 +34,9 @@ export const UnityTestRunCard = memo(function UnityTestRunCard() {
           onChange={(e) => setFilter(e.target.value)}
         />
         {MODES.map((m) => (
-          <button key={m.id} type="button" className={BUTTON} disabled={running} onClick={() => start.mutate({ mode: m.id, filter })}>
+          <Button key={m.id} disabled={running} onClick={() => start.mutate({ mode: m.id, filter })}>
             {m.label}
-          </button>
+          </Button>
         ))}
       </div>
       {locked ? (

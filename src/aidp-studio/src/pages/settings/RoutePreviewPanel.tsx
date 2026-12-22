@@ -1,9 +1,11 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { tierLabel } from '../../api/types/settings'
 import { useState, type FormEvent } from 'react'
 import { PROVIDER_KINDS, PROVIDER_ROLES, type ProviderSettings } from '../../api/types/providers'
 import { H3 } from '../../components/ui/classes'
 import { Pill } from '../../components/ui/Pill'
-import { BTN, Errors, FIELD, SELECT_FIELD } from './providersParts'
+import { Errors, FIELD, SELECT_FIELD, TOUCH } from './providersParts'
 import { previewBody, type PreviewDraft } from './providersDraft'
 import { useRoutePreview } from './queries'
 
@@ -31,35 +33,35 @@ export function RoutePreviewPanel({ settings }: { settings: ProviderSettings }) 
       <div className="grid gap-3 md:grid-cols-3">
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Rôle
-          <select className={SELECT_FIELD} value={draft.role} onChange={(event) => set({ role: event.target.value })}>
+          <Select className={SELECT_FIELD} value={draft.role} onChange={(event) => set({ role: event.target.value })}>
             <option value="">(aucun)</option>
             {PROVIDER_ROLES.map((role) => (
               <option key={role} value={role}>
                 {role}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Tier
-          <select className={SELECT_FIELD} value={draft.model} onChange={(event) => set({ model: event.target.value })}>
+          <Select className={SELECT_FIELD} value={draft.model} onChange={(event) => set({ model: event.target.value })}>
             {settings.tiers.map((tier) => (
               <option key={tier} value={tier}>
                 {tierLabel(tier)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Nature
-          <select className={SELECT_FIELD} value={draft.kind} onChange={(event) => set({ kind: event.target.value })}>
+          <Select className={SELECT_FIELD} value={draft.kind} onChange={(event) => set({ kind: event.target.value })}>
             <option value="">(aucune)</option>
             {PROVIDER_KINDS.map((kind) => (
               <option key={kind} value={kind}>
                 {kind}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Template
@@ -75,9 +77,9 @@ export function RoutePreviewPanel({ settings }: { settings: ProviderSettings }) 
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" className={BTN} disabled={preview.isPending || draft.model === ''}>
+        <Button type="submit" className={TOUCH} disabled={preview.isPending || draft.model === ''}>
           Tester
-        </button>
+        </Button>
         {preview.error instanceof Error ? <Errors messages={[preview.error.message]} /> : null}
       </div>
       {result ? (

@@ -1,8 +1,8 @@
+import { Select } from '../../components/ui/Fields'
 import { useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import type { Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
-import { SELECT } from '../../components/ui/classes'
 import { forceTargetsFor, ticketNumber, type ForceTarget } from './columns'
 
 const FORCE_REASON = 'forcée depuis le front'
@@ -17,9 +17,9 @@ export function ForceMove({ ticket }: { ticket: Ticket }) {
   const chosen = options.find((option) => option.id === target)
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
-      <select
+      <Select
         aria-label={`Forcer ${ticketNumber(ticket)} vers`}
-        className={`${SELECT} py-1 text-xs max-sm:min-h-10`}
+        className="py-1 text-xs max-sm:min-h-10"
         value={target}
         onChange={(event) => setTarget(event.target.value as ForceTarget | '')}
       >
@@ -29,7 +29,7 @@ export function ForceMove({ ticket }: { ticket: Ticket }) {
             {option.label}
           </option>
         ))}
-      </select>
+      </Select>
       {chosen ? (
         <ActionButton
           label="Forcer"

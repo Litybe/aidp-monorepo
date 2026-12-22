@@ -1,7 +1,8 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useCallback, useState, type ComponentType } from 'react'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { SELECT } from '../../components/ui/classes'
 import { AdvancedSection } from './AdvancedSection'
 import { GeneralSection } from './GeneralSection'
 import { ModelsSection } from './ModelsSection'
@@ -57,25 +58,25 @@ export default function SettingsPage() {
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:gap-6">
         <label className="md:hidden">
           <span className="sr-only">Section des réglages</span>
-          <select className={`${SELECT} min-h-11 w-full`} value={current.id} onChange={(event) => select(event.target.value)}>
+          <Select className="min-h-11 w-full" value={current.id} onChange={(event) => select(event.target.value)}>
             {SECTIONS.map((section) => (
               <option key={section.id} value={section.id}>
                 {section.label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <nav aria-label="Sections des réglages" className="hidden w-44 shrink-0 flex-col gap-0.5 md:sticky md:top-4 md:flex">
           {SECTIONS.map((section) => (
-            <button
+            <Button
+              variant="bare"
               key={section.id}
-              type="button"
               aria-current={section.id === current.id ? 'page' : undefined}
               onClick={() => select(section.id)}
               className={`rounded-sm px-3 py-1.5 text-left text-[13px] ${section.id === current.id ? 'bg-raised font-semibold text-ink' : 'text-ink-muted hover:bg-card hover:text-ink'}`}
             >
               {section.label}
-            </button>
+            </Button>
           ))}
         </nav>
         <div className="min-w-0 flex-1">

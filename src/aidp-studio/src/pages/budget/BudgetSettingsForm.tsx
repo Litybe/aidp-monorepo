@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { INPUT as BASE_INPUT } from '../../components/ui/classes'
 import { useState, type FormEvent } from 'react'
 import { fieldErrors } from '../../api/send'
@@ -184,9 +185,9 @@ export function BudgetSettingsForm({ settings }: { settings: BudgetSettings }) {
         <Errors messages={errors('dispatcher.stop_at_7d_percent')} />
       </label>
       <div className="flex items-center gap-3">
-        <button type="submit" className="rounded bg-accent-strong px-3 py-1.5 font-medium text-white hover:bg-accent disabled:opacity-50" disabled={save.isPending}>
+        <Button type="submit" variant="primary" className="disabled:opacity-50" disabled={save.isPending}>
           Enregistrer
-        </button>
+        </Button>
         <SaveStatus error={save.error} saved={save.data} />
       </div>
     </form>

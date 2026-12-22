@@ -1,6 +1,7 @@
+import { Button } from '../../components/ui/Button'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Async } from '../../components/Async'
-import { BUTTON, BUTTON_PRIMARY, CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2, INPUT } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
 import { FileTree } from './FileTree'
 import type { PrefabDetail, PrefabField, PrefabGizmo2D, PrefabNode, PrefabSummary } from './inspectTypes'
@@ -145,9 +146,9 @@ function GizmoCanvas({ detail, selected, onSelect }: { detail: PrefabDetail; sel
             {layer}
           </label>
         ))}
-        <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={() => setView(fitView(detail.gizmos))}>
+        <Button size="sm" onClick={() => setView(fitView(detail.gizmos))}>
           Recentrer
-        </button>
+        </Button>
       </div>
       <canvas
         ref={canvasRef}
@@ -188,10 +189,10 @@ function Tree({ nodes, selected, onSelect }: { nodes: PrefabNode[]; selected: st
   const byId = useMemo(() => new Map(nodes.map((node) => [node.file_id, node])), [nodes])
   const render = (node: PrefabNode, depth: number): React.ReactNode => (
     <li key={node.file_id}>
-      <button type="button" aria-current={node.file_id === selected} style={{ paddingLeft: depth * 12 + 4 }} className="flex w-full items-center gap-1 rounded py-0.5 text-left text-xs hover:bg-raised aria-[current=true]:bg-raised" onClick={() => onSelect(node.file_id)}>
+      <Button variant="bare" aria-current={node.file_id === selected} style={{ paddingLeft: depth * 12 + 4 }} className="flex w-full items-center gap-1 rounded py-0.5 text-left text-xs hover:bg-raised aria-[current=true]:bg-raised" onClick={() => onSelect(node.file_id)}>
         <span className={node.active ? '' : 'text-ink-faint line-through'}>{node.name || '(sans nom)'}</span>
         {node.components.some((component) => component.missing_script) ? badge('script manquant', 'text-err') : null}
-      </button>
+      </Button>
       {node.children_ids.length > 0 ? <ul>{node.children_ids.map((id) => byId.get(id)).filter((child): child is PrefabNode => child !== undefined).map((child) => render(child, depth + 1))}</ul> : null}
     </li>
   )
@@ -308,12 +309,12 @@ function PrefabView({ detail }: { detail: PrefabDetail }) {
           <section className={`${CARD} flex flex-col gap-2`} aria-label="Patch">
             <h2 className={H2}>Patch ({patches.length})</h2>
             <div className="flex gap-2">
-              <button type="button" className={BUTTON} disabled={patches.length === 0 || patch.isPending} onClick={() => run(true)}>
+              <Button disabled={patches.length === 0 || patch.isPending} onClick={() => run(true)}>
                 Prévisualiser diff
-              </button>
-              <button type="button" className={BUTTON_PRIMARY} disabled={patches.length === 0 || patch.isPending} onClick={() => run(false)}>
+              </Button>
+              <Button variant="primary" disabled={patches.length === 0 || patch.isPending} onClick={() => run(false)}>
                 Appliquer patch
-              </button>
+              </Button>
             </div>
             {patch.isError ? <p role="alert" className="text-xs text-err">{patch.error.message}</p> : null}
             {diff !== null ? (
