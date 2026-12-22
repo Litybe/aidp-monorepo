@@ -27,25 +27,23 @@ export const TOUCH_LINK = 'pointer-coarse:inline-flex pointer-coarse:min-h-11 po
 /** A small badge without background or border (glyph + label, Direction C). */
 export const PILL = 'inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap'
 
-export type Tone = 'ok' | 'warn' | 'danger' | 'muted' | 'accent' | 'violet'
+export type Tone = 'ok' | 'warn' | 'danger' | 'muted' | 'accent'
 
 /** Text colour per tone: no pastel pill fills. */
 export const PILL_TONE: Record<Tone, string> = {
   ok: 'text-ok',
-  warn: 'text-accent',
+  warn: 'text-warn',
   danger: 'text-err',
   muted: 'text-ink-muted',
   accent: 'text-accent',
-  violet: 'text-[#9a7fd6]',
 }
 
 export const DOT_TONE: Record<Tone, string> = {
   ok: 'bg-ok',
-  warn: 'bg-accent',
+  warn: 'bg-warn',
   danger: 'bg-err',
   muted: 'bg-ink-faint',
   accent: 'bg-accent',
-  violet: 'bg-[#9a7fd6]',
 }
 
 /** A square icon link; an icon button is `<Button variant="icon">`. */

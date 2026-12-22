@@ -111,7 +111,7 @@ function Timeline({ detail, time, duration, onSeek, onPickEvent }: { detail: Ani
       <input type="range" aria-label="Scrubber" min={0} max={Math.max(duration, 0.001)} step={0.001} value={Math.min(time, duration)} onChange={(event) => onSeek(Number(event.target.value))} />
       <div className="relative h-5 rounded bg-raised" aria-label="Événements">
         {detail.events.map((event, index) => (
-          <Button variant="bare" key={index} title={event.function_name} style={{ left: percent(event.time) }} className="absolute top-0 h-5 w-2 -translate-x-1/2 rounded-sm bg-amber-500" onClick={() => onPickEvent(index)} />
+          <Button variant="bare" key={index} title={event.function_name} style={{ left: percent(event.time) }} className="absolute top-0 h-5 w-2 -translate-x-1/2 rounded-sm bg-warn" onClick={() => onPickEvent(index)} />
         ))}
       </div>
       {detail.collider_curves.map((curve) => {

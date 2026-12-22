@@ -1,9 +1,9 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { Menu, MenuItem, MenuSeparator } from '../../components/ui/Menu'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { IS_DESK } from '../../api/base'
-import { INPUT } from '../../components/ui/classes'
 import { revealInExplorer } from '../../desk/native'
 import { copyText } from '../../lib/clipboard'
 import { showToast } from '../../lib/toast'
@@ -411,10 +411,10 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
     <div className="flex min-w-0 flex-col gap-2" onKeyDown={handleContainerKeyDown}>
       <div className="flex flex-wrap items-center gap-1.5">
         {searchPlaceholder !== undefined ? (
-          <input
+          <TextInput
             ref={searchRef}
             type="search"
-            className={`${INPUT} min-w-0 flex-1 py-1 text-xs`}
+            className="min-w-0 flex-1 py-1 text-xs"
             aria-label={searchAriaLabel}
             placeholder={searchPlaceholder}
             value={search}

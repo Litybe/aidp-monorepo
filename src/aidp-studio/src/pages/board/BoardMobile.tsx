@@ -1,5 +1,5 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
@@ -176,7 +176,7 @@ function FiltersSheet({ filters, options, onChange, onClose }: FiltersSheetProps
         </div>
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Recherche
-          <input
+          <TextInput
             type="search"
             className={FIELD}
             value={filters.query}

@@ -218,9 +218,3 @@ export function assetStem(path: string): string {
   return dot > 0 ? name.slice(0, dot) : name
 }
 
-/** `12 345` bytes -> `12,1 Ko`. */
-export function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} Mo`
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} Ko`
-  return `${bytes} o`
-}

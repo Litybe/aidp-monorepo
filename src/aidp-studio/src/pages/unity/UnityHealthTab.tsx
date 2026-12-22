@@ -1,11 +1,12 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { useMemo, useState } from 'react'
 import { Async } from '../../components/Async'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions, depsCommand } from './AgentRefActions'
 import type { HealthIssue, IssueKind, IssueSeverity, UnityHealthReport } from './inspectTypes'
-import { formatBytes, useUnityDeps, useUnityHealth } from './queries'
+import { useUnityDeps, useUnityHealth } from './queries'
+import { formatBytes } from '../../lib/format'
 
 const KIND_LABELS: Record<IssueKind, string> = {
   missing_script: 'Script manquant',
@@ -14,7 +15,7 @@ const KIND_LABELS: Record<IssueKind, string> = {
   audio_import: 'Import audio',
   unused_asset: 'Asset orphelin',
 }
-const SEVERITY_TONE: Record<IssueSeverity, string> = { error: 'text-err', warning: 'text-amber-500', info: 'text-ink-muted' }
+const SEVERITY_TONE: Record<IssueSeverity, string> = { error: 'text-err', warning: 'text-warn', info: 'text-ink-muted' }
 
 function Kpi({ label, value, tone = '' }: { label: string; value: string | number; tone?: string }) {
   return (
@@ -121,7 +122,7 @@ function HealthReport({ report }: { report: UnityHealthReport }) {
       <div className="grid grid-cols-2 gap-3 @lg:grid-cols-4">
         <Kpi label="Total assets" value={report.total_assets} />
         <Kpi label="Erreurs" value={report.summary.errors} tone={report.summary.errors ? 'text-err' : ''} />
-        <Kpi label="Warnings" value={report.summary.warnings} tone={report.summary.warnings ? 'text-amber-500' : ''} />
+        <Kpi label="Warnings" value={report.summary.warnings} tone={report.summary.warnings ? 'text-warn' : ''} />
         <Kpi label={`Orphelins (${report.summary.unused_total})`} value={formatBytes(report.summary.unused_bytes)} />
       </div>
       <div className="flex flex-wrap gap-2">
@@ -139,7 +140,7 @@ function HealthReport({ report }: { report: UnityHealthReport }) {
             </option>
           ))}
         </Select>
-        <input className={`${INPUT} min-w-48 flex-1`} aria-label="Recherche" placeholder="Rechercher un asset ou un message" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <TextInput className="min-w-48 flex-1" aria-label="Recherche" placeholder="Rechercher un asset ou un message" value={search} onChange={(event) => setSearch(event.target.value)} />
       </div>
       <div className="grid gap-4 @3xl:grid-cols-[2fr_1fr]">
         <section className={`${CARD} overflow-x-auto`} aria-label="Problèmes">

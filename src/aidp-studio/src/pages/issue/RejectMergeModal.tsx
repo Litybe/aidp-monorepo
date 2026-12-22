@@ -1,3 +1,4 @@
+import { TextArea } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -6,7 +7,6 @@ import { apiPost, routes } from '../../api/actions'
 import { queryKeys, useProjects } from '../../api/queries'
 import type { FlowRun, Project, Ticket, TicketPr } from '../../api/types'
 import { Modal } from '../../components/run/Modal'
-import { INPUT } from '../../components/ui/classes'
 import { openSessionInWorkspace } from '../sessions/sessionMeta'
 import { buildRows, parseCriteria } from './merge/criteria'
 import { useCriteriaResults } from './merge/queries'
@@ -237,14 +237,14 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, resume = false,
       >
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Ce qui ne va pas</span>
-          <textarea
+          <TextArea
             required
             rows={4}
             value={reason}
             disabled={pending || (rejected && !resume)}
             onChange={(event) => setReason(event.target.value)}
             placeholder="Décris ce qui doit être corrigé sur la PR…"
-            className={`${INPUT} w-full`}
+            className="w-full"
           />
         </label>
         {rejectError ? <p className="text-xs text-err" role="alert">{rejectError}</p> : null}

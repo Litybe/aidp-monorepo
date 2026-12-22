@@ -1,8 +1,8 @@
+import { formatDuration } from './format'
 import type { DispatcherBudget, RateLimitSnapshot } from '../api/types'
 import {
   computeGauge,
   DEFAULT_LIMITS,
-  formatCountdown,
   gaugeInputs,
   isExpired,
   resetLabel,
@@ -79,10 +79,10 @@ describe('computeGauge', () => {
 
 describe('reset countdown', () => {
   it('formats with minute granularity', () => {
-    expect(formatCountdown(30_000)).toBe('< 1 min')
-    expect(formatCountdown(14 * MINUTE + 59_000)).toBe('14 min')
-    expect(formatCountdown(2 * HOUR + 5 * MINUTE)).toBe('2 h 05')
-    expect(formatCountdown(3 * 24 * HOUR + 4 * HOUR + 10 * MINUTE)).toBe('3 j 4 h')
+    expect(formatDuration(30_000)).toBe('< 1 min')
+    expect(formatDuration(14 * MINUTE + 59_000)).toBe('14 min')
+    expect(formatDuration(2 * HOUR + 5 * MINUTE)).toBe('2 h 05')
+    expect(formatDuration(3 * 24 * HOUR + 4 * HOUR + 10 * MINUTE)).toBe('3 j 4 h')
   })
 
   it('labels the reset from the clock', () => {

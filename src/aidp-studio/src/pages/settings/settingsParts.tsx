@@ -1,3 +1,4 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react'
 import type { SaveFlags } from '../../api/types/budget'
@@ -102,7 +103,7 @@ export function NumberField({ id, value, onChange, min, max, integer = false, di
     if (text.trim() === '' || Number(text) !== value) setText(String(value))
   }
   return (
-    <input
+    <TextInput
       id={id}
       aria-label={label}
       className={`${FIELD} md:max-w-48`}

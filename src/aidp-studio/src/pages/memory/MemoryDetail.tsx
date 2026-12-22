@@ -38,7 +38,7 @@ function EditForm({ memory, onDone }: { memory: Memory; onDone: () => void }) {
           </option>
         ))}
       </Select>
-      <TextArea value={text} maxLength={600} onChange={(event) => setText(event.target.value)} aria-label="Texte" />
+      <TextArea className="min-h-24" value={text} maxLength={600} onChange={(event) => setText(event.target.value)} aria-label="Texte" />
       <div className="flex gap-2">
         <Button type="submit" variant="primary" disabled={edit.isPending}>
           Enregistrer

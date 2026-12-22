@@ -1,12 +1,11 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { useState } from 'react'
 import { useTicketPr } from '../../api/f1queries'
 import { recordFlowToggle } from '../../api/flowUndo'
 import { apiPost, gateDecision, routes, stepChoices, takesVerdict, useApiAction } from '../../api/actions'
 import type { FlowRun, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
-import { INPUT } from '../../components/ui/classes'
 import { ticketNumber } from '../board/columns'
 import { resolveRejectPr } from './RejectMergeModal'
 import { useRecovery } from './Unblock'
@@ -35,9 +34,9 @@ function ManualForm({ flowKey }: { flowKey: string }) {
         <option value="action">Action</option>
         <option value="pipeline">Pipeline</option>
       </Select>
-      <input
+      <TextInput
         aria-label="Nom de l'action ou du pipeline"
-        className={`${INPUT} py-1 text-xs`}
+        className="py-1 text-xs"
         value={name}
         onChange={(event) => setName(event.target.value)}
         placeholder="ex. fix-review"
