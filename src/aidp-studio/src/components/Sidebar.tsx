@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
@@ -83,9 +84,9 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
       <div className="px-0.5 pb-1 text-[10px] uppercase text-ink-faint">Couleur</div>
       <div className="flex flex-wrap gap-1.5">
         {Object.entries(SESSION_COLORS).map(([name, hex]) => (
-          <button
+          <Button
+            variant="bare"
             key={name}
-            type="button"
             aria-label={`Couleur ${name}`}
             aria-pressed={appearance.color === name}
             onClick={() => apply({ ...appearance, color: appearance.color === name ? undefined : name })}
@@ -97,21 +98,21 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
       <div className="px-0.5 pt-2 pb-1 text-[10px] uppercase text-ink-faint">Icône</div>
       <div className="flex flex-wrap gap-1">
         {SESSION_ICONS.map((name) => (
-          <button
+          <Button
             key={name}
-            type="button"
             aria-label={`Icône ${name}`}
             aria-pressed={appearance.icon === name}
             onClick={() => apply({ ...appearance, icon: appearance.icon === name ? undefined : name })}
-            className={`grid size-7 place-items-center rounded-sm text-ink-muted hover:bg-raised hover:text-ink ${appearance.icon === name ? 'bg-raised text-ink' : ''}`}
+            variant="icon"
+            className={appearance.icon === name ? 'bg-raised text-ink' : ''}
           >
             <Icon name={name} size={14} />
-          </button>
+          </Button>
         ))}
       </div>
-      <button type="button" onClick={() => apply({})} className="mt-2 w-full rounded-sm px-1 py-1 text-left text-xs text-ink-faint hover:bg-raised hover:text-ink">
+      <Button variant="bare" onClick={() => apply({})} className="mt-2 w-full rounded-sm px-1 py-1 text-left text-xs text-ink-faint hover:bg-raised hover:text-ink">
         Réinitialiser
-      </button>
+      </Button>
     </div>
   )
 }
@@ -120,7 +121,6 @@ function AppearancePopover({ id, scope = 'session', sessionIds, onClose }: { id:
 function SessionMenu({ onClose, onRename, onAppearance, onArchive, onDelete }: { onClose: () => void; onRename?: (() => void) | undefined; onAppearance: () => void; onArchive: () => void; onDelete: () => void }) {
   const { ref: placeRef, rootRef: root, style: placement } = useAnchoredPlacement()
   useDismiss(root, true, onClose)
-  const item = 'block w-full rounded-sm px-2 py-1 text-left text-xs hover:bg-raised'
   const run = (action: () => void) => () => {
     onClose()
     action()
@@ -128,19 +128,19 @@ function SessionMenu({ onClose, onRename, onAppearance, onArchive, onDelete }: {
   return (
     <div ref={placeRef} role="menu" aria-label="Actions de la session" style={placement} className="z-40 w-40 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
       {onRename ? (
-        <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onRename)}>
+        <Button role="menuitem" variant="menu" onClick={run(onRename)}>
           Renommer
-        </button>
+        </Button>
       ) : null}
-      <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onAppearance)}>
+      <Button role="menuitem" variant="menu" onClick={run(onAppearance)}>
         Apparence
-      </button>
-      <button type="button" role="menuitem" className={`${item} text-ink`} onClick={run(onArchive)}>
+      </Button>
+      <Button role="menuitem" variant="menu" onClick={run(onArchive)}>
         Archiver
-      </button>
-      <button type="button" role="menuitem" className={`${item} text-err`} onClick={run(onDelete)}>
+      </Button>
+      <Button role="menuitem" variant="menu" className="text-err" onClick={run(onDelete)}>
         Supprimer
-      </button>
+      </Button>
     </div>
   )
 }
@@ -332,23 +332,23 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
           style={tint ? { color: tint } : undefined}
           className={`group/project mt-1 flex h-6 items-center gap-1 px-1 text-[13.5px] font-semibold ${tint ? '' : 'text-ink-faint hover:text-ink'} ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
         >
-          <button type="button" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+          <Button variant="bare" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
             <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={12} className="shrink-0 not-italic" />
             {glyph}
             <span className="truncate">{label}</span>
             <span className="font-sans text-[11px] not-italic tabular-nums">{count}</span>
-          </button>
+          </Button>
           {actions || onAppearance || onAdd ? (
             <span className="flex opacity-0 group-hover/project:opacity-100 focus-within:opacity-100">
               {onAdd ? (
-                <button type="button" aria-label={`Nouvelle conversation dans ${label}`} title="Nouvelle conversation" onClick={onAdd} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink">
+                <Button aria-label={`Nouvelle conversation dans ${label}`} title="Nouvelle conversation" onClick={onAdd} variant="icon" size="xs" className="not-italic">
                   <Icon name="plus" size={11} />
-                </button>
+                </Button>
               ) : null}
               {onAppearance ? (
-                <button type="button" aria-label={`Apparence du projet ${label}`} title="Apparence" onClick={onAppearance} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink">
+                <Button aria-label={`Apparence du projet ${label}`} title="Apparence" onClick={onAppearance} variant="icon" size="xs" className="not-italic">
                   <Icon name="art" size={11} />
-                </button>
+                </Button>
               ) : null}
               {actions}
             </span>
@@ -520,8 +520,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             if (item.kind === 'chat') setMenuFor(item.id)
           }}
         >
-          <button
-            type="button"
+          <Button
+            variant="bare"
             title={title}
             aria-label={title}
             aria-current={isCurrent ? 'true' : undefined}
@@ -531,7 +531,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             style={tint ? { boxShadow: `inset 2px 0 0 ${tint}` } : undefined}
           >
             {glyph}
-          </button>
+          </Button>
           <SubagentBadge count={subagents} corner />
           {menuFor === item.id ? (
             <SessionMenu
@@ -573,8 +573,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         hideHover()
         if (item.kind === 'chat') setMenuFor(item.id)
       }}>
-        <button
-          type="button"
+        <Button
+          variant="bare"
           title={title}
           aria-current={isCurrent ? 'true' : undefined}
           onClick={(event) => openItem(item.id, event)}
@@ -610,16 +610,17 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               </span>
             </span>
           </span>
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           aria-label={`Actions de ${title}`}
           title="Actions"
           onClick={() => setMenuFor(menuFor === item.id ? null : item.id)}
-          className="absolute top-1 right-1 grid size-5 place-items-center rounded-sm text-ink-faint opacity-0 hover:bg-raised hover:text-ink focus:opacity-100 group-hover/row:opacity-100"
+          variant="icon"
+          size="xs"
+          className="absolute top-1 right-1 opacity-0 focus:opacity-100 group-hover/row:opacity-100"
         >
           <Icon name="dots" size={12} />
-        </button>
+        </Button>
         {menuFor === item.id ? (
           <SessionMenu
             onClose={() => setMenuFor(null)}
@@ -648,9 +649,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       const isCurrent = pathname === '/sessions' && ws.activeId === tabId
       if (collapsed) {
         return (
-          <button
+          <Button
+            variant="bare"
             key={tabId}
-            type="button"
             title={term.title}
             aria-label={term.title}
             aria-current={isCurrent ? 'true' : undefined}
@@ -658,13 +659,13 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             className={`flex h-[30px] w-10 items-center justify-center rounded-sm hover:bg-card pointer-coarse:w-11 pointer-coarse:min-h-11 ${isCurrent ? 'bg-raised' : ''}`}
           >
             <Icon name="terminal" size={12} className="text-ink-muted" />
-          </button>
+          </Button>
         )
       }
       return (
-        <button
+        <Button
+          variant="bare"
           key={tabId}
-          type="button"
           title={term.title}
           aria-current={isCurrent ? 'true' : undefined}
           onClick={() => openItem(tabId)}
@@ -680,16 +681,16 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               <span className="ml-auto shrink-0">{term.startedAt ? <ShortAge ms={Date.parse(term.startedAt)} /> : ''}</span>
             </span>
           </span>
-        </button>
+        </Button>
       )
   }
 
   const renderExternal = (p: ProviderSession) => {
         const label = p.firstPrompt || p.id
         return (
-          <button
+          <Button
+            variant="bare"
             key={`${p.provider}:${p.id}`}
-            type="button"
             title={label}
             disabled={resume.isPending}
             onClick={() => resume.mutate(p)}
@@ -705,7 +706,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                 <span className="ml-auto shrink-0"><ShortAge ms={Date.parse(p.modified)} /></span>
               </span>
             </span>
-          </button>
+          </Button>
         )
   }
 
@@ -760,16 +761,16 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <>
             <span className="font-pixel text-sm font-medium tracking-[0.04em] text-ink">AIDP</span>
             <span className="flex-1" />
-            <button
-              type="button"
+            <Button
               onClick={toggle}
               aria-pressed={collapsed}
               aria-label="Replier la navigation"
               title="Replier la navigation"
-              className="grid size-6 place-items-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink"
+              variant="icon"
+              size="sm"
             >
               <Icon name="panel" size={14} />
-            </button>
+            </Button>
           </>
         )}
       </div>
@@ -781,8 +782,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       )}
 
       <div className={`flex items-center gap-1 ${collapsed ? 'mt-2 flex-col' : ''}`}>
-        <button
-          type="button"
+        <Button
+          variant="bare"
           className={`flex h-7 items-center gap-2 rounded-sm border border-line text-ink-faint hover:border-line-strong hover:text-ink-muted ${collapsed ? 'w-10 justify-center px-0 pointer-coarse:w-11 pointer-coarse:min-h-11' : 'min-w-0 flex-1 px-2'}`}
           onClick={onSearch}
           title="Rechercher ou agir (Ctrl K)"
@@ -795,7 +796,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               <kbd aria-hidden="true">Ctrl K</kbd>
             </>
           )}
-        </button>
+        </Button>
         <Link
           to="/search"
           title="Recherche plein texte des sessions (Ctrl Maj F)"
@@ -821,8 +822,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         >
           <Icon name="plus" size={14} />
         </Link>
-        <button
-          type="button"
+        <Button
+          variant="bare"
           aria-expanded={moreOpen}
           aria-controls="sidebar-more"
           onClick={() => setMoreOpen((value) => !value)}
@@ -832,7 +833,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         >
           <Icon name={collapsed ? 'dots' : moreOpen ? 'chevronDown' : 'chevronRight'} size={16} className="text-ink-faint" />
           {collapsed ? null : <span className="truncate">Plus d'options</span>}
-        </button>
+        </Button>
         {moreOpen ? (
           <ul id="sidebar-more" className="flex flex-col">
             {SIDEBAR_MORE_ITEMS.map((item) => (
@@ -908,12 +909,12 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                       popover: appearanceFor === section.key ? <AppearancePopover id={section.key.slice(8)} scope="project" sessionIds={section.items.map((item) => item.id)} onClose={() => setAppearanceFor(null)} /> : null,
                       actions: (
                         <>
-                          <button type="button" aria-label={`Monter le projet ${section.label}`} disabled={index === 0} onClick={() => setProjectOrder(shiftProject(projectIds, section.key.slice(8), -1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
+                          <Button aria-label={`Monter le projet ${section.label}`} disabled={index === 0} onClick={() => setProjectOrder(shiftProject(projectIds, section.key.slice(8), -1))} variant="icon" size="xs" className="not-italic disabled:opacity-30">
                             <Icon name="arrowUp" size={11} />
-                          </button>
-                          <button type="button" aria-label={`Descendre le projet ${section.label}`} disabled={index === shownSections.length - 1} onClick={() => setProjectOrder(shiftProject(projectIds, section.key.slice(8), 1))} className="grid size-5 place-items-center rounded-sm not-italic hover:bg-raised hover:text-ink disabled:opacity-30">
+                          </Button>
+                          <Button aria-label={`Descendre le projet ${section.label}`} disabled={index === shownSections.length - 1} onClick={() => setProjectOrder(shiftProject(projectIds, section.key.slice(8), 1))} variant="icon" size="xs" className="not-italic disabled:opacity-30">
                             <Icon name="arrowUp" size={11} className="rotate-180" />
-                          </button>
+                          </Button>
                         </>
                       ),
                     }
@@ -934,8 +935,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
 
       <div className={`mt-1.5 flex flex-col gap-0.5 border-t border-dotted border-line-strong pt-1.5 text-xs ${collapsed ? 'items-center' : ''}`}>
         {collapsed ? (
-          <button
-            type="button"
+          <Button
+            variant="bare"
             className="flex h-[30px] w-10 items-center justify-center rounded-sm text-ink-faint hover:bg-card hover:text-ink pointer-coarse:w-11 pointer-coarse:min-h-11"
             onClick={toggle}
             aria-pressed={collapsed}
@@ -943,7 +944,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             title="Déplier la navigation"
           >
             <Icon name="panel" size={15} />
-          </button>
+          </Button>
         ) : (
           <DaemonIndicator className="h-6 px-2 text-xs" />
         )}

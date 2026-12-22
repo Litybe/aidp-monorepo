@@ -1,7 +1,8 @@
+import { Button } from '../../components/ui/Button'
 import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useSessionFileText } from '../../api/f1queries'
 import { OpenLocalFileContext, SessionIdContext } from '../issue/markdown'
-import { CARD_ACTION, CARD_BODY, ChatCard } from './ChatCard'
+import { CARD_BODY, ChatCard } from './ChatCard'
 
 const HTML_FILE = /\.(html|htm)$/i
 const MIN_H = 40
@@ -46,7 +47,7 @@ export function InlinePreview({ file }: { file: string }) {
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [widgetId])
-  const openBtn = open ? <button type="button" className={CARD_ACTION} onClick={() => open(file)}>{sessionId && HTML_FILE.test(file) ? 'Panneau' : 'Ouvrir'}</button> : null
+  const openBtn = open ? <Button size="sm" onClick={() => open(file)}>{sessionId && HTML_FILE.test(file) ? 'Panneau' : 'Ouvrir'}</Button> : null
   if (!sessionId || !HTML_FILE.test(file)) {
     return <ChatCard family="file" icon="doc" title={name} hint={file} meta="Fichier" actions={openBtn} />
   }
@@ -60,7 +61,7 @@ export function InlinePreview({ file }: { file: string }) {
       actions={
         <>
           {(['preview', 'source'] as const).map((id) => (
-            <button key={id} type="button" aria-pressed={view === id} className={CARD_ACTION} onClick={() => setView(id)}>{id === 'preview' ? 'Aperçu' : 'Source'}</button>
+            <Button key={id} aria-pressed={view === id} size="sm" onClick={() => setView(id)}>{id === 'preview' ? 'Aperçu' : 'Source'}</Button>
           ))}
           {openBtn}
         </>

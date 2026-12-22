@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { type ReactNode, useEffect, useRef } from 'react'
 
 interface BottomSheetProps {
@@ -38,9 +39,9 @@ export function BottomSheet({ title, onClose, children }: BottomSheetProps) {
       >
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-ink">{title}</h2>
-          <button type="button" className="rounded px-3 text-ink-soft hover:bg-raised" onClick={onClose}>
+          <Button variant="bare" className="rounded px-3 text-ink-soft hover:bg-raised" onClick={onClose}>
             Fermer
-          </button>
+          </Button>
         </div>
         {children}
       </div>

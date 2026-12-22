@@ -1,7 +1,8 @@
+import { Button } from '../../components/ui/Button'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Icon } from '../../components/ui/Icon'
 import { SessionBrowserContext } from '../issue/markdown'
-import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, ChatCard, folderOf } from './ChatCard'
+import { CARD_BODY, ChatCard, folderOf } from './ChatCard'
 
 const MIN_H = 40
 const MAX_H = 1200
@@ -42,14 +43,14 @@ export function LocalViewCard({ path }: { path: string }) {
       actions={
         <>
           {url === null ? (
-            <button type="button" className={CARD_ACTION_PRIMARY} onClick={show}>Afficher ici</button>
+            <Button variant="soft" size="sm" onClick={show}>Afficher ici</Button>
           ) : (
-            <button type="button" className={CARD_ACTION} onClick={() => setUrl(null)}>Replier</button>
+            <Button size="sm" onClick={() => setUrl(null)}>Replier</Button>
           )}
-          <button type="button" className={CARD_ACTION} aria-label="Ouvrir dans le navigateur" title="Ouvrir dans le navigateur" onClick={() => browser.open(path)}>
+          <Button size="sm" aria-label="Ouvrir dans le navigateur" title="Ouvrir dans le navigateur" onClick={() => browser.open(path)}>
             Ouvrir
             <Icon name="external" size={12} />
-          </button>
+          </Button>
         </>
       }
     >

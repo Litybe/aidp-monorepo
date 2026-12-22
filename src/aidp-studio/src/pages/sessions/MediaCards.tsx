@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useContext, useRef, useState } from 'react'
 import { downloadAuthUrl, sessionFileUrl } from '../../api/actions'
 import { IS_DESK } from '../../api/base'
@@ -5,7 +6,7 @@ import { useAuthMediaUrl } from '../../components/useAuthMediaUrl'
 import { Icon } from '../../components/ui/Icon'
 import { openLocalFile, revealInExplorer } from '../../desk/native'
 import { OpenLocalFileContext } from '../issue/markdown'
-import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, CARD_TOOL, ChatCard, folderOf } from './ChatCard'
+import { CARD_BODY, ChatCard, folderOf } from './ChatCard'
 
 const SPEEDS = [1, 1.25, 1.5, 2] as const
 const AUDIO_POS_KEY = 'aidp:audio-pos:'
@@ -29,9 +30,9 @@ const kindMeta = (kind: string, path: string): string => {
 
 function DownloadButton({ sessionId, path }: { sessionId: string; path: string }) {
   return (
-    <button type="button" className={CARD_TOOL} aria-label="Télécharger" title="Télécharger" onClick={() => void downloadAuthUrl(sessionFileUrl(sessionId, path, { download: true }), baseName(path))}>
+    <Button variant="icon" className="size-8" aria-label="Télécharger" title="Télécharger" onClick={() => void downloadAuthUrl(sessionFileUrl(sessionId, path, { download: true }), baseName(path))}>
       <Icon name="download" size={16} />
-    </button>
+    </Button>
   )
 }
 
@@ -63,9 +64,9 @@ export function AudioCard({ sessionId, path }: { sessionId: string; path: string
         ) : null}
         <div role="group" aria-label="Vitesse" className="grid max-w-sm grid-cols-4 overflow-hidden rounded-sm border border-line-strong">
           {SPEEDS.map((value) => (
-            <button key={value} type="button" aria-pressed={speed === value} className={SPEED} onClick={() => pick(value)}>
+            <Button variant="bare" key={value} aria-pressed={speed === value} className={SPEED} onClick={() => pick(value)}>
               {`${value}×`}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -78,9 +79,9 @@ export function VideoCard({ sessionId, path }: { sessionId: string; path: string
   const src = useAuthMediaUrl(sessionFileUrl(sessionId, path))
   const [failed, setFailed] = useState(false)
   const open = IS_DESK ? (
-    <button type="button" className={CARD_ACTION} onClick={() => void openLocalFile(path).catch(() => undefined)}>
+    <Button size="sm" onClick={() => void openLocalFile(path).catch(() => undefined)}>
       Ouvrir
-    </button>
+    </Button>
   ) : null
   return (
     <ChatCard
@@ -110,14 +111,14 @@ export function FileCard({ sessionId, path, isDir = false }: { sessionId: string
   const actions = (
     <>
       {!isDir && preview ? (
-        <button type="button" className={CARD_ACTION_PRIMARY} onClick={() => preview(path)}>
+        <Button variant="soft" size="sm" onClick={() => preview(path)}>
           Aperçu
-        </button>
+        </Button>
       ) : null}
       {IS_DESK ? (
-        <button type="button" className={CARD_ACTION} onClick={() => void revealInExplorer(path).catch(() => undefined)}>
+        <Button size="sm" onClick={() => void revealInExplorer(path).catch(() => undefined)}>
           Révéler
-        </button>
+        </Button>
       ) : null}
     </>
   )

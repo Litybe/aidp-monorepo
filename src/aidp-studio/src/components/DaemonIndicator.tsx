@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { apiBase } from '../api/base'
 import { useConnection } from '../realtime/context'
 import type { ConnectionPhase, ConnectionState } from '../realtime/events'
@@ -33,15 +34,15 @@ function UpdateCheck() {
   else if (check.error) label = `Échec : ${check.error.message}`
   else if (check.isSuccess && status && !status.available && status.state === 'idle') label = 'À jour'
   return (
-    <button
-      type="button"
+    <Button
+      variant="bare"
       className={`truncate text-left text-[11px] hover:text-ink ${check.error ? 'text-err' : 'text-ink-faint'}`}
       disabled={searching}
       data-testid="update-check"
       onClick={() => check.mutate()}
     >
       {label}
-    </button>
+    </Button>
   )
 }
 

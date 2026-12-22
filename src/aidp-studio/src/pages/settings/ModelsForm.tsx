@@ -1,9 +1,9 @@
+import { Select } from '../../components/ui/Fields'
 import { useState, type FormEvent } from 'react'
 import { fieldErrors } from '../../api/send'
 import { ROUTES } from '../../api/types/budget'
 import { MODEL_IDS, STAGE_IDS, tierLabel, type ModelPolicy, type ModelsSettings } from '../../api/types/settings'
 import { formatTokens } from '../../components/BarChart'
-import { SELECT } from '../../components/ui/classes'
 import { useSaveModels } from './queries'
 import { SectionFooter, useReportDirty } from './settingsParts'
 
@@ -90,8 +90,8 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
                   const errors = fieldErrors(save.error, `models.${route}.${stage}`)
                   return (
                     <td key={route} className="pr-2 py-0.5">
-                      <select
-                        className={`${SELECT} py-0.5 text-xs`}
+                      <Select
+                        className="py-0.5 text-xs"
                         aria-label={`${route} ${stage}`}
                         aria-invalid={errors.length > 0}
                         title={errors.join(' ; ')}
@@ -107,7 +107,7 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
                             {tierLabel(model)}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                       {errors.length > 0 ? (
                         <span role="alert" className="ml-1 text-err">
                           {errors.join(' ; ')}

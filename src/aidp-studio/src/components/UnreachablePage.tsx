@@ -1,8 +1,8 @@
+import { Button } from './ui/Button'
 import { markUnauthorized } from '../api/auth'
 import { getServerUrl, IS_ANDROID } from '../api/base'
 import { useConnection, useRealtime, useTicker } from '../realtime/context'
 import type { ConnectionState } from '../realtime/events'
-import { BUTTON, BUTTON_PRIMARY } from './ui/classes'
 import { Icon } from './ui/Icon'
 
 const selectNextRetry = (state: ConnectionState) => state.nextRetryAt
@@ -45,14 +45,14 @@ export function UnreachablePage() {
       <p className="mt-3 text-ink-faint">
         {seconds === null ? "Nouvel essai au retour sur l'onglet." : `Nouvel essai dans ${seconds} s`} (tentative {attempts}).
       </p>
-      <button type="button" className={`${BUTTON_PRIMARY} mt-4`} onClick={() => stream.retryNow()}>
+      <Button variant="primary" className="mt-4" onClick={() => stream.retryNow()}>
         <Icon name="refresh" size={14} />
         Réessayer maintenant
-      </button>
+      </Button>
       {IS_ANDROID ? (
-        <button type="button" className={`${BUTTON} ml-2 mt-4`} onClick={markUnauthorized}>
+        <Button className="ml-2 mt-4" onClick={markUnauthorized}>
           Changer l&apos;adresse du daemon
-        </button>
+        </Button>
       ) : null}
     </section>
   )

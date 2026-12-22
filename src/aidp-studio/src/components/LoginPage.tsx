@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { useState, type FormEvent } from 'react'
 import { notifyServerChange, setToken } from '../api/auth'
 import { getServerUrl, IS_ANDROID, normalizeServerUrl, setServerUrl } from '../api/base'
@@ -57,9 +58,9 @@ export function LoginPage() {
           <input type="checkbox" className="size-5" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
           Se souvenir sur cet appareil
         </label>
-        <button type="submit" className="min-h-11 rounded-sm bg-accent px-4 font-semibold text-on-accent hover:brightness-105">
+        <Button type="submit" variant="primary" className="min-h-11">
           Se connecter
-        </button>
+        </Button>
       </form>
     </div>
   )

@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -13,7 +14,7 @@ import type { AskQuestion, SessionInfo, StreamLine, ToolCall } from '../../api/t
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { Modal } from '../../components/run/Modal'
 import { IN_APP_BROWSER_SCOPE, isApk, setInAppBrowser } from '../../desk/native'
-import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
+import { BUTTON, BUTTON_ICON } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { isLocalPath, Markdown, OpenLocalFileContext, RunCommandContext, SessionBrowserContext, SessionIdContext, type SessionBrowser } from '../issue/markdown'
@@ -259,15 +260,14 @@ function SessionComposer({ sessionId, status, locked, fixedModel, agent, model, 
               {model && !currentChoice ? <span className="truncate">{model}</span> : null}
             </span>
             {replyable && canCompact ? (
-              <button
-                type="button"
-                className={`${SBTN_SECONDARY} h-6 px-2 font-mono text-[11px] pointer-coarse:h-11`}
+              <Button
+                size="xs" className="font-mono pointer-coarse:h-11"
                 title="Compacter le contexte de la session"
                 disabled={reply.feedback.pending}
                 onClick={() => reply.run({ text: '/compact' })}
               >
                 /compact
-              </button>
+              </Button>
             ) : null}
             <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint @max-[56rem]:hidden pointer-coarse:hidden">
               <span><kbd>⏎</kbd> envoyer</span>
@@ -344,17 +344,17 @@ function RewindModal({
         ) : null}
         <FeedbackLine feedback={rewind.feedback} />
         <div className="flex justify-end gap-2">
-          <button type="button" className={`${BUTTON} min-h-11`} onClick={onClose}>
+          <Button className="min-h-11" onClick={onClose}>
             Annuler
-          </button>
-          <button
-            type="button"
-            className={`${BUTTON_PRIMARY} min-h-11`}
+          </Button>
+          <Button
+            variant="primary"
+            className="min-h-11"
             disabled={!info.canRewind || rewind.feedback.pending}
             onClick={() => rewind.run(mode)}
           >
             {rewind.feedback.pending ? 'Restauration…' : 'Rembobiner le worktree'}
-          </button>
+          </Button>
         </div>
       </div>
     </Modal>
@@ -554,7 +554,7 @@ export function SessionConversation({
       ) : (
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
         {compact ? null : (
-          <Link to="/sessions" className={`${SBTN_ICON} -ml-1`} aria-label="Retour aux sessions" title="Retour aux sessions">
+          <Link to="/sessions" className={`${BUTTON_ICON} -ml-1`} aria-label="Retour aux sessions" title="Retour aux sessions">
             <Icon name="chevronLeft" size={16} />
           </Link>
         )}
@@ -578,9 +578,9 @@ export function SessionConversation({
         <SessionStateLabel status={session.status} />
         {compact ? null : <SidePanelToggle open={panelOpen} onToggle={togglePanel} />}
         {!isLive(session.status) && isResumable(session) ? (
-          <button type="button" className={SBTN_ICON} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run(session)}>
+          <Button variant="icon" aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run(session)}>
             <Icon name="play" size={16} />
-          </button>
+          </Button>
         ) : null}
         {isCancellable(session.status) ? (
           <ActionButton
@@ -595,9 +595,9 @@ export function SessionConversation({
           />
         ) : null}
         {onClose ? (
-          <button type="button" className={SBTN_ICON} aria-label="Fermer le panneau de session" title="Fermer" onClick={onClose}>
+          <Button variant="icon" aria-label="Fermer le panneau de session" title="Fermer" onClick={onClose}>
             <Icon name="x" size={16} />
-          </button>
+          </Button>
         ) : null}
       </header>
       )}
@@ -634,12 +634,12 @@ export function SessionConversation({
         <div className={`${COLUMN} pt-4 pb-8 max-md:pt-2 max-md:pb-4`}>
           {grouped.roots.some((line) => line.kind === 'tool') ? (
             <div role="group" aria-label="Affichage des outils" className="mb-3 flex flex-wrap items-center gap-1 text-xs">
-              <button type="button" aria-pressed={prefs.hideCodeDiffs} className={`rounded-sm border border-line px-1.5 py-0.5 pointer-coarse:min-h-11 ${prefs.hideCodeDiffs ? 'text-accent' : 'text-ink-muted hover:text-ink'}`} onClick={() => setHideCodeDiffs(!prefs.hideCodeDiffs)}>
+              <Button aria-pressed={prefs.hideCodeDiffs} className={prefs.hideCodeDiffs ? 'text-accent' : 'text-ink-muted hover:text-ink'} onClick={() => setHideCodeDiffs(!prefs.hideCodeDiffs)}>
                 {prefs.hideCodeDiffs ? 'Diffs masqués' : 'Masquer les diffs'}
-              </button>
-              <button type="button" aria-pressed={prefs.hideToolProgress} className={`rounded-sm border border-line px-1.5 py-0.5 pointer-coarse:min-h-11 ${prefs.hideToolProgress ? 'text-accent' : 'text-ink-muted hover:text-ink'}`} onClick={() => setHideToolProgress(!prefs.hideToolProgress)}>
+              </Button>
+              <Button aria-pressed={prefs.hideToolProgress} className={prefs.hideToolProgress ? 'text-accent' : 'text-ink-muted hover:text-ink'} onClick={() => setHideToolProgress(!prefs.hideToolProgress)}>
                 {prefs.hideToolProgress ? `${hiddenReads} ${hiddenReads > 1 ? 'lectures masquées' : 'lecture masquée'}` : 'Masquer les lectures'}
-              </button>
+              </Button>
             </div>
           ) : null}
           <ol className="@container/chat flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
@@ -658,35 +658,33 @@ export function SessionConversation({
                     {block.type === 'tools' ? <ToolGroup lines={block.items} sessionId={id} toolImages={toolImages} /> : <Message line={block.line} sessionId={id} agent={agent} toolImages={toolImages} streaming={block.line.id === streamingId} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} />}
                     {isUser ? (
                       <li className="group mt-1! flex justify-end gap-1 opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 [*:hover+&]:opacity-100">
-                        <button
-                          type="button"
-                          className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:size-11"
+                        <Button
+                          variant="icon"
+                          className="disabled:cursor-not-allowed disabled:opacity-40"
                           disabled={!checkpoints?.canFork || fork.feedback.pending}
                           title={checkpoints?.canFork ? 'Bifurquer' : (checkpoints?.forkBlockedReason ?? 'Bifurcation non disponible pour ce fournisseur')}
                           aria-label="Bifurquer"
                           onClick={() => fork.run(turnNumber)}
                         >
                           <Icon name="branch" size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink pointer-coarse:size-11"
+                        </Button>
+                        <Button
+                          variant="icon"
                           title="Copier"
                           aria-label="Copier"
                           onClick={() => copyOrTell(block.type === 'line' ? block.line.text : '')}
                         >
                           <Icon name="copy" size={14} />
-                        </button>
+                        </Button>
                         {checkpoint ? (
-                          <button
-                            type="button"
-                            className="inline-flex size-7 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink pointer-coarse:size-11"
+                          <Button
+                            variant="icon"
                             title={checkpoints?.canRewind ? 'Rembobiner' : (checkpoints?.blockedReason ?? 'Rembobiner')}
                             aria-label="Rembobiner"
                             onClick={() => setRewindTarget(checkpoint)}
                           >
                             <Icon name="undo" size={14} />
-                          </button>
+                          </Button>
                         ) : null}
                       </li>
                     ) : null}
@@ -719,14 +717,15 @@ export function SessionConversation({
                 <span className="text-sm font-medium text-ink">Plan proposé</span>
                 <span className="rounded-xs border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent">Mode Plan</span>
               </div>
-              <button
-                type="button"
-                className={`${SBTN_PRIMARY} min-h-9 px-3 text-xs pointer-coarse:min-h-11 @max-md:w-full`}
+              <Button
+                variant="primary"
+                size="sm"
+                className="min-h-9 pointer-coarse:min-h-11 @max-md:w-full"
                 disabled={approvePlan.feedback.pending}
                 onClick={() => approvePlan.run()}
               >
                 {approvePlan.feedback.pending ? 'Validation…' : 'Valider le plan et construire'}
-              </button>
+              </Button>
             </div>
             <div className="max-h-56 overflow-auto rounded-sm border border-line bg-canvas p-2.5 text-sm">
               <Markdown source={proposedPlan} chat />
@@ -737,7 +736,7 @@ export function SessionConversation({
         {rewindNote ? (
           <p className="flex items-center justify-between gap-2 rounded-sm border border-line bg-raised px-3 py-1.5 text-xs text-ink-muted" role="status">
             <span>{rewindNote}</span>
-            <button type="button" className="text-ink-faint hover:text-ink" onClick={() => setRewindNote(null)} aria-label="Fermer">×</button>
+            <Button variant="bare" className="text-ink-faint hover:text-ink" onClick={() => setRewindNote(null)} aria-label="Fermer">×</Button>
           </p>
         ) : null}
         <FeedbackLine feedback={resume.feedback} />

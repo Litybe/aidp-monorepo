@@ -1,6 +1,8 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useState, type FormEvent } from 'react'
 import { useDeleteMcpServer, useMcpServers, useSaveMcpServer, type McpServer, type McpServerInput, type McpTransport } from '../../api/mcpServers'
-import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
+import { INPUT } from '../../components/ui/classes'
 
 const NAME_PATTERN = /^[a-zA-Z0-9._-]+$/
 
@@ -67,10 +69,10 @@ function McpServerForm({ initial, editing, onCancel, onSave, error, pending }: {
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-muted">
         Transport
-        <select className={SELECT} value={draft.transport} onChange={(event) => set({ transport: event.target.value as McpTransport })}>
+        <Select value={draft.transport} onChange={(event) => set({ transport: event.target.value as McpTransport })}>
           <option value="stdio">stdio</option>
           <option value="http">http</option>
-        </select>
+        </Select>
       </label>
       {draft.transport === 'stdio' ? (
         <>
@@ -96,12 +98,12 @@ function McpServerForm({ initial, editing, onCancel, onSave, error, pending }: {
       </label>
       {invalid || error ? <p role="alert" className="text-sm text-err">{invalid ?? error}</p> : null}
       <div className="flex justify-end gap-2">
-        <button type="button" className={BUTTON} onClick={onCancel}>
+        <Button onClick={onCancel}>
           Annuler
-        </button>
-        <button type="submit" className={BUTTON_PRIMARY} disabled={pending}>
+        </Button>
+        <Button type="submit" variant="primary" disabled={pending}>
           Enregistrer
-        </button>
+        </Button>
       </div>
     </form>
   )
@@ -120,9 +122,9 @@ export function McpServersSection({ projectId }: { projectId?: string }) {
     <section aria-label="Serveurs MCP" className="space-y-2">
       <h2 className="flex items-center gap-2 border-b border-line pb-1.5 text-[13px] font-semibold text-ink">
         Serveurs MCP
-        <button type="button" className={`${BUTTON} ml-auto`} onClick={() => open(EMPTY_DRAFT, false)}>
+        <Button className="ml-auto" onClick={() => open(EMPTY_DRAFT, false)}>
           Ajouter un serveur
-        </button>
+        </Button>
       </h2>
       {servers.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
       {servers.isError ? <p className="text-err">Serveurs MCP illisibles : {servers.error.message}</p> : null}
@@ -149,12 +151,12 @@ export function McpServersSection({ projectId }: { projectId?: string }) {
                     />
                     {server.enabled ? 'actif' : 'inactif'}
                   </label>
-                  <button type="button" className={BUTTON} onClick={() => open(draftOf(server), true)}>
+                  <Button onClick={() => open(draftOf(server), true)}>
                     Éditer
-                  </button>
-                  <button type="button" className={BUTTON_DANGER} onClick={() => remove.mutate(server.name)}>
+                  </Button>
+                  <Button variant="danger" onClick={() => remove.mutate(server.name)}>
                     Supprimer
-                  </button>
+                  </Button>
                 </>
               ) : (
                 <span className="text-xs text-ink-faint">runtime</span>

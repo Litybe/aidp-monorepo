@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { Link } from '@tanstack/react-router'
 import { memo, useEffect, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
@@ -199,15 +200,15 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
       <header className="flex items-start gap-1.5">
         <StatusIcon status={ticketIconStatus(ticket)} size={12} className="mt-[3px]" />
         {onSelect ? (
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onClick={() => onSelect(ticket)}
             className="line-clamp-2 min-w-0 flex-1 text-left text-[13px] leading-[1.3] text-ink hover:text-accent"
             title={ticket.summary}
           >
             <span className="mr-1.5 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
             {displayTitle(ticket.summary)}
-          </button>
+          </Button>
         ) : (
           <Link
             to="/issue/$key"
@@ -221,15 +222,16 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
         )}
         <RouteBadge route={routeOf(ticket)} />
         {bug ? <BugBadge /> : null}
-        <button
-          type="button"
-          className={`-mr-0.5 ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink ${open ? 'bg-raised text-ink' : 'opacity-60 group-hover:opacity-100'}`}
+        <Button
+          variant="icon"
+          size="xs"
+          className={`-mr-0.5 ml-0.5 ${open ? 'bg-raised text-ink' : 'opacity-60 group-hover:opacity-100'}`}
           aria-expanded={open}
           aria-label={`Actions ${ticketNumber(ticket)}`}
           onClick={() => setOpen((value) => !value)}
         >
           <Icon name="dots" size={14} />
-        </button>
+        </Button>
       </header>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-[18px] font-mono text-[10.5px] text-ink-faint">
         {blockedCount > 0 ? <BlockedByBadge count={blockedCount} /> : null}

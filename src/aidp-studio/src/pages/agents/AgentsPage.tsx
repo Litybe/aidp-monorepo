@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useMemo } from 'react'
@@ -68,9 +69,9 @@ function AgentRow({ session, title }: { session: SessionInfo; title: string }) {
           Ouvrir la session
         </Link>
         {isCancellable(session.status) ? (
-          <button type="button" className={BUTTON} disabled={cancel.feedback.pending} onClick={() => cancel.run()}>
+          <Button disabled={cancel.feedback.pending} onClick={() => cancel.run()}>
             Arrêter
-          </button>
+          </Button>
         ) : null}
       </span>
     </li>

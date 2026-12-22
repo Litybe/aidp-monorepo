@@ -1,3 +1,4 @@
+import { Button } from '../ui/Button'
 import { useNavigate } from '@tanstack/react-router'
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
@@ -164,8 +165,8 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
             return (
               <li key={item.id} role="presentation">
                 {heading ? <p className="px-2.5 pb-0.5 pt-2 text-[13.5px] font-semibold text-ink-faint">{heading}</p> : null}
-                <button
-                  type="button"
+                <Button
+                  variant="bare"
                   role="option"
                   id={item.id}
                   aria-selected={selected}
@@ -176,7 +177,7 @@ export default function CommandPalette({ onClose, onNewRun }: CommandPaletteProp
                   <Icon name={item.icon} size={15} className={selected ? 'text-accent' : 'text-ink-faint'} />
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   <span className="font-mono text-[11px] text-ink-faint">{item.hint}</span>
-                </button>
+                </Button>
               </li>
             )
           })}

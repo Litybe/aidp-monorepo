@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { copyText } from '../../lib/clipboard'
 import { getFrame, gridSize, keyAction, runStyle, setActive, subscribeFrame, term } from './deskTerm'
@@ -164,15 +165,15 @@ export function DeskTerminal({ id, active = true, onSendToChat }: { id: number; 
         />
       ) : null}
       {onSendToChat ? (
-        <button
-          type="button"
+        <Button
+          variant="bare"
           className="absolute right-2 top-1 rounded-sm border border-white/20 bg-black/60 px-1.5 text-xs text-[#c4c4c8] hover:text-white"
           onPointerDown={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.stopPropagation()}
           onClick={() => void term<string | null>('term_copy', { id }).then((text) => text && onSendToChat(text)).catch(() => undefined)}
         >
           Ajouter au chat
-        </button>
+        </Button>
       ) : null}
       {frame?.dead ? (
         <span className={`pointer-events-none absolute right-2 ${onSendToChat ? 'top-7' : 'top-1'} rounded bg-black/60 px-1.5 text-xs text-[#c4c4c8]`}>

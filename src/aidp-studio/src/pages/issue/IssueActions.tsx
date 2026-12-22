@@ -1,10 +1,12 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useState } from 'react'
 import { useTicketPr } from '../../api/f1queries'
 import { recordFlowToggle } from '../../api/flowUndo'
 import { apiPost, gateDecision, routes, stepChoices, takesVerdict, useApiAction } from '../../api/actions'
 import type { FlowRun, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
-import { BUTTON, BUTTON_DANGER, INPUT, SELECT } from '../../components/ui/classes'
+import { INPUT } from '../../components/ui/classes'
 import { ticketNumber } from '../board/columns'
 import { resolveRejectPr } from './RejectMergeModal'
 import { useRecovery } from './Unblock'
@@ -24,15 +26,15 @@ function ManualForm({ flowKey }: { flowKey: string }) {
         if (name.trim() !== '') manual.run({ [mode]: name.trim() })
       }}
     >
-      <select
+      <Select
         aria-label="Type de lancement manuel"
-        className={`${SELECT} py-1 text-xs`}
+        className="py-1 text-xs"
         value={mode}
         onChange={(event) => setMode(event.target.value as 'action' | 'pipeline')}
       >
         <option value="action">Action</option>
         <option value="pipeline">Pipeline</option>
-      </select>
+      </Select>
       <input
         aria-label="Nom de l'action ou du pipeline"
         className={`${INPUT} py-1 text-xs`}
@@ -40,13 +42,12 @@ function ManualForm({ flowKey }: { flowKey: string }) {
         onChange={(event) => setName(event.target.value)}
         placeholder="ex. fix-review"
       />
-      <button
+      <Button
         type="submit"
         disabled={name.trim() === '' || manual.feedback.pending}
-        className={BUTTON}
       >
         Lancer
-      </button>
+      </Button>
       <FeedbackLine feedback={manual.feedback} />
     </form>
   )
@@ -67,9 +68,9 @@ export function GateActions({ flow, ticket, onReject }: { flow: FlowRun; ticket?
     <div className="flex flex-wrap items-center gap-2">
       <ActionButton label="Approuver" tone="primary" icon="check" onRun={run(true)} />
       {mergePr || (isMergeGate && prStatus.isLoading) ? (
-        <button type="button" className={BUTTON_DANGER} disabled={prStatus.isLoading} onClick={() => onReject(current)}>
+        <Button variant="danger" disabled={prStatus.isLoading} onClick={() => onReject(current)}>
           Rejeter
-        </button>
+        </Button>
       ) : (
         <ActionButton
           label="Rejeter"

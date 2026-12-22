@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useMemo, useState } from 'react'
 import { runFileUrl } from '../../api/actions'
 import { useFlow } from '../../api/f1queries'
@@ -20,11 +21,11 @@ export function DiffCaptures({ ticketKey }: { ticketKey: string }) {
   if (items.length === 0) return null
   return (
     <section aria-label="Captures" className="flex-none border-b border-line bg-panel px-4 py-2">
-      <button type="button" aria-expanded={open} className="inline-flex min-h-11 items-center gap-2 text-[13px] font-semibold text-ink" onClick={() => setOpen((value) => !value)}>
+      <Button variant="bare" aria-expanded={open} className="inline-flex min-h-11 items-center gap-2 text-[13px] font-semibold text-ink" onClick={() => setOpen((value) => !value)}>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} size={13} />
         Captures
         <span className="rounded-xs border border-line px-1 font-mono text-[11px] text-ink-faint tabular-nums">{items.length}</span>
-      </button>
+      </Button>
       {open ? (
         <div className="max-h-[32vh] overflow-y-auto pb-2">
           <CaptureGrid items={items} />

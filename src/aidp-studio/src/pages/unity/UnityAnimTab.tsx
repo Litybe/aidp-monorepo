@@ -1,6 +1,8 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Async } from '../../components/Async'
-import { BUTTON, CARD, H2, SELECT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
 import { FileTree } from './FileTree'
 import type { AnimDetail, AnimFrame, AnimSummary } from './inspectTypes'
@@ -109,7 +111,7 @@ function Timeline({ detail, time, duration, onSeek, onPickEvent }: { detail: Ani
       <input type="range" aria-label="Scrubber" min={0} max={Math.max(duration, 0.001)} step={0.001} value={Math.min(time, duration)} onChange={(event) => onSeek(Number(event.target.value))} />
       <div className="relative h-5 rounded bg-raised" aria-label="Événements">
         {detail.events.map((event, index) => (
-          <button key={index} type="button" title={event.function_name} style={{ left: percent(event.time) }} className="absolute top-0 h-5 w-2 -translate-x-1/2 rounded-sm bg-amber-500" onClick={() => onPickEvent(index)} />
+          <Button variant="bare" key={index} title={event.function_name} style={{ left: percent(event.time) }} className="absolute top-0 h-5 w-2 -translate-x-1/2 rounded-sm bg-amber-500" onClick={() => onPickEvent(index)} />
         ))}
       </div>
       {detail.collider_curves.map((curve) => {
@@ -185,25 +187,25 @@ function Player({ detail }: { detail: AnimDetail }) {
       </div>
       <canvas ref={canvasRef} width={CANVAS_SIZE} height={CANVAS_SIZE} aria-label="Aperçu animation" className="mx-auto w-80 max-w-full rounded border border-line [image-rendering:pixelated]" />
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <button type="button" className={`${BUTTON} px-2 py-0.5`} onClick={() => step(-1)}>
+        <Button className="px-2" onClick={() => step(-1)}>
           ⏮ Préc.
-        </button>
-        <button type="button" className={`${BUTTON} px-2 py-0.5`} onClick={() => setPlaying((value) => !value)}>
+        </Button>
+        <Button className="px-2" onClick={() => setPlaying((value) => !value)}>
           {playing ? '⏸ Pause' : '▶ Play'}
-        </button>
-        <button type="button" className={`${BUTTON} px-2 py-0.5`} onClick={() => step(1)}>
+        </Button>
+        <Button className="px-2" onClick={() => step(1)}>
           Suiv. ⏭
-        </button>
-        <select className={`${SELECT} py-0.5`} aria-label="Vitesse" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+        </Button>
+        <Select className="py-0.5" aria-label="Vitesse" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
           {SPEEDS.map((value) => (
             <option key={value} value={value}>{`${value}x`}</option>
           ))}
-        </select>
-        <select className={`${SELECT} py-0.5`} aria-label="Zoom" value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
+        </Select>
+        <Select className="py-0.5" aria-label="Zoom" value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
           {ZOOMS.map((value) => (
             <option key={value} value={value}>{`zoom ${value}x`}</option>
           ))}
-        </select>
+        </Select>
         {(
           [
             ['Loop', loop, setLoop],

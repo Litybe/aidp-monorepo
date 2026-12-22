@@ -1,9 +1,10 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useModelUpdate } from '../../api/f1queries'
 import type { ModelUpdatePrice, ModelUpdateProposal } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
-import { SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 
@@ -118,7 +119,7 @@ export function ModelUpdateBody({
                 {codename.replaceable.length > 0 ? (
                   <label className="mt-2 flex flex-wrap items-center gap-2 text-ink-muted">
                     <span>Remplace</span>
-                    <select
+                    <Select
                       aria-label={`Remplace pour ${codename.id}`}
                       value={choices[codename.id] ?? ''}
                       disabled={busy}
@@ -133,7 +134,7 @@ export function ModelUpdateBody({
                           {oldId}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 ) : null}
               </li>
@@ -145,24 +146,21 @@ export function ModelUpdateBody({
       <FeedbackLine feedback={decide.feedback} />
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        <button
-          type="button"
-          className={SBTN_PRIMARY}
+        <Button
+          variant="primary"
           disabled={busy || !hasAnyReplacement}
           onClick={() => decide.run('apply')}
         >
           <Icon name="check" size={14} />
           Appliquer
-        </button>
-        <button
-          type="button"
-          className={SBTN_SECONDARY}
+        </Button>
+        <Button
           disabled={busy}
           onClick={() => decide.run('ignore')}
         >
           <Icon name="x" size={14} />
           Ignorer
-        </button>
+        </Button>
       </div>
     </div>
   )

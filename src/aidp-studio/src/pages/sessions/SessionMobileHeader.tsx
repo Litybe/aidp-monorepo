@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { Link } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
@@ -12,7 +13,6 @@ import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, 
 import { RenameSessionButton, SessionTitleInput } from './SessionTitleEditor'
 
 const ROUND = 'flex size-10 shrink-0 items-center justify-center rounded-full bg-raised text-ink-muted transition-colors hover:text-ink aria-expanded:text-ink'
-const ITEM = 'flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-ink-muted hover:bg-accent/10 hover:text-ink'
 
 /** Phone header, one line: round back button, truncated title, round state indicator, ⋮ menu holding every other action. */
 export function SessionMobileHeader({
@@ -95,12 +95,12 @@ export function SessionMobileHeader({
               </div>
             ) : null}
             <div className="border-b border-line px-2">{agent}</div>
-            <button
-              type="button"
+            <Button
               role="menuitem"
               aria-pressed={panelOpen}
               aria-label="Panneau de session"
-              className={`${ITEM} ${panelOpen ? 'text-accent' : ''}`}
+              variant="menu"
+              className={`min-h-11 text-sm text-ink-muted ${panelOpen ? 'text-accent' : ''}`}
               onClick={() => {
                 onTogglePanel()
                 close()
@@ -108,12 +108,12 @@ export function SessionMobileHeader({
             >
               <Icon name="panel" size={16} />
               Panneau
-            </button>
+            </Button>
             {!isLive(session.status) && isResumable(session) ? (
-              <button
-                type="button"
+              <Button
                 role="menuitem"
-                className={ITEM}
+                variant="menu"
+                className="min-h-11 text-sm text-ink-muted"
                 disabled={resuming}
                 onClick={() => {
                   onResume()
@@ -122,7 +122,7 @@ export function SessionMobileHeader({
               >
                 <Icon name="play" size={16} />
                 Reprendre
-              </button>
+              </Button>
             ) : null}
             {isCancellable(session.status) ? (
               <div role="none" className="p-1">

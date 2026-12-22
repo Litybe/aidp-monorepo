@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, gateDecision, routes, stepChoices, useApiAction } from '../../api/actions'
@@ -5,7 +6,7 @@ import { useFlow, useInbox, useSession, useTickets } from '../../api/f1queries'
 import type { FlowDecision, InboxEntry, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { GateContext } from '../../components/GateContext'
-import { BUTTON, BUTTON_DANGER, SBTN_GHOST, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
+import { BUTTON_GHOST } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
@@ -98,40 +99,39 @@ function DecisionDetail({
         <FeedbackLine feedback={post.feedback} />
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-line bg-panel px-5 py-3">
-        <button type="button" className={SBTN_PRIMARY} disabled={post.feedback.pending} onClick={() => post.run('approve')}>
+        <Button variant="primary" disabled={post.feedback.pending} onClick={() => post.run('approve')}>
           <Icon name="check" size={14} />
           {approveLabel}
           <kbd className="ml-1 hidden sm:inline">a</kbd>
-        </button>
+        </Button>
         {rejectLabel ? (
           confirmingReject ? (
             <span className="inline-flex flex-wrap items-center gap-1.5 rounded-sm border border-line-strong bg-raised px-2 py-1 text-xs text-ink" role="alert">
               {`${rejectLabel} ${decision.key} ?`}
-              <button
-                type="button"
-                className={BUTTON_DANGER}
+              <Button
+                variant="danger"
                 onClick={() => {
                   setConfirmingReject(false)
                   post.run('reject')
                 }}
               >
                 Oui, confirmer
-              </button>
-              <button type="button" className={BUTTON} onClick={() => setConfirmingReject(false)}>
+              </Button>
+              <Button onClick={() => setConfirmingReject(false)}>
                 Non
-              </button>
+              </Button>
             </span>
           ) : (
             <ActionButton label={rejectLabel} tone="danger" confirm={`${rejectLabel} ${decision.key} ?`} onRun={() => post.run('reject')} />
           )
         ) : null}
         {showDiff ? (
-          <Link to="/diff" search={{ key: decision.key }} className={`${SBTN_GHOST} ml-auto`}>
+          <Link to="/diff" search={{ key: decision.key }} className={`${BUTTON_GHOST} ml-auto`}>
             <Icon name="pr" size={14} />
             Voir le diff
           </Link>
         ) : null}
-        <Link to="/issue/$key" params={{ key: decision.key }} className={`${SBTN_GHOST} ${showDiff ? '' : 'ml-auto'}`}>
+        <Link to="/issue/$key" params={{ key: decision.key }} className={`${BUTTON_GHOST} ${showDiff ? '' : 'ml-auto'}`}>
           <Icon name="external" size={14} />
           Ouvrir le ticket
         </Link>
@@ -186,23 +186,23 @@ function QuestionDetail({ entry, onActions }: { entry: InboxEntry; onActions: (a
       <div className="flex flex-wrap items-center gap-2 border-t border-line bg-panel px-5 py-3">
         {permission ? (
           <>
-            <button type="button" className={SBTN_PRIMARY} disabled={reply.locked} onClick={() => sendAnswer(ALLOW)}>
+            <Button variant="primary" disabled={reply.locked} onClick={() => sendAnswer(ALLOW)}>
               <Icon name="check" size={14} />
               Autoriser
               <kbd className="ml-1 hidden sm:inline">a</kbd>
-            </button>
-            <button type="button" className={SBTN_SECONDARY} disabled={reply.locked} onClick={() => sendAnswer(DENY)}>
+            </Button>
+            <Button disabled={reply.locked} onClick={() => sendAnswer(DENY)}>
               <Icon name="x" size={14} />
               Refuser
               <kbd className="ml-1 hidden sm:inline">r</kbd>
-            </button>
+            </Button>
           </>
         ) : null}
         {entry.sessionId ? (
-          <button type="button" className={`${SBTN_GHOST} ml-auto`} onClick={openSession}>
+          <Button variant="ghost" className="ml-auto" onClick={openSession}>
             <Icon name="chat" size={14} />
             Ouvrir la session
-          </button>
+          </Button>
         ) : null}
       </div>
     </>
@@ -232,12 +232,12 @@ function BlockedDetail({ ticket, reason, onActions }: { ticket: Ticket; reason: 
         <FeedbackLine feedback={post.feedback} />
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-line bg-panel px-5 py-3">
-        <button type="button" className={SBTN_PRIMARY} disabled={post.feedback.pending} onClick={() => post.run()}>
+        <Button variant="primary" disabled={post.feedback.pending} onClick={() => post.run()}>
           <Icon name="check" size={14} />
           Remettre prête
           <kbd className="ml-1 hidden sm:inline">a</kbd>
-        </button>
-        <Link to="/issue/$key" params={{ key: ticket.key }} className={`${SBTN_GHOST} ml-auto`}>
+        </Button>
+        <Link to="/issue/$key" params={{ key: ticket.key }} className={`${BUTTON_GHOST} ml-auto`}>
           <Icon name="external" size={14} />
           Ouvrir le ticket
         </Link>
@@ -344,9 +344,9 @@ export default function InboxPage() {
                 {FILTER_TABS.map((tab) => {
                   const pressed = filter === tab.id
                   return (
-                    <button
+                    <Button
+                      variant="bare"
                       key={tab.id}
-                      type="button"
                       role="tab"
                       aria-selected={pressed}
                       onClick={() => setFilter(tab.id)}
@@ -356,7 +356,7 @@ export default function InboxPage() {
                     >
                       <span>{tab.label}</span>
                       <span className="font-mono text-[11px] text-ink-faint tabular-nums">{counts[tab.id]}</span>
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
@@ -368,8 +368,8 @@ export default function InboxPage() {
                     const current = selected?.id === item.id
                     return (
                       <li key={item.id}>
-                        <button
-                          type="button"
+                        <Button
+                          variant="bare"
                           aria-current={current ? 'true' : undefined}
                           onClick={() => setSelectedId(item.id)}
                           className={`grid h-[42px] w-full grid-cols-[12px_16px_minmax(0,1fr)] items-center gap-2 border-b border-line px-3 text-left transition-colors ${
@@ -384,7 +384,7 @@ export default function InboxPage() {
                             <span className="block truncate text-[13px] text-ink">{item.label}</span>
                             <span className="block truncate font-mono text-[11px] text-ink-faint">{item.meta}</span>
                           </span>
-                        </button>
+                        </Button>
                       </li>
                     )
                   })

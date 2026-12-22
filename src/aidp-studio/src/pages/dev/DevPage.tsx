@@ -1,5 +1,7 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useState } from 'react'
-import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, CARD, H2, INPUT, SELECT } from '../../components/ui/classes'
+import { CARD, H2, INPUT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { showToast } from '../../lib/toast'
@@ -67,18 +69,18 @@ export default function DevPage() {
         </div>
         <p className="mt-2 text-xs text-ink-faint">Un nom crée W:/wt/aidp-dev/NOM sur la branche dev/NOM. Daemon :3002, Studio :5174, CDP :9222.</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" className={`${BUTTON_PRIMARY} px-3 py-1 text-xs`} disabled={!targetOk || !repoOk} onClick={() => run('start')}>
+          <Button variant="primary" size="sm" disabled={!targetOk || !repoOk} onClick={() => run('start')}>
             <Icon name="play" size={14} /> Démarrer l'instance dev
-          </button>
-          <button type="button" className={`${BUTTON} px-3 py-1 text-xs`} disabled={!targetOk || !repoOk} onClick={() => run('stop')}>
+          </Button>
+          <Button size="sm" disabled={!targetOk || !repoOk} onClick={() => run('stop')}>
             Arrêter
-          </button>
-          <button type="button" className={`${BUTTON} px-3 py-1 text-xs`} disabled={!targetOk || !repoOk} onClick={() => run('status')}>
+          </Button>
+          <Button size="sm" disabled={!targetOk || !repoOk} onClick={() => run('status')}>
             Statut
-          </button>
-          <button type="button" className={`${BUTTON} px-3 py-1 text-xs`} disabled={!targetOk || !repoOk} onClick={() => run('smoke')}>
+          </Button>
+          <Button size="sm" disabled={!targetOk || !repoOk} onClick={() => run('smoke')}>
             Smoke test
-          </button>
+          </Button>
         </div>
       </section>
       <section className={CARD} aria-labelledby="dev-release">
@@ -86,27 +88,27 @@ export default function DevPage() {
           <Icon name="bolt" size={14} /> Release
         </h2>
         <div className="flex flex-wrap items-center gap-2">
-          <select aria-label="Type de version" className={`${SELECT} text-xs`} value={bump} onChange={(e) => setBump(e.target.value as Bump)}>
+          <Select aria-label="Type de version" className="text-xs" value={bump} onChange={(e) => setBump(e.target.value as Bump)}>
             {BUMPS.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.label}
               </option>
             ))}
-          </select>
+          </Select>
           {confirming ? (
             <>
               <span className="text-xs text-ink-muted">Publier une release {bump} sur GitHub ?</span>
-              <button type="button" className={`${BUTTON_DANGER} px-3 py-1 text-xs`} onClick={() => run('release')}>
+              <Button variant="danger" size="sm" onClick={() => run('release')}>
                 Confirmer
-              </button>
-              <button type="button" className={`${BUTTON} px-3 py-1 text-xs`} onClick={() => setConfirming(false)}>
+              </Button>
+              <Button size="sm" onClick={() => setConfirming(false)}>
                 Annuler
-              </button>
+              </Button>
             </>
           ) : (
-            <button type="button" className={`${BUTTON} px-3 py-1 text-xs`} disabled={!repoOk} onClick={() => setConfirming(true)}>
+            <Button size="sm" disabled={!repoOk} onClick={() => setConfirming(true)}>
               Publier une release
-            </button>
+            </Button>
           )}
         </div>
       </section>

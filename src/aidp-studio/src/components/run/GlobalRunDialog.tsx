@@ -1,3 +1,4 @@
+import { Select } from '../ui/Fields'
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -63,14 +64,14 @@ function InputField({
   let control
   if (input.options && input.options.length > 0) {
     control = (
-      <select className={INPUT} value={text} onChange={(event) => onChange(event.target.value)}>
+      <Select value={text} onChange={(event) => onChange(event.target.value)}>
         <option value="">—</option>
         {input.options.map((option) => (
           <option key={option} value={option}>
             {option}
           </option>
         ))}
-      </select>
+      </Select>
     )
   } else if (input.type === 'text') {
     control = <textarea className={INPUT} rows={3} value={text} onChange={(event) => onChange(event.target.value)} />
@@ -134,8 +135,7 @@ function Form({ templates, onClose }: { templates: CatalogTemplate[]; onClose: (
       }}
     >
       <Field label="Pipeline" required>
-        <select
-          className={INPUT}
+        <Select
           value={selected?.id ?? ''}
           onChange={(event) => {
             setTemplateId(event.target.value)
@@ -147,23 +147,23 @@ function Form({ templates, onClose }: { templates: CatalogTemplate[]; onClose: (
               {entry.name ?? entry.id}
             </option>
           ))}
-        </select>
+        </Select>
       </Field>
       <Field label="Projet">
-        <select className={INPUT} value={project} onChange={(event) => setProjectChoice(event.target.value)}>
+        <Select value={project} onChange={(event) => setProjectChoice(event.target.value)}>
           <option value="">— par défaut —</option>
           {projects.map((entry) => (
             <option key={entry.id} value={entry.id}>
               {entry.name}
             </option>
           ))}
-        </select>
+        </Select>
       </Field>
       <Field label="Track">
-        <select className={INPUT} value={track} onChange={(event) => setTrack(event.target.value as 'standard' | 'bug')}>
+        <Select value={track} onChange={(event) => setTrack(event.target.value as 'standard' | 'bug')}>
           <option value="standard">standard</option>
           <option value="bug">bug</option>
-        </select>
+        </Select>
       </Field>
       {inputs.map((input) => (
         <InputField

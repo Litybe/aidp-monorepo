@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { routes } from '../../api/actions'
@@ -5,7 +6,6 @@ import { apiGet } from '../../api/client'
 import type { SessionInfo, StreamLine, ToolCall } from '../../api/types'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
-import { SBTN_ICON } from '../../components/ui/classes'
 import { setShowDiffLineNumbers, useUiPrefs } from '../../api/uiPrefs'
 import { DiffBody } from '../issue/merge/CodeChanges'
 import { liveTranscriptsOf, type StreamState } from '../issue/stream'
@@ -141,8 +141,6 @@ function Rows({ rows, error }: { rows: ToolRow[]; error?: boolean }) {
   )
 }
 
-const MINI_BTN = 'rounded-sm border border-line px-1.5 py-0.5 text-xs hover:bg-raised pointer-coarse:min-h-11'
-
 /** `+N -M` of an edit tool, nothing when it changed no line. */
 function DiffBadge({ additions, deletions }: { additions: number; deletions: number }) {
   if (additions + deletions === 0) return null
@@ -172,14 +170,14 @@ function ToolPanel({ id, tool, sessionId, images }: { id: string; tool: ToolCall
       <div className="flex items-center gap-1 border-b border-line px-2 py-1">
         <div role="group" aria-label="Affichage" className="flex gap-1">
           {([false, true] as const).map((value) => (
-            <button key={String(value)} type="button" aria-pressed={raw === value} className={`${MINI_BTN} ${raw === value ? 'text-accent' : 'text-ink-muted'}`} onClick={() => setRaw(value)}>
+            <Button key={String(value)} aria-pressed={raw === value} size="sm" className={raw === value ? 'text-accent' : 'text-ink-muted'} onClick={() => setRaw(value)}>
               {value ? 'Brut' : 'Formaté'}
-            </button>
+            </Button>
           ))}
         </div>
-        <button type="button" className={`${MINI_BTN} ml-auto text-ink-muted`} onClick={() => copy(rawBody)}>
+        <Button size="sm" className="ml-auto" onClick={() => copy(rawBody)}>
           {copied ? 'Copié' : 'Copier'}
-        </button>
+        </Button>
       </div>
       {raw ? (
         <pre className="m-0 px-3 py-1.5 break-words [overflow-wrap:anywhere] whitespace-pre-wrap text-ink">{hasAnsi(rawBody) ? <AnsiText text={rawBody} /> : rawBody}</pre>
@@ -190,16 +188,16 @@ function ToolPanel({ id, tool, sessionId, images }: { id: string; tool: ToolCall
             prefs.hideCodeDiffs && !diffShown ? (
               <p className="m-0 flex items-center gap-2 border-t border-line px-3 py-1.5 text-ink-faint">
                 Diff masqué
-                <button type="button" className={MINI_BTN} onClick={() => setDiffShown(true)}>
+                <Button size="sm" onClick={() => setDiffShown(true)}>
                   Afficher
-                </button>
+                </Button>
               </p>
             ) : (
               <div>
                 <div className="flex justify-end border-t border-line px-2 pt-1">
-                  <button type="button" aria-pressed={prefs.showDiffLineNumbers} aria-label="Numéros de ligne" title="Numéros de ligne" className={`${MINI_BTN} ${prefs.showDiffLineNumbers ? 'text-accent' : 'text-ink-faint'}`} onClick={() => setShowDiffLineNumbers(!prefs.showDiffLineNumbers)}>
+                  <Button aria-pressed={prefs.showDiffLineNumbers} aria-label="Numéros de ligne" title="Numéros de ligne" size="sm" className={prefs.showDiffLineNumbers ? 'text-accent' : 'text-ink-faint'} onClick={() => setShowDiffLineNumbers(!prefs.showDiffLineNumbers)}>
                     #
-                  </button>
+                  </Button>
                 </div>
                 <DiffBody patch={diff.patch} showLineNumbers={prefs.showDiffLineNumbers} />
               </div>
@@ -214,9 +212,9 @@ function ToolPanel({ id, tool, sessionId, images }: { id: string; tool: ToolCall
           )}
           {cut && !expanded ? (
             <div className="border-t border-line px-3 py-1.5">
-              <button type="button" className={MINI_BTN} onClick={() => setExpanded(true)}>
+              <Button size="sm" onClick={() => setExpanded(true)}>
                 Afficher tout
-              </button>
+              </Button>
             </div>
           ) : null}
         </>
@@ -255,7 +253,7 @@ export function ToolLine({ line, tool, sessionId, images }: { line: StreamLine; 
   const ratio = generatingImageRatio(tool)
   return (
     <li data-tool className={line.parent ? 'ml-3.5 border-l border-line pl-4 @max-md/chat:ml-1.5 @max-md/chat:pl-2' : undefined}>
-      <button type="button" title={`${tool.name} ${targetOf(line, tool)}`.trim()} className={`${ROW} ${state === 'failed' ? 'text-err bg-err/8 border-b border-err/40' : 'text-ink'}`} aria-expanded={open} aria-controls={panel} onClick={() => setAsked(!open)}>
+      <Button variant="bare" title={`${tool.name} ${targetOf(line, tool)}`.trim()} className={`${ROW} ${state === 'failed' ? 'text-err bg-err/8 border-b border-err/40' : 'text-ink'}`} aria-expanded={open} aria-controls={panel} onClick={() => setAsked(!open)}>
         <Icon name="chevronRight" size={12} className={`text-ink-faint transition-transform duration-120 ${open ? 'rotate-90' : ''}`} />
         <Icon name={toolIcon(tool.name)} size={14} />
         {/* On a narrow conversation the icon says which tool it is: the name stays for screen readers and in the tooltip. */}
@@ -264,7 +262,7 @@ export function ToolLine({ line, tool, sessionId, images }: { line: StreamLine; 
         {diff ? <DiffBadge additions={diff.additions} deletions={diff.deletions} /> : null}
         {images?.length ? <span className="shrink-0 text-ink-faint">{images.length} img</span> : null}
         <StateDot state={state} />
-      </button>
+      </Button>
       {ratio !== null ? <GeneratingImage ratio={ratio} /> : null}
       {open ? <ToolPanel id={panel} tool={tool} sessionId={sessionId} images={images} /> : null}
     </li>
@@ -284,7 +282,7 @@ export function ToolGroup({ lines, sessionId, toolImages }: { lines: { line: Str
   }, { additions: 0, deletions: 0 })
   return (
     <li data-tool>
-      <button type="button" className={`${ROW} text-ink-muted`} aria-expanded={open} aria-controls={body} onClick={() => setAsked(!open)}>
+      <Button variant="bare" className={`${ROW} text-ink-muted`} aria-expanded={open} aria-controls={body} onClick={() => setAsked(!open)}>
         <Icon name="chevronRight" size={12} className={`text-ink-faint transition-transform duration-120 ${open ? 'rotate-90' : ''}`} />
         <span>{lines.length} appels outils</span>
         <span className="ml-auto" />
@@ -292,7 +290,7 @@ export function ToolGroup({ lines, sessionId, toolImages }: { lines: { line: Str
         <span className={`shrink-0 tabular-nums ${failed > 0 ? 'text-err' : 'text-ink-faint'}`}>
           {failed > 0 ? `${failed} ${failed > 1 ? 'échecs' : 'échec'}` : running > 0 ? `${running} en cours` : ''}
         </span>
-      </button>
+      </Button>
       {open ? (
         <ul id={body} className="ml-2 flex flex-col gap-0.5 border-l border-line pl-2">
           {lines.map(({ line, tool }) => (
@@ -311,9 +309,9 @@ export function TranscriptView({ sessionId, path }: { sessionId: string; path: s
     <div className="border-t border-line">
       <div className="flex items-center gap-2 px-3 py-1 text-ink-faint">
         <span className="min-w-0 flex-1 truncate" title={path}>Transcript · {path}</span>
-        <button type="button" className="rounded-sm border border-line px-1.5 hover:bg-raised" onClick={() => void transcript.refetch()} disabled={transcript.isFetching}>
+        <Button onClick={() => void transcript.refetch()} disabled={transcript.isFetching}>
           Rafraîchir
-        </button>
+        </Button>
       </div>
       <pre className="m-0 max-h-72 overflow-auto px-3 py-1.5 break-words whitespace-pre-wrap text-ink">{transcript.isError ? 'Transcript introuvable.' : transcript.data ? transcript.data.text || '(vide)' : 'Chargement…'}</pre>
     </div>
@@ -346,9 +344,9 @@ export function SubAgentLine({ line, tool, agent, sessionId, children }: { line:
             })}
           </span>
         ) : null}
-        <button type="button" className={`${SBTN_ICON} h-7 w-7 pointer-coarse:h-11 @max-md/chat:ml-auto`} aria-expanded={open} aria-controls={panel} aria-label={open ? 'Replier le détail du sous-agent' : 'Déplier le détail du sous-agent'} onClick={() => setOpen(!open)}>
+        <Button variant="icon" className="h-7 w-7 pointer-coarse:h-11 @max-md/chat:ml-auto" aria-expanded={open} aria-controls={panel} aria-label={open ? 'Replier le détail du sous-agent' : 'Déplier le détail du sous-agent'} onClick={() => setOpen(!open)}>
           <Icon name="chevronDown" size={16} className={`transition-transform duration-120 ${open ? 'rotate-180' : ''}`} />
-        </button>
+        </Button>
       </div>
       {open ? (
         <div id={panel}>

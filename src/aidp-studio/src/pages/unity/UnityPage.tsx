@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { CARD, H2 } from '../../components/ui/classes'
 import { useSearch } from '@tanstack/react-router'
@@ -42,25 +43,25 @@ function ReleaseButton() {
   const [confirming, setConfirming] = useState(false)
   if (!confirming) {
     return (
-      <button type="button" className="rounded border border-line-strong px-2 py-1 text-xs hover:bg-raised" onClick={() => setConfirming(true)}>
+      <Button size="sm" onClick={() => setConfirming(true)}>
         Libérer
-      </button>
+      </Button>
     )
   }
   return (
     <span className="flex flex-wrap items-center gap-2 text-xs">
       <span className="text-accent">Libérer le verrou ? L&apos;étape en cours perd l&apos;éditeur.</span>
-      <button
-        type="button"
-        className="rounded-sm border border-err/50 bg-err/10 px-2.5 py-1 font-medium text-err hover:bg-err/20 disabled:opacity-40"
+      <Button
+        variant="danger"
+        className="disabled:opacity-40"
         disabled={release.isPending}
         onClick={() => release.mutate(undefined, { onSettled: () => setConfirming(false) })}
       >
         Confirmer la libération
-      </button>
-      <button type="button" className="rounded border border-line-strong px-2 py-1 hover:bg-raised" onClick={() => setConfirming(false)}>
+      </Button>
+      <Button onClick={() => setConfirming(false)}>
         Annuler
-      </button>
+      </Button>
       {release.isError ? (
         <span role="alert" className="text-err">
           {release.error.message}
@@ -205,16 +206,16 @@ export default function UnityPage() {
       <PageHeader title="Unity" />
       <div role="tablist" aria-label="Outils Unity" className="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-line">
         {TABS.map(({ id, label }) => (
-          <button
+          <Button
+            variant="bare"
             key={id}
-            type="button"
             role="tab"
             aria-selected={tab === id}
             className="-mb-px border-b-2 border-transparent px-3 py-1.5 text-sm text-ink-muted hover:text-ink aria-selected:border-accent aria-selected:text-ink"
             onClick={() => setTab(id)}
           >
             {label}
-          </button>
+          </Button>
         ))}
       </div>
       {tab === 'ops' ? <UnityOpsTab /> : null}

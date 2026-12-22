@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { useState } from 'react'
 import { CAPTURE_CAP, captureLabel } from '../lib/captures'
 import { AuthImage } from './AuthImage'
@@ -31,9 +32,9 @@ export function CaptureGrid({ items }: { items: readonly CaptureItem[] }) {
         ))}
       </ul>
       {items.length > shown.length ? (
-        <button type="button" className="min-h-11 rounded border border-line px-3 text-sm text-ink-soft hover:bg-raised" onClick={() => setAll(true)}>
+        <Button className="min-h-11" onClick={() => setAll(true)}>
           Afficher les {items.length - shown.length} autres captures
-        </button>
+        </Button>
       ) : null}
     </div>
   )
