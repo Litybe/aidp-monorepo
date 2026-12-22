@@ -254,13 +254,12 @@ the same way: its `catalog` when set, else the runner's built-in list, then the 
 |---|---|---|
 | claude | `sonnet`, `opus`, `fable` (and `haiku`, no effort); none on an alias with its own endpoint | `low medium high xhigh max`, `--effort` |
 | gemini | the models of `gemini --list-models` (built-in copy, refreshed by one background run of the command per daemon) | none |
-| antigravity | `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`; a mapped slug is split (`claude-sonnet-5-5-medium` gives `claude-sonnet-5-5` with `medium`) | `low medium high`, joined back into the slug (`gemini-4-neon-low`) |
+| antigravity | the models of `agy models` (built-in copy `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`, refreshed by one background run of the command per daemon); a mapped slug is split (`claude-sonnet-5-5-medium` gives `claude-sonnet-5-5` with `medium`) | `low medium high xhigh` (only efforts listed per model; built-in fallback `low medium high`), joined back into the slug (`gemini-4-neon-low`) |
 | hermes | none: its endpoint is in its own `config.yaml`, so only the entry's models | `none minimal low medium high xhigh max ultra`, `--reasoning` |
 
 An effort the launched model does not list is dropped, never refused, so a pipeline stage that asks for
 `xhigh` still runs on a provider without it. On antigravity a slug that already carries an effort (a tier
-mapping such as `gemini-helium-high`) is launched as it is. `agy models` is not run: it does not
-answer without a terminal.
+mapping such as `gemini-helium-high`) is launched as it is.
 
 ## Resolution
 
@@ -623,8 +622,9 @@ under its own id. Declare the entry, then select it like any provider:
 - Authentication is the user's: sign in once by running `agy` (its TUI). Auth and quota failures are
   not recognised by exit code: they surface as a `result` with a status other than `SUCCESS` and
   its error text, and the session ends failed with that text. No quota marker is known.
-- `models` maps a tier to a slug printed by `agy models` (run it: the list depends on the account's
-  entitlements; the example maps small, medium and large to `gemini-helium-low`,
+- `models` maps a tier to a slug printed by `agy models` (the provider refreshes its catalog with one
+  background `agy models` run, timed out and killed if it hangs, falling back to its built-in list until
+  then; the example maps small, medium and large to `gemini-helium-low`,
   `gemini-4-carbon-medium` and `gemini-4-neon-high`). `claude-*` slugs exist on Antigravity too. A tier
   with no mapping is passed unchanged. Quotas are separate for "Gemini Models" and "Claude and GPT
   models" (5 hours and weekly windows, see `agy usage`).
