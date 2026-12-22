@@ -2,7 +2,7 @@ export type DotTone = 'ok' | 'warn' | 'danger' | 'muted'
 
 const TONE: Record<DotTone, string> = {
   ok: 'bg-ok ring-ok/25',
-  warn: 'bg-accent ring-accent/25',
+  warn: 'bg-warn ring-warn/25',
   danger: 'bg-err ring-err/25',
   muted: 'bg-ink-faint ring-ink-faint/20',
 }

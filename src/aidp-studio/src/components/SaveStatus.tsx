@@ -8,19 +8,19 @@ import type { SaveFlags } from '../api/types/budget'
 export function SaveStatus({ error, saved }: { error: unknown; saved?: SaveFlags | undefined }) {
   if (error instanceof ApiValidationError) {
     return (
-      <span role="alert" className="text-xs text-rose-400">
+      <span role="alert" className="text-xs text-err">
         {[error.message, ...error.general].join(' ; ')}
       </span>
     )
   }
   if (error instanceof Error) {
     return (
-      <span role="alert" className="text-xs text-rose-400">
+      <span role="alert" className="text-xs text-err">
         {error.message}
       </span>
     )
   }
   if (!saved) return null
-  if (saved.reloadRequired) return <span className="text-xs text-amber-400">Enregistré : redémarrage du daemon requis.</span>
-  return <span className="text-xs text-emerald-400">{saved.changed ? 'Enregistré.' : 'Déjà à jour, rien n’a été réécrit.'}</span>
+  if (saved.reloadRequired) return <span className="text-xs text-warn">Enregistré : redémarrage du daemon requis.</span>
+  return <span className="text-xs text-ok">{saved.changed ? 'Enregistré.' : 'Déjà à jour, rien n’a été réécrit.'}</span>
 }

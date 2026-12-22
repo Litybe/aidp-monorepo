@@ -18,7 +18,7 @@ function Badge({ kind }: { kind: NavItem['badge'] }) {
 }
 
 /** Phone navigation: fixed bottom bar with icons; the rarely used pages sit behind « Plus… ». */
-export function TabBar() {
+export function MobileNav() {
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
   return (

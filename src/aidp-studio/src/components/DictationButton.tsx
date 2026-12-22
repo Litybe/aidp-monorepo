@@ -13,13 +13,13 @@ export function DictationButton({ onAppend, compact = false }: { onAppend: (text
         aria-label="Dicter"
         aria-pressed={recording}
         title="Dicter"
-        className={`${compact ? 'max-md:size-10 max-md:rounded-full max-md:bg-raised' : 'size-11 shrink-0 px-0'} ${recording ? 'animate-pulse border-rose-500 text-rose-400' : ''}`}
+        className={`${compact ? 'max-md:size-10 max-md:rounded-full max-md:bg-raised' : 'size-11 shrink-0 px-0'} ${recording ? 'animate-pulse border-err text-err' : ''}`}
         onClick={toggle}
       >
         <Icon name={recording ? 'stop' : 'mic'} size={compact ? 16 : 20} />
       </Button>
       {interim || error ? (
-        <span className={`basis-full text-xs ${error ? 'text-amber-300' : 'text-ink-faint'}`} role="status">
+        <span className={`basis-full text-xs ${error ? 'text-warn' : 'text-ink-faint'}`} role="status">
           {error ?? interim}
         </span>
       ) : null}

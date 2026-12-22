@@ -1,5 +1,5 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { apiPost, routes } from '../../api/actions'
@@ -8,7 +8,6 @@ import { showToast } from '../../lib/toast'
 import { dropMove } from './dropMove'
 import { useQueue, useTickets } from '../../api/f1queries'
 import type { ColumnId, Ticket, TicketRoute } from '../../api/types'
-import { INPUT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useIsMobile } from '../../lib/media'
@@ -62,11 +61,11 @@ function BoardDesktop() {
         <ViewSwitch value={view} onChange={setView} />
         <label className="relative flex items-center">
           <Icon name="search" size={13} className="pointer-events-none absolute left-2 text-ink-faint" />
-          <input
+          <TextInput
             type="search"
             aria-label="Rechercher"
             placeholder="Filtrer par titre ou n°"
-            className={`${INPUT} h-[26px] w-48 py-0 pl-7 text-xs`}
+            className="h-[26px] w-48 py-0 pl-7 text-xs"
             value={filters.query}
             onChange={(event) => patch({ query: event.target.value })}
           />

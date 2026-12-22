@@ -1,4 +1,4 @@
-import { Select } from '../ui/Fields'
+import { Select, TextArea, TextInput } from '../ui/Fields'
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -56,7 +56,7 @@ function InputField({
       <label className="flex items-center gap-2 text-xs text-ink-soft">
         <input type="checkbox" checked={value === true} onChange={(event) => onChange(event.target.checked)} />
         {label}
-        {required ? <span className="text-amber-400"> *</span> : null}
+        {required ? <span className="text-warn"> *</span> : null}
       </label>
     )
   }
@@ -74,10 +74,10 @@ function InputField({
       </Select>
     )
   } else if (input.type === 'text') {
-    control = <textarea className={INPUT} rows={3} value={text} onChange={(event) => onChange(event.target.value)} />
+    control = <TextArea className={INPUT} rows={3} value={text} onChange={(event) => onChange(event.target.value)} />
   } else {
     control = (
-      <input
+      <TextInput
         className={INPUT}
         type={input.type === 'number' ? 'number' : 'text'}
         value={text}

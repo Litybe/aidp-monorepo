@@ -77,6 +77,7 @@
   --color-on-accent: #0b1a0f;
   --color-accent-soft: rgb(123 216 143 / 14%);
   --color-ok: #7bd88f;
+  --color-warn: #fbbf24;
   --color-err: #ff8a7a;
   --color-term: #100e0b;
   --color-scrim: rgba(8, 6, 3, 0.62);
@@ -149,6 +150,7 @@
   --color-on-accent: #ffffff;
   --color-accent-soft: rgb(11 107 47 / 12%);
   --color-ok: #0b6b2f;
+  --color-warn: #b45309;
   --color-err: #a8321f;
   --color-term: #100e0b;
   --color-scrim: rgba(32, 26, 16, 0.38);

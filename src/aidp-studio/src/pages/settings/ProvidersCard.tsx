@@ -1,5 +1,5 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextArea, TextInput } from '../../components/ui/Fields'
 import { CLAUDE_ALIASES, tierLabel } from '../../api/types/settings'
 import { createContext, useContext, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import { ApiError } from '../../api/client'
@@ -66,7 +66,7 @@ function EnvRow({
   const n = index + 1
   return (
     <li className="flex flex-col gap-1.5 rounded-md border border-line p-2 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] md:items-start md:gap-2">
-      <input
+      <TextInput
         className={FIELD}
         aria-label={`Nom de la variable ${n} de ${providerId}`}
         placeholder="NOM"
@@ -81,7 +81,7 @@ function EnvRow({
             <span className="text-ink-faint">{SECRET_NOTE}</span>
           </p>
         ) : (
-          <input
+          <TextInput
             className={FIELD}
             type={secret ? 'password' : 'text'}
             autoComplete="off"
@@ -123,7 +123,7 @@ function EnvFromRow({
   const n = index + 1
   return (
     <li className="flex flex-col gap-1.5 rounded-md border border-line p-2 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-start md:gap-2">
-      <input
+      <TextInput
         className={FIELD}
         aria-label={`Variable de l’agent ${n} de ${providerId}`}
         placeholder="ANTHROPIC_AUTH_TOKEN"
@@ -132,7 +132,7 @@ function EnvFromRow({
         onChange={(event) => onChange({ name: event.target.value })}
       />
       <div className="min-w-0">
-        <input
+        <TextInput
           className={FIELD}
           aria-label={`Variable du daemon ${n} de ${providerId}`}
           placeholder="FREE_LLM_KEY"
@@ -204,7 +204,7 @@ function ProviderBlock({
         <label className={LABEL}>
           Runner
           {provider.id === 'claude' ? (
-            <input className={FIELD} aria-label={`Runner de ${id}`} value="claude" readOnly />
+            <TextInput className={FIELD} aria-label={`Runner de ${id}`} value="claude" readOnly />
           ) : (
             <Select className={SELECT_FIELD} aria-label={`Runner de ${id}`} disabled={!writable} value={provider.runner} onChange={(event) => onChange({ runner: event.target.value })}>
               <option value="">(aucun)</option>
@@ -219,12 +219,12 @@ function ProviderBlock({
         </label>
         <label className={LABEL}>
           Programme (optionnel)
-          <input className={FIELD} aria-label={`Programme de ${id}`} readOnly={!writable} value={provider.program} onChange={(event) => onChange({ program: event.target.value })} />
+          <TextInput className={FIELD} aria-label={`Programme de ${id}`} readOnly={!writable} value={provider.program} onChange={(event) => onChange({ program: event.target.value })} />
           <Errors messages={at('program')} />
         </label>
         <label className={`${LABEL} md:col-span-2`}>
           Arguments (un par ligne)
-          <textarea className={`${FIELD} h-16 font-mono`} aria-label={`Arguments de ${id}`} readOnly={!writable} value={provider.args} onChange={(event) => onChange({ args: event.target.value })} />
+          <TextArea className={`${FIELD} h-16 font-mono`} aria-label={`Arguments de ${id}`} readOnly={!writable} value={provider.args} onChange={(event) => onChange({ args: event.target.value })} />
           <Errors messages={at('args')} />
         </label>
       </div>
@@ -234,7 +234,7 @@ function ProviderBlock({
           {modelTiers(provider, settings.tiers).map((tier) => (
             <label key={tier} className={LABEL}>
               {tierLabel(tier)}
-              <input
+              <TextInput
                 className={FIELD}
                 placeholder={provider.builtin && id === 'claude' ? CLAUDE_ALIASES[tier] : undefined}
                 aria-label={`Modèle ${tier} de ${id}`}
@@ -328,7 +328,7 @@ function RuleBlock({
       <div className="flex flex-wrap items-end gap-2">
         <label className={`${LABEL} min-w-0 flex-1 basis-48`}>
           Nom de la règle {n}
-          <input className={FIELD} value={rule.name} onChange={(event) => onChange({ name: event.target.value })} />
+          <TextInput className={FIELD} value={rule.name} onChange={(event) => onChange({ name: event.target.value })} />
           <Errors messages={at('name')} />
         </label>
         <Button className={TOUCH} aria-label={`Monter la règle ${n}`} disabled={index === 0} onClick={() => onMove(-1)}>
@@ -375,7 +375,7 @@ function RuleBlock({
         </div>
         <label className={LABEL}>
           Prompt : minimum de caractères
-          <input
+          <TextInput
             className={FIELD}
             type="number"
             inputMode="numeric"
@@ -388,7 +388,7 @@ function RuleBlock({
         </label>
         <label className={LABEL}>
           Prompt : maximum de caractères
-          <input
+          <TextInput
             className={FIELD}
             type="number"
             inputMode="numeric"
@@ -510,7 +510,7 @@ export function ProvidersSection() {
             <div className="flex flex-col gap-2 rounded-card border border-dashed border-line p-3 md:flex-row md:items-end">
               <label className={`${LABEL} md:flex-1`}>
                 Identifiant du nouveau fournisseur
-                <input className={FIELD} value={newId} onChange={(event) => setNewId(event.target.value)} />
+                <TextInput className={FIELD} value={newId} onChange={(event) => setNewId(event.target.value)} />
               </label>
               <label className={LABEL}>
                 Runner du nouveau fournisseur
@@ -603,13 +603,13 @@ export function RoutingMatrixSection() {
           <label className={LABEL}>
             Seuil d’usage de l’abonnement claude (%)
             <span className="text-ink-faint">Au-delà, les appels passent au fournisseur suivant de la chaîne.</span>
-            <input className={FIELD} type="number" inputMode="decimal" min={0} max={100} step="any" value={draft.maxPercent} onChange={(event) => patch({ maxPercent: event.target.value })} />
+            <TextInput className={FIELD} type="number" inputMode="decimal" min={0} max={100} step="any" value={draft.maxPercent} onChange={(event) => patch({ maxPercent: event.target.value })} />
             <Errors messages={fieldErrors(save.error, 'routing.maxUtilization')} />
           </label>
           <label className={LABEL}>
             Pause après échec (minutes)
             <span className="text-ink-faint">Durée pendant laquelle un fournisseur en échec est évité.</span>
-            <input className={FIELD} type="number" inputMode="numeric" min={0} value={draft.cooldown} onChange={(event) => patch({ cooldown: event.target.value })} />
+            <TextInput className={FIELD} type="number" inputMode="numeric" min={0} value={draft.cooldown} onChange={(event) => patch({ cooldown: event.target.value })} />
             <Errors messages={fieldErrors(save.error, 'routing.cooldownMinutes')} />
           </label>
         </div>

@@ -1,3 +1,4 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
@@ -7,7 +8,6 @@ import type { GatewayStatus, Project } from '../../api/types'
 import type { GeneralSettings } from '../../api/types/general'
 import { Async } from '../../components/Async'
 import { BrowseButton } from '../../components/BrowseButton'
-import { INPUT } from '../../components/ui/classes'
 import { formatDateTime } from '../../lib/format'
 import { useGeneralDraft, type GeneralKey } from './generalDraft'
 import { Errors, FIELD, TOUCH } from './providersParts'
@@ -34,7 +34,7 @@ function PathsForm({ settings }: { settings: GeneralSettings }) {
     errors: fieldErrors(save.error, key),
   })
   const text = (key: GeneralKey) => (
-    <input
+    <TextInput
       id={key}
       className={FIELD}
       disabled={settings.env[key] !== undefined}
@@ -97,11 +97,11 @@ function ProjectRow({ project }: { project: Project }) {
       </div>
       <label className="flex flex-col gap-1 text-xs text-ink-muted" htmlFor={`path-${project.id}`}>
         Dossier du projet
-        <input id={`path-${project.id}`} className={FIELD} value={path} onChange={(event) => setPath(event.target.value)} />
+        <TextInput id={`path-${project.id}`} className={FIELD} value={path} onChange={(event) => setPath(event.target.value)} />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-muted" htmlFor={`test-${project.id}`}>
         Dossier de test (optionnel : copie du projet utilisée par les tests, vide = aucune)
-        <input id={`test-${project.id}`} className={FIELD} value={test} onChange={(event) => setTest(event.target.value)} />
+        <TextInput id={`test-${project.id}`} className={FIELD} value={test} onChange={(event) => setTest(event.target.value)} />
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <Button className={`${TOUCH} min-h-11 md:min-h-0`} aria-label={`Enregistrer ${project.name}`} disabled={save.isPending || !changed || path.trim() === ''} onClick={() => save.mutate()}>
@@ -150,7 +150,7 @@ function ProjectList() {
       >
         <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-ink-muted">
           Dossier du nouveau projet
-          <input className={`${INPUT} min-h-11 md:min-h-0`} value={path} placeholder="D:/projets/mon-jeu" onChange={(event) => setPath(event.target.value)} />
+          <TextInput className="min-h-11 md:min-h-0" value={path} placeholder="D:/projets/mon-jeu" onChange={(event) => setPath(event.target.value)} />
         </label>
         <BrowseButton className="min-h-11 md:min-h-0" onPick={setPath} />
         <Button type="submit" className={`${TOUCH} min-h-11 md:min-h-0`} disabled={add.isPending || path.trim() === ''}>

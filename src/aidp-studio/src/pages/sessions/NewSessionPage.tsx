@@ -1,3 +1,4 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
@@ -9,7 +10,7 @@ import { apiSend } from '../../api/send'
 import type { Project } from '../../api/types'
 import { BrowseButton } from '../../components/BrowseButton'
 import { useCurrentProject } from '../../components/ProjectSelector'
-import { INPUT, BUTTON_ICON } from '../../components/ui/classes'
+import { BUTTON_ICON } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { PillChoices } from '../../components/ui/PillChoices'
 import { Popover, PopoverItem } from '../../components/ui/Popover'
@@ -59,7 +60,7 @@ function SearchList({ label, groups, value, onPick }: { label: string; groups: {
   const wanted = query.trim().toLowerCase()
   return (
     <>
-      <input type="search" aria-label={label} placeholder={label} className={`${INPUT} w-full text-xs`} value={query} onChange={(event) => setQuery(event.target.value)} />
+      <TextInput type="search" aria-label={label} placeholder={label} className="w-full text-xs" value={query} onChange={(event) => setQuery(event.target.value)} />
       <div className="mt-1 max-h-[min(18rem,40dvh)] overflow-y-auto">
         {groups.map((group, index) => {
           const items = group.items.filter((item) => item.label.toLowerCase().includes(wanted))

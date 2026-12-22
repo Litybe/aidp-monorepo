@@ -1,7 +1,7 @@
+import { TextArea } from '../../components/ui/Fields'
 import { useState, type FormEvent } from 'react'
 import { Async } from '../../components/Async'
 import type { RoutingSettings } from '../../api/types/settings'
-import { INPUT } from '../../components/ui/classes'
 import { useCatalogFlows, useCatalogTemplates, useRouting, useSaveRouting, useSlots } from './queries'
 import { Group, SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 
@@ -30,7 +30,7 @@ function RoutingJson({ settings }: { settings: RoutingSettings }) {
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-2" aria-label="Routage JSON">
-      <textarea className={`${INPUT} h-64 w-full font-mono text-xs`} aria-label="Routage JSON" spellCheck={false} value={text} onChange={(event) => setText(event.target.value)} />
+      <TextArea className="h-64 w-full font-mono text-xs" aria-label="Routage JSON" spellCheck={false} value={text} onChange={(event) => setText(event.target.value)} />
       {problem !== '' ? (
         <span role="alert" className="text-xs text-err">
           {problem}

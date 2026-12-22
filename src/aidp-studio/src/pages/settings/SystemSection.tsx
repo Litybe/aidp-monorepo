@@ -1,3 +1,4 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { ApiValidationError } from '../../api/send'
@@ -89,7 +90,7 @@ function SystemForm({ data }: { data: SystemSettings }) {
           {readOnly || kind === 'unsupported' ? (
             <code className="break-all text-xs text-ink">{shown(current)}</code>
           ) : kind === 'text' ? (
-            <input id={path} className={`${FIELD} md:max-w-md`} value={String(current)} onChange={(event) => edit(path, event.target.value)} />
+            <TextInput id={path} className={`${FIELD} md:max-w-md`} value={String(current)} onChange={(event) => edit(path, event.target.value)} />
           ) : (
             <NumberField id={path} value={Number(current)} min={lo} {...(hi < Number.MAX_VALUE ? { max: hi } : {})} integer={kind === 'integer'} onChange={(n) => edit(path, n)} />
           )}

@@ -11,7 +11,7 @@ export function TextInput({ className, ...props }: ComponentProps<'input'>) {
 
 /** A multi-line text field. */
 export function TextArea({ className, ...props }: ComponentProps<'textarea'>) {
-  return <textarea className={cn(INPUT, STATES, 'min-h-24', className)} {...props} />
+  return <textarea className={cn(INPUT, STATES, className)} {...props} />
 }
 
 /** A native select, so Android opens its own picker; `index.css` draws the chevron. */

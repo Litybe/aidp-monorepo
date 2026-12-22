@@ -20,8 +20,13 @@ export function elapsedLabel(start: string | null | undefined, end: string | nul
 
 const COMPACT = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 })
 
+/** `62,8 k`: a compact count without a unit. */
+export function formatCount(value: number): string {
+  return COMPACT.format(value)
+}
+
 export function formatTokens(tokens: number): string {
-  return `${COMPACT.format(tokens)} tok`
+  return `${formatCount(tokens)} tok`
 }
 
 const USD = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
@@ -30,10 +35,12 @@ export function formatUsd(value: number): string {
   return USD.format(value)
 }
 
+const BYTE_UNITS = ['o', 'Ko', 'Mo', 'Go']
+
+/** `512 o`, `2,5 Mo`, `1,2 Go`. */
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} o`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`
-  return `${(bytes / 1024 / 1024).toFixed(1)} Mo`
+  const power = bytes < 1024 ? 0 : Math.min(BYTE_UNITS.length - 1, Math.floor(Math.log2(bytes) / 10))
+  return `${(bytes / 1024 ** power).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} ${BYTE_UNITS[power]}`
 }
 
 const DATE_TIME = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
