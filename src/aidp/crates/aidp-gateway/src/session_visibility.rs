@@ -1,9 +1,9 @@
 //! Which external sessions the session lists hide: those living in the vault or in the app-data folders.
 
+use crate::models::constants::hermes_home::LOCAL_APP_DATA_ENV;
 use std::path::{Path, PathBuf};
 
 const APPDATA_ENV: &str = "APPDATA";
-const LOCALAPPDATA_ENV: &str = "LOCALAPPDATA";
 
 fn path_components(path: &str) -> Vec<String> {
     let plain = aidp_state::plain_path_str(path);
@@ -32,7 +32,7 @@ pub fn is_under_any(cwd: &str, roots: &[&Path]) -> bool {
 /// True for a session whose `cwd` lives in the vault or in `%APPDATA%` / `%LOCALAPPDATA%`.
 /// An empty `cwd` is kept.
 pub fn hidden_session_cwd(cwd: &str, vault: &Path) -> bool {
-    let app_dirs: Vec<PathBuf> = [APPDATA_ENV, LOCALAPPDATA_ENV]
+    let app_dirs: Vec<PathBuf> = [APPDATA_ENV, LOCAL_APP_DATA_ENV]
         .iter()
         .filter_map(std::env::var_os)
         .map(PathBuf::from)

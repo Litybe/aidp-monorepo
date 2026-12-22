@@ -539,7 +539,16 @@ impl Executor {
                 step,
                 template,
                 with,
-            } => self.start_pipeline(repo, state, &effect.id, step, template, with)?,
+                effort,
+            } => self.start_pipeline(
+                repo,
+                state,
+                &effect.id,
+                step,
+                template,
+                with,
+                effort.as_deref(),
+            )?,
             EffectKind::CancelSession { step } => self.cancel_session(repo, state, step)?,
             EffectKind::CreateInboxEntry {
                 step,
@@ -799,6 +808,7 @@ impl Executor {
         guard.on_release(move || pr_workspace_holder::remove(&vault, &repo, number))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_pipeline(
         self: &Arc<Self>,
         repo: &str,
@@ -807,6 +817,7 @@ impl Executor {
         step: &str,
         template: &str,
         with: &BTreeMap<String, Value>,
+        effort: Option<&str>,
     ) -> anyhow::Result<()> {
         let key = state.key.as_str();
         if lock(&self.aborting).contains(key) {
@@ -887,6 +898,7 @@ impl Executor {
                 .get(WITH_ENGINE)
                 .and_then(Value::as_str)
                 .and_then(Engine::parse),
+            effort: effort.map(str::to_string),
             agent_executor: AgentExecutor::Internal,
             project_checkout: project_checkout::is_project_flow(state),
         };
@@ -1550,7 +1562,11 @@ impl Executor {
         let runtime = self.store.load_runtime(repo, key);
         let Some(session_id) = runtime.sessions.get(&effect) else {
             let template = step.use_.clone().unwrap_or_default();
-            return self.start_pipeline(repo, state, &effect, step_id, &template, &step.with);
+            let effort = (iteration > 0)
+                .then_some(step.retry_effort.as_deref())
+                .flatten();
+            return self
+                .start_pipeline(repo, state, &effect, step_id, &template, &step.with, effort);
         };
         let event = match self.ports.sessions.state(session_id) {
             SessionState::Running => {

@@ -91,6 +91,7 @@ export type InboxKind =
   | 'skippedAutomation'
   | 'runningSession'
   | 'flow.human'
+  | 'modelUpdate'
 
 /** One item of `GET /api/inbox`, most urgent first. */
 export interface InboxEntry {

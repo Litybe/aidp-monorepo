@@ -23,6 +23,8 @@ pub struct PipelineLaunch {
     pub autonomous: bool,
     pub headless: bool,
     pub engine: Option<Engine>,
+    /// Reasoning effort overriding stage defaults for the whole pipeline run.
+    pub effort: Option<String>,
     /// Who launches the agent sessions of the run.
     pub agent_executor: AgentExecutor,
     /// True when the run works in the project's main checkout (flow `workspace: project`): no worktree.

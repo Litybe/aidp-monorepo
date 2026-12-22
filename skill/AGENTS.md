@@ -13,13 +13,13 @@ Claude Code's `Workflow` tool; sub-agents do the work and return schema-validate
 lands in an Obsidian vault (`<vault>/Pipelines/<repo>/<feature>/<run_id>/`), never in the target
 repo.
 
-Three repositories make the pipeline:
+Everything lives in the monorepo `Litybe/aidp-monorepo`:
 
-| Repository | Holds |
+| Path | Holds |
 |---|---|
-| this one (`AlexisVuk/ai-dev-pipeline-skill`) | templates, agents, commands, hooks, `SKILL.md`, user docs |
-| aidp (`AlexisVuk/ai-dev-pipeline-v7`, at `AIDP_SRC`, `D:\AIDP\src\aidp` in the gamedev profile) | the Rust workspace, the JSON schemas, the gateway docs, the install scripts |
-| `AlexisVuk/aidp-e2e` | end-to-end tests: the installed binary against this skill, no mock |
+| `skill/` (this directory) | templates, agents, commands, hooks, `SKILL.md`, user docs |
+| `src/aidp/` (`AIDP_SRC`, `D:\AIDP\src\aidp` in the gamedev profile) | the Rust workspace, the JSON schemas, the gateway docs, the install scripts |
+| `src/aidp-e2e/` | end-to-end tests: the installed binary against this skill, no mock |
 
 | Path | Holds |
 |---|---|

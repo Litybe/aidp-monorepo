@@ -6,12 +6,12 @@ cited below.
 
 ## What this repo is
 
-`aidp` (Rust, the cargo workspace at the repository root) compiles a YAML pipeline into a
+`aidp` (Rust, the cargo workspace in `src/aidp`) compiles a YAML pipeline into a
 deterministic JavaScript script run by Claude Code's `Workflow` tool, and runs the gateway daemon,
 the local tickets and the flows. It is the harness of a solo Unity game
 ([docs/PLAN-GAMEDEV.md](docs/PLAN-GAMEDEV.md)). The pipelines themselves, the sub-agents and the
-driver procedure are the skill, in its own local repository (`D:\AIDP\skill`); the binary reads it
-through `AIDP_SKILL_ROOT`. End-to-end tests live in `D:\AIDP\src\aidp-e2e`.
+driver procedure are the skill, in `skill/` of the same monorepo; the binary reads it
+through `AIDP_SKILL_ROOT`. End-to-end tests live in `src/aidp-e2e`.
 
 | Path | Holds |
 |---|---|
@@ -23,7 +23,7 @@ through `AIDP_SKILL_ROOT`. End-to-end tests live in `D:\AIDP\src\aidp-e2e`.
 
 ## Rust commands
 
-Run from the repository root.
+Run from `src/aidp`.
 
 - Check with `cargo check -p <crate>`; build the whole workspace only at the end of a task.
 - Test with `cargo nextest run -p <crate> [-E 'test(<filter>)']`. A crate's integration tests are
@@ -40,11 +40,12 @@ Run from the repository root.
 - No test reads the real skill, the real vault or a file outside the repository:
   `repository_sources_respect_every_gate` fails otherwise. Tests take templates from `aidp_testkit::fixtures`
   (§5).
-- Before declaring done: `cargo fmt --all -- --check`,
-  `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
-  `cargo nextest run --workspace`, `cargo nextest run --workspace -P integration`,
-  `cargo test --workspace --doc`, and `cargo run -p aidp-cli -- validate --all` with
-  `AIDP_SKILL_ROOT` pointing at the skill.
+- Before declaring done, check the crates you changed: `cargo fmt --all -- --check`,
+  `cargo clippy -p <crate> --all-targets --all-features -- -D warnings`,
+  `cargo nextest run -p <crate>` and `cargo nextest run -p <crate> -P integration`. After a schema or
+  emitter change, also run `cargo run -p aidp-cli -- validate --all` with `AIDP_SKILL_ROOT` pointing
+  at `skill/`. CI runs the full workspace gate on every PR that touches `src/aidp`; wait for it to be
+  green before merging.
 - Each checkout and worktree builds into its own `target/`. Never set or override `CARGO_TARGET_DIR`
   to a directory shared with another checkout: sessions block on its lock and rebuild each other's work.
 - Thread counts come from `.config/nextest.toml` (`num-cpus` test threads) and
@@ -95,8 +96,8 @@ Run from the repository root.
 - A new stage or settings field needs its `schema/*.json` entry, its emitter branch and a test.
 - A change the skill can depend on bumps the workspace version; the skill then raises
   `min_aidp_version` once that binary is installed (§6).
-- A behavior change the driver can see needs its doc update here (`docs/`) and a follow-up in the
-  skill repository `D:\AIDP\skill` (`SKILL.md`, `docs/agents-reference.md`, `USER-GUIDE.md`).
+- A behavior change the driver can see needs its doc update here (`docs/`) and, in the same PR, the
+  matching change in `skill/` (`SKILL.md`, `docs/agents-reference.md`, `USER-GUIDE.md`).
 
 ## Git
 

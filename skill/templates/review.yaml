@@ -132,7 +132,7 @@ stages:
       # named in the command's `degraded_axes` output — rather than failing;
       # it only exits 1 (a `blocked` reply naming the offending field) when an
       # axis's severity_counts contradicts its own findings[], i.e. it lied
-      # about its own tally (LOC-42, Lot 3 Capitalisation).
+      # about its own tally.
       findings_contract: *findings_contract
     merge_findings:
       from: [review_correctness, review_security, review_perf, review_maintainability]

@@ -510,6 +510,7 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
         autonomous: false,
         headless: false,
         engine: None,
+        effort: None,
         agent_executor: AgentExecutor::Internal,
         project_checkout: false,
     };
