@@ -1826,6 +1826,7 @@ entry saved without a workspace key waits on its project id.
 
 **Routes.**
 
+- `POST /api/worktrees/create` accepts `{path, branch, base?, pr?: {repo, number}}` and returns `{path, branch}`. Without `pr`, it creates or reuses the branch worktree under `<repo>/.aidp/worktrees/<branch>`. With `pr` (`repo` as `owner/name`, PR `number`), it reuses the ticket worktree when one exists for a ticket branch, otherwise fetches `origin` and creates or refreshes the PR worktree on `branch` (attaching a clean detached HEAD and fast-forwarding when clean; leaving local edits untouched). Returns `409` with the holding path when the branch is checked out in another worktree.
 - `GET /api/worktrees[?project=<id>]` returns rows `{key, project, path, branch, exists, modified,
   prunable}`. `modified` counts changed or untracked, non-ignored paths. `prunable` is true when
   the owning ticket is `done`, `cancelled` or unknown.
@@ -1914,7 +1915,7 @@ The ticket workflow engine; see [flows.md](flows.md). One flow run per ticket `K
 | `POST /api/flows/:key/steps/:id/retry` | none | `200` the run. Acts on the current step when it is `failed`, `escalated`, `running`, `waiting_external` or `waiting_human`: a running pipeline session is cancelled and an open inbox entry resolved, then the step runs again (new iteration). `:id` may also name a running loop or block around the current step: the current step inside it is retried. See [Retry and skip refusals](#retry-and-skip-refusals). |
 | `POST /api/flows/:key/steps/:id/skip` | none | `200` the run. Same steps and cancellation as `retry`, then the step is `skipped` (reason `manual-skip`) and the run goes on. |
 | `POST /api/flows/:key/steps/:id/approve` | none | `200`. `409` when the step is not `waiting_human`. |
-| `POST /api/flows/:key/steps/:id/reject` | none | `200`. Escalates with reason `rejected` and actor detail; following steps do not run. `409` when the step is not `waiting_human`. |
+| `POST /api/flows/:key/steps/:id/reject` | `{report?, actor?}` | `200`. Escalates with reason `rejected`, actor detail and optional `report` output; following steps do not run. When a non-empty `report` is given, posts it as a PR comment after persisting the rejection (failure logs a warning and sets `commentError` on the reply without cancelling the rejection). `409` when the step is not `waiting_human`. |
 | `POST /api/flows/:key/steps/:id/click` | none | `200`. `409` when the step is not `waiting_human`. |
 | `POST /api/flows/:key/steps/:id/verdict` | `{ok, report?}` | `200`. `409` when the step is not `waiting_human`. |
 | `GET /api/flows/:key/external` | none | `200` `{key, jobs}`: the [external jobs](#external-executor) the run waits for, oldest first. `404` unknown key. |

@@ -4,8 +4,10 @@
 use super::{FlowEngine, FlowEngineError};
 use crate::models::constants::flow_external::AGENT_ID_PREFIX;
 use crate::models::constants::flow_manual::{BODY_PUBLISH, INVALID_PUBLISH};
+use crate::models::constants::ticket_flow::FIELD_COMMENT_ERROR;
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::FlowVerb;
+use crate::models::step_reject_request::StepRejectRequest;
 use crate::models::ApiError;
 pub use crate::models::FlowReply;
 use aidp_core::models::enums::HasErrorKind;
@@ -212,7 +214,31 @@ fn step_decision(
         FlowVerb::Retry => engine.retry(key, step, &actor),
         FlowVerb::Skip => engine.skip(key, step, &actor),
         FlowVerb::Approve => engine.approve(key, step, &actor),
-        FlowVerb::Reject => engine.reject(key, step, &actor),
+        FlowVerb::Reject => {
+            let request: StepRejectRequest = match body_or_default(body) {
+                Ok(request) => request,
+                Err(reply) => return Some(reply),
+            };
+            let reject_actor = request
+                .actor
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(DEFAULT_ACTOR);
+            let (state, comment_error) =
+                match engine.reject_with_report(key, step, reject_actor, request.report.as_deref())
+                {
+                    Ok(outcome) => outcome,
+                    Err(error) => return Some(error_reply(&error)),
+                };
+            let mut view = match engine.view(&state.key) {
+                Ok(view) => view,
+                Err(error) => return Some(error_reply(&error)),
+            };
+            if let Some(error) = comment_error {
+                view[FIELD_COMMENT_ERROR] = Value::String(error);
+            }
+            return Some(FlowReply::ok(view));
+        }
         FlowVerb::Click => engine.click(key, step, &actor),
         FlowVerb::Verdict => {
             let Some(ok) = body.get(BODY_OK).and_then(Value::as_bool) else {

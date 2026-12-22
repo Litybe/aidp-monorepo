@@ -1,6 +1,6 @@
 import { GateContext } from '../../components/GateContext'
 import { memo, useCallback, useMemo, useState } from 'react'
-import type { FlowRun } from '../../api/types'
+import type { FlowRun, Ticket } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
 import { formatDateTime } from '../../lib/format'
 import { useIsMobile } from '../../lib/media'
@@ -112,7 +112,7 @@ function Sidebar({ flow, jobs, selected, onSelect }: { flow: FlowRun; jobs: read
 }
 
 /** The decision a human step waits for, like a deployment approval: prompt, then the buttons. */
-export function GateCard({ flow }: { flow: FlowRun }) {
+export function GateCard({ flow, ticket, onReject }: { flow: FlowRun; ticket?: Ticket | undefined; onReject: (step: string) => void }) {
   const current = flow.current ?? null
   if (!current || flow.steps[current]?.status !== 'waiting_human') return null
   const item = [...(flow.inbox ?? [])].reverse().find((entry) => entry.step === current)
@@ -125,7 +125,7 @@ export function GateCard({ flow }: { flow: FlowRun }) {
         </span>
       </p>
       <GateContext prompt={item?.prompt} context={item?.context} outputs={flow.steps[current]?.outputs} />
-      <GateActions flow={flow} />
+      <GateActions flow={flow} ticket={ticket} onReject={onReject} />
     </div>
   )
 }
@@ -180,7 +180,7 @@ function JobAccordion({ flow, jobs, open, onToggle, overrides, onStep }: Accordi
 }
 
 /** The flow as a workflow run: summary and jobs on the left, job graph and step list in the middle. */
-export const Timeline = memo(function Timeline({ flow, showGate = true }: { flow: FlowRun; showGate?: boolean }) {
+export const Timeline = memo(function Timeline({ flow }: { flow: FlowRun }) {
   const mobile = useIsMobile()
   const jobs = useMemo(() => buildJobs(flow), [flow])
   const [picked, setPicked] = useState<string | null>(null)
@@ -202,7 +202,6 @@ export const Timeline = memo(function Timeline({ flow, showGate = true }: { flow
       })
     return (
       <div className="space-y-3">
-        {showGate ? <GateCard flow={flow} /> : null}
         <JobAccordion flow={flow} jobs={jobs} open={open} onToggle={toggle} overrides={overrides} onStep={onStep} />
       </div>
     )
@@ -211,7 +210,6 @@ export const Timeline = memo(function Timeline({ flow, showGate = true }: { flow
     <div className="flex items-start gap-4">
       <Sidebar flow={flow} jobs={jobs} selected={selected} onSelect={setPicked} />
       <div className="min-w-0 flex-1 space-y-3">
-        {showGate ? <GateCard flow={flow} /> : null}
         <JobGraph jobs={jobs} selected={selected} onSelect={setPicked} />
         {job ? <StepList job={job} flow={flow} overrides={overrides} onToggle={onStep} /> : null}
       </div>
