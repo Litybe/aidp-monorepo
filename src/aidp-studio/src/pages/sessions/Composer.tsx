@@ -1,8 +1,8 @@
+import { Button } from '../../components/ui/Button'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useWorkspaceFiles } from '../../api/f1queries'
 import type { SlashCommandItem } from '../../api/types'
 import { DictationButton } from '../../components/DictationButton'
-import { SBTN_PRIMARY } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { Popover, PopoverItem } from '../../components/ui/Popover'
 import { appendText } from '../../components/useDictation'
@@ -80,9 +80,9 @@ function AttachMenu({ onImage, onFile, onLink, close }: { onImage: () => void; o
         }}
         className="h-8 min-w-0 flex-1 rounded-sm border border-line bg-canvas px-2 text-xs text-ink outline-none focus:border-accent"
       />
-      <button type="button" className={`${SBTN_PRIMARY} h-8 px-2 text-xs`} onClick={addLink}>
+      <Button variant="primary" size="sm" className="h-8" onClick={addLink}>
         Ajouter
-      </button>
+      </Button>
     </div>
   )
 }
@@ -250,18 +250,18 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
                 <li key={url} className="flex items-center gap-1 rounded-sm border border-line bg-canvas py-0.5 pr-1 pl-1.5 text-xs text-ink-muted">
                   <Icon name="external" size={14} />
                   <span className="max-w-56 truncate">{url}</span>
-                  <button type="button" aria-label={`Retirer ${url}`} className="flex size-5 items-center justify-center rounded-sm hover:bg-raised hover:text-ink" onClick={() => setLinks((current) => current.filter((other) => other !== url))}>
+                  <Button aria-label={`Retirer ${url}`} variant="icon" size="xs" onClick={() => setLinks((current) => current.filter((other) => other !== url))}>
                     <Icon name="x" size={12} />
-                  </button>
+                  </Button>
                 </li>
               ))}
               {files.map((item) => (
                 <li key={item.id} className="flex items-center gap-1 rounded-sm border border-line bg-canvas py-0.5 pr-1 pl-1 text-xs text-ink-muted">
                   {item.preview ? <img src={item.preview} alt="" className="size-8 rounded-xs object-cover" /> : <Icon name="file" size={14} />}
                   <span className="max-w-40 truncate">{item.file.name}</span>
-                  <button type="button" aria-label={`Retirer ${item.file.name}`} className="flex size-5 items-center justify-center rounded-sm hover:bg-raised hover:text-ink" onClick={() => setFiles((current) => current.filter((other) => other.id !== item.id))}>
+                  <Button aria-label={`Retirer ${item.file.name}`} variant="icon" size="xs" onClick={() => setFiles((current) => current.filter((other) => other.id !== item.id))}>
                     <Icon name="x" size={12} />
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -358,19 +358,20 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
             {controls}
               {!disabled ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
             {stopping ? (
-              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11`} onClick={onStop}>
+              <Button aria-label="Arrêter" title="Arrêter (Échap)" variant="primary" className="size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11" onClick={onStop}>
                 <Icon name="stop" size={16} className="fill-current" />
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button
                 type="submit"
                 aria-label="Envoyer"
                 title="Envoyer"
-                className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11`}
+                variant="primary"
+                className="size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11"
                 disabled={disabled || sendDisabled || empty}
               >
                 <Icon name="arrowUp" size={16} />
-              </button>
+              </Button>
             )}
             </div>
           </div>

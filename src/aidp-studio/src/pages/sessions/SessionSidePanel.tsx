@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
@@ -7,7 +8,6 @@ import { useSessionElements, type SessionChangedFile } from '../../api/f1queries
 import type { SessionInfo, StreamLine } from '../../api/types'
 import { Icon } from '../../components/ui/Icon'
 import { clampPanelWidth, PANEL_MAX, PANEL_MIN, setSessionPanelWidth, useUiPrefs } from '../../api/uiPrefs'
-import { SBTN_ICON } from '../../components/ui/classes'
 import type { StreamState } from '../issue/stream'
 import { ElementPreview, openLink } from './ElementPreview'
 import { SessionBrowserPane } from './SessionBrowserPane'
@@ -31,9 +31,9 @@ export function useSidePanelOpen(): [boolean, () => void] {
 /** The header button that toggles the side panel (inline >= 1280px, drawer below). */
 export function SidePanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
-    <button type="button" className={`${SBTN_ICON} ${open ? 'text-accent' : ''}`} aria-label="Panneau de session" aria-pressed={open} title="Panneau de session" onClick={onToggle}>
+    <Button variant="icon" className={open ? 'text-accent' : ''} aria-label="Panneau de session" aria-pressed={open} title="Panneau de session" onClick={onToggle}>
       <Icon name="panel" size={16} />
-    </button>
+    </Button>
   )
 }
 
@@ -134,9 +134,9 @@ export function SessionSidePanel({
   const tabs = onTab ? (
     <div role="tablist" aria-label="Onglets du panneau" className="flex shrink-0 gap-1 border-b border-line px-2 pt-1">
       {TABS.map((item) => (
-        <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => onTab(item.id)} className={`-mb-px border-b-2 px-2 py-1.5 text-xs font-medium ${tab === item.id ? 'border-accent text-ink' : 'border-transparent text-ink-faint hover:text-ink'}`}>
+        <Button variant="bare" key={item.id} role="tab" aria-selected={tab === item.id} onClick={() => onTab(item.id)} className={`-mb-px border-b-2 px-2 py-1.5 text-xs font-medium ${tab === item.id ? 'border-accent text-ink' : 'border-transparent text-ink-faint hover:text-ink'}`}>
           {item.label}
-        </button>
+        </Button>
       ))}
     </div>
   ) : null
@@ -231,9 +231,9 @@ export function SessionSidePanel({
         >
           <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-3.5">
             <span className="text-[18px] font-semibold text-ink">Panneau</span>
-            <button type="button" className={`${SBTN_ICON} ml-auto`} aria-label="Fermer le panneau" onClick={onClose}>
+            <Button variant="icon" className="ml-auto" aria-label="Fermer le panneau" onClick={onClose}>
               <Icon name="x" size={16} />
-            </button>
+            </Button>
           </div>
           {tabs}
           <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>

@@ -1,9 +1,10 @@
+import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { closeTerminal, sendTerminalInput, terminalKeys, useTerminalStream, type DaemonTerminal } from '../../api/terminals'
 import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
-import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
+import { INPUT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 
@@ -47,17 +48,17 @@ export function TerminalPane({
           {alive ? 'en ligne' : `terminé${exited !== undefined && exited !== null ? ` (${exited})` : ''}`}
         </Pill>
         {alive ? (
-          <button type="button" className={`${BUTTON} px-2 py-1 text-xs`} onClick={() => send.mutate('\x03')} title="Envoyer Ctrl+C">
+          <Button size="sm" onClick={() => send.mutate('\x03')} title="Envoyer Ctrl+C">
             Ctrl+C
-          </button>
+          </Button>
         ) : null}
-        <button type="button" className={`${BUTTON_DANGER} px-2 py-1 text-xs`} disabled={kill.isPending} onClick={() => kill.mutate()}>
+        <Button variant="danger" size="sm" disabled={kill.isPending} onClick={() => kill.mutate()}>
           Arrêter
-        </button>
+        </Button>
         {onClose ? (
-          <button type="button" className={`${BUTTON} size-8 shrink-0 px-0`} aria-label="Fermer le panneau terminal" onClick={onClose}>
+          <Button className="size-8 shrink-0 px-0" aria-label="Fermer le panneau terminal" onClick={onClose}>
             <Icon name="x" size={14} />
-          </button>
+          </Button>
         ) : null}
       </header>
       <p className="shrink-0 truncate text-xs text-ink-faint">{terminal.cwd}</p>
@@ -83,9 +84,9 @@ export function TerminalPane({
           onChange={(event) => setLine(event.target.value)}
         />
         {alive ? <DictationButton onAppend={(t) => setLine((v) => appendText(v, t))} /> : null}
-        <button type="submit" className={`${BUTTON_PRIMARY} min-h-10 text-xs`} disabled={!alive || send.isPending}>
+        <Button type="submit" variant="primary" size="sm" className="min-h-10" disabled={!alive || send.isPending}>
           Envoyer
-        </button>
+        </Button>
       </form>
     </div>
   )

@@ -1,8 +1,10 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useChatSessions, useRemoteSessions } from '../../api/f1queries'
 import { useProjects } from '../../api/queries'
-import { BUTTON, BUTTON_PRIMARY, SELECT } from '../../components/ui/classes'
+import { BUTTON, BUTTON_PRIMARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
@@ -113,26 +115,25 @@ export function MobileSessionList() {
           const on = f.key === filter
           const warn = f.key === 'input' && n > 0 && !on
           return (
-            <button
+            <Button variant={on ? 'primary' : 'secondary'}
               key={f.key}
-              type="button"
               aria-pressed={on}
-              className={`${on ? BUTTON_PRIMARY : BUTTON} min-h-11 flex-1 px-3 text-sm ${warn ? 'border-accent/60 bg-accent-soft text-accent' : ''}`}
+              className={`min-h-11 flex-1 text-sm ${warn ? 'border-accent/60 bg-accent-soft text-accent' : ''}`}
               onClick={() => setFilter(f.key)}
             >
               {f.label} ({n})
-            </button>
+            </Button>
           )
         })}
         {projectOptions.length > 1 ? (
-          <select aria-label="Projet" className={`${SELECT} min-h-11 w-full text-base`} value={project} onChange={(event) => setProject(event.target.value)}>
+          <Select aria-label="Projet" className="min-h-11 w-full text-base" value={project} onChange={(event) => setProject(event.target.value)}>
             <option value="">Tous les projets</option>
             {projectOptions.map(([id, name]) => (
               <option key={id} value={id}>
                 {name}
               </option>
             ))}
-          </select>
+          </Select>
         ) : null}
       </div>
       {sessions.isError ? <p className="text-err">Sessions illisibles : {sessions.error.message}</p> : null}
