@@ -72,7 +72,6 @@ steps:
         kind: pipeline
         use: unity-test-and-fix-lite-sonnet
         pushes: true
-        retry_effort: high
         when: "steps.verify_loop.iteration == 1 || steps.ci.outputs.passed == false || steps.ci_fix.outputs.passed == false || steps.checks.outputs.passed != true"
         with: { ci_dir: "{{ steps.ci.outputs.artifact_dir }}{{ steps.ci_fix.outputs.artifact_dir }}", ci_head_sha: "{{ steps.ci.outputs.head_sha }}{{ steps.ci_fix.outputs.head_sha }}", ci_url: "{{ steps.ci.outputs.url }}{{ steps.ci_fix.outputs.url }}" }
       - id: test_comment
