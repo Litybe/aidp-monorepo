@@ -93,7 +93,7 @@ or after the verb. `--vault` also works on the read commands (`run state|summary
 `progress`, `gate ...`, `scope ...`, `workflow emit|plan-status`, `cost ...`, `status`). `--format` takes
 `json-compact`, `json-pretty`, `ndjson` (true one-line-per-element NDJSON) or `text`. `run summary` and
 `run state` default to `text` (Markdown) and also accept `--format json-*`. Invalid enumerated values
-fail at parse time with exit 2. Details: `docs/migration-LOC-39.md`.
+fail at parse time with exit 2. Details: `src/aidp/docs/migration-LOC-39.md`.
 
 `--workspace-root` is honoured when a pipeline id is resolved (`validate`, `pipeline expand`, `run init`,
 `run start`); the process cwd no longer decides which workspace's templates are searched.
@@ -154,7 +154,7 @@ Read `docs/driver/recovery.md` BEFORE acting on any exit 127.
    pre-approved), `gates` — now **the
    gates still awaiting approval**, i.e. this pass's gates minus whatever was pre-approved (with nothing
    pre-approved the two lists are identical, so a driver that never passes `--approve-gate` sees no
-   change) — and `warnings` (LOC-33): a list of init-time problems that no longer stop the run or go to
+   change) — and `warnings`: a list of init-time problems that no longer stop the run or go to
    stderr, such as an unevaluable `when:`/`gate` expression or an undeclared `--input` key. An empty list
    is normal; a non-empty one must be relayed to the user, not silently dropped. Capture
    `run_id`/`script_path`; relay `run_dir` (vault path, not derivable from the repo).
