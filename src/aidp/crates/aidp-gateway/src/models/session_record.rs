@@ -146,6 +146,13 @@ impl SessionRecord {
             && !self.headless
     }
 
+    /// True for a session a run, a flow or a pull request fix started on its own.
+    pub fn is_automatic(&self) -> bool {
+        [OriginKind::Run, OriginKind::Flow, OriginKind::PrFix]
+            .into_iter()
+            .any(|kind| self.origin.is(kind))
+    }
+
     /// True when the session has a budget cap and has spent all of it.
     pub fn budget_spent(&self) -> bool {
         self.max_budget_usd

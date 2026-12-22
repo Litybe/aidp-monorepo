@@ -48,6 +48,7 @@ pub const WORKTREE_ROOT_VAULT_VALUE: &str = "vault";
 const OBSIDIAN_DIR: &str = ".obsidian";
 const GIT_DIR: &str = ".git";
 const GIT_CONFIG_FILE: &str = "config";
+const HEAD_BRANCH_PREFIX: &str = "ref: refs/heads/";
 const GIT_INFO_DIR: &str = "info";
 const GIT_EXCLUDE_FILE: &str = "exclude";
 const CONFIG_VAULT_KEY: &str = "vault";
@@ -394,6 +395,26 @@ fn gitdir_of(workspace_root: &Path) -> Option<PathBuf> {
     } else {
         workspace_root.join(dir)
     })
+}
+
+/// The branch checked out at `workspace_root`, read from its `HEAD` file without spawning git.
+/// `None` outside a checkout and on a detached `HEAD`.
+pub fn checked_out_branch(workspace_root: &Path) -> Option<String> {
+    let git = workspace_root.join(GIT_DIR);
+    let dir = if git.is_dir() {
+        git
+    } else {
+        gitdir_of(workspace_root)?
+    };
+    let head = std::fs::read_to_string(dir.join(crate::models::constants::git::HEAD_REF)).ok()?;
+    head.trim()
+        .strip_prefix(HEAD_BRANCH_PREFIX)
+        .map(str::to_string)
+}
+
+/// True when `workspace_root` is a linked worktree, whose `.git` is a file.
+pub fn is_linked_worktree(workspace_root: &Path) -> bool {
+    workspace_root.join(GIT_DIR).is_file()
 }
 
 /// The main worktree of the repository containing `p`, resolved from the filesystem without spawning git.

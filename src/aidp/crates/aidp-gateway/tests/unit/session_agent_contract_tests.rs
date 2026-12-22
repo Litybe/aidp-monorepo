@@ -34,6 +34,7 @@ struct Calls {
     images: usize,
     cancels: usize,
     closes: usize,
+    interrupts: usize,
     status_at_first_cancel: Option<SessionStatus>,
 }
 
@@ -89,6 +90,10 @@ impl AgentControl for ContractControl {
             let _ = lock(released).recv();
             return Err(AgentError::Io(std::io::ErrorKind::BrokenPipe.into()));
         }
+        Ok(())
+    }
+    fn interrupt(&self) -> Result<(), AgentError> {
+        lock(&self.calls).interrupts += 1;
         Ok(())
     }
     fn close_input(&self) -> Result<(), AgentError> {
@@ -898,4 +903,68 @@ fn failed_permission_reply_keeps_request_and_restores_question() {
             .as_deref(),
         Some("perm-1")
     );
+}
+
+/// A taken over run session stays open after its turns, takes messages, and ends once handed back.
+#[test]
+fn a_taken_over_session_stays_open_until_it_is_handed_back() {
+    let rig = Rig::new("contract_take_over", true, false);
+    let id = rig.launch(StartRequest {
+        auto_close: Some(true),
+        origin: Some(Origin::new(crate::models::enums::OriginKind::Run.as_str())),
+        ..rig.request()
+    });
+    let status = |rig: &Rig| rig.manager.get(&id).unwrap().status;
+    assert!(rig.manager.take_over(&id).is_err(), "no agent session yet");
+    assert!(rig.manager.hand_back(&id).is_err());
+    rig.manager.update(&id, |record| {
+        record.provider_session_id = Some("agent-session".to_string())
+    });
+    rig.manager.take_over(&id).unwrap();
+    assert_eq!(lock(&rig.calls).interrupts, 1);
+    assert!(rig.manager.take_over(&id).is_err());
+    rig.emit(turn_ended());
+    rig.wait_for("the idle session", |rig| status(rig) == SessionStatus::Idle);
+    assert_eq!(lock(&rig.calls).closes, 0);
+    rig.manager.reply(&id, &json!({ "text": "go" })).unwrap();
+    assert_eq!(status(&rig), SessionStatus::Running);
+    rig.manager.hand_back(&id).unwrap();
+    assert_eq!(lock(&rig.calls).closes, 0, "the turn ends first");
+    rig.emit(turn_ended());
+    rig.wait_for("the close", |rig| lock(&rig.calls).closes == 1);
+}
+
+/// Handing back an idle session ends it at once; a chat of the user is never handed over.
+#[test]
+fn an_idle_session_ends_when_handed_back_and_a_chat_is_refused() {
+    let rig = Rig::new("contract_hand_back", true, false);
+    let id = rig.launch(StartRequest {
+        auto_close: Some(false),
+        origin: Some(Origin::new("studio-chat")),
+        ..rig.request()
+    });
+    rig.emit(AgentEvent::TurnEnded {
+        is_error: true,
+        subtype: None,
+        result: String::new(),
+        cost_usd: None,
+        usage: None,
+        duration_ms: None,
+    });
+    rig.wait_for("the idle session", |rig| {
+        rig.manager.get(&id).unwrap().status == SessionStatus::Idle
+    });
+    assert!(rig.manager.hand_back(&id).is_err());
+    rig.manager.update(&id, |record| {
+        record.origin = Origin::new(crate::models::enums::OriginKind::Run.as_str())
+    });
+    rig.manager.hand_back(&id).unwrap();
+    assert_eq!(lock(&rig.calls).closes, 1);
+    rig.emit(AgentEvent::Exited {
+        code: Some(0),
+        reason: ExitReason::Completed,
+    });
+    rig.wait_for("the end", |rig| !rig.manager.is_running(&id));
+    let status = rig.manager.get(&id).unwrap().status;
+    assert_eq!(status, SessionStatus::Done, "the cut turn is no failure");
 }

@@ -90,7 +90,9 @@ export interface SessionInfo {
   tasks?: { id: string; subject: string; status: string }[]
   /** Sub-agents running right now (daemon, live sessions only; absent when none). */
   activeSubagents?: number
-  origin?: { kind: string } | null
+  origin?: { kind: string; ref?: string | null; label?: string | null } | null
+  /** The session ends after its turn; `false` on a workflow session = the user took it over. */
+  autoClose?: boolean
   workspace?: { kind: string; path: string; branch?: string | null } | null
   pendingQuestion?: { toolUseId: string; questions: AskQuestion[] } | null
 }
