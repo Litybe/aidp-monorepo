@@ -9,7 +9,7 @@ import type { RewindResponse } from '../../api/generated/RewindResponse'
 import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
 import type { SessionCheckpointsResponse } from '../../api/generated/SessionCheckpointsResponse'
 import type { SetModeResponse } from '../../api/generated/SetModeResponse'
-import type { AskQuestion, StreamLine, ToolCall } from '../../api/types'
+import type { AskQuestion, SessionInfo, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { Modal } from '../../components/run/Modal'
 import { IN_APP_BROWSER_SCOPE, isApk, setInAppBrowser } from '../../desk/native'
@@ -39,6 +39,8 @@ import { backgroundRows, BackgroundPanel, runningSubagentRows, subagentRows, Sub
 import { SessionStateLabel } from './SessionStatus'
 import { RenameSessionButton, SessionTitleInput, useRenameSession } from './SessionTitleEditor'
 import { SessionTray } from './SessionTray'
+import { endQuestion, isResumable, isRunByWorkflow, isWorkflowSession, sessionTitle } from './sessionList'
+import { WorkflowBar } from './WorkflowBar'
 import { showToast } from '../../lib/toast'
 import { Composer } from './Composer'
 import { filePayload, imagePayload, isImageFile, textWithFiles, textWithLinks, withPending, type ComposerMessage, type Pending } from './composerFiles'
@@ -51,6 +53,8 @@ import { PermissionPrompt } from './PermissionPrompt'
 
 /** The longest tool description (name and JSON input) a permission prompt reads; the prompt folds what is long. */
 const PERMISSION_DETAIL_CHARS = 64_000
+/** First message of a chat that takes up an ended workflow session: without it the agent would go on with its step. */
+const TAKE_UP_PROMPT = "L'utilisateur reprend cette session à la main. Ne relance aucun travail : résume en quelques lignes où tu en es et ce qui bloque, puis attends sa consigne."
 /** How long a sent message stays shown before the daemon echoes it; after that it is dropped. */
 const PENDING_GRACE_MS = 15_000
 
@@ -174,9 +178,9 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
 }
 
 /** The message bar of a session: its model and effort, `/compact`, and replies with their attachments. */
-function SessionComposer({ sessionId, status, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
+function SessionComposer({ sessionId, status, locked, fixedModel, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; locked: boolean; fixedModel: boolean; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const navigate = useNavigate()
-  const replyable = canReply(status)
+  const replyable = canReply(status) && !locked
   const mobile = useIsMobile()
   const commands = useSessionCommands(sessionId).data
   const canCompact = Boolean(commands?.some((c) => c.kind === 'command' && c.name === 'compact'))
@@ -226,7 +230,7 @@ function SessionComposer({ sessionId, status, agent, model, effort, busy, onStop
       <Composer
         draftKey={sessionId}
         label={`Message à ${agent}`}
-        placeholder={replyable ? writePlaceholder : placeholderOf(status)}
+        placeholder={replyable ? writePlaceholder : locked && canReply(status) ? 'Prends la main pour écrire à l’agent' : placeholderOf(status)}
         disabled={!replyable}
         commands={commands}
         filesOwner={`/sessions/${encodeURIComponent(sessionId)}`}
@@ -242,7 +246,7 @@ function SessionComposer({ sessionId, status, agent, model, effort, busy, onStop
                 fallbackLabel={model ?? 'Modèle par défaut'}
                 efforts={effortChoices}
                 effort={shownEffort}
-                disabled={!replyable}
+                disabled={!replyable || fixedModel}
                 onChangeModel={(id) => changeModel({ model: id })}
                 onChangeEffort={(level) => changeModel({ effort: level })}
               />
@@ -374,8 +378,15 @@ export function SessionConversation({
 }) {
   const navigate = useNavigate()
   const [queued, setQueued] = useState(false)
-  const resume = useApiAction(() =>
-    apiPost<{ id: string; status: string }>(routes.sessionResume(id), { origin: { kind: 'studio-chat' }, autoClose: false }).then((next) => {
+  const resume = useApiAction((from: SessionInfo) =>
+    apiPost<{ id: string; status: string }>(routes.sessionResume(id), {
+      origin: { kind: 'studio-chat' },
+      autoClose: false,
+      title: sessionTitle(from),
+      ...(isWorkflowSession(from) ? { prompt: TAKE_UP_PROMPT } : {}),
+      // A PR fix denies whatever its own allowlist does not name; the chat asks the user instead.
+      ...(from.origin?.kind === 'pr-fix' ? { permissionMode: 'ask' } : {}),
+    }).then((next) => {
       if (next.status === 'queued') setQueued(true)
       else if (onSwitchSession) onSwitchSession(next.id)
       else return navigate({ to: '/sessions/$id', params: { id: next.id } })
@@ -504,6 +515,7 @@ export function SessionConversation({
   const permission = questions ? permissionOf(questions) : null
   const plan = stream.lines.findLast((line) => line.todos)?.todos ?? (session.tasks?.length ? session.tasks.map((t) => ({ content: t.subject, status: t.status })) : undefined)
   const agent = providerName(session.provider || 'Claude')
+  const title = sessionTitle(session)
   const model = stream.model ?? session.model ?? null
   const busy = canReply(session.status) && session.status !== 'idle' && !questions && !stream.turnEnded
   const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'
@@ -532,7 +544,7 @@ export function SessionConversation({
           busy={busy}
           panelOpen={panelOpen}
           onTogglePanel={togglePanel}
-          onResume={() => resume.run()}
+          onResume={() => resume.run(session)}
           resuming={resume.feedback.pending}
           onCancel={() => cancel.run()}
           cancelling={cancel.feedback.pending}
@@ -548,7 +560,7 @@ export function SessionConversation({
         )}
         {editingTitle ? (
           <SessionTitleInput
-            value={session.title || session.id}
+            value={title}
             className="max-w-full min-w-0 flex-1 max-sm:min-w-[14ch] min-[900px]:max-w-[34ch] min-[900px]:flex-none"
             onCommit={(title) => {
               setEditingTitle(false)
@@ -558,15 +570,15 @@ export function SessionConversation({
           />
         ) : (
           <div className="flex max-w-full min-w-0 flex-1 items-center gap-1 max-sm:min-w-[14ch] min-[900px]:max-w-[38ch] min-[900px]:flex-none">
-            <h1 className="min-w-0 truncate text-base leading-6 font-semibold text-ink min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
-            <RenameSessionButton title={session.title || session.id} onClick={() => setEditingTitle(true)} />
+            <h1 className="min-w-0 truncate text-base leading-6 font-semibold text-ink min-[900px]:text-sm min-[900px]:leading-[22px]">{title}</h1>
+            <RenameSessionButton title={title} onClick={() => setEditingTitle(true)} />
           </div>
         )}
         <div className="min-[900px]:flex-1" />
         <SessionStateLabel status={session.status} />
         {compact ? null : <SidePanelToggle open={panelOpen} onToggle={togglePanel} />}
-        {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
-          <button type="button" className={SBTN_ICON} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run()}>
+        {!isLive(session.status) && isResumable(session) ? (
+          <button type="button" className={SBTN_ICON} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run(session)}>
             <Icon name="play" size={16} />
           </button>
         ) : null}
@@ -577,7 +589,7 @@ export function SessionConversation({
             dense
             label="Terminer"
             tone="quiet"
-            confirm="Terminer cette session ?"
+            confirm={endQuestion(session)}
             disabled={cancel.feedback.pending || session.status === 'cancelling'}
             onRun={() => cancel.run()}
           />
@@ -592,6 +604,7 @@ export function SessionConversation({
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
       <div className={`${COLUMN} shrink-0`}>
+        <WorkflowBar session={session} />
         {(mobile && !compact) || (!compact && panelOpen) ? null : <AgentInfo session={session} stream={stream} />}
         {(compact || !panelOpen) && plan ? (
           <details open className="mb-2 rounded-sm border border-line bg-card px-3 py-2" aria-label="Plan">
@@ -742,7 +755,7 @@ export function SessionConversation({
       ) : (
         <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} {...subagentControls} />
       )}
-      <SessionComposer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      <SessionComposer key={id} sessionId={id} status={session.status} locked={isRunByWorkflow(session)} fixedModel={isWorkflowSession(session)} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel

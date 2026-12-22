@@ -3,14 +3,14 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { IS_DESK } from '../api/base'
 import { requestOpenTab } from '../desk/tabs'
-import { useChatSessions, useRemoteSessions } from '../api/f1queries'
+import { useAllSessions, useRemoteSessions } from '../api/f1queries'
 import { apiSend } from '../api/send'
 import { queryKeys, useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
 import { applyColorToSessions, clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectAppearance, setProjectOrder, setSectionFolded, setSessionAppearance, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs, type SessionAppearance } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
 import { sessionStateView } from '../pages/sessions/SessionStatus'
-import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
+import { buildSessionList, isWorkflowSession, ofKind, sessionTitle, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
 import { SessionTitleInput, useRenameSession } from '../pages/sessions/SessionTitleEditor'
 import { useIsTablet } from '../lib/media'
@@ -23,11 +23,14 @@ import { InboxBadge } from './InboxBadge'
 import { MemoryBadge } from './MemoryBadge'
 import { SIDEBAR_MORE_ITEMS, SIDEBAR_PRIMARY_ITEMS, type NavItem } from './nav'
 import { ProjectSelector } from './ProjectSelector'
+import { SessionKindFilter } from './SessionKindFilter'
+import { Segmented } from './ui/Segmented'
 import { Icon, type IconName } from './ui/Icon'
 
 const STORAGE_KEY = 'aidp-studio.sidebar'
 const PAST_LIMIT = 100
 const EMPTY: never[] = []
+const GROUP_MODES = [['date', 'Date'], ['status', 'Statut'], ['project', 'Projet']] as const
 
 /** Session colours, a calm palette that reads on both themes. */
 export const SESSION_COLORS: Record<string, string> = {
@@ -384,13 +387,14 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   useEffect(() => () => clearTimeout(hoverTimer.current), [])
   const prefs = useUiPrefs()
   const mode = prefs.sessionGroupMode
+  const kind = prefs.sessionKind
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const ws = useWorkspace()
   const dateBucketMs = useTicker((now) => (mode === 'date' ? Math.floor(now / 60_000) * 60_000 : 0))
   const projects = useProjects().data ?? EMPTY
-  const allChats = useChatSessions().data ?? EMPTY
+  const allChats = useAllSessions()
   const remotes = useRemoteSessions().data ?? EMPTY
   const daemonTerminals = useDaemonTerminals().data ?? EMPTY
   const providerSessions = useProviderSessions()
@@ -436,27 +440,30 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const q = filter.trim().toLowerCase()
 
   const { allItems, pastExternal } = useMemo(() => {
-    const unified = buildSessionList(
-      allChats.filter((chat) => !chat.archived),
-      remotes,
-      projectNames,
+    const unified = ofKind(
+      buildSessionList(
+        allChats.filter((chat) => !chat.archived),
+        remotes,
+        projectNames,
+      ),
+      kind,
     )
     const nameOf = (item: SessionItem) =>
-      item.kind === 'chat' ? item.chat.title || metas[item.id]?.title || item.chat.prompt || item.id : item.remote.name
+      item.kind === 'chat' ? sessionTitle(item.chat, metas[item.id]?.title) : item.remote.name
     const providerOf = (item: SessionItem) => (item.kind === 'chat' ? item.chat.provider ?? '' : 'remote')
     const matchesFilter = (item: SessionItem) =>
       !q || nameOf(item).toLowerCase().includes(q) || providerOf(item).toLowerCase().includes(q) || item.projectName.toLowerCase().includes(q)
-    const external = (providerSessions.data ?? [])
+    const external = (kind === 'workflows' ? [] : (providerSessions.data ?? []))
       .filter((p) => !q || [p.firstPrompt, p.provider, p.cwd].some((v) => v.toLowerCase().includes(q)))
       .sort((a, b) => b.modified.localeCompare(a.modified))
       .slice(0, PAST_LIMIT)
     return { allItems: unified.filter(matchesFilter), pastExternal: external }
-  }, [allChats, remotes, projectNames, metas, q, providerSessions.data])
+  }, [allChats, remotes, projectNames, metas, q, kind, providerSessions.data])
 
   const filteredTerminals = useMemo(() => {
-    if (!IS_DESK) return []
+    if (!IS_DESK || kind === 'workflows') return []
     return daemonTerminals.filter((t) => !q || t.title.toLowerCase().includes(q) || (t.provider ?? '').toLowerCase().includes(q))
-  }, [daemonTerminals, q])
+  }, [daemonTerminals, q, kind])
 
   const projectIds = useMemo(() => orderProjects([...new Set(allItems.map((item) => item.projectId))], prefs.projectOrder), [allItems, prefs.projectOrder])
   const sections = useMemo((): SessionSectionData[] => {
@@ -485,7 +492,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   }
 
   const renderSessionRow = (item: SessionItem) => {
-    const title = item.kind === 'chat' ? item.chat.title || metas[item.id]?.title || item.chat.prompt || item.id : item.remote.name
+    const title = item.kind === 'chat' ? sessionTitle(item.chat, metas[item.id]?.title) : item.remote.name
     const status = item.kind === 'chat' ? item.chat.status : item.remote.status
     const meta = item.kind === 'chat' ? [modelLabel(item.chat.model), item.chat.workspace?.branch].filter(Boolean).join(' · ') : 'remote'
     const isCurrent = pathname === `/sessions/${item.id}` || (pathname === '/sessions' && ws.activeId === item.id)
@@ -592,10 +599,15 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             >
               {title}
             </span>
-            <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
-              {meta ? <span className="truncate">{meta}</span> : null}
-              <StatusTag subagents={subagents} status={status} />
-              <span className="ml-auto shrink-0"><ShortAge ms={item.at} /></span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] leading-tight text-ink-faint">
+              <span className="flex max-w-full min-w-0 items-center gap-1">
+                {item.kind === 'chat' && isWorkflowSession(item.chat) ? <Icon name="bolt" size={11} role="img" aria-label="Session de workflow" aria-hidden={false} className="text-accent" /> : null}
+                {meta ? <span className="truncate">{meta}</span> : null}
+              </span>
+              <span className="ml-auto flex shrink-0 items-center gap-2">
+                <StatusTag subagents={subagents} status={status} />
+                <ShortAge ms={item.at} />
+              </span>
             </span>
           </span>
         </button>
@@ -842,20 +854,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               </Link>
               <span className="font-sans text-xs font-medium text-ink-faint tabular-nums">{totalSessions}</span>
               <span className="flex-1" />
-              <div role="group" aria-label="Groupement des sessions" className="inline-flex rounded-sm border border-line p-px text-[11px] font-medium">
-                {(['date', 'status', 'project'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    aria-pressed={mode === m}
-                    onClick={() => setSessionGroupMode(m)}
-                    className={`rounded-xs px-1.5 py-0.5 ${mode === m ? 'bg-raised text-ink' : 'text-ink-faint hover:text-ink'}`}
-                  >
-                    {m === 'date' ? 'Date' : m === 'status' ? 'Statut' : 'Projet'}
-                  </button>
-                ))}
-              </div>
+              <Segmented label="Groupement des sessions" choices={GROUP_MODES} value={mode} onChange={setSessionGroupMode} />
             </div>
+            <SessionKindFilter className="mx-1 my-1" />
             <label className="mb-0.5 flex h-[26px] items-center gap-2 border-b border-line px-2 text-[12.5px] text-ink-faint">
               <Icon name="filter" size={13} />
               <input

@@ -20,6 +20,7 @@ pub const MODE_POLL_MS: u64 = 100;
 pub const MODE_EXPECTED: &str = "mode attendu : plan ou build";
 pub const MODE_PLAN_UNAVAILABLE: &str = "Mode Plan non disponible pour ce fournisseur.";
 pub const MODE_NO_RESUME_ID: &str = "Impossible de changer de mode en cours de session : aucun identifiant de reprise fournisseur disponible.";
+pub const RELAUNCH_BREAKS_RUN: &str = "Session de workflow en cours : changer de modèle ou de mode la relancerait, et son étape échouerait.";
 pub const MODE_STOP_TIMEOUT: &str =
     "La session n'a pas pu être arrêtée à temps pour changer de mode.";
 pub const MODE_PROMPT_PLAN: &str =

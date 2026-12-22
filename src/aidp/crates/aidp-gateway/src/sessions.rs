@@ -112,6 +112,11 @@ const DEQUEUE_STARTED: &str = "started";
 const DEQUEUE_CANCELLED: &str = "cancelled";
 const INTERRUPTED_LOG: &str = "[interrupted by user]\n";
 const SYSTEM_STREAM: &str = "system";
+const TAKEN_OVER_LOG: &str = "[taken over by user]\n";
+const HANDED_BACK_LOG: &str = "[handed back to the run]\n";
+const NOT_AUTOMATIC: &str = "session is not run by a workflow, or already taken over";
+const NOT_TAKEN_OVER: &str = "session is not taken over";
+const STILL_STARTING: &str = "session is still starting";
 const NO_RESULT_TEXT: &str = "(no result text)";
 /// Appended to `queue.json` once its entries became queued sessions.
 const QUEUE_IMPORTED_SUFFIX: &str = ".imported";
