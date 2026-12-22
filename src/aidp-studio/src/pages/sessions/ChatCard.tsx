@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { Icon, type IconName } from '../../components/ui/Icon'
+import { renderInline } from '../issue/markdown'
 
 /** What a card shows: its tile takes the family's colour (the code highlighting colours, so no new token). */
 export type CardFamily = 'file' | 'media' | 'web' | 'code' | 'unity' | 'error'
@@ -123,4 +124,9 @@ export function ChatErrorLine({ text }: { text: string }) {
       </button>
     </li>
   )
+}
+
+/** The user's message: a compact bubble on the right. */
+export function UserBubble({ text }: { text: string }) {
+  return <li className="ml-auto max-w-[80%] max-h-96 overflow-auto rounded-md border border-line bg-raised px-3 py-2 leading-[22px] break-words whitespace-pre-wrap text-ink">{renderInline(text)}</li>
 }

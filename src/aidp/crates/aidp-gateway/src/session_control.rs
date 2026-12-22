@@ -120,13 +120,8 @@ impl SessionManager {
                 text: text.unwrap_or_default().to_string(),
                 attachments: images.len(),
             };
-            let inline: Vec<crate::session_images::InlineImage> = images
-                .iter()
-                .map(|image| crate::session_images::InlineImage {
-                    media_type: image.media_type.clone(),
-                    data_base64: image.data_base64.clone(),
-                })
-                .collect();
+            let inline: Vec<crate::session_images::InlineImage> =
+                images.iter().map(Into::into).collect();
             if let Err(error) = crate::session_checkpoints::create_checkpoint(
                 Path::new(&rec.cwd),
                 id,
@@ -196,9 +191,19 @@ impl SessionManager {
         filename: &str,
         data_base64: &str,
     ) -> anyhow::Result<PathBuf> {
-        use base64::Engine;
         self.snapshot(id)
             .ok_or_else(|| anyhow!("session not found"))?;
+        self.write_upload(id, filename, data_base64)
+    }
+
+    /// Writes an upload of session `id`, which a launch does before the session exists.
+    pub(super) fn write_upload(
+        &self,
+        id: &str,
+        filename: &str,
+        data_base64: &str,
+    ) -> anyhow::Result<PathBuf> {
+        use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data_base64.as_bytes())
             .map_err(|_| anyhow!("dataBase64 is not valid base64"))?;
