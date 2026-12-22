@@ -14,7 +14,7 @@ pub mod resolve;
 pub mod routing;
 pub mod tier;
 
-pub use aidp_api_types::ModelChoice;
+pub use aidp_api_types::{ModelChoice, UsageLevel};
 pub use config::{ProvidersConfig, PROVIDERS_KEY, PROVIDER_VERSION_ARG};
 pub use handle::{AgentControl, AgentHandle};
 pub use model_catalog::{accepted_effort, entry_catalog, merge_choices};

@@ -1,31 +1,24 @@
 //! Per-file "viewed" marks on pull requests, persisted in `pr-viewed.json`.
 
+use crate::json_store::JsonStore;
 use crate::models::file_blob::FileBlob;
 use crate::models::pr_viewed_file::PrViewedFile;
 use crate::models::viewed_file_state::ViewedFileState;
 use crate::pr_drafts::draft_key;
-use crate::store::write_json;
-use crate::sync::lock;
+use crate::store::{document_error_of, UnreadableDocument};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::path::Path;
 
 pub const VIEWED_FILE: &str = "pr-viewed.json";
 
 /// Viewed marks keyed by pull request then path, each holding the blob sha seen.
 pub struct PrViewed {
-    file: PathBuf,
-    writer: Mutex<()>,
+    store: JsonStore<PrViewedFile>,
 }
 
-fn read_viewed(file: &Path) -> PrViewedFile {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return PrViewedFile::default();
-    };
-    serde_json::from_str(&text).unwrap_or_else(|error| {
-        tracing::warn!(error = %error, file = %file.display(), "corrupt pr viewed file ignored");
-        PrViewedFile::default()
-    })
+/// The unreadable-document report of `pr-viewed.json` under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    document_error_of::<PrViewedFile>(state_dir, VIEWED_FILE)
 }
 
 /// Paths of `now` that are absent from `at_review` or whose blob differs from it.
@@ -43,8 +36,7 @@ pub fn changed_since(at_review: &[FileBlob], now: &[FileBlob]) -> Vec<String> {
 impl PrViewed {
     pub fn new(state_dir: &Path) -> Self {
         PrViewed {
-            file: state_dir.join(VIEWED_FILE),
-            writer: Mutex::new(()),
+            store: JsonStore::new(state_dir.join(VIEWED_FILE)),
         }
     }
 
@@ -84,7 +76,9 @@ impl PrViewed {
         number: u64,
         now: &[FileBlob],
     ) -> (Vec<ViewedFileState>, Vec<String>) {
-        let stored = read_viewed(&self.file)
+        let stored = self
+            .store
+            .read()
             .0
             .remove(&draft_key(repo, number))
             .unwrap_or_default();
@@ -113,15 +107,14 @@ impl PrViewed {
         number: u64,
         edit: impl FnOnce(&mut BTreeMap<String, String>),
     ) -> anyhow::Result<()> {
-        let _guard = lock(&self.writer);
-        let mut stored = read_viewed(&self.file);
         let key = draft_key(repo, number);
-        let paths = stored.0.entry(key.clone()).or_default();
-        edit(paths);
-        if paths.is_empty() {
-            stored.0.remove(&key);
-        }
-        write_json(&self.file, &stored)
+        self.store.update(|stored| {
+            let paths = stored.0.entry(key.clone()).or_default();
+            edit(paths);
+            if paths.is_empty() {
+                stored.0.remove(&key);
+            }
+        })
     }
 }
 

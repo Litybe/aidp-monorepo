@@ -1,43 +1,38 @@
 //! Fingerprint store of pull request attention events, persisted in `pr-attention.json`.
 
+use crate::json_store::JsonStore;
 use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::attention_signal::AttentionSignal;
 use crate::models::pr_attention_file::PrAttentionFile;
 use crate::models::pr_attention_record::PrAttentionRecord;
-use crate::store::write_json;
-use crate::sync::lock;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use crate::store::{document_error_of, UnreadableDocument};
+use std::path::Path;
 
 pub const ATTENTION_FILE: &str = "pr-attention.json";
 
 /// Records keyed by fingerprint; writes are serialized and atomic.
 pub struct PrAttention {
-    file: PathBuf,
-    writer: Mutex<()>,
+    store: JsonStore<PrAttentionFile>,
 }
 
-fn read_file(file: &Path) -> PrAttentionFile {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return PrAttentionFile::default();
-    };
-    serde_json::from_str(&text).unwrap_or_else(|error| {
-        tracing::warn!(error = %error, file = %file.display(), "corrupt pr attention file ignored");
-        PrAttentionFile::default()
-    })
-}
-
-fn save(file: &Path, stored: &PrAttentionFile) {
-    if let Err(error) = write_json(file, stored) {
-        tracing::warn!(error = %error, "pr attention write failed");
-    }
+/// The unreadable-document report of `pr-attention.json` under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    document_error_of::<PrAttentionFile>(state_dir, ATTENTION_FILE)
 }
 
 impl PrAttention {
+    /// Applies `change`; a refused or failed write is logged and answers the empty value, so signals
+    /// that could not be recorded are not announced again at every poll.
+    fn update<R: Default>(&self, change: impl FnOnce(&mut PrAttentionFile) -> R) -> R {
+        self.store.update(change).unwrap_or_else(|error| {
+            tracing::warn!(error = %error, "pr attention write failed");
+            R::default()
+        })
+    }
+
     pub fn new(state_dir: &Path) -> Self {
         PrAttention {
-            file: state_dir.join(ATTENTION_FILE),
-            writer: Mutex::new(()),
+            store: JsonStore::new(state_dir.join(ATTENTION_FILE)),
         }
     }
 
@@ -50,38 +45,37 @@ impl PrAttention {
         head_sha: &str,
         now: &str,
     ) -> Vec<PrAttentionRecord> {
-        let _guard = lock(&self.writer);
-        let mut stored = read_file(&self.file);
-        let mut created = Vec::new();
-        for signal in signals {
-            if stored.records.contains_key(&signal.fingerprint) {
-                continue;
+        self.update(|stored| {
+            let mut created = Vec::new();
+            for signal in signals {
+                if stored.records.contains_key(&signal.fingerprint) {
+                    continue;
+                }
+                let record = PrAttentionRecord {
+                    fingerprint: signal.fingerprint.clone(),
+                    repo: repo.to_string(),
+                    number,
+                    signal: signal.kind,
+                    head_sha: head_sha.to_string(),
+                    detail: signal.detail.clone(),
+                    first_seen: now.to_string(),
+                    notified: signal.notify,
+                    read: false,
+                };
+                stored
+                    .records
+                    .insert(record.fingerprint.clone(), record.clone());
+                created.push(record);
             }
-            let record = PrAttentionRecord {
-                fingerprint: signal.fingerprint.clone(),
-                repo: repo.to_string(),
-                number,
-                signal: signal.kind,
-                head_sha: head_sha.to_string(),
-                detail: signal.detail.clone(),
-                first_seen: now.to_string(),
-                notified: signal.notify,
-                read: false,
-            };
-            stored
-                .records
-                .insert(record.fingerprint.clone(), record.clone());
-            created.push(record);
-        }
-        if !created.is_empty() {
-            save(&self.file, &stored);
-        }
-        created
+            created
+        })
     }
 
     /// Records newest first, optionally only the unread ones.
     pub fn list(&self, unread_only: bool) -> Vec<PrAttentionRecord> {
-        let mut records: Vec<PrAttentionRecord> = read_file(&self.file)
+        let mut records: Vec<PrAttentionRecord> = self
+            .store
+            .read()
             .records
             .into_values()
             .filter(|record| !unread_only || !record.read)
@@ -92,22 +86,19 @@ impl PrAttention {
 
     /// Marks records read and returns how many changed.
     pub fn mark_read(&self, request: &AttentionReadRequest) -> usize {
-        let _guard = lock(&self.writer);
-        let mut stored = read_file(&self.file);
         let everything = request.all.unwrap_or(false);
         let wanted = request.fingerprints.as_deref().unwrap_or(&[]);
-        let mut changed = 0;
-        for record in stored.records.values_mut() {
-            let selected = everything || wanted.contains(&record.fingerprint);
-            if selected && !record.read {
-                record.read = true;
-                changed += 1;
+        self.update(|stored| {
+            let mut changed = 0;
+            for record in stored.records.values_mut() {
+                let selected = everything || wanted.contains(&record.fingerprint);
+                if selected && !record.read {
+                    record.read = true;
+                    changed += 1;
+                }
             }
-        }
-        if changed > 0 {
-            save(&self.file, &stored);
-        }
-        changed
+            changed
+        })
     }
 }
 

@@ -155,6 +155,8 @@ const STATE_VIEW: Record<string, StateView> = {
   failed: { label: 'Échec', cls: 'text-ss-failed', live: false },
   cancelled: { label: 'Annulée', cls: 'text-ss-cancelled', live: false },
   orphaned: { label: 'Interrompue', cls: 'text-ss-orphaned', live: false },
+  // Remote sessions only.
+  exited: { label: 'Terminée', cls: 'text-ink-muted', live: false },
 }
 
 /** The session state as a word, with its colour class and whether it is live. */

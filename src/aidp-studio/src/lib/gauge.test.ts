@@ -47,29 +47,29 @@ describe('toResetMs', () => {
 })
 
 describe('computeGauge', () => {
-  it('rounds the percent and colours by threshold', () => {
-    expect(computeGauge({ utilization: 0.624, resetsAtMs: NOW + HOUR, limit: 0.8 }, false)).toEqual({
+  it('rounds the percent and takes the level of the daemon', () => {
+    expect(computeGauge({ utilization: 0.624, resetsAtMs: NOW + HOUR, level: 'ok' }, false)).toEqual({
       percent: 62,
       level: 'ok',
       resetsAtMs: NOW + HOUR,
       expired: false,
     })
-    expect(computeGauge({ utilization: 0.7, resetsAtMs: null, limit: 0.8 }, false).level).toBe('warn')
-    expect(computeGauge({ utilization: 0.8, resetsAtMs: null, limit: 0.8 }, false).level).toBe('danger')
+    expect(computeGauge({ utilization: 0.7, resetsAtMs: null, level: 'warn' }, false).level).toBe('warn')
+    expect(computeGauge({ utilization: 0.9, resetsAtMs: null, level: 'critical' }, false).level).toBe('danger')
   })
 
   it('clamps an overage to 100 and stays danger', () => {
-    const model = computeGauge({ utilization: 1.3, resetsAtMs: null, limit: 0.8 }, false)
+    const model = computeGauge({ utilization: 1.3, resetsAtMs: null, level: 'critical' }, false)
     expect(model.percent).toBe(100)
     expect(model.level).toBe('danger')
   })
 
   it('is unknown without a measure or once the window has reset', () => {
-    expect(computeGauge({ utilization: null, resetsAtMs: null, limit: 0.8 }, false)).toMatchObject({
+    expect(computeGauge({ utilization: null, resetsAtMs: null, level: null }, false)).toMatchObject({
       percent: null,
       level: 'unknown',
     })
-    expect(computeGauge({ utilization: 0.95, resetsAtMs: NOW - MINUTE, limit: 0.8 }, true)).toMatchObject({
+    expect(computeGauge({ utilization: 0.95, resetsAtMs: NOW - MINUTE, level: 'critical' }, true)).toMatchObject({
       percent: null,
       level: 'unknown',
       expired: true,
@@ -106,8 +106,8 @@ describe('gaugeInputs', () => {
       live: {
         status: 'ok',
         isUsingOverage: false,
-        fiveHour: { utilization: 0.62, resetsAt: '2026-11-06T14:14:00.000Z' },
-        sevenDay: { utilization: 0.21, resetsAt: '2026-11-10T09:00:00.000Z' },
+        fiveHour: { utilization: 0.62, resetsAt: '2026-11-06T14:14:00.000Z', level: 'ok' },
+        sevenDay: { utilization: 0.21, resetsAt: '2026-11-10T09:00:00.000Z', level: 'ok' },
         observedAt: '2026-11-06T11:59:00.000Z',
       },
       reserves: { fiveHour: 0.1, sevenDay: 0.02, learned: true },
@@ -116,7 +116,7 @@ describe('gaugeInputs', () => {
     }
     const inputs = gaugeInputs(budget, null)
     expect(inputs.source).toBe('live')
-    expect(inputs.fiveHour).toEqual({ utilization: 0.62, resetsAtMs: Date.parse('2026-11-06T14:14:00.000Z'), limit: 0.8 })
+    expect(inputs.fiveHour).toEqual({ utilization: 0.62, resetsAtMs: Date.parse('2026-11-06T14:14:00.000Z'), level: 'ok', limit: 0.8 })
     expect(inputs.sevenDay.limit).toBe(0.9)
   })
 
@@ -131,13 +131,13 @@ describe('gaugeInputs', () => {
     const history: RateLimitSnapshot = {
       status: 'ok',
       isUsingOverage: false,
-      fiveHour: { utilization: 0.42, resetsAt: 1_762_430_000 },
+      fiveHour: { utilization: 0.42, resetsAt: 1_762_430_000, level: 'ok' },
       sevenDay: null,
       observedAt: 1_762_420_000_000,
     }
     const inputs = gaugeInputs(budget, history)
     expect(inputs.source).toBe('history')
-    expect(inputs.fiveHour).toEqual({ utilization: 0.42, resetsAtMs: 1_762_430_000_000, limit: DEFAULT_LIMITS.fiveHour })
+    expect(inputs.fiveHour).toEqual({ utilization: 0.42, resetsAtMs: 1_762_430_000_000, level: 'ok', limit: DEFAULT_LIMITS.fiveHour })
     expect(inputs.sevenDay.utilization).toBeNull()
   })
 

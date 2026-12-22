@@ -7,6 +7,7 @@ use std::sync::mpsc;
 
 use aidp_agents::{
     parse_reset_time, QuotaGroup, QuotaReport, QuotaSubscription, QuotaWindow, RateLimitWindow,
+    UsageLevel,
 };
 use serde_json::Value;
 
@@ -49,11 +50,13 @@ pub fn parse_usage(output: &str) -> Option<QuotaReport> {
         .iter()
         .filter_map(|window| {
             let label = window["label"].as_str()?.to_string();
+            let remaining_fraction = remaining(window)?;
             Some(QuotaWindow {
                 id: label.clone(),
                 label: label.clone(),
                 window: label,
-                remaining_fraction: remaining(window)?,
+                remaining_fraction,
+                level: UsageLevel::of_used(1.0 - remaining_fraction),
                 reset_at: reset(window),
             })
         })
