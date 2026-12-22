@@ -1,11 +1,11 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
-import { apiGet } from './client'
+import { apiGet } from './http'
 import { f1Keys } from './f1queries'
 import { queryKeys } from './queries'
 import type { Ticket, TicketDetail } from './types'
 
 const TICKET_OR_FLOW_PATH = /^\/(tickets|flows)\/([^/?]+)\//
-const SESSION_PATH = /^\/sessions\/([^/?]+)\//
+const SESSION_PATH = /^\/sessions(\/|\?|$)/
 const QUEUE_PATH = /^\/queue\//
 const DISPATCHER_PATH = /^\/dispatcher\//
 
@@ -37,7 +37,7 @@ export async function refreshTicket(client: QueryClient, key: string): Promise<v
   }
 }
 
-/** After a successful POST: refreshes only what that action touched; other actions leave the cache to SSE. */
+/** After a successful send: refreshes only what that action touched; other actions leave the cache to SSE. */
 export function refreshAfterAction(path: string, client: QueryClient): void {
   const ticket = ticketOfPath(path)
   if (ticket) {

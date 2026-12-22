@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { LinkChip, parseRefLink } from './LinkChip'
 
-vi.mock('../../api/client', async (orig) => ({ ...(await orig<object>()), apiGet: vi.fn(() => Promise.resolve({ title: 'Fix the thing' })) }))
+vi.mock('../../api/http', async (orig) => ({ ...(await orig<object>()), apiGet: vi.fn(() => Promise.resolve({ title: 'Fix the thing' })) }))
 
 describe('parseRefLink', () => {
   it('parses GitHub PR, issue and Linear', () => {

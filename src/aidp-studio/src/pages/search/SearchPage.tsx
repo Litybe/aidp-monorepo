@@ -4,7 +4,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import type { SessionSearchGroup } from '../../api/generated/SessionSearchGroup'
 import type { SessionSearchRole } from '../../api/generated/SessionSearchRole'
-import { isNotFound } from '../../api/actions'
+import { isMissing } from '../../api/http'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals } from '../../api/terminals'
 import { Icon } from '../../components/ui/Icon'
 
@@ -245,7 +245,7 @@ export default function SearchPage() {
           ) : search.isError ? (
             <div className="flex items-center justify-between rounded-card border border-err/40 bg-panel px-4 py-3 text-xs text-err">
               <span>
-                {isNotFound(search.error)
+                {isMissing(search.error)
                   ? 'Recherche indisponible : daemon à mettre à jour'
                   : `Impossible d’interroger l’historique : ${(search.error as Error).message}`}
               </span>
