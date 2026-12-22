@@ -136,8 +136,7 @@ impl PriceTable {
             .unwrap_or(UNKNOWN_PRICING_VERSION)
     }
 
-    /// Tier key of the loaded grid that `model_id` contains, longest key first
-    /// and case-insensitive; [`UNKNOWN_TIER`] when none matches or the grid is unloaded.
+    /// Most specific grid key matching `model_id`, case-insensitive; [`UNKNOWN_TIER`] when none matches.
     pub fn tier_key(&self, model_id: &str) -> &str {
         let Ok(file) = &self.result else {
             return UNKNOWN_TIER;
@@ -145,7 +144,9 @@ impl PriceTable {
         let lower = model_id.to_ascii_lowercase();
         file.tiers
             .keys()
-            .filter(|key| key.as_str() != UNKNOWN_TIER && lower.contains(&key.to_ascii_lowercase()))
+            .filter(|key| {
+                key.as_str() != UNKNOWN_TIER && key_matches(&lower, &key.to_ascii_lowercase())
+            })
             .max_by_key(|key| key.len())
             .map_or(UNKNOWN_TIER, String::as_str)
     }
@@ -219,52 +220,35 @@ pub fn pricing_version() -> Option<&'static str> {
     }
 }
 
-/// Classify a model id into a pricing tier by SUBSTRING match — real model
-/// ids observed in the wild (`claude-sonnet-5`, `claude-opus-4-8`,
-/// `claude-opus-5`, ...) do not follow one stable naming scheme, so a
-/// substring match against `haiku|sonnet|opus|fable` is the only robust approach.
-/// `opus-5-5` is checked before `opus`: Opus 5.5 has its own, lower price row.
-/// Anything else maps to [`ModelTier::Unknown`] (priced at zero — see module docs).
-pub fn tier(model_id: &str) -> ModelTier {
-    let lower = model_id.to_ascii_lowercase();
-    if lower.contains("haiku") {
-        ModelTier::Haiku
-    } else if lower.contains("sonnet") {
-        ModelTier::Sonnet
-    } else if lower.contains("opus-5-5") {
-        ModelTier::Opus55
-    } else if lower.contains("opus") {
-        ModelTier::Opus
-    } else if lower.contains("fable") {
-        ModelTier::Fable
-    } else {
-        ModelTier::Unknown
+/// Matches family keys by substring and versioned keys on token boundaries, allowing effort or date suffixes.
+fn key_matches(lower_id: &str, lower_key: &str) -> bool {
+    if !lower_key.bytes().any(|b| b.is_ascii_digit()) {
+        return lower_id.contains(lower_key);
     }
-}
-
-/// Pricing tier of a model, keyed in the price grid by [`ModelTier::as_str`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelTier {
-    Haiku,
-    Sonnet,
-    Opus55,
-    Opus,
-    Fable,
-    Unknown,
-}
-
-impl ModelTier {
-    /// Price-grid key of the tier.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Haiku => "haiku",
-            Self::Sonnet => "sonnet",
-            Self::Opus55 => "opus-5-5",
-            Self::Opus => "opus",
-            Self::Fable => "fable",
-            Self::Unknown => "unknown",
+    let mut offset = 0;
+    while let Some(pos) = lower_id[offset..].find(lower_key) {
+        let start = offset + pos;
+        let end = start + lower_key.len();
+        let left_ok = lower_id[..start]
+            .bytes()
+            .next_back()
+            .is_none_or(|b| !b.is_ascii_alphanumeric());
+        let rest = &lower_id[end..];
+        let right_ok = match rest.as_bytes().first() {
+            None => true,
+            Some(b) if b.is_ascii_alphanumeric() => false,
+            Some(b'-' | b'.') => {
+                let seg = rest[1..].split(['-', '.']).next().unwrap_or("");
+                seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_digit()) || seg.len() == 8
+            }
+            Some(_) => true,
+        };
+        if left_ok && right_ok {
+            return true;
         }
+        offset = start + 1;
     }
+    false
 }
 
 /// Look up the per-million-token prices for a tier, using the env override
@@ -353,14 +337,29 @@ mod tests {
 
     #[test]
     fn four_components_and_unknown_tier() {
-        assert_eq!(tier("claude-sonnet-5"), ModelTier::Sonnet);
-        assert_eq!(tier("claude-opus-4-8"), ModelTier::Opus);
-        assert_eq!(tier("claude-opus-5"), ModelTier::Opus);
-        assert_eq!(tier("claude-opus-5-5"), ModelTier::Opus55);
-        assert_eq!(tier("claude-fable-5-1"), ModelTier::Fable);
+        let table = PriceTable::embedded();
+        assert_eq!(table.tier_key("claude-sonnet-5"), "sonnet");
+        assert_eq!(table.tier_key("claude-sonnet-5-6"), "sonnet-5-6");
+        assert_eq!(table.tier_key("claude-opus-4-8"), "opus");
+        assert_eq!(table.tier_key("claude-opus-5"), "opus");
+        assert_eq!(table.tier_key("claude-opus-5-5"), "opus-5-5");
+        assert_eq!(table.tier_key("claude-opus-5-6"), "opus-5-6");
+        assert_eq!(table.tier_key("claude-fable-5-1"), "fable");
         assert_eq!(price("fable").output, 50.0);
         assert_eq!(price("opus-5-5").input, 4.0);
-        assert_eq!(tier("gpt-4"), ModelTier::Unknown);
+        let opus56 = price("opus-5-6");
+        assert_eq!(opus56.input, 4.0);
+        assert_eq!(opus56.output, 20.0);
+        assert_eq!(opus56.cache_write_5m, 5.0);
+        assert_eq!(opus56.cache_write_1h, 8.0);
+        assert_eq!(opus56.cache_read, 0.2);
+        let sonnet56 = price("sonnet-5-6");
+        assert_eq!(sonnet56.input, 2.0);
+        assert_eq!(sonnet56.output, 10.0);
+        assert_eq!(sonnet56.cache_write_5m, 2.5);
+        assert_eq!(sonnet56.cache_write_1h, 4.0);
+        assert_eq!(sonnet56.cache_read, 0.1);
+        assert_eq!(table.tier_key("gpt-4"), UNKNOWN_TIER);
 
         let unknown_price = price("unknown");
         assert_eq!(unknown_price.input, 0.0);

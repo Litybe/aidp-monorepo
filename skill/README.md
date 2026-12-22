@@ -10,11 +10,10 @@ de Claude Code exécute.
 maintient un jeu de **notes d'index générées** (`_*.md`) qui relient runs, stages, features et repos.
 Les artefacts deviennent une base de connaissance navigable ; le repo reste propre.
 
-> Ce dépôt ne contient que le **skill** : templates, agents, commandes, hooks et docs de pilotage.
-> Le binaire `aidp` vient du **dépôt aidp** ([AlexisVuk/ai-dev-pipeline-v7](https://github.com/AlexisVuk/ai-dev-pipeline-v7),
-> dans `D:\AIDP\src\aidp` ou à l'emplacement donné par `AIDP_SRC`), et les tests de bout en
-> bout du dépôt [AlexisVuk/aidp-e2e](https://github.com/AlexisVuk/aidp-e2e). v4/v6 peuvent rester
-> installées à côté sans impact.
+> Ce dossier ne contient que le **skill** : templates, agents, commandes, hooks et docs de pilotage.
+> Le binaire `aidp` vient de `src/aidp`, dans le même dépôt ([Litybe/aidp-monorepo](https://github.com/Litybe/aidp-monorepo),
+> soit `D:\AIDP\src\aidp` ou l'emplacement donné par `AIDP_SRC`), et les tests de bout en
+> bout de `src/aidp-e2e`. v4/v6 peuvent rester installées à côté sans impact.
 
 ---
 
@@ -207,8 +206,7 @@ Et côté vault, en terminal : `aidp vault status` (où ça atterrit et pourquoi
 - [`USER-GUIDE.md`](USER-GUIDE.md) — **guide utilisateur complet** (démarrage, catalogue des
   templates, gates, artefacts, personnalisation, dépannage).
 - [`SKILL.md`](SKILL.md) — la procédure exacte pour Claude.
-- Le binaire `aidp` et ses schémas vivent dans le dépôt aidp
-  ([AlexisVuk/ai-dev-pipeline-v7](https://github.com/AlexisVuk/ai-dev-pipeline-v7)) ; les tests de
-  bout en bout dans [AlexisVuk/aidp-e2e](https://github.com/AlexisVuk/aidp-e2e).
+- Le binaire `aidp` et ses schémas vivent dans `src/aidp`, les tests de bout en bout dans
+  `src/aidp-e2e`, dans le même dépôt.
 - `SKILL.md` déclare `min_aidp_version` : `aidp doctor` (check `skill_compat`) signale un binaire trop
   ancien pour ce skill.

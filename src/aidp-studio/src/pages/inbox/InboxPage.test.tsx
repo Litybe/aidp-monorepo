@@ -161,3 +161,69 @@ describe('InboxPage session questions', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/flows/GH-13/steps/budget_gate/reject')).toBe(true))
   })
 })
+
+describe('InboxPage modelUpdate', () => {
+  const modelEntry = entry({ kind: 'modelUpdate', action: 'decide', title: 'Nouveau modèle disponible', detail: 'gemini-4-hydrogen', fingerprint: 'prop-1' })
+  const proposal = {
+    id: 'prop-1',
+    createdAt: '2026-12-21T10:00:00Z',
+    updatedAt: '2026-12-21T10:00:00Z',
+    status: 'pending',
+    message: null,
+    changes: [
+      {
+        old: 'claude-sonnet-5-6',
+        new: 'claude-sonnet-5-7',
+        provider: 'anthropic',
+        oldPrice: { input: 2, output: 10 },
+        newPrice: { input: 2.5, output: 12 },
+        releaseDate: '2026-12-25',
+      },
+    ],
+    codenames: [
+      {
+        id: 'gemini-4-hydrogen',
+        series: 'hydrogen',
+        provider: 'antigravity',
+        price: { input: 1.5, output: 7.5 },
+        releaseDate: '2026-12-21',
+        replaceable: ['gemini-4-neon-medium', 'gemini-4-neon-high'],
+      },
+    ],
+  }
+
+  it('renders changes, prices, codename selector and posts apply with map', async () => {
+    const calls = mockApi({
+      'GET /inbox': { body: [modelEntry] },
+      'GET /tickets': { body: [] },
+      'GET /inbox/model-update': { body: proposal },
+      'POST /inbox/model-update/decide': { body: { ...proposal, status: 'applying' } },
+    })
+    renderPage(InboxPage)
+    expect(await screen.findByText('claude-sonnet-5-7')).toBeInTheDocument()
+    expect(screen.getByText(/in 2 \/ out 10/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Remplace pour gemini-4-hydrogen'), { target: { value: 'gemini-4-neon-medium' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Appliquer' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.path === '/inbox/model-update/decide')?.body).toEqual({
+        decision: 'apply',
+        map: { 'gemini-4-neon-medium': 'gemini-4-hydrogen' },
+      }),
+    )
+  })
+
+  it('posts ignore and displays failed status message', async () => {
+    const calls = mockApi({
+      'GET /inbox': { body: [modelEntry] },
+      'GET /tickets': { body: [] },
+      'GET /inbox/model-update': { body: { ...proposal, status: 'failed', message: 'test échoué' } },
+      'POST /inbox/model-update/decide': { body: { ...proposal, status: 'applying' } },
+    })
+    renderPage(InboxPage)
+    expect(await screen.findByText('test échoué')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Ignorer' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.path === '/inbox/model-update/decide')?.body).toEqual({ decision: 'ignore' }),
+    )
+  })
+})

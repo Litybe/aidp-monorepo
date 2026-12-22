@@ -9,17 +9,9 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// `%LOCALAPPDATA%/hermes/cron/jobs.json`, else `~/.hermes/cron/jobs.json`; `None` when neither exists.
+/// `$HERMES_HOME/cron/jobs.json`, `%LOCALAPPDATA%/hermes/cron/jobs.json`, else `~/.hermes/cron/jobs.json`.
 pub fn jobs_path() -> Option<PathBuf> {
-    let local = std::env::var_os(LOCAL_APP_DATA_ENV).map(|dir| PathBuf::from(dir).join(HERMES_DIR));
-    let home = std::env::var_os(USER_PROFILE_ENV)
-        .or_else(|| std::env::var_os(HOME_ENV))
-        .map(|dir| PathBuf::from(dir).join(HERMES_HOME_DIR));
-    [local, home]
-        .into_iter()
-        .flatten()
-        .map(|dir| dir.join(CRON_DIR).join(JOBS_FILE))
-        .find(|path| path.is_file())
+    crate::hermes_home::find_file(&PathBuf::from(CRON_DIR).join(JOBS_FILE))
 }
 
 fn text(job: &Value, key: &str) -> Option<String> {

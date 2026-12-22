@@ -79,6 +79,7 @@ const UNKNOWN_PROJECT_MESSAGE: &str = "no project registered for the ticket";
 const HTTP_NO_CONTENT: u16 = 204;
 const HTTP_BAD_REQUEST: u16 = 400;
 const HTTP_INTERNAL_ERROR: u16 = 500;
+const HTTP_ACCEPTED: u16 = 202;
 const HTTP_UNAUTHORIZED: u16 = 401;
 const HTTP_FORBIDDEN: u16 = 403;
 const HTTP_NOT_FOUND: u16 = 404;
@@ -245,6 +246,7 @@ pub struct App {
     pub ui_token: String,
     pub require_loopback_token: bool,
     pub read_only: bool,
+    pub model_update_in_flight: Arc<std::sync::atomic::AtomicBool>,
     pub max_body_bytes: usize,
     /// Exact `Origin` values allowed to send mutating requests and to receive CORS headers
     /// (`AIDP_ALLOWED_ORIGINS`, comma-separated), plus the daemon's own loopback origins for
@@ -1263,6 +1265,7 @@ fn serve_locked(
         ui_token: config.ui_token,
         require_loopback_token,
         read_only: config.read_only,
+        model_update_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         max_body_bytes: max_body_bytes_from_env(),
         allowed_origins: config.allowed_origins,
         sse_tokens: Mutex::new(HashMap::new()),
@@ -1281,6 +1284,9 @@ fn serve_locked(
         stopping: AtomicBool::new(false),
         updater,
     });
+    if !app.read_only {
+        crate::model_update::recover_interrupted(&app.state_dir);
+    }
     spawn_cache_invalidator(&app);
     let server =
         Arc::new(Server::from_listener(listener, None).map_err(|e| anyhow!("from_listener: {e}"))?);
@@ -3686,6 +3692,21 @@ fn route(
             let attention = app.pr_attention.list(true);
             let mut entries =
                 crate::inbox::build_inbox(&sessions, &runs, &attention, &crate::time::now_iso());
+            match crate::model_update::load_proposal(&app.state_dir) {
+                Ok(Some(proposal)) => {
+                    if let Some(entry) = crate::model_update::inbox_entry(&proposal) {
+                        entries.push(entry);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::error!(
+                        path = %crate::model_update::proposal_path(&app.state_dir).display(),
+                        error = %error,
+                        "failed to read model update proposal"
+                    );
+                }
+            }
             if let Some(engine) = app.flows.as_ref() {
                 let asked = engine.inbox_entries();
                 entries.retain(|entry| {
@@ -3696,6 +3717,48 @@ fn route(
             }
             entries.truncate(qn(QUERY_LIMIT, 50));
             Reply::Json(HTTP_OK, json!(entries))
+        }
+        (
+            Method::Get,
+            [crate::models::constants::model_update::INBOX_SEGMENT, crate::models::constants::model_update::MODEL_UPDATE_SEGMENT],
+        ) => match crate::model_update::load_proposal(&app.state_dir) {
+            Ok(Some(proposal)) => Reply::Json(HTTP_OK, serde_json::to_value(proposal)?),
+            Ok(None) => err(
+                HTTP_NOT_FOUND,
+                crate::models::constants::model_update::NOT_FOUND_MESSAGE,
+            ),
+            Err(error) => err(HTTP_INTERNAL_ERROR, error),
+        },
+        (
+            Method::Post,
+            [crate::models::constants::model_update::INBOX_SEGMENT, crate::models::constants::model_update::MODEL_UPDATE_SEGMENT, crate::models::constants::model_update::DECIDE_SEGMENT],
+        ) => {
+            use crate::models::constants::model_update::*;
+            use crate::models::enums::model_update_error::ModelUpdateError;
+            use crate::models::model_update_decide_request::ModelUpdateDecideRequest;
+            let Ok(request) = serde_json::from_value::<ModelUpdateDecideRequest>(body) else {
+                return Ok(err(HTTP_BAD_REQUEST, INVALID_BODY_MESSAGE));
+            };
+            match crate::model_update::decide(
+                &app.state_dir,
+                request.decision,
+                &request.map,
+                Arc::clone(&app.model_update_in_flight),
+            ) {
+                Ok(proposal) => Reply::Json(HTTP_ACCEPTED, serde_json::to_value(proposal)?),
+                Err(ModelUpdateError::NotFound) => err(HTTP_NOT_FOUND, NOT_FOUND_MESSAGE),
+                Err(ModelUpdateError::AlreadyRunning) => {
+                    err(HTTP_CONFLICT, ALREADY_RUNNING_MESSAGE)
+                }
+                Err(ModelUpdateError::AlreadyDecided) => {
+                    err(HTTP_CONFLICT, ALREADY_DECIDED_MESSAGE)
+                }
+                Err(ModelUpdateError::InvalidMap) => err(HTTP_BAD_REQUEST, INVALID_MAP_MESSAGE),
+                Err(ModelUpdateError::Unavailable(message)) => {
+                    err(HTTP_SERVICE_UNAVAILABLE, message)
+                }
+                Err(ModelUpdateError::Io(message)) => err(HTTP_INTERNAL_ERROR, message),
+            }
         }
 
         (Method::Get, ["sessions", SEGMENT_LAUNCH_DEFAULTS]) => {

@@ -90,6 +90,7 @@ fn pipeline_launch(autonomous: bool) -> PipelineLaunch {
         autonomous,
         headless: false,
         engine: None,
+        effort: None,
         agent_executor: AgentExecutor::Internal,
         project_checkout: false,
     }
@@ -258,3 +259,16 @@ fn native_failed_run_reports_its_reason_in_the_outputs() {
 }
 
 const NATIVE_FAILURE_REASON: &str = "executor: session failed: Hermes CLI stopped answering";
+const RETRY_EFFORT_HIGH: &str = "high";
+
+/// A pipeline launch effort is forwarded to the daemon session request.
+#[test]
+fn pipeline_start_request_carries_the_effort() {
+    assert_eq!(pipeline_start_request(&pipeline_launch(false)).effort, None);
+    let mut launch = pipeline_launch(false);
+    launch.effort = Some(RETRY_EFFORT_HIGH.to_string());
+    assert_eq!(
+        pipeline_start_request(&launch).effort.as_deref(),
+        Some(RETRY_EFFORT_HIGH)
+    );
+}

@@ -1,0 +1,38 @@
+{
+  "id": "prop-1",
+  "createdAt": "2026-12-21T10:00:00Z",
+  "updatedAt": "2026-12-21T10:00:00Z",
+  "status": "pending",
+  "message": null,
+  "changes": [
+    {
+      "old": "claude-sonnet-5-6",
+      "new": "claude-sonnet-5-7",
+      "provider": "anthropic",
+      "oldPrice": {
+        "input": 2.0,
+        "output": 10.0
+      },
+      "newPrice": {
+        "input": 2.5,
+        "output": 12.0
+      },
+      "releaseDate": "2026-12-25"
+    }
+  ],
+  "codenames": [
+    {
+      "id": "gemini-4-hydrogen",
+      "series": "hydrogen",
+      "provider": "antigravity",
+      "price": {
+        "input": 1.5,
+        "output": 7.5
+      },
+      "releaseDate": "2026-12-21",
+      "replaceable": [
+        "gemini-4-neon-medium"
+      ]
+    }
+  ]
+}
