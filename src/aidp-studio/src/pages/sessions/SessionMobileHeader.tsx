@@ -1,10 +1,11 @@
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionInfo } from '../../api/types'
 import { ActionButton } from '../../components/ActionControls'
 import { Icon } from '../../components/ui/Icon'
+import { Popover } from '../../components/ui/Popover'
 import { isCancellable, isLive } from './sessionState'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateDot } from './SessionStatus'
 import { RenameSessionButton, SessionTitleInput } from './SessionTitleEditor'
@@ -42,30 +43,13 @@ export function SessionMobileHeader({
   onRename?: (title: string) => void
   agent: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editingFor, setEditingFor] = useState(session.id)
   if (editingFor !== session.id) {
     setEditingFor(session.id)
     setEditing(false)
   }
-  const root = useRef<HTMLDivElement>(null)
   const displayTitle = session.title || session.id
-  useEffect(() => {
-    if (!open) return
-    const onDown = (event: Event) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false)
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('pointerdown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
   const hasBadges = Boolean(git?.branch || git?.ci || git?.pr) || (activity?.total ?? 0) > 0
   return (
     <header className="relative flex shrink-0 items-center gap-2 px-2 py-1.5">
@@ -89,12 +73,18 @@ export function SessionMobileHeader({
         </div>
       )}
       <SessionStateDot status={session.status} busy={busy} />
-      <div ref={root} className="relative shrink-0">
-        <button type="button" className={ROUND} aria-label="Plus d’actions" title="Plus d’actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          <Icon name="dots" size={20} className="rotate-90" />
-        </button>
-        {open ? (
-          <div role="menu" aria-label="Actions de la session" className="absolute top-full right-0 z-40 mt-1 w-64 max-w-[calc(100vw-1rem)] rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
+      <Popover
+        label="Plus d’actions"
+        panelLabel="Actions de la session"
+        title="Plus d’actions"
+        role="menu"
+        align="right"
+        className={ROUND}
+        panelClass="w-64 p-1"
+        trigger={<Icon name="dots" size={20} className="rotate-90" />}
+      >
+        {(close) => (
+          <>
             {hasBadges ? (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line px-2 py-2">
                 {git?.branch ? <SessionGitChips git={git} /> : null}
@@ -112,7 +102,7 @@ export function SessionMobileHeader({
               className={`${ITEM} ${panelOpen ? 'text-accent' : ''}`}
               onClick={() => {
                 onTogglePanel()
-                setOpen(false)
+                close()
               }}
             >
               <Icon name="panel" size={16} />
@@ -126,7 +116,7 @@ export function SessionMobileHeader({
                 disabled={resuming}
                 onClick={() => {
                   onResume()
-                  setOpen(false)
+                  close()
                 }}
               >
                 <Icon name="play" size={16} />
@@ -143,14 +133,14 @@ export function SessionMobileHeader({
                   disabled={cancelling || session.status === 'cancelling'}
                   onRun={() => {
                     onCancel()
-                    setOpen(false)
+                    close()
                   }}
                 />
               </div>
             ) : null}
-          </div>
-        ) : null}
-      </div>
+          </>
+        )}
+      </Popover>
     </header>
   )
 }

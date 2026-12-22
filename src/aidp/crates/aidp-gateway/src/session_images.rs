@@ -23,6 +23,15 @@ pub struct InlineImage {
     pub data_base64: String,
 }
 
+impl From<&aidp_agents::AgentImage> for InlineImage {
+    fn from(image: &aidp_agents::AgentImage) -> Self {
+        Self {
+            media_type: image.media_type.clone(),
+            data_base64: image.data_base64.clone(),
+        }
+    }
+}
+
 /// The content type of an image extension; `None` when it is not a served image type.
 pub fn image_mime(extension: &str) -> Option<&'static str> {
     match extension.to_ascii_lowercase().as_str() {

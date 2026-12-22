@@ -4426,22 +4426,35 @@ fn route(
                 ))?,
             ),
         },
-        (Method::Get, ["sessions", id, "files", "list"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
-            Some(rec) => {
-                let limit = qn(
-                    crate::models::constants::session_files::QUERY_LIMIT,
-                    crate::models::constants::session_files::DEFAULT_FILE_LIMIT,
-                );
-                let filter = qs(crate::models::constants::session_files::QUERY_FILTER);
-                let list = crate::session_files::list_workspace_files(
-                    std::path::Path::new(&rec.cwd),
-                    filter.as_deref(),
-                    limit,
-                );
-                Reply::Json(HTTP_OK, serde_json::to_value(list)?)
+        (Method::Get, [owner @ ("sessions" | "projects"), id, "files", "list"]) => {
+            let root = if *owner == "projects" {
+                app.projects
+                    .get(id)
+                    .map(|project| project.path)
+                    .ok_or(PROJECT_NOT_FOUND)
+            } else {
+                app.sessions
+                    .get(id)
+                    .map(|rec| rec.cwd.clone())
+                    .ok_or(SESSION_NOT_FOUND)
+            };
+            match root {
+                Err(message) => err(HTTP_NOT_FOUND, message),
+                Ok(root) => {
+                    let limit = qn(
+                        crate::models::constants::session_files::QUERY_LIMIT,
+                        crate::models::constants::session_files::DEFAULT_FILE_LIMIT,
+                    );
+                    let filter = qs(crate::models::constants::session_files::QUERY_FILTER);
+                    let list = crate::session_files::list_workspace_files(
+                        std::path::Path::new(&root),
+                        filter.as_deref(),
+                        limit,
+                    );
+                    Reply::Json(HTTP_OK, serde_json::to_value(list)?)
+                }
             }
-        },
+        }
         (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {

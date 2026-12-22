@@ -1,4 +1,5 @@
-use super::{Origin, WorkspaceRequest};
+use super::launch_file::LaunchFile;
+use super::{Attachment, Origin, WorkspaceRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -16,6 +17,12 @@ pub struct StartRequest {
     pub inputs: Option<BTreeMap<String, String>>,
     /// Raw prompt (engine `prompt`), or extra instructions appended for v7/v4.
     pub prompt: Option<String>,
+    /// Images sent with the first message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    /// Other files of the first message: saved as session uploads, their paths added to `prompt`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<LaunchFile>,
     pub permission_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strict_mcp_config: Option<bool>,

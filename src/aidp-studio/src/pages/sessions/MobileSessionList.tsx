@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useChatSessions, useRemoteSessions } from '../../api/f1queries'
 import { useProjects } from '../../api/queries'
 import { BUTTON, BUTTON_PRIMARY, SELECT } from '../../components/ui/classes'
@@ -10,8 +10,6 @@ import { formatDateTime } from '../../lib/format'
 import { buildSessionList, type Bucket, type SessionItem } from './sessionList'
 import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
 import { RenameSessionButton, SessionTitleInput, useRenameSession } from './SessionTitleEditor'
-
-const NewConversationDialog = lazy(() => import('./NewConversationDialog'))
 
 type Filter = 'active' | 'input' | 'done' | 'archived'
 const FILTERS: { key: Filter; label: string; buckets: Bucket[]; empty: string }[] = [
@@ -88,7 +86,6 @@ export function MobileSessionList() {
   const projects = useProjects().data
   const chatList = useChatSessions().data
   const rename = useRenameSession()
-  const [chatting, setChatting] = useState(false)
   const [filter, setFilter] = useState<Filter>('active')
   const [project, setProject] = useState('')
   const items = useMemo(() => {
@@ -106,9 +103,9 @@ export function MobileSessionList() {
     <div className="space-y-3">
       <header className="flex items-center gap-2">
         <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-tight text-ink">Sessions</h1>
-        <button type="button" className={`${BUTTON} size-11 px-0`} aria-label="Nouvelle conversation" title="Nouvelle conversation" onClick={() => setChatting(true)}>
+        <Link to="/sessions/new" className={`${BUTTON} size-11 px-0`} aria-label="Nouvelle conversation" title="Nouvelle conversation">
           <Icon name="chat" size={20} />
-        </button>
+        </Link>
       </header>
       <div className="flex flex-wrap items-center gap-2">
         {FILTERS.map((f) => {
@@ -147,11 +144,6 @@ export function MobileSessionList() {
             <Row key={item.id} item={item} onRename={(id, title) => rename.mutate({ id, title })} />
           ))}
         </ul>
-      ) : null}
-      {chatting ? (
-        <Suspense fallback={null}>
-          <NewConversationDialog onClose={() => setChatting(false)} />
-        </Suspense>
       ) : null}
     </div>
   )

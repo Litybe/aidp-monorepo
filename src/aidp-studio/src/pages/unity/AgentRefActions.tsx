@@ -1,9 +1,10 @@
-import { lazy, Suspense, useState } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import { useScopedProject } from '../../components/ProjectSelector'
 import { BUTTON } from '../../components/ui/classes'
 import { showToast } from '../../lib/toast'
+import { NEW_SESSION_DRAFT } from '../sessions/newSession'
+import { queueComposerDraft } from './unityConsole'
 
-const NewConversationDialog = lazy(() => import('../sessions/NewConversationDialog'))
 
 export interface AgentRef {
   /** Asset path, `Assets/...`. */
@@ -30,7 +31,7 @@ export function refMarkdown(ref: AgentRef): string {
 /** `Copier ref @` and `Agent`: hand an asset or an alert to an agent. */
 export function AgentRefActions({ reference }: { reference: AgentRef }) {
   const project = useScopedProject()
-  const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
   const markdown = refMarkdown(reference)
   const copy = () => {
     navigator.clipboard.writeText(markdown).then(
@@ -38,23 +39,18 @@ export function AgentRefActions({ reference }: { reference: AgentRef }) {
       () => showToast('Copie impossible'),
     )
   }
+  const ask = () => {
+    queueComposerDraft(NEW_SESSION_DRAFT, `Analyse cette référence Unity et corrige le problème si c'est justifié :\n\n${markdown}`)
+    void navigate({ to: '/sessions/new', search: project ? { project } : {} })
+  }
   return (
     <span className="inline-flex gap-1">
       <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={copy}>
         Copier ref @
       </button>
-      <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={() => setOpen(true)}>
+      <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={ask}>
         Agent
       </button>
-      {open ? (
-        <Suspense fallback={null}>
-          <NewConversationDialog
-            onClose={() => setOpen(false)}
-            initialProjectId={project ?? undefined}
-            initialPrompt={`Analyse cette référence Unity et corrige le problème si c'est justifié :\n\n${markdown}`}
-          />
-        </Suspense>
-      ) : null}
     </span>
   )
 }

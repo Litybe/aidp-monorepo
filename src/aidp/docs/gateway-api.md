@@ -697,6 +697,9 @@ names the allowed values:
   API carry that id, and a launch whose `env_from` variable is unset fails naming the variable.
   `auto` lets the [routing matrix](providers.md#automatic-routing) choose when the launch really
   starts (a queued one is routed when it replays); the session record carries the chosen id, never `auto`.
+- `attachments` — images of the first message, `[{mediaType, dataBase64}]` as in a reply (5 MiB each); with one, `prompt` may be empty.
+- `files` — other files of the first message, `[{filename, dataBase64}]` (10 MiB each): saved as uploads of the
+  session, their paths are appended to the prompt. The whole body stays under the request body limit.
 - `resumeFrom` — the stored claude session id it resumes is checked against the same allow-list.
 - `503 {"code": "config"}` — the `aidp` binary cannot be resolved (invalid `AIDP_BIN`, or no
   current executable). The launch is refused before anything is queued or spawned; see
@@ -991,6 +994,8 @@ Body: `{ "turn"?: number, "prompt"?: string }`. Forks the session into a new gat
 Body: `{ "mode": "plan" | "build" | PermissionMode, "prompt"?: string }`. Switches the session between Plan (`plan`, read-only `--permission-mode plan`) and Build (`accept_edits`) by resuming from the provider session id into a new gateway session with the requested mode. Refuses (`409`) when the provider does not support `plan` (e.g. Hermes, Antigravity) or has no stored provider session id to resume.
 
 ### `GET /api/sessions/:id/files/list[?q=][&limit=]`
+
+`GET /api/projects/:id/files/list` answers the same for the checkout of a project, before a session exists.
 
 Returns a bounded list of relative file paths in the session's `cwd` (worktree or project checkout), skipping heavy/VCS directories (`.git`, `node_modules`, `target`, `Library`, `Temp`, `Logs`, `obj`, `Build`, `Builds`, `.vs`, `.idea`, `dist`, `dist-desk`). Optional `q` filters case-insensitively (filename matches first); `limit` defaults to `50` (max `100`). Response: `{ "files": ["Assets/Scripts/Player.cs"], "truncated": false }`.
 
