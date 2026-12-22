@@ -23,7 +23,6 @@ $ErrorActionPreference = 'Stop'
 
 $Repo = Split-Path -Parent $PSScriptRoot
 $Root = 'W:/wt/aidp-dev'
-$ProdStudioModules = 'D:\AIDP\src\aidp-studio\node_modules'
 $GitCmd = 'D:\Program Files\Git\cmd'
 $Ports = [ordered]@{ daemon = $DaemonPort; vite = $VitePort; cdp = $CdpPort }
 $env:PATH = "$GitCmd;" + $env:PATH
@@ -127,10 +126,19 @@ $Studio = Join-Path $Wt 'src\aidp-studio'
 $DeskDir = Join-Path $Wt 'src\aidp-desk-web\src-tauri'
 New-Item -ItemType Directory -Force -Path (Join-Path $DevDir 'state') | Out-Null
 
-# node_modules Studio : junction vers celui de prod (jamais npm install).
 $Modules = Join-Path $Studio 'node_modules'
-if (-not (Test-Path -LiteralPath $Modules)) {
-  New-Item -ItemType Junction -Path $Modules -Target $ProdStudioModules | Out-Null
+$Stamp = Join-Path $Modules '.package-lock.hash'
+$item = Get-Item -LiteralPath $Modules -Force -ErrorAction SilentlyContinue
+if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+  Write-Host '==> suppression jonction node_modules Studio'
+  [IO.Directory]::Delete($item.FullName)
+}
+$lockHash = (Get-FileHash -LiteralPath (Join-Path $Studio 'package-lock.json') -Algorithm SHA256).Hash
+$installedHash = if (Test-Path -LiteralPath $Stamp) { [IO.File]::ReadAllText($Stamp).Trim() } else { '' }
+if ($installedHash -ne $lockHash) {
+  Push-Location $Studio
+  try { Run 'npm ci Studio' { npm ci --no-audit --no-fund } } finally { Pop-Location }
+  [IO.File]::WriteAllText($Stamp, $lockHash)
 }
 # tauri-build exige que frontendDist existe, même en debug (le Desk dev charge l'URL Vite).
 $Dist = Join-Path $Studio 'dist-desk'
