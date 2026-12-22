@@ -1,7 +1,9 @@
+import { isActiveFlow } from '../../lib/status'
 import { Button } from '../../components/ui/Button'
 import { Link } from '@tanstack/react-router'
 import { memo, useEffect, useState } from 'react'
-import { apiPost, routes, useApiAction } from '../../api/actions'
+import { apiPost } from '../../api/http'
+import { routes, useApiAction } from '../../api/actions'
 import { recordFlowToggle, toggleFlow } from '../../api/flowUndo'
 import { useTicketCosts } from '../../api/f1queries'
 import type { QueueEntry, Ticket, TicketCost } from '../../api/types'
@@ -23,8 +25,6 @@ import { RecoveryButtons, factsOfSummary } from '../issue/Unblock'
 import { ComplexitySelect } from './ComplexitySelect'
 import { RouteBadge } from './RouteBadge'
 import { ticketIconStatus } from './ticketStatus'
-
-export const ACTIVE_FLOW = new Set(['running', 'pausing', 'waiting_human', 'waiting_external'])
 
 /** Short label and tone of a flow status worth showing on a card; null for the quiet ones. */
 export const FLOW_PILL: Record<string, { label: string; tone: Tone }> = {
@@ -98,7 +98,7 @@ function TurnsChip({ ticket }: { ticket: Ticket }) {
 export function CardActions({ ticket, queue }: CardProps) {
   const column = columnOf(ticket)
   const flow = ticket.flowSummary ?? null
-  const flowActive = flow !== null && ACTIVE_FLOW.has(flow.status)
+  const flowActive = flow !== null && isActiveFlow(flow.status)
   const queued = queue.find((entry) => entry.target === ticket.key)
   const post = useApiAction((request: { path: string; body?: unknown }) => apiPost(request.path, request.body))
   const send = (path: string, body?: unknown, onSuccess?: () => void) => () =>
@@ -166,7 +166,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
   const reason = columnOf(ticket) === 'blocked' ? blockedReason(ticket) : null
   const step = flow?.stepId ?? flow?.phase ?? null
   const pill = flow ? flowPillOf(flow.status, flow.stepReason) : undefined
-  const live = flow?.startedAt && ACTIVE_FLOW.has(flow.status)
+  const live = flow?.startedAt && isActiveFlow(flow.status)
   const bug = isBug(ticket)
   const blockedCount = openBlockerCount(ticket)
   const flowKey = flow?.flowKey
@@ -174,7 +174,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
   useEffect(() => {
     if (!flowKey || !flowStatus) return
     return registerContextActions(ticket.key, () =>
-      ACTIVE_FLOW.has(flowStatus)
+      isActiveFlow(flowStatus)
         ? [{ label: 'Pause du flow', run: () => void toggleFlow(flowKey, true) }]
         : flowStatus === 'paused' || flowStatus === 'pausing'
           ? [{ label: 'Reprendre le flow', run: () => void toggleFlow(flowKey, false) }]

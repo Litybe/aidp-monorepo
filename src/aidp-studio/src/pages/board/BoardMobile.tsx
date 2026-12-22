@@ -1,9 +1,11 @@
+import { isActiveFlow } from '../../lib/status'
 import { Button } from '../../components/ui/Button'
 import { Select, TextInput } from '../../components/ui/Fields'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { apiPost, routes, useApiAction } from '../../api/actions'
+import { apiPost } from '../../api/http'
+import { routes, useApiAction } from '../../api/actions'
 import { useQueue, useTickets } from '../../api/f1queries'
 import type { QueueEntry, Ticket, TicketRoute } from '../../api/types'
 import { BottomSheet } from '../../components/BottomSheet'
@@ -31,7 +33,7 @@ import { VIRTUALIZE_ABOVE } from './Column'
 import { ListView, RoadmapView, SavedViews, useStoredFilters, useStoredView, ViewSwitch } from './BoardViews'
 import { listTickets, type Sort } from './views'
 import { ticketIconStatus } from './ticketStatus'
-import { ACTIVE_FLOW, CardActions, ElapsedLabel } from './TicketCard'
+import { CardActions, ElapsedLabel } from './TicketCard'
 import { KindFilter, Toolbar, useStoredKind } from './Toolbar'
 
 const NO_QUEUE: never[] = []
@@ -94,7 +96,7 @@ const MobileCard = memo(function MobileCard({ ticket, onMenu }: { ticket: Ticket
             <span>{route.label}</span>
             {reason ? <span className="truncate text-st-running">{reason}</span> : null}
             {!reason && step ? <span className="truncate text-ink-soft">{step}</span> : null}
-            {!reason && flow?.startedAt && ACTIVE_FLOW.has(flow.status) ? <ElapsedLabel startedAt={flow.startedAt} /> : null}
+            {!reason && flow?.startedAt && isActiveFlow(flow.status) ? <ElapsedLabel startedAt={flow.startedAt} /> : null}
           </span>
         </span>
       </Link>

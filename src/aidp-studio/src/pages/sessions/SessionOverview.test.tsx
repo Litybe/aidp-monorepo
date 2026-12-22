@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { apiPut } from '../../api/actions'
+import { apiPut } from '../../api/http'
 import type { SessionElement } from '../../api/generated/SessionElement'
 import { AutomationsSection, ElementsSection } from './SessionOverview'
 
-vi.mock('../../api/actions', () => ({ apiPut: vi.fn(() => Promise.resolve({})), downloadAuthUrl: vi.fn(), sessionFileUrl: (id: string, path: string) => `/${id}/${path}` }))
+vi.mock('../../api/http', async (original) => ({ ...(await original<object>()), apiPut: vi.fn(() => Promise.resolve({})) }))
+vi.mock('../../api/actions', () => ({ downloadAuthUrl: vi.fn(), sessionFileUrl: (id: string, path: string) => `/${id}/${path}` }))
 vi.mock('../../api/f1queries', () => ({
   HERMES_CRON_KEY: ['hermes', 'cron'],
   useAutomations: () => ({ data: [] }),

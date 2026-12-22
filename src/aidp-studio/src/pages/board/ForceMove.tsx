@@ -1,6 +1,7 @@
 import { Select } from '../../components/ui/Fields'
 import { useState } from 'react'
-import { apiPost, routes, useApiAction } from '../../api/actions'
+import { apiPost } from '../../api/http'
+import { routes, useApiAction } from '../../api/actions'
 import type { Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { forceTargetsFor, ticketNumber, type ForceTarget } from './columns'

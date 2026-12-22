@@ -1,6 +1,7 @@
 import { Button } from '../../components/ui/Button'
 import { useState } from 'react'
-import { apiPost, routes, useApiAction } from '../../api/actions'
+import { apiPost } from '../../api/http'
+import { routes, useApiAction } from '../../api/actions'
 import { useDispatcherPaused } from '../../api/queries'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DispatcherIndicator } from '../../components/DispatcherIndicator'

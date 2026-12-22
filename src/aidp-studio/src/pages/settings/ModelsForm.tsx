@@ -1,6 +1,6 @@
 import { Select } from '../../components/ui/Fields'
 import { useState, type FormEvent } from 'react'
-import { fieldErrors } from '../../api/send'
+import { fieldErrors } from '../../api/http'
 import { ROUTES } from '../../api/types/budget'
 import { MODEL_IDS, STAGE_IDS, tierLabel, type ModelPolicy, type ModelsSettings } from '../../api/types/settings'
 import { formatCount } from '../../lib/format'

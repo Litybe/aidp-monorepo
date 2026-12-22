@@ -2,7 +2,8 @@ import { Button } from '../../components/ui/Button'
 import { Select, TextInput } from '../../components/ui/Fields'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { apiPost, routes } from '../../api/actions'
+import { apiPost } from '../../api/http'
+import { routes } from '../../api/actions'
 import { queryKeys } from '../../api/queries'
 import { showToast } from '../../lib/toast'
 import { dropMove } from './dropMove'
@@ -45,10 +46,9 @@ function BoardDesktop() {
     const { route, body } = dropMove(column)
     const path = route === 'force' ? routes.ticketForce(ticketKey) : routes.ticketStatus(ticketKey)
     apiPost(path, body)
-      .catch((error: unknown) => showToast(`Déplacement impossible : ${error instanceof Error ? error.message : String(error)}`))
-      .finally(() => {
+      .catch((error: unknown) => {
+        showToast(`Déplacement impossible : ${error instanceof Error ? error.message : String(error)}`)
         void queryClient.invalidateQueries({ queryKey: queryKeys.tickets })
-        void queryClient.invalidateQueries({ queryKey: queryKeys.queue })
       })
   }
   const filtering = activeFilterCount(filters) + (filters.route ? 1 : 0) + (kind === 'all' ? 0 : 1) > 0
