@@ -1,5 +1,5 @@
 use crate::expr;
-use crate::models::constants::resource;
+use crate::models::constants::{effort, resource};
 use crate::models::enums::{DuplicateScope, StepKind};
 use crate::models::{FlowDef, Step};
 use std::collections::BTreeSet;
@@ -119,6 +119,7 @@ impl Validator<'_> {
             self.check_condition(step, step.until.as_deref(), known);
             self.check_kind(step);
             self.check_resource(step);
+            self.check_retry_effort(step);
             self.check_steps(&step.body, known);
         }
     }
@@ -195,6 +196,32 @@ impl Validator<'_> {
                     "step `{}` names unknown resource `{resource}` (known: {})",
                     step.id,
                     resource::KNOWN.join(", ")
+                ),
+            );
+        }
+    }
+
+    fn check_retry_effort(&mut self, step: &Step) {
+        let Some(level) = step.retry_effort.as_deref() else {
+            return;
+        };
+        if step.kind != StepKind::Pipeline {
+            self.error(
+                IssueCode::BadRetryEffort,
+                Some(&step.id),
+                format!(
+                    "step `{}`: `retry_effort` only applies to pipeline steps",
+                    step.id
+                ),
+            );
+        } else if !effort::KNOWN.contains(&level) {
+            self.error(
+                IssueCode::BadRetryEffort,
+                Some(&step.id),
+                format!(
+                    "step `{}` names unknown retry_effort `{level}` (known: {})",
+                    step.id,
+                    effort::KNOWN.join(", ")
                 ),
             );
         }

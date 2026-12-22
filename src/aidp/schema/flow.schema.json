@@ -46,6 +46,7 @@
         "skip_on": { "type": "array", "items": { "type": "string", "enum": ["local"] } },
         "pushes": { "type": "boolean", "default": false },
         "resource": { "type": "string", "enum": ["unity-editor"], "description": "Daemon resource held while the pipeline step runs; one holder at a time per project, others wait (waiting_external, reason resource:<name>). Pipeline steps only." },
+        "retry_effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "Reasoning effort passed to the pipeline run when the step is re-executed (loop iteration 2 or more, or flow retry). Pipeline steps only." },
         "use": { "type": "string", "description": "Registry entry (action, wait), pipeline template (pipeline) or block name." },
         "then": { "type": "string" },
         "on_error": { "type": "string", "enum": ["fail", "warn"], "default": "fail" },
