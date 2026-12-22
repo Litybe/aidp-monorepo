@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ModelEffortPicker } from './ModelEffortPicker'
 import { getUiPrefs, resetUiPrefs } from '../../api/uiPrefs'
@@ -21,7 +22,7 @@ function setup(choices = flat, efforts: string[] = ['low', 'high']) {
 }
 
 describe('ModelEffortPicker', () => {
-  it('shows model and effort, opens and closes the card', () => {
+  it('shows model and effort, opens and closes the card', async () => {
     const { trigger } = setup()
     expect(trigger.textContent).toContain('Sonnet')
     expect(trigger.textContent).toContain('high')
@@ -29,8 +30,8 @@ describe('ModelEffortPicker', () => {
     fireEvent.click(trigger)
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.pointerDown(document.body)
-    expect(screen.queryByRole('dialog')).toBeNull()
+    await userEvent.click(document.body)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it('selects a model and closes', () => {
@@ -56,13 +57,13 @@ describe('ModelEffortPicker', () => {
     expect(screen.queryByText('Effort')).toBeNull()
   })
 
-  it('closes on Escape', () => {
+  it('closes on Escape', async () => {
     const { trigger } = setup()
     fireEvent.click(trigger)
     screen.getByRole('button', { name: 'low' }).focus()
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(trigger).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 
   it('folds and unfolds a provider group from its header', () => {

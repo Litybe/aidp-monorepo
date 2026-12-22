@@ -1,4 +1,5 @@
 import { Button } from '../../components/ui/Button'
+import { Menu, MenuItem, MenuSeparator } from '../../components/ui/Menu'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { IS_DESK } from '../../api/base'
@@ -255,22 +256,6 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
     }
   }, [])
 
-  useEffect(() => {
-    if (!menu) return
-    const close = () => setMenu(null)
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close()
-    }
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('scroll', close, true)
-    return () => {
-      window.removeEventListener('pointerdown', close)
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('scroll', close, true)
-    }
-  }, [menu])
-
   const activeFocusPath = useMemo(() => {
     if (focusPath && rows.some((r) => r.node.path === focusPath)) return focusPath
     if (normSelected && rows.some((r) => r.node.path === normSelected)) return normSelected
@@ -404,9 +389,7 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
   const handleContextMenu = (event: ReactMouseEvent, node: TreeNode<T>) => {
     event.preventDefault()
     event.stopPropagation()
-    const x = Math.max(0, Math.min(event.clientX, window.innerWidth - 200))
-    const y = Math.max(0, Math.min(event.clientY, window.innerHeight - 160))
-    setMenu({ x, y, node })
+    setMenu({ x: event.clientX, y: event.clientY, node })
   }
 
   const isTable = columns !== undefined && columns.length > 0
@@ -610,73 +593,23 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
       </div>
 
       {menu ? (
-        <div
-          role="menu"
-          style={{ position: 'fixed', left: menu.x, top: menu.y, zIndex: 50, boxShadow: 'var(--shadow-popover)' }}
-          className="min-w-44 rounded-sm border border-line-strong bg-card p-1"
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          <Button
-            role="menuitem"
-            variant="menu"
-            onClick={() => {
-              void copyText(menu.node.path).then((ok) => showToast(ok ? 'Chemin copié' : 'Copie impossible'))
-              setMenu(null)
-            }}
-          >
-            Copier le chemin
-          </Button>
-          <Button
-            role="menuitem"
-            variant="menu"
-            onClick={() => {
-              void copyText(menu.node.name).then((ok) => showToast(ok ? 'Nom copié' : 'Copie impossible'))
-              setMenu(null)
-            }}
-          >
-            Copier le nom
-          </Button>
+        <Menu label={menu.node.name} anchor={menu} onClose={() => setMenu(null)}>
+          <MenuItem onClick={() => void copyText(menu.node.path).then((ok) => showToast(ok ? 'Chemin copié' : 'Copie impossible'))}>Copier le chemin</MenuItem>
+          <MenuItem onClick={() => void copyText(menu.node.name).then((ok) => showToast(ok ? 'Nom copié' : 'Copie impossible'))}>Copier le nom</MenuItem>
           {menu.node.kind === 'folder' ? (
             <>
-              <div className="my-1 h-px bg-line" />
-              <Button
-                role="menuitem"
-                variant="menu"
-                onClick={() => {
-                  expandSubtree(menu.node as TreeFolderNode<T>)
-                  setMenu(null)
-                }}
-              >
-                Déplier tout
-              </Button>
-              <Button
-                role="menuitem"
-                variant="menu"
-                onClick={() => {
-                  collapseSubtree(menu.node as TreeFolderNode<T>)
-                  setMenu(null)
-                }}
-              >
-                Replier tout ce dossier
-              </Button>
+              <MenuSeparator />
+              <MenuItem onClick={() => expandSubtree(menu.node as TreeFolderNode<T>)}>Déplier tout</MenuItem>
+              <MenuItem onClick={() => collapseSubtree(menu.node as TreeFolderNode<T>)}>Replier tout ce dossier</MenuItem>
             </>
           ) : null}
           {IS_DESK && projectPath ? (
             <>
-              <div className="my-1 h-px bg-line" />
-              <Button
-                role="menuitem"
-                variant="menu"
-                onClick={() => {
-                  void revealInExplorer(joinProjectPath(projectPath, menu.node.path))
-                  setMenu(null)
-                }}
-              >
-                Afficher dans l'Explorateur
-              </Button>
+              <MenuSeparator />
+              <MenuItem onClick={() => void revealInExplorer(joinProjectPath(projectPath, menu.node.path))}>Afficher dans l'Explorateur</MenuItem>
             </>
           ) : null}
-        </div>
+        </Menu>
       ) : null}
     </div>
   )

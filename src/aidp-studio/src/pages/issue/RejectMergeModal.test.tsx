@@ -149,7 +149,8 @@ describe('RejectMergeModal', () => {
     fireEvent.change(await screen.findByLabelText('Ce qui ne va pas'), { target: { value: 'corriger le son' } })
     fireEvent.click(screen.getByRole('button', { name: 'Rejeter et corriger' }))
 
-    expect(await screen.findByRole('button', { name: 'Ouvrir une session de correction' })).toBeInTheDocument()
+    // Behind the open dialog, so hidden from assistive technology.
+    expect(await screen.findByRole('button', { name: 'Ouvrir une session de correction', hidden: true })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Validation requise' })).toBeNull()
     expect(await screen.findByText(/boom session/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Réessayer la session' })).toBeEnabled()

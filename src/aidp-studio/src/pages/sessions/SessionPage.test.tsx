@@ -73,6 +73,7 @@ describe('SessionPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Panneau de session' }))
     const dialog = await screen.findByRole('dialog', { name: 'Panneau de session' })
     expect(within(dialog).getByText(/Corriger saut/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Fermer le panneau' }))
     const box = screen.getByLabelText('Message à claude')
     await userEvent.type(box, '@Play')
     expect(await screen.findByRole('option', { name: 'Assets/Scripts/Player.cs' })).toBeInTheDocument()
