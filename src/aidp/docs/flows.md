@@ -57,6 +57,7 @@ steps:
 | `skip_on` | `local`: skip when the run is local (no remote). |
 | `pushes` | `true` when the step's commits must reach the remote. The `publish` block, then the `ci` block, are inserted after it when declared. |
 | `resource` | Daemon resource the `pipeline` step holds while it runs. Known value: `unity-editor`. Any other value, or a `resource` on another kind of step, fails validation (`bad_resource`). See [Daemon resources](#daemon-resources). |
+| `retry_effort` | Reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`) passed to the `pipeline` run when the step is re-executed (loop iteration 2 or more, or `aidp flow retry`). Ignored on the first run. Any other value, or a `retry_effort` on another kind of step, fails validation (`bad_retry_effort`). |
 | `use` | Registry entry (action or wait probe) or pipeline template id. |
 | `then` | Follow-up step id or ids. |
 | `on_error` | `fail` (default) stops the run on error. `warn` records a warning on the step and continues. |

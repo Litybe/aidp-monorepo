@@ -16,6 +16,8 @@ pub enum EffectKind {
         step: String,
         template: String,
         with: BTreeMap<String, Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
     CancelSession {
         step: String,

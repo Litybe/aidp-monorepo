@@ -498,11 +498,14 @@ impl Run<'_> {
     }
 
     fn enter_pipeline(&mut self, step: &Step, rid: String) {
+        let iteration = self.state.steps.get(&rid).map_or(0, |s| s.iteration);
+        let effort = (iteration > 0).then(|| step.retry_effort.clone()).flatten();
         self.begin_leaf(&rid, StepStatus::Running);
         let kind = EffectKind::StartPipeline {
             step: rid.clone(),
             template: step.use_.clone().unwrap_or_default(),
             with: self.rendered_with(step),
+            effort,
         };
         self.step_effect(&rid, EffectName::StartPipeline.as_str(), kind);
     }
@@ -1432,6 +1435,7 @@ impl Run<'_> {
                         step: label.clone(),
                         template: template.clone(),
                         with,
+                        effort: None,
                     },
                     format!("manual pipeline {template}"),
                 )
