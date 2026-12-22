@@ -41,7 +41,7 @@ const RULE_HTTP_ROUTES: &str = "http-routes";
 const HTTP_ROUTER: &str = "crates/aidp-gateway/src/http.rs";
 const HTTP_ROUTE_PATTERN: &str = r"Method::(?:Get|Post|Put|Delete|Patch),";
 /// Routes still matched in [`HTTP_ROUTER`]: lower it when some move to a domain module, never raise it.
-const HTTP_ROUTER_ROUTES: usize = 159;
+const HTTP_ROUTER_ROUTES: usize = 156;
 
 const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
 const WORKSPACE_CRATE_PREFIX: &str = "aidp-";

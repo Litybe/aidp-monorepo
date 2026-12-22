@@ -106,6 +106,7 @@ pub mod session_machine;
 pub mod session_media;
 pub mod session_recost;
 pub mod session_resume;
+pub mod session_routes;
 pub mod session_search;
 pub mod session_text_files;
 pub mod session_visibility;
