@@ -1,5 +1,5 @@
-import { Button as ButtonPrimitive } from '@base-ui/react/button'
 import { cn } from 'cn'
+import type { ComponentProps } from 'react'
 import { BUTTON, BUTTON_DANGER, BUTTON_GHOST, BUTTON_ICON, BUTTON_PRIMARY, BUTTON_SOFT, MENU_ITEM } from './classes'
 
 const PRESSED = 'aria-pressed:border-accent/45 aria-pressed:bg-accent-soft aria-pressed:text-accent'
@@ -23,11 +23,11 @@ const TEXT_SIZE = { xs: 'h-5 px-1.5 text-[11px]', sm: 'h-6 px-2 text-xs', md: ''
 /** `xs` fits inside a line of text, so it keeps its size on a touch screen. */
 const ICON_SIZE = { xs: 'size-5 pointer-coarse:min-h-0 pointer-coarse:min-w-0', sm: 'size-6', md: 'size-7' }
 
-type ButtonProps = Omit<ButtonPrimitive.Props, 'className'> & { className?: string; variant?: Variant; size?: 'xs' | 'sm' | 'md' }
+type ButtonProps = ComponentProps<'button'> & { variant?: Variant; size?: 'xs' | 'sm' | 'md' }
 
-/** The button of the Studio (shadcn/ui on Base UI, Studio tokens). `type="button"` unless told otherwise. */
+/** The button of the Studio (shadcn/ui variants, Studio tokens). `type="button"` unless told otherwise. */
 export function Button({ className, variant = 'secondary', size = 'md', ...props }: ButtonProps) {
   const own = variant === 'bare' || variant === 'menu'
   const sizing = own ? '' : variant === 'icon' ? ICON_SIZE[size] : TEXT_SIZE[size]
-  return <ButtonPrimitive className={variant === 'bare' ? className : cn(VARIANT[variant], sizing, className)} {...props} />
+  return <button type="button" className={variant === 'bare' ? className : cn(VARIANT[variant], sizing, className)} {...props} />
 }

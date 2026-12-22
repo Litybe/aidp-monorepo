@@ -98,14 +98,14 @@ describe('DeskTitleBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Nouvel onglet' }))
     await waitFor(() => expect(tabs()).toHaveLength(2))
     fireEvent.contextMenu(tabs()[0]!)
-    expect(screen.getByRole('menuitem', { name: 'Détacher dans une fenêtre' })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: 'Détacher dans une fenêtre' })).toBeEnabled()
     expect(await screen.findByRole('menuitem', { name: 'Déplacer vers Board · AIDP Desk' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Détacher dans une fenêtre' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Détacher dans une fenêtre' }))
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('open_window', { route: '/' }))
     await waitFor(() => expect(tabs()).toHaveLength(1))
     // the only tab left cannot be detached, nor can its siblings be closed
     fireEvent.contextMenu(tabs()[0]!)
-    expect(screen.getByRole('menuitem', { name: 'Détacher dans une fenêtre' })).toHaveAttribute('aria-disabled', 'true')
+    expect(await screen.findByRole('menuitem', { name: 'Détacher dans une fenêtre' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('menuitem', { name: 'Fermer les autres' })).toHaveAttribute('aria-disabled', 'true')
     // moving the only tab closes this window
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Déplacer vers Board · AIDP Desk' }))

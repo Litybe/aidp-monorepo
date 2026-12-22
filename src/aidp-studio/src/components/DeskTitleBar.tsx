@@ -1,7 +1,6 @@
 import { Button } from './ui/Button'
-import { Menu, MenuItem } from './ui/Menu'
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { IS_DESK } from '../api/base'
 import { useAllSessions } from '../api/f1queries'
 import type { SessionInfo } from '../api/types'
@@ -25,7 +24,9 @@ import {
 } from '../desk/tabs'
 import { pageTitle } from './nav'
 
-interface TabMenu {
+const TabMenu = lazy(() => import('./DeskTabMenu').then((m) => ({ default: m.DeskTabMenu })))
+
+interface TabMenuState {
   id: string
   x: number
   y: number
@@ -48,7 +49,7 @@ function DeskTabs() {
   const path = pathname + search
   const title = tabTitle(pathname, sessions)
   const [state, setState] = useState<TabsState>(() => initialTabs(path, title))
-  const [menu, setMenu] = useState<TabMenu | null>(null)
+  const [menu, setMenu] = useState<TabMenuState | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   /** Where a dragged tab would land in this bar: before this tab (null: at the end). */
   const [slot, setSlot] = useState<{ before: string | null } | null>(null)
@@ -272,16 +273,18 @@ function DeskTabs() {
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M5 0v10M0 5h10" stroke="currentColor" strokeWidth="1.2" /></svg>
       </Button>
       {menu && menuTab ? (
-        <Menu label="Onglet" anchor={menu} onClose={() => setMenu(null)} className="w-56">
-          <MenuItem disabled={sole} onClick={() => detach(menu.id)}>Détacher dans une fenêtre</MenuItem>
-          {menu.windows.map((target) => (
-            <MenuItem key={target.label} onClick={() => moveToWindow(menu.id, target.label)}>
-              <span className="truncate">Déplacer vers {target.title || target.label}</span>
-            </MenuItem>
-          ))}
-          <MenuItem onClick={() => close(menu.id)}>Fermer</MenuItem>
-          <MenuItem disabled={sole} onClick={() => commit(closeOthers(state, menu.id))}>Fermer les autres</MenuItem>
-        </Menu>
+        <Suspense fallback={null}>
+          <TabMenu
+            at={menu}
+            windows={menu.windows}
+            sole={sole}
+            onDetach={() => detach(menu.id)}
+            onMove={(label) => moveToWindow(menu.id, label)}
+            onCloseTab={() => close(menu.id)}
+            onCloseOthers={() => commit(closeOthers(state, menu.id))}
+            onClose={() => setMenu(null)}
+          />
+        </Suspense>
       ) : null}
     </>
   )
