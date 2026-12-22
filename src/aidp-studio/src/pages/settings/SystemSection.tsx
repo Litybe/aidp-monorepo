@@ -1,7 +1,8 @@
+import { Button } from '../../components/ui/Button'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { ApiValidationError } from '../../api/send'
 import { Async } from '../../components/Async'
-import { BTN, FIELD } from './providersParts'
+import { FIELD, TOUCH } from './providersParts'
 import { useSaveSystem, useSystem } from './queries'
 import { Field, Group, NumberField, SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 import {
@@ -95,9 +96,9 @@ function SystemForm({ data }: { data: SystemSettings }) {
           {offDefault ? (
             <>
               <span className="text-xs text-ink-faint">{`défaut : ${shown(fallback)}`}</span>
-              <button type="button" className={BTN} onClick={() => edit(path, fallback)}>
+              <Button className={TOUCH} onClick={() => edit(path, fallback)}>
                 Rétablir le défaut
-              </button>
+              </Button>
             </>
           ) : null}
         </div>

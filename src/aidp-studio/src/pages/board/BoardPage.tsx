@@ -1,3 +1,5 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { apiPost, routes } from '../../api/actions'
@@ -6,7 +8,7 @@ import { showToast } from '../../lib/toast'
 import { dropMove } from './dropMove'
 import { useQueue, useTickets } from '../../api/f1queries'
 import type { ColumnId, Ticket, TicketRoute } from '../../api/types'
-import { BUTTON_GHOST, INPUT, SELECT } from '../../components/ui/classes'
+import { INPUT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useIsMobile } from '../../lib/media'
@@ -70,34 +72,34 @@ function BoardDesktop() {
           />
         </label>
         <KindFilter value={kind} counts={counts} onChange={setKind} />
-        <select className={`${SELECT} h-[26px] py-0 text-xs`} aria-label="Filtrer par route" value={filters.route} onChange={(event) => patch({ route: event.target.value as TicketRoute | '' })}>
+        <Select className="h-[26px] py-0 text-xs" aria-label="Filtrer par route" value={filters.route} onChange={(event) => patch({ route: event.target.value as TicketRoute | '' })}>
           <option value="">Route toutes</option>
           {(Object.keys(ROUTE_ICON) as TicketRoute[]).map((route) => (
             <option key={route} value={route}>
               {ROUTE_ICON[route].label}
             </option>
           ))}
-        </select>
-        <select className={`${SELECT} h-[26px] py-0 text-xs`} aria-label="Filtrer par milestone" value={filters.milestone} onChange={(event) => patch({ milestone: event.target.value })}>
+        </Select>
+        <Select className="h-[26px] py-0 text-xs" aria-label="Filtrer par milestone" value={filters.milestone} onChange={(event) => patch({ milestone: event.target.value })}>
           <option value="">Jalon tous</option>
           {options.milestones.map((title) => (
             <option key={title} value={title}>
               {title}
             </option>
           ))}
-        </select>
-        <select className={`${SELECT} h-[26px] py-0 text-xs`} aria-label="Filtrer par label" value={filters.label} onChange={(event) => patch({ label: event.target.value })}>
+        </Select>
+        <Select className="h-[26px] py-0 text-xs" aria-label="Filtrer par label" value={filters.label} onChange={(event) => patch({ label: event.target.value })}>
           <option value="">Étiquette</option>
           {options.labels.map((label) => (
             <option key={label} value={label}>
               {label}
             </option>
           ))}
-        </select>
+        </Select>
         {filtering ? (
-          <button
-            type="button"
-            className={`${BUTTON_GHOST} h-[26px] px-2 text-xs`}
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => {
               setFilters(NO_FILTERS)
               setKind('all')
@@ -105,7 +107,7 @@ function BoardDesktop() {
           >
             <Icon name="x" size={12} />
             Effacer
-          </button>
+          </Button>
         ) : null}
         <SavedViews
           view={view}

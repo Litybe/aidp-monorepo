@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useId, useState } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { StreamLine } from '../../api/types'
@@ -111,8 +112,6 @@ export function useSubagentControls(sessionId: string, live: boolean): SubagentC
   return { onSteer: (id, message) => reply.run(`Steer sous-agent ${id} : ${message}`), onStop: (id) => reply.run(`Arrête le sous-agent ${id}.`) }
 }
 
-const ROW_BTN = 'rounded-sm border border-line px-1.5 text-[11px] text-ink-muted hover:text-ink pointer-coarse:min-h-11'
-
 function SteerRow({ id, onSteer, onStop }: { id: string } & SubagentControls) {
   const [steering, setSteering] = useState(false)
   const [message, setMessage] = useState('')
@@ -120,15 +119,15 @@ function SteerRow({ id, onSteer, onStop }: { id: string } & SubagentControls) {
     return (
       <form className="flex items-center gap-1 px-2 pb-1 pl-7" onSubmit={(event) => { event.preventDefault(); if (message.trim() === '') return; onSteer(id, message.trim()); setMessage(''); setSteering(false) }}>
         <input autoFocus value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Consigne…" aria-label="Consigne" className="h-6 min-w-0 flex-1 rounded-sm border border-line bg-canvas px-2 text-xs text-ink" />
-        <button type="submit" className={ROW_BTN} disabled={message.trim() === ''}>Envoyer</button>
-        <button type="button" className={ROW_BTN} aria-label="Fermer" onClick={() => setSteering(false)}>×</button>
+        <Button type="submit" size="xs" disabled={message.trim() === ''}>Envoyer</Button>
+        <Button size="xs" aria-label="Fermer" onClick={() => setSteering(false)}>×</Button>
       </form>
     )
   }
   return (
     <div className="flex items-center gap-1 px-2 pb-1 pl-7">
-      {onSteer ? <button type="button" className={ROW_BTN} onClick={() => setSteering(true)}>Steer</button> : null}
-      {onStop ? <button type="button" className={ROW_BTN} title="Envoie la consigne d'arrêt à l'agent actif de la session, pas au sous-agent directement." onClick={() => onStop(id)}>Stop</button> : null}
+      {onSteer ? <Button size="xs" onClick={() => setSteering(true)}>Steer</Button> : null}
+      {onStop ? <Button size="xs" title="Envoie la consigne d'arrêt à l'agent actif de la session, pas au sous-agent directement." onClick={() => onStop(id)}>Stop</Button> : null}
     </div>
   )
 }
@@ -141,17 +140,17 @@ export function SubagentsStatusPanel({ rows, sessionId, now, onSteer, onStop }: 
   const summary = subagentsSummary(rows)
   return (
     <section aria-label="Sous-agents" className={DRAWER}>
-      <button type="button" className={DRAWER_HEAD} aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)}>
+      <Button variant="bare" className={DRAWER_HEAD} aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)}>
         <Icon name="chevronDown" size={14} className={`shrink-0 text-ink-faint transition-transform duration-120 ${open ? '' : '-rotate-90'}`} />
         <Icon name="bot" size={14} className="shrink-0" />
         <span className="min-w-0 truncate">{summary.text}</span>
         {summary.state === 'running' ? <span aria-hidden="true" className="size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" /> : null}
-      </button>
+      </Button>
       {open ? (
         <ul id={list} className="max-h-44 space-y-0.5 overflow-auto pb-1">
           {rows.map((row) => (
             <li key={row.id}>
-              <button type="button" title={row.label} className="flex w-full items-start gap-2 rounded-sm px-2 py-1 text-left hover:bg-raised pointer-coarse:min-h-11" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? null : row.id)}>
+              <Button variant="bare" title={row.label} className="flex w-full items-start gap-2 rounded-sm px-2 py-1 text-left hover:bg-raised pointer-coarse:min-h-11" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? null : row.id)}>
                 <span className="mt-0.5"><StateIcon state={row.state} size={12} /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-ink">{row.label || row.id}</span>
@@ -164,7 +163,7 @@ export function SubagentsStatusPanel({ rows, sessionId, now, onSteer, onStop }: 
                     {row.state === 'running' && duration(row.startedAt, now) ? <span className="text-ink-faint"> · {duration(row.startedAt, now)}</span> : null}
                   </span>
                 </span>
-              </button>
+              </Button>
               {row.state === 'running' && (onSteer || onStop) ? <SteerRow id={row.id} onSteer={onSteer} onStop={onStop} /> : null}
               {selected === row.id ? (
                 row.transcript ? (
@@ -203,11 +202,11 @@ export function BackgroundPanel({ rows }: { rows: readonly BackgroundRow[] }) {
   if (rows.length === 0) return null
   return (
     <section aria-label="Arrière-plan" className={DRAWER}>
-      <button type="button" className={DRAWER_HEAD} aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)}>
+      <Button variant="bare" className={DRAWER_HEAD} aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)}>
         <Icon name="chevronDown" size={14} className={`shrink-0 text-ink-faint transition-transform duration-120 ${open ? '' : '-rotate-90'}`} />
         <Icon name="terminal" size={14} className="shrink-0" />
         <span className="min-w-0 truncate">{rows.length} arrière-plan</span>
-      </button>
+      </Button>
       {open ? (
         <ul id={list} className="max-h-28 overflow-auto pb-1">
           {rows.map((row) => (

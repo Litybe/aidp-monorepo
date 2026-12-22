@@ -1,9 +1,10 @@
+import { Button } from '../../components/ui/Button'
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react'
 import type { SaveFlags } from '../../api/types/budget'
 import { SaveStatus } from '../../components/SaveStatus'
-import { BUTTON_PRIMARY, CARD } from '../../components/ui/classes'
+import { CARD } from '../../components/ui/classes'
 import { Pill } from '../../components/ui/Pill'
-import { BTN, Errors, FIELD } from './providersParts'
+import { Errors, FIELD, TOUCH } from './providersParts'
 
 /** Lets the visible section tell the page it holds edits that a section change would lose. */
 export const DirtyContext = createContext<(id: string, dirty: boolean) => void>(() => {})
@@ -143,12 +144,12 @@ export function SectionFooter({ dirty, pending, error, saved, onCancel, reload =
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" className={`${BUTTON_PRIMARY} min-h-11 md:min-h-0`} disabled={!dirty || pending || blocked}>
+        <Button type="submit" variant="primary" className="min-h-11 md:min-h-0" disabled={!dirty || pending || blocked}>
           {pending ? 'Enregistrement…' : 'Enregistrer'}
-        </button>
-        <button type="button" className={BTN} disabled={!dirty || pending} onClick={onCancel}>
+        </Button>
+        <Button className={TOUCH} disabled={!dirty || pending} onClick={onCancel}>
           Annuler
-        </button>
+        </Button>
         {dirty ? <Pill tone="warn" dot>modifications non enregistrées</Pill> : null}
         <SaveStatus error={error} saved={saved} />
       </div>

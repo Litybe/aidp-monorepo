@@ -1,17 +1,13 @@
+import { cn } from 'cn'
+import { Button } from './ui/Button'
 import { memo, useEffect, useState } from 'react'
 import type { ActionFeedback } from '../api/actions'
-import { BUTTON, BUTTON_DANGER, BUTTON_SOFT, SBTN_DANGER } from './ui/classes'
 import { Icon, type IconName } from './ui/Icon'
 
 /** Phone: at least 40 px tall, whatever the tone. */
 const TOUCH = 'max-sm:min-h-10'
 
-const TONES = {
-  neutral: `${BUTTON} ${TOUCH}`,
-  primary: `${BUTTON_SOFT} ${TOUCH}`,
-  danger: `${BUTTON_DANGER} ${TOUCH}`,
-  quiet: SBTN_DANGER,
-} as const
+const TONES = { neutral: 'secondary', primary: 'soft', danger: 'danger', quiet: 'danger' } as const
 
 export type Tone = keyof typeof TONES
 
@@ -36,26 +32,26 @@ export const ActionButton = memo(function ActionButton({ label, onRun, confirm, 
     return (
       <span className={`${iconOnly ? 'order-last basis-full ' : ''}inline-flex flex-wrap items-center gap-1.5 rounded-sm border border-line-strong bg-raised px-2 py-1 text-xs text-ink`} role="alert">
         {confirm}
-        <button
-          type="button"
-          className={TONES.danger}
+        <Button
+          variant="danger"
+          className={TOUCH}
           onClick={() => {
             setAsking(false)
             onRun()
           }}
         >
           Oui, confirmer
-        </button>
-        <button type="button" className={TONES.neutral} onClick={() => setAsking(false)}>
+        </Button>
+        <Button className={TOUCH} onClick={() => setAsking(false)}>
           Non
-        </button>
+        </Button>
       </span>
     )
   }
   return (
-    <button
-      type="button"
-      className={iconOnly ? `${TONES[tone]} ${dense ? 'w-7 shrink-0 px-0 pointer-coarse:w-11' : 'size-11 shrink-0 px-0'}` : TONES[tone]}
+    <Button
+      variant={TONES[tone]}
+      className={cn(tone !== 'quiet' && TOUCH, iconOnly && (dense ? 'w-7 shrink-0 px-0 pointer-coarse:w-11' : 'size-11 shrink-0 px-0'))}
       disabled={disabled}
       aria-label={iconOnly ? label : undefined}
       title={iconOnly ? label : undefined}
@@ -63,7 +59,7 @@ export const ActionButton = memo(function ActionButton({ label, onRun, confirm, 
     >
       {icon ? <Icon name={icon} size={iconOnly && !dense ? 20 : iconOnly ? 16 : 12} /> : null}
       {iconOnly ? null : label}
-    </button>
+    </Button>
   )
 })
 

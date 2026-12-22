@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useId, useState } from 'react'
 import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionChangedFile } from '../../api/f1queries'
@@ -45,9 +46,9 @@ export function SessionTray({
         ) : null}
         <div className="flex min-h-9 items-center gap-2 px-2 text-ink-muted pointer-coarse:min-h-11">
           {hasWork ? (
-            <button type="button" className="grid size-6 shrink-0 place-items-center rounded-sm hover:bg-raised hover:text-ink pointer-coarse:size-9" aria-label={open ? 'Replier le bandeau' : 'Déplier le bandeau'} title={open ? 'Replier' : 'Déplier'} aria-expanded={open} aria-controls={body} onClick={() => setOpen(!open)}>
+            <Button variant="icon" size="sm" aria-label={open ? 'Replier le bandeau' : 'Déplier le bandeau'} title={open ? 'Replier' : 'Déplier'} aria-expanded={open} aria-controls={body} onClick={() => setOpen(!open)}>
               <Icon name="chevronDown" size={14} className={`transition-transform duration-120 ${open ? '' : '-rotate-90'}`} />
-            </button>
+            </Button>
           ) : null}
           {git?.branch ? (
             <>

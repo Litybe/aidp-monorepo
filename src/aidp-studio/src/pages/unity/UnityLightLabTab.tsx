@@ -1,7 +1,8 @@
+import { Button } from '../../components/ui/Button'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Async } from '../../components/Async'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
-import { BUTTON, CARD, H2 } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions, depsCommand } from './AgentRefActions'
 import { FileTree } from './FileTree'
 import type { SpriteInfo } from './inspectTypes'
@@ -134,9 +135,9 @@ function Lab({ sprite }: { sprite: SpriteInfo }) {
       {pixels?.generated ? <p className="text-xs text-accent">Normal map absente: générée depuis l&apos;albedo (Sobel).</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {MODES.map(([value, label]) => (
-          <button key={value} type="button" aria-pressed={mode === value} className={`${BUTTON} px-2 py-0.5 text-xs aria-pressed:bg-raised`} onClick={() => setMode(value)}>
+          <Button key={value} aria-pressed={mode === value} size="sm" className="aria-pressed:bg-raised" onClick={() => setMode(value)}>
             {label}
-          </button>
+          </Button>
         ))}
         <label className="flex items-center gap-1 text-xs">
           <input type="checkbox" checked={params.second} onChange={(event) => set('second', event.target.checked)} /> Light 2
@@ -157,9 +158,9 @@ function Lab({ sprite }: { sprite: SpriteInfo }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {pixels?.generated ? (
-          <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={download}>
+          <Button size="sm" onClick={download}>
             Télécharger {assetStem(sprite.path)}_n.png
-          </button>
+          </Button>
         ) : null}
         <AgentRefActions reference={{ path: sprite.path, guid: sprite.guid, detail, command: depsCommand(sprite.path) }} />
       </div>
@@ -219,9 +220,9 @@ function SpriteList({ sprites, search, onSearch, selected, onSelect }: { sprites
               ['without', 'Sans normal'],
             ] as const
           ).map(([value, label]) => (
-            <button key={value} type="button" aria-pressed={filter === value} className={`${BUTTON} px-2 py-0.5 text-xs aria-pressed:bg-raised`} onClick={() => setFilter(value)}>
+            <Button key={value} aria-pressed={filter === value} size="sm" className="aria-pressed:bg-raised" onClick={() => setFilter(value)}>
               {label}
-            </button>
+            </Button>
           ))}
         </div>
         <FileTree

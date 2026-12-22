@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { Link } from '@tanstack/react-router'
 import { useFlow, useTicketCosts, useTicketPr } from '../../api/f1queries'
 import type { QueueEntry, Ticket } from '../../api/types'
@@ -36,14 +37,14 @@ export function TicketPanel({ ticket, queue, onClose }: TicketPanelProps) {
           <span className="font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
           <StatusIcon status={ticketIconStatus(ticket)} size={12} />
           <span className="flex-1" />
-          <button
-            type="button"
+          <Button
             onClick={onClose}
             aria-label="Fermer le panneau"
-            className="grid size-6 place-items-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink"
+            variant="icon"
+            size="sm"
           >
             <Icon name="x" size={14} />
-          </button>
+          </Button>
         </div>
         <h2 className="text-[20px] leading-tight font-semibold text-ink">
           <Link to="/issue/$key" params={{ key: ticket.key }} className="hover:text-accent">

@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { memo } from 'react'
 import type { FlowRun } from '../../api/types'
 import { GateContext } from '../../components/GateContext'
@@ -100,8 +101,8 @@ const Row = memo(function Row({ step, flow, open, current, onToggle }: RowProps)
       className={`border-b border-line last:border-b-0 ${step.parent ? 'ml-4 border-l-2 border-l-line' : ''} ${human ? 'border-l-2 border-l-st-human bg-st-human/10' : ''}`}
       aria-current={current ? 'step' : undefined}
     >
-      <button
-        type="button"
+      <Button
+        variant="bare"
         aria-expanded={open}
         onClick={() => onToggle(step.id)}
         className="flex min-h-10 w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-raised/60"
@@ -118,7 +119,7 @@ const Row = memo(function Row({ step, flow, open, current, onToggle }: RowProps)
           {step.tokens !== null ? <span className="hidden sm:inline">{formatTokens(step.tokens)}</span> : null}
           <Duration start={step.state?.started_at} end={step.state?.finished_at} />
         </span>
-      </button>
+      </Button>
       {isStepUnblockable(flow.status, step.status) ? (
         <div className="px-3 pb-2 pl-9">
           <StepActions flowKey={flow.key} stepId={step.id} />

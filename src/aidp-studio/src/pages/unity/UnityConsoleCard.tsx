@@ -1,10 +1,12 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useNavigate } from '@tanstack/react-router'
 import { memo, useState } from 'react'
 import { useChatSessions } from '../../api/f1queries'
 import type { UnityConsoleEntry } from '../../api/generated/UnityConsoleEntry'
 import { Async } from '../../components/Async'
 import { StatusDot } from '../../components/StatusDot'
-import { BUTTON, CARD, H2, INPUT, SELECT } from '../../components/ui/classes'
+import { CARD, H2, INPUT } from '../../components/ui/classes'
 import { isLive } from '../sessions/sessionState'
 import { useUnityConsole } from './queries'
 import { formatConsoleErrorForAgent, queueComposerDraft } from './unityConsole'
@@ -47,9 +49,9 @@ export const UnityConsoleCard = memo(function UnityConsoleCard() {
         <h2 className={`${H2} mb-0`}>Console Unity</h2>
         <div className="flex flex-wrap items-center gap-2">
           {LEVELS.map((item) => (
-            <button
+            <Button
+              variant="bare"
               key={item.id}
-              type="button"
               aria-pressed={level === item.id}
               className={`rounded-sm border px-2.5 py-1 text-xs font-medium transition-colors pointer-coarse:min-h-11 ${
                 level === item.id ? 'border-accent bg-accent-soft text-accent' : 'border-line-strong bg-card text-ink-muted hover:bg-raised'
@@ -57,11 +59,11 @@ export const UnityConsoleCard = memo(function UnityConsoleCard() {
               onClick={() => setLevel(item.id)}
             >
               {item.label}
-            </button>
+            </Button>
           ))}
-          <button type="button" className={BUTTON} onClick={() => void consoleQuery.refetch()}>
+          <Button onClick={() => void consoleQuery.refetch()}>
             Actualiser
-          </button>
+          </Button>
         </div>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -74,9 +76,9 @@ export const UnityConsoleCard = memo(function UnityConsoleCard() {
           onChange={(e) => setFilter(e.target.value)}
         />
         {targetList.length > 0 ? (
-          <select
+          <Select
             aria-label="Session cible"
-            className={`${SELECT} max-w-64`}
+            className="max-w-64"
             value={chosenSessionId}
             onChange={(e) => setSelectedSession(e.target.value)}
           >
@@ -85,7 +87,7 @@ export const UnityConsoleCard = memo(function UnityConsoleCard() {
                 {s.title || s.id}
               </option>
             ))}
-          </select>
+          </Select>
         ) : null}
       </div>
       <Async query={consoleQuery} what="Console Unity">
@@ -119,15 +121,13 @@ export const UnityConsoleCard = memo(function UnityConsoleCard() {
                       </p>
                       <p className="break-words font-mono text-ink-soft">{entry.message}</p>
                     </div>
-                    <button
-                      type="button"
-                      className={BUTTON}
+                    <Button
                       disabled={!chosenSessionId}
                       title={chosenSessionId ? "Insérer l'erreur dans le composeur de la session choisie" : 'Aucune session disponible'}
                       onClick={() => sendToAgent(entry)}
                     >
                       Envoyer à l'agent
-                    </button>
+                    </Button>
                   </div>
                   {entry.stack ? (
                     <details className="mt-1.5">

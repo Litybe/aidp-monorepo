@@ -1,7 +1,9 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Async } from '../../components/Async'
-import { BUTTON_PRIMARY, CARD, H2, INPUT, SELECT } from '../../components/ui/classes'
+import { CARD, H2, INPUT } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
 import { FileTree } from './FileTree'
 import type { BuildReport, ProfilerSnapshot } from './inspectTypes'
@@ -87,10 +89,10 @@ function HeavyAssets({ report }: { report: BuildReport }) {
     <section className={`${CARD} overflow-x-auto`} aria-label="Plus gros assets">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold">Top {report.top_assets.length} plus gros assets</h2>
-        <select className={`${SELECT} py-0.5 text-xs`} aria-label="Filtrer les assets" value={filter} onChange={(e) => setFilter(e.target.value as 'all' | 'unused')}>
+        <Select className="py-0.5 text-xs" aria-label="Filtrer les assets" value={filter} onChange={(e) => setFilter(e.target.value as 'all' | 'unused')}>
           <option value="all">Tous</option>
           <option value="unused">Orphelins</option>
-        </select>
+        </Select>
       </div>
       <FileTree
         items={rows}
@@ -183,7 +185,7 @@ function RecordForm() {
       {field('fps', 'FPS')}
       {field('memory', 'Mémoire Mo')}
       {field('draws', 'Draw calls')}
-      <button type="submit" className={`${BUTTON_PRIMARY} px-3 py-1 text-xs`} disabled={record.isPending}>Ajouter</button>
+      <Button type="submit" variant="primary" size="sm" disabled={record.isPending}>Ajouter</Button>
       {record.isError ? <span role="alert" className="text-err">{record.error.message}</span> : null}
     </form>
   )

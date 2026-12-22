@@ -1,3 +1,5 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import type { FormEvent } from 'react'
 import { useState } from 'react'
 import { clearToken } from '../../api/auth'
@@ -5,7 +7,6 @@ import { IS_ANDROID, IS_DESK } from '../../api/base'
 import { fieldErrors } from '../../api/send'
 import { PERMISSION_MODES, type GeneralSettings } from '../../api/types/general'
 import { Async } from '../../components/Async'
-import { BUTTON, SELECT } from '../../components/ui/classes'
 import {
   getWebNotificationPermission,
   NOTIFICATION_LABELS,
@@ -17,7 +18,7 @@ import {
 import { setTheme, useTheme } from '../../lib/theme'
 import { MODE_LABELS, type PermissionMode } from '../sessions/chatCapabilities'
 import { getKey, useGeneralDraft, type GeneralKey } from './generalDraft'
-import { BTN, ChipInput } from './providersParts'
+import { ChipInput, TOUCH } from './providersParts'
 import { useGeneral, useSaveGeneral } from './queries'
 import { Field, Group, NumberField, SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 
@@ -54,9 +55,9 @@ export function GeneralForm({ settings }: { settings: GeneralSettings }) {
       <div className="flex flex-wrap items-center gap-2">
         <NumberField id={key} value={value} min={min} max={max} integer={scale === 1} disabled={locked(key)} onChange={(n) => form.set(key, scale === 1 ? n : n / scale)} />
         {form.isSet(key) && !locked(key) ? (
-          <button type="button" className={BTN} onClick={() => form.set(key, null)}>
+          <Button className={TOUCH} onClick={() => form.set(key, null)}>
             Rétablir le défaut
-          </button>
+          </Button>
         ) : null}
         {typeof form.defaultOf(key) === 'number' ? <span className="text-xs text-ink-faint">{`défaut : ${Number(((form.defaultOf(key) as number) * scale).toFixed(2))}${scale === 1 ? '' : ' %'}`}</span> : null}
       </div>
@@ -86,9 +87,9 @@ export function GeneralForm({ settings }: { settings: GeneralSettings }) {
       </Group>
       <Group title="Sessions">
         <Field label="Fermeture automatique des sessions" help="Règle par défaut : les sessions ouvertes depuis l’interface restent ouvertes, les autres se ferment à la fin." htmlFor="sessions.auto_close" {...field('sessions.auto_close')}>
-          <select
+          <Select
             id="sessions.auto_close"
-            className={`${SELECT} md:max-w-xs`}
+            className="md:max-w-xs"
             disabled={locked('sessions.auto_close')}
             value={autoClose === null || autoClose === undefined ? '' : String(autoClose)}
             onChange={(event) => form.set('sessions.auto_close', event.target.value === '' ? null : event.target.value === 'true')}
@@ -98,15 +99,15 @@ export function GeneralForm({ settings }: { settings: GeneralSettings }) {
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="Étapes en parallèle" help="Nombre d’étapes d’un pipeline lancées en même temps quand le pipeline n’en fixe pas (1 à 16)." htmlFor="sessions.max_parallel" {...field('sessions.max_parallel')}>
           {number('sessions.max_parallel', 1, 16)}
         </Field>
         <Field label="Mode de permission des nouvelles conversations" help="Mode proposé au départ dans « Nouvelle conversation »." htmlFor="sessions.default_permission_mode" {...field('sessions.default_permission_mode')}>
-          <select
+          <Select
             id="sessions.default_permission_mode"
-            className={`${SELECT} md:max-w-xs`}
+            className="md:max-w-xs"
             disabled={locked('sessions.default_permission_mode')}
             value={mode}
             onChange={(event) => form.set('sessions.default_permission_mode', event.target.value)}
@@ -116,7 +117,7 @@ export function GeneralForm({ settings }: { settings: GeneralSettings }) {
                 {modeLabel(value)}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
       </Group>
       <SectionFooter dirty={form.dirty} pending={save.isPending} error={save.error} saved={save.data} reload={save.data?.reloadRequired === true} onCancel={form.cancel} />
@@ -146,9 +147,9 @@ function NotificationsGroup() {
           ) : (
             <>
               <span>Autorisation navigateur requise pour recevoir les alertes web.</span>
-              <button type="button" className={BUTTON} onClick={() => void askPermission()}>
+              <Button onClick={() => void askPermission()}>
                 Autoriser les notifications
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -185,9 +186,9 @@ export function GeneralSection() {
       <Group title="Apparence">
         <div className="inline-flex overflow-hidden rounded-sm border border-line-strong bg-card" role="group" aria-label="Thème">
           {(['dark', 'light'] as const).map((mode) => (
-            <button
+            <Button
+              variant="bare"
               key={mode}
-              type="button"
               aria-pressed={theme === mode}
               onClick={() => setTheme(mode)}
               className={`h-7 px-3 text-[13px] font-medium transition-colors first:border-r first:border-line-strong ${
@@ -195,16 +196,16 @@ export function GeneralSection() {
               }`}
             >
               {mode === 'dark' ? 'Sombre' : 'Clair'}
-            </button>
+            </Button>
           ))}
         </div>
       </Group>
       <NotificationsGroup />
       <Group title="Connexion">
         <div>
-          <button type="button" className={`${BUTTON} min-h-11 md:min-h-0`} onClick={clearToken}>
+          <Button className="min-h-11 md:min-h-0" onClick={clearToken}>
             Se déconnecter
-          </button>
+          </Button>
         </div>
       </Group>
       <Async query={query} what="Réglages généraux">

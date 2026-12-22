@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { GateContext } from '../../components/GateContext'
 import { memo, useCallback, useMemo, useState } from 'react'
 import type { FlowRun, Ticket } from '../../api/types'
@@ -24,8 +25,8 @@ function Connector({ from }: { from: Job }) {
 
 function JobBox({ job, selected, onSelect }: { job: Job; selected: boolean; onSelect: (id: string) => void }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="bare"
       aria-pressed={selected}
       onClick={() => onSelect(job.id)}
       className={`flex w-44 shrink-0 flex-col gap-1 rounded-md border px-3 py-2 text-left ${selected ? 'border-accent bg-raised' : 'border-line bg-card hover:bg-raised'}`}
@@ -38,7 +39,7 @@ function JobBox({ job, selected, onSelect }: { job: Job; selected: boolean; onSe
         <span>{ICON_LABEL[job.status]}</span>
         <Duration start={job.startedAt} end={job.endedAt} />
       </span>
-    </button>
+    </Button>
   )
 }
 
@@ -92,8 +93,8 @@ function Sidebar({ flow, jobs, selected, onSelect }: { flow: FlowRun; jobs: read
       <ul className="pb-1">
         {jobs.map((job) => (
           <li key={job.id}>
-            <button
-              type="button"
+            <Button
+              variant="bare"
               aria-current={job.id === selected ? 'true' : undefined}
               onClick={() => onSelect(job.id)}
               className={`flex min-h-9 w-full items-center gap-2 px-3 py-1 text-left ${job.id === selected ? 'bg-raised font-semibold text-ink' : 'text-ink-soft hover:bg-raised'}`}
@@ -103,7 +104,7 @@ function Sidebar({ flow, jobs, selected, onSelect }: { flow: FlowRun; jobs: read
               <span className="text-xs text-ink-muted">
                 <Duration start={job.startedAt} end={job.endedAt} />
               </span>
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -151,8 +152,8 @@ function JobAccordion({ flow, jobs, open, onToggle, overrides, onStep }: Accordi
             <span className="absolute top-3 left-0 flex size-6 items-center justify-center rounded-full bg-canvas">
               <StatusIcon status={job.status} size={18} />
             </span>
-            <button
-              type="button"
+            <Button
+              variant="bare"
               aria-expanded={isOpen}
               onClick={() => onToggle(job.id)}
               className="flex min-h-12 w-full items-center gap-2 rounded-md border border-line bg-card px-3 text-left"
@@ -166,7 +167,7 @@ function JobAccordion({ flow, jobs, open, onToggle, overrides, onStep }: Accordi
               <span className="text-xs text-ink-muted">
                 <Duration start={job.startedAt} end={job.endedAt} />
               </span>
-            </button>
+            </Button>
             {isOpen ? (
               <div className="mt-1">
                 <StepList job={job} flow={flow} overrides={overrides} onToggle={onStep} />

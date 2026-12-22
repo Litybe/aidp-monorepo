@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Icon } from './ui/Icon'
 
@@ -27,20 +28,20 @@ export function ImageLightbox({ onClose, onDownload, title, zoomable = true, chi
         {zoomable ? (
           <div role="group" aria-label="Zoom" className="flex gap-1">
             {ZOOMS.map((item) => (
-              <button key={item.label} type="button" aria-pressed={zoom === item.value} className={`${BTN} ${zoom === item.value ? 'border-white' : ''}`} onClick={() => setZoom(item.value)}>
+              <Button variant="bare" key={item.label} aria-pressed={zoom === item.value} className={`${BTN} ${zoom === item.value ? 'border-white' : ''}`} onClick={() => setZoom(item.value)}>
                 {item.label}
-              </button>
+              </Button>
             ))}
           </div>
         ) : null}
         {onDownload ? (
-          <button type="button" aria-label="Télécharger" title="Télécharger" className={BTN} onClick={onDownload}>
+          <Button variant="bare" aria-label="Télécharger" title="Télécharger" className={BTN} onClick={onDownload}>
             <Icon name="download" size={14} />
-          </button>
+          </Button>
         ) : null}
-        <button type="button" aria-label="Fermer" title="Fermer" className={`${BTN} text-base leading-none`} onClick={onClose}>
+        <Button variant="bare" aria-label="Fermer" title="Fermer" className={`${BTN} text-base leading-none`} onClick={onClose}>
           ×
-        </button>
+        </Button>
       </div>
       <div className={`flex min-h-0 min-w-0 flex-1 items-center justify-center ${zoom === 'fit' ? '' : 'max-h-full max-w-full overflow-auto'}`} onClick={zoom === 'fit' ? undefined : (event) => event.stopPropagation()}>
         <div style={zoom === 'fit' ? undefined : { transform: `scale(${zoom})`, transformOrigin: 'top left' }} className={zoom === 'fit' ? 'flex max-h-full max-w-full items-center justify-center' : 'm-auto flex shrink-0 items-center justify-center'}>

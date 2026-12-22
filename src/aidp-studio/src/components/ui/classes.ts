@@ -48,9 +48,5 @@ export const DOT_TONE: Record<Tone, string> = {
   violet: 'bg-[#9a7fd6]',
 }
 
-/** Conversation action buttons: unified with global Direction C buttons. */
-export const SBTN_PRIMARY = BUTTON_PRIMARY
-export const SBTN_SECONDARY = BUTTON
-export const SBTN_GHOST = BUTTON_GHOST
-export const SBTN_DANGER = BUTTON_DANGER
-export const SBTN_ICON = `${BUTTON_GHOST} w-7 px-0 aria-pressed:bg-raised aria-pressed:text-ink aria-expanded:bg-raised aria-expanded:text-ink pointer-coarse:w-11`
+/** A square icon link; an icon button is `<Button variant="icon">`. */
+export const BUTTON_ICON = `${BUTTON_GHOST} w-7 shrink-0 px-0 aria-pressed:bg-raised aria-pressed:text-ink aria-expanded:bg-raised aria-expanded:text-ink`

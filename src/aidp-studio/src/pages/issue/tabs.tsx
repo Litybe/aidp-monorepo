@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { memo, useCallback, useState } from 'react'
 import { AuthImage } from '../../components/AuthImage'
@@ -48,8 +49,8 @@ function MarkdownFile({ file }: { file: RunFileRef }) {
   })
   return (
     <li className="rounded-card border border-line bg-card">
-      <button
-        type="button"
+      <Button
+        variant="bare"
         className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm text-ink hover:bg-raised"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -59,7 +60,7 @@ function MarkdownFile({ file }: { file: RunFileRef }) {
           {file.path}
         </span>
         <span className="text-xs text-ink-faint">{formatBytes(file.size)}</span>
-      </button>
+      </Button>
       {open ? (
         <div className="border-t border-line p-3">
           {text.isPending ? <p className="text-xs text-ink-faint">Chargement…</p> : null}

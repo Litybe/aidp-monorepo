@@ -1,8 +1,9 @@
+import { Button } from '../../components/ui/Button'
 import { Link } from '@tanstack/react-router'
 import { Component, createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
 import { useProjects } from '../../api/queries'
 import { ProjectOverrideContext, selectProject } from '../../components/ProjectSelector'
-import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, ChatCard, folderOf } from './ChatCard'
+import { CARD_ACTION, CARD_BODY, ChatCard, folderOf } from './ChatCard'
 import { projectOfPath, UNITY_TOOL_LABELS, UNITY_TOOL_TABS, type UnityRef } from './unityRefs'
 
 /** The Unity page's tools, in their own chunk: nothing loads until a card is opened. */
@@ -44,9 +45,9 @@ export function UnityChatCard({ unityRef, initiallyOpen = false }: { unityRef: U
       meta={folder ? `${label} Unity · ${folder}` : `${label} Unity`}
       actions={
         <>
-          <button type="button" className={open ? CARD_ACTION : CARD_ACTION_PRIMARY} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          <Button variant={open ? 'secondary' : 'soft'} size="sm" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
             {open ? 'Replier' : 'Afficher ici'}
-          </button>
+          </Button>
           <Link to="/unity" search={search} className={CARD_ACTION} title="Ouvrir dans la page Unity" onClick={() => project && selectProject(project)}>
             Unity ↗
           </Link>

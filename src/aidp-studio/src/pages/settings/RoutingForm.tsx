@@ -1,8 +1,10 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useState, type FormEvent } from 'react'
 import { fieldErrors } from '../../api/send'
 import { ROUTES, type Route } from '../../api/types/budget'
 import { TRACKS, type RoutingRepo, type RoutingRule, type RoutingSettings, type RuleMatch, type Track } from '../../api/types/settings'
-import { BTN, ChipInput, Errors, SELECT_FIELD } from './providersParts'
+import { ChipInput, Errors, SELECT_FIELD, TOUCH } from './providersParts'
 import { useCatalogFlows, useCatalogTemplates, useSaveRouting } from './queries'
 import { SectionFooter, useReportDirty } from './settingsParts'
 
@@ -59,14 +61,14 @@ interface PickProps {
 
 function Pick({ label, value, ids, empty, onChange }: PickProps) {
   return (
-    <select className={SELECT_FIELD} aria-label={label} value={value ?? NONE} onChange={(event) => onChange(event.target.value)}>
+    <Select className={SELECT_FIELD} aria-label={label} value={value ?? NONE} onChange={(event) => onChange(event.target.value)}>
       <option value={NONE}>{empty}</option>
       {withCurrent(ids, value).map((id) => (
         <option key={id} value={id}>
           {id}
         </option>
       ))}
-    </select>
+    </Select>
   )
 }
 
@@ -138,14 +140,14 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
       </div>
       <label className="flex max-w-xs flex-col gap-1 text-xs text-ink-muted">
         Vitesse de traitement par défaut (track)
-        <select className={SELECT_FIELD} value={track} onChange={(event) => setTrack(event.target.value)} aria-label="Track par défaut">
+        <Select className={SELECT_FIELD} value={track} onChange={(event) => setTrack(event.target.value)} aria-label="Track par défaut">
           <option value={NONE}>aucun</option>
           {TRACKS.map((name) => (
             <option key={name} value={name}>
               {name}
             </option>
           ))}
-        </select>
+        </Select>
         <Errors messages={fieldErrors(save.error, 'defaults.track')} />
       </label>
       <fieldset className="flex min-w-0 flex-col gap-1">
@@ -183,14 +185,13 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
                       <Pick label={`${name} track`} value={repo.track} ids={TRACKS} empty="track : défaut" onChange={(value) => setField(name, 'track', value)} />
                     </td>
                     <td className="px-1 py-0.5">
-                      <button
-                        type="button"
-                        className={BTN}
+                      <Button
+                        className={TOUCH}
                         aria-label={`Retirer la cible ${name}`}
                         onClick={() => setRepos((list) => Object.fromEntries(Object.entries(list).filter(([key]) => key !== name)))}
                       >
                         Retirer
-                      </button>
+                      </Button>
                       <Errors messages={['flow', 'template', 'route', 'track'].flatMap((field) => fieldErrors(save.error, `repos.${name}.${field}`))} />
                     </td>
                   </tr>
@@ -200,20 +201,20 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
           </div>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={BTN} disabled={missingFlows.length === 0} onClick={() => addFlows(missingFlows)}>
+          <Button className={TOUCH} disabled={missingFlows.length === 0} onClick={() => addFlows(missingFlows)}>
             Ajouter tous les flows connus{missingFlows.length > 0 ? ` (${missingFlows.length})` : ''}
-          </button>
-          <select className={`${SELECT_FIELD} md:w-auto`} aria-label="Flow à ajouter" value={pending} onChange={(event) => setPending(event.target.value)}>
+          </Button>
+          <Select className={`${SELECT_FIELD} md:w-auto`} aria-label="Flow à ajouter" value={pending} onChange={(event) => setPending(event.target.value)}>
             <option value={NONE}>Choisir un flow…</option>
             {missingFlows.map((id) => (
               <option key={id} value={id}>
                 {id}
               </option>
             ))}
-          </select>
-          <button type="button" className={BTN} disabled={pending === NONE} onClick={() => addFlows([pending])}>
+          </Select>
+          <Button className={TOUCH} disabled={pending === NONE} onClick={() => addFlows([pending])}>
             Ajouter ce flow
-          </button>
+          </Button>
         </div>
       </fieldset>
       <fieldset className="flex min-w-0 flex-col gap-3">
@@ -235,9 +236,9 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
               <div className="min-w-40">
                 <Pick label={`Service ${index + 1}`} value={rule.service} ids={targets} empty="cible…" onChange={(value) => setRule(index, { service: value })} />
               </div>
-              <button type="button" className={BTN} aria-label={`Retirer la règle de routage ${index + 1}`} onClick={() => setRules((list) => list.filter((_, at) => at !== index))}>
+              <Button className={TOUCH} aria-label={`Retirer la règle de routage ${index + 1}`} onClick={() => setRules((list) => list.filter((_, at) => at !== index))}>
                 Retirer
-              </button>
+              </Button>
               {Object.keys(rule.others).length > 0 ? <span className="text-xs text-ink-faint">{describeOthers(rule.others)}</span> : null}
             </div>
             <Errors
@@ -253,9 +254,9 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
           </div>
         ))}
         <div>
-          <button type="button" className={BTN} onClick={() => setRules((list) => [...list, { labels: [], keywords: [], service: targets[0] ?? '', others: {} }])}>
+          <Button className={TOUCH} onClick={() => setRules((list) => [...list, { labels: [], keywords: [], service: targets[0] ?? '', others: {} }])}>
             Ajouter une règle
-          </button>
+          </Button>
         </div>
         <Errors messages={fieldErrors(save.error, 'rules')} />
       </fieldset>

@@ -1,8 +1,8 @@
+import { Button } from '../../components/ui/Button'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { browserClose, browserNavigate, browserOpen, browserResize, DEFAULT_ADDRESS, hasNativeBrowser, normalizeAddress, onBrowserAddress, rectOf } from '../../desk/browser'
 import { openExternal } from '../../desk/native'
 import { Icon } from '../../components/ui/Icon'
-import { SBTN_ICON } from '../../components/ui/classes'
 
 /** Only a web address leaves for a new tab when the shell has no browser of its own. */
 const HTTP_URL = /^https?:\/\//i
@@ -96,16 +96,16 @@ export function SessionBrowserPane({ target = null }: { target?: { url: string; 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <form onSubmit={go} className="flex shrink-0 items-center gap-1 border-b border-line p-1.5">
-        <button type="button" className={SBTN_ICON} aria-label="Retour" title="Retour" disabled={!native} onClick={() => void browserNavigate('back').catch(() => undefined)}>
+        <Button variant="icon" aria-label="Retour" title="Retour" disabled={!native} onClick={() => void browserNavigate('back').catch(() => undefined)}>
           <Icon name="chevronLeft" size={14} />
-        </button>
-        <button type="button" className={SBTN_ICON} aria-label="Recharger" title="Recharger" onClick={() => (native ? void browserNavigate('reload').catch(() => undefined) : setReloads((n) => n + 1))}>
+        </Button>
+        <Button variant="icon" aria-label="Recharger" title="Recharger" onClick={() => (native ? void browserNavigate('reload').catch(() => undefined) : setReloads((n) => n + 1))}>
           <Icon name="refresh" size={14} />
-        </button>
+        </Button>
         <input aria-label="Adresse" value={draft} onChange={(event) => setDraft(event.target.value)} spellCheck={false} className="h-7 min-w-0 flex-1 rounded-sm border border-line bg-canvas px-2 text-xs text-ink outline-none focus:border-accent" />
-        <button type="button" className={SBTN_ICON} aria-label="Ouvrir dans le navigateur" title="Ouvrir dans le navigateur" onClick={() => void openExternal(shown.current).then((done) => done || !HTTP_URL.test(shown.current) || window.open(shown.current, '_blank', 'noopener'))}>
+        <Button variant="icon" aria-label="Ouvrir dans le navigateur" title="Ouvrir dans le navigateur" onClick={() => void openExternal(shown.current).then((done) => done || !HTTP_URL.test(shown.current) || window.open(shown.current, '_blank', 'noopener'))}>
           <Icon name="external" size={14} />
-        </button>
+        </Button>
       </form>
       <div ref={box} className="min-h-0 flex-1">
         {native ? null : <iframe key={`${url}#${reloads}`} title="Navigateur" src={url} sandbox={url.includes('/api/local-view/') ? 'allow-scripts allow-forms allow-popups' : 'allow-scripts allow-forms allow-popups allow-same-origin'} className="size-full border-0 bg-white" />}

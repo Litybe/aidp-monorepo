@@ -1,6 +1,6 @@
+import { Button } from '../ui/Button'
 import { lazy, Suspense, useState } from 'react'
 import type { Ticket } from '../../api/types'
-import { BUTTON, BUTTON_PRIMARY } from '../ui/classes'
 import { Icon } from '../ui/Icon'
 
 const TicketRunDialog = lazy(() => import('./TicketRunDialog'))
@@ -11,10 +11,10 @@ export function LaunchRunButton({ ticket, label = 'Lancer…' }: { ticket: Ticke
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" className={BUTTON} onClick={() => setOpen(true)}>
+      <Button onClick={() => setOpen(true)}>
         <Icon name="play" size={12} />
         {label}
-      </button>
+      </Button>
       {open ? (
         <Suspense fallback={null}>
           <TicketRunDialog ticket={ticket} onClose={() => setOpen(false)} />
@@ -29,16 +29,16 @@ export function NewRunButton({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button
-        type="button"
-        className={compact ? `${BUTTON_PRIMARY} size-9 px-0 pointer-coarse:size-11` : BUTTON_PRIMARY}
+      <Button
+        variant="primary"
+        className={compact ? 'size-9 px-0 pointer-coarse:size-11' : ''}
         onClick={() => setOpen(true)}
         aria-label={compact ? 'Nouveau run' : undefined}
         title={compact ? 'Nouveau run' : undefined}
       >
         <Icon name="plus" size={14} />
         {compact ? null : 'Nouveau run'}
-      </button>
+      </Button>
       {open ? (
         <Suspense fallback={null}>
           <GlobalRunDialog onClose={() => setOpen(false)} />

@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { queryKeys } from '../../api/queries'
@@ -109,8 +110,7 @@ export function RenameSessionButton({
   className?: string
 }) {
   return (
-    <button
-      type="button"
+    <Button
       aria-label={`Renommer ${title}`}
       title="Renommer"
       onClick={(event) => {
@@ -122,9 +122,11 @@ export function RenameSessionButton({
         event.preventDefault()
         event.stopPropagation()
       }}
-      className={`grid size-6 shrink-0 place-items-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink pointer-coarse:size-9 ${className}`}
+      variant="icon"
+      size="sm"
+      className={className}
     >
       <Icon name="edit" size={13} />
-    </button>
+    </Button>
   )
 }

@@ -1,12 +1,13 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useId, useState } from 'react'
-import { BUTTON, INPUT, SELECT } from '../../components/ui/classes'
+import { INPUT, SELECT } from '../../components/ui/classes'
 import { addToChain, moveItem, removeAt, toggleValue } from './providersDraft'
 
 /** Touch target on a phone, compact from `md`. */
 export const TOUCH = 'min-h-11 md:min-h-0'
 export const FIELD = `${INPUT} ${TOUCH} w-full min-w-0`
 export const SELECT_FIELD = `${SELECT} ${TOUCH} w-full min-w-0`
-export const BTN = `${BUTTON} ${TOUCH}`
 
 export function Errors({ messages }: { messages: string[] }) {
   return messages.length === 0 ? null : (
@@ -35,27 +36,27 @@ export function ChainEditor({ label, chain, candidates, onChange }: ChainProps) 
           <li key={id} className="flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1">
             <span className="w-5 shrink-0 text-xs text-ink-faint">{index + 1}.</span>
             <span className="min-w-0 flex-1 break-all text-sm text-ink">{id}</span>
-            <button type="button" className={`${BTN} px-3`} aria-label={`Monter ${id} (${label})`} disabled={index === 0} onClick={() => onChange(moveItem(chain, index, -1))}>
+            <Button className={TOUCH} aria-label={`Monter ${id} (${label})`} disabled={index === 0} onClick={() => onChange(moveItem(chain, index, -1))}>
               ↑
-            </button>
-            <button type="button" className={`${BTN} px-3`} aria-label={`Descendre ${id} (${label})`} disabled={index === chain.length - 1} onClick={() => onChange(moveItem(chain, index, 1))}>
+            </Button>
+            <Button className={TOUCH} aria-label={`Descendre ${id} (${label})`} disabled={index === chain.length - 1} onClick={() => onChange(moveItem(chain, index, 1))}>
               ↓
-            </button>
-            <button type="button" className={`${BTN} px-3`} aria-label={`Retirer ${id} (${label})`} onClick={() => onChange(removeAt(chain, index))}>
+            </Button>
+            <Button className={TOUCH} aria-label={`Retirer ${id} (${label})`} onClick={() => onChange(removeAt(chain, index))}>
               ×
-            </button>
+            </Button>
           </li>
         ))}
       </ol>
       {remaining.length > 0 ? (
-        <select className={SELECT_FIELD} aria-label={`Ajouter à ${label}`} value="" onChange={(event) => onChange(addToChain(chain, event.target.value))}>
+        <Select className={SELECT_FIELD} aria-label={`Ajouter à ${label}`} value="" onChange={(event) => onChange(addToChain(chain, event.target.value))}>
           <option value="">Ajouter un fournisseur…</option>
           {remaining.map((id) => (
             <option key={id} value={id}>
               {id}
             </option>
           ))}
-        </select>
+        </Select>
       ) : null}
     </div>
   )
@@ -86,15 +87,15 @@ export function ChipSelect({ label, options, value, onChange, free = false, labe
         {all.map((item) => {
           const on = value.includes(item)
           return (
-            <button
+            <Button
+              variant="bare"
               key={item}
-              type="button"
               aria-pressed={on}
               onClick={() => onChange(toggleValue(value, item))}
               className={`min-h-11 max-w-full break-all rounded-full border px-3 text-xs md:min-h-8 ${on ? 'border-accent-strong/40 bg-accent-soft text-accent' : 'border-line-strong text-ink-muted hover:bg-raised'}`}
             >
               {labelOf(item)}
-            </button>
+            </Button>
           )
         })}
       </div>
@@ -113,9 +114,9 @@ export function ChipSelect({ label, options, value, onChange, free = false, labe
               }
             }}
           />
-          <button type="button" className={BTN} disabled={text.trim() === ''} onClick={add} aria-label={`Ajouter une valeur (${label})`}>
+          <Button className={TOUCH} disabled={text.trim() === ''} onClick={add} aria-label={`Ajouter une valeur (${label})`}>
             Ajouter
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>
@@ -148,9 +149,9 @@ export function ChipInput({ label, value, onChange, suggestions = [], placeholde
           {value.map((item) => (
             <li key={item} className="inline-flex min-h-8 max-w-full items-center gap-1 break-all rounded-full border border-accent-strong/40 bg-accent-soft pl-3 text-xs text-accent">
               {item}
-              <button type="button" disabled={disabled} className="min-h-8 px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 hover:text-ink disabled:opacity-50" aria-label={`Retirer ${item} (${label})`} onClick={() => onChange(value.filter((other) => other !== item))}>
+              <Button variant="bare" disabled={disabled} className="min-h-8 px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 hover:text-ink disabled:opacity-50" aria-label={`Retirer ${item} (${label})`} onClick={() => onChange(value.filter((other) => other !== item))}>
                 ×
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
@@ -176,9 +177,9 @@ export function ChipInput({ label, value, onChange, suggestions = [], placeholde
               <option key={item} value={item} />
             ))}
           </datalist>
-          <button type="button" className={BTN} disabled={text.trim() === ''} onClick={add} aria-label={`Valider l’ajout (${label})`}>
+          <Button className={TOUCH} disabled={text.trim() === ''} onClick={add} aria-label={`Valider l’ajout (${label})`}>
             Ajouter
-          </button>
+          </Button>
         </div>
       )}
     </div>

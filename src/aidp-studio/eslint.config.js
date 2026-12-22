@@ -2,7 +2,6 @@ import js from '@eslint/js'
 import reactHooks from 'eslint-plugin-react-hooks'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
-import uiExceptions from './eslint.ui-exceptions.js'
 
 const NO_POLLING = [
   {
@@ -29,7 +28,7 @@ export default tseslint.config(
   },
   {
     files: ['src/**/*.tsx'],
-    ignores: ['src/components/ui/**', ...uiExceptions],
+    ignores: ['src/components/ui/**'],
     rules: {
       'no-restricted-syntax': [
         'error',

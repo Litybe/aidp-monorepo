@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useContext, useState } from 'react'
 import { downloadAuthUrl, sessionFileUrl } from '../../api/actions'
 import { IS_DESK } from '../../api/base'
@@ -7,7 +8,6 @@ import type { SessionElement } from '../../api/generated/SessionElement'
 import { AuthImage } from '../../components/AuthImage'
 import { Icon } from '../../components/ui/Icon'
 import { useCopy } from '../../lib/clipboard'
-import { SBTN_ICON } from '../../components/ui/classes'
 import { isApk, openExternal, openLocalFile, openWeb } from '../../desk/native'
 import { download } from '../issue/diagramView'
 import { Markdown, SessionBrowserContext } from '../issue/markdown'
@@ -73,37 +73,37 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
   return (
     <section aria-label={`Aperçu de ${element.name}`} className="flex h-full min-h-0 flex-col">
       <header className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1.5">
-        <button type="button" className={SBTN_ICON} aria-label="Retour à la vue d’ensemble" title="Retour" onClick={onClose}>
+        <Button variant="icon" aria-label="Retour à la vue d’ensemble" title="Retour" onClick={onClose}>
           <Icon name="chevronLeft" size={16} />
-        </button>
+        </Button>
         <h3 className="m-0 min-w-0 flex-1 truncate text-sm font-medium text-ink" title={element.target}>{element.name}</h3>
         {loaded && (isMd || isHtml) ? (
           <div role="group" aria-label="Affichage" className="flex shrink-0 gap-1">
             {(['render', 'source'] as const).map((id) => (
-              <button key={id} type="button" aria-pressed={view === id} className={`rounded-sm border border-line px-1.5 py-0.5 text-xs pointer-coarse:min-h-11 ${view === id ? 'text-accent' : 'text-ink-muted hover:text-ink'}`} onClick={() => setView(id)}>
+              <Button key={id} aria-pressed={view === id} size="sm" className={view === id ? 'text-accent' : 'text-ink-muted hover:text-ink'} onClick={() => setView(id)}>
                 {id === 'render' ? (isHtml ? 'Aperçu' : 'Rendu') : 'Source'}
-              </button>
+              </Button>
             ))}
           </div>
         ) : null}
         {canAct ? (
           <>
-            <button type="button" className={SBTN_ICON} aria-label="Copier" title="Copier" onClick={() => copy(isImage ? element.target : (text.data ?? ''))}>
+            <Button variant="icon" aria-label="Copier" title="Copier" onClick={() => copy(isImage ? element.target : (text.data ?? ''))}>
               <Icon name={copied ? 'check' : 'copy'} size={16} />
-            </button>
-            <button type="button" className={SBTN_ICON} aria-label="Télécharger" title="Télécharger" onClick={() => (isImage ? void downloadAuthUrl(url, element.name) : download(text.data ?? '', element.name))}>
+            </Button>
+            <Button variant="icon" aria-label="Télécharger" title="Télécharger" onClick={() => (isImage ? void downloadAuthUrl(url, element.name) : download(text.data ?? '', element.name))}>
               <Icon name="download" size={16} />
-            </button>
+            </Button>
           </>
         ) : null}
         {isApk() && !apkView ? null : (
-          <button type="button" className={SBTN_ICON} aria-label="Ouvrir à l’extérieur" title="Ouvrir à l’extérieur" onClick={openOutside}>
+          <Button variant="icon" aria-label="Ouvrir à l’extérieur" title="Ouvrir à l’extérieur" onClick={openOutside}>
             <Icon name="external" size={16} />
-          </button>
+          </Button>
         )}
-        <button type="button" className={SBTN_ICON} aria-label="Fermer l’aperçu" title="Fermer" onClick={onClose}>
+        <Button variant="icon" aria-label="Fermer l’aperçu" title="Fermer" onClick={onClose}>
           <Icon name="x" size={16} />
-        </button>
+        </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-auto">
         {isImage ? (

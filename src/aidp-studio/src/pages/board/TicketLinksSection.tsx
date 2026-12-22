@@ -1,3 +1,5 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { apiPut, routes, useApiAction } from '../../api/actions'
@@ -5,7 +7,6 @@ import { useTicket, useTickets } from '../../api/f1queries'
 import { queryKeys } from '../../api/queries'
 import type { Ticket, TicketLinksBody } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
-import { SELECT, BUTTON } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { displayTitle } from './columns'
@@ -59,15 +60,15 @@ export function TicketLinksSection({ ticket }: { ticket: Ticket }) {
             <Pill tone={blocker.state === 'closed' ? 'ok' : 'warn'}>{blocker.state === 'closed' ? 'terminé' : 'en cours'}</Pill>
             <span className="flex-1" />
             {local.has(blocker.key) ? (
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 className="grid size-11 place-items-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink"
                 aria-label={`Retirer le blocage ${blocker.key}`}
                 disabled={save.feedback.pending}
                 onClick={() => save.run(withoutBlocker(current, blocker.key))}
               >
                 <Icon name="x" size={14} />
-              </button>
+              </Button>
             ) : (
               <span className="text-[11px] text-ink-faint">GitHub</span>
             )}
@@ -75,8 +76,8 @@ export function TicketLinksSection({ ticket }: { ticket: Ticket }) {
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <select
-          className={`${SELECT} min-h-11 min-w-0 flex-1`}
+        <Select
+          className="min-h-11 min-w-0 flex-1"
           aria-label="Ajouter un blocage"
           value={picked}
           onChange={(event) => setPicked(event.target.value)}
@@ -87,10 +88,9 @@ export function TicketLinksSection({ ticket }: { ticket: Ticket }) {
               {key}
             </option>
           ))}
-        </select>
-        <button
-          type="button"
-          className={`${BUTTON} min-h-11`}
+        </Select>
+        <Button
+          className="min-h-11"
           disabled={!picked || save.feedback.pending}
           onClick={() => {
             save.run(withBlocker(current, picked))
@@ -98,7 +98,7 @@ export function TicketLinksSection({ ticket }: { ticket: Ticket }) {
           }}
         >
           Ajouter
-        </button>
+        </Button>
       </div>
       <FeedbackLine feedback={save.feedback} />
       <p className="text-[11px] text-ink-faint">Liens locaux : non reportés sur GitHub.</p>

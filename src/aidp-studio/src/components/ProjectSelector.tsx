@@ -1,3 +1,4 @@
+import { Select } from './ui/Fields'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { useProjects } from '../api/queries'
 import { Icon } from './ui/Icon'
@@ -81,7 +82,7 @@ export function ProjectSelector({ className = '' }: { className?: string }) {
   return (
     <label className={`relative flex items-center ${className}`}>
       <Icon name="github" size={14} className="pointer-events-none absolute left-2 text-ink-faint" />
-      <select
+      <Select
         aria-label="Projet"
         className="h-[30px] w-full cursor-pointer rounded-sm border border-line bg-card pl-7 pr-7 text-[13px] font-semibold text-ink hover:border-line-strong"
         value={current?.id ?? ''}
@@ -92,7 +93,7 @@ export function ProjectSelector({ className = '' }: { className?: string }) {
             {project.name}
           </option>
         ))}
-      </select>
+      </Select>
     </label>
   )
 }

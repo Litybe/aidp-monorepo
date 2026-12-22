@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { dismissToast, useToasts } from '../lib/toast'
 import { Icon } from './ui/Icon'
 
@@ -15,9 +16,8 @@ export function Toaster() {
           <Icon name="check" size={14} className="text-ok" />
           <span className="min-w-0 truncate">{toast.text}</span>
           {toast.undo ? (
-            <button
-              type="button"
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-sm border border-line-strong bg-raised px-2.5 text-xs font-medium text-ink hover:bg-line"
+            <Button
+              size="sm" className="shrink-0 gap-1.5"
               onClick={() => {
                 dismissToast(toast.id)
                 toast.undo?.()
@@ -26,16 +26,15 @@ export function Toaster() {
               <Icon name="undo" size={13} />
               Annuler
               <kbd className="hidden sm:inline">Ctrl Z</kbd>
-            </button>
+            </Button>
           ) : null}
-          <button
-            type="button"
+          <Button
             aria-label="Fermer"
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink"
+            variant="icon"
             onClick={() => dismissToast(toast.id)}
           >
             <Icon name="x" size={14} />
-          </button>
+          </Button>
         </div>
       ))}
     </div>

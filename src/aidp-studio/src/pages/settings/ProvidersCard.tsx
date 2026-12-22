@@ -1,9 +1,11 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { CLAUDE_ALIASES, tierLabel } from '../../api/types/settings'
 import { createContext, useContext, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import { ApiError } from '../../api/client'
 import { ApiValidationError, fieldErrors, isMissing } from '../../api/send'
 import { PROVIDER_KINDS, PROVIDER_ROLES, type ProviderSettings, type ProviderView } from '../../api/types/providers'
-import { BUTTON_DANGER, H3 } from '../../components/ui/classes'
+import { H3 } from '../../components/ui/classes'
 import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
 import {
@@ -28,7 +30,7 @@ import {
   type ProvidersDraft,
   type RuleDraft,
 } from './providersDraft'
-import { BTN, ChainEditor, ChipInput, ChipSelect, Errors, FIELD, SELECT_FIELD } from './providersParts'
+import { ChainEditor, ChipInput, ChipSelect, Errors, FIELD, SELECT_FIELD, TOUCH } from './providersParts'
 import { useCatalogTemplates, useClearCooldown, useModels, useProviders, useSaveProviders } from './queries'
 import { SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 import { RoutePreviewPanel } from './RoutePreviewPanel'
@@ -93,9 +95,9 @@ function EnvRow({
         <Errors messages={errors} />
       </div>
       {writable ? (
-        <button type="button" className={BTN} aria-label={`Retirer la variable ${n} de ${providerId}`} onClick={onRemove}>
+        <Button className={TOUCH} aria-label={`Retirer la variable ${n} de ${providerId}`} onClick={onRemove}>
           Retirer
-        </button>
+        </Button>
       ) : null}
     </li>
   )
@@ -142,9 +144,9 @@ function EnvFromRow({
         <Errors messages={errors} />
       </div>
       {writable ? (
-        <button type="button" className={BTN} aria-label={`Retirer la variable du daemon ${n} de ${providerId}`} onClick={onRemove}>
+        <Button className={TOUCH} aria-label={`Retirer la variable du daemon ${n} de ${providerId}`} onClick={onRemove}>
           Retirer
-        </button>
+        </Button>
       ) : null}
     </li>
   )
@@ -184,16 +186,16 @@ function ProviderBlock({
           <Pill tone="muted">nouveau (non enregistré)</Pill>
         )}
         {view?.cooldownUntil ? (
-          <button type="button" className={BTN} disabled={clear.isPending} onClick={() => {
+          <Button className={TOUCH} disabled={clear.isPending} onClick={() => {
               if (window.confirm(`Lever la pause de ${id} ? Le prochain appel pourra l’utiliser tout de suite.`)) clear.mutate(id)
             }}>
             Lever la pause
-          </button>
+          </Button>
         ) : null}
         {!provider.builtin && writable ? (
-          <button type="button" className={`${BUTTON_DANGER} min-h-11 md:min-h-0 md:ml-auto`} aria-label={`Retirer le fournisseur ${id}`} onClick={onRemove}>
+          <Button variant="danger" className="min-h-11 md:min-h-0 md:ml-auto" aria-label={`Retirer le fournisseur ${id}`} onClick={onRemove}>
             Retirer
-          </button>
+          </Button>
         ) : null}
       </div>
       {clear.error instanceof Error ? <Errors messages={[clear.error.message]} /> : null}
@@ -204,14 +206,14 @@ function ProviderBlock({
           {provider.id === 'claude' ? (
             <input className={FIELD} aria-label={`Runner de ${id}`} value="claude" readOnly />
           ) : (
-            <select className={SELECT_FIELD} aria-label={`Runner de ${id}`} disabled={!writable} value={provider.runner} onChange={(event) => onChange({ runner: event.target.value })}>
+            <Select className={SELECT_FIELD} aria-label={`Runner de ${id}`} disabled={!writable} value={provider.runner} onChange={(event) => onChange({ runner: event.target.value })}>
               <option value="">(aucun)</option>
               {[...settings.runners, ...(provider.runner !== '' && !settings.runners.includes(provider.runner) ? [provider.runner] : [])].map((runner) => (
                 <option key={runner} value={runner}>
                   {runner}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
           <Errors messages={at('runner')} />
         </label>
@@ -262,9 +264,9 @@ function ProviderBlock({
           ))}
         </ul>
         {writable ? (
-          <button type="button" className={BTN} onClick={() => onChange({ env: [...provider.env, newEnv()] })}>
+          <Button className={TOUCH} onClick={() => onChange({ env: [...provider.env, newEnv()] })}>
             Ajouter une variable
-          </button>
+          </Button>
         ) : null}
       </fieldset>
       <fieldset className="min-w-0">
@@ -285,9 +287,9 @@ function ProviderBlock({
           ))}
         </ul>
         {writable ? (
-          <button type="button" className={BTN} onClick={() => onChange({ envFrom: [...provider.envFrom, newEnvFrom()] })}>
+          <Button className={TOUCH} onClick={() => onChange({ envFrom: [...provider.envFrom, newEnvFrom()] })}>
             Ajouter une variable du daemon
-          </button>
+          </Button>
         ) : null}
       </fieldset>
     </div>
@@ -329,15 +331,15 @@ function RuleBlock({
           <input className={FIELD} value={rule.name} onChange={(event) => onChange({ name: event.target.value })} />
           <Errors messages={at('name')} />
         </label>
-        <button type="button" className={`${BTN} px-3`} aria-label={`Monter la règle ${n}`} disabled={index === 0} onClick={() => onMove(-1)}>
+        <Button className={TOUCH} aria-label={`Monter la règle ${n}`} disabled={index === 0} onClick={() => onMove(-1)}>
           ↑
-        </button>
-        <button type="button" className={`${BTN} px-3`} aria-label={`Descendre la règle ${n}`} disabled={index === count - 1} onClick={() => onMove(1)}>
+        </Button>
+        <Button className={TOUCH} aria-label={`Descendre la règle ${n}`} disabled={index === count - 1} onClick={() => onMove(1)}>
           ↓
-        </button>
-        <button type="button" className={BTN} aria-label={`Retirer la règle ${n}`} onClick={onRemove}>
+        </Button>
+        <Button className={TOUCH} aria-label={`Retirer la règle ${n}`} onClick={onRemove}>
           Retirer
-        </button>
+        </Button>
       </div>
       <fieldset className="grid min-w-0 gap-3 md:grid-cols-2">
         <legend className={`${H3} mb-1.5`}>Conditions (vide = non appliquée)</legend>
@@ -512,17 +514,17 @@ export function ProvidersSection() {
               </label>
               <label className={LABEL}>
                 Runner du nouveau fournisseur
-                <select className={SELECT_FIELD} value={newRunner} onChange={(event) => setNewRunner(event.target.value)}>
+                <Select className={SELECT_FIELD} value={newRunner} onChange={(event) => setNewRunner(event.target.value)}>
                   {settings.runners.map((runner) => (
                     <option key={runner} value={runner}>
                       {runner}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
-              <button type="button" className={BTN} onClick={addProvider}>
+              <Button className={TOUCH} onClick={addProvider}>
                 Ajouter un fournisseur
-              </button>
+              </Button>
             </div>
           ) : null}
           <Errors messages={idProblem === null ? [] : [idProblem]} />
@@ -533,7 +535,7 @@ export function ProvidersSection() {
           <h3 className={H3}>Fournisseur par défaut</h3>
           <label className={LABEL}>
             Fournisseur par défaut
-            <select className={`${SELECT_FIELD} md:max-w-sm`} value={draft.default} onChange={(event) => setDraft((current) => ({ ...current, default: event.target.value }))}>
+            <Select className={`${SELECT_FIELD} md:max-w-sm`} value={draft.default} onChange={(event) => setDraft((current) => ({ ...current, default: event.target.value }))}>
               <option value={DEFAULT_CLAUDE}>(claude)</option>
               {defaultOptions.map((id) => (
                 <option key={id} value={id}>
@@ -541,7 +543,7 @@ export function ProvidersSection() {
                 </option>
               ))}
               <option value={DEFAULT_AUTO}>auto — choisi par la matrice</option>
-            </select>
+            </Select>
           </label>
           <Errors messages={errorsAt(save.error, 'default')} />
         </section>
@@ -592,9 +594,9 @@ export function RoutingMatrixSection() {
             ))}
           </ol>
           <div>
-            <button type="button" className={BTN} onClick={() => patch({ rules: [...draft.rules, newRule()] })}>
+            <Button className={TOUCH} onClick={() => patch({ rules: [...draft.rules, newRule()] })}>
               Ajouter une règle
-            </button>
+            </Button>
           </div>
         </div>
         <div className="grid gap-3 md:grid-cols-2">

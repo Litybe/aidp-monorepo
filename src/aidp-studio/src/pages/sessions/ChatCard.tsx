@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { Fragment, type ReactNode } from 'react'
 import { useCopy } from '../../lib/clipboard'
 import { Icon, type IconName } from '../../components/ui/Icon'
@@ -115,9 +116,9 @@ export function ChatErrorLine({ text }: { text: string }) {
         <p className="m-0 text-[13.5px] leading-[18px] font-medium text-err">Erreur</p>
         <p className="m-0 text-[13px] leading-5 break-words whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{message}</p>
       </div>
-      <button type="button" className={CARD_TOOL} aria-label={copied ? 'Erreur copiée' : "Copier l'erreur"} title="Copier l'erreur" onClick={() => copy(message)}>
+      <Button variant="icon" className="size-8" aria-label={copied ? 'Erreur copiée' : "Copier l'erreur"} title="Copier l'erreur" onClick={() => copy(message)}>
         <Icon name={copied ? 'check' : 'copy'} size={16} />
-      </button>
+      </Button>
     </li>
   )
 }

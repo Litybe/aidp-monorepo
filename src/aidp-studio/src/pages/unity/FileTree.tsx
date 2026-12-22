@@ -1,7 +1,8 @@
+import { Button } from '../../components/ui/Button'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { IS_DESK } from '../../api/base'
-import { BUTTON_GHOST, INPUT } from '../../components/ui/classes'
+import { INPUT } from '../../components/ui/classes'
 import { revealInExplorer } from '../../desk/native'
 import { copyText } from '../../lib/clipboard'
 import { showToast } from '../../lib/toast'
@@ -423,9 +424,6 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
     ? (gridTemplateColumns ?? `minmax(0,1fr) ${columns.map(() => 'auto').join(' ')}`)
     : undefined
 
-  const menuItemClass =
-    'flex w-full items-center gap-2 rounded-xs px-2.5 py-1.5 text-left text-xs text-ink hover:bg-raised'
-
   return (
     <div className="flex min-w-0 flex-col gap-2" onKeyDown={handleContainerKeyDown}>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -442,26 +440,28 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
         ) : null}
         {toolbar}
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            className={`${BUTTON_GHOST} h-6 w-6 px-0`}
+          <Button
+            variant="icon"
+            size="sm"
+            className="px-0"
             title="Tout déplier"
             aria-label="Tout déplier"
             onClick={expandAll}
             disabled={searchActive}
           >
             <ExpandAllIcon />
-          </button>
-          <button
-            type="button"
-            className={`${BUTTON_GHOST} h-6 w-6 px-0`}
+          </Button>
+          <Button
+            variant="icon"
+            size="sm"
+            className="px-0"
             title="Tout replier"
             aria-label="Tout replier"
             onClick={collapseAll}
             disabled={searchActive}
           >
             <CollapseAllIcon />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -473,26 +473,26 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
               style={{ gridTemplateColumns: resolvedGrid }}
             >
               {canSort ? (
-                <button
-                  type="button"
+                <Button
+                  variant="bare"
                   className="flex items-center gap-0.5 text-left uppercase tracking-wider hover:text-ink"
                   onClick={() => toggleSort('name')}
                 >
                   {primaryHeader}{sortArrow('name')}
-                </button>
+                </Button>
               ) : (
                 <span>{primaryHeader}</span>
               )}
               {columns.map((col) =>
                 col.key === 'size' && canSortSize ? (
-                  <button
+                  <Button
+                    variant="bare"
                     key={col.key}
-                    type="button"
                     className={`uppercase tracking-wider hover:text-ink ${col.headerClassName ?? ''}`}
                     onClick={() => toggleSort('size')}
                   >
                     {col.label}{sortArrow('size')}
-                  </button>
+                  </Button>
                 ) : (
                   <span key={col.key} className={col.headerClassName}>
                     {col.label}
@@ -616,69 +616,64 @@ export function FileTree<T extends TreeItem>(props: FileTreeProps<T>): ReactNode
           className="min-w-44 rounded-sm border border-line-strong bg-card p-1"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <button
-            type="button"
+          <Button
             role="menuitem"
-            className={menuItemClass}
+            variant="menu"
             onClick={() => {
               void copyText(menu.node.path).then((ok) => showToast(ok ? 'Chemin copié' : 'Copie impossible'))
               setMenu(null)
             }}
           >
             Copier le chemin
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             role="menuitem"
-            className={menuItemClass}
+            variant="menu"
             onClick={() => {
               void copyText(menu.node.name).then((ok) => showToast(ok ? 'Nom copié' : 'Copie impossible'))
               setMenu(null)
             }}
           >
             Copier le nom
-          </button>
+          </Button>
           {menu.node.kind === 'folder' ? (
             <>
               <div className="my-1 h-px bg-line" />
-              <button
-                type="button"
+              <Button
                 role="menuitem"
-                className={menuItemClass}
+                variant="menu"
                 onClick={() => {
                   expandSubtree(menu.node as TreeFolderNode<T>)
                   setMenu(null)
                 }}
               >
                 Déplier tout
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 role="menuitem"
-                className={menuItemClass}
+                variant="menu"
                 onClick={() => {
                   collapseSubtree(menu.node as TreeFolderNode<T>)
                   setMenu(null)
                 }}
               >
                 Replier tout ce dossier
-              </button>
+              </Button>
             </>
           ) : null}
           {IS_DESK && projectPath ? (
             <>
               <div className="my-1 h-px bg-line" />
-              <button
-                type="button"
+              <Button
                 role="menuitem"
-                className={menuItemClass}
+                variant="menu"
                 onClick={() => {
                   void revealInExplorer(joinProjectPath(projectPath, menu.node.path))
                   setMenu(null)
                 }}
               >
                 Afficher dans l'Explorateur
-              </button>
+              </Button>
             </>
           ) : null}
         </div>

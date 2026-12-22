@@ -1,9 +1,10 @@
+import { Button } from '../../components/ui/Button'
 import { useEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useRunDetail, useSession } from '../../api/f1queries'
 import type { FlowRun, SessionInfo } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
-import { BUTTON_SOFT, INPUT } from '../../components/ui/classes'
+import { INPUT } from '../../components/ui/classes'
 import { Pill } from '../../components/ui/Pill'
 import { elapsedLabel, formatDateTime } from '../../lib/format'
 import { useTicker } from '../../realtime/context'
@@ -139,9 +140,9 @@ function Feed({ lines }: { lines: StreamState['lines'] }) {
         ))}
       </ol>
       {paused ? (
-        <button type="button" className="text-xs text-accent hover:underline" onClick={() => setPaused(false)}>
+        <Button variant="bare" className="text-xs text-accent hover:underline" onClick={() => setPaused(false)}>
           Défilement en pause : reprendre le suivi
-        </button>
+        </Button>
       ) : null}
     </div>
   )
@@ -178,9 +179,9 @@ function ReplyBox({ sessionId }: { sessionId: string }) {
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
-      <button type="submit" className={BUTTON_SOFT} disabled={text.trim() === '' || reply.feedback.pending}>
+      <Button type="submit" variant="soft" disabled={text.trim() === '' || reply.feedback.pending}>
         Répondre
-      </button>
+      </Button>
       <FeedbackLine feedback={reply.feedback} doneLabel="Réponse envoyée" />
     </form>
   )

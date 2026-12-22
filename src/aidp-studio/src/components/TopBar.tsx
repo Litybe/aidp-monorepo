@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { useRouterState } from '@tanstack/react-router'
 import { apiPost, routes, useApiAction } from '../api/actions'
 import { useDispatcherPaused, useProjects } from '../api/queries'
@@ -7,7 +8,6 @@ import { DispatcherIndicator } from './DispatcherIndicator'
 import { pageTitle } from './nav'
 import { ProjectSelector, useCurrentProject } from './ProjectSelector'
 import { NewRunButton } from './run/LaunchButtons'
-import { BUTTON, BUTTON_PRIMARY } from './ui/classes'
 import { Icon } from './ui/Icon'
 
 /**
@@ -43,15 +43,14 @@ export function TopBar() {
       <div className="ml-auto flex items-center gap-2">
         <DispatcherIndicator />
         {pathname === '/' ? (
-          <button
-            type="button"
-            className={paused ? BUTTON_PRIMARY : BUTTON}
+          <Button
+            variant={paused ? 'primary' : 'secondary'}
             disabled={dispatcher.feedback.pending}
             onClick={() => dispatcher.run(paused ? 'resume' : 'pause')}
           >
             <Icon name={paused ? 'play' : 'pause'} size={13} />
             {paused ? 'Reprendre le dispatcher' : 'Pause du dispatcher'}
-          </button>
+          </Button>
         ) : (
           <NewRunButton />
         )}

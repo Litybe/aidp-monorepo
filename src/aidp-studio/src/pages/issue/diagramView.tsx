@@ -1,8 +1,9 @@
+import { Button } from '../../components/ui/Button'
 import { useEffect, useMemo, useState } from 'react'
 import { useCopy } from '../../lib/clipboard'
 import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon } from '../../components/ui/Icon'
-import { CARD_ACTION, CARD_ACTION_PRIMARY, CARD_BODY, CARD_TOOL, ChatCard } from '../sessions/ChatCard'
+import { CARD_BODY, ChatCard } from '../sessions/ChatCard'
 import { RENDER_MAX_CHARS } from './mathRender'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -102,9 +103,9 @@ export function DiagramBlock({ kind, text, streaming, long }: { kind: 'mermaid' 
   const shown = !artifact || open
   const preview = !streaming && !invalid && view === 'preview' && url !== null
   const tab = (name: 'preview' | 'source', label: string) => (
-    <button type="button" aria-pressed={view === name} className={CARD_ACTION} onClick={() => setView(name)}>
+    <Button aria-pressed={view === name} size="sm" onClick={() => setView(name)}>
       {label}
-    </button>
+    </Button>
   )
   const asSvg = svgText !== null && !streaming
   const status = streaming ? 'En cours…' : invalid ? (tooLarge ? 'Trop volumineux — source affichée' : 'Rendu impossible — source affichée') : artifact ? `${lineCount} lignes` : null
@@ -136,30 +137,30 @@ export function DiagramBlock({ kind, text, streaming, long }: { kind: 'mermaid' 
               </>
             ) : null}
             {artifact ? (
-              <button type="button" aria-expanded={open} className={open ? CARD_ACTION : CARD_ACTION_PRIMARY} onClick={() => setOpen(!open)}>
+              <Button aria-expanded={open} variant={open ? 'secondary' : 'soft'} size="sm" onClick={() => setOpen(!open)}>
                 {open ? 'Replier' : 'Ouvrir'}
-              </button>
+              </Button>
             ) : null}
           </>
         ) : null
       }
       tools={
         <>
-          <button type="button" aria-label={copied ? 'Source copiée' : 'Copier la source'} title="Copier la source" className={CARD_TOOL} onClick={() => copy(text)}>
+          <Button aria-label={copied ? 'Source copiée' : 'Copier la source'} title="Copier la source" variant="icon" className="size-8" onClick={() => copy(text)}>
             <Icon name={copied ? 'check' : 'copy'} size={16} />
-          </button>
-          <button type="button" aria-label="Télécharger" title="Télécharger" className={CARD_TOOL} onClick={() => (asSvg ? download(svgText, `${kind}.svg`, 'image/svg+xml;charset=utf-8') : download(text, kind === 'svg' ? 'image.svg' : 'diagram.mmd'))}>
+          </Button>
+          <Button aria-label="Télécharger" title="Télécharger" variant="icon" className="size-8" onClick={() => (asSvg ? download(svgText, `${kind}.svg`, 'image/svg+xml;charset=utf-8') : download(text, kind === 'svg' ? 'image.svg' : 'diagram.mmd'))}>
             <Icon name="download" size={16} />
-          </button>
+          </Button>
         </>
       }
     >
       {shown ? (
         preview ? (
           <div className={`${CARD_BODY} flex justify-center overflow-auto p-2`}>
-            <button type="button" title="Agrandir" className="max-w-full" onClick={() => setZoom(true)}>
+            <Button variant="bare" title="Agrandir" className="max-w-full" onClick={() => setZoom(true)}>
               <img src={url} alt={kind} className="max-h-72 max-w-full object-contain" />
-            </button>
+            </Button>
           </div>
         ) : (
           <pre className={`${CARD_BODY} m-0 overflow-auto px-3 py-2 font-mono text-[0.8125rem] leading-5 text-ink ${artifact ? 'max-h-96' : ''}`}>{text}</pre>

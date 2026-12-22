@@ -1,7 +1,8 @@
+import { Button } from '../../components/ui/Button'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Async } from '../../components/Async'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
-import { BUTTON, CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2, INPUT } from '../../components/ui/classes'
 import { AgentRefActions, depsCommand } from './AgentRefActions'
 import type { AudioClip } from './inspectTypes'
 import { fetchUnityFile, formatBytes, useUnityAudio } from './queries'
@@ -97,9 +98,9 @@ function Player({ clip }: { clip: AudioClip }) {
       {!buffer && !error ? <p className="text-ink-muted">Chargement…</p> : null}
       <canvas ref={canvasRef} width={PEAKS} height={96} className="h-24 w-full rounded border border-line bg-raised" aria-label="Forme d'onde" />
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        <button type="button" className={`${BUTTON} px-3 py-1`} disabled={!buffer} onClick={playing ? stop : play}>
+        <Button disabled={!buffer} onClick={playing ? stop : play}>
           {playing ? 'Stop' : 'Play'}
-        </button>
+        </Button>
         <label className="flex items-center gap-2">
           Pitch ±{pitch}%
           <input type="range" min={0} max={50} step={1} value={pitch} onChange={(event) => setPitch(Number(event.target.value))} />
@@ -148,13 +149,13 @@ function ClipList({ clips, initial }: { clips: AudioClip[]; initial: string | nu
         <ul className="flex max-h-[32rem] flex-col gap-1 overflow-auto">
           {shown.map((clip) => (
             <li key={clip.path}>
-              <button type="button" aria-current={clip.path === selected} className="w-full rounded px-1 py-1 text-left hover:bg-raised aria-[current=true]:bg-raised" onClick={() => setSelected(clip.path)}>
+              <Button variant="bare" aria-current={clip.path === selected} className="w-full rounded px-1 py-1 text-left hover:bg-raised aria-[current=true]:bg-raised" onClick={() => setSelected(clip.path)}>
                 <span className="block break-all font-mono text-xs">{clip.path}</span>
                 <span className="text-[11px] text-ink-faint">
                   {clip.extension} · {formatBytes(clip.size_bytes)}
                   {clip.warnings.length ? <span className="ml-2 text-accent">{clip.warnings.length} warning</span> : null}
                 </span>
-              </button>
+              </Button>
             </li>
           ))}
         </ul>

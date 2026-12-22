@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { queryKeys, useGatewayStatus, useProjects } from '../../api/queries'
@@ -6,10 +7,10 @@ import type { GatewayStatus, Project } from '../../api/types'
 import type { GeneralSettings } from '../../api/types/general'
 import { Async } from '../../components/Async'
 import { BrowseButton } from '../../components/BrowseButton'
-import { BUTTON_DANGER, INPUT } from '../../components/ui/classes'
+import { INPUT } from '../../components/ui/classes'
 import { formatDateTime } from '../../lib/format'
 import { useGeneralDraft, type GeneralKey } from './generalDraft'
-import { BTN, Errors, FIELD } from './providersParts'
+import { Errors, FIELD, TOUCH } from './providersParts'
 import { useGeneral, useSaveGeneral } from './queries'
 import { Field, Group, ReadOnlyRow, SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 
@@ -82,9 +83,9 @@ function ProjectRow({ project }: { project: Project }) {
     <li className="flex min-w-0 flex-col gap-2 rounded-card border border-line p-3">
       <div className="flex items-center gap-2">
         <h4 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{project.name}</h4>
-        <button
-          type="button"
-          className={`${BUTTON_DANGER} min-h-11 md:min-h-0`}
+        <Button
+          variant="danger"
+          className="min-h-11 md:min-h-0"
           aria-label={`Retirer ${project.name}`}
           disabled={remove.isPending}
           onClick={() => {
@@ -92,7 +93,7 @@ function ProjectRow({ project }: { project: Project }) {
           }}
         >
           Retirer
-        </button>
+        </Button>
       </div>
       <label className="flex flex-col gap-1 text-xs text-ink-muted" htmlFor={`path-${project.id}`}>
         Dossier du projet
@@ -103,9 +104,9 @@ function ProjectRow({ project }: { project: Project }) {
         <input id={`test-${project.id}`} className={FIELD} value={test} onChange={(event) => setTest(event.target.value)} />
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={`${BTN} min-h-11 md:min-h-0`} aria-label={`Enregistrer ${project.name}`} disabled={save.isPending || !changed || path.trim() === ''} onClick={() => save.mutate()}>
+        <Button className={`${TOUCH} min-h-11 md:min-h-0`} aria-label={`Enregistrer ${project.name}`} disabled={save.isPending || !changed || path.trim() === ''} onClick={() => save.mutate()}>
           {save.isPending ? 'Enregistrement…' : 'Enregistrer'}
-        </button>
+        </Button>
         {save.isSuccess && !changed ? <span className="text-xs text-ok">Enregistré.</span> : null}
         <Errors messages={error instanceof Error ? [error.message] : []} />
       </div>
@@ -152,15 +153,15 @@ function ProjectList() {
           <input className={`${INPUT} min-h-11 md:min-h-0`} value={path} placeholder="D:/projets/mon-jeu" onChange={(event) => setPath(event.target.value)} />
         </label>
         <BrowseButton className="min-h-11 md:min-h-0" onPick={setPath} />
-        <button type="submit" className={`${BTN} min-h-11 md:min-h-0`} disabled={add.isPending || path.trim() === ''}>
+        <Button type="submit" className={`${TOUCH} min-h-11 md:min-h-0`} disabled={add.isPending || path.trim() === ''}>
           Ajouter un projet
-        </button>
+        </Button>
       </form>
       <Errors messages={add.error instanceof Error ? [add.error.message] : []} />
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={`${BTN} min-h-11 md:min-h-0`} disabled={discover.isPending} onClick={() => discover.mutate()}>
+        <Button className={`${TOUCH} min-h-11 md:min-h-0`} disabled={discover.isPending} onClick={() => discover.mutate()}>
           {discover.isPending ? 'Recherche…' : 'Découvrir les dépôts voisins'}
-        </button>
+        </Button>
         {discover.isSuccess ? <span className="text-xs text-ok">Recherche terminée.</span> : null}
         <Errors messages={discover.error instanceof Error ? [discover.error.message] : []} />
       </div>

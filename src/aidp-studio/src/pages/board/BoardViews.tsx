@@ -1,7 +1,9 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useState } from 'react'
 import type { Ticket } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
-import { BUTTON, BUTTON_GHOST, INPUT, SELECT } from '../../components/ui/classes'
+import { INPUT } from '../../components/ui/classes'
 import { displayTitle, routeInfo, routeOf, ticketNumber, type Filters } from './columns'
 import { ticketIconStatus } from './ticketStatus'
 import {
@@ -51,15 +53,15 @@ export function ViewSwitch({ value, onChange }: { value: ViewId; onChange: (view
   return (
     <div role="group" aria-label="Vue du board" className="inline-flex h-7 overflow-hidden rounded-sm border border-line-strong bg-card text-[12.5px] pointer-coarse:h-11">
       {VIEWS.map((view, idx) => (
-        <button
+        <Button
+          variant="bare"
           key={view.id}
-          type="button"
           aria-pressed={value === view.id}
           className={`px-2.5 ${idx > 0 ? 'border-l border-line-strong' : ''} ${value === view.id ? 'bg-raised font-semibold text-ink' : 'text-ink-muted hover:bg-raised/60 hover:text-ink'}`}
           onClick={() => onChange(view.id)}
         >
           {view.label}
-        </button>
+        </Button>
       ))}
     </div>
   )
@@ -82,8 +84,8 @@ export function SavedViews({ view, filters, onApply }: { view: ViewId; filters: 
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Vues sauvegardées">
       {saved.length > 0 ? (
-        <select
-          className={`${SELECT} h-[26px] py-0 text-xs pointer-coarse:h-11`}
+        <Select
+          className="h-[26px] py-0 text-xs pointer-coarse:h-11"
           aria-label="Appliquer une vue sauvegardée"
           value={current}
           onChange={(event) => {
@@ -98,19 +100,19 @@ export function SavedViews({ view, filters, onApply }: { view: ViewId; filters: 
               {v.name}
             </option>
           ))}
-        </select>
+        </Select>
       ) : null}
       {current ? (
-        <button
-          type="button"
-          className={`${BUTTON_GHOST} h-[26px] px-2 text-xs`}
+        <Button
+          variant="ghost"
+          size="sm"
           onClick={() => {
             setSaved(removeView(saved, current))
             setCurrent('')
           }}
         >
           Supprimer « {current} »
-        </button>
+        </Button>
       ) : null}
       {naming ? (
         <form
@@ -129,17 +131,17 @@ export function SavedViews({ view, filters, onApply }: { view: ViewId; filters: 
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
-          <button type="submit" className={`${BUTTON} h-[26px] px-2 text-xs`} disabled={!name.trim()}>
+          <Button type="submit" size="sm" disabled={!name.trim()}>
             Enregistrer
-          </button>
-          <button type="button" className={`${BUTTON_GHOST} h-[26px] px-2 text-xs`} onClick={() => setNaming(false)}>
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setNaming(false)}>
             Annuler
-          </button>
+          </Button>
         </form>
       ) : (
-        <button type="button" className={`${BUTTON_GHOST} h-[26px] px-2 text-xs`} onClick={() => setNaming(true)}>
+        <Button variant="ghost" size="sm" onClick={() => setNaming(true)}>
           Enregistrer la vue
-        </button>
+        </Button>
       )}
     </div>
   )
@@ -176,10 +178,10 @@ export function ListView({
           <tr className="border-b border-line-strong text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
             {HEADERS.map((h) => (
               <th key={h.key} scope="col" aria-sort={sort.key === h.key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="p-0">
-                <button type="button" className="flex min-h-8 w-full items-center gap-1 px-2.5 text-left uppercase pointer-coarse:min-h-11 hover:text-ink" onClick={() => onSort(h.key)}>
+                <Button variant="bare" className="flex min-h-8 w-full items-center gap-1 px-2.5 text-left uppercase pointer-coarse:min-h-11 hover:text-ink" onClick={() => onSort(h.key)}>
                   {h.label}
                   {sort.key === h.key ? <span aria-hidden>{sort.dir === 'asc' ? '↑' : '↓'}</span> : null}
-                </button>
+                </Button>
               </th>
             ))}
             <th scope="col" className="px-2.5">
@@ -197,9 +199,9 @@ export function ListView({
               onClick={() => onSelect(ticket)}
             >
               <td className="px-2.5 font-mono text-xs whitespace-nowrap text-ink-muted">
-                <button type="button" className="min-h-8 pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label={`Ouvrir ${ticketNumber(ticket)}`} onClick={(event) => { event.stopPropagation(); onSelect(ticket) }}>
+                <Button variant="bare" className="min-h-8 pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label={`Ouvrir ${ticketNumber(ticket)}`} onClick={(event) => { event.stopPropagation(); onSelect(ticket) }}>
                   {ticketNumber(ticket)}
-                </button>
+                </Button>
               </td>
               <td className="max-w-[360px] truncate px-2.5 text-ink">{displayTitle(ticket.summary)}</td>
               <td className="px-2.5 whitespace-nowrap text-ink-soft">
@@ -260,8 +262,8 @@ export function RoadmapView({
             <ul>
               {group.tickets.map((ticket) => (
                 <li key={ticket.key}>
-                  <button
-                    type="button"
+                  <Button
+                    variant="bare"
                     aria-pressed={selectedKey === ticket.key}
                     className={`flex min-h-8 w-full items-center gap-2 px-3 text-left text-[13px] pointer-coarse:min-h-11 hover:bg-raised/60 ${selectedKey === ticket.key ? 'bg-raised' : ''} ${isDone(ticket) ? 'text-ink-muted' : 'text-ink'}`}
                     onClick={() => onSelect(ticket)}
@@ -270,7 +272,7 @@ export function RoadmapView({
                     <span className="font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
                     <span className="min-w-0 flex-1 truncate">{displayTitle(ticket.summary)}</span>
                     <span className="shrink-0 text-xs text-ink-muted">{columnLabel(ticket)}</span>
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
