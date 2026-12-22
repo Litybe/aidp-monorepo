@@ -18,7 +18,7 @@ import { pageTitle } from './components/nav'
 import { Sidebar } from './components/Sidebar'
 import { setWindowTitle } from './desk/native'
 import { ProviderUsageBar } from './components/ProviderUsageBar'
-import { TabBar } from './components/TabBar'
+import { MobileNav } from './components/MobileNav'
 import { Toaster } from './components/Toaster'
 import { DeskFrame } from './components/DeskTitleBar'
 import { TopBar } from './components/TopBar'
@@ -83,7 +83,7 @@ function Layout() {
       </div>
       <Toaster />
       <ContextMenu />
-      {mobile && !fullScreen ? <TabBar /> : null}
+      {mobile && !fullScreen ? <MobileNav /> : null}
       {palette ? (
         <Suspense fallback={null}>
           <CommandPalette onClose={() => setPalette(false)} onNewRun={() => setRunDialog(true)} />

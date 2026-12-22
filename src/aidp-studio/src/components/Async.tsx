@@ -25,7 +25,7 @@ export function Async<T>({ query, what, soft400 = false, children }: AsyncProps<
   if (query.isError) {
     if (soft400 ? isUnsupported(query.error) : isMissing(query.error)) return <ComingSoon what={what} />
     return (
-      <p className="text-xs text-rose-400" role="alert">
+      <p className="text-xs text-err" role="alert">
         {what} : {formatAsyncError(query.error)}
       </p>
     )

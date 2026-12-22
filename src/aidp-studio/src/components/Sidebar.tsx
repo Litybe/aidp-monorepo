@@ -40,9 +40,11 @@ export const SESSION_COLORS: Record<string, string> = {
   green: '#6fbf73',
   teal: '#4fb3a9',
   blue: '#5b9bd5',
-  violet: '#9a7fd6',
+  cyan: '#4fc3dc',
   slate: '#8b95a5',
 }
+/** The hex of a stored colour name; `violet` left the palette, sessions that had it turn cyan. */
+const sessionTint = (name: string | undefined): string | undefined => (name ? SESSION_COLORS[name === 'violet' ? 'cyan' : name] : undefined)
 export const SESSION_ICONS: readonly IconName[] = ['chat', 'code', 'bolt', 'sparkles', 'doc', 'alert', 'map', 'art', 'terminal', 'branch', 'bot', 'shield']
 
 const AppearancePopover = lazy(() => import('./SessionMenus').then((m) => ({ default: m.AppearancePopover })))
@@ -222,7 +224,7 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
   onAdd?: () => void
   popover?: ReactNode
 }) {
-  const tint = look?.color ? SESSION_COLORS[look.color] : undefined
+  const tint = sessionTint(look?.color)
   const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} className="shrink-0 not-italic" /> : null
   return (
     <div onDragOver={onDragOver as React.DragEventHandler | undefined} onDrop={onDrop}>
@@ -402,7 +404,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const look = prefs.sessionAppearance[item.id]
     const subagents = item.kind === 'chat' ? item.chat.activeSubagents ?? 0 : 0
     const colorName = look?.color ?? prefs.projectAppearance[item.projectId]?.color
-    const tint = colorName ? SESSION_COLORS[colorName] : undefined
+    const tint = sessionTint(colorName)
     const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} style={tint ? { color: tint } : undefined} className={tint ? '' : 'text-ink-muted'} /> : <SessionGlyph status={status} />
     const hoverProps = {
       onMouseEnter: (event: React.MouseEvent<HTMLElement>) => showHover(item, title, event.currentTarget),

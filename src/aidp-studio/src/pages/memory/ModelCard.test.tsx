@@ -1,3 +1,4 @@
+import { formatBytes } from '../../lib/format'
 import type { QueryClient } from '@tanstack/react-query'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -8,7 +9,7 @@ import { keysForEvent } from '../../realtime/invalidation'
 import { mockFetch, renderPage } from '../../test/render'
 import { renderPage as renderRouted } from '../../test/harness'
 import { ModelCard } from './ModelCard'
-import { embeddedPercent, formatRam, installCommand } from './modelQueries'
+import { embeddedPercent, installCommand } from './modelQueries'
 
 const GIB = 1024 * 1024 * 1024
 const MODEL_PATH = 'D:\\AIDP\\models\\potion-multilingual-128M'
@@ -33,8 +34,8 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('helpers', () => {
   it('formats RAM, progress and the install command', () => {
-    expect(formatRam(512 * 1024 * 1024)).toBe('512 Mo')
-    expect(formatRam(1.5 * GIB)).toMatch(/^1,5\sGo$/)
+    expect(formatBytes(512 * 1024 * 1024)).toBe('512 Mo')
+    expect(formatBytes(1.5 * GIB)).toMatch(/^1,5\sGo$/)
     expect(embeddedPercent(40, 100)).toBe(40)
     expect(embeddedPercent(0, 0)).toBe(0)
     expect(installCommand('X:\\m')).toBe('git clone https://huggingface.co/minishlab/potion-multilingual-128M X:\\m')

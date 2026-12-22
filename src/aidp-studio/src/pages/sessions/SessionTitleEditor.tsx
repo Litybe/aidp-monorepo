@@ -1,9 +1,9 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { queryKeys } from '../../api/queries'
 import { apiSend } from '../../api/send'
-import { INPUT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { showToast } from '../../lib/toast'
 
@@ -67,12 +67,12 @@ export function SessionTitleInput({
   }
 
   return (
-    <input
+    <TextInput
       ref={inputRef}
       type="text"
       value={draft}
       aria-label={ariaLabel}
-      className={`${INPUT} h-6 min-w-0 px-1.5 py-0 text-sm ${className}`}
+      className={`h-6 min-w-0 px-1.5 py-0 text-sm ${className}`}
       onChange={(event) => setDraft(event.target.value)}
       onClick={(event) => {
         event.preventDefault()

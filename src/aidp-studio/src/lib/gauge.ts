@@ -1,3 +1,4 @@
+import { formatDuration } from './format'
 import type { UsageLevel } from '../api/generated/UsageLevel'
 import type { DispatcherBudget, LiveWindow, RateLimitSnapshot, RateLimitWindow } from '../api/types'
 
@@ -60,23 +61,6 @@ export function computeGauge(input: Omit<GaugeInput, 'limit'>, expired: boolean)
   return { percent: Math.round(clamp01(utilization) * 100), level: gaugeLevel(input.level), resetsAtMs, expired }
 }
 
-const MINUTE_MS = 60_000
-const HOUR_MS = 60 * MINUTE_MS
-const DAY_MS = 24 * HOUR_MS
-
-/** `3 j 4 h`, `2 h 05`, `14 min`, `< 1 min`: changes once a minute at most, so it re-renders little. */
-export function formatCountdown(remainingMs: number): string {
-  if (remainingMs < MINUTE_MS) return '< 1 min'
-  if (remainingMs < HOUR_MS) return `${Math.floor(remainingMs / MINUTE_MS)} min`
-  if (remainingMs < DAY_MS) {
-    const hours = Math.floor(remainingMs / HOUR_MS)
-    const minutes = Math.floor((remainingMs % HOUR_MS) / MINUTE_MS)
-    return `${hours} h ${String(minutes).padStart(2, '0')}`
-  }
-  const days = Math.floor(remainingMs / DAY_MS)
-  const hours = Math.floor((remainingMs % DAY_MS) / HOUR_MS)
-  return `${days} j ${hours} h`
-}
 
 export const RESET_UNKNOWN = 'reset inconnu'
 export const RESET_PASSED = 'fenêtre réinitialisée'
@@ -85,7 +69,7 @@ export const RESET_PASSED = 'fenêtre réinitialisée'
 export function resetLabel(resetsAtMs: number | null, nowMs: number): string {
   if (resetsAtMs === null) return RESET_UNKNOWN
   if (isExpired(resetsAtMs, nowMs)) return RESET_PASSED
-  return `reset ${formatCountdown(resetsAtMs - nowMs)}`
+  return `reset ${formatDuration(resetsAtMs - nowMs)}`
 }
 
 export type GaugeSource = 'live' | 'history' | 'none'

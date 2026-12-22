@@ -1,3 +1,4 @@
+import { formatCount } from '../../lib/format'
 import { Button } from '../../components/ui/Button'
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -20,20 +21,15 @@ const ROLE_BADGE = { skill: { label: 'Skill', tone: 'muted' }, agent: { label: '
 const CONTEXT_WARN_PERCENT = 60
 const CONTEXT_DANGER_PERCENT = 85
 
-/** `62 842` -> `62,8 k`; below a thousand the count itself. */
-export function formatTokens(tokens: number): string {
-  return tokens < 1000 ? String(tokens) : `${(tokens / 1000).toFixed(1).replace('.', ',').replace(/,0$/, '')} k`
-}
-
 /** The context fill as text (`62,8 k / 200 k (31 %)`, or `62,8 k tokens` when the window is unknown) and its percent, null without a window. */
 export function contextLabel(context: NonNullable<SessionInfo['context']>): { text: string; percent: number | null } {
-  if (!(context.window > 0)) return { text: `${formatTokens(context.tokens)} tokens`, percent: null }
+  if (!(context.window > 0)) return { text: `${formatCount(context.tokens)} tokens`, percent: null }
   const percent = Math.min(100, Math.round((context.tokens / context.window) * 100))
-  return { text: `${formatTokens(context.tokens)} / ${formatTokens(context.window)} (${percent} %)`, percent }
+  return { text: `${formatCount(context.tokens)} / ${formatCount(context.window)} (${percent} %)`, percent }
 }
 
 function ContextBar({ percent }: { percent: number }) {
-  const tone = percent >= CONTEXT_DANGER_PERCENT ? 'bg-err' : percent >= CONTEXT_WARN_PERCENT ? 'bg-accent' : 'bg-ink-faint'
+  const tone = percent >= CONTEXT_DANGER_PERCENT ? 'bg-err' : percent >= CONTEXT_WARN_PERCENT ? 'bg-warn' : 'bg-ink-faint'
   return (
     <span role="progressbar" aria-label="Contexte utilisé" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-1.5 w-12 shrink-0 overflow-hidden rounded-xs bg-line">
       <span className={`block h-full ${tone}`} style={{ width: `${percent}%` }} />

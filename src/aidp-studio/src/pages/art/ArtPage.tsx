@@ -1,5 +1,5 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { Link } from '@tanstack/react-router'
 import { memo, useDeferredValue, useMemo, useState } from 'react'
 import { runFileUrl } from '../../api/actions'
@@ -156,7 +156,7 @@ export default function ArtPage() {
     <section className="flex w-full flex-col gap-3">
       <PageHeader title="Art" />
       <div className="flex flex-wrap items-center gap-2" role="search">
-        <input type="search" aria-label="Rechercher" placeholder="Rechercher (issue, run, fichier)" className={`${FIELD} w-64`} value={search} onChange={(event) => setSearch(event.target.value)} />
+        <TextInput type="search" aria-label="Rechercher" placeholder="Rechercher (issue, run, fichier)" className={`${FIELD} w-64`} value={search} onChange={(event) => setSearch(event.target.value)} />
         <Select aria-label="Statut" className={FIELD} value={status} onChange={(event) => setStatus(event.target.value)}>
           {STATUS_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>{option.label}</option>

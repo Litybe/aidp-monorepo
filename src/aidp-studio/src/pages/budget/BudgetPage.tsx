@@ -6,7 +6,8 @@ import { useDispatcherBudget, useLastRateLimit } from '../../api/queries'
 import type { DispatcherBudget } from '../../api/types'
 import type { UsageBucket, UsageGroupBy } from '../../api/types/budget'
 import { Async } from '../../components/Async'
-import { BarChart, formatTokens } from '../../components/BarChart'
+import { BarChart } from '../../components/BarChart'
+import { formatCount } from '../../lib/format'
 import { Gauge } from '../../components/Gauge'
 import { QuotasCard } from '../../components/QuotasCard'
 import { gaugeInputs } from '../../lib/gauge'
@@ -114,7 +115,7 @@ const TopIssues = memo(function TopIssues({ from }: { from: string }) {
                         </Link>
                       )}
                     </td>
-                    <td className="text-right tabular-nums">{formatTokens(bucket.totalTokens)}</td>
+                    <td className="text-right tabular-nums">{formatCount(bucket.totalTokens)}</td>
                     <td className="text-right tabular-nums">{bucket.sessions}</td>
                   </tr>
                 ))}

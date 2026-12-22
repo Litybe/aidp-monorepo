@@ -1,11 +1,11 @@
 import { FRAME_BUDGET_MS, frameTone, parsePaletteInput, sparkline } from './paletteBuild'
-import { formatBytes } from './queries'
+import { formatBytes } from '../../lib/format'
 
 describe('paletteBuild', () => {
   it('formats bytes', () => {
     expect(formatBytes(512)).toBe('512 o')
-    expect(formatBytes(2048)).toBe('2.0 Ko')
-    expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 Mo')
+    expect(formatBytes(2048)).toBe('2 Ko')
+    expect(formatBytes(5 * 1024 * 1024)).toBe('5 Mo')
   })
 
   it('parses, normalizes and deduplicates hex palettes', () => {

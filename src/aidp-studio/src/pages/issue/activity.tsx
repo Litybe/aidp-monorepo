@@ -1,10 +1,10 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useRunDetail, useSession } from '../../api/f1queries'
 import type { FlowRun, SessionInfo } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
-import { INPUT } from '../../components/ui/classes'
 import { Pill } from '../../components/ui/Pill'
 import { elapsedLabel, formatDateTime } from '../../lib/format'
 import { useTicker } from '../../realtime/context'
@@ -173,9 +173,9 @@ function ReplyBox({ sessionId }: { sessionId: string }) {
         }
       }}
     >
-      <input
+      <TextInput
         aria-label="Réponse à l'agent"
-        className={`${INPUT} min-w-0 flex-1 py-1 text-xs`}
+        className="min-w-0 flex-1 py-1 text-xs"
         value={text}
         onChange={(event) => setText(event.target.value)}
       />

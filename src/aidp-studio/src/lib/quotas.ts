@@ -1,6 +1,7 @@
 import type { SubscriptionQuota } from '../api/generated/SubscriptionQuota'
 import type { UsageLevel } from '../api/generated/UsageLevel'
-import { formatCountdown, toResetMs } from './gauge'
+import { formatDuration } from './format'
+import { toResetMs } from './gauge'
 
 export interface QuotaWindow {
   id: string
@@ -39,7 +40,7 @@ export function percentLabel(fraction: number): string {
 export function resetIn(resetAt: string | null, nowMs: number): string {
   const ms = toResetMs(resetAt)
   if (ms === null) return 'reset inconnu'
-  return ms <= nowMs ? 'réinitialisé' : `reset dans ${formatCountdown(ms - nowMs)}`
+  return ms <= nowMs ? 'réinitialisé' : `reset dans ${formatDuration(ms - nowMs)}`
 }
 
 const COUNT = new Intl.NumberFormat('fr-FR')
@@ -65,12 +66,12 @@ const PROVIDER_COLORS: Record<string, string> = {
   anthropic: '#e8895a',
   antigravity: '#4fa3e8',
   gemini: '#7b8cf0',
-  hermes: '#a46fe0',
+  hermes: '#e0709f',
   free: '#4fb98a',
   openai: '#3fb5a3',
 }
 const FALLBACK_COLOR = '#5bb0d6'
-const WARN_COLOR = '#e8a33a'
+const WARN_COLOR = 'var(--color-warn)'
 const DANGER_COLOR = 'var(--color-err)'
 
 export function providerColor(provider: string): string {

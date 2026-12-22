@@ -1,5 +1,5 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { useId, useState } from 'react'
 import { INPUT, SELECT } from '../../components/ui/classes'
 import { addToChain, moveItem, removeAt, toggleValue } from './providersDraft'
@@ -101,7 +101,7 @@ export function ChipSelect({ label, options, value, onChange, free = false, labe
       </div>
       {free ? (
         <div className="flex gap-1.5">
-          <input
+          <TextInput
             className={FIELD}
             aria-label={`Autre valeur (${label})`}
             placeholder="autre…"
@@ -158,7 +158,7 @@ export function ChipInput({ label, value, onChange, suggestions = [], placeholde
       ) : null}
       {disabled ? null : (
         <div className="flex gap-1.5">
-          <input
+          <TextInput
             className={FIELD}
             list={listId}
             aria-label={`Ajouter (${label})`}

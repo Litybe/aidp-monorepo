@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { fieldErrors } from '../../api/send'
 import { ROUTES } from '../../api/types/budget'
 import { MODEL_IDS, STAGE_IDS, tierLabel, type ModelPolicy, type ModelsSettings } from '../../api/types/settings'
-import { formatTokens } from '../../components/BarChart'
+import { formatCount } from '../../lib/format'
 import { useSaveModels } from './queries'
 import { SectionFooter, useReportDirty } from './settingsParts'
 
@@ -116,7 +116,7 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
                     </td>
                   )
                 })}
-                <td className="pl-2 text-right tabular-nums text-ink-muted">{averages.has(stage) ? formatTokens(averages.get(stage) ?? 0) : '—'}</td>
+                <td className="pl-2 text-right tabular-nums text-ink-muted">{averages.has(stage) ? formatCount(averages.get(stage) ?? 0) : '—'}</td>
               </tr>
             ))}
           </tbody>

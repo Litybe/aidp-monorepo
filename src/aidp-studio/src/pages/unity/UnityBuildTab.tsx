@@ -1,14 +1,15 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Async } from '../../components/Async'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
 import { FileTree } from './FileTree'
 import type { BuildReport, ProfilerSnapshot } from './inspectTypes'
 import { FRAME_BUDGET_MS, frameTone, sparkline } from './paletteBuild'
-import { formatBytes, useRecordProfiler, useUnityBuild } from './queries'
+import { useRecordProfiler, useUnityBuild } from './queries'
+import { formatBytes } from '../../lib/format'
 
 const COMMAND = 'aidp unity build --project .'
 const CHART_W = 640
@@ -25,7 +26,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   Materials: '#c084fc',
   Other: '#71717a',
 }
-const TONE_CLASS = { ok: 'text-ok', warn: 'text-amber-500', err: 'text-err' } as const
+const TONE_CLASS = { ok: 'text-ok', warn: 'text-warn', err: 'text-err' } as const
 
 function Kpi({ label, value, detail, tone = '' }: { label: string; value: string | number; detail?: string | undefined; tone?: string }) {
   return (
@@ -175,11 +176,11 @@ function RecordForm() {
     record.mutate({ label: label || 'manuel', frame_time_ms: frame, gc_alloc_kb: gc, ...(fps !== undefined ? { fps } : {}), ...(memory !== undefined ? { memory_mb: memory } : {}), ...(draws !== undefined ? { draw_calls: draws } : {}) }, { onSuccess: () => setFields({ frame: '', gc: '', fps: '', memory: '', draws: '' }) })
   }
   const field = (key: keyof typeof fields, name: string, required = false) => (
-    <input className={`${INPUT} w-28`} aria-label={name} placeholder={name} type="number" min={0} step="any" required={required} value={fields[key]} onChange={set(key)} />
+    <TextInput className="w-28" aria-label={name} placeholder={name} type="number" min={0} step="any" required={required} value={fields[key]} onChange={set(key)} />
   )
   return (
     <form className="flex flex-wrap items-center gap-2 text-xs" onSubmit={submit} aria-label="Ajouter un relevé">
-      <input className={`${INPUT} w-36`} aria-label="Label" placeholder="Label" value={label} onChange={(e) => setLabel(e.target.value)} />
+      <TextInput className="w-36" aria-label="Label" placeholder="Label" value={label} onChange={(e) => setLabel(e.target.value)} />
       {field('frame', 'Frame ms', true)}
       {field('gc', 'GC Ko', true)}
       {field('fps', 'FPS')}
@@ -237,7 +238,7 @@ export function UnityBuildTab() {
           <div className="flex flex-col gap-4">
             <div className="grid gap-3 @sm:grid-cols-2 @3xl:grid-cols-5">
               <Kpi label="Poids Assets/" value={formatBytes(report.total_bytes)} detail={`${report.total_assets} fichiers`} />
-              <Kpi label="Orphelins récupérables" value={formatBytes(report.unused_bytes)} detail={`${report.unused_assets} assets`} tone={report.unused_assets > 0 ? 'text-amber-500' : ''} />
+              <Kpi label="Orphelins récupérables" value={formatBytes(report.unused_bytes)} detail={`${report.unused_assets} assets`} tone={report.unused_assets > 0 ? 'text-warn' : ''} />
               <Kpi label="Version Unity" value={report.unity_version ?? 'inconnue'} />
               <Kpi label="Scènes build actives" value={`${enabled}/${report.build_scenes.length}`} />
               <Kpi label="LastBuild.buildreport" value={report.has_build_report ? 'présent' : 'absent'} detail={report.build_report_size_bytes !== null ? `${formatBytes(report.build_report_size_bytes)}${report.last_build?.build_target ? ` · ${report.last_build.build_target}` : ''}` : undefined} />

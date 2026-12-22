@@ -1,7 +1,8 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useMemo, useState } from 'react'
 import { Async } from '../../components/Async'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
 import { rowPatches, setEdit, visibleRows } from './dataTable'
 import { FileTree } from './FileTree'
@@ -36,10 +37,10 @@ function Cell({ row, column, edits, onEdit }: { row: ScriptableRow; column: Scri
   const edited = edits[row.path]?.[column.name]
   if (!column.editable) return <span className="text-ink-muted">{original}</span>
   return (
-    <input
+    <TextInput
       aria-label={`${row.name} ${column.name}`}
       type={column.kind === 'number' ? 'number' : 'text'}
-      className={`${INPUT} w-full min-w-20 py-0.5 text-xs ${edited !== undefined ? 'border-amber-500 bg-amber-500/10' : ''}`}
+      className={`w-full min-w-20 py-0.5 text-xs ${edited !== undefined ? 'border-warn bg-warn/10' : ''}`}
       value={edited ?? original}
       onChange={(e) => onEdit(e.target.value)}
     />
@@ -59,7 +60,7 @@ function Sheet({ table }: { table: ScriptableTable }) {
       <div className="flex flex-wrap items-center gap-2">
         <h2 className={H2}>{table.script_name} ({rows.length}/{table.rows.length})</h2>
         <AgentRefActions reference={{ path: table.script_path ?? table.rows[0]?.path ?? 'Assets', guid: table.script_guid, detail: `type ScriptableObject ${table.script_name}, ${table.rows.length} assets`, command: `aidp unity scriptable-table --project . --script ${table.script_name}` }} />
-        <input className={`${INPUT} ml-auto w-56`} aria-label="Filtrer les lignes" placeholder="Filtrer" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <TextInput className="ml-auto w-56" aria-label="Filtrer les lignes" placeholder="Filtrer" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
       <FileTree
         items={rows}
@@ -152,7 +153,7 @@ export function UnityDataTab({ initial = null }: { initial?: string | null }) {
                     <span className="block text-sm">{type.script_name}</span>
                     <span className="flex flex-wrap gap-2 text-[11px] text-ink-muted">
                       <span>{type.count} assets</span>
-                      {type.anomaly_count > 0 ? <span className="text-amber-500">{type.anomaly_count} anomalies</span> : null}
+                      {type.anomaly_count > 0 ? <span className="text-warn">{type.anomaly_count} anomalies</span> : null}
                     </span>
                   </Button>
                 </li>

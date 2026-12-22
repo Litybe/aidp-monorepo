@@ -1,9 +1,9 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextArea } from '../../components/ui/Fields'
 import { useState } from 'react'
 import { Async } from '../../components/Async'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
 import { FileTree } from './FileTree'
 import type { PaletteReport, SpritePalette } from './inspectTypes'
@@ -62,7 +62,7 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
         <div className="flex flex-wrap gap-1" aria-label="Couleurs dominantes">
           {report.dominant_colors.map((c) => <Swatch key={c.hex} hex={c.hex} title={`${c.hex} · ${c.pixel_count} px · ${c.sprite_count} sprites`} />)}
         </div>
-        <textarea className={`${INPUT} h-20 font-mono text-xs`} aria-label="Palette canonique" placeholder="#111111, #ffffff, ..." value={text} onChange={(e) => setText(e.target.value)} />
+        <TextArea className="h-20 font-mono text-xs" aria-label="Palette canonique" placeholder="#111111, #ffffff, ..." value={text} onChange={(e) => setText(e.target.value)} />
         {parsed.invalid.length > 0 ? <p role="alert" className="text-xs text-err">Couleurs invalides : {parsed.invalid.join(', ')}</p> : null}
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <Button size="sm" onClick={() => setText(report.dominant_colors.slice(0, TOP_USED).map((c) => c.hex).join(', '))}>Utiliser top 16 dominantes</Button>
@@ -75,7 +75,7 @@ function Body({ report, applied, onApply }: { report: PaletteReport; applied: Pa
       </section>
       <div className="grid gap-3 @sm:grid-cols-2 @3xl:grid-cols-4">
         <Kpi label="Sprites scannés" value={summary.sprites_scanned} detail={summary.sprites_skipped > 0 ? `${summary.sprites_skipped} ignorés` : undefined} />
-        <Kpi label="Alpha partiel" value={summary.sprites_with_partial_alpha} detail={`${summary.total_partial_alpha_pixels} px`} tone={summary.sprites_with_partial_alpha > 0 ? 'text-amber-500' : ''} />
+        <Kpi label="Alpha partiel" value={summary.sprites_with_partial_alpha} detail={`${summary.total_partial_alpha_pixels} px`} tone={summary.sprites_with_partial_alpha > 0 ? 'text-warn' : ''} />
         <Kpi label="Hors-palette" value={summary.sprites_with_off_palette} detail={`${summary.total_off_palette_pixels} px`} tone={summary.sprites_with_off_palette > 0 ? 'text-err' : ''} />
         <Kpi label="Couleurs uniques" value={summary.total_unique_colors} />
       </div>

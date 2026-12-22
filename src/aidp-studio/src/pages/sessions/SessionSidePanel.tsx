@@ -1,3 +1,4 @@
+import { Tabs } from '../../components/ui/Tabs'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { Link } from '@tanstack/react-router'
@@ -125,13 +126,7 @@ export function SessionSidePanel({
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   const width = dragWidth ?? prefs.sessionPanelWidth ?? (tab === 'details' ? 320 : 544)
   const tabs = onTab ? (
-    <div role="tablist" aria-label="Onglets du panneau" className="flex shrink-0 gap-1 border-b border-line px-2 pt-1">
-      {TABS.map((item) => (
-        <Button variant="bare" key={item.id} role="tab" aria-selected={tab === item.id} onClick={() => onTab(item.id)} className={`-mb-px border-b-2 px-2 py-1.5 text-xs font-medium ${tab === item.id ? 'border-accent text-ink' : 'border-transparent text-ink-faint hover:text-ink'}`}>
-          {item.label}
-        </Button>
-      ))}
-    </div>
+    <Tabs tabs={TABS} selected={tab} onSelect={onTab} label="Onglets du panneau" look="underline" className="px-2 pt-1" />
   ) : null
   const sections = (
     <>
