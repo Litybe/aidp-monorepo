@@ -3617,6 +3617,10 @@ fn route(
         return Ok(Reply::Json(reply.status, reply.body));
     }
 
+    if let Some(result) = crate::session_routes::handle(&app.sessions, m, &segs, &body) {
+        return Ok(res_reply(result));
+    }
+
     Ok(match (m.clone(), segs.as_slice()) {
         (
             Method::Post,
@@ -4016,11 +4020,6 @@ fn route(
                 Reply::Stream(Box::new(session_stream(app, id)))
             }
         }
-        (Method::Post, ["sessions", id, "reply"]) => res_reply(app.sessions.reply(id, &body)),
-        (Method::Post, ["sessions", id, "interrupt"]) => res_reply(app.sessions.interrupt(id)),
-        (Method::Post, ["sessions", id, "take-over"]) => res_reply(app.sessions.take_over(id)),
-        (Method::Post, ["sessions", id, "hand-back"]) => res_reply(app.sessions.hand_back(id)),
-        (Method::Post, ["sessions", id, "cancel"]) => res_reply(app.sessions.cancel(id)),
         (Method::Post, ["sessions", id, "resume"]) => resume(app, id, &body),
         (Method::Post, ["sessions", id, "mode"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
