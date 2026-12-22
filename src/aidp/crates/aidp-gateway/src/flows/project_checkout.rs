@@ -14,7 +14,9 @@ use crate::models::constants::project_checkout::{
     OUTPUT_MESSAGE, PIPELINES_WITHOUT_CHECKOUT, PROJECT_UNKNOWN, STATE_UNREADABLE,
 };
 use crate::models::ActionJob;
+use crate::prs::TICKET_BRANCH_PREFIXES;
 use crate::unity_lock::{self, Acquire};
+use aidp_core::process_runner::OsProcessRunner;
 use aidp_flows::models::constants::resource;
 use aidp_flows::models::enums::WorkspaceMode;
 use aidp_flows::{ActionOutcome, FlowState, FlowStatus, StepStatus, MANUAL_PREFIX};
@@ -242,9 +244,27 @@ impl Executor {
             });
         }
         if is_checkout_action(&job.name) {
-            return None;
+            return self
+                .release_pr_branch(&state)
+                .map(ActionOutcome::BusinessError);
         }
         self.reenter_project_checkout(&job.repo, &state, false)
+    }
+
+    /// Frees the ticket branch from the PR worktree that holds it, else git refuses the checkout.
+    /// `Some(reason)` when that worktree still carries work that is not pushed.
+    fn release_pr_branch(&self, state: &FlowState) -> Option<String> {
+        let project = self.ports.sessions.project_for(&state.ticket)?;
+        let key = super::pipeline_inputs::ticket_key(state);
+        let branches = TICKET_BRANCH_PREFIXES.map(|prefix| format!("{prefix}{key}"));
+        crate::worktrees::release_pr_worktree(
+            &OsProcessRunner,
+            &project.path,
+            self.store.vault_root(),
+            &aidp_core::vault::repo_segment(&project.path),
+            &branches,
+        )
+        .err()
     }
 
     /// A run retried after the daemon gave its checkout back checks its branch out again.
@@ -258,6 +278,9 @@ impl Executor {
     ) -> Option<ActionOutcome> {
         if !state.effects_applied.contains(RELEASED_MARKER) {
             return None;
+        }
+        if let Some(reason) = self.release_pr_branch(state) {
+            return Some(ActionOutcome::BusinessError(reason));
         }
         let outcome = self.run_registered(state, ACTION_GIT_CHECKOUT);
         if let Some(reason) = checkout_failure(&outcome) {
@@ -282,6 +305,9 @@ impl Executor {
     ) -> Option<String> {
         if !is_project_flow(state) || !needs_main_checkout(template) {
             return None;
+        }
+        if let Some(reason) = self.release_pr_branch(state) {
+            return Some(reason);
         }
         let outcome = self.run_registered(state, ACTION_GIT_CHECKOUT);
         let failure = checkout_failure(&outcome);

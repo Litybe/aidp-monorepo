@@ -1730,3 +1730,44 @@ fn a_failed_pipeline_run_without_reason_keeps_the_bare_detail() {
         Some("pipeline run failed")
     );
 }
+
+#[test]
+fn approve_only_gate_accepts_reject_and_keeps_report_while_ok_ko_stays_strict() {
+    let approve_def = FlowDef::from_yaml(
+        "version: 1\nid: approve-only\nsteps:\n  - { id: gate, kind: human, choices: [approve] }\n  - { id: after, kind: action, use: noop }\n",
+    )
+    .unwrap();
+    let reason = "sprite coupé à droite";
+    let denied = send(
+        &approve_def,
+        start(&approve_def),
+        Event::HumanDecision {
+            step: "gate".to_string(),
+            decision: HumanDecision::Reject.as_str().to_string(),
+            actor: REJECT_ACTOR.to_string(),
+            at: LATER.to_string(),
+            report: Some(reason.to_string()),
+        },
+    );
+    assert_eq!(denied.0.status, FlowStatus::Escalated);
+    assert_eq!(denied.0.steps["gate"].status, StepStatus::Escalated);
+    assert_eq!(
+        denied.0.steps["gate"].reason.as_deref(),
+        Some(StepReason::Rejected.as_str())
+    );
+    assert_eq!(denied.0.steps["gate"].outputs[OUTPUT_REPORT], reason);
+    assert!(!denied.0.steps.contains_key("after"));
+
+    let ok_ko_def = FlowDef::from_yaml(
+        "version: 1\nid: ok-ko\nsteps:\n  - { id: gate, kind: human, choices: [ok, ko] }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        rejection(
+            &ok_ko_def,
+            start(&ok_ko_def).0,
+            decide("gate", HumanDecision::Reject.as_str()),
+        ),
+        RejectReason::InvalidChoice
+    );
+}

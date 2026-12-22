@@ -1096,7 +1096,14 @@ impl Run<'_> {
             return self.ticket_budget_decision(step, decision, actor);
         }
         let choices = self.top_step().map(|top| top.choices).unwrap_or_default();
-        if !choices.is_empty() && !choices.iter().any(|choice| choice == decision) {
+        let implicit_reject = decision == HumanDecision::Reject.as_str()
+            && choices
+                .iter()
+                .any(|choice| choice == HumanDecision::Approve.as_str());
+        if !choices.is_empty()
+            && !implicit_reject
+            && !choices.iter().any(|choice| choice == decision)
+        {
             return Err(rejected(
                 RejectReason::InvalidChoice,
                 format!("`{decision}` is not a choice of step `{step}`"),
