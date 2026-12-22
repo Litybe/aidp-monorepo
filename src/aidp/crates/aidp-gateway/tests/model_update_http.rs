@@ -1,10 +1,12 @@
 //! Integration tests for model update inbox entry, detail and decide routes.
 
 use aidp_gateway::http::{serve_on, HttpConfig};
+use aidp_gateway::models::constants::flow_execution::GATEWAY_DIR_ENV;
+use aidp_gateway::models::constants::hermes_home::HERMES_DIR;
+use aidp_gateway::models::constants::model_update::{
+    PROPOSAL_FILE_NAME, SCRIPTS_DIR, SCRIPT_FILE_NAME,
+};
 use aidp_gateway::models::enums::model_update_status::ModelUpdateStatus;
-use aidp_gateway::models::model_update_change::ModelUpdateChange;
-use aidp_gateway::models::model_update_codename::ModelUpdateCodename;
-use aidp_gateway::models::model_update_price::ModelUpdatePrice;
 use aidp_gateway::models::model_update_proposal::ModelUpdateProposal;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
@@ -15,60 +17,30 @@ use std::time::{Duration, Instant};
 const HTTP_ACCEPTED: u16 = 202;
 const HTTP_BAD_REQUEST: u16 = 400;
 const HTTP_CONFLICT: u16 = 409;
+const HTTP_INTERNAL_ERROR: u16 = 500;
 const HTTP_NOT_FOUND: u16 = 404;
 const HTTP_OK: u16 = 200;
-const PROPOSAL_FILE: &str = "model-bump-proposal.json";
+const PROPOSAL_FIXTURE: &str = include_str!("fixtures/model_update/proposal.json");
 
 fn sample_proposal() -> ModelUpdateProposal {
-    ModelUpdateProposal {
-        id: "prop-1".to_string(),
-        created_at: "2026-12-21T10:00:00Z".to_string(),
-        updated_at: "2026-12-21T10:00:00Z".to_string(),
-        status: ModelUpdateStatus::Pending,
-        message: None,
-        changes: vec![ModelUpdateChange {
-            old: "claude-sonnet-5-6".to_string(),
-            new: "claude-sonnet-5-7".to_string(),
-            provider: "anthropic".to_string(),
-            old_price: Some(ModelUpdatePrice {
-                input: 2.0,
-                output: 10.0,
-            }),
-            new_price: Some(ModelUpdatePrice {
-                input: 2.5,
-                output: 12.0,
-            }),
-            release_date: Some("2026-12-25".to_string()),
-        }],
-        codenames: vec![ModelUpdateCodename {
-            id: "gemini-4-hydrogen".to_string(),
-            series: "hydrogen".to_string(),
-            provider: "antigravity".to_string(),
-            price: Some(ModelUpdatePrice {
-                input: 1.5,
-                output: 7.5,
-            }),
-            release_date: Some("2026-12-21".to_string()),
-            replaceable: vec!["gemini-4-neon-medium".to_string()],
-        }],
-    }
+    serde_json::from_str(PROPOSAL_FIXTURE).unwrap()
 }
 
 fn write_fake_script(local_dir: &std::path::Path, log_path: &std::path::Path) {
-    let scripts_dir = local_dir.join("hermes").join("scripts");
+    let scripts_dir = local_dir.join(HERMES_DIR).join(SCRIPTS_DIR);
     fs::create_dir_all(&scripts_dir).unwrap();
     let log_escaped = log_path.to_string_lossy().replace('\\', "/");
     let script = format!(
         "import json, os, sys\n\
 from pathlib import Path\n\
 Path(r'{log_escaped}').write_text(' '.join(sys.argv[1:]), encoding='utf-8')\n\
-p = Path(os.environ['AIDP_GATEWAY_DIR']) / 'model-bump-proposal.json'\n\
+p = Path(os.environ['{GATEWAY_DIR_ENV}']) / '{PROPOSAL_FILE_NAME}'\n\
 data = json.loads(p.read_text(encoding='utf-8'))\n\
 data['status'] = 'ignored' if 'ignore' in sys.argv[1:] else 'applied'\n\
 data['message'] = 'ok'\n\
 p.write_text(json.dumps(data), encoding='utf-8')\n"
     );
-    fs::write(scripts_dir.join("model_bump.py"), script).unwrap();
+    fs::write(scripts_dir.join(SCRIPT_FILE_NAME), script).unwrap();
 }
 
 fn spawn_server(
@@ -117,16 +89,29 @@ fn model_update_inbox_detail_decide_and_validation() {
     let local_text = local.to_string_lossy().to_string();
     let home_text = home.path().to_string_lossy().to_string();
     let _env = EnvGuard::with(&[
-        ("LOCALAPPDATA", Some(local_text.as_str())),
-        ("USERPROFILE", Some(home_text.as_str())),
-        ("HOME", Some(home_text.as_str())),
+        (
+            aidp_gateway::models::constants::hermes_home::HERMES_HOME_ENV,
+            None,
+        ),
+        (
+            aidp_gateway::models::constants::hermes_home::LOCAL_APP_DATA_ENV,
+            Some(local_text.as_str()),
+        ),
+        (
+            aidp_gateway::models::constants::hermes_home::USER_PROFILE_ENV,
+            Some(home_text.as_str()),
+        ),
+        (
+            aidp_gateway::models::constants::hermes_home::HOME_ENV,
+            Some(home_text.as_str()),
+        ),
     ]);
     let (base, handle) = spawn_server(&state, false);
     match ureq::get(&format!("{base}/inbox/model-update")).call() {
         Err(ureq::Error::Status(code, _)) => assert_eq!(code, HTTP_NOT_FOUND),
         other => panic!("expected 404 without proposal, got {other:?}"),
     }
-    let prop_path = state.path().join(PROPOSAL_FILE);
+    let prop_path = state.path().join(PROPOSAL_FILE_NAME);
     fs::write(
         &prop_path,
         serde_json::to_vec_pretty(&sample_proposal()).unwrap(),
@@ -190,7 +175,7 @@ fn model_update_inbox_detail_decide_and_validation() {
 fn model_update_decide_refuses_in_read_only_mode() {
     let state = TempWorkspace::new("model-update-ro");
     fs::write(
-        state.path().join(PROPOSAL_FILE),
+        state.path().join(PROPOSAL_FILE_NAME),
         serde_json::to_vec_pretty(&sample_proposal()).unwrap(),
     )
     .unwrap();
@@ -214,12 +199,40 @@ fn model_update_interrupted_by_a_restart_becomes_failed() {
     let mut proposal = sample_proposal();
     proposal.status = ModelUpdateStatus::Applying;
     fs::write(
-        state.path().join(PROPOSAL_FILE),
+        state.path().join(PROPOSAL_FILE_NAME),
         serde_json::to_vec_pretty(&proposal).unwrap(),
     )
     .unwrap();
     let (base, handle) = spawn_server(&state, false);
     let detail = wait_for_status(&format!("{base}/inbox/model-update"), "failed");
     assert!(detail["message"].is_string());
+    handle.stop();
+}
+
+#[test]
+fn model_update_corrupt_file_keeps_inbox_and_returns_500_on_routes() {
+    let state = TempWorkspace::new("model-update-corrupt");
+    fs::write(state.path().join(PROPOSAL_FILE_NAME), "{broken").unwrap();
+    let (base, handle) = spawn_server(&state, false);
+    let inbox: Value = ureq::get(&format!("{base}/inbox"))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert!(!inbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["kind"] == "modelUpdate"));
+    match ureq::get(&format!("{base}/inbox/model-update")).call() {
+        Err(ureq::Error::Status(code, _)) => assert_eq!(code, HTTP_INTERNAL_ERROR),
+        other => panic!("expected 500 for corrupt proposal, got {other:?}"),
+    }
+    match ureq::post(&format!("{base}/inbox/model-update/decide"))
+        .send_json(json!({ "decision": "ignore" }))
+    {
+        Err(ureq::Error::Status(code, _)) => assert_eq!(code, HTTP_INTERNAL_ERROR),
+        other => panic!("expected 500 for corrupt proposal decide, got {other:?}"),
+    }
     handle.stop();
 }

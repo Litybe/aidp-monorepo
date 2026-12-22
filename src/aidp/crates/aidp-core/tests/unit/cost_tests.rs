@@ -30,8 +30,13 @@ fn embedded_grid_parses() {
 }
 
 const EXTRA_TIER_GRID: &str = r#"{"pricing_version":"t","tiers":{
+"sonnet":{"input":3.0,"output":15.0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0},
+"sonnet-5-5":{"input":2.0,"output":10.0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0},
 "opus":{"input":15.0,"output":75.0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0},
+"opus-5":{"input":10.0,"output":50.0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0},
 "opus-5-5":{"input":4.0,"output":20.0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0},
+"gemini-4":{"input":1.0,"output":5.0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0},
+"gemini-4-neon":{"input":1.5,"output":7.5,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0},
 "zeta":{"input":7.0,"output":9.0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0},
 "unknown":{"input":0,"output":0,"cache_write_5m":0,"cache_write_1h":0,"cache_read":0}}}"#;
 
@@ -44,10 +49,29 @@ fn tier_key_prices_a_family_added_to_the_table() {
 }
 
 #[test]
-fn tier_key_longest_key_wins() {
+fn tier_key_longest_key_wins_and_respects_version_boundaries() {
     let table = super::PriceTable::from_json(EXTRA_TIER_GRID);
     assert_eq!(table.tier_key("claude-opus-5-5"), "opus-5-5");
+    assert_eq!(table.tier_key("claude-opus-5-5-high"), "opus-5-5");
+    assert_eq!(table.tier_key("claude-opus-5-5-20260101"), "opus-5-5");
+    assert_eq!(table.tier_key("claude-opus-5-7"), "opus");
+    assert_eq!(table.tier_key("claude-opus-5"), "opus-5");
+    assert_eq!(table.tier_key("claude-opus-5-high"), "opus-5");
+    assert_eq!(table.tier_key("claude-opus-5-20260101"), "opus-5");
     assert_eq!(table.tier_key("claude-opus-4-8"), "opus");
+    assert_eq!(table.tier_key("claude-sonnet-5-5"), "sonnet-5-5");
+    assert_eq!(table.tier_key("claude-sonnet-5-55"), "sonnet");
+    assert_eq!(table.tier_key("claude-sonnet-5-7"), "sonnet");
+}
+
+#[test]
+fn tier_key_prices_present_gemini_and_marks_absent_unknown() {
+    let table = super::PriceTable::from_json(EXTRA_TIER_GRID);
+    assert_eq!(table.tier_key("gemini-4-neon"), "gemini-4-neon");
+    assert_eq!(table.tier_key("gemini-4-neon-high"), "gemini-4-neon");
+    assert_eq!(table.price("gemini-4-neon").input, 1.5);
+    assert_eq!(table.tier_key("gemini-4.5-neon"), "unknown");
+    assert_eq!(table.tier_key("gemini-9-absent"), "unknown");
 }
 
 #[test]
@@ -59,19 +83,23 @@ fn tier_key_unknown_id_prices_at_zero() {
 }
 
 #[test]
-fn tier_key_on_embedded_grid_matches_legacy_tier() {
+fn tier_key_on_embedded_grid_matches_expected_tiers() {
     let table = super::PriceTable::embedded();
-    for id in [
-        "claude-haiku-4",
-        "claude-sonnet-5",
-        "claude-sonnet-5-6",
-        "claude-opus-4-8",
-        "claude-opus-5",
-        "claude-opus-5-5",
-        "claude-opus-5-6",
-        "claude-fable-5-1",
-        "gpt-4",
+    for (id, expected) in [
+        ("claude-haiku-4", "haiku"),
+        ("claude-sonnet-5", "sonnet"),
+        ("claude-sonnet-5-6", "sonnet-5-6"),
+        ("claude-sonnet-5-6[1m]", "sonnet-5-6"),
+        ("claude-opus-4-8", "opus"),
+        ("claude-opus-5", "opus"),
+        ("claude-opus-5-5", "opus-5-5"),
+        ("claude-opus-5-6", "opus-5-6"),
+        ("claude-opus-5-6[1m]", "opus-5-6"),
+        ("claude-opus-5-6-1m", "opus-5-6"),
+        ("claude-opus-5-6@20260101", "opus-5-6"),
+        ("claude-fable-5-1", "fable"),
+        ("gpt-4", "unknown"),
     ] {
-        assert_eq!(table.tier_key(id), super::tier(id).as_str(), "{id}");
+        assert_eq!(table.tier_key(id), expected, "{id}");
     }
 }

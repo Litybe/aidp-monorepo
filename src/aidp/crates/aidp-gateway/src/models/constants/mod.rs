@@ -77,6 +77,7 @@ pub mod subscription_quotas;
 
 pub mod flow_manual;
 pub mod hermes_cron;
+pub mod hermes_home;
 pub mod launch_defaults;
 pub mod model_update;
 pub mod run_event;

@@ -1,42 +1,13 @@
 use super::*;
-use crate::models::model_update_change::ModelUpdateChange;
-use crate::models::model_update_codename::ModelUpdateCodename;
-use crate::models::model_update_price::ModelUpdatePrice;
 use aidp_testkit::TempWorkspace;
 
+const PROPOSAL_FIXTURE: &str = include_str!("../fixtures/model_update/proposal.json");
+
 fn sample_proposal(status: ModelUpdateStatus, message: Option<&str>) -> ModelUpdateProposal {
-    ModelUpdateProposal {
-        id: "abc123".to_string(),
-        created_at: "2026-12-21T10:00:00Z".to_string(),
-        updated_at: "2026-12-21T11:00:00Z".to_string(),
-        status,
-        message: message.map(str::to_string),
-        changes: vec![ModelUpdateChange {
-            old: "claude-sonnet-5-6".to_string(),
-            new: "claude-sonnet-5-7".to_string(),
-            provider: "anthropic".to_string(),
-            old_price: Some(ModelUpdatePrice {
-                input: 2.0,
-                output: 10.0,
-            }),
-            new_price: Some(ModelUpdatePrice {
-                input: 2.5,
-                output: 12.0,
-            }),
-            release_date: Some("2026-12-25".to_string()),
-        }],
-        codenames: vec![ModelUpdateCodename {
-            id: "gemini-4-hydrogen".to_string(),
-            series: "hydrogen".to_string(),
-            provider: "antigravity".to_string(),
-            price: Some(ModelUpdatePrice {
-                input: 1.5,
-                output: 7.5,
-            }),
-            release_date: Some("2026-12-21".to_string()),
-            replaceable: vec!["gemini-4-neon-medium".to_string()],
-        }],
-    }
+    let mut proposal: ModelUpdateProposal = serde_json::from_str(PROPOSAL_FIXTURE).unwrap();
+    proposal.status = status;
+    proposal.message = message.map(str::to_string);
+    proposal
 }
 
 #[test]
@@ -45,7 +16,7 @@ fn inbox_entry_only_for_active_statuses() {
     let entry = inbox_entry(&pending).expect("pending entry");
     assert_eq!(entry.kind, InboxKind::ModelUpdate.as_str());
     assert_eq!(entry.action, InboxAction::Decide.as_str());
-    assert_eq!(entry.fingerprint.as_deref(), Some("abc123"));
+    assert_eq!(entry.fingerprint.as_deref(), Some("prop-1"));
     assert_eq!(entry.urgency, INBOX_URGENCY);
 
     let applying = sample_proposal(ModelUpdateStatus::Applying, None);
@@ -95,9 +66,17 @@ fn validate_map_allows_only_declared_codename_and_replaceable_id() {
 #[test]
 fn save_and_load_proposal_round_trip() {
     let ws = TempWorkspace::new("model-update-roundtrip");
+    assert_eq!(load_proposal(ws.path()), Ok(None));
     let proposal = sample_proposal(ModelUpdateStatus::Pending, None);
     save_proposal(ws.path(), &proposal).unwrap();
-    assert_eq!(load_proposal(ws.path()), Some(proposal));
+    assert_eq!(load_proposal(ws.path()), Ok(Some(proposal)));
+}
+
+#[test]
+fn load_proposal_reports_corrupt_json() {
+    let ws = TempWorkspace::new("model-update-corrupt");
+    std::fs::write(proposal_path(ws.path()), "{not json").unwrap();
+    assert!(load_proposal(ws.path()).is_err());
 }
 
 #[test]

@@ -1,12 +1,6 @@
 //! File names, script location, arguments and messages for model update proposals.
 
 pub const PROPOSAL_FILE_NAME: &str = "model-bump-proposal.json";
-pub const LOCAL_APP_DATA_ENV: &str = "LOCALAPPDATA";
-pub const USER_PROFILE_ENV: &str = "USERPROFILE";
-pub const HOME_ENV: &str = "HOME";
-pub const GATEWAY_DIR_ENV: &str = "AIDP_GATEWAY_DIR";
-pub const HERMES_DIR: &str = "hermes";
-pub const HERMES_HOME_DIR: &str = ".hermes";
 pub const SCRIPTS_DIR: &str = "scripts";
 pub const SCRIPT_FILE_NAME: &str = "model_bump.py";
 pub const PYTHON_PROGRAM: &str = "python";

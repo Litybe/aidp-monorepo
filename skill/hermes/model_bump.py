@@ -26,14 +26,26 @@ from pathlib import Path
 
 HIDDEN = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 EFFORTS = ("low", "medium", "high", "xhigh")
-EFFORT_RE = re.compile(r"^(.+)-(low|medium|high|xhigh)$")
+EFFORT_RE = re.compile(rf"^(.+)-({'|'.join(EFFORTS)})$")
 CLAUDE_RE = re.compile(r"^claude-(haiku|sonnet|opus)-(\d+)(?:-(\d+))?$")
 GEMINI_VER_RE = re.compile(r"^gemini-(\d+)(?:\.(\d+))?-([a-z]+)$")
 GEMINI_CODE_RE = re.compile(r"^gemini-([a-z]+)$")
 GEMINI_SKIP_RE = re.compile(r"(orchestrator|embedding|image|tts|live|translate|preview|latest|robotics)")
 
-ANTHROPIC_PROVIDERS = {"anthropic", "hermes-claude"}
-AGY_PROVIDERS = {"antigravity", "antigravity-oauth", "antigravity-subscription-directsdk", "hermes-agy"}
+AIDP_PROVIDERS = (
+    ("hermes-claude", "anthropic", False),
+    ("hermes-agy", "antigravity", True),
+)
+ANTHROPIC_PROVIDERS = {"anthropic"} | {p for p, c, _ in AIDP_PROVIDERS if c == "anthropic"}
+AGY_PROVIDERS = {"antigravity", "antigravity-oauth", "antigravity-subscription-directsdk"} | {
+    p for p, c, _ in AIDP_PROVIDERS if c == "antigravity"
+}
+
+STATUS_PENDING = "pending"
+STATUS_APPLYING = "applying"
+STATUS_FAILED = "failed"
+STATUS_APPLIED = "applied"
+STATUS_IGNORED = "ignored"
 
 CRON_NAME = "model-bump"
 CRON_SCHEDULE = os.environ.get("MODEL_BUMP_SCHEDULE", "0 9 * * *")
@@ -289,9 +301,8 @@ def collect_refs(cfg_yaml: dict, aidp_cfg: dict) -> list[dict]:
         })
 
     providers = aidp_cfg.get("providers") or {}
-    for pname, is_agy in (("hermes-claude", False), ("hermes-agy", True)):
+    for pname, prov_canon, is_agy in AIDP_PROVIDERS:
         p = providers.get(pname) or {}
-        prov_canon = "antigravity" if is_agy else "anthropic"
         for item in p.get("catalog") or []:
             if isinstance(item, dict) and item.get("id"):
                 refs.append({
@@ -534,7 +545,8 @@ def build_prices_data(
     for mid in model_ids:
         tkey = tier_key_for(mid)
         base_id, _ = split_effort(mid)
-        src = anthropic_models if parse_claude(base_id) else google_models
+        is_claude = parse_claude(base_id) is not None
+        src = anthropic_models if is_claude else google_models
         entry = src.get(base_id)
         cost = (entry or {}).get("cost") or {}
         if "input" not in cost or "output" not in cost:
@@ -542,11 +554,23 @@ def build_prices_data(
             continue
         inp = float(cost["input"])
         out = float(cost["output"])
-        cache_read = float(cost.get("cache_read", 0.0))
+        prev_row = tiers.get(tkey) if isinstance(tiers.get(tkey), dict) else {}
+        if "cache_read" in cost:
+            cache_read = float(cost["cache_read"])
+        elif "cache_read" in prev_row:
+            cache_read = float(prev_row["cache_read"])
+        else:
+            cache_read = 0.0
+            print(f"[model_bump] cache_read absent pour {mid}, mis à 0", file=sys.stderr)
         if "cache_write" in cost:
             cache_write_5m = float(cost["cache_write"])
+        elif "cache_write_5m" in prev_row:
+            cache_write_5m = float(prev_row["cache_write_5m"])
+        elif is_claude:
+            cache_write_5m = round(inp * 1.25, 6)
         else:
             cache_write_5m = 0.0
+            print(f"[model_bump] cache_write absent pour {mid}, mis à 0", file=sys.stderr)
         tiers[tkey] = {
             "input": inp,
             "output": out,
@@ -659,11 +683,10 @@ def rewrite_aidp_config(
     new_cfg = json.loads(json.dumps(aidp_cfg))
     providers = new_cfg.get("providers") or {}
     changed = False
-    for pname, is_agy in (("hermes-claude", False), ("hermes-agy", True)):
+    for pname, prov, is_agy in AIDP_PROVIDERS:
         p = providers.get(pname)
         if not isinstance(p, dict):
             continue
-        prov = "antigravity" if is_agy else "anthropic"
         for item in p.get("catalog") or []:
             if not isinstance(item, dict) or not item.get("id"):
                 continue
@@ -705,7 +728,7 @@ def build_proposal_payload(sig: str, replacements: list[dict], codenames: list[d
         "id": sig,
         "createdAt": now,
         "updatedAt": now,
-        "status": "pending",
+        "status": STATUS_PENDING,
         "message": None,
         "changes": [
             {
@@ -790,7 +813,7 @@ def cmd_ignore(_args: argparse.Namespace) -> int:
         return 0
     data = _load_json(proposal_path, default={})
     pid = data.get("id")
-    _update_proposal_status(proposal_path, "ignored", None)
+    _update_proposal_status(proposal_path, STATUS_IGNORED, None)
     if pid:
         _write_json(paths["state_file"], {
             "last_signature": pid,
@@ -818,12 +841,12 @@ def cmd_apply(args: argparse.Namespace) -> int:
     agy_models = fetch_agy_models()
     manual_map = _normalize_manual_map(parse_manual_map(args.map), set(agy_models.keys()))
     if not args.dry_run:
-        _update_proposal_status(paths["proposal_file"], "applying", None)
+        _update_proposal_status(paths["proposal_file"], STATUS_APPLYING, None)
     replacements, _ = detect_proposals(cfg_yaml, aidp_cfg, anthropic, google, agy_models, manual_map=manual_map)
     if not replacements:
         msg = "Aucun remplacement à appliquer."
         if not args.dry_run:
-            _update_proposal_status(paths["proposal_file"], "failed", msg)
+            _update_proposal_status(paths["proposal_file"], STATUS_FAILED, msg)
         print(msg)
         return 0
 
@@ -849,7 +872,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
     if not approved_pairs:
         msg = "; ".join(failed) if failed else "Aucun modèle validé ; aucune modification écrite."
         if not args.dry_run:
-            _update_proposal_status(paths["proposal_file"], "failed", msg)
+            _update_proposal_status(paths["proposal_file"], STATUS_FAILED, msg)
         print("Aucun modèle validé ; aucune modification écrite.")
         return 1
 
@@ -901,7 +924,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
             elif orig.is_file():
                 orig.unlink(missing_ok=True)
         print(f"[model_bump] ERREUR, restauré depuis sauvegardes : {exc}", file=sys.stderr)
-        _update_proposal_status(paths["proposal_file"], "failed", str(exc))
+        _update_proposal_status(paths["proposal_file"], STATUS_FAILED, str(exc))
         return 1
 
     if set_user_env_if_missing("AIDP_MODEL_PRICES", str(paths["aidp_prices"]).replace("\\", "/")):
@@ -913,12 +936,12 @@ def cmd_apply(args: argparse.Namespace) -> int:
     print(f"Appliqué : {len(approved_pairs)} remplacement(s), clés yaml={list(hermes_updates.keys())}, aidp={aidp_changed}, prices={prices_changed}.")
     if failed:
         msg = f"Ignorés (test échoué) : {', '.join(failed)}"
-        _update_proposal_status(paths["proposal_file"], "failed", msg)
+        _update_proposal_status(paths["proposal_file"], STATUS_FAILED, msg)
         print(msg)
         return 1
     _update_proposal_status(
         paths["proposal_file"],
-        "applied",
+        STATUS_APPLIED,
         f"{len(approved_pairs)} remplacement(s) appliqué(s).",
     )
     return 0
