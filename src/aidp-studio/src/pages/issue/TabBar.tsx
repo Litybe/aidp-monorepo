@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { type KeyboardEvent, type ReactNode, useRef } from 'react'
 
 export interface TabDef<Id extends string> {
@@ -45,12 +46,12 @@ export function TabBar<Id extends string>({ tabs, selected, onSelect, label, idP
       {tabs.map((tab, index) => {
         const active = tab.id === selected
         return (
-          <button
+          <Button
+            variant="bare"
             key={tab.id}
             ref={(element) => {
               refs.current[index] = element
             }}
-            type="button"
             role="tab"
             id={`${idPrefix}-tab-${tab.id}`}
             aria-selected={active}
@@ -66,7 +67,7 @@ export function TabBar<Id extends string>({ tabs, selected, onSelect, label, idP
                 <span className="sr-only">{`(${tab.attention})`}</span>
               </>
             ) : null}
-          </button>
+          </Button>
         )
       })}
     </div>

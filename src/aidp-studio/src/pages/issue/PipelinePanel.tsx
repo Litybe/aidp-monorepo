@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useState } from 'react'
 import { useRunDetail } from '../../api/f1queries'
 import type { RunDetail, RunStage } from '../../api/types'
@@ -122,8 +123,8 @@ function StageRow({ stage, pendingGate, open, onToggle }: { stage: RunStage; pen
   const attempts = stage.attempts ?? 0
   return (
     <li className={`border-b border-line last:border-b-0 ${isSubStage(stage) ? 'ml-4 border-l-2 border-l-line' : ''}`}>
-      <button
-        type="button"
+      <Button
+        variant="bare"
         aria-expanded={open}
         onClick={onToggle}
         className="flex min-h-10 w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-raised/60"
@@ -137,7 +138,7 @@ function StageRow({ stage, pendingGate, open, onToggle }: { stage: RunStage; pen
           {typeof stage.costUsd === 'number' ? <span>{formatUsd(stage.costUsd)}</span> : null}
           <Duration start={stage.startedAt} end={stage.finishedAt} />
         </span>
-      </button>
+      </Button>
       {open ? <StageDetail stage={stage} /> : null}
     </li>
   )

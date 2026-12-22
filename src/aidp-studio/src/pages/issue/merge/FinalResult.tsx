@@ -1,3 +1,4 @@
+import { Button } from '../../../components/ui/Button'
 import { useState } from 'react'
 import { apiBase } from '../../../api/base'
 import { runFileUrl } from '../../../api/actions'
@@ -110,13 +111,12 @@ export function FinalResult({ repo, sha, files, runIds }: Props) {
         ))}
       </div>
       {images.length > shown.length ? (
-        <button
-          type="button"
-          className="min-h-10 rounded border border-line px-3 text-sm text-ink-soft hover:bg-raised"
+        <Button
+          className="min-h-10"
           onClick={() => setAll(true)}
         >
           Afficher les {images.length - shown.length} autres images
-        </button>
+        </Button>
       ) : null}
     </div>
   )
