@@ -151,7 +151,7 @@ def checkout(project, source, ref):
 
 
 def run_unity(cmd, log, deadline):
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=ub.NO_WINDOW)
+    proc = ub.start_unity(cmd)
     while proc.poll() is None:
         if time.time() > deadline:
             ub.kill_tree(proc.pid)

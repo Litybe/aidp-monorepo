@@ -150,6 +150,14 @@ def seed_library(project):
     return ""
 
 
+def start_unity(cmd):
+    """Lance Unity sans fenetre visible : il ouvre sa propre console, que CREATE_NO_WINDOW ne masque pas."""
+    startup = None
+    if os.name == "nt":
+        startup = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)
+    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startup)
+
+
 def kill_tree(pid):
     subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
 
@@ -206,7 +214,7 @@ def main():
         seeded = "" if a.no_seed else seed_library(project)
         prep = round(time.time() - start)
         run_start = time.time()
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        proc = start_unity(cmd)
         while proc.poll() is None:
             if time.time() - start > a.timeout:
                 timed_out = True
