@@ -20,3 +20,5 @@ pub const NO_STDOUT_MESSAGE: &str = "no stdout";
 pub const INPUT_CLOSED_MESSAGE: &str = "session input closed";
 /// Result of a turn the user interrupted.
 pub const INTERRUPTED_RESULT: &str = "[interrupted by user]";
+/// How long a provider model-listing command may run before it is killed.
+pub const LIST_MODELS_TIMEOUT: Duration = Duration::from_secs(30);

@@ -1,8 +1,11 @@
 //! Child-process helpers of the one-prompt CLI providers.
 
 use std::io::Read;
-use std::sync::Mutex;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::{mpsc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use crate::models::constants::child_process::{
     CHILD_EXIT_POLL_INTERVAL, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
@@ -63,6 +66,34 @@ pub fn collect_stderr(
         tracing::debug!(stderr = %tail, "{log_message}");
         tail
     })
+}
+
+/// Runs `program` with `args` and `env`; none when it fails or outlasts `timeout` (it is then killed).
+pub fn run_listing(
+    program: &Path,
+    args: &[&str],
+    env: &[(String, String)],
+    timeout: Duration,
+) -> Option<String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .envs(env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stdout.read_to_string(&mut text);
+        let _ = sender.send(text);
+    });
+    let text = receiver.recv_timeout(timeout).ok();
+    let _ = child.kill();
+    let _ = child.wait();
+    text
 }
 
 #[cfg(test)]

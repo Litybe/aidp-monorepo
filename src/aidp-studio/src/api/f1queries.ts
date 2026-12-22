@@ -19,6 +19,7 @@ import type {
   FlowDoctor,
   FlowRun,
   JournalLine,
+  ModelUpdateProposal,
   QueueEntry,
   RunDetail,
   RunFile,
@@ -47,6 +48,7 @@ export const f1Keys = {
   remoteSessions: ['remote-sessions'] as const,
   githubRepos: ['github', 'repos'] as const,
   capabilities: ['capabilities'] as const,
+  modelUpdate: [...queryKeys.inbox, 'model-update'] as const,
 }
 
 /** Optional (C11) routes never retry: a 404 settles at once. */
@@ -112,6 +114,17 @@ export function useQueue() {
 
 export function useInbox() {
   return useQuery(inboxQuery)
+}
+
+export function useModelUpdate(enabled = true) {
+  return useQuery({
+    queryKey: f1Keys.modelUpdate,
+    queryFn: ({ signal }: { signal: AbortSignal }) => apiGet<ModelUpdateProposal>('/inbox/model-update', signal),
+    enabled,
+    // eslint-disable-next-line no-restricted-syntax -- background model_bump.py emits no SSE event
+    refetchInterval: (query) => (query.state.data?.status === 'applying' ? 2000 : false),
+    ...NO_RETRY,
+  })
 }
 
 export function useSession(id: string | null) {

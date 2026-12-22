@@ -31,9 +31,19 @@ fn reads_the_store_under_the_isolated_app_data_folder() {
     let local_text = local.to_string_lossy().into_owned();
     let home_text = home.path().to_string_lossy().into_owned();
     let _env = EnvGuard::with(&[
-        ("LOCALAPPDATA", Some(local_text.as_str())),
-        ("USERPROFILE", Some(home_text.as_str())),
-        ("HOME", Some(home_text.as_str())),
+        (crate::models::constants::hermes_home::HERMES_HOME_ENV, None),
+        (
+            crate::models::constants::hermes_home::LOCAL_APP_DATA_ENV,
+            Some(local_text.as_str()),
+        ),
+        (
+            crate::models::constants::hermes_home::USER_PROFILE_ENV,
+            Some(home_text.as_str()),
+        ),
+        (
+            crate::models::constants::hermes_home::HOME_ENV,
+            Some(home_text.as_str()),
+        ),
     ]);
     assert_eq!(list_jobs().len(), 2);
     fs::remove_file(local.join("hermes").join("cron").join("jobs.json")).unwrap();

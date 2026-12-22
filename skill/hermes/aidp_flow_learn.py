@@ -52,7 +52,7 @@ PROFILE = os.environ.get("AIDP_LEARN_PROFILE", "aidp-ro")
 # la ligne JSON finale. Défaut : FreeLLM, puis le modèle gratuit Hermes (Nous), puis Sonnet.
 ROUTES = [r.split(":", 1) for r in os.environ.get(
     "AIDP_LEARN_ROUTES",
-    "freellm:auto:smart,nous:upstage/solar-mini-4-5:free,anthropic:claude-sonnet-5-5").split(",") if ":" in r]
+    "freellm:auto:smart,nous:upstage/solar-mini-4-5:free,anthropic:claude-sonnet-5-6").split(",") if ":" in r]
 REASONING = os.environ.get("AIDP_LEARN_REASONING", "medium")
 MAX_TURNS = os.environ.get("AIDP_LEARN_MAX_TURNS", "40")
 RUN_BUDGET = os.environ.get("AIDP_LEARN_RUN_BUDGET", "1200")  # secondes

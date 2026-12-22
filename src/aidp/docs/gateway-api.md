@@ -611,6 +611,16 @@ Five kinds, most urgent first:
 
 The waiting `human` steps of flows follow, as `flow.human` entries.
 
+When `model-bump-proposal.json` exists in the gateway state directory with status `pending`, `applying`, or `failed`, `GET /api/inbox` also includes one `modelUpdate` entry (`action: "decide"`, `fingerprint: <proposal id>`, `urgency: 3`). If the file exists but cannot be read or parsed, the error is logged and the inbox still returns `200` without that entry.
+
+### `GET /api/inbox/model-update`
+
+Returns the persisted `model-bump-proposal.json` object (`id`, `createdAt`, `updatedAt`, `status`, `message`, `changes`, `codenames`). Returns `404` when no proposal file exists, and `500` when it exists but cannot be read or parsed.
+
+### `POST /api/inbox/model-update/decide`
+
+Body: `{ "decision": "apply" | "ignore", "map"?: { "<oldId>": "<codenameId>" } }`. Requires the same auth, origin and read-only checks as other mutating routes. Returns `500` if the proposal file exists but cannot be read or parsed. Every `map` pair is validated against the proposal's `codenames[].replaceable` and `codenames[].id` (returns `400` otherwise). Marks status `applying` (`409` if already applying or already applied/ignored; a proposal still `applying` when a writable daemon starts becomes `failed` and can be decided again), returns `202` with the updated proposal, and spawns the fixed `scripts/model_bump.py` script (first match in `$HERMES_HOME`, `%LOCALAPPDATA%/hermes`, `~/.hermes`) via Python (`apply [--map old=new ...]` or `ignore`) in the background.
+
 ### Agent questions in a flow
 
 A stage agent of a flow step may ask its owner (`AskUserQuestion`, one batch of at most 3
@@ -2076,7 +2086,7 @@ The result body names the outcome and the session:
     "claimToken": "9f2c4d7e1b0a4c58a3d6e2f1b7c90a11",
     "sessionId": "host:3f2a9c1e5b7d4e0f8a6b2c4d6e8f0a1b",
     "provider": "claude",
-    "resolvedModel": "claude-sonnet-5-5",
+    "resolvedModel": "claude-sonnet-5-6",
     "durationMs": 412345,
     "exitCode": 0,
     "lastMessage": "...",
@@ -3400,7 +3410,7 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
 {
   "default": "auto",
   "providers": [
-    { "id": "claude", "models": { "opus": "claude-opus-5-5" }, "args": [], "env": [] },
+    { "id": "claude", "models": { "opus": "claude-opus-5-6" }, "args": [], "env": [] },
     { "id": "free", "runner": "claude", "program": null, "args": [],
       "models": { "sonnet": "auto:coding" },
       "env": [ { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" },
