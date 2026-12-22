@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -59,10 +60,10 @@ export function TabBar() {
             {item.label}
           </Link>
         ))}
-        <button type="button" className={`${TAB} ${open ? 'text-ink' : ''}`} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <Button variant="bare" className={`${TAB} ${open ? 'text-ink' : ''}`} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
           <Icon name="dots" size={20} />
           Plus…
-        </button>
+        </Button>
       </div>
     </nav>
   )

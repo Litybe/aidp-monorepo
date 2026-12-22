@@ -1,5 +1,5 @@
+import { Button } from './ui/Button'
 import { useInstallUpdate, useRetryUpdateDownload, useUpdateStatus } from '../api/update'
-import { BUTTON, BUTTON_PRIMARY } from './ui/classes'
 
 const CONFIRM_NOW = 'Installer maintenant coupe les runs en cours. Continuer ?'
 
@@ -42,25 +42,23 @@ export function UpdateBanner() {
       {failure ? <span className="text-err">{failure.message}</span> : null}
       {data.state === 'downloaded' ? (
         <span className="ml-auto flex flex-wrap gap-2">
-          <button type="button" className={BUTTON_PRIMARY} disabled={install.isPending} onClick={() => install.mutate('idle')}>
+          <Button variant="primary" disabled={install.isPending} onClick={() => install.mutate('idle')}>
             Installer au repos
-          </button>
-          <button
-            type="button"
-            className={BUTTON}
+          </Button>
+          <Button
             disabled={install.isPending}
             onClick={() => {
               if (window.confirm(CONFIRM_NOW)) install.mutate('now')
             }}
           >
             Installer maintenant
-          </button>
+          </Button>
         </span>
       ) : null}
       {data.state === 'error' ? (
-        <button type="button" className={`${BUTTON} ml-auto`} disabled={retry.isPending} onClick={() => retry.mutate()}>
+        <Button className="ml-auto" disabled={retry.isPending} onClick={() => retry.mutate()}>
           Réessayer
-        </button>
+        </Button>
       ) : null}
     </div>
   )

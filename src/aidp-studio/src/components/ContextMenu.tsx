@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { copyOrTell } from '../lib/clipboard'
 import { contextActionsFor, type ContextAction } from '../lib/contextActions'
@@ -150,9 +151,9 @@ export function ContextMenu() {
         item === 'sep' ? (
           <hr key={index} className="my-1 border-line" />
         ) : (
-          <button
+          <Button
+            variant="bare"
             key={index}
-            type="button"
             role="menuitem"
             disabled={item.disabled}
             className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left transition-[background-color,transform] hover:bg-accent/15 active:scale-[0.98] active:bg-accent/25 disabled:opacity-40 disabled:hover:bg-transparent disabled:active:scale-100 data-[clicked=true]:bg-accent/30"
@@ -167,7 +168,7 @@ export function ContextMenu() {
           >
             {item.label}
             {item.hint ? <span className="text-ink-faint">{item.hint}</span> : null}
-          </button>
+          </Button>
         ),
       )}
     </div>

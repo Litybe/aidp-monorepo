@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { IS_DESK } from '../api/base'
@@ -20,9 +21,6 @@ import {
   type TabsState,
 } from '../desk/tabs'
 import { pageTitle } from './nav'
-
-const BUTTON = 'grid h-full w-11 place-items-center text-ink-muted transition-colors hover:bg-raised hover:text-ink'
-const MENU_ITEM = 'block w-full truncate px-3 py-1.5 text-left text-xs text-ink hover:bg-raised disabled:cursor-default disabled:text-ink-faint disabled:hover:bg-transparent'
 
 interface TabMenu {
   id: string
@@ -258,8 +256,8 @@ function DeskTabs() {
             >
               {slot && slot.before === tab.id ? <span aria-hidden="true" data-testid="drop-slot" className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-accent" /> : null}
               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 aria-label={`Fermer l'onglet ${tab.title}`}
                 title="Fermer l'onglet"
                 onClick={(event) => {
@@ -269,7 +267,7 @@ function DeskTabs() {
                 className={`grid size-4 shrink-0 place-items-center rounded-sm hover:bg-line ${active ? '' : 'opacity-0 group-hover/tab:opacity-100'}`}
               >
                 <svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" strokeWidth="1.2" /></svg>
-              </button>
+              </Button>
             </div>
           )
         })}
@@ -281,19 +279,19 @@ function DeskTabs() {
         ) : null}
         <span data-tauri-drag-region data-testid="tabs-drag-zone" className="min-w-4 flex-1 self-stretch" />
       </div>
-      <button type="button" data-tab-ui aria-label="Nouvel onglet" title="Nouvel onglet" onClick={() => openRoute('/', pageTitle('/'))} className="grid h-full w-8 shrink-0 place-items-center text-ink-muted hover:bg-raised hover:text-ink">
+      <Button variant="bare" data-tab-ui aria-label="Nouvel onglet" title="Nouvel onglet" onClick={() => openRoute('/', pageTitle('/'))} className="grid h-full w-8 shrink-0 place-items-center text-ink-muted hover:bg-raised hover:text-ink">
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M5 0v10M0 5h10" stroke="currentColor" strokeWidth="1.2" /></svg>
-      </button>
+      </Button>
       {menu && menuTab ? (
         <div role="menu" aria-label="Onglet" data-tab-ui style={{ position: 'fixed', top: Math.min(menu.y, window.innerHeight - 160), left: Math.min(menu.x, window.innerWidth - 230) }} className="z-50 w-56 rounded-card border border-line-strong bg-card py-1 shadow-[var(--shadow-popover)]" onClick={(event) => event.stopPropagation()}>
-          <button type="button" role="menuitem" disabled={sole} className={MENU_ITEM} onClick={() => { setMenu(null); detach(menu.id) }}>Détacher dans une fenêtre</button>
+          <Button role="menuitem" disabled={sole} variant="menu" className="block truncate" onClick={() => { setMenu(null); detach(menu.id) }}>Détacher dans une fenêtre</Button>
           {menu.windows.map((target) => (
-            <button key={target.label} type="button" role="menuitem" className={MENU_ITEM} onClick={() => { setMenu(null); moveToWindow(menu.id, target.label) }}>
+            <Button key={target.label} role="menuitem" variant="menu" className="block truncate" onClick={() => { setMenu(null); moveToWindow(menu.id, target.label) }}>
               Déplacer vers {target.title || target.label}
-            </button>
+            </Button>
           ))}
-          <button type="button" role="menuitem" className={MENU_ITEM} onClick={() => { setMenu(null); close(menu.id) }}>Fermer</button>
-          <button type="button" role="menuitem" disabled={sole} className={MENU_ITEM} onClick={() => { setMenu(null); commit(closeOthers(state, menu.id)) }}>Fermer les autres</button>
+          <Button role="menuitem" variant="menu" className="block truncate" onClick={() => { setMenu(null); close(menu.id) }}>Fermer</Button>
+          <Button role="menuitem" disabled={sole} variant="menu" className="block truncate" onClick={() => { setMenu(null); commit(closeOthers(state, menu.id)) }}>Fermer les autres</Button>
         </div>
       ) : null}
     </>
@@ -318,19 +316,19 @@ export function DeskTitleBar() {
       <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="AIDP Desk" width={14} height={14} className="pointer-events-none mr-2 shrink-0 [image-rendering:pixelated]" />
       <DeskTabs />
       <span data-tauri-drag-region className="min-w-8 flex-1 self-stretch" />
-      <button type="button" aria-label="Réduire" title="Réduire" className={BUTTON} onClick={() => void win?.minimize()}>
+      <Button aria-label="Réduire" title="Réduire" onClick={() => void win?.minimize()}>
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" strokeWidth="1" /></svg>
-      </button>
-      <button type="button" aria-label={maximized ? 'Restaurer' : 'Agrandir'} title={maximized ? 'Restaurer' : 'Agrandir'} className={BUTTON} onClick={() => void win?.toggleMaximize()}>
+      </Button>
+      <Button aria-label={maximized ? 'Restaurer' : 'Agrandir'} title={maximized ? 'Restaurer' : 'Agrandir'} onClick={() => void win?.toggleMaximize()}>
         {maximized ? (
           <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" /></svg>
         ) : (
           <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor"><path d="M.5.5h9v9h-9z" /></svg>
         )}
-      </button>
-      <button type="button" aria-label="Fermer" title="Fermer" className={`${BUTTON} hover:!bg-[#e81123] hover:!text-white`} onClick={() => void win?.close()}>
+      </Button>
+      <Button aria-label="Fermer" title="Fermer" className="hover:!bg-[#e81123] hover:!text-white" onClick={() => void win?.close()}>
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" strokeWidth="1" /></svg>
-      </button>
+      </Button>
     </div>
   )
 }
