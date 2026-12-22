@@ -1,5 +1,6 @@
 //! P9: palette and pixel-art guard: partial alpha leaks and off-palette pixels in albedo PNG sprites.
 
+use super::kinds::PaletteMode;
 use super::sprites::is_normal_map;
 use super::{extension, ProjectIndex};
 use crate::UnityError;
@@ -49,6 +50,7 @@ impl Default for PaletteOptions {
 
 /// A palette file found in the project.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PaletteSource {
     pub path: String,
     pub name: String,
@@ -57,6 +59,7 @@ pub struct PaletteSource {
 
 /// An opaque color of the project.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PaletteColor {
     pub hex: String,
     pub pixel_count: u64,
@@ -65,6 +68,7 @@ pub struct PaletteColor {
 
 /// The palette state of one sprite.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SpritePalette {
     pub path: String,
     pub guid: String,
@@ -78,6 +82,7 @@ pub struct SpritePalette {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PaletteSummary {
     pub sprites_scanned: usize,
     pub sprites_skipped: usize,
@@ -89,9 +94,10 @@ pub struct PaletteSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PaletteReport {
     pub palette_sources: Vec<PaletteSource>,
-    pub mode: String,
+    pub mode: PaletteMode,
     pub active_palette: Vec<String>,
     pub dominant_colors: Vec<PaletteColor>,
     pub summary: PaletteSummary,
@@ -308,17 +314,20 @@ pub fn inspect_palette_with_index(
     index: &ProjectIndex,
     options: &PaletteOptions,
 ) -> Result<PaletteReport, UnityError> {
-    let (mode, canon): (&str, Vec<String>) = match (&options.custom_palette, &options.palette_file)
-    {
-        (Some(colors), _) if !colors.is_empty() => {
-            ("custom", parse_palette_colors(&colors.join(","))?)
-        }
-        (_, Some(file)) if !file.is_empty() => ("file", load_palette_file(root, file)?),
-        _ => ("extracted", Vec::new()),
-    };
+    let (mode, canon): (PaletteMode, Vec<String>) =
+        match (&options.custom_palette, &options.palette_file) {
+            (Some(colors), _) if !colors.is_empty() => (
+                PaletteMode::Custom,
+                parse_palette_colors(&colors.join(","))?,
+            ),
+            (_, Some(file)) if !file.is_empty() => {
+                (PaletteMode::File, load_palette_file(root, file)?)
+            }
+            _ => (PaletteMode::Extracted, Vec::new()),
+        };
     let canon_rgb: Vec<[u8; 3]> = canon.iter().filter_map(|c| parse_hex(c)).collect();
     let limit_sq = u32::from(options.tolerance) * u32::from(options.tolerance);
-    let guard = mode != "extracted";
+    let guard = mode != PaletteMode::Extracted;
     let mut candidates: Vec<&super::Asset> =
         index.assets.iter().filter(|a| is_albedo_png(a)).collect();
     candidates.sort_by(|a, b| a.path.cmp(&b.path));
@@ -416,7 +425,7 @@ pub fn inspect_palette_with_index(
     });
     Ok(PaletteReport {
         palette_sources: discover_sources(root),
-        mode: mode.to_string(),
+        mode,
         active_palette,
         dominant_colors: dominant,
         summary,

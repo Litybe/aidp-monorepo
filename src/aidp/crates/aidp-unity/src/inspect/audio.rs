@@ -11,6 +11,7 @@ const LARGE_CLIP_BYTES: u64 = 2 * 1024 * 1024;
 const SFX_CLIP_BYTES: u64 = 300 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AudioClip {
     pub path: String,
     pub guid: String,

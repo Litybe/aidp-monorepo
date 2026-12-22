@@ -17,6 +17,8 @@ const UNUSED_EXCLUDED_PREFIXES: [&str; 3] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "IssueSeverity"))]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     Error,
@@ -25,6 +27,7 @@ pub enum Severity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum IssueKind {
     MissingScript,
@@ -35,6 +38,7 @@ pub enum IssueKind {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct HealthIssue {
     pub kind: IssueKind,
     pub severity: Severity,
@@ -45,6 +49,7 @@ pub struct HealthIssue {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct HealthSummary {
     pub errors: usize,
     pub warnings: usize,
@@ -54,6 +59,7 @@ pub struct HealthSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct UnityHealthReport {
     pub project_root: String,
     pub summary: HealthSummary,
@@ -62,6 +68,7 @@ pub struct UnityHealthReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct UnityAssetDeps {
     pub asset_path: String,
     pub guid: String,

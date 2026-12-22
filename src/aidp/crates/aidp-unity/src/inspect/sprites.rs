@@ -16,6 +16,7 @@ const COMPRESSION_NONE: i64 = 0;
 const NORMAL_SUFFIXES: [&str; 3] = ["_n", "_normal", "_nrm"];
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SpriteInfo {
     pub path: String,
     pub guid: String,
@@ -110,6 +111,8 @@ pub fn inspect_sprites_with_index(index: &ProjectIndex) -> Vec<SpriteInfo> {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "SliceRect"))]
 pub struct Rect {
     pub x: f32,
     pub y: f32,
@@ -140,6 +143,7 @@ pub struct SpriteSheet {
 
 /// A sprite reference `(guid, fileID)` resolved against its texture.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SpriteRef {
     pub guid: String,
     pub file_id: String,
