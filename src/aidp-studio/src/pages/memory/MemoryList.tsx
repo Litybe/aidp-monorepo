@@ -1,5 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useRef } from 'react'
+import { Button } from '../../components/ui/Button'
 import type { Memory } from '../../api/types/memory'
 import { KIND_LABEL, STATUS_LABEL } from './queries'
 
@@ -7,8 +8,8 @@ const ROW_HEIGHT = 44
 
 const Row = memo(function Row({ memory, selected, onSelect }: { memory: Memory; selected: boolean; onSelect: (id: string) => void }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onClick={() => onSelect(memory.id)}
       aria-pressed={selected}
       className={`flex h-full w-full flex-col justify-center border-b border-line px-3 text-left hover:bg-raised ${selected ? 'bg-raised' : ''}`}
@@ -21,7 +22,7 @@ const Row = memo(function Row({ memory, selected, onSelect }: { memory: Memory; 
         {memory.evidence ? <span>preuves {memory.evidence}</span> : null}
         {memory.confidence !== undefined ? <span>conf. {Math.round(memory.confidence * 100)}%</span> : null}
       </span>
-    </button>
+    </Button>
   )
 })
 
