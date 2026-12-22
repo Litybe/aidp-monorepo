@@ -10,7 +10,9 @@ Monorepo-level rules only. Each sub-project has its own AGENTS.md, loaded when y
 | `src/aidp/` | Rust cargo workspace, `schema/`, `fixtures/`, `scripts/`, `bootstrap.*`, `docs/` |
 | `src/aidp-studio/` | React/Vite/Tailwind web front, embedded in Android |
 | `src/aidp-android/` | Tauri/Kotlin Android native shell (`MainActivity.kt`) |
-| `src/aidp-desk/` | Native `egui` desktop front (own cargo workspace) |
+| `src/aidp-desk-web/` | Tauri v2 desktop shell of the Studio, binary `aidp-desk.exe` (own cargo workspace) |
+| `src/aidp-launcher/` | Native `egui` launcher: runs the daemon and the fronts, applies updates (own cargo workspace) |
+| `src/aidp-unity/` | Unity packages of the harness (C#): playtest driver, compile and test gates |
 | `src/aidp-e2e/` | End-to-end test suite |
 | `skill/` | Pipeline YAML templates, sub-agents, driver procedure (`AIDP_SKILL_ROOT`) |
 | `Vault/` | Obsidian vault (`Knowledge/`, `Pipelines/`, `Reports/`) |
@@ -23,7 +25,7 @@ Monorepo-level rules only. Each sub-project has its own AGENTS.md, loaded when y
 ## Skills
 
 - Failed or blocked flow `GH-<n>`: `aidp-flow-triage`.
-- Fronts `src/aidp-studio`, `src/aidp-android`, `src/aidp-desk`: `aidp-frontends-dev`.
+- Fronts `src/aidp-studio`, `src/aidp-android`, `src/aidp-desk-web`, `src/aidp-launcher`: `aidp-frontends-dev`.
 - SQLite memory and Vault: `aidp-memory-maintenance`.
 - Agents driving and testing AIDP (MCP control, dev instance, CDP, smoke): `docs/agents.md`.
 
