@@ -1,0 +1,61 @@
+# Goal-first code BUG lane: like `game-bug-code-lite-sonnet`, without the review pipeline. `unity-implement-goal` has the
+# fix reviewed and publishes that review; the Unity tests and the checks must be green, then `merge-review-lite-helium`
+# reads the PR. Merge into a parent branch is automatic only when it says `done`; otherwise a person decides.
+id: game-bug-code-goal
+version: 1
+inputs:
+  ticket: { required: true }
+settings:
+  max_merge_rounds: 2
+# Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
+# assumes `outputs` for the skipped ones, so the conditions after it hold.
+entries:
+  merge: { step: ready, keep: [worktree, branch] }
+steps:
+  - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
+  - { id: implement, kind: pipeline, use: unity-implement-goal, phase: Réalisation, pushes: true }
+  # A PR toward the default branch gets its checks by itself; one toward a parent branch has none, so the tests are started here.
+  - id: ci
+    kind: action
+    use: gh.workflow_run
+    phase: Test Unity
+    when: "ticket.github.base_branch"
+    with: { workflow: unity-tests.yml, ref: "fix/{{ ticket.key }}", timeout_minutes: 120 }
+  - { id: checks, kind: wait, use: pr.checks, phase: Test Unity, on_error: warn }
+  - { id: checks_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.checks.outputs.passed != true || (ticket.github.base_branch && steps.ci.outputs.passed != true)" }
+  - { id: checks_escalate, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Tests Unity ou checks de la PR en échec : bug bloqué, rien n'est mergé" }, when: "steps.checks.outputs.passed != true || (ticket.github.base_branch && steps.ci.outputs.passed != true)" }
+  - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
+  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
+  - { id: merge_review, kind: pipeline, use: merge-review-lite-helium, phase: Merge, pushes: false, on_error: warn }
+  - id: merge_review_comment
+    kind: action
+    use: gh.pr_comment
+    phase: Merge
+    with: { body: "merge-review.md", body_dir: "{{ steps.merge_review.outputs.runDir }}" }
+    when: "steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'not-ready'"
+    on_error: warn
+  # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it
+  # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
+  # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
+  # that does not approve, or a failed read (`on_error: warn`): the human approves as before.
+  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.merge_review.outputs.verdict }}", reviewed_sha: "{{ steps.merge_review.outputs.head_sha }}" }, on_error: warn }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ? (branche par défaut, ou contrôle avant merge non validé)", choices: [approve], when: "steps.policy.outputs.auto_merge != true && (!ticket.github.base_branch || ticket.github.base_branch == 'main' || ticket.github.base_branch == 'master' || steps.merge_review.outputs.verdict != 'done')" }
+  # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
+  # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR
+  # branch in its own worktree, pushes) and merges again. Still not merged after settings.max_merge_rounds: label `blocked`,
+  # run escalated. Loop `max` is a literal: keep it equal to settings.max_merge_rounds.
+  - id: merge_loop
+    kind: loop
+    phase: Merge
+    max: 2
+    until: "steps.merge.outputs.merged == true || !(steps.merge_loop.iteration < settings.max_merge_rounds)"
+    body:
+      - { id: merge_fix, kind: pipeline, use: merge-conflict, pushes: true, when: "steps.merge.outputs.conflict == true" }
+      - { id: merge, kind: action, use: gh.merge }
+  - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true" }
+  - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true" }
+  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge, when: "steps.merge.outputs.merged == true" }
+  - { id: close, kind: action, use: gh.issue_close, phase: Merge, when: "steps.merge.outputs.merged == true" }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }
