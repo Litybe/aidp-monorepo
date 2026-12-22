@@ -422,7 +422,7 @@ impl SessionManager {
             Ok(ids) => {
                 for id in &ids {
                     crate::purge_paths::remove_file(&self.events_file(id), id, EVENTS_FILE_SUFFIX);
-                    let _ = std::fs::remove_dir_all(self.images_dir(id));
+                    self.remove_attachments(id);
                 }
                 if !ids.is_empty() {
                     info!("purged the detail of {} old session(s)", ids.len());

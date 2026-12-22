@@ -276,3 +276,22 @@ fn claude_sessions_route_lists_for_a_known_project_and_404s_for_an_unknown_one()
     assert_eq!(missing.into_response().expect("response").status(), 404);
     handle.stop();
 }
+
+#[test]
+fn project_files_are_listed_before_a_session_exists() {
+    let (state_dir, handle, port) = boot_server();
+    let (id, _) = register_project(&state_dir, port);
+
+    let listed = ureq::get(&make_url(port, &format!("/api/projects/{id}/files/list")))
+        .call()
+        .expect("project files listing failed");
+    assert_eq!(listed.status(), 200);
+    let body: Value = listed.into_json().expect("invalid JSON response");
+    assert!(body["files"].is_array(), "expected files: {body}");
+
+    let missing = ureq::get(&make_url(port, "/api/projects/nope/files/list"))
+        .call()
+        .expect_err("unknown project must fail");
+    assert_eq!(missing.into_response().expect("response").status(), 404);
+    handle.stop();
+}

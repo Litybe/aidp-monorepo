@@ -35,7 +35,7 @@ describe('Sidebar', () => {
     const nav = await screen.findByRole('navigation', { name: 'Navigation' })
     expect(within(nav).getByRole('link', { name: 'Accueil' })).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'Board' })).toBeInTheDocument()
-    expect(within(nav).getByRole('button', { name: 'Nouvelle conversation' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Nouvelle conversation' })).toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: 'Inbox' })).toBeNull()
     const more = within(nav).getByRole('button', { name: "Plus d'options" })
     fireEvent.click(more)

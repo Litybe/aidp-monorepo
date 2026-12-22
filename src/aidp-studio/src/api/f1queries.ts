@@ -190,16 +190,37 @@ export function useSessionCommands(id: string) {
   })
 }
 
-/** Bounded relative file listing of a session's workspace for `@` mentions. */
-export function useSessionWorkspaceFiles(id: string, query: string, enabled: boolean) {
+/** The same completion before a session exists, for a new one in `cwd`. */
+export function useFolderCommands(cwd: string | undefined) {
   return useQuery({
-    queryKey: [...f1Keys.session(id), 'files-list', query] as const,
+    queryKey: [...queryKeys.projects, 'commands', cwd ?? ''] as const,
+    queryFn: ({ signal }) => apiGet<{ items: SlashCommandItem[] }>(`/sessions/commands?cwd=${encodeURIComponent(cwd ?? '')}`, signal).then((r) => r.items),
+    enabled: cwd !== undefined,
+    staleTime: 60_000,
+    ...NO_RETRY,
+  })
+}
+
+/** The local branches of the repository at `path`, the checked out one first. */
+export function useGitBranches(path: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.projects, 'branches', path ?? ''] as const,
+    queryFn: ({ signal }) => apiGet<{ isRepo: boolean; current: string | null; branches: string[] }>(`/git/branches?path=${encodeURIComponent(path ?? '')}`, signal),
+    enabled: path !== undefined,
+    ...NO_RETRY,
+  })
+}
+
+/** Bounded relative file listing for `@` mentions; `owner` is `/sessions/<id>` or `/projects/<id>`. */
+export function useWorkspaceFiles(owner: string | null, query: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.sessions, 'files-list', owner, query] as const,
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ limit: '15' })
       if (query) params.set('q', query)
-      return apiGet<SessionFileList>(`/sessions/${encodeURIComponent(id)}/files/list?${params.toString()}`, signal)
+      return apiGet<SessionFileList>(`${owner}/files/list?${params.toString()}`, signal)
     },
-    enabled,
+    enabled: enabled && owner !== null,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     ...NO_RETRY,

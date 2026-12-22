@@ -1,9 +1,9 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::enums::ImageMediaType;
 
-/// One image attached to a reply, as sent by the client.
-#[derive(Debug, Clone, Deserialize)]
+/// One image attached to a first message or a reply, as sent by the client.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Attachment {
     #[serde(rename = "mediaType")]
     pub media_type: ImageMediaType,

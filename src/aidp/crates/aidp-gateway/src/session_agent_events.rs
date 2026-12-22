@@ -415,6 +415,12 @@ impl SessionManager {
         ))
     }
 
+    /// Deletes the images and uploaded files of session `id`.
+    pub(super) fn remove_attachments(&self, id: &str) {
+        let _ = std::fs::remove_dir_all(self.images_dir(id));
+        let _ = std::fs::remove_dir_all(self.uploads_dir(id));
+    }
+
     /// Emits one `image` event per inline image and per existing image file `text` cites.
     pub(super) fn push_images(
         &self,

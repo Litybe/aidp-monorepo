@@ -2262,7 +2262,7 @@ fn claimed_launch(
 fn a_launch_whose_journal_write_fails_never_spawns_the_agent() {
     let (_workspace, manager, runner, entry) = claimed_launch("gw-claim-launch-write");
     block_journal(&manager, SessionEvent::Launch);
-    let outcome = manager.launch(request_of(&entry), Some(entry.clone()));
+    let outcome = manager.launch(entry.id.clone(), request_of(&entry), Some(entry.clone()));
     assert!(outcome.is_err());
     assert_eq!(spawned(&runner), 1, "only the blocker was ever spawned");
     assert_eq!(
@@ -2277,7 +2277,7 @@ fn a_launch_whose_journal_write_fails_never_spawns_the_agent() {
 fn a_started_write_that_fails_kills_the_spawned_agent() {
     let (_workspace, manager, _runner, entry) = claimed_launch("gw-claim-started-write");
     block_journal(&manager, SessionEvent::Started);
-    let outcome = manager.launch(request_of(&entry), Some(entry.clone()));
+    let outcome = manager.launch(entry.id.clone(), request_of(&entry), Some(entry.clone()));
     assert!(outcome.is_err());
     assert_eq!(
         manager.get(&entry.id).unwrap().status,
@@ -2304,7 +2304,7 @@ fn cancelling_a_claimed_queued_session_is_not_lost() {
     manager.cancel(&entry.id).expect("cancel");
     assert!(manager.get(&entry.id).is_none());
     assert_eq!(queue_rows(&manager), 0);
-    let outcome = manager.launch(request_of(&entry), Some(entry.clone()));
+    let outcome = manager.launch(entry.id.clone(), request_of(&entry), Some(entry.clone()));
     assert_eq!(outcome.err().unwrap().to_string(), QUEUED_SESSION_GONE);
     assert_eq!(spawned(&runner), 1);
     assert_eq!(dequeued_events(&manager)[0]["reason"], DEQUEUED_CANCELLED);
@@ -2329,7 +2329,7 @@ fn a_starting_session_is_not_deleted_but_a_claimed_queued_one_is() {
     let (_workspace, manager, runner, entry) = claimed_launch("gw-claim-delete");
     assert!(manager.delete(&entry.id));
     assert!(manager.get(&entry.id).is_none());
-    let outcome = manager.launch(request_of(&entry), Some(entry.clone()));
+    let outcome = manager.launch(entry.id.clone(), request_of(&entry), Some(entry.clone()));
     assert_eq!(outcome.err().unwrap().to_string(), QUEUED_SESSION_GONE);
     assert_eq!(spawned(&runner), 1);
 

@@ -318,6 +318,7 @@ pub mod flow_action_processes;
 pub mod gateway_capabilities;
 pub mod git_branches_response;
 pub mod launch;
+pub mod launch_file;
 pub mod launch_provider;
 pub mod memory_catch_up_report;
 pub mod models_settings;

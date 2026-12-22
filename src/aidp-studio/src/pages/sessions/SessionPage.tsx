@@ -1,8 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit, useSessionWorkspaceFiles } from '../../api/f1queries'
+import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit } from '../../api/f1queries'
 import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
 import type { RewindMode } from '../../api/generated/RewindMode'
 import type { RewindResponse } from '../../api/generated/RewindResponse'
@@ -11,14 +11,12 @@ import type { SessionCheckpointsResponse } from '../../api/generated/SessionChec
 import type { SetModeResponse } from '../../api/generated/SetModeResponse'
 import type { AskQuestion, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
-import { DictationButton } from '../../components/DictationButton'
 import { Modal } from '../../components/run/Modal'
-import { appendText } from '../../components/useDictation'
-import { DROP_EVENT, IN_APP_BROWSER_SCOPE, isApk, quotePath, setInAppBrowser } from '../../desk/native'
+import { IN_APP_BROWSER_SCOPE, isApk, setInAppBrowser } from '../../desk/native'
 import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
-import { isLocalPath, Markdown, OpenLocalFileContext, renderInline, RunCommandContext, SessionBrowserContext, SessionIdContext, type SessionBrowser } from '../issue/markdown'
+import { isLocalPath, Markdown, OpenLocalFileContext, RunCommandContext, SessionBrowserContext, SessionIdContext, type SessionBrowser } from '../issue/markdown'
 import { localViewUrl } from './localView'
 import { SessionCwdContext } from './UnityChatCard'
 import { termAvailable } from '../terminals/deskTerm'
@@ -40,15 +38,14 @@ import { backgroundRows, BackgroundPanel, runningSubagentRows, subagentRows, Sub
 import { SessionStateLabel } from './SessionStatus'
 import { RenameSessionButton, SessionTitleInput, useRenameSession } from './SessionTitleEditor'
 import { SessionTray } from './SessionTray'
-import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
-import { insertMention, mentionTokenAt } from './mentionFiles'
-import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 import { showToast } from '../../lib/toast'
-import { base64Of, isImageFile, normalizeUrl, readDataUrl, refusalOf, textWithFiles, textWithLinks, withPending, type Attached, type Pending } from './composerFiles'
+import { Composer } from './Composer'
+import { filePayload, imagePayload, isImageFile, textWithFiles, textWithLinks, withPending, type ComposerMessage, type Pending } from './composerFiles'
 import { providerName } from '../../lib/providerLabel'
 import { ALLOW, isPermissionQuestion } from './permission'
 import { QuestionLine } from './QuestionLine'
-import { ChatErrorLine } from './ChatCard'
+import { ChatErrorLine, UserBubble } from './ChatCard'
+import { CHAT_INSERT_EVENT } from './InlinePreview'
 import { PermissionPrompt } from './PermissionPrompt'
 
 /** The longest tool description (name and JSON input) a permission prompt reads; the prompt folds what is long. */
@@ -74,9 +71,6 @@ type Block = { type: 'line'; line: StreamLine } | { type: 'tools'; items: { line
 function groupable(line: StreamLine): line is StreamLine & { tool: ToolCall } {
   return line.kind === 'tool' && line.tool !== undefined && line.tool.role !== 'agent' && !line.parent
 }
-
-/** CustomEvent carrying a text for the composer (terminal selection). */
-const CHAT_INSERT_EVENT = 'aidp:chat-insert'
 
 const isQuietRead = (line: StreamLine): boolean => line.kind === 'tool' && line.tool?.role === 'tool' && isReadOnlyTool(line.tool.name) && !!line.tool.result && !line.tool.result.isError
 
@@ -122,7 +116,7 @@ const Message = memo(function Message({ line, sessionId, agent, kids, streaming 
         </li>
       )
     case 'user':
-      return <li className="ml-auto max-w-[80%] max-h-96 overflow-auto rounded-md border border-line bg-raised px-3 py-2 leading-[22px] break-words whitespace-pre-wrap text-ink">{renderInline(line.text)}</li>
+      return <UserBubble text={line.text} />
     case 'text':
       return (
         <li className="max-w-[76ch]">
@@ -162,9 +156,6 @@ function placeholderOf(status: string): string {
   return isFinal(status) ? 'Session terminée' : 'Session en attente'
 }
 
-/** A mouse and keyboard: Enter sends. On a touch screen it adds a line and the button sends. */
-const sendsOnEnter = (): boolean => window.matchMedia?.('(pointer: fine)')?.matches === true
-
 function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean): string | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]
@@ -181,45 +172,13 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
   return null
 }
 
-/**
- * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
- * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
- */
-function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
+/** The message bar of a session: its model and effort, `/compact`, and replies with their attachments. */
+function SessionComposer({ sessionId, status, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const navigate = useNavigate()
   const replyable = canReply(status)
   const mobile = useIsMobile()
-  const [text, setText] = useState(() => readComposerDraft(sessionId) ?? '')
-  useEffect(() => clearComposerDraft(sessionId), [sessionId])
-  const box = useRef<HTMLTextAreaElement>(null)
-  const [cursor, setCursor] = useState(0)
-  const [active, setActive] = useState(0)
-  const [closedAt, setClosedAt] = useState<number | null>(null)
   const commands = useSessionCommands(sessionId).data
   const canCompact = Boolean(commands?.some((c) => c.kind === 'command' && c.name === 'compact'))
-  const token = replyable ? slashTokenAt(text, cursor) : null
-  const mentionToken = replyable && !token ? mentionTokenAt(text, cursor) : null
-  const mentionActive = Boolean(mentionToken && mentionToken.start !== closedAt)
-  const workspaceFiles = useSessionWorkspaceFiles(sessionId, mentionToken?.filter ?? '', mentionActive).data?.files ?? []
-  const slashMatches = token && token.start !== closedAt && commands ? filterSlashCommands(commands, token.filter) : []
-  const fileMatches = mentionActive && slashMatches.length === 0 ? workspaceFiles : []
-  const menuKind = slashMatches.length > 0 ? 'slash' : fileMatches.length > 0 ? 'file' : null
-  const matchCount = menuKind === 'slash' ? slashMatches.length : menuKind === 'file' ? fileMatches.length : 0
-  const activeIndex = matchCount > 0 ? Math.min(active, matchCount - 1) : 0
-  const activeTokenStart = menuKind === 'slash' ? token?.start ?? null : menuKind === 'file' ? mentionToken?.start ?? null : null
-  const pick = (value: string) => {
-    if (menuKind === 'slash' && token) {
-      const next = insertSlashCommand(text, token.start, cursor, value)
-      setText(next.text)
-      setCursor(next.cursor)
-      requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
-    } else if (menuKind === 'file' && mentionToken) {
-      const next = insertMention(text, mentionToken.start, cursor, value)
-      setText(next.text)
-      setCursor(next.cursor)
-      requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
-    }
-  }
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
   // `agent` is the display name (`Hermes`); the daemon matches provider ids exactly (`hermes`).
   const defaults = useLaunchDefaults(agent.toLowerCase()).data
@@ -238,335 +197,43 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
       })
       .catch((error: unknown) => showToast(`Changement de modèle impossible : ${error instanceof Error ? error.message : String(error)}`))
   }
-  const [files, setFiles] = useState<Attached[]>([])
-  const [dragOver, setDragOver] = useState(false)
-  const fileInput = useRef<HTMLInputElement>(null)
-  const imageInput = useRef<HTMLInputElement>(null)
-  const attachRoot = useRef<HTMLDivElement>(null)
-  const [attachOpen, setAttachOpen] = useState(false)
-  const [linkMode, setLinkMode] = useState(false)
-  const [linkDraft, setLinkDraft] = useState('')
-  const [links, setLinks] = useState<string[]>([])
-  const attachTo = {
-    image: () => imageInput.current?.click(),
-    file: () => fileInput.current?.click(),
-    link: () => setLinkMode(true),
-  }
-  useEffect(() => {
-    if (!attachOpen) return
-    const onDown = (event: MouseEvent) => {
-      if (!attachRoot.current?.contains(event.target as Node)) setAttachOpen(false)
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAttachOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [attachOpen])
-  const addLink = () => {
-    const url = normalizeUrl(linkDraft)
-    if (!url) {
-      showToast('Lien invalide : une adresse http(s) est attendue')
-      return
-    }
-    setLinks((current) => (current.includes(url) ? current : [...current, url]))
-    setLinkDraft('')
-    setLinkMode(false)
-    setAttachOpen(false)
-  }
   const nextId = useRef(1)
-  const attach = (incoming: readonly File[]) => {
-    for (const file of incoming) {
-      const refusal = refusalOf(file)
-      if (refusal) {
-        showToast(refusal)
-        continue
-      }
-      const id = nextId.current++
-      setFiles((current) => [...current, { id, file, preview: null }])
-      if (isImageFile(file)) {
-        void readDataUrl(file).then((preview) => setFiles((current) => current.map((item) => (item.id === id ? { ...item, preview } : item))))
-      }
-    }
-  }
-  const send = () => {
-    const body = text.trim()
-    if (!replyable || (body === '' && files.length === 0 && links.length === 0)) return
-    const sent = files
-    const sentLinks = links
-    const images = sent.filter((item) => isImageFile(item.file))
-    const others = sent.filter((item) => !isImageFile(item.file))
+  const send = async ({ text, files, links }: ComposerMessage) => {
+    const images = files.filter((item) => isImageFile(item.file))
+    const others = files.filter((item) => !isImageFile(item.file))
     const id = nextId.current++
     // Shown at once; the daemon's own `user_message` replaces it.
-    onPending({ id, text: textWithLinks(textWithFiles(body, others.map((item) => `📎 ${item.file.name}`)), sentLinks), images: images.flatMap((item) => (item.preview ? [item.preview] : [])) })
-    setText('')
-    setFiles([])
-    setLinks([])
-    void (async () => {
-      try {
-        const paths: string[] = []
-        for (const item of others) {
-          const dataUrl = await readDataUrl(item.file)
-          const saved = await apiPost<{ path: string }>(routes.sessionUpload(sessionId), { filename: item.file.name, dataBase64: base64Of(dataUrl) })
-          paths.push(saved.path)
-        }
-        const attachments = await Promise.all(images.map(async (item) => ({ mediaType: item.file.type, dataBase64: base64Of(item.preview ?? (await readDataUrl(item.file))) })))
-        await apiPost(routes.sessionReply(sessionId), { text: textWithLinks(textWithFiles(body, paths), sentLinks), ...(attachments.length ? { attachments } : {}) })
-        window.setTimeout(() => onSettled(id), PENDING_GRACE_MS)
-      } catch (error) {
-        onSettled(id)
-        setText((current) => current || body)
-        setFiles((current) => (current.length ? current : sent))
-        setLinks((current) => (current.length ? current : sentLinks))
-        showToast(`Envoi impossible : ${error instanceof Error ? error.message : String(error)}`)
+    onPending({ id, text: textWithLinks(textWithFiles(text, others.map((item) => `📎 ${item.file.name}`)), links), images: images.flatMap((item) => (item.preview ? [item.preview] : [])) })
+    try {
+      const paths: string[] = []
+      for (const item of others) {
+        const saved = await apiPost<{ path: string }>(routes.sessionUpload(sessionId), await filePayload(item))
+        paths.push(saved.path)
       }
-    })()
-  }
-  // Desk: files dropped on the window become paths in the message, like the egui Desk.
-  useEffect(() => {
-    if (!replyable) return
-    const onDrop = (event: Event) => setText((v) => appendText(v, (event as CustomEvent<string[]>).detail.map(quotePath).join(' ')))
-    window.addEventListener(DROP_EVENT, onDrop)
-    return () => window.removeEventListener(DROP_EVENT, onDrop)
-  }, [replyable])
-  // Terminal tab: the selection lands in the draft as a fenced block; `fenced: false` inserts raw text.
-  useEffect(() => {
-    const onInsert = (event: Event) => {
-      const detail = (event as CustomEvent<string | { text: string; fenced?: boolean }>).detail
-      const { text: inserted, fenced = true } = typeof detail === 'string' ? { text: detail } : detail
-      setText((v) => appendText(v, fenced ? `\`\`\`\n${inserted.trimEnd()}\n\`\`\`\n` : inserted))
-      box.current?.focus()
+      const attachments = await Promise.all(images.map(imagePayload))
+      await apiPost(routes.sessionReply(sessionId), { text: textWithLinks(textWithFiles(text, paths), links), ...(attachments.length ? { attachments } : {}) })
+      window.setTimeout(() => onSettled(id), PENDING_GRACE_MS)
+    } catch (error) {
+      onSettled(id)
+      showToast(`Envoi impossible : ${error instanceof Error ? error.message : String(error)}`)
+      throw error
     }
-    window.addEventListener(CHAT_INSERT_EVENT, onInsert)
-    return () => window.removeEventListener(CHAT_INSERT_EVENT, onInsert)
-  }, [])
-  useLayoutEffect(() => {
-    const element = box.current
-    if (!element) return
-    element.style.height = 'auto'
-    if (element.scrollHeight > 0) element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
-  }, [text])
-  const stopping = replyable && busy && text.trim() === '' && files.length === 0 && links.length === 0
+  }
+  const writePlaceholder = busy ? (mobile ? 'Ajouter une consigne…' : 'Ajouter une consigne : elle sera mise en file d’attente') : mobile ? 'Écrire un message…' : 'Écrire un message, / pour les commandes'
   return (
-    <form
-      className={`@container shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] max-md:px-2 max-md:pt-1 max-md:pb-[max(0.5rem,env(safe-area-inset-bottom))] min-[900px]:px-5 ${dragOver ? 'bg-accent/10' : ''}`}
-      onDragOver={(event) => {
-        if (!replyable || !event.dataTransfer.types.includes('Files')) return
-        event.preventDefault()
-        setDragOver(true)
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(event) => {
-        setDragOver(false)
-        if (!replyable || event.dataTransfer.files.length === 0) return
-        event.preventDefault()
-        attach([...event.dataTransfer.files])
-      }}
-      onSubmit={(event) => {
-        event.preventDefault()
-        send()
-      }}
-    >
-      <div className="relative mx-auto max-w-[1100px] space-y-1">
-        {menuKind ? (
-          <ul role="listbox" aria-label={menuKind === 'slash' ? 'Commandes' : 'Fichiers du projet'} className="absolute bottom-full left-0 z-10 mb-1.5 max-h-72 w-[min(100%,26rem)] overflow-auto rounded-md border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.45)]">
-            {menuKind === 'slash'
-              ? slashMatches.map((m, i) => (
-                  <li
-                    key={`${m.kind}:${m.name}`}
-                    role="option"
-                    aria-selected={i === activeIndex}
-                    className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-[13px] pointer-coarse:min-h-11 ${i === activeIndex ? 'bg-line text-ink' : 'text-ink-muted'}`}
-                    onMouseDown={(event) => {
-                      event.preventDefault()
-                      setActive(i)
-                      pick(m.name)
-                    }}
-                  >
-                    <code className={`shrink-0 font-mono font-medium ${i === activeIndex ? 'text-accent' : 'text-ink'}`}>{`/${m.name}`}</code>
-                    <span className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-faint">{m.kind === 'command' ? 'cmd' : m.kind}</span>
-                    {m.description ? <span className="min-w-0 truncate text-xs text-ink-faint">{m.description}</span> : null}
-                  </li>
-                ))
-              : fileMatches.map((file, i) => (
-                  <li
-                    key={file}
-                    role="option"
-                    aria-selected={i === activeIndex}
-                    className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-[13px] pointer-coarse:min-h-11 ${i === activeIndex ? 'bg-line text-ink' : 'text-ink-muted'}`}
-                    onMouseDown={(event) => {
-                      event.preventDefault()
-                      setActive(i)
-                      pick(file)
-                    }}
-                  >
-                    <code className={`min-w-0 truncate font-mono ${i === activeIndex ? 'text-accent' : 'text-ink'}`}>{file}</code>
-                  </li>
-                ))}
-            <li aria-hidden="true" className="mt-1 flex gap-3 border-t border-line px-2 pt-1.5 pb-0.5 text-[11px] text-ink-faint max-sm:hidden">
-              <span><kbd>↑</kbd> <kbd>↓</kbd> choisir</span>
-              <span><kbd>Tab</kbd> compléter</span>
-              <span><kbd>Échap</kbd> fermer</span>
-            </li>
-          </ul>
-        ) : null}
-        <div className="rounded-2xl border border-line bg-card transition-colors duration-120 focus-within:border-accent max-md:rounded-3xl">
-          {files.length > 0 || links.length > 0 ? (
-            <ul className="flex flex-wrap gap-1.5 px-2 pt-2" aria-label="Pièces jointes">
-              {links.map((url) => (
-                <li key={url} className="flex items-center gap-1 rounded-sm border border-line bg-canvas py-0.5 pr-1 pl-1.5 text-xs text-ink-muted">
-                  <Icon name="external" size={14} />
-                  <span className="max-w-56 truncate">{url}</span>
-                  <button type="button" aria-label={`Retirer ${url}`} className="flex size-5 items-center justify-center rounded-sm hover:bg-raised hover:text-ink" onClick={() => setLinks((current) => current.filter((other) => other !== url))}>
-                    <Icon name="x" size={12} />
-                  </button>
-                </li>
-              ))}
-              {files.map((item) => (
-                <li key={item.id} className="flex items-center gap-1 rounded-sm border border-line bg-canvas py-0.5 pr-1 pl-1 text-xs text-ink-muted">
-                  {item.preview ? <img src={item.preview} alt="" className="size-8 rounded-xs object-cover" /> : <Icon name="file" size={14} />}
-                  <span className="max-w-40 truncate">{item.file.name}</span>
-                  <button type="button" aria-label={`Retirer ${item.file.name}`} className="flex size-5 items-center justify-center rounded-sm hover:bg-raised hover:text-ink" onClick={() => setFiles((current) => current.filter((other) => other.id !== item.id))}>
-                    <Icon name="x" size={12} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <div className="flex flex-wrap items-end gap-1.5 px-1.5 py-1.5 max-md:px-2 max-md:pt-2.5 max-md:pb-2">
-            {replyable ? (
-              <div ref={attachRoot} className="relative shrink-0 max-md:order-2">
-                <input
-                  ref={imageInput}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  hidden
-                  onChange={(event) => {
-                    attach([...(event.target.files ?? [])])
-                    event.target.value = ''
-                  }}
-                />
-                <input
-                  ref={fileInput}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(event) => {
-                    attach([...(event.target.files ?? [])])
-                    event.target.value = ''
-                  }}
-                />
-                <button
-                  type="button"
-                  aria-label="Ajouter"
-                  aria-haspopup="menu"
-                  aria-expanded={attachOpen}
-                  title="Ajouter une image, un fichier ou un lien"
-                  className="flex size-9 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-raised hover:text-ink max-md:size-10 max-md:bg-raised pointer-coarse:size-11"
-                  onClick={() => {
-                    setAttachOpen((value) => !value)
-                    setLinkMode(false)
-                  }}
-                >
-                  <Icon name="plus" size={20} />
-                </button>
-                {attachOpen ? (
-                  <div role="menu" aria-label="Joindre" className="absolute bottom-full left-0 z-40 mb-2 w-60 rounded-card border border-line-strong bg-card p-1 shadow-[var(--shadow-popover)]">
-                    {linkMode ? (
-                      <div className="flex items-center gap-1 p-1">
-                        <input
-                          autoFocus
-                          type="url"
-                          aria-label="Adresse du lien"
-                          placeholder="https://…"
-                          value={linkDraft}
-                          onChange={(event) => setLinkDraft(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key !== 'Enter') return
-                            event.preventDefault()
-                            addLink()
-                          }}
-                          className="h-8 min-w-0 flex-1 rounded-sm border border-line bg-canvas px-2 text-xs text-ink outline-none focus:border-accent"
-                        />
-                        <button type="button" className={`${SBTN_PRIMARY} h-8 px-2 text-xs`} onClick={addLink}>
-                          Ajouter
-                        </button>
-                      </div>
-                    ) : (
-                      [
-                        { label: 'Image', icon: 'image' as const, kind: 'image' as const },
-                        { label: 'Fichier', icon: 'file' as const, kind: 'file' as const },
-                        { label: 'Lien externe', icon: 'external' as const, kind: 'link' as const },
-                      ].map((entry) => (
-                        <button
-                          key={entry.label}
-                          type="button"
-                          role="menuitem"
-                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-ink-muted hover:bg-accent/10 hover:text-ink pointer-coarse:min-h-11"
-                          onClick={() => {
-                            attachTo[entry.kind]()
-                            if (entry.label !== 'Lien externe') setAttachOpen(false)
-                          }}
-                        >
-                          <Icon name={entry.icon} size={14} />
-                          {entry.label}
-                        </button>
-                      ))
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          <textarea
-            ref={box}
-            aria-label={`Message à ${agent}`}
-            className="block max-h-[11.5rem] min-h-9 min-w-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[22px] text-ink outline-none placeholder:text-ink-faint disabled:opacity-60 md:text-[15px] max-md:order-1 max-md:min-w-0 max-md:basis-full"
-            rows={1}
-            disabled={!replyable}
-            placeholder={replyable ? (busy ? (mobile ? 'Ajouter une consigne…' : 'Ajouter une consigne : elle sera mise en file d’attente') : mobile ? 'Écrire un message…' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value)
-              setCursor(event.target.selectionStart)
-              setActive(0)
-              setClosedAt(null)
-            }}
-            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
-            onPaste={(event) => {
-              const pasted = [...event.clipboardData.files].filter(isImageFile)
-              if (pasted.length === 0) return
-              event.preventDefault()
-              attach(pasted)
-            }}
-            onKeyDown={(event) => {
-              if (menuKind && matchCount > 0) {
-                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                  event.preventDefault()
-                  setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : matchCount - 1)) % matchCount)
-                } else if (event.key === 'Enter' || event.key === 'Tab') {
-                  event.preventDefault()
-                  const picked = menuKind === 'slash' ? slashMatches[activeIndex]?.name : fileMatches[activeIndex]
-                  if (picked) pick(picked)
-                } else if (event.key === 'Escape' && activeTokenStart !== null) {
-                  event.preventDefault()
-                  setClosedAt(activeTokenStart)
-                }
-              } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && sendsOnEnter()) {
-                event.preventDefault()
-                event.currentTarget.form?.requestSubmit()
-              } else if (event.key === 'Escape' && busy) {
-                event.preventDefault()
-                onStop()
-              }
-            }}
-          />
-            <div className="ml-auto flex max-w-full min-w-0 items-center gap-1 pb-0.5 max-md:order-2 max-md:flex-1 max-md:pb-0">
-            {modelChoices.length > 0 ? (
+    <>
+      <Composer
+        draftKey={sessionId}
+        label={`Message à ${agent}`}
+        placeholder={replyable ? writePlaceholder : placeholderOf(status)}
+        disabled={!replyable}
+        commands={commands}
+        filesOwner={`/sessions/${encodeURIComponent(sessionId)}`}
+        busy={busy}
+        onStop={onStop}
+        onSend={send}
+        controls={
+          modelChoices.length > 0 ? (
               <div className="min-w-0 max-md:mr-auto">
               <ModelEffortPicker
                 choices={modelChoices}
@@ -579,25 +246,9 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
                 onChangeEffort={(level) => changeModel({ effort: level })}
               />
               </div>
-            ) : null}
-              {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
-            {stopping ? (
-              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11`} onClick={onStop}>
-                <Icon name="stop" size={16} className="fill-current" />
-              </button>
-            ) : (
-              <button
-                type="submit"
-                aria-label="Envoyer"
-                title="Envoyer"
-                className={`${SBTN_PRIMARY} size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11`}
-                disabled={!replyable || (text.trim() === '' && files.length === 0 && links.length === 0)}
-              >
-                <Icon name="arrowUp" size={16} />
-              </button>
-            )}
-            </div>
-          </div>
+          ) : null
+        }
+        footer={
           <div className={`flex flex-wrap items-center gap-1 border-t border-line px-2 py-1 ${mobile && !(replyable && canCompact) && !(model && !currentChoice) ? 'hidden' : ''}`}>
             <span className="flex min-w-0 items-center gap-2 px-1 text-xs text-ink-muted">
               {model && !currentChoice ? <span className="truncate">{model}</span> : null}
@@ -620,10 +271,10 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
               <span><kbd>@</kbd> fichiers</span>
             </span>
           </div>
-        </div>
-        <FeedbackLine feedback={reply.feedback} />
-      </div>
-    </form>
+        }
+      />
+      <FeedbackLine feedback={reply.feedback} />
+    </>
   )
 }
 
@@ -1090,7 +741,7 @@ export function SessionConversation({
       ) : (
         <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} {...subagentControls} />
       )}
-      <Composer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      <SessionComposer key={id} sessionId={id} status={session.status} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel

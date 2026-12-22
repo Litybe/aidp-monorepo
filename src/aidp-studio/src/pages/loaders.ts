@@ -14,6 +14,7 @@ export const PAGE_LOADERS = {
   '/terminals': IS_DESK ? () => import('./terminals/TerminalsPage') : () => Promise.reject(new Error('Terminaux : Desk uniquement')),
   '/dev': IS_DESK ? () => import('./dev/DevPage') : () => Promise.reject(new Error('Dev : Desk uniquement')),
   '/sessions': () => import('./sessions/SessionsPage'),
+  '/sessions/new': () => import('./sessions/NewSessionPage'),
   '/sessions/$id': () => import('./sessions/SessionPage'),
   '/search': () => import('./search/SearchPage'),
   '/unity': () => import('./unity/UnityPage'),

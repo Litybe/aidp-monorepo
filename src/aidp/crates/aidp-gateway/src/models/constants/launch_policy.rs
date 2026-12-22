@@ -15,3 +15,6 @@ pub const PROVIDERS_REFUSED: &str =
     "config.json providers or routing cannot be read, so this launch is refused; fix the file or name a built-in provider";
 /// Reason recorded for a provider the routing skipped because it refuses the launch.
 pub const ROUTING_REFUSED: &str = "refuses this launch";
+/// Refusal of a launch with images on a provider without the `images` capability.
+pub const IMAGES_UNSUPPORTED: &str =
+    "this provider takes text messages only: remove the image or pick another provider";
