@@ -1,3 +1,4 @@
+import { Button } from './ui/Button'
 import { useDispatcherBudget, useDispatcherState, type DispatcherState } from '../api/queries'
 import { Pill } from './ui/Pill'
 
@@ -38,8 +39,8 @@ export function DispatcherIndicator({ onClick, className = '' }: { onClick?: () 
   )
   if (!onClick) return pill
   return (
-    <button type="button" onClick={onClick} className="rounded-full" aria-label={`Dispatcher : ${label}`}>
+    <Button variant="bare" onClick={onClick} className="rounded-full" aria-label={`Dispatcher : ${label}`}>
       {pill}
-    </button>
+    </Button>
   )
 }

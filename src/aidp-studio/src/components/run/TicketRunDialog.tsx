@@ -1,3 +1,4 @@
+import { Select } from '../ui/Fields'
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -11,7 +12,7 @@ import { showToast } from '../../lib/toast'
 import { columnOf, routeOf, ticketNumber } from '../../pages/board/columns'
 import { useBudgetSettings } from '../../pages/budget/queries'
 import { useCatalogFlows, useCatalogTemplates, useRouting } from '../../pages/settings/queries'
-import { Buttons, Field, INPUT, StartError } from './fields'
+import { Buttons, Field, StartError } from './fields'
 import { Modal } from './Modal'
 
 
@@ -108,7 +109,7 @@ export default function TicketRunDialog({ ticket, onClose }: { ticket: Ticket; o
         </fieldset>
         {mode === 'flow' ? (
           <Field label="Flow" required>
-            <select className={INPUT} value={flow} onChange={(event) => setFlowChoice(event.target.value)}>
+            <Select value={flow} onChange={(event) => setFlowChoice(event.target.value)}>
               <option value="">— choisir —</option>
               {testFlows.length === 0
                 ? flows.map((entry) => (
@@ -130,24 +131,24 @@ export default function TicketRunDialog({ ticket, onClose }: { ticket: Ticket; o
                       ))}
                     </optgroup>,
                   ]}
-            </select>
+            </Select>
           </Field>
         ) : (
           <Field label="Pipeline" required>
-            <select className={INPUT} value={template} onChange={(event) => setTemplateChoice(event.target.value)}>
+            <Select value={template} onChange={(event) => setTemplateChoice(event.target.value)}>
               {templates.map((entry) => (
                 <option key={entry.id} value={entry.id}>
                   {entry.name ?? entry.id}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
         )}
         <Field label="Track">
-          <select className={INPUT} value={track} onChange={(event) => setTrack(event.target.value as 'standard' | 'bug')}>
+          <Select value={track} onChange={(event) => setTrack(event.target.value as 'standard' | 'bug')}>
             <option value="standard">standard</option>
             <option value="bug">bug</option>
-          </select>
+          </Select>
         </Field>
         <div className="space-y-1">
           <label className="flex items-center gap-2 text-xs text-ink-soft">

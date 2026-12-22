@@ -1,4 +1,4 @@
-import { BUTTON, SBTN_ICON } from './ui/classes'
+import { Button } from './ui/Button'
 import { Icon } from './ui/Icon'
 import { useDictation } from './useDictation'
 
@@ -8,16 +8,16 @@ export function DictationButton({ onAppend, compact = false }: { onAppend: (text
   if (!supported) return null
   return (
     <>
-      <button
-        type="button"
+      <Button
+        variant={compact ? 'icon' : 'secondary'}
         aria-label="Dicter"
         aria-pressed={recording}
         title="Dicter"
-        className={`${compact ? `${SBTN_ICON} max-md:size-10 max-md:rounded-full max-md:bg-raised` : `${BUTTON} size-11 shrink-0 px-0`} ${recording ? 'animate-pulse border-rose-500 text-rose-400' : ''}`}
+        className={`${compact ? 'max-md:size-10 max-md:rounded-full max-md:bg-raised' : 'size-11 shrink-0 px-0'} ${recording ? 'animate-pulse border-rose-500 text-rose-400' : ''}`}
         onClick={toggle}
       >
         <Icon name={recording ? 'stop' : 'mic'} size={compact ? 16 : 20} />
-      </button>
+      </Button>
       {interim || error ? (
         <span className={`basis-full text-xs ${error ? 'text-amber-300' : 'text-ink-faint'}`} role="status">
           {error ?? interim}

@@ -1,8 +1,9 @@
+import { Button } from '../ui/Button'
 import type { ReactNode } from 'react'
 import { ApiValidationError } from '../../api/send'
 import { ApiError } from '../../api/client'
 import { isMissing } from '../../api/send'
-import { BUTTON, BUTTON_PRIMARY, INPUT as BASE_INPUT } from '../ui/classes'
+import { INPUT as BASE_INPUT } from '../ui/classes'
 
 export const INPUT = `${BASE_INPUT} w-full text-xs`
 
@@ -40,12 +41,12 @@ export function StartError({ error }: { error: unknown }) {
 export function Buttons({ pending, submitLabel, onCancel, disabled }: { pending: boolean; submitLabel: string; onCancel: () => void; disabled?: boolean }) {
   return (
     <div className="flex justify-end gap-2 pt-1">
-      <button type="button" className={BUTTON} onClick={onCancel}>
+      <Button onClick={onCancel}>
         Annuler
-      </button>
-      <button type="submit" disabled={pending || disabled} className={BUTTON_PRIMARY}>
+      </Button>
+      <Button type="submit" disabled={pending || disabled} variant="primary">
         {pending ? 'Envoi…' : submitLabel}
-      </button>
+      </Button>
     </div>
   )
 }
