@@ -2,12 +2,13 @@
 """Suivi quasi automatique des nouveaux modèles Claude et Gemini (Hermes + AIDP).
 
 Sous-commandes :
-    check   (défaut) Détecte les remplacements ; stdout vide si rien de nouveau (cron silencieux).
+    check   (défaut) Met à jour les prix depuis le cache puis détecte les remplacements ; stdout vide si rien de nouveau.
     apply   [--map ancien=nouveau ...] [--dry-run] [--skip-test] Teste puis applique.
     ignore  Marque la proposition courante comme ignorée.
     install Copie le script dans %LOCALAPPDATA%/hermes/scripts/ et crée le cron quotidien.
     init-prices  Initialise ~/.aidp/model-prices.json depuis l'asset et pose AIDP_MODEL_PRICES.
 
+Les familles Claude sont lues depuis le champ `family` du cache (avec repli sur claude-<famille>-<maj>[-<min>]).
 Stdlib Python (+ PyYAML déjà présent dans l'env Hermes pour lire/valider config.yaml).
 Écriture config.yaml via `hermes config set <clé> <json>` sur la valeur entière.
 """
@@ -27,7 +28,7 @@ from pathlib import Path
 HIDDEN = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 EFFORTS = ("low", "medium", "high", "xhigh")
 EFFORT_RE = re.compile(rf"^(.+)-({'|'.join(EFFORTS)})$")
-CLAUDE_RE = re.compile(r"^claude-(haiku|sonnet|opus)-(\d+)(?:-(\d+))?$")
+CLAUDE_RE = re.compile(r"^claude-([a-z]+)-(\d+)(?:-(\d+))?$")
 GEMINI_VER_RE = re.compile(r"^gemini-(\d+)(?:\.(\d+))?-([a-z]+)$")
 GEMINI_CODE_RE = re.compile(r"^gemini-([a-z]+)$")
 GEMINI_SKIP_RE = re.compile(r"(orchestrator|embedding|image|tts|live|translate|preview|latest|robotics)")
@@ -122,14 +123,22 @@ def split_effort(model_id: str) -> tuple[str, str]:
     return model_id, ""
 
 
-def parse_claude(model_id: str) -> tuple[str, tuple[int, int]] | None:
+def parse_claude(
+    model_id: str,
+    cache_models: dict[str, dict] | None = None,
+) -> tuple[str, tuple[int, int]] | None:
     base, _ = split_effort(model_id)
     m = CLAUDE_RE.match(base)
     if not m:
         return None
     major = int(m.group(2))
     minor = int(m.group(3)) if m.group(3) is not None else 0
-    return m.group(1), (major, minor)
+    fam = m.group(1)
+    if cache_models:
+        raw_fam = (cache_models.get(base) or {}).get("family")
+        if isinstance(raw_fam, str) and raw_fam.strip():
+            fam = raw_fam.strip().lower().removeprefix("claude-")
+    return fam, (major, minor)
 
 
 def parse_gemini(model_id: str) -> tuple[str, tuple[int, int] | None] | None:
@@ -162,18 +171,22 @@ def infer_provider(model_id: str, explicit: str | None = None) -> str:
     return ""
 
 
-def tier_key_for(model_id: str) -> str:
+def tier_key_for(model_id: str, cache_models: dict[str, dict] | None = None) -> str:
     base, _ = split_effort(model_id)
-    c = parse_claude(base)
+    c = parse_claude(base, cache_models)
     if c:
         fam, (maj, mn) = c
         return f"{fam}-{maj}-{mn}" if base.count("-") >= 3 or mn else f"{fam}-{maj}"
     return base
 
 
-def model_label(model_id: str, agy_labels: dict[str, str]) -> str:
+def model_label(
+    model_id: str,
+    agy_labels: dict[str, str],
+    cache_models: dict[str, dict] | None = None,
+) -> str:
     base, _ = split_effort(model_id)
-    c = parse_claude(base)
+    c = parse_claude(base, cache_models)
     if c:
         fam, (maj, mn) = c
         ver = f"{maj}.{mn}" if mn else f"{maj}"
@@ -325,7 +338,7 @@ def collect_refs(cfg_yaml: dict, aidp_cfg: dict) -> list[dict]:
 
 
 def find_best_claude(cur_id: str, anthropic_models: dict[str, dict], agy_ids: set[str] | None = None) -> str | None:
-    parsed = parse_claude(cur_id)
+    parsed = parse_claude(cur_id, anthropic_models)
     if not parsed:
         return None
     cur_fam, cur_ver = parsed
@@ -333,7 +346,7 @@ def find_best_claude(cur_id: str, anthropic_models: dict[str, dict], agy_ids: se
     best: tuple[tuple[int, int], str] | None = None
     candidates = agy_ids if agy_ids is not None else set(anthropic_models.keys())
     for cand_id in candidates:
-        cp = parse_claude(cand_id)
+        cp = parse_claude(cand_id, anthropic_models)
         if not cp:
             continue
         fam, ver = cp
@@ -418,7 +431,7 @@ def detect_proposals(
             new_id = find_best_gemini(old_id, agy_ids)
         if not new_id or new_id == old_id:
             continue
-        cache_src = anthropic_models if parse_claude(new_id) else google_models
+        cache_src = anthropic_models if parse_claude(new_id, anthropic_models) else google_models
         mk = (old_id, new_id, provider)
         if mk not in merged:
             merged[mk] = {
@@ -465,7 +478,7 @@ def detect_proposals(
         for series, base in sorted(seen_series.items())
     ]
     for item in replacements:
-        cache_src = anthropic_models if parse_claude(item["new"]) else google_models
+        cache_src = anthropic_models if parse_claude(item["new"], anthropic_models) else google_models
         item["old_price_data"] = _price_dict(item["old"], cache_src)
         item["new_price_data"] = _price_dict(item["new"], cache_src)
     return replacements, new_codenames
@@ -542,10 +555,12 @@ def build_prices_data(
         tiers[k] = v
     prev_tiers = json.dumps(tiers, sort_keys=True)
     missing: list[str] = []
+    missing_cache_read: list[str] = []
+    missing_cache_write: list[str] = []
     for mid in model_ids:
-        tkey = tier_key_for(mid)
+        tkey = tier_key_for(mid, anthropic_models)
         base_id, _ = split_effort(mid)
-        is_claude = parse_claude(base_id) is not None
+        is_claude = base_id.startswith("claude-") or base_id in anthropic_models
         src = anthropic_models if is_claude else google_models
         entry = src.get(base_id)
         cost = (entry or {}).get("cost") or {}
@@ -561,7 +576,7 @@ def build_prices_data(
             cache_read = float(prev_row["cache_read"])
         else:
             cache_read = 0.0
-            print(f"[model_bump] cache_read absent pour {mid}, mis à 0", file=sys.stderr)
+            missing_cache_read.append(mid)
         if "cache_write" in cost:
             cache_write_5m = float(cost["cache_write"])
         elif "cache_write_5m" in prev_row:
@@ -570,14 +585,27 @@ def build_prices_data(
             cache_write_5m = round(inp * 1.25, 6)
         else:
             cache_write_5m = 0.0
-            print(f"[model_bump] cache_write absent pour {mid}, mis à 0", file=sys.stderr)
+            missing_cache_write.append(mid)
+        if is_claude:
+            cache_write_1h = round(inp * 2.0, 6)
+        elif "cache_write_1h" in prev_row:
+            cache_write_1h = float(prev_row["cache_write_1h"])
+        else:
+            cache_write_1h = 0.0
         tiers[tkey] = {
             "input": inp,
             "output": out,
             "cache_write_5m": cache_write_5m,
-            "cache_write_1h": round(inp * 2.0, 6),
+            "cache_write_1h": cache_write_1h,
             "cache_read": cache_read,
         }
+    if missing_cache_read or missing_cache_write:
+        parts = []
+        if missing_cache_read:
+            parts.append(f"cache_read: {', '.join(missing_cache_read)}")
+        if missing_cache_write:
+            parts.append(f"cache_write: {', '.join(missing_cache_write)}")
+        print(f"[model_bump] champs de cache absents (mis à 0) — {' ; '.join(parts)}", file=sys.stderr)
     today = dt.date.today().isoformat()
     prev_ver = str(existing.get("pricing_version") or base.get("pricing_version") or "")
     changed = (json.dumps(tiers, sort_keys=True) != prev_tiers) or (not user_path.is_file())
@@ -611,6 +639,48 @@ def set_user_env_if_missing(name: str, value: str) -> bool:
         return False
     res = subprocess.run(["setx", name, value], capture_output=True, text=True, encoding="utf-8", errors="replace", **HIDDEN)
     return res.returncode == 0
+
+
+def ensure_prices_env(prices_path: Path, stream=None) -> None:
+    value = str(prices_path).replace("\\", "/")
+    if set_user_env_if_missing("AIDP_MODEL_PRICES", value):
+        print(f"[model_bump] AIDP_MODEL_PRICES posée -> {value}", file=stream or sys.stdout)
+
+
+def sync_prices_from_cache(
+    paths: dict[str, Path],
+    anthropic_models: dict[str, dict],
+    google_models: dict[str, dict],
+) -> None:
+    cache_path = paths["models_cache"]
+    if not cache_path.is_file():
+        print(f"[model_bump] cache absent, prix non mis à jour : {cache_path}", file=sys.stderr)
+        return
+    if not anthropic_models and not google_models:
+        print(f"[model_bump] cache vide, prix non mis à jour : {cache_path}", file=sys.stderr)
+        return
+    priced_ids = sorted({
+        mid
+        for prefix, src in (("claude-", anthropic_models), ("gemini-", google_models))
+        for mid, entry in src.items()
+        if mid.startswith(prefix)
+        and isinstance(entry, dict)
+        and isinstance(entry.get("cost"), dict)
+        and "input" in entry["cost"]
+        and "output" in entry["cost"]
+    })
+    if not priced_ids:
+        print(f"[model_bump] aucun prix Claude/Gemini dans le cache : {cache_path}", file=sys.stderr)
+        return
+    try:
+        prices_data, _missing, changed = build_prices_data(
+            paths["asset_prices"], paths["aidp_prices"], priced_ids, anthropic_models, google_models
+        )
+        if changed:
+            _write_json(paths["aidp_prices"], prices_data)
+        ensure_prices_env(paths["aidp_prices"], stream=sys.stderr)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        print(f"[model_bump] erreur mise à jour prix (détection poursuivie) : {exc}", file=sys.stderr)
 
 
 def rewrite_hermes_keys(cfg_yaml: dict, mapping: dict[tuple[str, str], str]) -> dict[str, object]:
@@ -785,7 +855,13 @@ def cmd_check(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     cfg_yaml = _load_yaml(paths["config_yaml"]) if paths["config_yaml"].is_file() else {}
     aidp_cfg = _load_json(paths["aidp_config"], default={})
-    anthropic, google = load_cache_models(paths["models_cache"])
+    try:
+        anthropic, google = load_cache_models(paths["models_cache"])
+    except (OSError, ValueError) as exc:
+        print(f"[model_bump] cache illisible, prix non mis à jour : {exc}", file=sys.stderr)
+        anthropic, google = {}, {}
+    else:
+        sync_prices_from_cache(paths, anthropic, google)
     agy_models = fetch_agy_models()
     replacements, codenames = detect_proposals(cfg_yaml, aidp_cfg, anthropic, google, agy_models)
     if not replacements and not codenames:
@@ -927,8 +1003,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
         _update_proposal_status(paths["proposal_file"], STATUS_FAILED, str(exc))
         return 1
 
-    if set_user_env_if_missing("AIDP_MODEL_PRICES", str(paths["aidp_prices"]).replace("\\", "/")):
-        print(f"[model_bump] AIDP_MODEL_PRICES posée -> {paths['aidp_prices']}")
+    ensure_prices_env(paths["aidp_prices"])
 
     if paths["state_file"].is_file():
         paths["state_file"].unlink(missing_ok=True)
@@ -958,9 +1033,7 @@ def cmd_init_prices(_args: argparse.Namespace) -> int:
         print(f"Déjà présent : {paths['aidp_prices']}")
     for m in missing:
         print(f"[model_bump] prix absent : {m}", file=sys.stderr)
-    set_ok = set_user_env_if_missing("AIDP_MODEL_PRICES", str(paths["aidp_prices"]).replace("\\", "/"))
-    if set_ok:
-        print(f"Variable utilisateur AIDP_MODEL_PRICES posée -> {str(paths['aidp_prices']).replace(chr(92), '/')}")
+    ensure_prices_env(paths["aidp_prices"])
     return 0
 
 

@@ -76,9 +76,9 @@ Autres variables : `AIDP_LEARN_PROFILE` (`aidp-ro`), `AIDP_LEARN_REASONING` (`me
 
 ## Suivi des modèles `model_bump.py`
 
-Détecte les nouveaux modèles Claude (`models_dev_cache.json` `anthropic`) et Gemini (`D:/DevTools/agy/agy models` + dates `google`). Les noms de code Gemini (`helium`, `neon`, ...) n'ont pas d'ordre : seul un numéro de version supérieur sur la même série est proposé automatiquement ; tout nouveau nom de code est signalé une fois (`nouveau, à choisir avec --map`).
+Détecte les nouveaux modèles Claude (`models_dev_cache.json` `anthropic`, familles lues depuis le champ `family` du cache avec repli sur `claude-<famille>-<maj>[-<min>]`) et Gemini (`D:/DevTools/agy/agy models` + dates `google`). Les noms de code Gemini (`helium`, `neon`, ...) n'ont pas d'ordre : seul un numéro de version supérieur sur la même série est proposé automatiquement ; tout nouveau nom de code est signalé une fois (`nouveau, à choisir avec --map`).
 
-- `python skill/hermes/model_bump.py check` : affiche le diff (ancien → nouveau, cibles, prix in/out). Stdout vide si rien de nouveau (mode cron silencieux).
+- `python skill/hermes/model_bump.py check` : met à jour `~/.aidp/model-prices.json` (et pose `AIDP_MODEL_PRICES` si absente) depuis les modèles Claude/Gemini du cache ayant `cost.input`/`cost.output`, sans toucher `config.yaml` ni `~/.aidp/config.json`, puis affiche le diff (ancien → nouveau, cibles, prix in/out). Stdout vide si rien de nouveau (mode cron silencieux).
 - `python skill/hermes/model_bump.py apply [--map ancien=nouveau]` : teste chaque nouveau modèle via `hermes chat --oneshot`, sauvegarde, met à jour `config.yaml` (via `hermes config set`), `~/.aidp/config.json` (pour `hermes-agy` : IDs confirmés par `agy models`) et `~/.aidp/model-prices.json` (plus `AIDP_MODEL_PRICES` si absente).
 - `python skill/hermes/model_bump.py install` : copie dans `%LOCALAPPDATA%/hermes/scripts/` et crée le cron quotidien `--no-agent` (idempotent).
 - `python skill/hermes/model_bump.py init-prices` : initialise `~/.aidp/model-prices.json` depuis l'asset et pose `AIDP_MODEL_PRICES`.

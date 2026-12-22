@@ -325,13 +325,92 @@ class ModelBumpTests(unittest.TestCase):
         self.assertEqual(s58["cache_read"], 0.0)
         g4 = data["tiers"]["gemini-4-flash"]
         self.assertEqual(g4["cache_write_5m"], 0.0)
+        self.assertEqual(g4["cache_write_1h"], 0.0)
         self.assertEqual(g4["cache_read"], 0.0)
         stderr = err.getvalue()
+        lines = [line for line in stderr.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
         self.assertNotIn("claude-sonnet-5-6", stderr)
-        self.assertIn("cache_read absent pour claude-sonnet-5-8", stderr)
-        self.assertNotIn("cache_write absent pour claude-sonnet-5-8", stderr)
-        self.assertIn("cache_read absent pour gemini-4-flash", stderr)
-        self.assertIn("cache_write absent pour gemini-4-flash", stderr)
+        self.assertIn("cache_read: claude-sonnet-5-8, gemini-4-flash", stderr)
+        self.assertIn("cache_write: gemini-4-flash", stderr)
+        self.assertNotIn("cache_write: claude-sonnet-5-8", stderr)
+
+    def test_claude_families_fable_unknown_and_dated_ids(self):
+        anthropic = {
+            "claude-fable-5-1": {"family": "claude-fable", "release_date": "2026-10-01"},
+            "claude-fable-5-2": {"family": "claude-fable", "release_date": "2026-12-01"},
+            "claude-nova-1-0": {"family": "claude-nova", "release_date": "2026-11-01"},
+            "claude-nova-1-1": {"family": "claude-nova", "release_date": "2026-12-10"},
+            "claude-haiku-4-5": {"family": "claude-haiku", "release_date": "2025-10-01"},
+            "claude-haiku-4-5-20251001": {"family": "claude-haiku", "release_date": "2025-10-02"},
+        }
+        self.assertEqual(mb.find_best_claude("claude-fable-5-1", anthropic), "claude-fable-5-2")
+        self.assertEqual(mb.find_best_claude("claude-nova-1-0", anthropic), "claude-nova-1-1")
+        self.assertEqual(mb.parse_claude("claude-zephyr-2-3"), ("zephyr", (2, 3)))
+        self.assertIsNone(mb.find_best_claude("claude-haiku-4-5", anthropic))
+        self.assertIsNone(mb.parse_claude("claude-haiku-4-5-20251001", anthropic))
+
+    def test_check_updates_prices_without_touching_configs_and_is_idempotent(self):
+        yaml_before = (self.root / "hermes" / "config.yaml").read_text(encoding="utf-8")
+        aidp_before = (self.root / ".aidp" / "config.json").read_text(encoding="utf-8")
+        prices_path = self.root / ".aidp" / "model-prices.json"
+        err1 = io.StringIO()
+        with contextlib.redirect_stderr(err1):
+            rc1, _ = self._run(["check"], sub_run=lambda *a, **kw: self.fail("subprocess.run called"))
+        self.assertEqual(rc1, 0)
+        self.assertTrue(prices_path.is_file())
+        self.assertEqual((self.root / "hermes" / "config.yaml").read_text(encoding="utf-8"), yaml_before)
+        self.assertEqual((self.root / ".aidp" / "config.json").read_text(encoding="utf-8"), aidp_before)
+        data1 = json.loads(prices_path.read_text(encoding="utf-8"))
+        self.assertIn("sonnet-5-7", data1["tiers"])
+        self.assertIn("gemini-4-neon", data1["tiers"])
+        self.assertEqual(data1["tiers"]["gemini-4-neon"]["cache_write_1h"], 0.0)
+        ver1 = data1["pricing_version"]
+
+        err2 = io.StringIO()
+        with contextlib.redirect_stderr(err2):
+            rc2, out2 = self._run(["check"], sub_run=lambda *a, **kw: self.fail("subprocess.run called"))
+        self.assertEqual(rc2, 0)
+        self.assertEqual(out2, "")
+        data2 = json.loads(prices_path.read_text(encoding="utf-8"))
+        self.assertEqual(data2["pricing_version"], ver1)
+
+    def test_check_missing_cache_writes_no_prices_and_warns(self):
+        (self.root / "hermes" / "models_dev_cache.json").unlink()
+        prices_path = self.root / ".aidp" / "model-prices.json"
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, _ = self._run(["check"], sub_run=lambda *a, **kw: self.fail("subprocess.run called"))
+        self.assertEqual(rc, 0)
+        self.assertFalse(prices_path.exists())
+        self.assertIn("cache absent", err.getvalue())
+
+    def test_check_price_write_failure_still_produces_proposal(self):
+        orig_write = mb._write_json
+
+        def fail_prices(path, data):
+            if Path(path).name == "model-prices.json":
+                raise OSError("read-only")
+            orig_write(path, data)
+
+        err = io.StringIO()
+        with mock.patch.object(mb, "_write_json", side_effect=fail_prices), contextlib.redirect_stderr(err):
+            rc, out = self._run(["check"], sub_run=lambda *a, **kw: self.fail("subprocess.run called"))
+        self.assertEqual(rc, 0)
+        self.assertIn("claude-sonnet-5-6 -> claude-sonnet-5-7", out)
+        self.assertIn("erreur mise à jour prix", err.getvalue())
+
+    def test_check_corrupted_prices_file_left_intact_and_produces_proposal(self):
+        prices_path = self.root / ".aidp" / "model-prices.json"
+        prices_path.parent.mkdir(parents=True, exist_ok=True)
+        prices_path.write_text("{broken", encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, out = self._run(["check"], sub_run=lambda *a, **kw: self.fail("subprocess.run called"))
+        self.assertEqual(rc, 0)
+        self.assertIn("claude-sonnet-5-6 -> claude-sonnet-5-7", out)
+        self.assertEqual(prices_path.read_text(encoding="utf-8"), "{broken")
+        self.assertIn("erreur mise à jour prix", err.getvalue())
 
 
 if __name__ == "__main__":
