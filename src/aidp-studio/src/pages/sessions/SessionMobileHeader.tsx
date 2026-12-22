@@ -6,6 +6,7 @@ import type { SessionInfo } from '../../api/types'
 import { ActionButton } from '../../components/ActionControls'
 import { Icon } from '../../components/ui/Icon'
 import { Popover } from '../../components/ui/Popover'
+import { endQuestion, isResumable, sessionTitle } from './sessionList'
 import { isCancellable, isLive } from './sessionState'
 import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateDot } from './SessionStatus'
 import { RenameSessionButton, SessionTitleInput } from './SessionTitleEditor'
@@ -49,7 +50,7 @@ export function SessionMobileHeader({
     setEditingFor(session.id)
     setEditing(false)
   }
-  const displayTitle = session.title || session.id
+  const displayTitle = sessionTitle(session)
   const hasBadges = Boolean(git?.branch || git?.ci || git?.pr) || (activity?.total ?? 0) > 0
   return (
     <header className="relative flex shrink-0 items-center gap-2 px-2 py-1.5">
@@ -108,7 +109,7 @@ export function SessionMobileHeader({
               <Icon name="panel" size={16} />
               Panneau
             </button>
-            {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
+            {!isLive(session.status) && isResumable(session) ? (
               <button
                 type="button"
                 role="menuitem"
@@ -129,7 +130,7 @@ export function SessionMobileHeader({
                   icon="power"
                   label="Terminer"
                   tone="quiet"
-                  confirm="Terminer cette session ?"
+                  confirm={endQuestion(session)}
                   disabled={cancelling || session.status === 'cancelling'}
                   onRun={() => {
                     onCancel()

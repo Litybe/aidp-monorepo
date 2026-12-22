@@ -156,7 +156,7 @@ use crate::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
 use crate::models::constants::launch_defaults::{
     PROVIDERS_CONFIG_INVALID, QUERY_PROVIDER, SEGMENT_LAUNCH_DEFAULTS,
 };
-use crate::models::constants::unified_sessions::{DEFAULT_LIMIT, QUERY_ORIGIN};
+use crate::models::constants::unified_sessions::{DEFAULT_LIMIT, ORIGIN_EXTERNAL, QUERY_ORIGIN};
 const QUERY_FILE: &str = "file";
 const QUERY_PR: &str = "pr";
 const QUERY_FROM: &str = "from";
@@ -796,14 +796,15 @@ fn cwd_in_registered_project(projects: &[Project], cwd: &str) -> bool {
 /// The sessions the lists show: hidden ones are dropped before truncating to `want`.
 fn visible_sessions(
     app: &App,
-    status: Option<SessionStatus>,
-    project_id: Option<&str>,
-    text: Option<&str>,
+    query: &crate::models::SessionQuery,
     want: usize,
 ) -> Vec<SessionRecord> {
     let mut fetch = want;
     loop {
-        let mut found = app.sessions.search(status, project_id, text, fetch);
+        let mut found = app.sessions.query(&crate::models::SessionQuery {
+            limit: Some(fetch),
+            ..query.clone()
+        });
         let fetched = found.len();
         found.retain(|record| {
             record.cwd.is_empty()
@@ -815,6 +816,30 @@ fn visible_sessions(
         }
         fetch = fetch.saturating_mul(2);
     }
+}
+
+/// The daemon rows of the merged list: the newest `want` of the asked origins, plus every live one.
+fn unified_records(app: &App, origin: Option<&str>, want: usize) -> Vec<SessionRecord> {
+    let origins = Some(crate::unified_sessions::daemon_origins(origin));
+    let mut records: Vec<SessionRecord> = Vec::new();
+    for status in [
+        None,
+        Some(SessionStatus::Running),
+        Some(SessionStatus::WaitingUser),
+        Some(SessionStatus::Idle),
+    ] {
+        let query = crate::models::SessionQuery {
+            status,
+            origins: origins.clone(),
+            ..Default::default()
+        };
+        for record in visible_sessions(app, &query, want) {
+            if !records.iter().any(|known| known.id == record.id) {
+                records.push(record);
+            }
+        }
+    }
+    records
 }
 
 /// Every interactive session the registered providers stored on this machine, per provider newest first.
@@ -2693,6 +2718,14 @@ fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
     let Some(parent) = app.sessions.get(id) else {
         return err(HTTP_NOT_FOUND, SESSION_NOT_FOUND);
     };
+    match app.sessions.start(resume_request(parent, body)) {
+        Ok(l) => Reply::Json(HTTP_OK, l.to_json()),
+        Err(e) => api_err(e),
+    }
+}
+
+/// The launch that resumes `parent` in the folder it worked in, for the same ticket.
+fn resume_request(parent: SessionRecord, body: &Value) -> StartRequest {
     let prompt = body["prompt"]
         .as_str()
         .filter(|p| !p.trim().is_empty())
@@ -2708,7 +2741,7 @@ fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
     let auto_close = body["autoClose"]
         .as_bool()
         .unwrap_or(origin.kind != ORIGIN_UI);
-    let req = StartRequest {
+    StartRequest {
         project_id: parent.project_id.clone(),
         engine: Some(ENGINE_PROMPT.to_string()),
         prompt: Some(prompt.to_string()),
@@ -2720,14 +2753,18 @@ fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
         ),
         model: parent.model.clone(),
         max_budget_usd: body["maxBudgetUsd"].as_f64().or(parent.max_budget_usd),
+        target: parent.target,
+        title: body["title"].as_str().map(str::to_string),
+        workspace: Some(crate::models::WorkspaceRequest {
+            kind: crate::models::enums::WorkspaceKind::Path,
+            ticket: None,
+            name: None,
+            path: Some(parent.cwd),
+        }),
         resume_from: Some(parent.id),
         origin: Some(origin),
         auto_close: Some(auto_close),
         ..Default::default()
-    };
-    match app.sessions.start(req) {
-        Ok(l) => Reply::Json(HTTP_OK, l.to_json()),
-        Err(e) => api_err(e),
     }
 }
 
@@ -3788,22 +3825,7 @@ fn route(
         }
         (Method::Get, ["sessions", "search"]) => {
             use crate::models::constants::session_search as ss;
-            let mut records = Vec::new();
-            for status in [
-                None,
-                Some(SessionStatus::Running),
-                Some(SessionStatus::WaitingUser),
-                Some(SessionStatus::Idle),
-            ] {
-                for record in visible_sessions(app, status, None, None, 200) {
-                    if !records
-                        .iter()
-                        .any(|known: &SessionRecord| known.id == record.id)
-                    {
-                        records.push(record);
-                    }
-                }
-            }
+            let records = unified_records(app, None, 200);
             let files =
                 match listed_external_sessions(&app.sessions, &app.vault_root, &app.state_dir) {
                     Ok(files) => files,
@@ -3849,31 +3871,21 @@ fn route(
             let want = Some(qn(QUERY_LIMIT, DEFAULT_LIMIT))
                 .filter(|n| *n > 0)
                 .unwrap_or(DEFAULT_LIMIT);
-            let mut records = Vec::new();
-            for status in [
-                None,
-                Some(SessionStatus::Running),
-                Some(SessionStatus::WaitingUser),
-                Some(SessionStatus::Idle),
-            ] {
-                for record in visible_sessions(app, status, None, None, want) {
-                    if !records
-                        .iter()
-                        .any(|known: &SessionRecord| known.id == record.id)
-                    {
-                        records.push(record);
-                    }
-                }
-            }
-            let files =
+            let origin = qs(QUERY_ORIGIN);
+            let records = unified_records(app, origin.as_deref(), want);
+            let transcripts = origin.as_deref().is_none_or(|kind| kind == ORIGIN_EXTERNAL);
+            let files = if transcripts {
                 match listed_external_sessions(&app.sessions, &app.vault_root, &app.state_dir) {
                     Ok(files) => files,
                     Err(error) => return Ok(api_err(error)),
-                };
+                }
+            } else {
+                Vec::new()
+            };
             let mut body = json!(crate::unified_sessions::merge(
                 files,
                 records,
-                qs(QUERY_ORIGIN).as_deref()
+                origin.as_deref()
             ));
             for row in body.as_array_mut().into_iter().flatten() {
                 let events = row["daemonId"]
@@ -3893,13 +3905,13 @@ fn route(
                         .ok_or_else(|| anyhow!("{UNKNOWN_SESSION_STATUS}: {text}"))
                 })
                 .transpose()?;
-            let found = visible_sessions(
-                app,
+            let query = crate::models::SessionQuery {
                 status,
-                qs(QUERY_PROJECT_ID).as_deref(),
-                qs(QUERY_TEXT).as_deref(),
-                want,
-            );
+                project_id: qs(QUERY_PROJECT_ID),
+                text: qs(QUERY_TEXT),
+                ..Default::default()
+            };
+            let found = visible_sessions(app, &query, want);
             let mut body = json!(found);
             for (value, record) in body.as_array_mut().into_iter().flatten().zip(&found) {
                 if record.status.is_live() {
@@ -4006,6 +4018,8 @@ fn route(
         }
         (Method::Post, ["sessions", id, "reply"]) => res_reply(app.sessions.reply(id, &body)),
         (Method::Post, ["sessions", id, "interrupt"]) => res_reply(app.sessions.interrupt(id)),
+        (Method::Post, ["sessions", id, "take-over"]) => res_reply(app.sessions.take_over(id)),
+        (Method::Post, ["sessions", id, "hand-back"]) => res_reply(app.sessions.hand_back(id)),
         (Method::Post, ["sessions", id, "cancel"]) => res_reply(app.sessions.cancel(id)),
         (Method::Post, ["sessions", id, "resume"]) => resume(app, id, &body),
         (Method::Post, ["sessions", id, "mode"]) => match app.sessions.get(id) {

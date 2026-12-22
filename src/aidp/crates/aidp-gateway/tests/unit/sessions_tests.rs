@@ -2753,3 +2753,23 @@ fn with_id_lock_drops_entry_after_panic() {
     assert_eq!(ran, 42);
     assert!(!lock(&manager.id_locks).contains_key("sess-panic"));
 }
+
+/// The limit applies after the origin filter: many runs never push the chats out of their list.
+#[test]
+fn the_origin_filter_applies_before_the_limit() {
+    let workspace = TempWorkspace::new("gateway-origin-filter");
+    let manager = manager_in(&workspace);
+    seed_many(&manager);
+    let mut chat = sample_record();
+    chat.id = "chat".to_string();
+    chat.started_at = "2026-01-01T00:00:00.000Z".to_string();
+    chat.origin = Origin::new("studio-chat");
+    crate::session_db::save(&manager.database, &chat).unwrap();
+    let found = manager.query(&SessionQuery {
+        origins: Some(vec!["studio-chat".to_string()]),
+        limit: Some(30),
+        ..SessionQuery::default()
+    });
+    let ids: Vec<&str> = found.iter().map(|record| record.id.as_str()).collect();
+    assert_eq!(ids, ["chat"]);
+}

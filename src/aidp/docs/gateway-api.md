@@ -877,9 +877,11 @@ plus the daemon sessions, as
 `origin` is `external` for a transcript, else the daemon origin kind; `daemonId` and `session` (the full `SessionRecord`)
 are set on daemon rows only; their `id` is the provider session id when known, else the daemon id. Paths are plain
 (no verbatim prefix). Query: `limit` (default 30) bounds the daemon rows: the newest `limit` plus every `running` and
-`waiting_user` one. `origin=`: absent keeps the transcripts and the `studio-chat` sessions that have a provider id and a
-folder and are not already a transcript (the Desk list); `origin=external` the transcripts only; any other kind
-(e.g. `studio-chat`) the daemon sessions of that kind, unfiltered.
+`waiting_user` one, after the `origin` filter. `gitBranch` (also set as `session.workspace.branch`) of a daemon row
+is the branch checked out now for a live session, else the one recorded at launch. `origin=`: absent keeps the transcripts and the `studio-chat` sessions that have a provider id and a
+folder and are not already a transcript (the Desk list); `origin=external` the transcripts only; any other
+comma-separated kinds (e.g. `studio-chat`, or `run,flow,pr-fix` for the automatic sessions) the daemon sessions of
+those kinds, unfiltered.
 
 ### `GET /api/sessions/:id`
 
@@ -909,6 +911,17 @@ written to the session. A reply with images is sent as a text block plus one ima
 
 Interrupts the current turn without ending the session (stream-json control request). `409` if not running.
 
+### `POST /api/sessions/:id/take-over`
+
+Hands a live automatic session (origin `run`, `flow` or `pr-fix`) to the user: the current turn is interrupted, unless
+the session is asking a question, and `autoClose` becomes `false`. The session stays open between turns and its run
+keeps waiting for it. `409` when it is not running, still starting, not automatic or already taken over.
+
+### `POST /api/sessions/:id/hand-back`
+
+Gives a taken over session back: `autoClose` becomes `true` again and the session ends, now when idle, else after its
+turn. Its run then checks the reply and goes on. `409` when it is not running or not taken over.
+
 ### `POST /api/sessions/:id/cancel`
 
 Kills the process tree and marks the session `cancelled`. `409` if not running.
@@ -929,8 +942,9 @@ accepted everywhere and stored legacy values keep loading. Records, events and C
 
 ### `POST /api/sessions/:id/resume`
 
-Starts a **new** session that resumes the given one's `providerSessionId`. Body:
-`{"prompt"?, "origin"?, "autoClose"?, "permissionMode"?, "maxBudgetUsd"?}` — every field optional;
+Starts a **new** session that resumes the given one's `providerSessionId`, in the same folder and for the same
+`target`. Body:
+`{"prompt"?, "title"?, "origin"?, "autoClose"?, "permissionMode"?, "maxBudgetUsd"?}` — every field optional;
 `prompt` defaults to `"Continue the pipeline from where it stopped."`. `404` if the parent session
 is unknown; `400` if `start()` fails for any other reason (e.g. the parent never produced a
 `providerSessionId`).
