@@ -160,6 +160,23 @@ namespace Aidp.Playtest.Tests
         }
 
         [UnityTest]
+        public IEnumerator CaptureWritesAnImageEvenWithoutAWindow()
+        {
+            var camera = new UnityEngine.GameObject("pm-camera", typeof(UnityEngine.Camera)) { tag = "MainCamera" };
+            try
+            {
+                var result = new PlaytestResult("pm-capture");
+                yield return Play("{\"id\":\"pm-capture\",\"steps\":[{\"capture\":\"shot\"}]}", result);
+                Assert.IsNull(result.Error);
+                Assert.AreEqual(1, result.Captures.Count, string.Join("\n", result.Log));
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(camera);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator SpawnOfAMissingPrefabIsAnError()
         {
             var result = new PlaytestResult("pm-spawn-ko");

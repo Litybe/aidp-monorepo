@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Verification Unity en batchmode sur un projet permanent par lane (dev, bug).
 
-    unity_lane.py verify --lane dev|bug --source <checkout> [--ref R] [--tests none|EditMode|PlayMode|all] [--filter "A;B"] [--timeout 1800]
+    unity_lane.py verify --lane dev|bug --source <checkout> [--ref R] [--tests none|EditMode|PlayMode|all] [--filter "A;B"] [--timeout 1800] [--film]
     unity_lane.py baseline --lane dev|bug [--ref origin/main]
     unity_lane.py editor-log --path <projectRoot>/Logs/Editor.log [--max 20]   # erreurs compile/shader/import en JSON plafonne
+
+--film (PlayMode) : filme chaque scenario joue ; `films` donne une planche de 6 images et un GIF par scenario.
 
 Un JSON sur stdout. Code 0 ok, 1 pas ok, 2 erreur d'infrastructure (verrou, Unity ou projet absent, git).
 Lane dev/bug : AIDP_UNITY_LANE_DEV / AIDP_UNITY_LANE_BUG. Jamais le projet de la lane test. Library et paquets ignores
@@ -27,6 +29,7 @@ OUT_DIR = "W:/aidp-cache/unity-lane"
 BASELINE_DIR = "W:/aidp-cache/unity-baseline/PixelHood"
 STACK_MAX = 2000
 LOCK_WAIT = 900
+FILM_ENV = "AIDP_PLAYTEST_FILM"
 ERR_RE = re.compile(r"^(?P<file>[^\r\n(]+)\((?P<line>\d+),\d+\): error (?P<code>CS\d+): (?P<msg>.*)$")
 MODES = {"none": [], "EditMode": ["EditMode"], "PlayMode": ["PlayMode"], "all": ["EditMode", "PlayMode"]}
 
@@ -223,7 +226,18 @@ def with_lock(fn):
 def verify(a):
     project = lane_project(a.lane)
     ref = a.ref or git(a.source, "rev-parse", "HEAD")
-    return apply_baseline(with_lock(lambda: verify_locked(a.lane, project, a.source, ref, MODES[a.tests], a.filter, a.timeout)), load_known())
+
+    def go():
+        if not a.film:
+            return verify_locked(a.lane, project, a.source, ref, MODES[a.tests], a.filter, a.timeout)
+        import playtest_film as film  # Pillow n'est requis que pour filmer
+        film.clear(project)
+        os.environ[FILM_ENV] = "1"
+        res = verify_locked(a.lane, project, a.source, ref, MODES[a.tests], a.filter, a.timeout)
+        res["films"] = film.collect(project, os.path.join(OUT_DIR, a.lane, "film"))
+        return res
+
+    return apply_baseline(with_lock(go), load_known())
 
 
 def baseline(a):
@@ -268,6 +282,7 @@ def main(argv=None):
         if name == "verify":
             p.add_argument("--source", required=True)
             p.add_argument("--filter")
+            p.add_argument("--film", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "editor-log":
         try:

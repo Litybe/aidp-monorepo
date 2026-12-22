@@ -61,7 +61,7 @@ def is_live(project):
 
 def pid_alive(pid):
     if os.name == "nt":
-        out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"], capture_output=True, text=True).stdout
+        out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"], capture_output=True, text=True, errors="replace").stdout
         return str(pid) in out
     try:
         os.kill(pid, 0)
