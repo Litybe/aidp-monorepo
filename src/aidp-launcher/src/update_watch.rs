@@ -7,6 +7,7 @@ use crate::graceful;
 use crate::jobs::{log, Msg, Tx};
 use crate::services::{Kind, Services};
 use crate::swap::{self, Undo};
+use aidp_api_types::{UpdateApplyFile, UpdateWhen};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -36,23 +37,6 @@ const SIZE_DIFFERS: &str = "taille différente du manifest";
 const SHA_DIFFERS: &str = "sha256 différent du manifest";
 const UNREADABLE_APPLY: &str = "apply.json illisible";
 const LAUNCHER_START_CHECK: Duration = Duration::from_secs(3);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum When {
-    Idle,
-    Now,
-}
-
-/// `updates/apply.json`, written by the daemon; `applying` is set here once the swap starts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ApplyFile {
-    pub version: String,
-    pub dir: String,
-    pub when: When,
-    #[serde(default)]
-    pub applying: bool,
-}
 
 #[derive(Serialize)]
 struct LastError<'a> {
@@ -90,15 +74,19 @@ impl Changes {
 
 /// A `now` request goes at once; an `idle` one waits for the daemon to say idle, or for the
 /// daemon process to be gone. A daemon that runs but does not answer is not idle: keep waiting.
-pub fn ready_to_apply(when: When, daemon: Option<&DaemonUpdate>, daemon_running: bool) -> bool {
-    when == When::Now || daemon.map_or(!daemon_running, |status| status.idle)
+pub fn ready_to_apply(
+    when: UpdateWhen,
+    daemon: Option<&DaemonUpdate>,
+    daemon_running: bool,
+) -> bool {
+    when == UpdateWhen::Now || daemon.map_or(!daemon_running, |status| status.idle)
 }
 
 pub fn updates_dir(cfg: &Config) -> PathBuf {
     Path::new(&cfg.gateway_dir).join(UPDATES_DIR)
 }
 
-pub fn read_apply(updates: &Path) -> Option<ApplyFile> {
+pub fn read_apply(updates: &Path) -> Option<UpdateApplyFile> {
     let text = std::fs::read_to_string(updates.join(APPLY_FILE)).ok()?;
     serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
 }
@@ -118,7 +106,7 @@ struct ManifestFile {
 
 /// The package folder of `apply`, only when it lies under `updates` and its manifest (version,
 /// safe relative paths, size and sha256 of every file) holds.
-pub fn checked_package(updates: &Path, apply: &ApplyFile) -> Result<PathBuf, String> {
+pub fn checked_package(updates: &Path, apply: &UpdateApplyFile) -> Result<PathBuf, String> {
     let root = updates.canonicalize().map_err(|error| error.to_string())?;
     let package = Path::new(&apply.dir)
         .canonicalize()
@@ -160,7 +148,7 @@ fn reject_apply(updates: &Path, version: &str, error: &str, tx: &Tx) {
     let _ = std::fs::remove_file(updates.join(APPLY_FILE));
 }
 
-fn write_apply(updates: &Path, apply: &ApplyFile) -> std::io::Result<()> {
+fn write_apply(updates: &Path, apply: &UpdateApplyFile) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(apply).map_err(std::io::Error::other)?;
     let temp = updates.join(format!("{APPLY_FILE}.tmp"));
     std::fs::write(&temp, text)?;
@@ -297,7 +285,7 @@ fn run_apply(
     cfg: &Config,
     svc: &impl Control,
     tx: &Tx,
-    apply: &ApplyFile,
+    apply: &UpdateApplyFile,
     package: &Path,
     healthy: impl Fn() -> bool,
 ) {
@@ -465,15 +453,19 @@ mod tests {
 
     #[test]
     fn now_goes_at_once_idle_waits_for_an_idle_daemon() {
-        assert!(ready_to_apply(When::Now, Some(&daemon(false)), true));
-        assert!(!ready_to_apply(When::Idle, Some(&daemon(false)), true));
-        assert!(ready_to_apply(When::Idle, Some(&daemon(true)), true));
-        assert!(ready_to_apply(When::Idle, None, false));
+        assert!(ready_to_apply(UpdateWhen::Now, Some(&daemon(false)), true));
+        assert!(!ready_to_apply(
+            UpdateWhen::Idle,
+            Some(&daemon(false)),
+            true
+        ));
+        assert!(ready_to_apply(UpdateWhen::Idle, Some(&daemon(true)), true));
+        assert!(ready_to_apply(UpdateWhen::Idle, None, false));
     }
 
     #[test]
     fn idle_keeps_waiting_for_a_running_daemon_that_does_not_answer() {
-        assert!(!ready_to_apply(When::Idle, None, true));
+        assert!(!ready_to_apply(UpdateWhen::Idle, None, true));
     }
 
     const FILE_BODY: &[u8] = b"binary";
@@ -490,11 +482,11 @@ mod tests {
         dir
     }
 
-    fn request(dir: &Path, version: &str) -> ApplyFile {
-        ApplyFile {
+    fn request(dir: &Path, version: &str) -> UpdateApplyFile {
+        UpdateApplyFile {
             version: version.into(),
             dir: dir.display().to_string(),
-            when: When::Now,
+            when: UpdateWhen::Now,
             applying: false,
         }
     }
@@ -569,8 +561,8 @@ mod tests {
     #[test]
     fn apply_file_round_trips_the_daemon_format() {
         let text = r#"{"version":"9.9.9","dir":"D:\\x","when":"idle"}"#;
-        let apply: ApplyFile = serde_json::from_str(text).unwrap();
-        assert_eq!(apply.when, When::Idle);
+        let apply: UpdateApplyFile = serde_json::from_str(text).unwrap();
+        assert_eq!(apply.when, UpdateWhen::Idle);
         assert!(!apply.applying);
     }
 
@@ -606,10 +598,10 @@ mod tests {
     fn apply_file_written_here_is_read_back() {
         let dir = std::env::temp_dir().join(format!("aidp-apply-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let apply = ApplyFile {
+        let apply = UpdateApplyFile {
             version: "9.9.9".into(),
             dir: "x".into(),
-            when: When::Now,
+            when: UpdateWhen::Now,
             applying: true,
         };
         write_apply(&dir, &apply).unwrap();

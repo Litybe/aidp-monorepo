@@ -27,4 +27,5 @@ pub mod subscription_quota;
 pub mod subscription_window;
 pub mod unity_console_entry;
 pub mod unity_console_response;
+pub mod update_apply_file;
 pub mod update_status;
