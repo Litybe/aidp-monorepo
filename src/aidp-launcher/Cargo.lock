@@ -37,9 +37,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aidp-api-types"
+version = "8.4.7"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "aidp-launcher"
 version = "8.4.7"
 dependencies = [
+ "aidp-api-types",
  "eframe",
  "egui",
  "libc",

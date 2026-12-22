@@ -3,12 +3,11 @@
 //! launcher applies it.
 
 use crate::models::constants::update::*;
-use crate::models::update_apply_file::UpdateApplyFile;
 use crate::models::update_apply_request::UpdateApplyRequest;
 use crate::models::update_last_error::UpdateLastError;
 use crate::models::update_manifest::UpdateManifest;
 use crate::update_source::ReleaseSource;
-use aidp_api_types::{UpdateState, UpdateStatus, UpdateWhen};
+use aidp_api_types::{UpdateApplyFile, UpdateState, UpdateStatus, UpdateWhen};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};

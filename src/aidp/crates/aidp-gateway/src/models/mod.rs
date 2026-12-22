@@ -187,7 +187,6 @@ pub mod ticket_terminal_response;
 pub mod ticket_transition_event;
 pub mod unified_session;
 pub mod unsettled_runs;
-pub mod update_apply_file;
 pub mod update_apply_request;
 pub mod update_branch_request;
 pub mod update_last_error;
