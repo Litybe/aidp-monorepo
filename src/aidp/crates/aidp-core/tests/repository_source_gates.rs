@@ -8,6 +8,7 @@
 //! - ureq: outbound HTTP never goes through a ureq free function
 //! - provider isolation: the gateway reaches the Claude provider crate only from an allowlist
 //! - agents leaf: `aidp-agents` depends on no other workspace crate but the serde-only `aidp-api-types`
+//! - http routes: `http.rs` gains no route, a new one goes in the module of its domain
 
 use regex::Regex;
 use std::fs;
@@ -35,6 +36,12 @@ const RULE_UREQ: &str = "ureq-free-functions";
 const RULE_PROVIDER_ISOLATION: &str = "provider-isolation";
 const RULE_PROVIDER_LITERALS: &str = "provider-literals";
 const RULE_AGENTS_LEAF: &str = "agents-leaf";
+const RULE_HTTP_ROUTES: &str = "http-routes";
+
+const HTTP_ROUTER: &str = "crates/aidp-gateway/src/http.rs";
+const HTTP_ROUTE_PATTERN: &str = r"Method::(?:Get|Post|Put|Delete|Patch),";
+/// Routes still matched in [`HTTP_ROUTER`]: lower it when some move to a domain module, never raise it.
+const HTTP_ROUTER_ROUTES: usize = 159;
 
 const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
 const WORKSPACE_CRATE_PREFIX: &str = "aidp-";
@@ -501,6 +508,28 @@ fn agents_leaf_rule(manifest: &str) -> Vec<String> {
         .collect()
 }
 
+/// [`HTTP_ROUTER`] matches exactly `expected` routes, so it can only shrink.
+fn http_routes_rule(sources: &[SourceFile], expected: usize) -> Vec<String> {
+    let route = Regex::new(HTTP_ROUTE_PATTERN).unwrap();
+    sources
+        .iter()
+        .filter(|source| source.relative == Path::new(HTTP_ROUTER))
+        .filter_map(|source| {
+            let production = source.content.split(TEST_MODULE_MARKER).next()?;
+            let found = route.find_iter(production).count();
+            let advice = match found.cmp(&expected) {
+                std::cmp::Ordering::Equal => return None,
+                std::cmp::Ordering::Greater => "add the route to the module of its domain",
+                std::cmp::Ordering::Less => "lower HTTP_ROUTER_ROUTES",
+            };
+            Some(violation_line(
+                RULE_HTTP_ROUTES,
+                format!("{HTTP_ROUTER}: {found} routes, {expected} expected: {advice}"),
+            ))
+        })
+        .collect()
+}
+
 #[test]
 fn repository_sources_respect_every_gate() {
     let root = workspace_root();
@@ -520,6 +549,7 @@ fn repository_sources_respect_every_gate() {
     violations.extend(agents_leaf_rule(
         &fs::read_to_string(root.join(AGENTS_MANIFEST)).unwrap_or_default(),
     ));
+    violations.extend(http_routes_rule(&sources, HTTP_ROUTER_ROUTES));
     assert!(
         violations.is_empty(),
         "repository source gates failed:\n{}",
@@ -675,6 +705,23 @@ fn provider_literals_rule_reports_a_neutral_file_outside_the_allowlist() {
             "[provider-literals] crates/aidp-flows/src/policy/parse.rs".to_string(),
         ]
     );
+}
+
+#[test]
+fn http_routes_rule_accepts_only_the_recorded_count() {
+    let router = [fake(
+        HTTP_ROUTER,
+        "(Method::Get, [\"a\"]) => x,
+(
+    Method::Post,
+    [\"b\"],
+) => y,
+#[cfg(test)]
+(Method::Get, z)",
+    )];
+    assert!(http_routes_rule(&router, 2).is_empty());
+    assert!(http_routes_rule(&router, 1)[0].contains("module of its domain"));
+    assert!(http_routes_rule(&router, 3)[0].contains("lower HTTP_ROUTER_ROUTES"));
 }
 
 #[test]
