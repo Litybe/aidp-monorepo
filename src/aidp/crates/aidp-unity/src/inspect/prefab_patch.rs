@@ -24,6 +24,7 @@ static TARGET_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// One field edit: `file_id` names a `--- !u!<class> &<file_id>` block, `property_path` a top-level
 /// key (`m_Name`), a vector axis (`m_LocalPosition.x`) or, on a `PrefabInstance`, an override path.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PrefabFieldPatch {
     pub file_id: String,
     pub property_path: String,
@@ -31,6 +32,7 @@ pub struct PrefabFieldPatch {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PrefabPatchResult {
     pub path: String,
     pub dry_run: bool,

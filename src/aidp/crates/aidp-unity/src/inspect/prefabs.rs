@@ -1,3 +1,4 @@
+use super::kinds::{PrefabFieldKind, PrefabGizmoKind};
 use super::sprites::SpriteResolver;
 use super::units::{
     file_id, flag, guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of, vec3,
@@ -41,6 +42,7 @@ const SKIPPED_FIELDS: [&str; 14] = [
 ];
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PrefabSummary {
     pub path: String,
     pub guid: String,
@@ -54,13 +56,19 @@ pub struct PrefabSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PrefabField {
     pub name: String,
-    pub kind: &'static str,
+    pub kind: PrefabFieldKind,
+    #[cfg_attr(
+        feature = "ts",
+        ts(type = "number | boolean | string | { x?: number; y?: number; z?: number }")
+    )]
     pub value: Json,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PrefabComponent {
     pub file_id: String,
     pub class_id: u32,
@@ -71,6 +79,7 @@ pub struct PrefabComponent {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PrefabNode {
     pub file_id: String,
     pub transform_file_id: Option<String>,
@@ -86,6 +95,7 @@ pub struct PrefabNode {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PrefabOverride {
     pub prefab_instance_id: String,
     pub target_file_id: String,
@@ -95,10 +105,11 @@ pub struct PrefabOverride {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PrefabGizmo2D {
     pub node_file_id: String,
     pub component_file_id: String,
-    pub kind: &'static str,
+    pub kind: PrefabGizmoKind,
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -115,6 +126,7 @@ pub struct PrefabGizmo2D {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PrefabDetail {
     pub path: String,
     pub guid: String,
@@ -136,11 +148,11 @@ fn load_docs(root: &Path, rel: &str) -> Result<Vec<Parsed>, UnityError> {
     Ok(split_docs(&text).iter().filter_map(parse_doc).collect())
 }
 
-fn scalar_json(value: &Value) -> Option<(&'static str, Json)> {
+fn scalar_json(value: &Value) -> Option<(PrefabFieldKind, Json)> {
     match value {
-        Value::Bool(b) => Some(("bool", json!(b))),
-        Value::Number(n) => Some(("number", json!(n))),
-        Value::String(s) => Some(("string", json!(s))),
+        Value::Bool(b) => Some((PrefabFieldKind::Bool, json!(b))),
+        Value::Number(n) => Some((PrefabFieldKind::Number, json!(n))),
+        Value::String(s) => Some((PrefabFieldKind::String, json!(s))),
         Value::Mapping(_) => {
             let axes = ["x", "y", "z"];
             let map = value.as_mapping()?;
@@ -148,7 +160,7 @@ fn scalar_json(value: &Value) -> Option<(&'static str, Json)> {
                 && map
                     .iter()
                     .all(|(k, v)| k.as_str().is_some_and(|k| axes.contains(&k)) && v.is_number());
-            numeric.then(|| ("vector", json!(value)))
+            numeric.then(|| (PrefabFieldKind::Vector, json!(value)))
         }
         _ => None,
     }
@@ -349,10 +361,10 @@ fn build_gizmos(
         let (pos, scale) = world_of(&by_id, &node.file_id);
         for component in &node.components {
             let kind = match component.class_id {
-                CLASS_SPRITE_RENDERER => "sprite",
-                CLASS_BOX => "box",
-                CLASS_CIRCLE => "circle",
-                CLASS_CAPSULE => "capsule",
+                CLASS_SPRITE_RENDERER => PrefabGizmoKind::Sprite,
+                CLASS_BOX => PrefabGizmoKind::Box,
+                CLASS_CIRCLE => PrefabGizmoKind::Circle,
+                CLASS_CAPSULE => PrefabGizmoKind::Capsule,
                 _ => continue,
             };
             let Some(doc) = docs.iter().find(|d| d.file_id == component.file_id) else {
@@ -364,10 +376,10 @@ fn build_gizmos(
             let radius = v.get("m_Radius").and_then(Value::as_f64).unwrap_or(0.0) as f32;
             let sprite = v
                 .get("m_Sprite")
-                .filter(|_| kind == "sprite")
+                .filter(|_| kind == PrefabGizmoKind::Sprite)
                 .and_then(|s| Some((guid_of(s)?, id_of(s.get("fileID")?)?)))
                 .and_then(|(guid, id)| resolver.resolve(root, index, &guid, &id));
-            let is_sprite = kind == "sprite";
+            let is_sprite = kind == PrefabGizmoKind::Sprite;
             gizmos.push(PrefabGizmo2D {
                 node_file_id: node.file_id.clone(),
                 component_file_id: component.file_id.clone(),
