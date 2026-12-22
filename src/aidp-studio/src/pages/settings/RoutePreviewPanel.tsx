@@ -1,5 +1,5 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextArea, TextInput } from '../../components/ui/Fields'
 import { tierLabel } from '../../api/types/settings'
 import { useState, type FormEvent } from 'react'
 import { PROVIDER_KINDS, PROVIDER_ROLES, type ProviderSettings } from '../../api/types/providers'
@@ -65,15 +65,15 @@ export function RoutePreviewPanel({ settings }: { settings: ProviderSettings }) 
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Template
-          <input className={FIELD} value={draft.template} onChange={(event) => set({ template: event.target.value })} />
+          <TextInput className={FIELD} value={draft.template} onChange={(event) => set({ template: event.target.value })} />
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Stage
-          <input className={FIELD} value={draft.stage} onChange={(event) => set({ stage: event.target.value })} />
+          <TextInput className={FIELD} value={draft.stage} onChange={(event) => set({ stage: event.target.value })} />
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-muted md:col-span-3">
           Prompt (optionnel)
-          <textarea className={`${FIELD} h-20`} value={draft.prompt} onChange={(event) => set({ prompt: event.target.value })} />
+          <TextArea className={`${FIELD} h-20`} value={draft.prompt} onChange={(event) => set({ prompt: event.target.value })} />
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3">

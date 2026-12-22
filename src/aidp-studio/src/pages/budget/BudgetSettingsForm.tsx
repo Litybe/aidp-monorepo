@@ -1,3 +1,4 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { INPUT as BASE_INPUT } from '../../components/ui/classes'
 import { useState, type FormEvent } from 'react'
@@ -94,7 +95,7 @@ export function BudgetSettingsForm({ settings }: { settings: BudgetSettings }) {
         {CEILING_KEYS.map((key) => (
           <label key={key} className="flex flex-wrap items-center gap-2">
             <span className="w-14 text-ink-soft">{key}</span>
-            <input
+            <TextInput
               className={INPUT}
               inputMode="decimal"
               value={ceilings[key]}
@@ -109,23 +110,23 @@ export function BudgetSettingsForm({ settings }: { settings: BudgetSettings }) {
         <legend className="mb-1 text-xs text-ink-muted">Crédits Pixellab</legend>
         <label className="flex flex-wrap items-center gap-2">
           <span className="w-40 text-ink-soft">Réserve minimale</span>
-          <input className={INPUT} inputMode="decimal" value={minReserve} onChange={(event) => setMinReserve(event.target.value)} aria-label="Réserve Pixellab" />
+          <TextInput className={INPUT} inputMode="decimal" value={minReserve} onChange={(event) => setMinReserve(event.target.value)} aria-label="Réserve Pixellab" />
           <Errors messages={errors('budget.pixellab.min_reserve')} />
         </label>
         <label className="flex flex-wrap items-center gap-2">
           <span className="w-40 text-ink-soft">Générations par issue</span>
-          <input className={INPUT} inputMode="numeric" value={generations} onChange={(event) => setGenerations(event.target.value)} aria-label="Générations Pixellab par issue" />
+          <TextInput className={INPUT} inputMode="numeric" value={generations} onChange={(event) => setGenerations(event.target.value)} aria-label="Générations Pixellab par issue" />
           <Errors messages={errors('budget.pixellab.per_ticket')} />
         </label>
       </fieldset>
       <label className="flex flex-wrap items-center gap-2">
         <span className="w-40 text-ink-soft">Places de dev</span>
-        <input className={INPUT} inputMode="numeric" value={slots} onChange={(event) => setSlots(event.target.value)} aria-label="Places de dev" />
+        <TextInput className={INPUT} inputMode="numeric" value={slots} onChange={(event) => setSlots(event.target.value)} aria-label="Places de dev" />
         <Errors messages={errors('dispatcher.slots')} />
       </label>
       <label className="flex flex-wrap items-center gap-2">
         <span className="w-40 text-ink-soft">Places de test</span>
-        <input
+        <TextInput
           className={INPUT}
           inputMode="numeric"
           value={testSlotsKnown ? testSlots : ''}
@@ -138,7 +139,7 @@ export function BudgetSettingsForm({ settings }: { settings: BudgetSettings }) {
       </label>
       <label className="flex flex-wrap items-center gap-2">
         <span className="w-40 text-ink-soft">Places de bug</span>
-        <input
+        <TextInput
           className={INPUT}
           inputMode="numeric"
           value={bugSlotsKnown ? bugSlots : ''}
@@ -159,11 +160,11 @@ export function BudgetSettingsForm({ settings }: { settings: BudgetSettings }) {
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1">
             De
-            <input className={INPUT} value={night.start} onChange={(event) => patchNight({ start: event.target.value })} aria-label="Début de nuit" placeholder="22:00" />
+            <TextInput className={INPUT} value={night.start} onChange={(event) => patchNight({ start: event.target.value })} aria-label="Début de nuit" placeholder="22:00" />
           </label>
           <label className="flex items-center gap-1">
             à
-            <input className={INPUT} value={night.end} onChange={(event) => patchNight({ end: event.target.value })} aria-label="Fin de nuit" placeholder="07:00" />
+            <TextInput className={INPUT} value={night.end} onChange={(event) => patchNight({ end: event.target.value })} aria-label="Fin de nuit" placeholder="07:00" />
           </label>
           <Errors messages={[...errors('dispatcher.night.start'), ...errors('dispatcher.night.end')]} />
         </div>
@@ -174,13 +175,13 @@ export function BudgetSettingsForm({ settings }: { settings: BudgetSettings }) {
         </label>
         <label className="flex flex-wrap items-center gap-2">
           Minutes qui comptent comme « juste après »
-          <input className={INPUT} inputMode="numeric" value={windowMinutes} onChange={(event) => setWindowMinutes(event.target.value)} aria-label="Minutes après reset" />
+          <TextInput className={INPUT} inputMode="numeric" value={windowMinutes} onChange={(event) => setWindowMinutes(event.target.value)} aria-label="Minutes après reset" />
           <Errors messages={errors('dispatcher.night.heavy_window_minutes')} />
         </label>
       </fieldset>
       <label className="flex flex-wrap items-center gap-2">
         Arrêt à
-        <input className={INPUT} inputMode="decimal" value={stop} onChange={(event) => setStop(event.target.value)} aria-label="Seuil 7 j" />
+        <TextInput className={INPUT} inputMode="decimal" value={stop} onChange={(event) => setStop(event.target.value)} aria-label="Seuil 7 j" />
         % de la fenêtre 7 j (vide = pas d’arrêt)
         <Errors messages={errors('dispatcher.stop_at_7d_percent')} />
       </label>

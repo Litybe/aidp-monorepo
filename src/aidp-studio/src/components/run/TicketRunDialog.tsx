@@ -7,7 +7,7 @@ import { useDispatcherPaused } from '../../api/queries'
 import { apiSend } from '../../api/send'
 import type { Ticket } from '../../api/types'
 import type { RoutingSettings } from '../../api/types/settings'
-import { formatTokens } from '../../lib/format'
+import { formatCount } from '../../lib/format'
 import { showToast } from '../../lib/toast'
 import { columnOf, routeOf, ticketNumber } from '../../pages/board/columns'
 import { useBudgetSettings } from '../../pages/budget/queries'
@@ -155,11 +155,11 @@ export default function TicketRunDialog({ ticket, onClose }: { ticket: Ticket; o
             <input type="checkbox" checked={force} onChange={(event) => setForceChoice(event.target.checked)} />
             Forcer
           </label>
-          {why ? <p className="text-xs text-amber-400">{why}</p> : null}
+          {why ? <p className="text-xs text-warn">{why}</p> : null}
         </div>
         {cap > 0 ? (
           <p className="text-xs text-ink-faint">
-            Plafond de la route {route} : {formatTokens(cap)} tokens par ticket.
+            Plafond de la route {route} : {formatCount(cap)} tokens par ticket.
           </p>
         ) : null}
         <StartError error={start.error} />

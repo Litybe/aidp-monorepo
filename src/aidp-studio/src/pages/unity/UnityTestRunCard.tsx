@@ -1,7 +1,8 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { memo, useState } from 'react'
 import { StatusDot } from '../../components/StatusDot'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { ApiError } from '../../api/client'
 import { useUnityTestRun } from './queries'
 import { testRunSummary, type TestMode } from './testRun'
@@ -25,11 +26,11 @@ export const UnityTestRunCard = memo(function UnityTestRunCard() {
     <section className={CARD} aria-label="Tests Unity">
       <h2 className={H2}>Tests Unity</h2>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <input
+        <TextInput
           type="text"
           aria-label="Filtre de tests"
           placeholder="Noms complets séparés par « ; » (vide = toute la suite)"
-          className={`${INPUT} min-w-48 flex-1`}
+          className="min-w-48 flex-1"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />

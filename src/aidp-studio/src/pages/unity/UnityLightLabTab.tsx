@@ -7,7 +7,8 @@ import { AgentRefActions, depsCommand } from './AgentRefActions'
 import { FileTree } from './FileTree'
 import type { SpriteInfo } from './inspectTypes'
 import { renderLit, sobelNormalMap, type LightMode, type LightParams } from './lightLab'
-import { assetStem, fetchUnityFile, formatBytes, useUnitySprites } from './queries'
+import { assetStem, fetchUnityFile, useUnitySprites } from './queries'
+import { formatBytes } from '../../lib/format'
 
 const MAX_SIDE = 512
 const MODES: Array<[LightMode, string]> = [

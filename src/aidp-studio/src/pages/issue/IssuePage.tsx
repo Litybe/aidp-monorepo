@@ -27,7 +27,7 @@ import { NEEDS_ATTENTION } from './liveness'
 import { RejectMergeModal, resolveRejectPr } from './RejectMergeModal'
 import { isMergePending, MergeOverview } from './merge/MergeOverview'
 import { MergeStateBadge } from './MergeStateBadge'
-import { type TabDef, TabBar, TabPanel } from './TabBar'
+import { type TabDef, TabPanel, Tabs } from '../../components/ui/Tabs'
 import { ArtifactsTab, AssumptionsTab, JournalTab, ProofsTab } from './tabs'
 import { Duration } from './StepList'
 import { isLive } from '../sessions/sessionState'
@@ -223,7 +223,7 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
       <Header ticket={ticket} flow={flow} activity={activity} />
       {flowError ? <p className={`text-sm ${flowError.startsWith('Pas de flow') ? 'text-ink-faint' : 'text-err'}`}>{flowError}</p> : null}
       {flow ? <GateCard flow={flow} ticket={ticket} onReject={(step) => setRejectDialog({ step, resume: false })} /> : null}
-      <TabBar tabs={tabs} selected={selected} onSelect={select} label="Sections de l'issue" idPrefix={PANEL_PREFIX} />
+      <Tabs tabs={tabs} selected={selected} onSelect={select} label="Sections de l'issue" idPrefix={PANEL_PREFIX} />
       <TabPanel idPrefix={PANEL_PREFIX} id={selected}>
         {selected === 'resume' ? <Summary ticket={ticket} body={body} flow={flow} onFix={(step) => setRejectDialog({ step, resume: true })} /> : null}
         {flow && selected === 'deroule' ? (

@@ -1,14 +1,9 @@
 import { memo } from 'react'
+import { formatCount } from '../lib/format'
 
 export interface BarItem {
   label: string
   value: number
-}
-
-const NUMBER = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 })
-
-export function formatTokens(value: number): string {
-  return NUMBER.format(value)
 }
 
 /** Bar widths in percent of the largest value (0 when every value is 0). */
@@ -21,7 +16,7 @@ export function barWidths(items: readonly BarItem[]): number[] {
 export const BarChart = memo(function BarChart({
   items,
   ariaLabel,
-  format = formatTokens,
+  format = formatCount,
 }: {
   items: readonly BarItem[]
   ariaLabel: string

@@ -1,7 +1,7 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { useState } from 'react'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { showToast } from '../../lib/toast'
@@ -60,11 +60,11 @@ export default function DevPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-xs text-ink-muted">
             Dépôt AIDP (contient scripts/)
-            <input className={INPUT} value={repo} onChange={(e) => setRepo(e.target.value)} spellCheck={false} />
+            <TextInput value={repo} onChange={(e) => setRepo(e.target.value)} spellCheck={false} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-ink-muted">
             Nom ou chemin du worktree
-            <input className={INPUT} value={target} onChange={(e) => setTarget(e.target.value)} placeholder="mon-test ou W:\wt\aidp-dev\mon-test" spellCheck={false} />
+            <TextInput value={target} onChange={(e) => setTarget(e.target.value)} placeholder="mon-test ou W:\wt\aidp-dev\mon-test" spellCheck={false} />
           </label>
         </div>
         <p className="mt-2 text-xs text-ink-faint">Un nom crée W:/wt/aidp-dev/NOM sur la branche dev/NOM. Daemon :3002, Studio :5174, CDP :9222.</p>

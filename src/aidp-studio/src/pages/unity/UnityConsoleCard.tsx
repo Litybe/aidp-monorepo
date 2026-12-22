@@ -1,12 +1,12 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { useNavigate } from '@tanstack/react-router'
 import { memo, useState } from 'react'
 import { useChatSessions } from '../../api/f1queries'
 import type { UnityConsoleEntry } from '../../api/generated/UnityConsoleEntry'
 import { Async } from '../../components/Async'
 import { StatusDot } from '../../components/StatusDot'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { isLive } from '../sessions/sessionState'
 import { useUnityConsole } from './queries'
 import { formatConsoleErrorForAgent, queueComposerDraft } from './unityConsole'
@@ -67,11 +67,11 @@ export const UnityConsoleCard = memo(function UnityConsoleCard() {
         </div>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <input
+        <TextInput
           type="search"
           aria-label="Filtrer la console Unity"
           placeholder="Filtrer par message, fichier…"
-          className={`${INPUT} min-w-48 flex-1`}
+          className="min-w-48 flex-1"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />

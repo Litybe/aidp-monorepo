@@ -67,15 +67,6 @@ export function installCommand(path: string): string {
   return `git clone ${INSTALL_REPO} ${path}`
 }
 
-const GIGABYTE = 1024 * 1024 * 1024
-const MEGABYTE = 1024 * 1024
-
-/** `512 Mo`, `1,2 Go`. */
-export function formatRam(bytes: number): string {
-  if (bytes >= GIGABYTE) return `${(bytes / GIGABYTE).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`
-  return `${Math.round(bytes / MEGABYTE).toLocaleString('fr-FR')} Mo`
-}
-
 /** Share of embedded chunks, 0 to 100. */
 export function embeddedPercent(embedded: number, total: number): number {
   if (total <= 0) return 0

@@ -1,3 +1,4 @@
+import { formatBytes } from '../../lib/format'
 import { useState, type ReactNode } from 'react'
 import type { MemoryModel, MemoryModelState } from '../../api/types/memoryModel'
 import { Async } from '../../components/Async'
@@ -10,7 +11,6 @@ import { copyText } from '../../lib/clipboard'
 import { showToast } from '../../lib/toast'
 import {
   embeddedPercent,
-  formatRam,
   installCommand,
   MODEL_CARD_ID,
   STATE_LABEL,
@@ -103,7 +103,7 @@ function ModelBody({ model }: { model: MemoryModel }) {
       </div>
       {model.installed ? null : <InstallHelp path={model.path} />}
       <dl className="flex flex-col gap-1 text-xs">
-        {model.state === 'running' && model.ramBytes !== null ? <Row label="Mémoire vive">{formatRam(model.ramBytes)}</Row> : null}
+        {model.state === 'running' && model.ramBytes !== null ? <Row label="Mémoire vive">{formatBytes(model.ramBytes)}</Row> : null}
         {model.dim !== null ? <Row label="Dimension">{model.dim}</Row> : null}
         <Row label="Chunks vectorisés">
           <span className="tabular-nums">

@@ -1,9 +1,8 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { useState } from 'react'
 import type { Ticket } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
-import { INPUT } from '../../components/ui/classes'
 import { displayTitle, routeInfo, routeOf, ticketNumber, type Filters } from './columns'
 import { ticketIconStatus } from './ticketStatus'
 import {
@@ -122,12 +121,12 @@ export function SavedViews({ view, filters, onApply }: { view: ViewId; filters: 
             save()
           }}
         >
-          <input
+          <TextInput
             autoFocus
             aria-label="Nom de la vue"
             placeholder="Nom de la vue"
             maxLength={40}
-            className={`${INPUT} h-[26px] w-36 py-0 text-xs pointer-coarse:h-11`}
+            className="h-[26px] w-36 py-0 text-xs pointer-coarse:h-11"
             value={name}
             onChange={(event) => setName(event.target.value)}
           />

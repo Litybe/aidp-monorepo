@@ -1,3 +1,4 @@
+import { Tabs } from '../../components/ui/Tabs'
 import { Button } from '../../components/ui/Button'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -340,26 +341,14 @@ export default function InboxPage() {
         <>
           <div className="grid min-h-0 flex-1 overflow-hidden md:grid-cols-[400px_minmax(0,1fr)] lg:grid-cols-[460px_minmax(0,1fr)]">
             <div className="flex min-h-0 flex-col border-b border-line bg-panel md:border-r md:border-b-0">
-              <div className="flex flex-wrap gap-1 border-b border-line px-2.5 py-2" role="tablist" aria-label="Filtres de l'Inbox">
-                {FILTER_TABS.map((tab) => {
-                  const pressed = filter === tab.id
-                  return (
-                    <Button
-                      variant="bare"
-                      key={tab.id}
-                      role="tab"
-                      aria-selected={pressed}
-                      onClick={() => setFilter(tab.id)}
-                      className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-colors ${
-                        pressed ? 'border-line-strong bg-raised text-ink' : 'border-transparent text-ink-muted hover:bg-card hover:text-ink'
-                      }`}
-                    >
-                      <span>{tab.label}</span>
-                      <span className="font-mono text-[11px] text-ink-faint tabular-nums">{counts[tab.id]}</span>
-                    </Button>
-                  )
-                })}
-              </div>
+              <Tabs
+                tabs={FILTER_TABS.map((tab) => ({ ...tab, count: counts[tab.id] }))}
+                selected={filter}
+                onSelect={setFilter}
+                label="Filtres de l'Inbox"
+                look="filters"
+                className="border-b border-line px-2.5 py-2"
+              />
               <ul className="min-h-0 flex-1 overflow-y-auto" aria-label="File d'approbations">
                 {visible.length === 0 ? (
                   <li className="px-3 py-6 text-center text-xs text-ink-faint">Aucun élément dans ce filtre.</li>

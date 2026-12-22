@@ -1,7 +1,8 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Async } from '../../components/Async'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions } from './AgentRefActions'
 import { FileTree } from './FileTree'
 import type { PrefabDetail, PrefabField, PrefabGizmo2D, PrefabNode, PrefabSummary } from './inspectTypes'
@@ -209,11 +210,11 @@ interface EditApi {
 function FieldInput({ fileId, property, original, label, api }: { fileId: string; property: string; original: string; label: string; api: EditApi }) {
   const key = `${fileId}|${property}`
   const edit = api.edits[key]
-  const tone = api.overrides.has(key) ? 'border-sky-500 text-sky-400' : edit && edit.value !== original ? 'border-amber-500' : ''
+  const tone = api.overrides.has(key) ? 'border-code-n text-code-n' : edit && edit.value !== original ? 'border-warn' : ''
   return (
     <label className="flex items-center gap-2 text-xs">
       <span className="w-32 shrink-0 break-all text-ink-muted">{label}</span>
-      <input className={`${INPUT} min-w-0 flex-1 py-0.5 ${tone}`} aria-label={`${fileId} ${property}`} value={edit?.value ?? original} onChange={(event) => api.set(fileId, property, event.target.value, original)} />
+      <TextInput className={`min-w-0 flex-1 py-0.5 ${tone}`} aria-label={`${fileId} ${property}`} value={edit?.value ?? original} onChange={(event) => api.set(fileId, property, event.target.value, original)} />
     </label>
   )
 }
@@ -282,7 +283,7 @@ function PrefabView({ detail }: { detail: PrefabDetail }) {
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className={H2}>{detail.root_name}</h2>
-        {detail.is_variant ? badge('Variant', 'text-sky-400') : null}
+        {detail.is_variant ? badge('Variant', 'text-code-n') : null}
         {detail.source_prefab_path ? <span className="break-all font-mono text-xs text-ink-muted">← {detail.source_prefab_path}</span> : null}
         <AgentRefActions reference={{ path: detail.path, guid: detail.guid, detail: `${detail.nodes.length} GameObject(s), ${detail.overrides.length} override(s), ${detail.missing_script_count} script(s) manquant(s)`, command: `aidp unity prefab --project . --path ${detail.path}` }} />
       </div>

@@ -1,10 +1,10 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { closeTerminal, sendTerminalInput, terminalKeys, useTerminalStream, type DaemonTerminal } from '../../api/terminals'
 import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
-import { INPUT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 
@@ -74,12 +74,12 @@ export function TerminalPane({
           setLine('')
         }}
       >
-        <input
+        <TextInput
           type="text"
           aria-label="Commande terminal"
           placeholder={alive ? 'Commande ou réponse (Entrée)…' : 'Terminal arrêté'}
           disabled={!alive}
-          className={`${INPUT} min-h-10 min-w-0 flex-1 font-mono text-xs`}
+          className="min-h-10 min-w-0 flex-1 font-mono text-xs"
           value={line}
           onChange={(event) => setLine(event.target.value)}
         />

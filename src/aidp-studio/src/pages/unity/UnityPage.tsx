@@ -1,3 +1,4 @@
+import { Tabs } from '../../components/ui/Tabs'
 import { Button } from '../../components/ui/Button'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { CARD, H2 } from '../../components/ui/classes'
@@ -204,20 +205,7 @@ export default function UnityPage() {
   return (
     <section className="@container flex flex-col gap-4">
       <PageHeader title="Unity" />
-      <div role="tablist" aria-label="Outils Unity" className="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-line">
-        {TABS.map(({ id, label }) => (
-          <Button
-            variant="bare"
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            className="-mb-px border-b-2 border-transparent px-3 py-1.5 text-sm text-ink-muted hover:text-ink aria-selected:border-accent aria-selected:text-ink"
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
+      <Tabs tabs={TABS} selected={tab} onSelect={setTab} label="Outils Unity" look="underline" />
       {tab === 'ops' ? <UnityOpsTab /> : null}
       {tab === 'health' ? <UnityHealthTab /> : null}
       {tab === 'prefabs' ? <UnityPrefabsTab key={initial} initial={initial} /> : null}

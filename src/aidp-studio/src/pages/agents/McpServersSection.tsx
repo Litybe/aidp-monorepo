@@ -1,8 +1,7 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextArea, TextInput } from '../../components/ui/Fields'
 import { useState, type FormEvent } from 'react'
 import { useDeleteMcpServer, useMcpServers, useSaveMcpServer, type McpServer, type McpServerInput, type McpTransport } from '../../api/mcpServers'
-import { INPUT } from '../../components/ui/classes'
 
 const NAME_PATTERN = /^[a-zA-Z0-9._-]+$/
 
@@ -65,7 +64,7 @@ function McpServerForm({ initial, editing, onCancel, onSave, error, pending }: {
       <h3 className="text-sm font-semibold text-ink">{editing ? 'Éditer un serveur MCP' : 'Ajouter un serveur MCP'}</h3>
       <label className="flex flex-col gap-1 text-xs text-ink-muted">
         Nom
-        <input className={INPUT} value={draft.name} readOnly={editing} onChange={(event) => set({ name: event.target.value })} />
+        <TextInput value={draft.name} readOnly={editing} onChange={(event) => set({ name: event.target.value })} />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-muted">
         Transport
@@ -78,22 +77,22 @@ function McpServerForm({ initial, editing, onCancel, onSave, error, pending }: {
         <>
           <label className="flex flex-col gap-1 text-xs text-ink-muted">
             Commande
-            <input className={INPUT} value={draft.command} onChange={(event) => set({ command: event.target.value })} />
+            <TextInput value={draft.command} onChange={(event) => set({ command: event.target.value })} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-ink-muted">
             Arguments (séparés par des espaces)
-            <input className={INPUT} value={draft.args} onChange={(event) => set({ args: event.target.value })} />
+            <TextInput value={draft.args} onChange={(event) => set({ args: event.target.value })} />
           </label>
         </>
       ) : (
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           URL
-          <input className={INPUT} value={draft.url} onChange={(event) => set({ url: event.target.value })} />
+          <TextInput value={draft.url} onChange={(event) => set({ url: event.target.value })} />
         </label>
       )}
       <label className="flex flex-col gap-1 text-xs text-ink-muted">
         {secretsLabel}
-        <textarea className={`${INPUT} font-mono`} rows={3} value={draft.secrets} onChange={(event) => set({ secrets: event.target.value })} />
+        <TextArea className="font-mono" rows={3} value={draft.secrets} onChange={(event) => set({ secrets: event.target.value })} />
         {editing ? <span className="text-ink-faint">Une valeur vide conserve la valeur enregistrée.</span> : null}
       </label>
       {invalid || error ? <p role="alert" className="text-sm text-err">{invalid ?? error}</p> : null}

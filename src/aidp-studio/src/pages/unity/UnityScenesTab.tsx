@@ -10,7 +10,7 @@ import { layerUsage, levelRect, lightBudget, mapFit } from './scenesView'
 
 const MAP_W = 640
 const MAP_H = 360
-const BUDGET_CLASS = { ok: 'bg-ok/20 text-ok', warn: 'bg-amber-500/20 text-amber-500', err: 'bg-err/20 text-err' } as const
+const BUDGET_CLASS = { ok: 'bg-ok/20 text-ok', warn: 'bg-warn/20 text-warn', err: 'bg-err/20 text-err' } as const
 const COMMAND = 'aidp unity scenes --project .'
 
 function SortingLayers({ report, onPick, picked }: { report: ScenesReport; onPick: (name: string | null) => void; picked: string | null }) {

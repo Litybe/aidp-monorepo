@@ -1,8 +1,8 @@
 import { Button } from '../../components/ui/Button'
-import { Select } from '../../components/ui/Fields'
+import { Select, TextInput } from '../../components/ui/Fields'
 import { useMemo, useState } from 'react'
 import { Async } from '../../components/Async'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { borderPoint, conditionLabel, fitBounds, graphRects, initialValues, settle } from './animatorSim'
 import type { SimValues } from './animatorSim'
 import { AgentRefActions } from './AgentRefActions'
@@ -103,10 +103,10 @@ function SimPanel({ detail, layer, sim }: { detail: AnimatorDetail; layer: Anima
             <span className="w-12 text-ink-muted">{p.kind}</span>
             {p.kind === 'bool' ? <input type="checkbox" aria-label={p.name} checked={Boolean(sim.values[p.name])} onChange={(e) => sim.apply({ ...sim.values, [p.name]: e.target.checked })} /> : null}
             {p.kind === 'float' || p.kind === 'int' ? (
-              <input
+              <TextInput
                 type="number"
                 aria-label={p.name}
-                className={`${INPUT} w-24 py-0.5`}
+                className="w-24 py-0.5"
                 step={p.kind === 'int' ? 1 : 0.1}
                 value={Number(sim.values[p.name] ?? 0)}
                 onChange={(e) => sim.apply({ ...sim.values, [p.name]: Number(e.target.value) })}
@@ -117,7 +117,7 @@ function SimPanel({ detail, layer, sim }: { detail: AnimatorDetail; layer: Anima
                 <Button className="px-2" onClick={() => sim.apply({ ...sim.values, [p.name]: true })}>
                   Fire
                 </Button>
-                {sim.values[p.name] ? <span className="text-amber-500">armé</span> : null}
+                {sim.values[p.name] ? <span className="text-warn">armé</span> : null}
               </>
             ) : null}
           </li>
@@ -171,7 +171,7 @@ function Details({ detail, layer, pick }: { detail: AnimatorDetail; layer: Anima
       <h3 className="text-xs font-semibold">Issues ({detail.issues.length})</h3>
       <ul className="flex max-h-48 flex-col gap-0.5 overflow-auto text-xs">
         {detail.issues.map((issue, i) => (
-          <li key={i} className={issue.kind === 'dead_end_state' ? 'text-ink-muted' : issue.kind === 'orphan_state' ? 'text-amber-500' : 'text-err'}>
+          <li key={i} className={issue.kind === 'dead_end_state' ? 'text-ink-muted' : issue.kind === 'orphan_state' ? 'text-warn' : 'text-err'}>
             {issue.kind} · {issue.layer}{issue.state ? ` / ${issue.state}` : ''} · {issue.message}
           </li>
         ))}

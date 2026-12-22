@@ -12,7 +12,7 @@ export function Field({ label, required, children }: { label: string; required?:
     <label className="block space-y-1 text-xs text-ink-muted">
       <span>
         {label}
-        {required ? <span className="text-amber-400"> *</span> : null}
+        {required ? <span className="text-warn"> *</span> : null}
       </span>
       {children}
     </label>
@@ -30,7 +30,7 @@ export function StartError({ error }: { error: unknown }) {
     lines.push(error.message)
   }
   return (
-    <div className="space-y-0.5 rounded-md border border-rose-900/60 bg-rose-950/30 p-2 text-xs text-rose-300" role="alert">
+    <div className="space-y-0.5 rounded-md border border-err/40 bg-err/10 p-2 text-xs text-err" role="alert">
       {lines.map((line, index) => (
         <p key={index}>{line}</p>
       ))}

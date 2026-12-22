@@ -1,3 +1,4 @@
+import { formatCount } from '../../lib/format'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { RemoteSession } from '../../api/f1queries'
 import { clearToken, setToken } from '../../api/auth'
@@ -8,7 +9,7 @@ import { describeTool, linesOfEvent, modelOfEvent, resultOfEvent, StreamBuffer }
 import { Sidebar } from '../../components/Sidebar'
 import SessionPage, { permissionOf } from './SessionPage'
 import { buildSessionList } from './sessionList'
-import { contextLabel, formatTokens } from './SessionDetails'
+import { contextLabel } from './SessionDetails'
 import SessionsPage from './SessionsPage'
 import { SessionStatusPill } from './SessionStatus'
 import { isFinal, isLive } from './sessionState'
@@ -82,11 +83,11 @@ describe('tool calls, skills, sub-agents, model and context', () => {
   })
 
   it('formats the context fill, and shows the tokens alone without a window', () => {
-    expect(formatTokens(950)).toBe('950')
-    expect(formatTokens(62842)).toBe('62,8 k')
-    expect(formatTokens(200000)).toBe('200 k')
-    expect(contextLabel({ tokens: 62842, window: 200000, percent: 31.4 })).toEqual({ text: '62,8 k / 200 k (31 %)', percent: 31 })
-    expect(contextLabel({ tokens: 62842, window: 0, percent: 0 })).toEqual({ text: '62,8 k tokens', percent: null })
+    expect(formatCount(950)).toBe('950')
+    expect(formatCount(62842)).toBe('62,8 k')
+    expect(formatCount(200000)).toBe('200 k')
+    expect(contextLabel({ tokens: 62842, window: 200000, percent: 31.4 })).toEqual({ text: '62,8 k / 200 k (31 %)', percent: 31 })
+    expect(contextLabel({ tokens: 62842, window: 0, percent: 0 })).toEqual({ text: '62,8 k tokens', percent: null })
   })
 })
 

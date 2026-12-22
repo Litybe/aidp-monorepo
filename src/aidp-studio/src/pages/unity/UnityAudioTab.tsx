@@ -1,11 +1,13 @@
+import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Async } from '../../components/Async'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
-import { CARD, H2, INPUT } from '../../components/ui/classes'
+import { CARD, H2 } from '../../components/ui/classes'
 import { AgentRefActions, depsCommand } from './AgentRefActions'
 import type { AudioClip } from './inspectTypes'
-import { fetchUnityFile, formatBytes, useUnityAudio } from './queries'
+import { fetchUnityFile, useUnityAudio } from './queries'
+import { formatBytes } from '../../lib/format'
 
 const LOAD_TYPES = ['DecompressOnLoad', 'CompressedInMemory', 'Streaming']
 const PEAKS = 600
@@ -145,7 +147,7 @@ function ClipList({ clips, initial }: { clips: AudioClip[]; initial: string | nu
     <div className="grid gap-4 @3xl:grid-cols-[1fr_2fr]">
       <section className={CARD} aria-label="Clips audio">
         <h2 className={H2}>Clips ({shown.length})</h2>
-        <input className={`${INPUT} mb-2 w-full`} aria-label="Recherche" placeholder="Rechercher un clip" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <TextInput className="mb-2 w-full" aria-label="Recherche" placeholder="Rechercher un clip" value={search} onChange={(event) => setSearch(event.target.value)} />
         <ul className="flex max-h-[32rem] flex-col gap-1 overflow-auto">
           {shown.map((clip) => (
             <li key={clip.path}>
