@@ -1,0 +1,74 @@
+version: 5
+id: unity-implement-goal
+description: >
+  Goal-first variant of `unity-implement-lite-sonnet`: same inputs, same outputs read by the flows
+  (`pr`, `branch`, `summary`), same limits. It states what to deliver and how success is judged, and
+  leaves the way to work to the agent. Never merges, never marks the PR ready.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number to implement. Empty: the demand is `prompt`." }
+  prompt: { required: false, kind: string, default: "", description: "Plain-text demand when there is no GitHub issue (a local ticket body)." }
+  track: { required: false, kind: enum, values: [standard, bug], default: standard, description: "bug: a test reproduces the bug before the fix. standard: straight to the implementation." }
+  base_branch: { required: false, kind: string, default: "", description: "Branch the ticket starts from and its PR targets, when it is not the default one. Empty: the default branch." }
+  feature: { required: false, kind: string, description: "Feature or ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: code
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: unity-issue-implementer
+    model: medium
+    provider: hermes-claude
+    effort: medium
+    scope: { mode: repo_wide }
+    policy:
+      - "The user's Unity Editor stays open and untouched: no Unity run on the main project, no computer use. `unity_lane.py` compiles, tests and plays scenarios in its own project."
+      - "Prefabs, scenes and .meta files are generated, never written by hand: `python D:/AIDP/skill/scripts/unity_batch.py --project <worktree> --method Game.Cli.Editor.CliCommands.<CreatePrefab|EditScene|BuildScene|Reimport> --arg ...`."
+      - "A test is never weakened, skipped or deleted to get a green result."
+      - "The PR stays a draft: never merge it, never mark it ready."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      prompt: "{{ inputs.prompt }}"
+      track: "{{ inputs.track }}"
+      base_branch: "{{ inputs.base_branch }}"
+      task: |
+        GOAL
+        Deliver the demand (`gh issue view <issue> --comments`, or `prompt` when there is no issue) as a
+        draft PR that can go to the player as it is.
+
+        SUCCESS
+        - In the game, each acceptance criterion behaves as the issue describes, for the player who sees it
+          and not only for the values a test reads.
+        - Each criterion has a proof that passes: an EditMode test for a rule, a scenario file
+          `Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json` for what is seen in play (format:
+          templates/recipes/unity-verify.md §3), played by `unity_lane.py verify ... --tests PlayMode --filter
+          "issue-<n>"`.
+        - What the change touches has no real bug left, even one that no criterion mentions.
+        - The code follows the `unity-csharp-dev` skill and looks like the code around it.
+        - On the commit you push, `python D:/AIDP/skill/scripts/unity_lane.py verify --lane <dev|bug> --source
+          <checkout> --tests EditMode` exits 0, or its only failures are listed in
+          W:/aidp-cache/unity-baseline/PixelHood/latest.json. It tests committed files only. Exit 2 is an
+          infrastructure fault: retry once, then reply `blocked: unity-lane`.
+        - When `track` is bug: a test that failed on the old code for the reported reason now passes. If the bug
+          cannot be reproduced, reply `blocked: no-repro`.
+
+        YOUR CALL
+        Whatever the issue leaves open is yours to decide, a better solution than the one it suggests
+        included. Say what you chose and why in the PR. Report a contradiction in the issue the same way.
+
+        PULL REQUEST
+        Branch from `base_branch`, or from the default branch when it is empty; keep the current branch when it
+        is already a work branch, and update the PR when the issue already has one. The body says, in French,
+        what changes in the game, the proof of each criterion, the choices you made, the result of
+        `unity_lane.py`, and what is left to do by hand. It ends with `Closes #<issue>`.
+
+        HAND BACK
+        - pr.json {number, url, branch, summary}
+        - result.json {"pr": <number>, "branch": "<head branch>", "summary": "<two sentences>", "track":
+          "<standard|bug>", "compile_ok": <bool>, "editmode_failed": <n>, "repro_green": <bool or null>,
+          "criteria_unmet": <n>, "spec_issues": <n>}
+        - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
+        Mirror pr, branch, criteria_unmet and spec_issues as signals.
+    outputs: [pr.json, result.json, knowledge-proposals.json]
