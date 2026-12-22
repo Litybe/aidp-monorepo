@@ -1,0 +1,359 @@
+use super::prefab_patch::{patch_file, PrefabFieldPatch, PrefabPatchResult};
+use super::units::{guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of};
+use super::{ProjectIndex, UnityError};
+use serde::Serialize;
+use serde_yaml::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+
+const ASSET_EXT: &str = ".asset";
+const CLASS_MONO_BEHAVIOUR: u32 = 114;
+const SCRIPT_FILE_ID: &str = "11500000";
+const MAX_ASSET_BYTES: u64 = 8 * 1024 * 1024;
+const MIN_ROWS_FOR_OUTLIER: usize = 4;
+const OUTLIER_FACTOR: f64 = 3.0;
+const ID_FIELDS: [&str; 3] = ["_id", "id", "m_Name"];
+const INTERNAL_FIELDS: [&str; 9] = [
+    "m_ObjectHideFlags",
+    "m_CorrespondingSourceObject",
+    "m_PrefabInstance",
+    "m_PrefabAsset",
+    "m_GameObject",
+    "m_Enabled",
+    "m_EditorHideFlags",
+    "m_Script",
+    "m_EditorClassIdentifier",
+];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScriptableTypeSummary {
+    pub script_guid: String,
+    pub script_name: String,
+    pub script_path: Option<String>,
+    pub count: usize,
+    pub folders: Vec<String>,
+    pub anomaly_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScriptableColumn {
+    pub name: String,
+    pub kind: String,
+    pub editable: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScriptableRow {
+    pub path: String,
+    pub guid: String,
+    pub name: String,
+    pub file_id: String,
+    pub fields: BTreeMap<String, String>,
+    pub anomalies: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScriptableTable {
+    pub script_guid: String,
+    pub script_name: String,
+    pub script_path: Option<String>,
+    pub columns: Vec<ScriptableColumn>,
+    pub rows: Vec<ScriptableRow>,
+}
+
+struct Loaded {
+    row: ScriptableRow,
+    kinds: Vec<(String, &'static str)>,
+    script_guid: String,
+    class_name: String,
+}
+
+fn kind_of(value: &Value) -> &'static str {
+    match value {
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "number",
+        Value::Mapping(_) => "ref",
+        Value::Sequence(_) => "list",
+        _ => "string",
+    }
+}
+
+fn render(value: &Value, index: &ProjectIndex) -> String {
+    match value {
+        Value::Mapping(_) => match guid_of(value) {
+            Some(guid) => index
+                .find_guid(&guid)
+                .map_or(guid, |i| index.assets[i].path.clone()),
+            None => value
+                .get("fileID")
+                .and_then(id_of)
+                .filter(|id| id != "0")
+                .map(|id| format!("fileID:{id}"))
+                .unwrap_or_default(),
+        },
+        Value::Sequence(items) => format!("[{} items]", items.len()),
+        other => text_of(other),
+    }
+}
+
+fn class_name(editor_identifier: &str) -> String {
+    editor_identifier
+        .rsplit(['.', ':'])
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn load_asset(root: &Path, index: &ProjectIndex, at: usize) -> Option<Loaded> {
+    let asset = &index.assets[at];
+    if asset.is_dir || !asset.path.ends_with(ASSET_EXT) || asset.size > MAX_ASSET_BYTES {
+        return None;
+    }
+    let text = read_yaml_asset(root, &asset.path, ASSET_EXT).ok()?;
+    let docs = split_docs(&text);
+    let doc = docs
+        .iter()
+        .find(|d| d.class == CLASS_MONO_BEHAVIOUR && !d.stripped && d.body.contains("m_Script:"))?;
+    let parsed = parse_doc(doc)?;
+    let script = parsed.value.get("m_Script")?;
+    if id_of(script.get("fileID")?)? != SCRIPT_FILE_ID {
+        return None;
+    }
+    let script_guid = guid_of(script)?;
+    let mapping = parsed.value.as_mapping()?;
+    let mut fields = BTreeMap::new();
+    let mut kinds = Vec::new();
+    for (key, value) in mapping {
+        let Some(name) = key.as_str().filter(|k| !INTERNAL_FIELDS.contains(k)) else {
+            continue;
+        };
+        kinds.push((name.to_string(), kind_of(value)));
+        fields.insert(name.to_string(), render(value, index));
+    }
+    let name = fields
+        .get("m_Name")
+        .filter(|n| !n.is_empty())
+        .cloned()
+        .unwrap_or_else(|| {
+            Path::new(&asset.path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+    let broken = index
+        .broken
+        .iter()
+        .filter(|(from, _)| *from == at)
+        .map(|(_, guid)| format!("broken_ref:{guid}"))
+        .collect();
+    Some(Loaded {
+        row: ScriptableRow {
+            path: asset.path.clone(),
+            guid: asset.guid.clone(),
+            name,
+            file_id: parsed.file_id,
+            fields,
+            anomalies: broken,
+        },
+        kinds,
+        script_guid,
+        class_name: parsed
+            .value
+            .get("m_EditorClassIdentifier")
+            .map(text_of)
+            .map(|s| class_name(&s))
+            .unwrap_or_default(),
+    })
+}
+
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let mid = values.len() / 2;
+    if values.len().is_multiple_of(2) {
+        (values[mid - 1] + values[mid]) / 2.0
+    } else {
+        values[mid]
+    }
+}
+
+fn detect_anomalies(rows: &mut [ScriptableRow], columns: &[ScriptableColumn]) {
+    let kind_of_column: HashMap<&str, &str> = columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.kind.as_str()))
+        .collect();
+    for key in ID_FIELDS {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for row in rows.iter() {
+            if let Some(value) = row.fields.get(key).filter(|v| !v.is_empty()) {
+                *seen.entry(value.clone()).or_default() += 1;
+            }
+        }
+        for row in rows.iter_mut() {
+            match row.fields.get(key) {
+                Some(value) if !value.is_empty() && seen.get(value).copied().unwrap_or(0) > 1 => {
+                    row.anomalies.push(format!("duplicate_id:{key}={value}"));
+                }
+                Some(value) if value.is_empty() && kind_of_column.get(key) == Some(&"string") => {
+                    row.anomalies.push(format!("empty_key:{key}"));
+                }
+                _ => {}
+            }
+        }
+    }
+    if rows.len() < MIN_ROWS_FOR_OUTLIER {
+        return;
+    }
+    for column in columns.iter().filter(|c| c.kind == "number") {
+        let parsed: Vec<Option<f64>> = rows
+            .iter()
+            .map(|r| r.fields.get(&column.name)?.parse().ok())
+            .collect();
+        let mut values: Vec<f64> = parsed.iter().flatten().copied().collect();
+        if values.len() < MIN_ROWS_FOR_OUTLIER {
+            continue;
+        }
+        let limit = median(&mut values) * OUTLIER_FACTOR;
+        for (row, value) in rows.iter_mut().zip(parsed) {
+            if let Some(v) = value.filter(|v| limit > 0.0 && *v > limit) {
+                row.anomalies.push(format!("outlier:{}={v}", column.name));
+            }
+        }
+    }
+}
+
+fn columns_of(group: &[Loaded]) -> Vec<ScriptableColumn> {
+    let mut order: Vec<String> = Vec::new();
+    let mut kinds: HashMap<String, BTreeSet<&'static str>> = HashMap::new();
+    for loaded in group {
+        for (name, kind) in &loaded.kinds {
+            if !kinds.contains_key(name) {
+                order.push(name.clone());
+            }
+            kinds.entry(name.clone()).or_default().insert(kind);
+        }
+    }
+    order
+        .into_iter()
+        .map(|name| {
+            let seen = &kinds[&name];
+            let kind = if seen.len() == 1 {
+                seen.iter().next().copied().unwrap_or("string")
+            } else {
+                "string"
+            };
+            ScriptableColumn {
+                editable: matches!(kind, "string" | "number" | "bool"),
+                kind: kind.to_string(),
+                name,
+            }
+        })
+        .collect()
+}
+
+struct Group {
+    script_guid: String,
+    script_name: String,
+    script_path: Option<String>,
+    columns: Vec<ScriptableColumn>,
+    rows: Vec<ScriptableRow>,
+}
+
+fn groups(root: &Path, index: &ProjectIndex) -> Vec<Group> {
+    let mut by_script: BTreeMap<String, Vec<Loaded>> = BTreeMap::new();
+    for at in 0..index.assets.len() {
+        if let Some(loaded) = load_asset(root, index, at) {
+            by_script
+                .entry(loaded.script_guid.clone())
+                .or_default()
+                .push(loaded);
+        }
+    }
+    by_script
+        .into_iter()
+        .map(|(script_guid, mut loaded)| {
+            loaded.sort_by(|a, b| a.row.path.cmp(&b.row.path));
+            let script_path = index
+                .find_guid(&script_guid)
+                .map(|i| index.assets[i].path.clone());
+            let script_name = script_path
+                .as_deref()
+                .and_then(|p| Path::new(p).file_stem())
+                .map(|s| s.to_string_lossy().into_owned())
+                .or_else(|| {
+                    loaded
+                        .iter()
+                        .map(|l| l.class_name.clone())
+                        .find(|n| !n.is_empty())
+                })
+                .unwrap_or_else(|| script_guid.clone());
+            let columns = columns_of(&loaded);
+            let mut rows: Vec<ScriptableRow> = loaded.into_iter().map(|l| l.row).collect();
+            detect_anomalies(&mut rows, &columns);
+            Group {
+                script_guid,
+                script_name,
+                script_path,
+                columns,
+                rows,
+            }
+        })
+        .collect()
+}
+
+fn folder(path: &str) -> String {
+    path.rsplit_once('/')
+        .map_or(String::new(), |(dir, _)| dir.to_string())
+}
+
+/// `.asset` MonoBehaviours grouped by script.
+pub fn list_scriptable_types_with_index(
+    root: &Path,
+    index: &ProjectIndex,
+) -> Vec<ScriptableTypeSummary> {
+    groups(root, index)
+        .into_iter()
+        .map(|g| ScriptableTypeSummary {
+            count: g.rows.len(),
+            folders: g
+                .rows
+                .iter()
+                .map(|r| folder(&r.path))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            anomaly_count: g.rows.iter().map(|r| r.anomalies.len()).sum(),
+            script_guid: g.script_guid,
+            script_name: g.script_name,
+            script_path: g.script_path,
+        })
+        .collect()
+}
+
+/// The rows and columns of the ScriptableObject type `script_query` (script GUID or case-insensitive name).
+pub fn inspect_scriptable_table_with_index(
+    root: &Path,
+    index: &ProjectIndex,
+    script_query: &str,
+) -> Result<ScriptableTable, UnityError> {
+    let found = groups(root, index).into_iter().find(|g| {
+        g.script_guid == script_query || g.script_name.eq_ignore_ascii_case(script_query)
+    });
+    let group = found.ok_or_else(|| invalid("script", script_query))?;
+    Ok(ScriptableTable {
+        script_guid: group.script_guid,
+        script_name: group.script_name,
+        script_path: group.script_path,
+        columns: group.columns,
+        rows: group.rows,
+    })
+}
+
+/// Surgical line patch of the `.asset` `rel_path`, same rules as `patch_prefab`.
+pub fn patch_scriptable(
+    root: &Path,
+    rel_path: &str,
+    patches: &[PrefabFieldPatch],
+    dry_run: bool,
+) -> Result<PrefabPatchResult, UnityError> {
+    patch_file(root, rel_path, ASSET_EXT, patches, dry_run)
+}

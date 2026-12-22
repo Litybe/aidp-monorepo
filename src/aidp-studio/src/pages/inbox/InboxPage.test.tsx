@@ -76,7 +76,7 @@ describe('InboxPage', () => {
     fireEvent.change(await screen.findByLabelText('Réponse : Quel style ?'), { target: { value: 'Pixel' } })
     fireEvent.click(screen.getByRole('button', { name: 'Répondre' }))
     await waitFor(() =>
-      expect(calls.find((c) => c.path === '/sessions/s1/reply')?.body).toEqual({ answers: { 'Quel style ?': { answer: 'Pixel' } } }),
+      expect(calls.find((c) => c.path === '/sessions/s1/reply')?.body).toEqual({ answers: { 'Quel style ?': { answer: 'Pixel' } }, toolUseId: 't' }),
     )
   })
 
@@ -113,15 +113,18 @@ describe('InboxPage session questions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'C' }))
     fireEvent.click(screen.getByRole('button', { name: 'Répondre' }))
     await waitFor(() => expect(answerCalls(calls)).toHaveLength(1))
-    expect(answerCalls(calls)[0]?.body).toEqual({ answers: { 'Quels ?': { answer: 'A, C' } } })
+    expect(answerCalls(calls)[0]?.body).toEqual({ answers: { 'Quels ?': { answer: 'A, C' } }, toolUseId: 't' })
   })
 
   it('allows a tool permission in one tap', async () => {
     const calls = withQuestion({ question: 'Allow this Claude action?', options: [{ label: 'Allow', description: 'Bash ls' }, { label: 'Deny' }] })
     renderPage(InboxPage)
     fireEvent.click(await screen.findByRole('button', { name: /Autoriser/ }))
+    await screen.findByText('Réponse envoyée')
+    expect(screen.getByRole('button', { name: /Autoriser/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Refuser/ })).toBeDisabled()
     await waitFor(() => expect(answerCalls(calls)).toHaveLength(1))
-    expect(answerCalls(calls)[0]?.body).toEqual({ answers: { 'Allow this Claude action?': { answer: 'Allow' } } })
+    expect(answerCalls(calls)[0]?.body).toEqual({ answers: { 'Allow this Claude action?': { answer: 'Allow' } }, toolUseId: 't' })
   })
 
   it('navigates with j/k and approves with a, but ignores shortcuts while typing (A3)', async () => {

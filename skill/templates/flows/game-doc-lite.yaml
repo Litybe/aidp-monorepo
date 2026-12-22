@@ -1,5 +1,5 @@
-# Lite doc delivery: BIBLE / Docs issue to merged PR. Claim, worktree, branch, `doc-write-lite-sonnet` (Sonnet), ONE `doc-review-fix-lite-hydrogen`
-# (Gemini hydrogen: review then fix of the blocking findings only, no loop), no Unity test, human merge (or approvals policy).
+# Lite doc delivery: BIBLE / Docs issue to merged PR. Claim, worktree, branch, `doc-write-lite-sonnet` (Sonnet), ONE `doc-review-fix-lite-helium`
+# (Gemini helium: review then fix of the blocking findings only, no loop), no Unity test, human merge (or approvals policy).
 # A review-fix verdict that is not `clean` nor `fixed`: label `blocked`, run `escalated` (`fail` with kind business).
 # Labels `aidp:*` come from gh.issue_label, the review is commented on the issue (gh.issue_comment).
 # Start with POST /api/tickets/:key/flow {"flow": "game-doc-lite"}.
@@ -18,7 +18,7 @@ steps:
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
   - { id: produce, kind: pipeline, use: doc-write-lite-sonnet, phase: Réalisation, pushes: true }
   - { id: review_label, kind: action, use: gh.issue_label, with: { state: review }, phase: Revue }
-  - { id: review_fix, kind: pipeline, use: doc-review-fix-lite-hydrogen, phase: Revue, pushes: true }
+  - { id: review_fix, kind: pipeline, use: doc-review-fix-lite-helium, phase: Revue, pushes: true }
   - id: review_fix_comment
     kind: action
     use: gh.issue_comment

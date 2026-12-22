@@ -244,6 +244,26 @@ fn a_failed_initial_prompt_is_stored_as_an_error_event() {
     );
 }
 
+/// A refused reply is stored as an error event carrying `message`, not `text`.
+#[test]
+fn a_failed_reply_is_stored_as_an_error_event_with_message() {
+    let rig = Rig::new("contract_reply_failure", true, true);
+    let id = rig.launch(rig.request());
+    assert!(rig.manager.reply(&id, &json!({ "text": PROMPT })).is_err());
+    let events = rig.manager.events(&id);
+    let error = events
+        .iter()
+        .find(|event| event["kind"] == "error" && event["message"] != EXPECTED_PROMPT_FAILURE)
+        .expect("reply error event");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.contains(PROMPT_FAILURE)),
+        "{error:?}"
+    );
+    assert!(error.get("text").is_none(), "{error:?}");
+}
+
 /// A provider that cannot close its input is cancelled when an auto-close session ends its turn.
 #[test]
 fn an_unsupported_close_input_cancels_an_auto_close_session() {
@@ -512,4 +532,270 @@ fn an_unregistered_builtin_provider_reports_where_it_was_named() {
             ..
         })
     ));
+}
+
+struct ChainedQuestionControl {
+    on_answer: Box<dyn Fn() -> Result<(), AgentError> + Send + Sync>,
+}
+
+impl AgentControl for ChainedQuestionControl {
+    fn cancel(&self) -> Result<(), AgentError> {
+        Ok(())
+    }
+    fn answer_question(
+        &self,
+        _id: &str,
+        _answers: &[aidp_agents::AgentAnswer],
+    ) -> Result<(), AgentError> {
+        (self.on_answer)()
+    }
+    fn reply_permission(&self, _id: &str, _allow: bool) -> Result<(), AgentError> {
+        Ok(())
+    }
+    fn wait(&self) -> Result<ExitReason, AgentError> {
+        Ok(ExitReason::Completed)
+    }
+    fn send_message(
+        &self,
+        _text: &str,
+        _images: &[aidp_agents::AgentImage],
+    ) -> Result<(), AgentError> {
+        Ok(())
+    }
+    fn interrupt(&self) -> Result<(), AgentError> {
+        Ok(())
+    }
+    fn close_input(&self) -> Result<(), AgentError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn next_question_during_reply_is_preserved_not_clobbered() {
+    let (rig, id, live) = question_record_rig("contract_next_question_race");
+    let next_id = "req-next";
+    let next_questions = json!([{ "question": "Next?" }]);
+    let manager = rig.manager.clone();
+    let session_id = id.clone();
+    let live_clone = live.clone();
+    let questions_clone = next_questions.clone();
+    *lock(&live.handle) = Some(Arc::new(ChainedQuestionControl {
+        on_answer: Box::new(move || {
+            manager.queue_question_request(
+                &session_id,
+                &live_clone,
+                next_id.to_string(),
+                questions_clone.clone(),
+            );
+            Ok(())
+        }),
+    }));
+    assert!(rig.manager.ask_question(
+        &id,
+        PendingQuestion {
+            tool_use_id: "req-1".to_string(),
+            questions: questions(),
+            permission_request_id: None,
+            control_request_id: Some("req-1".to_string()),
+        },
+    ));
+    rig.manager
+        .reply(
+            &id,
+            &json!({
+                crate::models::constants::question_reply::TOOL_USE_ID: "req-1",
+                "answers": { "A?": { "answer": "Yes" } }
+            }),
+        )
+        .unwrap();
+    let pending = rig
+        .manager
+        .get(&id)
+        .unwrap()
+        .pending_question
+        .expect("next question must stay pending");
+    assert_eq!(pending.tool_use_id, next_id);
+    assert_eq!(pending.control_request_id.as_deref(), Some(next_id));
+    assert_eq!(pending.questions, next_questions);
+}
+
+#[test]
+fn failed_answer_restores_pending_question_and_stale_id_is_refused() {
+    let (rig, id, live) = question_record_rig("contract_restore_and_stale");
+    *lock(&live.handle) = Some(Arc::new(ChainedQuestionControl {
+        on_answer: Box::new(|| Err(AgentError::Config("boom".to_string()))),
+    }));
+    assert!(rig.manager.ask_question(
+        &id,
+        PendingQuestion {
+            tool_use_id: "req-1".to_string(),
+            questions: questions(),
+            permission_request_id: None,
+            control_request_id: Some("req-1".to_string()),
+        },
+    ));
+    let stale = rig
+        .manager
+        .reply(
+            &id,
+            &json!({
+                crate::models::constants::question_reply::TOOL_USE_ID: "req-old",
+                "answers": { "A?": { "answer": "Yes" } }
+            }),
+        )
+        .unwrap_err();
+    assert!(stale
+        .to_string()
+        .contains(crate::models::constants::question_reply::STALE_QUESTION));
+    assert_eq!(
+        rig.manager
+            .get(&id)
+            .unwrap()
+            .pending_question
+            .unwrap()
+            .tool_use_id,
+        "req-1"
+    );
+    assert!(rig
+        .manager
+        .reply(
+            &id,
+            &json!({
+                crate::models::constants::question_reply::TOOL_USE_ID: "req-1",
+                "answers": { "A?": { "answer": "Yes" } }
+            }),
+        )
+        .is_err());
+    let restored = rig
+        .manager
+        .get(&id)
+        .unwrap()
+        .pending_question
+        .expect("question must be restored on send failure");
+    assert_eq!(restored.tool_use_id, "req-1");
+}
+
+type PermissionReplyHook = Box<dyn Fn(&str, bool) -> Result<(), AgentError> + Send + Sync>;
+
+struct PermissionControl {
+    on_reply: PermissionReplyHook,
+}
+
+impl AgentControl for PermissionControl {
+    fn cancel(&self) -> Result<(), AgentError> {
+        Ok(())
+    }
+    fn reply_permission(&self, id: &str, allow: bool) -> Result<(), AgentError> {
+        (self.on_reply)(id, allow)
+    }
+    fn wait(&self) -> Result<ExitReason, AgentError> {
+        Ok(ExitReason::Completed)
+    }
+    fn send_message(
+        &self,
+        _text: &str,
+        _images: &[aidp_agents::AgentImage],
+    ) -> Result<(), AgentError> {
+        Ok(())
+    }
+    fn interrupt(&self) -> Result<(), AgentError> {
+        Ok(())
+    }
+    fn close_input(&self) -> Result<(), AgentError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn permission_arriving_during_reply_never_replays_old_and_is_kept() {
+    let (rig, id, live) = question_record_rig("contract_permission_race");
+    let manager = rig.manager.clone();
+    let session_id = id.clone();
+    let live_clone = live.clone();
+    *lock(&live.handle) = Some(Arc::new(PermissionControl {
+        on_reply: Box::new(move |req_id, allow| {
+            assert_eq!(req_id, "perm-1");
+            assert!(allow);
+            manager.queue_permission_request(
+                &session_id,
+                &live_clone,
+                "perm-2".to_string(),
+                "Write".to_string(),
+                json!({ "file_path": "b.rs" }),
+            );
+            Ok(())
+        }),
+    }));
+    rig.manager.queue_permission_request(
+        &id,
+        &live,
+        "perm-1".to_string(),
+        "Bash".to_string(),
+        json!({ "command": "ls" }),
+    );
+    let wording = crate::models::HostedPermissionWording::new(rig.manager.provider_label(&id));
+    rig.manager
+        .reply(
+            &id,
+            &json!({
+                crate::models::constants::question_reply::TOOL_USE_ID: "perm-1",
+                "answers": { wording.question(): { "answer": hosted_permission::ALLOW } }
+            }),
+        )
+        .unwrap();
+    let pending = rig
+        .manager
+        .get(&id)
+        .unwrap()
+        .pending_question
+        .expect("second permission must stay pending");
+    assert_eq!(pending.permission_request_id.as_deref(), Some("perm-2"));
+    let shown_perm1 = rig
+        .manager
+        .events(&id)
+        .iter()
+        .filter(|event| event["kind"] == "question" && event["toolUseId"] == "perm-1")
+        .count();
+    assert_eq!(shown_perm1, 1);
+}
+
+#[test]
+fn failed_permission_reply_keeps_request_and_restores_question() {
+    let (rig, id, live) = question_record_rig("contract_permission_failure");
+    *lock(&live.handle) = Some(Arc::new(PermissionControl {
+        on_reply: Box::new(|_, _| Err(AgentError::Config("boom".to_string()))),
+    }));
+    rig.manager.queue_permission_request(
+        &id,
+        &live,
+        "perm-1".to_string(),
+        "Bash".to_string(),
+        json!({ "command": "ls" }),
+    );
+    let wording = crate::models::HostedPermissionWording::new(rig.manager.provider_label(&id));
+    assert!(rig
+        .manager
+        .reply(
+            &id,
+            &json!({
+                crate::models::constants::question_reply::TOOL_USE_ID: "perm-1",
+                "answers": { wording.question(): { "answer": hosted_permission::ALLOW } }
+            }),
+        )
+        .is_err());
+    assert_eq!(
+        lock(&live.permission_requests)
+            .front()
+            .map(|req| req.id.as_str()),
+        Some("perm-1")
+    );
+    assert_eq!(
+        rig.manager
+            .get(&id)
+            .unwrap()
+            .pending_question
+            .and_then(|question| question.permission_request_id)
+            .as_deref(),
+        Some("perm-1")
+    );
 }

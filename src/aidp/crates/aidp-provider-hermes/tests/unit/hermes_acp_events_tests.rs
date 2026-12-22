@@ -3,7 +3,10 @@ use serde_json::{json, Value};
 
 use super::{resolve_model, review_events, strip_provider};
 use crate::models::enums::AcpAgentRequest;
-use crate::models::HermesAcpTranslator;
+use crate::models::{
+    AcpClientCapabilities, AcpElicitationCapabilities, AcpFormElicitationCapabilities,
+    AcpFsCapabilities, HermesAcpTranslator,
+};
 
 const TOOL_CALL: &str = include_str!("../fixtures/hermes_acp/tool_call.jsonl");
 const INTERRUPT: &str = include_str!("../fixtures/hermes_acp/interrupt.jsonl");
@@ -158,6 +161,23 @@ fn failed_load_is_surfaced_and_model_follows_fallback() {
     assert_eq!(translator.model(), Some(FALLBACK_MODEL));
 }
 
+fn reply_choice(
+    translator: &mut HermesAcpTranslator,
+    request_id: &str,
+    choice: Option<&str>,
+) -> Option<Value> {
+    let answers: Vec<aidp_agents::AgentAnswer> = choice
+        .into_iter()
+        .map(|text| aidp_agents::AgentAnswer {
+            index: 0,
+            question: String::new(),
+            labels: vec![text.to_string()],
+            note: None,
+        })
+        .collect();
+    translator.clarify_reply(request_id, &answers)
+}
+
 #[test]
 fn clarify_card_asks_a_question_and_replies_with_the_choice_or_skip() {
     let permission = |id: u64| {
@@ -169,12 +189,12 @@ fn clarify_card_asks_a_question_and_replies_with_the_choice_or_skip() {
     let mut translator = HermesAcpTranslator::default();
     let events = translator.translate_incoming(&permission(0));
     assert!(matches!(&events[0], AgentEvent::Question { id, .. } if id == "0"));
-    let chosen = translator.clarify_reply("0", Some("Red")).expect("pending");
+    let chosen = reply_choice(&mut translator, "0", Some("Red")).expect("pending");
     assert_eq!(chosen["result"]["outcome"]["optionId"], "choice-0");
     translator.translate_incoming(&permission(1));
-    let skipped = translator.clarify_reply("1", None).expect("pending");
+    let skipped = reply_choice(&mut translator, "1", None).expect("pending");
     assert_eq!(skipped["result"]["outcome"]["optionId"], "skip");
-    assert!(translator.clarify_reply("1", None).is_none());
+    assert!(reply_choice(&mut translator, "1", None).is_none());
 }
 
 #[test]
@@ -207,13 +227,13 @@ fn a_clarify_reply_keeps_the_type_of_the_request_id() {
         "params": {"toolCall": {"toolCallId": "clarify-1", "title": "Which one?"},
             "options": [{"optionId": "choice-0", "name": "Red", "kind": "allow_once"}]}});
     translator.translate_incoming(&request);
-    let reply = translator.clarify_reply("abc", Some("choice-0")).unwrap();
+    let reply = reply_choice(&mut translator, "abc", Some("choice-0")).unwrap();
     assert_eq!(reply["id"], "abc");
 }
 
 fn picker() -> Vec<String> {
     [
-        "antigravity-subscription-directsdk:gemini-4-hydrogen",
+        "antigravity-subscription-directsdk:gemini-helium",
         "antigravity-subscription-directsdk:claude-sonnet-5-5",
         "anthropic:claude-sonnet-5-5",
         "anthropic:claude-haiku-5-5",
@@ -228,12 +248,12 @@ const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 #[test]
 fn a_model_resolves_to_the_picker_value_of_its_provider() {
     let choices = picker();
-    let agy = resolve_model(&choices, Some("antigravity"), "gemini-4-hydrogen", &EFFORTS);
+    let agy = resolve_model(&choices, Some("antigravity"), "gemini-helium", &EFFORTS);
     assert_eq!(
         agy.value,
-        "antigravity-subscription-directsdk:gemini-4-hydrogen"
+        "antigravity-subscription-directsdk:gemini-helium"
     );
-    assert_eq!(agy.bare, "gemini-4-hydrogen");
+    assert_eq!(agy.bare, "gemini-helium");
     assert_eq!(agy.effort, None);
     let free = resolve_model(&choices, Some("freellm"), "auto:smart", &EFFORTS);
     assert_eq!(free.value, "custom:freellm:auto:smart");
@@ -254,14 +274,14 @@ fn an_effort_suffix_is_split_from_the_model() {
     let split = resolve_model(
         &choices,
         Some("antigravity"),
-        "gemini-4-hydrogen-high",
+        "gemini-helium-high",
         &EFFORTS,
     );
     assert_eq!(
         split.value,
-        "antigravity-subscription-directsdk:gemini-4-hydrogen"
+        "antigravity-subscription-directsdk:gemini-helium"
     );
-    assert_eq!(split.bare, "gemini-4-hydrogen");
+    assert_eq!(split.bare, "gemini-helium");
     assert_eq!(split.effort.as_deref(), Some("high"));
     let medium = resolve_model(
         &choices,
@@ -328,4 +348,460 @@ fn review_line_becomes_a_tool_call_and_its_result() {
 fn other_stderr_lines_are_not_reviews() {
     assert!(review_events("2026-12-16 [INFO] agent: started", "review-2").is_empty());
     assert!(review_events("Self-improvement review:   ", "review-3").is_empty());
+}
+
+fn elicitation(id: u64, schema: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "elicitation/create",
+        "params": {"sessionId": "s", "mode": "form", "message": "Which?",
+            "requestedSchema": {"type": "object", "properties": {"answer": schema},
+                "required": ["answer"]}}})
+}
+
+fn questions_of(events: &[AgentEvent]) -> &Value {
+    match &events[0] {
+        AgentEvent::Question { questions, .. } => questions,
+        other => panic!("not a question: {other:?}"),
+    }
+}
+
+fn question_of(events: &[AgentEvent]) -> &Value {
+    &questions_of(events)[0]
+}
+
+#[test]
+fn initialize_announces_form_elicitation() {
+    let capabilities = AcpClientCapabilities {
+        fs: AcpFsCapabilities {
+            read_text_file: false,
+            write_text_file: false,
+        },
+        terminal: false,
+        elicitation: AcpElicitationCapabilities {
+            form: AcpFormElicitationCapabilities {},
+        },
+    };
+    let value = serde_json::to_value(capabilities).unwrap();
+    assert_eq!(value["elicitation"], json!({"form": {}}));
+}
+
+#[test]
+fn free_text_elicitation_accepts_the_text_or_cancels() {
+    let mut translator = HermesAcpTranslator::default();
+    let events = translator.translate_incoming(&elicitation(7, json!({"type": "string"})));
+    let question = question_of(&events);
+    assert_eq!(question["question"], "Which?");
+    assert_eq!(question["options"], json!([]));
+    assert_eq!(question["multiSelect"], false);
+    assert!(matches!(
+        translator.take_agent_requests()[0],
+        AcpAgentRequest::Clarify { .. }
+    ));
+    let reply = reply_choice(&mut translator, "7", Some("blue")).expect("pending");
+    assert_eq!(
+        reply["result"],
+        json!({"action": "accept", "content": {"answer": "blue"}})
+    );
+    translator.translate_incoming(&elicitation(8, json!({"type": "string"})));
+    let skipped = reply_choice(&mut translator, "8", None).expect("pending");
+    assert_eq!(skipped["result"], json!({"action": "cancel"}));
+}
+
+#[test]
+fn single_and_multi_select_elicitations_answer_a_string_or_an_array() {
+    let mut translator = HermesAcpTranslator::default();
+    let single = json!({"type": "string", "enum": ["a", "b"]});
+    let events = translator.translate_incoming(&elicitation(1, single.clone()));
+    assert_eq!(
+        question_of(&events)["options"],
+        json!([{"label": "a"}, {"label": "b"}])
+    );
+    let reply = reply_choice(&mut translator, "1", Some("b")).expect("pending");
+    assert_eq!(reply["result"]["content"]["answer"], "b");
+    let multi = json!({"type": "array", "items": single});
+    let events = translator.translate_incoming(&elicitation(2, multi.clone()));
+    assert_eq!(question_of(&events)["multiSelect"], true);
+    let reply = reply_choice(&mut translator, "2", Some("a, b")).expect("pending");
+    assert_eq!(reply["result"]["content"]["answer"], json!(["a", "b"]));
+    translator.translate_incoming(&elicitation(3, multi));
+    let reply = reply_choice(&mut translator, "3", Some("a")).expect("pending");
+    assert_eq!(reply["result"]["content"]["answer"], json!(["a"]));
+}
+
+fn permission_request(id: u64, options: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+        "params": {"toolCall": {"toolCallId": "call-1", "title": "terminal: ls"},
+            "options": options}})
+}
+
+fn permission_options() -> Value {
+    json!([{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+        {"optionId": "reject_once", "name": "Deny", "kind": "reject_once"}])
+}
+
+#[test]
+fn permission_is_relayed_when_asking_and_replied_by_option() {
+    let mut translator = HermesAcpTranslator {
+        ask_permissions: true,
+        ..HermesAcpTranslator::default()
+    };
+    let events = translator.translate_incoming(&permission_request(4, permission_options()));
+    assert!(
+        matches!(&events[0], AgentEvent::PermissionRequest { id, tool, .. }
+        if id == "4" && tool == "terminal: ls")
+    );
+    let allowed = translator.permission_reply("4", true).expect("pending");
+    assert_eq!(allowed["result"]["outcome"]["optionId"], "allow_once");
+    translator.translate_incoming(&permission_request(5, permission_options()));
+    let denied = translator.permission_reply("5", false).expect("pending");
+    assert_eq!(denied["result"]["outcome"]["optionId"], "reject_once");
+    translator.translate_incoming(&permission_request(6, json!([permission_options()[0]])));
+    let cancelled = translator.permission_reply("6", false).expect("pending");
+    assert_eq!(
+        cancelled["result"]["outcome"],
+        json!({"outcome": "cancelled"})
+    );
+    assert!(translator.permission_reply("6", true).is_none());
+}
+
+#[test]
+fn permission_is_auto_accepted_by_default_and_clarify_stays_a_card() {
+    let mut translator = HermesAcpTranslator::default();
+    let events = translator.translate_incoming(&permission_request(4, permission_options()));
+    assert!(events.is_empty());
+    assert!(matches!(
+        translator.take_agent_requests()[0],
+        AcpAgentRequest::AutoAccept { .. }
+    ));
+    let mut asking = HermesAcpTranslator {
+        ask_permissions: true,
+        ..HermesAcpTranslator::default()
+    };
+    let clarify = json!({"jsonrpc": "2.0", "id": 9, "method": "session/request_permission",
+        "params": {"toolCall": {"toolCallId": "clarify-1", "title": "Q?"},
+            "options": [{"optionId": "skip", "name": "Skip", "kind": "reject_once"}]}});
+    assert!(matches!(
+        asking.translate_incoming(&clarify)[0],
+        AgentEvent::Question { .. }
+    ));
+}
+
+#[test]
+fn plan_and_mode_updates_map_to_events() {
+    let mut translator = HermesAcpTranslator::default();
+    let update = |update: Value| {
+        json!({"jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "s", "update": update}})
+    };
+    let events = translator.translate_incoming(&update(json!({"sessionUpdate": "plan",
+        "entries": [{"content": "one", "status": "completed", "priority": "high"},
+                    {"content": "two", "status": "in_progress"},
+                    {"content": "three", "status": "pending"}]})));
+    let AgentEvent::TasksChanged { tasks } = &events[0] else {
+        panic!("not tasks")
+    };
+    assert_eq!(tasks.len(), 3);
+    assert_eq!(tasks[1].subject, "two");
+    assert_eq!(tasks[1].status, aidp_agents::AgentTaskStatus::InProgress);
+    let events = translator.translate_incoming(&update(
+        json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"}),
+    ));
+    assert!(
+        matches!(&events[0], AgentEvent::Notice { permission_mode: Some(mode), .. }
+        if mode == "plan")
+    );
+}
+
+fn clarify_tool_call(id: &str, text: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "s",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": id,
+                "title": "clarify: questions",
+                "content": [{"content": {"text": text}}]
+            }
+        }
+    })
+}
+
+fn clarify_tool_result(id: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "s",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": id,
+                "status": "completed",
+                "content": []
+            }
+        }
+    })
+}
+
+fn elicitation_with(id: Value, message: &str, schema: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "elicitation/create",
+        "params": {
+            "message": message,
+            "requestedSchema": {"properties": {"answer": schema}}
+        }
+    })
+}
+
+const BATCH_Q1: &str = "Q1: layout?";
+const BATCH_Q2: &str = "Q2: features?";
+const BATCH_Q3: &str = "Q3: note?";
+
+fn three_question_json() -> String {
+    json!({
+        "questions": [
+            {"question": BATCH_Q1, "choices": ["One", "Many"]},
+            {"question": BATCH_Q2, "choices": ["Arrows", "Chips"], "multi_select": true},
+            {"question": BATCH_Q3}
+        ]
+    })
+    .to_string()
+}
+
+#[test]
+fn clarify_batch_groups_three_questions_and_auto_answers_rest() {
+    let mut translator = HermesAcpTranslator::default();
+    translator.translate_incoming(&clarify_tool_call(
+        "clarify-batch-1",
+        &three_question_json(),
+    ));
+
+    let events = translator.translate_incoming(&elicitation_with(
+        json!(10),
+        BATCH_Q1,
+        json!({"type": "string", "enum": ["One (Recommended)", "Many"]}),
+    ));
+    let grouped = questions_of(&events);
+    assert_eq!(grouped.as_array().unwrap().len(), 3);
+    assert_eq!(grouped[0]["question"], BATCH_Q1);
+    assert_eq!(grouped[1]["multiSelect"], true);
+    assert_eq!(grouped[2]["question"], BATCH_Q3);
+    assert!(matches!(
+        translator.take_agent_requests().as_slice(),
+        [AcpAgentRequest::Clarify { request_id }] if request_id == "10"
+    ));
+
+    let answers = vec![
+        aidp_agents::AgentAnswer {
+            index: 0,
+            question: BATCH_Q1.to_string(),
+            labels: vec!["One".to_string()],
+            note: None,
+        },
+        aidp_agents::AgentAnswer {
+            index: 1,
+            question: BATCH_Q2.to_string(),
+            labels: vec!["Arrows".to_string(), "Chips".to_string()],
+            note: None,
+        },
+        aidp_agents::AgentAnswer {
+            index: 2,
+            question: BATCH_Q3.to_string(),
+            labels: vec!["free text".to_string()],
+            note: None,
+        },
+    ];
+    let reply1 = translator.clarify_reply("10", &answers).unwrap();
+    assert_eq!(reply1["id"], json!(10));
+    assert_eq!(reply1["result"]["content"]["answer"], "One (Recommended)");
+
+    let events2 = translator.translate_incoming(&elicitation_with(
+        json!("req-2"),
+        BATCH_Q2,
+        json!({"type": "array", "items": {"enum": ["Arrows (Recommended)", "Chips"]}}),
+    ));
+    assert!(events2.is_empty());
+    let requests2 = translator.take_agent_requests();
+    assert_eq!(requests2.len(), 1);
+    match &requests2[0] {
+        AcpAgentRequest::AutoAccept { reply } => {
+            assert_eq!(reply["id"], json!("req-2"));
+            assert_eq!(
+                reply["result"]["content"]["answer"],
+                json!(["Arrows (Recommended)", "Chips"])
+            );
+        }
+        other => panic!("expected auto-accept, got {other:?}"),
+    }
+
+    let events3 = translator.translate_incoming(&elicitation_with(
+        json!(12),
+        BATCH_Q3,
+        json!({"type": "string"}),
+    ));
+    assert!(events3.is_empty());
+    match &translator.take_agent_requests()[0] {
+        AcpAgentRequest::AutoAccept { reply } => {
+            assert_eq!(reply["id"], json!(12));
+            assert_eq!(reply["result"]["content"]["answer"], "free text");
+        }
+        other => panic!("expected auto-accept, got {other:?}"),
+    }
+}
+
+#[test]
+fn clarify_batch_falls_back_and_clears_on_tool_end_or_cancel() {
+    let mut translator = HermesAcpTranslator::default();
+    translator.translate_incoming(&clarify_tool_call("bad", "not json"));
+    let events = translator.translate_incoming(&elicitation_with(
+        json!(1),
+        "Other?",
+        json!({"type": "string"}),
+    ));
+    assert_eq!(questions_of(&events).as_array().unwrap().len(), 1);
+    reply_choice(&mut translator, "1", Some("ok"));
+
+    translator.translate_incoming(&clarify_tool_call(
+        "single",
+        &json!({"questions": [{"question": BATCH_Q1}]}).to_string(),
+    ));
+    assert!(translator.clarify_batch.is_none());
+
+    translator.translate_incoming(&clarify_tool_call("mismatch", &three_question_json()));
+    let events = translator.translate_incoming(&elicitation_with(
+        json!(2),
+        "Unlisted?",
+        json!({"type": "string"}),
+    ));
+    assert_eq!(questions_of(&events).as_array().unwrap().len(), 1);
+    assert!(translator.clarify_batch.is_none());
+
+    translator.translate_incoming(&clarify_tool_call("partial", &three_question_json()));
+    translator.translate_incoming(&elicitation_with(
+        json!(3),
+        BATCH_Q1,
+        json!({"type": "string", "enum": ["One", "Many"]}),
+    ));
+    translator.take_agent_requests();
+    translator.clarify_reply(
+        "3",
+        &[aidp_agents::AgentAnswer {
+            index: 0,
+            question: BATCH_Q1.to_string(),
+            labels: vec!["One".to_string()],
+            note: None,
+        }],
+    );
+    let unanswered = translator.translate_incoming(&elicitation_with(
+        json!(4),
+        BATCH_Q2,
+        json!({"type": "string", "enum": ["Arrows", "Chips"]}),
+    ));
+    assert_eq!(questions_of(&unanswered)[0]["question"], BATCH_Q2);
+
+    translator.translate_incoming(&clarify_tool_result("partial"));
+    assert!(translator.clarify_batch.is_none());
+
+    translator.translate_incoming(&clarify_tool_call("cancelled", &three_question_json()));
+    assert!(translator.clarify_batch.is_some());
+    translator.clear_clarify_batch();
+    assert!(translator.clarify_batch.is_none());
+}
+
+#[test]
+fn real_shape_clarify_batch_handles_escaped_accents_and_recommended_suffix() {
+    let mut translator = HermesAcpTranslator::default();
+    let raw_text = r#"{
+  "questions": [
+    {"question": "Pr\u00e9f\u00e9rence 1 ?", "choices": ["Option \u00e9", "Autre"]},
+    {"question": "Th\u00e8me 2 ?", "choices": ["Clair", "Sombre"]},
+    {"question": "D\u00e9tail 3 ?"}
+  ]
+}"#;
+    assert!(raw_text.contains(r#"\u00e9"#));
+    let tool_call = json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "s",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "clarify-real-1",
+                "title": "clarify: Test 1/3 : Pr\u{00e9}f\u{00e9}rence 1 ?",
+                "content": [{
+                    "type": "content",
+                    "content": {"type": "text", "text": raw_text}
+                }]
+            }
+        }
+    });
+    translator.translate_incoming(&tool_call);
+    let q1 = "Pr\u{00e9}f\u{00e9}rence 1 ?";
+    let q2 = "Th\u{00e8}me 2 ?";
+    let q3 = "D\u{00e9}tail 3 ?";
+    let events = translator.translate_incoming(&elicitation_with(
+        json!(101),
+        q1,
+        json!({"type": "string", "enum": ["Option \u{00e9} (Recommended)", "Autre"]}),
+    ));
+    assert_eq!(events.len(), 1);
+    let grouped = questions_of(&events);
+    assert_eq!(grouped.as_array().unwrap().len(), 3);
+    assert_eq!(grouped[0]["question"], q1);
+    assert_eq!(grouped[1]["question"], q2);
+    assert_eq!(grouped[2]["question"], q3);
+    assert_eq!(grouped[0]["multiSelect"], false);
+    assert_eq!(grouped[1]["multiSelect"], false);
+    assert_eq!(grouped[2]["multiSelect"], false);
+    let answers = vec![
+        aidp_agents::AgentAnswer {
+            index: 0,
+            question: q1.to_string(),
+            labels: vec!["Option \u{00e9}".to_string()],
+            note: None,
+        },
+        aidp_agents::AgentAnswer {
+            index: 1,
+            question: q2.to_string(),
+            labels: vec!["Clair".to_string()],
+            note: None,
+        },
+        aidp_agents::AgentAnswer {
+            index: 2,
+            question: q3.to_string(),
+            labels: vec!["Libre".to_string()],
+            note: None,
+        },
+    ];
+    let reply1 = translator.clarify_reply("101", &answers).unwrap();
+    assert_eq!(reply1["id"], json!(101));
+    assert_eq!(
+        reply1["result"]["content"]["answer"],
+        "Option \u{00e9} (Recommended)"
+    );
+    let events2 = translator.translate_incoming(&elicitation_with(
+        json!(102),
+        q2,
+        json!({"type": "string", "enum": ["Clair (Recommended)", "Sombre"]}),
+    ));
+    assert!(events2.is_empty());
+    match &translator.take_agent_requests()[1] {
+        AcpAgentRequest::AutoAccept { reply } => {
+            assert_eq!(reply["id"], json!(102));
+            assert_eq!(reply["result"]["content"]["answer"], "Clair (Recommended)");
+        }
+        other => panic!("expected auto-accept, got {other:?}"),
+    }
+    let events3 =
+        translator.translate_incoming(&elicitation_with(json!(103), q3, json!({"type": "string"})));
+    assert!(events3.is_empty());
+    match &translator.take_agent_requests()[0] {
+        AcpAgentRequest::AutoAccept { reply } => {
+            assert_eq!(reply["id"], json!(103));
+            assert_eq!(reply["result"]["content"]["answer"], "Libre");
+        }
+        other => panic!("expected auto-accept, got {other:?}"),
+    }
 }

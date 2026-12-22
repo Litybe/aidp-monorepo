@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { useTicketPr } from '../../api/f1queries'
 import { recordFlowToggle } from '../../api/flowUndo'
 import { apiPost, gateDecision, routes, stepChoices, takesVerdict, useApiAction } from '../../api/actions'
 import type { FlowRun, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
-import { BUTTON, INPUT, SELECT } from '../../components/ui/classes'
+import { BUTTON, BUTTON_DANGER, INPUT, SELECT } from '../../components/ui/classes'
 import { ticketNumber } from '../board/columns'
+import { resolveRejectPr } from './RejectMergeModal'
 import { useRecovery } from './Unblock'
 import { canAbort } from './unblockState'
 
@@ -51,22 +53,31 @@ function ManualForm({ flowKey }: { flowKey: string }) {
 }
 
 /** The gate decision (approve / reject, or ok / ko through verdict), shown on the highlighted human step of the flow page. */
-export function GateActions({ flow }: { flow: FlowRun }) {
+export function GateActions({ flow, ticket, onReject }: { flow: FlowRun; ticket?: Ticket | undefined; onReject: (step: string) => void }) {
   const post = useApiAction((request: { path: string; body?: unknown }) => apiPost(request.path, request.body))
   const current = flow.current ?? null
+  const isMergeGate = current === 'merge_approval'
+  const prStatus = useTicketPr(ticket?.key ?? flow.key, isMergeGate)
   if (!current || flow.steps[current]?.status !== 'waiting_human') return null
   const choices = stepChoices(flow.inbox, current)
   const verdict = takesVerdict(choices)
+  const mergePr = isMergeGate ? resolveRejectPr(flow, prStatus.data) : null
   const run = (yes: boolean) => () => post.run(gateDecision(flow.key, current, yes, choices))
   return (
     <div className="flex flex-wrap items-center gap-2">
       <ActionButton label="Approuver" tone="primary" icon="check" onRun={run(true)} />
-      <ActionButton
-        label="Rejeter"
-        tone="danger"
-        confirm={verdict ? `Rejeter ${current} ?` : `Rejeter ${current} ? Le flow s'arrête.`}
-        onRun={run(false)}
-      />
+      {mergePr || (isMergeGate && prStatus.isLoading) ? (
+        <button type="button" className={BUTTON_DANGER} disabled={prStatus.isLoading} onClick={() => onReject(current)}>
+          Rejeter
+        </button>
+      ) : (
+        <ActionButton
+          label="Rejeter"
+          tone="danger"
+          confirm={verdict ? `Rejeter ${current} ?` : `Rejeter ${current} ? Le flow s'arrête.`}
+          onRun={run(false)}
+        />
+      )}
       <FeedbackLine feedback={post.feedback} />
     </div>
   )

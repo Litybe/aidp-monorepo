@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionPr } from '../../api/generated/SessionPr'
-import { activityLines, elapsedText, prTitle, prTone } from './SessionStatus'
+import { activityLines, elapsedText, prTitle, prTone, sessionStateView } from './SessionStatus'
 
 const pr: SessionPr = {
   branch: 'b', number: 1, url: null, title: 'T', state: 'open', isDraft: false,
@@ -37,5 +37,30 @@ describe('activityLines', () => {
       5_000,
     )
     expect(lines).toEqual(['Explorer · 5 s', 'Lot A (running) · dev [build] started'])
+  })
+})
+
+describe('sessionStateView', () => {
+  it('gives each of the 9 statuses a distinct non-violet class and expected pulse flag', () => {
+    const expected: Array<[string, string, boolean]> = [
+      ['waiting_user', 'text-ss-waiting', true],
+      ['running', 'text-ss-running', true],
+      ['starting', 'text-ss-starting', true],
+      ['queued', 'text-ss-queued', false],
+      ['cancelling', 'text-ss-cancelling', true],
+      ['done', 'text-ss-done', false],
+      ['failed', 'text-ss-failed', false],
+      ['cancelled', 'text-ss-cancelled', false],
+      ['orphaned', 'text-ss-orphaned', false],
+    ]
+    const classes = expected.map(([status, cls, live]) => {
+      const view = sessionStateView(status)
+      expect(view.cls).toBe(cls)
+      expect(view.cls).not.toContain('violet')
+      expect(view.live).toBe(live)
+      return view.cls
+    })
+    expect(new Set(classes).size).toBe(9)
+    expect(sessionStateView('waiting_user').pillCls).toContain('bg-ss-waiting')
   })
 })

@@ -1,5 +1,6 @@
 import { PageHeader } from '../../components/ui/PageHeader'
 import { CARD, H2 } from '../../components/ui/classes'
+import { useSearch } from '@tanstack/react-router'
 import { memo, useState } from 'react'
 import { Async } from '../../components/Async'
 import { StatusDot } from '../../components/StatusDot'
@@ -9,6 +10,16 @@ import { TestQueueCard } from './TestQueueCard'
 import { PlaytestCapturesCard } from './PlaytestCapturesCard'
 import { UnityConsoleCard } from './UnityConsoleCard'
 import { UnityTestRunCard } from './UnityTestRunCard'
+import { UnityAnimTab } from './UnityAnimTab'
+import { UnityAnimatorTab } from './UnityAnimatorTab'
+import { UnityDataTab } from './UnityDataTab'
+import { UnityScenesTab } from './UnityScenesTab'
+import { UnityAudioTab } from './UnityAudioTab'
+import { UnityBuildTab } from './UnityBuildTab'
+import { UnityPaletteTab } from './UnityPaletteTab'
+import { UnityHealthTab } from './UnityHealthTab'
+import { UnityLightLabTab } from './UnityLightLabTab'
+import { UnityPrefabsTab } from './UnityPrefabsTab'
 import { ticketLabel, useReleaseLock, useUnityStatus } from './queries'
 
 
@@ -143,11 +154,11 @@ const PlaytestCard = memo(function PlaytestCard({ playtest }: { playtest: UnityS
   )
 })
 
-export default function UnityPage() {
+/** Editor, lock, compile, playtest, console, tests and captures (also a chat card). */
+export function UnityOpsTab() {
   const query = useUnityStatus()
   return (
     <section className="flex max-w-3xl flex-col gap-4">
-      <PageHeader title="Unity" />
       <Async query={query} what="État de l'éditeur Unity">
         {(status) => (
           <>
@@ -162,6 +173,61 @@ export default function UnityPage() {
       <TestQueueCard />
       <UnityTestRunCard />
       <PlaytestCapturesCard />
+    </section>
+  )
+}
+
+const TABS = [
+  { id: 'ops', label: 'Ops' },
+  { id: 'health', label: 'Health' },
+  { id: 'prefabs', label: 'Prefabs' },
+  { id: 'light', label: 'Light Lab' },
+  { id: 'anim', label: 'Anim' },
+  { id: 'animator', label: 'Animator' },
+  { id: 'data', label: 'Data' },
+  { id: 'scenes', label: 'Scenes' },
+  { id: 'palette', label: 'Palette' },
+  { id: 'build', label: 'Build' },
+  { id: 'audio', label: 'Audio' },
+] as const
+type TabId = (typeof TABS)[number]['id']
+
+const isTab = (value: unknown): value is TabId => TABS.some((t) => t.id === value)
+const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
+
+/** `/unity?tab=prefabs&path=Assets/…` (or `&script=` for Data) opens a tab on one asset, as a chat card links it. */
+export default function UnityPage() {
+  const search = useSearch({ strict: false }) as { tab?: unknown; path?: unknown; script?: unknown }
+  const [tab, setTab] = useState<TabId>(isTab(search.tab) ? search.tab : 'ops')
+  const initial = text(search.path)
+  return (
+    <section className="@container flex flex-col gap-4">
+      <PageHeader title="Unity" />
+      <div role="tablist" aria-label="Outils Unity" className="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-line">
+        {TABS.map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className="-mb-px border-b-2 border-transparent px-3 py-1.5 text-sm text-ink-muted hover:text-ink aria-selected:border-accent aria-selected:text-ink"
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'ops' ? <UnityOpsTab /> : null}
+      {tab === 'health' ? <UnityHealthTab /> : null}
+      {tab === 'prefabs' ? <UnityPrefabsTab key={initial} initial={initial} /> : null}
+      {tab === 'light' ? <UnityLightLabTab key={initial} initial={initial} /> : null}
+      {tab === 'anim' ? <UnityAnimTab key={initial} initial={initial} /> : null}
+      {tab === 'animator' ? <UnityAnimatorTab key={initial} initial={initial} /> : null}
+      {tab === 'data' ? <UnityDataTab key={text(search.script)} initial={text(search.script)} /> : null}
+      {tab === 'scenes' ? <UnityScenesTab /> : null}
+      {tab === 'palette' ? <UnityPaletteTab /> : null}
+      {tab === 'build' ? <UnityBuildTab /> : null}
+      {tab === 'audio' ? <UnityAudioTab key={initial} initial={initial} /> : null}
     </section>
   )
 }

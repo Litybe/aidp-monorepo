@@ -1,4 +1,4 @@
-# Lite art test lane (headless, no Unity Editor/editor-sync/ci/bug): art-headless-lite-hydrogen <-> art-review-fix-lite-sonnet,
+# Lite art test lane (headless, no Unity Editor/editor-sync/ci/bug): art-headless-lite-helium <-> art-review-fix-lite-sonnet,
 # ready, pr.checks, merge-review-lite-sonnet (advice only), approvals.check, merge_approval, merge_loop, done, clean.
 id: game-test-art-lite
 version: 1
@@ -20,7 +20,7 @@ steps:
     max: 5
     until: "(steps.test.outputs.passed == true && steps.checks.outputs.passed == true) || (steps.test.outputs.passed != true && (steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true)) || (steps.test.outputs.passed == true && steps.checks.outputs.passed != true && (steps.checks.outputs.passed != false || steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true))"
     body:
-      - { id: test, kind: pipeline, use: art-headless-lite-hydrogen, pushes: true }
+      - { id: test, kind: pipeline, use: art-headless-lite-helium, pushes: true }
       - id: test_comment
         kind: action
         use: gh.issue_comment

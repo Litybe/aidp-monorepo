@@ -26,12 +26,12 @@ This copy of the skill serves solo Unity game development. Tools: Unity (and its
 Pixellab (MCP), GitHub issues and PRs through `gh`, `aidp`, and graphify for the knowledge graph. No
 Jira, Confluence, Sonar, CI, Teams, Mongo, SQS, Datadog, deployment, Codex or Copilot.
 
-- Templates: `unity-implement-lite-sonnet`, `unity-review-fix-lite-hydrogen`, `unity-review-fix-lite-sonnet`,
-  `unity-test-lite-sonnet` (shared recipe `templates/recipes/unity-verify.md`), `merge-review-lite-hydrogen`,
-  `merge-review-lite-sonnet`, `merge-conflict`, `doc-write-lite-sonnet`, `doc-review-fix-lite-hydrogen`,
-  `art-produce-lite-hydrogen`, `art-review-fix-lite-sonnet`, `art-headless-lite-hydrogen`, `art-meta`,
-  `map-produce-lite-hydrogen`, `map-review-fix-lite-sonnet`, `map-headless-lite-hydrogen`,
-  `audio-produce-lite-hydrogen`, `audio-review-fix-lite-sonnet` (see `docs/gamedev-content-pipelines.md`),
+- Templates: `unity-implement-lite-sonnet`, `unity-review-fix-lite-helium`, `unity-review-fix-lite-sonnet`,
+  `unity-test-lite-sonnet` (shared recipe `templates/recipes/unity-verify.md`), `merge-review-lite-helium`,
+  `merge-review-lite-sonnet`, `merge-conflict`, `doc-write-lite-sonnet`, `doc-review-fix-lite-helium`,
+  `art-produce-lite-helium`, `art-review-fix-lite-sonnet`, `art-headless-lite-helium`, `art-meta`,
+  `map-produce-lite-helium`, `map-review-fix-lite-sonnet`, `map-headless-lite-helium`,
+  `audio-produce-lite-helium`, `audio-review-fix-lite-sonnet` (see `docs/gamedev-content-pipelines.md`),
   `dev-aidp` (aidp itself), `dev-studio` (the `aidp-studio` front), `flow-doctor`, `issue-refine`,
   `knowledge-init`, and fragments `knowledge-read`, `knowledge-update`, `review`.
   Flows: `game-full-lite-sonnet`, `game-test-code-lite-sonnet`, `game-bug-code-lite-sonnet`, `game-doc-lite`,

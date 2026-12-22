@@ -1,3 +1,5 @@
+use aidp_agents::config::CLAUDE_PROVIDER;
+
 /// A provider that receives the shared `~/.agents` skills and MCP servers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharedTarget {
@@ -12,7 +14,7 @@ impl SharedTarget {
     /// Short label used in plan lines.
     pub fn label(self) -> &'static str {
         match self {
-            SharedTarget::Claude => "claude",
+            SharedTarget::Claude => CLAUDE_PROVIDER,
             SharedTarget::Antigravity => "antigravity",
         }
     }

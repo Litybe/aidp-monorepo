@@ -58,9 +58,7 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                     }),
                     "delegate_task" => {
                         let tasks = input.get("tasks").and_then(Value::as_array);
-                        let map = aidp_provider_hermes::hermes_config::parse_model_map(
-                            &aidp_provider_hermes::hermes_config::read_config().unwrap_or_default(),
-                        );
+                        let map = crate::builtin_providers::hermes_model_map();
                         for (n, task) in tasks.into_iter().flatten().enumerate() {
                             let option = str_of(task, "option");
                             let resolved = map.iter().find(|entry| entry.name == option);

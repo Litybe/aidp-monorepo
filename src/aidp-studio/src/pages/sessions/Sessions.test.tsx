@@ -26,6 +26,9 @@ describe('daemon session events', () => {
     expect(linesOfEvent(recorded({ kind: 'question', questions: [{ question: 'Quel style ?' }] }))[0]?.text).toBe('Quel style ?')
     expect(kinds({ kind: 'turn_end', result: 'ok', isError: false })).toEqual([])
     expect(linesOfEvent(recorded({ kind: 'turn_end', result: 'boom', isError: true }))[0]?.text).toBe('Erreur : boom')
+    expect(linesOfEvent(recorded({ kind: 'error', message: 'envoi échoué' }))[0]).toEqual({ kind: 'result', isError: true, text: 'Erreur : envoi échoué' })
+    expect(linesOfEvent(recorded({ kind: 'error', text: 'legacy' }))[0]).toEqual({ kind: 'result', isError: true, text: 'Erreur : legacy' })
+    expect(linesOfEvent(recorded({ kind: 'error' }))[0]).toEqual({ kind: 'result', isError: true, text: 'Erreur : erreur inconnue' })
     for (const kind of ['thinking', 'system', 'tool_result', 'raw', 'log', 'user_reply']) expect(kinds({ kind, text: 'x' })).toEqual([])
     expect(linesOfEvent({ type: 'done', status: 'done', exitCode: 0 })[0]?.kind).toBe('done')
   })
@@ -178,6 +181,23 @@ describe('SessionsPage on a phone', () => {
     expect(screen.getByRole('button', { name: 'Nouvelle conversation' })).toHaveAttribute('title', 'Nouvelle conversation')
     expect(screen.queryByRole('button', { name: 'Nouvelle session' })).toBeNull()
   })
+
+  it('renames daemon sessions via the pencil button and omits it on remote sessions', async () => {
+    const calls = mockApi({
+      'GET /remote-sessions': { body: [remote({ id: 'r1', name: 'Distante' })] },
+      'GET /projects': { body: [project] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ id: 'c1', origin: 'studio-chat', session: session({ id: 'c1', title: 'Locale', projectId: 'p1', origin: { kind: 'studio-chat' } }) }] },
+      'PATCH /sessions/c1': { body: { id: 'c1', title: 'Nouveau' } },
+    })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByText('Distante')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Renommer Distante' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Renommer Locale' }))
+    const input = screen.getByLabelText('Renommer la session')
+    fireEvent.change(input, { target: { value: '  Nouveau  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH' && call.path === '/sessions/c1')?.body).toEqual({ title: 'Nouveau' }))
+  })
 })
 
 describe('buildSessionList', () => {
@@ -203,7 +223,7 @@ describe('buildSessionList', () => {
 describe('past provider sessions in unified Sidebar', () => {
   const past = [
     { id: 'c1', provider: 'claude', cwd: 'C:/p/Pixelhood', firstPrompt: 'Corriger le saut', modified: '2026-11-06T10:00:00Z' },
-    { id: 'g1', provider: 'gemini', cwd: 'C:/p/Pixelhood', firstPrompt: 'Ajouter une carte', modified: '2026-11-05T10:00:00Z' },
+    { id: 'g1', provider: 'gemini', cwd: 'C:/p/Pixelhood', firstPrompt: 'Ajouter une carte', modified: '2026-11-05T10:00:00Z', gitBranch: 'feat/carte' },
   ]
   beforeEach(() => {
     localStorage.clear()
@@ -211,7 +231,7 @@ describe('past provider sessions in unified Sidebar', () => {
   })
   const term = { id: 't9', title: 'x', cwd: 'C:/p/Pixelhood', kind: 'claude', provider: 'claude', providerSessionId: 'c1', alive: true, cols: 80, rows: 24, startedAt: '' }
 
-  it('lists them under Plus ancien with provider and resumes one through POST /terminals', async () => {
+  it('lists them under Plus ancien with gitBranch and resumes one through POST /terminals', async () => {
     const calls = mockApi({
       'GET /remote-sessions': { body: [] },
       'GET /sessions/unified?origin=external': { body: past },
@@ -220,7 +240,8 @@ describe('past provider sessions in unified Sidebar', () => {
     })
     renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
     fireEvent.click(await screen.findByRole('button', { name: /Plus ancien/ }))
-    expect(screen.getByText('gemini')).toBeInTheDocument()
+    expect(screen.getByText('feat/carte')).toBeInTheDocument()
+    expect(screen.queryByText('gemini')).toBeNull()
     fireEvent.change(screen.getByLabelText('Filtrer les sessions'), { target: { value: 'carte' } })
     expect(screen.queryByText('Corriger le saut')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Ajouter une carte/ }))
@@ -396,7 +417,7 @@ describe('SessionPage', () => {
     const calls = open(session({ pendingQuestion }))
     fireEvent.click(await screen.findByRole('button', { name: 'Autoriser' }))
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions/s1/reply')).toBe(true))
-    expect(calls.find((call) => call.path === '/sessions/s1/reply')?.body).toEqual({ answers: { 'Allow this Claude action?': { answer: 'Allow' } } })
+    expect(calls.find((call) => call.path === '/sessions/s1/reply')?.body).toEqual({ answers: { 'Allow this Claude action?': { answer: 'Allow' } }, toolUseId: 'r1' })
   })
 
   it('locks the reply box once the session is over', async () => {
@@ -420,14 +441,20 @@ describe('SessionPage', () => {
 
 describe('session status helpers', () => {
   it('splits live from final, new statuses included', () => {
-    for (const status of ['starting', 'running', 'waiting_user', 'cancelling']) expect([status, isLive(status), isFinal(status)]).toEqual([status, true, false])
+    for (const status of ['starting', 'running', 'waiting_user', 'cancelling', 'idle']) expect([status, isLive(status), isFinal(status)]).toEqual([status, true, false])
     for (const status of ['done', 'failed', 'cancelled', 'orphaned']) expect([status, isLive(status), isFinal(status)]).toEqual([status, false, true])
     expect([isLive('queued'), isFinal('queued'), isLive(undefined)]).toEqual([false, false, false])
   })
 
   it('labels the new statuses', () => {
-    render(<>{['starting', 'waiting_user', 'cancelling'].map((status) => <SessionStatusPill key={status} status={status} />)}</>)
-    for (const label of ['Démarrage', 'En attente de réponse', 'Annulation…']) expect(screen.getByText(label)).toBeInTheDocument()
+    render(<>{['starting', 'waiting_user', 'cancelling', 'idle'].map((status) => <SessionStatusPill key={status} status={status} />)}</>)
+    for (const label of ['Démarrage', 'En attente de réponse', 'Annulation…', 'Inactif']) expect(screen.getByText(label)).toBeInTheDocument()
+  })
+
+  it('keeps an idle session in the active bucket, apart from « À répondre »', () => {
+    const chat = (id: string, status: string): SessionInfo => ({ id, status, startedAt: '2026-11-06T10:00:00Z' })
+    const items = buildSessionList([chat('a', 'idle'), chat('b', 'waiting_user')], [], new Map())
+    expect(Object.fromEntries(items.map((item) => [item.id, item.bucket]))).toEqual({ a: 'active', b: 'input' })
   })
 
   it('reads the new statuses in liveness', () => {

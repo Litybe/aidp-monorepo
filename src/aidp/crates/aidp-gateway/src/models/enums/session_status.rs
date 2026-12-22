@@ -23,6 +23,8 @@ pub enum SessionStatus {
     Cancelled,
     /// The daemon restarted while the session was running.
     Orphaned,
+    /// The agent finished its turn; the process is alive and waits for a message.
+    Idle,
 }
 
 impl SessionStatus {
@@ -38,6 +40,7 @@ impl SessionStatus {
             SessionStatus::Failed => "failed",
             SessionStatus::Cancelled => "cancelled",
             SessionStatus::Orphaned => "orphaned",
+            SessionStatus::Idle => "idle",
         }
     }
 
@@ -60,6 +63,7 @@ impl SessionStatus {
                 | SessionStatus::Running
                 | SessionStatus::WaitingUser
                 | SessionStatus::Cancelling
+                | SessionStatus::Idle
         )
     }
 
@@ -75,6 +79,7 @@ impl SessionStatus {
             SessionStatus::Failed => 7,
             SessionStatus::Cancelled => 8,
             SessionStatus::Orphaned => 9,
+            SessionStatus::Idle => 10,
         }
     }
 
@@ -90,6 +95,7 @@ impl SessionStatus {
             7 => Some(SessionStatus::Failed),
             8 => Some(SessionStatus::Cancelled),
             9 => Some(SessionStatus::Orphaned),
+            10 => Some(SessionStatus::Idle),
             _ => None,
         }
     }
@@ -106,6 +112,7 @@ impl SessionStatus {
             SessionStatus::Failed,
             SessionStatus::Cancelled,
             SessionStatus::Orphaned,
+            SessionStatus::Idle,
         ]
         .into_iter()
         .find(|status| status.as_str() == text)

@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { f1Keys } from './f1queries'
+import { queryKeys } from './queries'
 import { refreshAfterAction, refreshTicket, ticketOfPath } from './targetedRefresh'
 import type { Ticket } from './types'
 
@@ -51,6 +52,18 @@ describe('refreshAfterAction', () => {
     const client = seeded()
     await refreshTicket(client, 'GH-1')
     expect(client.getQueryState(f1Keys.tickets)?.isInvalidated).toBe(true)
+    expect(client.getQueryState(f1Keys.costs)?.isInvalidated).toBe(false)
+  })
+
+  it('invalidates sessions and inbox on any session action', () => {
+    const client = seeded()
+    client.setQueryData(queryKeys.sessions, [])
+    client.setQueryData(f1Keys.session('s1'), { id: 's1' })
+    client.setQueryData(queryKeys.inbox, [])
+    refreshAfterAction('/sessions/s1/reply', client)
+    expect(client.getQueryState(queryKeys.sessions)?.isInvalidated).toBe(true)
+    expect(client.getQueryState(f1Keys.session('s1'))?.isInvalidated).toBe(true)
+    expect(client.getQueryState(queryKeys.inbox)?.isInvalidated).toBe(true)
     expect(client.getQueryState(f1Keys.costs)?.isInvalidated).toBe(false)
   })
 })

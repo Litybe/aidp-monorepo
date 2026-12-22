@@ -14,11 +14,13 @@ import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
 import { Modal } from '../../components/run/Modal'
 import { appendText } from '../../components/useDictation'
-import { DROP_EVENT, quotePath } from '../../desk/native'
+import { DROP_EVENT, IN_APP_BROWSER_SCOPE, isApk, quotePath, setInAppBrowser } from '../../desk/native'
 import { BUTTON, BUTTON_PRIMARY, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
-import { isLocalPath, Markdown, OpenLocalFileContext, renderInline, RunCommandContext, SessionIdContext } from '../issue/markdown'
+import { isLocalPath, Markdown, OpenLocalFileContext, renderInline, RunCommandContext, SessionBrowserContext, SessionIdContext, type SessionBrowser } from '../issue/markdown'
+import { localViewUrl } from './localView'
+import { SessionCwdContext } from './UnityChatCard'
 import { termAvailable } from '../terminals/deskTerm'
 import { runInSessionShell } from './sessionShell'
 import { ChatImage } from './ChatImage'
@@ -27,7 +29,6 @@ import { groupByParent, imagesByTool, useSessionStream } from '../issue/stream'
 import { ModelEffortPicker } from './ModelEffortPicker'
 import { useDaemonTerminals } from '../../api/terminals'
 import { SessionTerminal } from './SessionTerminal'
-import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
 import { isReadOnlyTool } from './toolView'
@@ -35,8 +36,9 @@ import { setHideCodeDiffs, setHideToolProgress, useUiPrefs } from '../../api/uiP
 import { useIsMobile, useIsWidePanel } from '../../lib/media'
 import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
-import { backgroundRows, BackgroundPanel, subagentRows, SubagentsStatusPanel, useSubagentControls } from './SubagentsStatusPanel'
+import { backgroundRows, BackgroundPanel, runningSubagentRows, subagentRows, SubagentsStatusPanel, useSubagentControls } from './SubagentsStatusPanel'
 import { SessionStateLabel } from './SessionStatus'
+import { RenameSessionButton, SessionTitleInput, useRenameSession } from './SessionTitleEditor'
 import { SessionTray } from './SessionTray'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 import { insertMention, mentionTokenAt } from './mentionFiles'
@@ -44,44 +46,22 @@ import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
 import { showToast } from '../../lib/toast'
 import { base64Of, isImageFile, normalizeUrl, readDataUrl, refusalOf, textWithFiles, textWithLinks, withPending, type Attached, type Pending } from './composerFiles'
 import { providerName } from '../../lib/providerLabel'
+import { ALLOW, isPermissionQuestion } from './permission'
+import { QuestionLine } from './QuestionLine'
+import { ChatErrorLine } from './ChatCard'
+import { PermissionPrompt } from './PermissionPrompt'
 
-/** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
-const PERMISSION_QUESTION = /^Allow this .+ action\?$/
-const ALLOW = 'Allow'
-const DENY = 'Deny'
-/** The longest tool description (name and JSON input) shown in a permission prompt. */
-const PERMISSION_DETAIL_CHARS = 600
+/** The longest tool description (name and JSON input) a permission prompt reads; the prompt folds what is long. */
+const PERMISSION_DETAIL_CHARS = 64_000
 /** How long a sent message stays shown before the daemon echoes it; after that it is dropped. */
 const PENDING_GRACE_MS = 15_000
 
 /** The prompt of a tool permission, with what the tool wants to do; null for an `AskUserQuestion`. */
 export function permissionOf(questions: readonly AskQuestion[]): { question: string; detail: string } | null {
   const [only] = questions
-  if (questions.length !== 1 || !only || !PERMISSION_QUESTION.test(only.question)) return null
+  if (questions.length !== 1 || !only || !isPermissionQuestion(only.question)) return null
   const detail = only.options?.find((option) => option.label === ALLOW)?.description ?? ''
   return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
-}
-
-export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
-  const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
-  return (
-    <section className="space-y-2 rounded-md border border-accent bg-card p-3" aria-label="Demande d'autorisation">
-      <p className="flex items-center gap-2 text-sm font-medium text-ink">
-        <Icon name="shield" size={16} className="text-accent" />
-        L'agent demande l'autorisation d'utiliser un outil.
-      </p>
-      <pre className="max-h-32 overflow-auto rounded-sm border border-line bg-canvas px-2 py-1.5 font-mono text-xs leading-[18px] whitespace-pre-wrap text-ink">{detail}</pre>
-      <div className="flex gap-2">
-        <button type="button" className={SBTN_PRIMARY} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>
-          Autoriser
-        </button>
-        <button type="button" className={SBTN_SECONDARY} disabled={reply.feedback.pending} onClick={() => reply.run(DENY)}>
-          Refuser
-        </button>
-      </div>
-      <FeedbackLine feedback={reply.feedback} />
-    </section>
-  )
 }
 
 /** The conversation column: 1100 px at most, centred. */
@@ -159,9 +139,9 @@ const Message = memo(function Message({ line, sessionId, agent, kids, streaming 
       }
       return line.tool ? <ToolLine line={line} tool={line.tool} sessionId={sessionId} images={line.tool.id ? toolImages?.get(line.tool.id) : undefined} /> : <li className="truncate font-mono text-xs text-ink-muted">{`› ${line.text}`}</li>
     case 'question':
-      return <li className="text-xs text-accent">{`? ${line.text}`}</li>
+      return <QuestionLine line={line} />
     default:
-      return <li className="text-center text-xs text-ink-faint">{line.text}</li>
+      return line.isError ? <ChatErrorLine text={line.text} /> : <li className="text-center text-xs text-ink-faint">{line.text}</li>
   }
 })
 
@@ -206,7 +186,6 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
 function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
-  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const replyable = canReply(status)
   const mobile = useIsMobile()
@@ -252,8 +231,6 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
   const changeModel = (patch: { model?: string; effort?: string }) => {
     apiPost<{ sessionId?: string }>(routes.sessionModel(sessionId), patch)
       .then((res) => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
-        void queryClient.invalidateQueries({ queryKey: f1Keys.session(sessionId) })
         if (res.sessionId && res.sessionId !== sessionId) {
           if (onSwitchSession) onSwitchSession(res.sessionId)
           else return navigate({ to: '/sessions/$id', params: { id: res.sessionId } })
@@ -270,6 +247,11 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
   const [linkMode, setLinkMode] = useState(false)
   const [linkDraft, setLinkDraft] = useState('')
   const [links, setLinks] = useState<string[]>([])
+  const attachTo = {
+    image: () => imageInput.current?.click(),
+    file: () => fileInput.current?.click(),
+    link: () => setLinkMode(true),
+  }
   useEffect(() => {
     if (!attachOpen) return
     const onDown = (event: MouseEvent) => {
@@ -517,9 +499,9 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
                       </div>
                     ) : (
                       [
-                        { label: 'Image', icon: 'image' as const, run: () => imageInput.current?.click() },
-                        { label: 'Fichier', icon: 'file' as const, run: () => fileInput.current?.click() },
-                        { label: 'Lien externe', icon: 'external' as const, run: () => setLinkMode(true) },
+                        { label: 'Image', icon: 'image' as const, kind: 'image' as const },
+                        { label: 'Fichier', icon: 'file' as const, kind: 'file' as const },
+                        { label: 'Lien externe', icon: 'external' as const, kind: 'link' as const },
                       ].map((entry) => (
                         <button
                           key={entry.label}
@@ -527,7 +509,7 @@ function Composer({ sessionId, status, agent, model, effort, busy, onStop, onSwi
                           role="menuitem"
                           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-ink-muted hover:bg-accent/10 hover:text-ink pointer-coarse:min-h-11"
                           onClick={() => {
-                            entry.run()
+                            attachTo[entry.kind]()
                             if (entry.label !== 'Lien externe') setAttachOpen(false)
                           }}
                         >
@@ -748,11 +730,10 @@ export function SessionConversation({
     }),
   )
   const queryClient = useQueryClient()
-  const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
+  const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)))
   const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(id)))
   const fork = useApiAction((turn: number) =>
     apiPost<ForkSessionResponse>(routes.sessionFork(id), { turn }).then((next) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
       if (onSwitchSession) onSwitchSession(next.id)
       else return navigate({ to: '/sessions/$id', params: { id: next.id } })
     }),
@@ -762,8 +743,6 @@ export function SessionConversation({
       mode: 'build',
       prompt: 'Plan validé. Implémente le plan proposé.',
     }).then((next) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
-      void queryClient.invalidateQueries({ queryKey: f1Keys.session(id) })
       if (next.sessionId !== id) {
         if (onSwitchSession) onSwitchSession(next.sessionId)
         else return navigate({ to: '/sessions/$id', params: { id: next.sessionId } })
@@ -814,6 +793,31 @@ export function SessionConversation({
     [cwd, isWidePanel, desktopOpen, toggleDesktop],
   )
   const [now, setNow] = useState(0)
+  const [browserTarget, setBrowserTarget] = useState<{ url: string; n: number } | null>(null)
+  const absolutePath = useCallback((path: string) => (isLocalPath(path) || !cwd ? path : `${cwd.replace(/[/\\]$/, '')}/${path}`), [cwd])
+  const showInBrowser = useCallback(
+    (url: string) => {
+      setBrowserTarget((current) => ({ url, n: (current?.n ?? 0) + 1 }))
+      setPanelTab('browser')
+      if (isWidePanel) {
+        if (!desktopOpen) toggleDesktop()
+      } else setDrawerOpen(true)
+    },
+    [isWidePanel, desktopOpen, toggleDesktop],
+  )
+  const sessionBrowser = useMemo<SessionBrowser>(
+    () => ({
+      open: (target) => {
+        if (/^https?:\/\//i.test(target)) showInBrowser(target)
+        else void localViewUrl(absolutePath(target)).then(showInBrowser, () => openLocalFile(target))
+      },
+      localViewUrl: (path) => localViewUrl(absolutePath(path)),
+    }),
+    [absolutePath, showInBrowser, openLocalFile],
+  )
+  // In the APK, web links of the page open in its browser tab (an overlay WebView): the WebView opens no new window.
+  const inAppBrowser = isApk() && !compact
+  useEffect(() => (inAppBrowser ? setInAppBrowser(sessionBrowser.open) : undefined), [inAppBrowser, sessionBrowser])
   const hasActivity = (activity.data?.total ?? 0) > 0
   useEffect(() => {
     if (!hasActivity) return
@@ -823,10 +827,17 @@ export function SessionConversation({
     return () => window.clearInterval(timer)
   }, [hasActivity])
   const stream = useSessionStream(id, session !== undefined)
-  const subagents = useMemo(() => subagentRows(stream.lines, activity.data), [stream.lines, activity.data])
+  const subagents = useMemo(() => runningSubagentRows(subagentRows(stream.lines, activity.data)), [stream.lines, activity.data])
   const background = useMemo(() => backgroundRows(stream.lines, activity.data), [stream.lines, activity.data])
+  const rename = useRenameSession()
+  const [editingTitle, setEditingTitle] = useState(false)
   const [pending, setPending] = useState<Pending[]>([])
-  useEffect(() => setPending([]), [id])
+  const [pendingId, setPendingId] = useState(id)
+  if (pendingId !== id) {
+    setPendingId(id)
+    setPending([])
+    setEditingTitle(false)
+  }
   const merged = withPending(stream.lines, pending)
   const streamUsers = stream.lines.filter((line) => line.kind === 'user').length
   const list = useRef<HTMLDivElement>(null)
@@ -842,7 +853,7 @@ export function SessionConversation({
   const plan = stream.lines.findLast((line) => line.todos)?.todos ?? (session.tasks?.length ? session.tasks.map((t) => ({ content: t.subject, status: t.status })) : undefined)
   const agent = providerName(session.provider || 'Claude')
   const model = stream.model ?? session.model ?? null
-  const busy = canReply(session.status) && !questions && !stream.turnEnded
+  const busy = canReply(session.status) && session.status !== 'idle' && !questions && !stream.turnEnded
   const activeMode = session.effectivePermissionMode ?? session.permissionMode ?? 'default'
   const isPlanMode = activeMode === 'plan'
   const proposedPlan = extractProposedPlan(stream.lines, isPlanMode) ?? (isPlanMode && session.lastText?.trim() ? session.lastText : null)
@@ -856,8 +867,10 @@ export function SessionConversation({
   return (
     <RunCommandContext.Provider value={canRun ? runCommand : null}>
     <OpenLocalFileContext.Provider value={openLocalFile}>
+    <SessionBrowserContext.Provider value={sessionBrowser}>
     <SessionIdContext.Provider value={id}>
-    <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
+    <SessionCwdContext.Provider value={cwd ?? null}>
+    <div className={`flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`} {...(inAppBrowser ? { [IN_APP_BROWSER_SCOPE]: '' } : {})}>
       {mobile && !compact ? (
         <SessionMobileHeader
           session={session}
@@ -871,6 +884,7 @@ export function SessionConversation({
           resuming={resume.feedback.pending}
           onCancel={() => cancel.run()}
           cancelling={cancel.feedback.pending}
+          onRename={(title) => rename.mutate({ id, title })}
           agent={<AgentInfo session={session} stream={stream} />}
         />
       ) : (
@@ -880,7 +894,22 @@ export function SessionConversation({
             <Icon name="chevronLeft" size={16} />
           </Link>
         )}
-        <h1 className="max-w-full min-w-0 flex-1 truncate max-sm:min-w-[14ch] text-base leading-6 font-semibold text-ink min-[900px]:max-w-[34ch] min-[900px]:flex-none min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
+        {editingTitle ? (
+          <SessionTitleInput
+            value={session.title || session.id}
+            className="max-w-full min-w-0 flex-1 max-sm:min-w-[14ch] min-[900px]:max-w-[34ch] min-[900px]:flex-none"
+            onCommit={(title) => {
+              setEditingTitle(false)
+              rename.mutate({ id, title })
+            }}
+            onCancel={() => setEditingTitle(false)}
+          />
+        ) : (
+          <div className="flex max-w-full min-w-0 flex-1 items-center gap-1 max-sm:min-w-[14ch] min-[900px]:max-w-[38ch] min-[900px]:flex-none">
+            <h1 className="min-w-0 truncate text-base leading-6 font-semibold text-ink min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
+            <RenameSessionButton title={session.title || session.id} onClick={() => setEditingTitle(true)} />
+          </div>
+        )}
         <div className="min-[900px]:flex-1" />
         <SessionStateLabel status={session.status} />
         {compact ? null : <SidePanelToggle open={panelOpen} onToggle={togglePanel} />}
@@ -948,7 +977,7 @@ export function SessionConversation({
               </button>
             </div>
           ) : null}
-          <ol className="flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
+          <ol className="@container/chat flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
             {(() => {
               let userTurn = 0
               return blocks.map((block, index) => {
@@ -1013,13 +1042,13 @@ export function SessionConversation({
       </div>
       <div className={`${COLUMN} shrink-0 space-y-2 empty:hidden`}>
         {permission ? (
-          <PermissionPrompt sessionId={id} question={permission.question} detail={permission.detail} />
+          <PermissionPrompt key={session.pendingQuestion?.toolUseId} sessionId={id} toolUseId={session.pendingQuestion?.toolUseId} question={permission.question} detail={permission.detail} />
         ) : questions ? (
-          <QuestionForm sessionId={id} questions={questions} />
+          <QuestionForm key={session.pendingQuestion?.toolUseId} sessionId={id} toolUseId={session.pendingQuestion?.toolUseId} questions={questions} />
         ) : null}
         {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
         {isPlanMode && proposedPlan && !busy ? (
-          <section className="space-y-2 rounded-md border border-accent/40 bg-card p-3" aria-label="Plan proposé">
+          <section className="@container space-y-2 rounded-card border border-accent/40 bg-card p-3" aria-label="Plan proposé">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium text-ink">Plan proposé</span>
@@ -1027,7 +1056,7 @@ export function SessionConversation({
               </div>
               <button
                 type="button"
-                className={`${SBTN_PRIMARY} min-h-9 px-3 text-xs pointer-coarse:min-h-11`}
+                className={`${SBTN_PRIMARY} min-h-9 px-3 text-xs pointer-coarse:min-h-11 @max-md:w-full`}
                 disabled={approvePlan.feedback.pending}
                 onClick={() => approvePlan.run()}
               >
@@ -1072,6 +1101,7 @@ export function SessionConversation({
             sessionId={id}
             cwd={cwd}
             tab={panelTab}
+            browserTarget={browserTarget}
             onTab={setPanelTab}
             drawer={!isWidePanel}
             onClose={() => setDrawerOpen(false)}
@@ -1106,7 +1136,9 @@ export function SessionConversation({
         />
       ) : null}
     </div>
+    </SessionCwdContext.Provider>
     </SessionIdContext.Provider>
+    </SessionBrowserContext.Provider>
     </OpenLocalFileContext.Provider>
     </RunCommandContext.Provider>
   )

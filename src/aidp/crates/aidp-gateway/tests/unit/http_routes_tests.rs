@@ -684,3 +684,106 @@ fn external_agents_without_the_external_executor_answer_bad_request() {
 
     assert_eq!(reply.status, STATUS_BAD_REQUEST, "{}", reply.body);
 }
+
+fn start_with_pr(api: &Api, key: &str, repo: &str, number: u64) {
+    api.start(key);
+    api.wait_for_run_status(key, WAITING_HUMAN);
+    let pr_path = api._workspace.child("pr.json");
+    std::fs::write(
+        &pr_path,
+        serde_json::json!({ "repo": repo, "number": number }).to_string(),
+    )
+    .unwrap();
+    let store = &api.engine.executor().store;
+    let mut state = store.load_state(REPO, key).unwrap();
+    state
+        .steps
+        .entry(STEP_PREPARE.to_string())
+        .or_default()
+        .outputs
+        .insert("pr_file".to_string(), serde_json::json!(pr_path));
+    store
+        .save_state(REPO, &state, "2026-12-22T00:00:00Z")
+        .unwrap();
+}
+
+#[test]
+fn reject_without_reason_posts_no_comment_and_keeps_report_null() {
+    let api = Api::new("flows_api_reject_no_reason");
+    api.start("LOC-R1");
+    api.wait_for_run_status("LOC-R1", WAITING_HUMAN);
+
+    let reply = api.post(
+        &step_path("LOC-R1", STEP_APPROVE, "reject"),
+        json!({ "actor": ACTOR }),
+    );
+    assert_eq!(reply.status, STATUS_OK, "{}", reply.body);
+    assert_eq!(reply.body["status"], "escalated");
+    assert!(reply.body.get("commentError").is_none());
+    assert!(reply.body["steps"][STEP_APPROVE]["outputs"]["report"].is_null());
+}
+
+#[test]
+fn reject_with_reason_posts_comment_and_keeps_rejection_when_comment_fails() {
+    let workspace = TempWorkspace::new("flows_api_reject_comment");
+    let vault = workspace.child("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let runner = Arc::new(
+        ScriptedProcessRunner::new().with_output(aidp_core::models::process::ScriptedOutput {
+            status_code: 0,
+            stdout: serde_json::json!({ "id": 1, "html_url": "https://example.test/c/1" })
+                .to_string()
+                .into_bytes(),
+            stderr: Vec::new(),
+        }),
+    );
+    let mut registry = Registry::with_builtins();
+    registry.register_action(COUNT_ACTION, Arc::new(CountAction));
+    let ports = Ports {
+        sessions: Arc::new(NoSessions(vault.clone())),
+        budget: Arc::new(AllowAll),
+        lock: Arc::new(LocalLock::default()),
+        bus: Arc::new(Bus::new()),
+        clock: Arc::new(SystemClock),
+        ids: Arc::new(SystemIdGen),
+        runner,
+        lock_wait: LOCK_WAIT,
+    };
+    let config = FlowEngineConfig {
+        flow_dirs: vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/flows")],
+        ..FlowEngineConfig::default()
+    };
+    let state_dir = workspace.child("state");
+    let api = Api {
+        _workspace: workspace,
+        engine: FlowEngine::new(vault, state_dir, registry, ports, config),
+    };
+    start_with_pr(&api, "LOC-R2", "org/game", 42);
+    let reply = api.post(
+        &step_path("LOC-R2", STEP_APPROVE, "reject"),
+        json!({ "actor": ACTOR, "report": "collision décalée" }),
+    );
+    assert_eq!(reply.status, STATUS_OK, "{}", reply.body);
+    assert_eq!(reply.body["status"], "escalated");
+    assert!(reply.body.get("commentError").is_none());
+    assert_eq!(
+        reply.body["steps"][STEP_APPROVE]["outputs"]["report"],
+        "collision décalée"
+    );
+
+    let api_fail = Api::new("flows_api_reject_comment_fail");
+    start_with_pr(&api_fail, "LOC-R3", "org/game", 43);
+    let failed = api_fail.post(
+        &step_path("LOC-R3", STEP_APPROVE, "reject"),
+        json!({ "actor": ACTOR, "report": "à corriger" }),
+    );
+    assert_eq!(failed.status, STATUS_OK, "{}", failed.body);
+    assert_eq!(failed.body["status"], "escalated");
+    assert!(failed.body["commentError"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
+    assert_eq!(
+        failed.body["steps"][STEP_APPROVE]["outputs"]["report"],
+        "à corriger"
+    );
+}

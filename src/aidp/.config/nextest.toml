@@ -17,3 +17,18 @@ fail-fast = false
 retries = 1
 slow-timeout = { period = "60s", terminate-after = 5 }
 default-filter = "all()"
+
+[[profile.integration.overrides]]
+filter = "test(/^http_hardening::memory::/) | test(/^concurrency::/)"
+threads-required = "num-cpus"
+
+[[profile.ci.overrides]]
+filter = "test(/^http_hardening::memory::/) | test(/^concurrency::/)"
+threads-required = "num-cpus"
+
+# Tests that only exist on Windows: named `windows_*` (cfg(windows)). Run by the CI windows job.
+[profile.windows]
+fail-fast = false
+retries = 1
+slow-timeout = { period = "60s", terminate-after = 5 }
+default-filter = "test(/(^|::)windows_/)"

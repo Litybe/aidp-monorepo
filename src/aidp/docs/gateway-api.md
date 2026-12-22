@@ -527,7 +527,7 @@ Lot; every other field predates it.
 | `model` | string? | Requested model, or the model the CLI reports once the session starts. |
 | `effort` | string? | Requested reasoning effort. |
 | `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. |
-| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. A clean daemon stop leaves a free-standing session `queued` again (see [Restart](#restart-and-automatic-resume)); a boot that finds a live record with no such stop ends it `orphaned`. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
+| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned` \| `idle`. `idle` is emitted while the process is alive, the agent finished its turn and no question is pending: a reply moves it back to `running`, and it counts as live everywhere (capacity, cancel, reply, restart requeue). A session relaunched after a clean daemon stop without any new prompt also comes back `idle`; a question pending at the stop is not restored because the resumed process cannot receive the answer. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. A clean daemon stop leaves a free-standing session `queued` again (see [Restart](#restart-and-automatic-resume)); a boot that finds a live record with no such stop ends it `orphaned`. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
 | `providerSessionId` | string? | The provider's own session id — what the resume needs. |
@@ -619,7 +619,7 @@ Returns the persisted `model-bump-proposal.json` object (`id`, `createdAt`, `upd
 
 ### `POST /api/inbox/model-update/decide`
 
-Body: `{ "decision": "apply" | "ignore", "map"?: { "<oldId>": "<codenameId>" } }`. Requires the same auth, origin and read-only checks as other mutating routes. Every `map` pair is validated against the proposal's `codenames[].replaceable` and `codenames[].id` (returns `400` otherwise). Marks status `applying` (`409` if already applying or already applied/ignored), returns `202` with the updated proposal, and spawns the fixed `%LOCALAPPDATA%/hermes/scripts/model_bump.py` script via Python (`apply [--map old=new ...]` or `ignore`) in the background.
+Body: `{ "decision": "apply" | "ignore", "map"?: { "<oldId>": "<codenameId>" } }`. Requires the same auth, origin and read-only checks as other mutating routes. Every `map` pair is validated against the proposal's `codenames[].replaceable` and `codenames[].id` (returns `400` otherwise). Marks status `applying` (`409` if already applying or already applied/ignored; a proposal still `applying` when a writable daemon starts becomes `failed` and can be decided again), returns `202` with the updated proposal, and spawns the fixed `%LOCALAPPDATA%/hermes/scripts/model_bump.py` script via Python (`apply [--map old=new ...]` or `ignore`) in the background.
 
 ### Agent questions in a flow
 
@@ -1334,7 +1334,8 @@ nothing.
 
 ### `GET /api/usage/provider-quotas`
 
-Cached 60 s. Returns `{ providers, subscriptions }`. `providers` is one entry per quota source (a
+Cached 60 s; if a refresh fails or returns no data, the entry keeps its last known data and original
+`fetchedAt` with `error` set. Returns `{ providers, subscriptions }`. `providers` is one entry per quota source (a
 provider's `groups` of windows, `usage`, `error`, `fetchedAt`), one per account (Hermes profiles on the
 same `--provider` count once). `subscriptions` is the aggregate per plan, already computed: `claude` (from
 the subscription snapshot a report carries) and `antigravity` (every source whose runner or group name
@@ -1835,6 +1836,7 @@ entry saved without a workspace key waits on its project id.
 
 **Routes.**
 
+- `POST /api/worktrees/create` accepts `{path, branch, base?, pr?: {repo, number}}` and returns `{path, branch}`. Without `pr`, it creates or reuses the branch worktree under `<repo>/.aidp/worktrees/<branch>`. With `pr` (`repo` as `owner/name`, PR `number`), it reuses the ticket worktree when one exists for a ticket branch, otherwise fetches `origin` and creates or refreshes the PR worktree on `branch` (attaching a clean detached HEAD and fast-forwarding when clean; leaving local edits untouched). Returns `409` with the holding path when the branch is checked out in another worktree.
 - `GET /api/worktrees[?project=<id>]` returns rows `{key, project, path, branch, exists, modified,
   prunable}`. `modified` counts changed or untracked, non-ignored paths. `prunable` is true when
   the owning ticket is `done`, `cancelled` or unknown.
@@ -1923,7 +1925,7 @@ The ticket workflow engine; see [flows.md](flows.md). One flow run per ticket `K
 | `POST /api/flows/:key/steps/:id/retry` | none | `200` the run. Acts on the current step when it is `failed`, `escalated`, `running`, `waiting_external` or `waiting_human`: a running pipeline session is cancelled and an open inbox entry resolved, then the step runs again (new iteration). `:id` may also name a running loop or block around the current step: the current step inside it is retried. See [Retry and skip refusals](#retry-and-skip-refusals). |
 | `POST /api/flows/:key/steps/:id/skip` | none | `200` the run. Same steps and cancellation as `retry`, then the step is `skipped` (reason `manual-skip`) and the run goes on. |
 | `POST /api/flows/:key/steps/:id/approve` | none | `200`. `409` when the step is not `waiting_human`. |
-| `POST /api/flows/:key/steps/:id/reject` | none | `200`. Escalates with reason `rejected` and actor detail; following steps do not run. `409` when the step is not `waiting_human`. |
+| `POST /api/flows/:key/steps/:id/reject` | `{report?, actor?}` | `200`. Escalates with reason `rejected`, actor detail and optional `report` output; following steps do not run. When a non-empty `report` is given, posts it as a PR comment after persisting the rejection (failure logs a warning and sets `commentError` on the reply without cancelling the rejection). `409` when the step is not `waiting_human`. |
 | `POST /api/flows/:key/steps/:id/click` | none | `200`. `409` when the step is not `waiting_human`. |
 | `POST /api/flows/:key/steps/:id/verdict` | `{ok, report?}` | `200`. `409` when the step is not `waiting_human`. |
 | `GET /api/flows/:key/external` | none | `200` `{key, jobs}`: the [external jobs](#external-executor) the run waits for, oldest first. `404` unknown key. |
@@ -2613,6 +2615,15 @@ Errors use the standard `{error, code}` body: `400` for an invalid body or unkno
 Events, forwarded over `GET /api/events`: `run.started`, `run.stage_changed`, `run.waiting_gate`, `run.ended`. Each payload carries the `runId`; `run.stage_changed` and `run.waiting_gate` also carry the `stage`.
 
 CLI: `aidp run exec <template> --target <id> --inputs-file <path> [--foreground]` posts to `POST /api/runs`. The global `--vault` and `--no-vault` become `vault` and `noVault`; `--workspace-root` and `--vault` are made absolute against the current directory first, since the daemon does not share it.
+
+## Vue locale
+
+Shows a local HTML or SVG file in the browser tab of a session page, which sends no authentication header.
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /api/local-view` | `{path}` | `200 {url}`, `url` is `/api/local-view/:token/:name`. Normal authentication. `path` is absolute, free of `..`, under a project, the vault or its worktrees root, and ends in `.html`, `.htm` or `.svg`. `400` relative path, `403` `..`, outside the roots, other extension or denied name (`.env*`, keys, `.git`...), `404` missing file, `503` more than 256 live tokens. The token is random, bound to the file's directory, and expires after 1 hour without use |
+| `GET /api/local-view/:token/*path` | | `200` the file under that directory, no authentication header: the token is the credential. `Content-Security-Policy: sandbox allow-scripts allow-popups` (opaque origin: no call to the API, no Tauri IPC) and `X-Content-Type-Options: nosniff`; `Content-Type` from the UI MIME table. An `.html` or `.htm` file gets a script before `</body>` that posts `{type: "aidp-local-view-height", h}` to `parent`. `403` denied name on any segment, `404` unknown token, missing file, `..`, or a path leaving the directory (symbolic links included), `413` above 20 MiB |
 
 ## Bus events
 
@@ -3451,7 +3462,7 @@ The models a new session of provider `id` may pick, each with the efforts it acc
 takes none) and the one a picker selects first. `404 {"error": "provider not found"}` for an unknown id.
 
 ```json
-{ "models": [ { "id": "gemini-4-hydrogen", "label": "gemini-4-hydrogen", "efforts": ["low", "medium", "high"], "defaultEffort": "medium" } ] }
+{ "models": [ { "id": "gemini-helium", "label": "gemini-helium", "efforts": ["low", "medium", "high"], "defaultEffort": "medium" } ] }
 ```
 
 The provider builds the list (see [providers.md](providers.md#model-catalog)); Desk and Studio send the

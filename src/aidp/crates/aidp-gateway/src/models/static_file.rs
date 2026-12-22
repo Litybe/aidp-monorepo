@@ -8,4 +8,5 @@ pub struct StaticFile {
     pub cache_control: &'static str,
     pub content_encoding: Option<ContentEncoding>,
     pub content_disposition: Option<String>,
+    pub content_security_policy: Option<&'static str>,
 }

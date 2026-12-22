@@ -207,3 +207,19 @@ fn model_update_decide_refuses_in_read_only_mode() {
     );
     handle.stop();
 }
+
+#[test]
+fn model_update_interrupted_by_a_restart_becomes_failed() {
+    let state = TempWorkspace::new("model-update-restart");
+    let mut proposal = sample_proposal();
+    proposal.status = ModelUpdateStatus::Applying;
+    fs::write(
+        state.path().join(PROPOSAL_FILE),
+        serde_json::to_vec_pretty(&proposal).unwrap(),
+    )
+    .unwrap();
+    let (base, handle) = spawn_server(&state, false);
+    let detail = wait_for_status(&format!("{base}/inbox/model-update"), "failed");
+    assert!(detail["message"].is_string());
+    handle.stop();
+}

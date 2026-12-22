@@ -583,7 +583,7 @@ def set_user_env_if_missing(name: str, value: str) -> bool:
         ["powershell.exe", "-NoProfile", "-Command", f"[Environment]::GetEnvironmentVariable('{name}','User')"],
         capture_output=True, text=True, encoding="utf-8", errors="replace", **HIDDEN,
     )
-    if (proc.stdout or "").strip():
+    if proc.returncode != 0 or (proc.stdout or "").strip():
         return False
     res = subprocess.run(["setx", name, value], capture_output=True, text=True, encoding="utf-8", errors="replace", **HIDDEN)
     return res.returncode == 0

@@ -65,10 +65,10 @@ aidp rag search "<requête courte>" --project "<projectRoot>" [--source bible,do
 - Un résultat vide n'est pas une preuve d'absence : l'index peut être en retard. Ne lance pas
   `aidp rag index` toi-même (le daemon le fait) ; repasse par la lecture ciblée du fichier.
 
-## 3. Proposer des leçons (derniers stages de revue, correction et test)
+## 3. Proposer des leçons (stages de revue et de rapport)
 
-Les stages `verdict` des `*-review` et de `unity-review`, `fix` des `*-fix` et de `unity-fix`,
-`test` de `unity-test`, `report` de `art-import` et de `map-test` écrivent `memory-proposals.json`
+Seuls les stages `verdict` des `*-review` et de `unity-review`, et `report` de `art-import` et de
+`map-test`, écrivent `memory-proposals.json`
 dans leur dossier de stage, même vide :
 
 ```json
@@ -84,7 +84,7 @@ Règles :
 
 - **Ce format exact, aucun autre champ** : pas de `type`, `name`, `description`, `body`, `lesson`,
   `why` ; ce n'est pas le format de l'auto-memory de Claude.
-- **5 au plus**, souvent 0 ou 1. `{ "proposals": [] }` est une réponse normale.
+- **2 au plus** (au-delà, seules les 2 de plus haute `confidence` sont gardées), souvent 0 ou 1. `{ "proposals": [] }` est une réponse normale.
 - Seulement une leçon **non évidente et réutilisable** sur un autre ticket : un piège découvert, une
   convention du projet que le code ne montre pas, une décision et sa raison, une cause racine.
 - Jamais : un résumé de l'issue ou de la PR, ce que le diff montre déjà, une information déjà dans la
@@ -99,7 +99,7 @@ Règles :
 - `refs` : l'issue (`GH-<n>`) et la PR de ce run.
 - `confidence` ∈ [0, 1], honnête : 0,9 et plus = vérifié par un test ou une mesure dans ce run ;
   0,6 à 0,8 = observé une fois ; moins de 0,5 = intuition. Ne gonfle pas pour atteindre le seuil
-  d'activation automatique (0,8 avec `evidence` ≥ 2).
+  d'activation automatique (0,9, ou 0,8 avec `evidence` ≥ 2 sur deux tickets).
 - N'invente rien : une leçon sans preuve dans ce run n'est pas proposée.
 
 Le daemon ingère ces fichiers à la fin du run (`aidp memory ingest`) ; tu n'appelles ni

@@ -89,6 +89,7 @@ export class EventStream {
   private awaitingFirstEvent = false
   private stopped = true
   private waitingForVisible = false
+  private wasHidden = false
   private connecting = false
   private readonly bootedAt: number
   private readonly unsubscribeVisibility: () => void
@@ -103,9 +104,23 @@ export class EventStream {
     this.url = options.url
     this.clock = options.clock ?? Date.now
     this.bootedAt = this.clock()
+    this.wasHidden = options.visibility.isHidden()
     this.state = new Store<ConnectionState>({ phase: 'connecting', attempts: 0, nextRetryAt: null }, options.visibility)
     this.unsubscribeVisibility = options.visibility.subscribe((hidden) => {
-      if (!hidden && this.waitingForVisible) void this.connect()
+      if (hidden) {
+        this.wasHidden = true
+        return
+      }
+      const returnedFromHidden = this.wasHidden
+      this.wasHidden = false
+      if (this.stopped) return
+      if (this.waitingForVisible) {
+        void this.connect()
+      } else if (returnedFromHidden && !this.connecting) {
+        this.clearRetry()
+        this.closeSource()
+        void this.connect()
+      }
     })
   }
 
