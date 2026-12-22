@@ -15,7 +15,6 @@ $ErrorActionPreference = 'Stop'
 
 $Repo = 'Litybe/aidp-monorepo'
 $Wt = 'W:/wt/aidp/release'
-$ProdStudioModules = 'D:\AIDP\src\aidp-studio\node_modules'
 $env:PATH = 'D:\Program Files\Git\cmd;' + $env:PATH
 
 # Exécute un exe natif, échoue si code retour != 0.
@@ -49,10 +48,19 @@ Set-Location $Wt
 Run 'git fetch' { git fetch origin }
 Run 'checkout origin/main' { git checkout -f --detach origin/main }
 $Studio = "$Wt/src/aidp-studio"
-if (-not (Test-Path "$Studio/node_modules")) {
-  if (-not (Test-Path $ProdStudioModules)) { throw "node_modules Studio introuvable : $ProdStudioModules" }
-  Write-Host '==> junction node_modules Studio'
-  New-Item -ItemType Junction -Path "$Studio/node_modules" -Target $ProdStudioModules | Out-Null
+$Modules = Join-Path $Studio 'node_modules'
+$Stamp = Join-Path $Modules '.package-lock.hash'
+$item = Get-Item -LiteralPath $Modules -Force -ErrorAction SilentlyContinue
+if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+  Write-Host '==> suppression jonction node_modules Studio'
+  [IO.Directory]::Delete($item.FullName)
+}
+$lockHash = (Get-FileHash -LiteralPath (Join-Path $Studio 'package-lock.json') -Algorithm SHA256).Hash
+$installedHash = if (Test-Path -LiteralPath $Stamp) { [IO.File]::ReadAllText($Stamp).Trim() } else { '' }
+if ($installedHash -ne $lockHash) {
+  Push-Location $Studio
+  try { Run 'npm ci Studio' { npm ci --no-audit --no-fund } } finally { Pop-Location }
+  [IO.File]::WriteAllText($Stamp, $lockHash)
 }
 
 # --- b. version ---
