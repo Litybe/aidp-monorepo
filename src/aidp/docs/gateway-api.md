@@ -1016,7 +1016,7 @@ Body: `{ "turn"?: number, "prompt"?: string }`. Forks the session into a new gat
 
 ### `POST /api/sessions/:id/mode`
 
-Body: `{ "mode": "plan" | "build" | PermissionMode, "prompt"?: string }`. Switches the session between Plan (`plan`, read-only `--permission-mode plan`) and Build (`accept_edits`) by resuming from the provider session id into a new gateway session with the requested mode. Refuses (`409`) when the provider does not support `plan` (e.g. Hermes, Antigravity) or has no stored provider session id to resume.
+Body: `{ "mode": "plan" | "build" | PermissionMode, "prompt"?: string }`. Switches the session between Plan (`plan`, read-only `--permission-mode plan`) and Build (`accept_edits`) by resuming from the provider session id into a new gateway session with the requested mode. Refuses (`409`) when the provider does not support `plan` (e.g. Hermes, Antigravity) or has no stored provider session id to resume. A live automatic session (`run`, `flow`, `pr-fix`) is refused here and at `POST /api/sessions/:id/model` (`409`): the relaunch would end the session its run waits for.
 
 ### `GET /api/sessions/:id/files/list[?q=][&limit=]`
 

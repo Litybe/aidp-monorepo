@@ -250,7 +250,13 @@ impl SessionManager {
         self.update(id, |record| record.auto_close = false);
         if record.status != SessionStatus::WaitingUser {
             if let Err(error) = Self::with_agent(&live, |handle| handle.interrupt()) {
-                self.update(id, |record| record.auto_close = true);
+                let status = self.update(id, |record| {
+                    record.auto_close = true;
+                    record.status
+                });
+                if status == Some(SessionStatus::Idle) {
+                    Self::close_input(&live);
+                }
                 return Err(error);
             }
         }
@@ -264,6 +270,7 @@ impl SessionManager {
     }
 
     /// Gives a taken over session back to its run: it ends now when idle, else after its turn.
+    /// The turn cut by `take_over` is no failure: the run judges the reply itself.
     pub fn hand_back(&self, id: &str) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
         self.snapshot(id)
@@ -280,6 +287,8 @@ impl SessionManager {
         );
         self.emit_updated(id);
         if status == Some(SessionStatus::Idle) {
+            live.last_turn_error.store(false, Ordering::SeqCst);
+            *lock(&live.provider_error) = None;
             Self::close_input(&live);
         }
         Ok(())
