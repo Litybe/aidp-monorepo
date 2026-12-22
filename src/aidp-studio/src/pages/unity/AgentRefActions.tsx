@@ -1,6 +1,6 @@
+import { Button } from '../../components/ui/Button'
 import { useNavigate } from '@tanstack/react-router'
 import { useScopedProject } from '../../components/ProjectSelector'
-import { BUTTON } from '../../components/ui/classes'
 import { copyText } from '../../lib/clipboard'
 import { showToast } from '../../lib/toast'
 import { NEW_SESSION_DRAFT } from '../sessions/newSession'
@@ -41,12 +41,12 @@ export function AgentRefActions({ reference }: { reference: AgentRef }) {
   }
   return (
     <span className="inline-flex gap-1">
-      <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={copy}>
+      <Button size="sm" onClick={copy}>
         Copier ref @
-      </button>
-      <button type="button" className={`${BUTTON} px-2 py-0.5 text-xs`} onClick={ask}>
+      </Button>
+      <Button size="sm" onClick={ask}>
         Agent
-      </button>
+      </Button>
     </span>
   )
 }

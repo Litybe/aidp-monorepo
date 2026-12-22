@@ -1,7 +1,7 @@
+import { Button } from '../../components/ui/Button'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { closeTerminal, terminalKeys, type DaemonTerminal } from '../../api/terminals'
-import { BUTTON, BUTTON_DANGER } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { DeskTerminal } from './DeskTerminal'
@@ -42,13 +42,13 @@ export function DeskRemotePane({ terminal, onClose }: { terminal: DaemonTerminal
         <Pill tone={alive ? 'ok' : 'muted'} dot>
           {alive ? 'en ligne' : 'terminé'}
         </Pill>
-        <button type="button" className={`${BUTTON_DANGER} px-2 py-1 text-xs`} onClick={() => void stop()}>
+        <Button variant="danger" size="sm" onClick={() => void stop()}>
           Arrêter
-        </button>
+        </Button>
         {onClose ? (
-          <button type="button" className={`${BUTTON} size-8 shrink-0 px-0`} aria-label="Fermer le panneau terminal" onClick={onClose}>
+          <Button className="size-8 shrink-0 px-0" aria-label="Fermer le panneau terminal" onClick={onClose}>
             <Icon name="x" size={14} />
-          </button>
+          </Button>
         ) : null}
       </header>
       <p className="shrink-0 truncate text-xs text-ink-faint">{terminal.cwd}</p>

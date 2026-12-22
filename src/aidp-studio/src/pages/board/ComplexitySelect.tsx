@@ -1,3 +1,4 @@
+import { Select } from '../../components/ui/Fields'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import type { Ticket } from '../../api/types'
 
@@ -17,7 +18,7 @@ export function complexityOf(ticket: Pick<Ticket, 'labels'>): Complexity | '' {
 export function ComplexitySelect({ ticket, className = '' }: { ticket: Pick<Ticket, 'key' | 'labels'>; className?: string }) {
   const { run, feedback } = useApiAction((size: Complexity | '') => apiPost(routes.ticketComplexity(ticket.key), { complexity: size || null }))
   return (
-    <select
+    <Select
       aria-label={`Complexité ${ticket.key}`}
       title={feedback.error ?? 'Complexité'}
       disabled={feedback.pending}
@@ -32,6 +33,6 @@ export function ComplexitySelect({ ticket, className = '' }: { ticket: Pick<Tick
           {LABEL[size]}
         </option>
       ))}
-    </select>
+    </Select>
   )
 }

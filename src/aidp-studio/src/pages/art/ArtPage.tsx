@@ -1,3 +1,5 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { Link } from '@tanstack/react-router'
 import { memo, useDeferredValue, useMemo, useState } from 'react'
 import { runFileUrl } from '../../api/actions'
@@ -60,9 +62,9 @@ const AssetCard = memo(function AssetCard({ run, selected, onSelect }: { run: Ar
       </div>
       <p className="truncate text-xs text-ink-muted" title={run.cover.path}>{nameOf(run.cover.path)}</p>
       <div className="flex items-center justify-between gap-2 text-xs">
-        <button type="button" className={`text-accent hover:underline ${TOUCH_LINK}`} aria-expanded={selected} onClick={() => onSelect(run.runId)}>
+        <Button variant="bare" className={`text-accent hover:underline ${TOUCH_LINK}`} aria-expanded={selected} onClick={() => onSelect(run.runId)}>
           Détail ({run.images.length})
-        </button>
+        </Button>
         {run.ticket ? (
           <Link to="/issue/$key" params={{ key: run.ticket }} className={`text-accent hover:underline ${TOUCH_LINK}`}>
             Issue
@@ -92,9 +94,9 @@ function Detail({ run, title, onClose }: { run: ArtAssetRun; title: string; onCl
             Ouvrir l&apos;issue
           </Link>
         ) : null}
-        <button type="button" className={`ml-auto text-xs text-ink-muted hover:text-ink ${TOUCH_LINK}`} onClick={onClose}>
+        <Button variant="bare" className={`ml-auto text-xs text-ink-muted hover:text-ink ${TOUCH_LINK}`} onClick={onClose}>
           Fermer
-        </button>
+        </Button>
       </header>
       <div className="flex flex-col gap-3">
         {stages.map(([stage, images]) => (
@@ -155,17 +157,17 @@ export default function ArtPage() {
       <PageHeader title="Art" />
       <div className="flex flex-wrap items-center gap-2" role="search">
         <input type="search" aria-label="Rechercher" placeholder="Rechercher (issue, run, fichier)" className={`${FIELD} w-64`} value={search} onChange={(event) => setSearch(event.target.value)} />
-        <select aria-label="Statut" className={FIELD} value={status} onChange={(event) => setStatus(event.target.value)}>
+        <Select aria-label="Statut" className={FIELD} value={status} onChange={(event) => setStatus(event.target.value)}>
           {STATUS_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>{option.label}</option>
           ))}
-        </select>
-        <select aria-label="Issue" className={FIELD} value={issue} onChange={(event) => setIssue(event.target.value)}>
+        </Select>
+        <Select aria-label="Issue" className={FIELD} value={issue} onChange={(event) => setIssue(event.target.value)}>
           <option value="">Toutes les issues</option>
           {issueKeys.map((key) => (
             <option key={key} value={key}>{titleOf(key)}</option>
           ))}
-        </select>
+        </Select>
       </div>
       <Async query={query} what="Galerie art">
         {() =>
@@ -195,9 +197,9 @@ export default function ArtPage() {
                 </section>
               ))}
               {query.hasNextPage ? (
-                <button type="button" className="self-start rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised disabled:opacity-60" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+                <Button className="self-start disabled:opacity-60" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
                   {query.isFetchingNextPage ? 'Chargement…' : 'Charger plus'}
-                </button>
+                </Button>
               ) : null}
             </>
           )

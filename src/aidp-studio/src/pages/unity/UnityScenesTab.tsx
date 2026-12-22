@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useMemo, useState } from 'react'
 import { Async } from '../../components/Async'
 import { CARD, H2 } from '../../components/ui/classes'
@@ -21,13 +22,13 @@ function SortingLayers({ report, onPick, picked }: { report: ScenesReport; onPic
       <ol className="flex flex-col gap-1">
         {usage.map((layer, i) => (
           <li key={layer.name}>
-            <button type="button" aria-current={layer.name === picked} className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-raised aria-[current=true]:bg-raised" onClick={() => onPick(layer.name === picked ? null : layer.name)}>
+            <Button variant="bare" aria-current={layer.name === picked} className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-raised aria-[current=true]:bg-raised" onClick={() => onPick(layer.name === picked ? null : layer.name)}>
               <span className="w-5 text-ink-faint">{i}</span>
               <span className="w-28 shrink-0 truncate">{layer.name}</span>
               <span className="w-24 shrink-0 truncate font-mono text-ink-muted">{layer.unique_id ?? 'non déclaré'}</span>
               <span className="h-2 flex-1 rounded bg-raised"><span className="block h-2 rounded bg-accent" style={{ width: `${(layer.total / max) * 100}%` }} /></span>
               <span className="w-10 text-right">{layer.total}</span>
-            </button>
+            </Button>
           </li>
         ))}
       </ol>
@@ -54,7 +55,7 @@ function SceneTable({ scenes, layer }: { scenes: SceneSummary[]; layer: string |
             return (
               <tr key={scene.path} className="border-t border-line align-top">
                 <td className="whitespace-nowrap px-1 py-1">
-                  <button type="button" className="whitespace-nowrap text-left font-mono hover:underline" onClick={() => setOpen(open === scene.path ? null : scene.path)}>{scene.path}</button>
+                  <Button variant="bare" className="whitespace-nowrap text-left font-mono hover:underline" onClick={() => setOpen(open === scene.path ? null : scene.path)}>{scene.path}</Button>
                   {open === scene.path || layer ? (
                     <ul className="mt-1 text-[11px] text-ink-muted">
                       {Object.entries(scene.sorting_layer_usage).filter(([name]) => !layer || name === layer).map(([name, count]) => <li key={name}>{name}: {count}</li>)}

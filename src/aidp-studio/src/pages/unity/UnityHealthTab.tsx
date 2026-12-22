@@ -1,6 +1,8 @@
+import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/Fields'
 import { useMemo, useState } from 'react'
 import { Async } from '../../components/Async'
-import { CARD, H2, INPUT, SELECT } from '../../components/ui/classes'
+import { CARD, H2, INPUT } from '../../components/ui/classes'
 import { AgentRefActions, depsCommand } from './AgentRefActions'
 import type { HealthIssue, IssueKind, IssueSeverity, UnityHealthReport } from './inspectTypes'
 import { formatBytes, useUnityDeps, useUnityHealth } from './queries'
@@ -25,9 +27,9 @@ function Kpi({ label, value, tone = '' }: { label: string; value: string | numbe
 
 function PathButton({ path, onPick }: { path: string; onPick: (path: string) => void }) {
   return (
-    <button type="button" className="break-all text-left font-mono text-xs hover:underline" onClick={() => onPick(path)}>
+    <Button variant="bare" className="break-all text-left font-mono text-xs hover:underline" onClick={() => onPick(path)}>
       {path}
-    </button>
+    </Button>
   )
 }
 
@@ -123,20 +125,20 @@ function HealthReport({ report }: { report: UnityHealthReport }) {
         <Kpi label={`Orphelins (${report.summary.unused_total})`} value={formatBytes(report.summary.unused_bytes)} />
       </div>
       <div className="flex flex-wrap gap-2">
-        <select className={SELECT} aria-label="Sévérité" value={severity} onChange={(event) => setSeverity(event.target.value)}>
+        <Select aria-label="Sévérité" value={severity} onChange={(event) => setSeverity(event.target.value)}>
           <option value="all">Toutes sévérités</option>
           <option value="error">Erreurs</option>
           <option value="warning">Warnings</option>
           <option value="info">Infos</option>
-        </select>
-        <select className={SELECT} aria-label="Type" value={kind} onChange={(event) => setKind(event.target.value)}>
+        </Select>
+        <Select aria-label="Type" value={kind} onChange={(event) => setKind(event.target.value)}>
           <option value="all">Tous types</option>
           {Object.entries(KIND_LABELS).map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>
           ))}
-        </select>
+        </Select>
         <input className={`${INPUT} min-w-48 flex-1`} aria-label="Recherche" placeholder="Rechercher un asset ou un message" value={search} onChange={(event) => setSearch(event.target.value)} />
       </div>
       <div className="grid gap-4 @3xl:grid-cols-[2fr_1fr]">

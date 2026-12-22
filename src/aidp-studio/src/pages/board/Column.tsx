@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/Button'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useRef, useState, type DragEvent } from 'react'
 import type { ColumnId, QueueEntry, Ticket } from '../../api/types'
@@ -122,15 +123,16 @@ export const Column = memo(function Column({ id, label, tickets, queue, selected
         {label}
         <span className="font-sans text-xs font-medium text-ink-faint tabular-nums">{tickets.length}</span>
         {onAdd ? (
-          <button
-            type="button"
+          <Button
             onClick={onAdd}
             aria-label={`Nouveau run dans ${label}`}
             title="Nouveau run"
-            className="ml-auto flex size-6 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink"
+            variant="icon"
+            size="sm"
+            className="ml-auto"
           >
             <Icon name="plus" size={14} />
-          </button>
+          </Button>
         ) : null}
       </h2>
       {tickets.length > VIRTUALIZE_ABOVE ? (
