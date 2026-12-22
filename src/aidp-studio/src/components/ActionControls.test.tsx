@@ -24,6 +24,19 @@ describe('FeedbackLine', () => {
     }
   })
 
+  it('keeps the success label past the delay when keepDone is set', () => {
+    vi.useFakeTimers()
+    try {
+      render(<FeedbackLine feedback={{ ...idle, done: true }} doneLabel="Réponse envoyée" keepDone />)
+      act(() => {
+        vi.advanceTimersByTime(SUCCESS_VISIBLE_MS + 1)
+      })
+      expect(screen.getByText('Réponse envoyée')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows nothing on success without a label, and keeps an error with its code', () => {
     const { rerender } = render(<FeedbackLine feedback={{ ...idle, done: true }} />)
     expect(screen.queryByRole('status')).toBeNull()

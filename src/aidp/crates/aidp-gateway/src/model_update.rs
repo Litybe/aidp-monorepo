@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,8 +15,6 @@ use crate::models::enums::model_update_decision::ModelUpdateDecision;
 use crate::models::enums::model_update_error::ModelUpdateError;
 use crate::models::enums::model_update_status::ModelUpdateStatus;
 use crate::models::model_update_proposal::ModelUpdateProposal;
-
-static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 struct InFlightGuard(Arc<AtomicBool>);
 
@@ -145,6 +142,11 @@ fn build_args(
     args
 }
 
+/// Fails a proposal left `applying` by a previous daemon, so that it can be decided again.
+pub fn recover_interrupted(state_dir: &Path) {
+    mark_failed_if_still_applying(state_dir, INTERRUPTED_MESSAGE.to_string());
+}
+
 fn mark_failed_if_still_applying(state_dir: &Path, message: String) {
     let Some(mut latest) = load_proposal(state_dir) else {
         return;
@@ -164,6 +166,13 @@ pub fn decide(
     map: &BTreeMap<String, String>,
     in_flight: Arc<AtomicBool>,
 ) -> Result<ModelUpdateProposal, ModelUpdateError> {
+    if in_flight
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err(ModelUpdateError::AlreadyRunning);
+    }
+    let guard = InFlightGuard(Arc::clone(&in_flight));
     let mut proposal = load_proposal(state_dir).ok_or(ModelUpdateError::NotFound)?;
     if proposal.status == ModelUpdateStatus::Applying {
         return Err(ModelUpdateError::AlreadyRunning);
@@ -178,13 +187,6 @@ pub fn decide(
         .ok_or_else(|| ModelUpdateError::Unavailable(SCRIPT_MISSING_MESSAGE.to_string()))?;
     let python = python_binary()
         .ok_or_else(|| ModelUpdateError::Unavailable(PYTHON_MISSING_MESSAGE.to_string()))?;
-    if in_flight
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return Err(ModelUpdateError::AlreadyRunning);
-    }
-    let guard = InFlightGuard(Arc::clone(&in_flight));
     proposal.status = ModelUpdateStatus::Applying;
     proposal.message = None;
     proposal.updated_at = crate::time::now_iso();
@@ -199,41 +201,25 @@ pub fn decide(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .spawn();
+            .output();
         match result {
             Err(error) => {
                 mark_failed_if_still_applying(&dir, format!("{SPAWN_FAILED_MESSAGE} : {error}"));
             }
-            Ok(mut child) => match child.wait() {
-                Err(error) => {
-                    mark_failed_if_still_applying(
-                        &dir,
-                        format!("{SPAWN_FAILED_MESSAGE} : {error}"),
-                    );
-                }
-                Ok(status) if !status.success() => {
-                    let mut stderr = String::new();
-                    if let Some(mut pipe) = child.stderr.take() {
-                        let _ = pipe.read_to_string(&mut stderr);
-                    }
-                    let detail = stderr.trim();
-                    let msg = if detail.is_empty() {
-                        format!("{SCRIPT_EXIT_PREFIX}{status}")
-                    } else {
-                        format!("{SCRIPT_EXIT_PREFIX}{detail}")
-                    };
-                    mark_failed_if_still_applying(&dir, msg);
-                }
-                Ok(_) => {}
-            },
+            Ok(output) if !output.status.success() => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let detail = stderr.trim();
+                let msg = if detail.is_empty() {
+                    format!("{SCRIPT_EXIT_PREFIX}{}", output.status)
+                } else {
+                    format!("{SCRIPT_EXIT_PREFIX}{detail}")
+                };
+                mark_failed_if_still_applying(&dir, msg);
+            }
+            Ok(_) => {}
         }
     });
     Ok(proposal)
-}
-
-/// Process-wide guard preventing concurrent `model_bump.py` runs outside a shared `App`.
-pub fn process_in_flight() -> &'static AtomicBool {
-    &IN_FLIGHT
 }
 
 #[cfg(test)]

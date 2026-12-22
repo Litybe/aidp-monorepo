@@ -13,7 +13,7 @@ confidence: 0.7
 evidence: 2
 supersedes: M-38
 created: 2026-11-09T22:21:08Z
-updated: 2026-12-13T20:46:43Z
+updated: 2026-12-14T22:21:13Z
 ---
 
 # Tickets GitHub PixelHood (Litybe/PixelHood) et nommage des branches

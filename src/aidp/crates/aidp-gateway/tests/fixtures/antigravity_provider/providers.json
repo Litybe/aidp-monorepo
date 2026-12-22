@@ -3,6 +3,6 @@
   "antigravity": {
     "runner": "antigravity",
     "env": { "AIDP_TEST_MARK": "1" },
-    "models": { "fable": "gemini-4-hydrogen-high", "opus": "gemini-4-hydrogen-high", "sonnet": "gemini-4-hydrogen-high", "haiku": "gemini-4-hydrogen-low" }
+    "models": { "fable": "gemini-helium-high", "opus": "gemini-helium-high", "sonnet": "gemini-helium-high", "haiku": "gemini-helium-low" }
   }
 }

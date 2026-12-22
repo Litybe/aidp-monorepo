@@ -191,7 +191,7 @@ fn conflict_aborts_without_change() {
 /// A junction in the Claude skills dir is renamed, never followed: its target stays intact.
 #[cfg(windows)]
 #[test]
-fn existing_junction_is_moved_not_followed() {
+fn windows_existing_junction_is_moved_not_followed() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let external = home.join("external").join("ldtk-delete");

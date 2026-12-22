@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { authFetch } from '../../api/auth'
 import { apiBase } from '../../api/base'
+import { backoffDelay } from '../../realtime/events'
 import type { StreamLine, StreamLineKind, ToolCall, ToolRole } from '../../api/types'
 import { Ring } from '../../lib/ring'
 import { documentVisibility } from '../../lib/visibility'
+import { ALLOW, isPermissionQuestion } from '../sessions/permission'
 
 /** The stream keeps the last lines only: RAM stays flat however long a session runs. */
 export const STREAM_CAPACITY = 300
@@ -206,6 +208,48 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 
 const stringOf = (value: unknown): string => (typeof value === 'string' ? value : '')
 
+type ChatQuestion = NonNullable<StreamLine['questions']>[number]
+
+/** A question header is a short label (`AskUserQuestion` caps it at 12 chars). */
+const HEADER_CHARS = 40
+/** What a permission prompt asks for (tool name, then its input) is cut here in the chat. */
+const PERMISSION_DETAIL_CHARS = 200
+
+/** The questions of a recorded `question` event or an `AskUserQuestion` input, cut to what the chat shows (no options). */
+export function questionsOf(value: unknown): ChatQuestion[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((raw): ChatQuestion[] => {
+    const rec = asRecord(raw)
+    const question = stringOf(rec?.['question'])
+    if (!rec || !question) return []
+    const header = stringOf(rec['header'])
+    const options: unknown[] = Array.isArray(rec['options']) ? rec['options'] : []
+    const allow = isPermissionQuestion(question) ? options.map(asRecord).find((option) => option?.['label'] === ALLOW) : undefined
+    const detail = stringOf(allow?.['description'])
+    return [{ question: clip(question), ...(header ? { header: clip(header, HEADER_CHARS) } : {}), ...(detail ? { detail: clip(detail, PERMISSION_DETAIL_CHARS) } : {}) }]
+  })
+}
+
+/** A `question` line: every question, and the id the user's reply carries. */
+function questionLine(questions: unknown, id: string, fallback: string): Omit<StreamLine, 'id'> {
+  const list = questionsOf(questions)
+  return { kind: 'question', text: list[0]?.question ?? clip(fallback), ...(list.length > 0 ? { questions: list } : {}), ...(id ? { toolUseId: id } : {}) }
+}
+
+/** The user's reply a recorded `user_reply` event carries (`answers: {question: {answer}}`): the id of its question line and each answer. */
+export function replyOfEvent(data: unknown): { id: string; answers: Record<string, string> } | null {
+  const event = asRecord(data)
+  const recorded = event?.['type'] === 'event' ? asRecord(event['event']) : null
+  if (recorded?.['kind'] !== 'user_reply') return null
+  const id = stringOf(recorded['toolUseId'])
+  const given = asRecord(recorded['answers'])
+  if (!id || !given) return null
+  const answers: Record<string, string> = {}
+  // Keys are cut like the questions of the line, so they still match.
+  for (const [question, value] of Object.entries(given)) answers[clip(question)] = clip(typeof value === 'string' ? value : stringOf(asRecord(value)?.['answer']), MESSAGE_MAX_CHARS)
+  return { id, answers }
+}
+
 /** One event the daemon recorded (`GET /api/sessions/:id/stream` frame `{type: "event", event}`, `kind` is snake_case). */
 function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>[] {
   const text = stringOf(event['text'])
@@ -221,15 +265,12 @@ function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>
       const path = stringOf(event['path'])
       return path ? [{ kind: 'image', text: path, ...(stringOf(event['toolUseId']) ? { toolUseId: stringOf(event['toolUseId']) } : {}) }] : []
     }
-    case 'question': {
-      const questions = event['questions']
-      const first = Array.isArray(questions) ? stringOf(asRecord(questions[0])?.['question']) : ''
-      return [{ kind: 'question', text: clip(first || 'question') }]
-    }
+    case 'question':
+      return [questionLine(event['questions'], stringOf(event['toolUseId']), 'question')]
     case 'turn_end':
-      return event['isError'] === true ? [{ kind: 'result', text: `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` }] : []
+      return event['isError'] === true ? [{ kind: 'result', isError: true, text: `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` }] : []
     case 'error':
-      return [{ kind: 'result', text: `Erreur : ${clip(stringOf(event['message']))}` }]
+      return [{ kind: 'result', isError: true, text: `Erreur : ${clip(stringOf(event['message']) || text || 'erreur inconnue')}` }]
     default:
       return []
   }
@@ -247,6 +288,7 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
   if (type === 'done') return [{ kind: 'done', text: `session terminée (${String(event['status'] ?? '?')})` }]
   if (type === 'result') {
     const result = typeof event['result'] === 'string' ? event['result'] : ''
+    if (event['is_error'] === true) return [{ kind: 'result', isError: true, text: `Erreur : ${clip(result || stringOf(event['subtype']) || 'tour échoué')}` }]
     return result ? [{ kind: 'result', text: clip(result) }] : []
   }
   if (type === 'assistant') {
@@ -256,8 +298,7 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
     for (const raw of content as Block[]) {
       if (raw.type === 'text' && raw.text) out.push({ kind: 'text', text: clip(raw.text) })
       else if (raw.type === 'tool_use') {
-        const kind: StreamLineKind = raw.name === 'AskUserQuestion' ? 'question' : 'tool'
-        out.push(kind === 'tool' ? toolLine(raw.name ?? 'outil', raw.input, raw.id) : { kind, text: raw.name ?? 'outil' })
+        out.push(raw.name === 'AskUserQuestion' ? questionLine(asRecord(raw.input)?.['questions'], raw.id ?? '', raw.name) : toolLine(raw.name ?? 'outil', raw.input, raw.id))
       }
     }
     return out
@@ -288,6 +329,12 @@ export class StreamBuffer {
       (line) => line.tool?.id === id,
       (line) => ({ ...line, tool: { ...(line.tool as ToolCall), result } }),
     )
+  }
+  /** Pairs the user's reply with its question line (new line object); when the question already left the ring, the reply gets a line of its own. */
+  answer(id: string, answers: Record<string, string>, at?: number): void {
+    if (this.ring.replaceLast((line) => line.kind === 'question' && line.toolUseId === id, (line) => ({ ...line, answers }))) return
+    const questions = Object.keys(answers).map((question) => ({ question }))
+    this.push([{ kind: 'question', text: questions[0]?.question ?? 'question', toolUseId: id, questions, answers, ...(at === undefined ? {} : { at }) }])
   }
   snapshot(): StreamLine[] {
     return this.ring.toArray()
@@ -342,8 +389,8 @@ const FLUSH_MS = 300
 
 /**
  * Follows `GET /api/sessions/:id/stream` (SSE read with an authenticated `fetch`). Lines go into a bounded ring and reach React at
- * most every 300 ms; a hidden tab closes the stream (no work in the background) and a visible
- * tab reopens it (the daemon replays what was recorded). No reconnect loop on error.
+ * most every 300 ms; a hidden tab closes the stream and a visible tab reopens it. Drops reconnect with backoff until a `done`
+ * line arrives; 4xx responses mark the stream `unavailable` without retrying.
  */
 export function useSessionStream(sessionId: string | null, enabled: boolean): StreamState {
   const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, turnEnded: false, model: null, effort: null, skills: [], agents: 0, status: 'idle' })
@@ -352,8 +399,13 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     if (!enabled || sessionId === null) return undefined
     let controller: AbortController | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
     let status: StreamState['status'] = 'open'
     let buffer = new StreamBuffer()
+    let displayed: StreamLine[] = []
+    let reconnecting = false
+    let finished = false
+    let attempts = 0
     let lastEventAt: number | null = null
     let lastKind: StreamLineKind | null = null
     let turnEnded = false
@@ -364,14 +416,32 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
 
     const publish = () => {
       timer = null
-      setState({ lines: buffer.snapshot(), lastEventAt, lastKind, turnEnded, model, effort, skills: [...skills], agents, status })
+      const lines = reconnecting && buffer.total < displayed.length ? displayed : buffer.snapshot()
+      if (lines !== displayed) displayed = lines
+      setState({ lines, lastEventAt, lastKind, turnEnded, model, effort, skills: [...skills], agents, status })
     }
     const schedule = () => {
       timer ??= setTimeout(publish, FLUSH_MS)
     }
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer)
+        retryTimer = null
+      }
+    }
     const close = () => {
       controller?.abort()
       controller = null
+    }
+    const scheduleReconnect = () => {
+      if (finished) return
+      attempts += 1
+      if (documentVisibility.isHidden()) return
+      clearRetry()
+      retryTimer = setTimeout(() => {
+        retryTimer = null
+        if (!finished && !documentVisibility.isHidden()) open(displayed.length > 0)
+      }, backoffDelay(attempts))
     }
     const handle = (raw: string) => {
       try {
@@ -380,8 +450,11 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
         lastEventAt = lastEventAt === null ? at : Math.max(lastEventAt, at)
         const lines = linesOfEvent(data).map((line) => ({ ...line, at }))
         buffer.push(lines)
+        if (buffer.total > displayed.length) attempts = 0
         const outcome = resultOfEvent(data)
         if (outcome) buffer.attach(outcome.id, outcome.result)
+        const reply = replyOfEvent(data)
+        if (reply) buffer.answer(reply.id, reply.answers, at)
         model = modelOfEvent(data) ?? model
         effort = effortOfEvent(data) ?? effort
         for (const line of lines) {
@@ -392,8 +465,13 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
         if (lines.length > 0) turnEnded = lastKind === 'result' || lastKind === 'done'
         if (asRecord(asRecord(data)?.['event'])?.['kind'] === 'turn_end') turnEnded = true
         if (lines.some((line) => line.kind === 'done')) {
+          finished = true
+          reconnecting = false
           status = 'ended'
+          clearRetry()
           close()
+        } else if (reconnecting && buffer.total >= displayed.length) {
+          reconnecting = false
         }
       } catch {
         return
@@ -402,10 +480,19 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     }
     // `fetch` rather than `EventSource`: only `fetch` can send the `Authorization` header (the token never goes in the URL).
     const read = async (current: AbortController) => {
-      const fail = () => {
+      const fail = (unavailable: boolean) => {
         if (current.signal.aborted) return
-        status = buffer.total > 0 ? 'ended' : 'unavailable'
         close()
+        if (unavailable) {
+          finished = true
+          reconnecting = false
+          status = 'unavailable'
+          clearRetry()
+          schedule()
+          return
+        }
+        reconnecting = displayed.length > 0
+        scheduleReconnect()
         schedule()
       }
       try {
@@ -413,29 +500,36 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
           headers: { Accept: 'text/event-stream' },
           signal: current.signal,
         })
-        if (!response.ok || !response.body) return fail()
+        if (!response.ok || !response.body) {
+          const clientError = response.status >= 400 && response.status < 500
+          return fail(clientError)
+        }
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
         const parser = new SseParser()
         for (;;) {
           const { done, value } = await reader.read()
-          if (done) return fail()
+          if (done) return fail(false)
           if (current.signal.aborted) return
           for (const raw of parser.push(decoder.decode(value, { stream: true }))) handle(raw)
         }
       } catch {
-        fail()
+        fail(false)
       }
     }
-    const open = () => {
+    const open = (keepDisplayed = false) => {
+      reconnecting = keepDisplayed
       buffer = new StreamBuffer()
-      lastEventAt = null
-      lastKind = null
-      turnEnded = false
-      model = null
-      effort = null
       skills = new Set()
       agents = 0
+      if (!keepDisplayed) {
+        displayed = []
+        lastEventAt = null
+        lastKind = null
+        turnEnded = false
+        model = null
+        effort = null
+      }
       status = 'open'
       controller = new AbortController()
       void read(controller)
@@ -443,15 +537,18 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     }
     const onHidden = (hidden: boolean) => {
       if (hidden) {
+        clearRetry()
         close()
-      } else if (controller === null && status === 'open') {
-        open()
+      } else if (!finished && controller === null && retryTimer === null) {
+        open(displayed.length > 0)
       }
     }
-    if (!documentVisibility.isHidden()) open()
+    if (!documentVisibility.isHidden()) open(false)
     const unsubscribe = documentVisibility.subscribe(onHidden)
     return () => {
+      finished = true
       unsubscribe()
+      clearRetry()
       close()
       if (timer !== null) clearTimeout(timer)
     }

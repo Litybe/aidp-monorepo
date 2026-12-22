@@ -6,8 +6,6 @@ pub const FRONTMATTER_FENCE: &str = "---";
 pub const TITLE_PREFIX: &str = "# ";
 /// Folder of the notes with no route.
 pub const NO_ROUTE_DIR: &str = "general";
-/// Folder of the archived and superseded notes.
-pub const ARCHIVE_DIR: &str = "_archive";
 /// Longest title excerpt in a note file name.
 pub const SLUG_MAX_CHARS: usize = 48;
 /// Separator of the words in a note file name.

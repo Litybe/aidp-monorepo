@@ -36,6 +36,9 @@ use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::models::selection_point::SelectionPoint;
 pub use crate::models::session_outcome::SessionOutcome;
 pub use crate::models::started_session::StartedSession;
+use crate::models::worktree_create_request::WorktreeCreateRequest;
+use crate::models::worktree_create_response::WorktreeCreateResponse;
+use crate::models::worktree_pr_target::WorktreePrTarget;
 use crate::models::ApiError;
 use crate::pr_fix_recipe::{load_recipe, parse_summary, render};
 use crate::pr_workspace_holder;
@@ -391,12 +394,16 @@ fn start_failure(error: anyhow::Error) -> PrRouteError {
 }
 
 /// The ticket worktree when the head is `feat|fix/<KEY>` and it exists, else the PR worktree path.
-fn plan_workspace(ports: &PrFixPorts<'_>, number: u64, branch: &str) -> FixWorkspace {
-    let project_path = Path::new(&ports.project.path);
+fn plan_workspace_for(
+    vault_root: &Path,
+    project_path: &Path,
+    number: u64,
+    branch: &str,
+) -> FixWorkspace {
     let ticket_key = ticket_key_from_branch(branch)
         .filter(|key| ticket_key_of_branch(branch) == Some(key.as_str()));
-    if let Some(request) = ticket_key
-        .and_then(|key| worktrees::ticket_path_request(ports.vault_root, project_path, &key))
+    if let Some(request) =
+        ticket_key.and_then(|key| worktrees::ticket_path_request(vault_root, project_path, &key))
     {
         let path = request.path.clone().map(PathBuf::from).unwrap_or_default();
         return FixWorkspace {
@@ -407,13 +414,83 @@ fn plan_workspace(ports: &PrFixPorts<'_>, number: u64, branch: &str) -> FixWorks
         };
     }
     let segment = aidp_core::vault::repo_segment(project_path);
-    let path = worktrees::pr_worktree_path(ports.vault_root, &segment, number);
+    let path = worktrees::pr_worktree_path(vault_root, &segment, number);
     FixWorkspace {
         request: worktrees::path_workspace_request(&path),
         path,
         kind: WorkspaceKind::PrWorktree,
         owned: true,
     }
+}
+
+fn plan_workspace(ports: &PrFixPorts<'_>, number: u64, branch: &str) -> FixWorkspace {
+    plan_workspace_for(
+        ports.vault_root,
+        Path::new(&ports.project.path),
+        number,
+        branch,
+    )
+}
+
+/// Creates or refreshes `workspace` on `branch` when it is the PR's own worktree.
+fn prepare_workspace(
+    runner: &dyn ProcessRunner,
+    workspace: &FixWorkspace,
+    vault_root: &Path,
+    project_path: &Path,
+    number: u64,
+    branch: &str,
+) -> Result<(), EnsureError> {
+    if workspace.owned {
+        let segment = aidp_core::vault::repo_segment(project_path);
+        worktrees::ensure_pr_worktree(runner, project_path, vault_root, &segment, number, branch)?;
+    }
+    Ok(())
+}
+
+/// Prepares the PR worktree requested by `POST /api/worktrees/create` with a `pr` target.
+pub fn create_pr_worktree(
+    app: &App,
+    request: &WorktreeCreateRequest,
+    pr: &WorktreePrTarget,
+) -> Result<Value, PrRouteError> {
+    let name = pr
+        .repo
+        .split_once(REPO_SEPARATOR)
+        .map(|(_, name)| name)
+        .ok_or_else(|| failure(ApiStatus::BadRequest, BAD_REPO_MESSAGE))?;
+    let project = project_for_repo(app, name).ok_or_else(|| {
+        failure(
+            ApiStatus::NotFound,
+            format!("{NO_PROJECT_MESSAGE}{}", pr.repo),
+        )
+    })?;
+    if app.vault_root.as_os_str().is_empty() {
+        return Err(failure(ApiStatus::Config, NO_VAULT_MESSAGE));
+    }
+    let branch = request.branch.trim();
+    let project_path = Path::new(&project.path);
+    if !worktrees::is_valid_branch_name(&OsProcessRunner, project_path, branch) {
+        return Err(failure(
+            ApiStatus::BadRequest,
+            format!("invalid branch name: {branch}"),
+        ));
+    }
+    let workspace = plan_workspace_for(&app.vault_root, project_path, pr.number, branch);
+    prepare_workspace(
+        &OsProcessRunner,
+        &workspace,
+        &app.vault_root,
+        project_path,
+        pr.number,
+        branch,
+    )
+    .map_err(ensure_failure)?;
+    serde_json::to_value(WorktreeCreateResponse {
+        path: workspace.path.to_string_lossy().to_string(),
+        branch: branch.to_string(),
+    })
+    .map_err(|error| failure(ApiStatus::Internal, error.to_string()))
 }
 
 fn event_for(tracking: &FixTracking, phase: PrFixPhase) -> PrFixSessionEvent {
@@ -581,18 +658,15 @@ pub fn fix_pull_request(
             format!("{BUSY_MESSAGE_PREFIX}{holder}"),
         ));
     }
-    if workspace.owned {
-        let segment = aidp_core::vault::repo_segment(Path::new(&ports.project.path));
-        worktrees::ensure_pr_worktree(
-            ports.runner.as_ref(),
-            Path::new(&ports.project.path),
-            ports.vault_root,
-            &segment,
-            number,
-            &pull.head_branch,
-        )
-        .map_err(ensure_failure)?;
-    }
+    prepare_workspace(
+        ports.runner.as_ref(),
+        &workspace,
+        ports.vault_root,
+        Path::new(&ports.project.path),
+        number,
+        &pull.head_branch,
+    )
+    .map_err(ensure_failure)?;
 
     let recipe = load_recipe(ports.skill_root)
         .map_err(|error| failure(ApiStatus::Config, error.to_string()))?;

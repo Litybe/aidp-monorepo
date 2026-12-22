@@ -54,6 +54,7 @@ pub const UI_INDEX_MISSING: &str = "the UI directory holds no index.html: client
 /// Known extensions and their content types; a missing file with one of them is a 404.
 pub const MIME_TYPES: &[(&str, &str)] = &[
     ("html", MIME_HTML),
+    ("htm", MIME_HTML),
     ("js", "text/javascript; charset=utf-8"),
     ("mjs", "text/javascript; charset=utf-8"),
     ("css", "text/css; charset=utf-8"),

@@ -134,7 +134,7 @@ stages:
     needs: [review]
     scope: { mode: stage_dir_only }
     policy:
-      - "Memory proposals: write memory-proposals.json (`{\"proposals\": []}` when nothing qualifies), 5 max, non-obvious reusable lessons only. Rules: templates/recipes/memory.md §3."
+      - "Memory proposals: write memory-proposals.json (`{\"proposals\": []}` when nothing qualifies), 2 max, non-obvious reusable lessons only. Rules: templates/recipes/memory.md §3."
       - "Each proposal has only these fields: kind (decision|convention|lesson|gotcha|preference|fact), title (120 chars max), text (600 chars max), scope {route, paths, tags}, refs, confidence (0 to 1). Never type, name, description, body or lesson."
       - "Knowledge proposals: write knowledge-proposals.json in your stage directory (absolute path in your prompt, never the run root), next to memory-proposals.json (`{\"proposals\": []}` if nothing qualifies), 5 max, durable non-obvious notes only. Fields: templates/recipes/knowledge.md."
       - "A finding about PR process state (draft, pending checks, behind, mergeable unknown, labels) is dropped from `findings` and its check set to `pass`; it stays only as info in the report."

@@ -9,6 +9,7 @@ const CODE: &str = "Assets/a.cs";
 const OTHER_CODE: &str = "Assets/b.cs";
 const META: &str = "Assets/a.cs.meta";
 const EOL_FILE: &str = "Assets/eol.txt";
+const EDITOR_POLLS: u32 = 6000;
 
 fn run(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -234,7 +235,7 @@ fn a_live_editor_compiles_and_a_red_compile_does_not_fail_the_sync() {
     let handle = std::thread::spawn(move || {
         let requests = join_parts(&project, &COMPILE_REQUESTS_DIR);
         let results = join_parts(&project, &COMPILE_RESULTS_DIR);
-        for _ in 0..500 {
+        for _ in 0..EDITOR_POLLS {
             if let Ok(entries) = std::fs::read_dir(&requests) {
                 if let Some(entry) = entries.flatten().next() {
                     std::fs::create_dir_all(&results).unwrap();
@@ -254,4 +255,22 @@ fn a_live_editor_compiles_and_a_red_compile_does_not_fail_the_sync() {
     assert!(report.passed, "{:?}", report.error);
     assert_eq!(report.editor_refresh.status, REFRESH_COMPILE_ERRORS);
     assert_eq!(report.editor_refresh.errors, Some(2));
+}
+
+#[test]
+fn restore_fast_forwards_despite_several_merge_heads() {
+    let fixture = fixture();
+    let seed = fixture._root.path().join(SEED);
+    run(&seed, &["checkout", "main"]);
+    write(&seed, CODE, "a2\n");
+    run(&seed, &["commit", "-am", "advance"]);
+    run(&seed, &["push", "origin", "main"]);
+    let remote_head = run(&seed, &["rev-parse", "HEAD"]);
+    run(
+        &fixture.work,
+        &["config", "--add", "branch.main.merge", "refs/heads/feat/x"],
+    );
+    let report = sync_project(&request(&fixture, UnitySyncMode::Restore, None)).unwrap();
+    assert!(report.passed, "{:?}", report.error);
+    assert_eq!(report.head_sha, Some(remote_head));
 }

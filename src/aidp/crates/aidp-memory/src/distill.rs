@@ -14,7 +14,7 @@ Reponds uniquement avec un objet JSON, sans texte autour :
 {"proposals": [{"kind": "decision|convention|lesson|gotcha|preference|fact|incident", "title": "120 caracteres max", "text": "600 caracteres max : quoi faire ou eviter, et pourquoi", "scope": {"route": "code|art|map|doc|tooling", "paths": [], "tags": []}, "confidence": 0.7}]}
 
 Regles :
-- 5 au plus, souvent 0 ou 1. {"proposals": []} est une reponse normale.
+- 2 au plus, souvent 0 ou 1. {"proposals": []} est une reponse normale.
 - Seulement ce qui resservira dans une autre session : une decision et sa raison, une preference exprimee par l'utilisateur, une convention, un piege, la cause d'un incident.
 - Jamais un resume de la session, ce que le code ou git montre deja, un etat temporaire.
 - Ecris dans la langue du journal.

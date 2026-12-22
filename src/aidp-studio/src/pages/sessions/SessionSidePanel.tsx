@@ -70,6 +70,7 @@ export function SessionSidePanel({
   sessionId,
   cwd,
   tab = 'details',
+  browserTarget = null,
   onTab,
   drawer = false,
   onClose,
@@ -92,6 +93,8 @@ export function SessionSidePanel({
   /** Folder of the session (repo or worktree): where the Terminal tab opens its shell. */
   cwd?: string | undefined
   tab?: PanelTab
+  /** A page asked for the browser tab: each new `n` loads its `url`. */
+  browserTarget?: { url: string; n: number } | null
   onTab?: (tab: PanelTab) => void
   drawer?: boolean
   onClose?: () => void
@@ -213,7 +216,7 @@ export function SessionSidePanel({
       </Section>
     </>
   )
-  const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} onSendToChat={onSendToChat} /></div> : tab === 'browser' ? <SessionBrowserPane /> : preview ? <ElementPreview sessionId={sessionId} element={preview} onClose={() => setPreviewed(null)} /> : sections
+  const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} onSendToChat={onSendToChat} /></div> : tab === 'browser' ? <SessionBrowserPane target={browserTarget} /> : preview ? <ElementPreview sessionId={sessionId} element={preview} onClose={() => setPreviewed(null)} /> : sections
   if (drawer) {
     return (
       <div

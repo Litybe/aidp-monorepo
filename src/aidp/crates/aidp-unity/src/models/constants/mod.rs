@@ -3,6 +3,7 @@ pub mod bridge;
 pub mod captures;
 pub mod cli_values;
 pub mod console;
+pub mod cow;
 pub mod diff;
 pub mod focus;
 pub mod nunit;

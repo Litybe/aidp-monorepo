@@ -2,9 +2,14 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::models::constants::hermes_acp::{METHOD_SESSION_LOAD, OUTCOME_SELECTED};
+use crate::models::constants::hermes_acp::{
+    ACTION_ACCEPT, ACTION_CANCEL, METHOD_SESSION_LOAD, OUTCOME_CANCELLED, OUTCOME_SELECTED,
+};
 use crate::models::enums::AcpAgentRequest;
-use crate::models::{AcpOutcome, AcpOutcomeResult, AcpResponse, PendingClarify};
+use crate::models::{
+    AcpElicitationAnswer, AcpElicitationResult, AcpOutcome, AcpOutcomeResult, AcpResponse,
+    PendingClarify, PendingClarifyBatch, PendingPermission,
+};
 
 /// Turns the JSON-RPC frames of one `hermes acp` process into neutral agent events.
 #[derive(Debug, Default)]
@@ -20,6 +25,10 @@ pub struct HermesAcpTranslator {
     pub(crate) message_text: String,
     pub(crate) agent_requests: Vec<AcpAgentRequest>,
     pub(crate) clarifies: Vec<PendingClarify>,
+    pub(crate) clarify_batch: Option<PendingClarifyBatch>,
+    pub(crate) permissions: Vec<PendingPermission>,
+    /// Relay `session/request_permission` to the host instead of accepting it.
+    pub ask_permissions: bool,
 }
 
 impl HermesAcpTranslator {
@@ -70,9 +79,15 @@ impl HermesAcpTranslator {
         self.reset_turn();
     }
 
+    /// Drops any pending multi-question clarify batch so later questions never reuse stale answers.
+    pub(crate) fn clear_clarify_batch(&mut self) {
+        self.clarify_batch = None;
+    }
+
     pub(crate) fn reset_turn(&mut self) {
         self.message_id = None;
         self.message_text.clear();
+        self.clarify_batch = None;
     }
 }
 
@@ -81,8 +96,32 @@ pub fn selected_reply(id: &Value, option_id: &str) -> Value {
     let result = AcpOutcomeResult {
         outcome: AcpOutcome {
             outcome: OUTCOME_SELECTED,
-            option_id: option_id.to_string(),
+            option_id: Some(option_id.to_string()),
         },
+    };
+    serde_json::to_value(AcpResponse::new(id.clone(), result)).unwrap_or(Value::Null)
+}
+
+/// The reply cancelling the viewer permission request `id`.
+pub fn cancelled_reply(id: &Value) -> Value {
+    let result = AcpOutcomeResult {
+        outcome: AcpOutcome {
+            outcome: OUTCOME_CANCELLED,
+            option_id: None,
+        },
+    };
+    serde_json::to_value(AcpResponse::new(id.clone(), result)).unwrap_or(Value::Null)
+}
+
+/// The reply to an elicitation `id`: `answer` accepted, or a cancel when there is none.
+pub fn elicitation_reply(id: &Value, answer: Option<Value>) -> Value {
+    let result = AcpElicitationResult {
+        action: if answer.is_some() {
+            ACTION_ACCEPT
+        } else {
+            ACTION_CANCEL
+        },
+        content: answer.map(|answer| AcpElicitationAnswer { answer }),
     };
     serde_json::to_value(AcpResponse::new(id.clone(), result)).unwrap_or(Value::Null)
 }

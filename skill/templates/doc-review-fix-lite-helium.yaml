@@ -1,0 +1,41 @@
+version: 5
+id: doc-review-fix-lite-helium
+description: >
+  Lite doc lane, review and fix step (orchestrator Gemini helium: provider `hermes-agy`, tier `medium`). Single stage `executor`:
+  devil's advocate review of the PR of a documentation issue against the canon (BIBLE read by index, 01_canon wins, then the owner
+  document), then fix ONLY the blocking findings on the PR branch and push. Minor findings are listed, never fixed. No Unity.
+  Verdict `clean` (nothing blocking, no commit), `fixed` (blocking findings fixed and pushed) or `blocked` (a blocking finding stays open).
+  Outputs read by the flow: result.json {verdict, pr, branch, pushed, summary}. Never merges, never marks the PR ready.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number; the PR linked to it is reviewed and fixed." }
+  pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
+  feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: doc
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: executor
+    model: medium
+    provider: hermes-agy
+    effort: medium
+    scope: { mode: repo_wide }
+    policy:
+      - "Edit documentation only (.claude/BIBLE/, Docs/, ROADMAP). No code, scene, asset or LDtk change. No Unity."
+      - "Devil's advocate: the change is not consistent until each check and each criterion is proven; cite file and section for every claim. Read the BIBLE by index, not whole."
+      - "Fix ONLY blocking findings (a canon contradiction, a wrong figure or identifier, a missing criterion, a dead link). Minor findings are listed, never fixed. None blocking: verdict `clean`, no commit, no push."
+      - "01_canon wins, then the owner document; never rename identifiers; keep state markers and the « Questions ouvertes » section. A contradiction only the director can settle becomes a decision there, not an edit."
+      - "Push on the PR branch, never force, never open a new PR, never merge, never mark it ready. Never weaken a criterion to make it pass."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      pr: "{{ inputs.pr }}"
+      task: >
+        You are the only stage of this pipeline. Do the phases in order, without asking anything.
+        SETUP: find the PR (`pr`, else the PR linked to `issue`, else the open PR of the current branch; none, closed or merged: blocked); check out its head branch, tree clean, else blocked. Issue: `issue`, else the `Closes #<n>` of the PR body, with its criteria (CA-n).
+        REVIEW: read .claude/BIBLE/00_INDEX/, then the diff (`gh pr diff`) and the canon sections and owner documents that bind it. Check (A) canon, (B) identifier conventions and state markers, (C) figures and names, (D) structure and links, (E) each criterion proven (file, line). Every gap is a finding: id, severity (bloquant|majeur|mineur), file, section, evidence, canon_source, fix. Blocking = bloquant or majeur, or a criterion missing.
+        FIX: fix each blocking finding with the smallest change that closes it, rerun the coherence checks on the touched documents, commit (`docs: ...`, French) and push. Post ONE PR comment headed « Revue avocat du diable » with the verdict, the findings fixed or left, and « Reste manuel ».
+        OUTPUT: write review-fix.json {findings, fixed, open} and result.json {"verdict": "clean|fixed|blocked", "pr": <n>, "branch": "<head branch>", "pushed": <bool>, "summary": "<two sentences>"}. `clean` when nothing blocking; `fixed` when every blocking finding is closed and pushed; `blocked` with the reason when one stays open or the setup is wrong. Mirror verdict and pushed as signals.
+    outputs: [review-fix.json, result.json]

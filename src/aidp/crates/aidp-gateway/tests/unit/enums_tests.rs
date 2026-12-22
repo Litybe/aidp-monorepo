@@ -33,6 +33,7 @@ fn session_status_variants_serialize_to_their_lowercase_name_and_parse_back() {
         (SessionStatus::Failed, "failed"),
         (SessionStatus::Cancelled, "cancelled"),
         (SessionStatus::Orphaned, "orphaned"),
+        (SessionStatus::Idle, "idle"),
     ];
     for (variant, expected) in cases {
         assert_eq!(serde_json::to_value(variant).unwrap(), json!(expected));
@@ -108,13 +109,14 @@ fn session_status_codes_are_pinned() {
         (SessionStatus::Failed, 7),
         (SessionStatus::Cancelled, 8),
         (SessionStatus::Orphaned, 9),
+        (SessionStatus::Idle, 10),
     ];
     for (status, code) in pinned {
         assert_eq!(status.code(), code);
         assert_eq!(SessionStatus::from_code(code), Some(status));
     }
     assert_eq!(SessionStatus::from_code(0), None);
-    assert_eq!(SessionStatus::from_code(10), None);
+    assert_eq!(SessionStatus::from_code(11), None);
 }
 
 #[test]
@@ -129,11 +131,13 @@ fn session_event_codes_are_pinned() {
         (SessionEvent::DaemonRestarted { resumable: false }, 7),
         (SessionEvent::LaunchFailed, 8),
         (SessionEvent::TurnCompleted, 9),
+        (SessionEvent::TurnEnded, 10),
+        (SessionEvent::MessageSent, 11),
     ];
     for (event, code) in pinned {
         assert_eq!(event.code(), code);
         assert_eq!(SessionEvent::tag_of_code(code), Some(event.tag()));
     }
     assert_eq!(SessionEvent::tag_of_code(0), None);
-    assert_eq!(SessionEvent::tag_of_code(10), None);
+    assert_eq!(SessionEvent::tag_of_code(12), None);
 }

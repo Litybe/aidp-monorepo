@@ -23,6 +23,7 @@ pub mod gateway_stop;
 pub mod hosted_permission;
 pub mod launch_policy;
 pub mod legacy_archive;
+pub mod local_view;
 pub mod native_permissions;
 pub mod native_reject;
 pub mod native_shutdown;

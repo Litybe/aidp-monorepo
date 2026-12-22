@@ -1,4 +1,5 @@
-import { tauri } from './native'
+import { IS_DESK } from '../api/base'
+import { isApk, tauri } from './native'
 
 /** What the address bar accepts: a URL, a bare host (`example.com`), else a Google search. */
 export function normalizeAddress(input: string): string {
@@ -25,7 +26,37 @@ export const rectOf = (el: Element): Rect => {
 
 const invoke = (cmd: string, args: Record<string, unknown>): Promise<void> => tauri()?.core?.invoke<void>(cmd, args) ?? Promise.resolve()
 
-export const browserOpen = (url: string, rect: Rect) => invoke('browser_open', { url, ...rect })
-export const browserResize = (rect: Rect) => invoke('browser_resize', { ...rect })
-export const browserNavigate = (action: 'back' | 'reload' | 'url', url?: string) => invoke('browser_navigate', { action, url })
-export const browserClose = () => invoke('browser_close', {})
+/** The APK's overlay WebView (`AidpBrowser` in `MainActivity.kt`), the same commands as the Desk. Absent from an older APK. */
+interface ApkBrowser {
+  open(url: string, x: number, y: number, w: number, h: number): void
+  resize(x: number, y: number, w: number, h: number): void
+  navigate(action: string, url: string): void
+  close(): void
+}
+const apkBrowser = (): ApkBrowser | undefined => (isApk() ? (window as unknown as { AidpBrowser?: ApkBrowser }).AidpBrowser : undefined)
+
+/** A native browser can lie over the page (Desk child webview, APK overlay WebView): no iframe, no `X-Frame-Options` refusal. */
+export const hasNativeBrowser = (): boolean => IS_DESK || apkBrowser() !== undefined
+
+/** Runs `apk` on the APK bridge when there is one, else the Desk command. */
+const call = (apk: (bridge: ApkBrowser) => void, cmd: string, args: Record<string, unknown>): Promise<void> => {
+  const bridge = apkBrowser()
+  if (!bridge) return invoke(cmd, args)
+  apk(bridge)
+  return Promise.resolve()
+}
+
+export const browserOpen = (url: string, rect: Rect) => call((b) => b.open(url, rect.x, rect.y, rect.w, rect.h), 'browser_open', { url, ...rect })
+export const browserResize = (rect: Rect) => call((b) => b.resize(rect.x, rect.y, rect.w, rect.h), 'browser_resize', { ...rect })
+export const browserNavigate = (action: 'back' | 'reload' | 'url', url?: string) => call((b) => b.navigate(action, url ?? ''), 'browser_navigate', { action, url })
+export const browserClose = () => call((b) => b.close(), 'browser_close', {})
+
+/** In the APK, `handler` receives each address the overlay WebView reaches; returns the unsubscribe. */
+export function onBrowserAddress(handler: (url: string) => void): () => void {
+  if (!apkBrowser()) return () => undefined
+  const holder = window as unknown as { __aidpBrowser?: (url: string) => void }
+  holder.__aidpBrowser = handler
+  return () => {
+    if (holder.__aidpBrowser === handler) delete holder.__aidpBrowser
+  }
+}

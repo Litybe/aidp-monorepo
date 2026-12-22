@@ -24,7 +24,7 @@
         "step": "test_label"
       }
     },
-    "id": "game-test-code-lite-hydrogen",
+    "id": "game-test-code-lite-helium",
     "inputs": {
       "ticket": {
         "required": true
@@ -175,7 +175,7 @@
             "skip_on": [],
             "then": null,
             "until": null,
-            "use": "unity-test-lite-hydrogen",
+            "use": "unity-test-lite-helium",
             "when": null,
             "with": {
               "ci_dir": "{{ steps.ci.outputs.artifact_dir }}",
@@ -250,7 +250,7 @@
             "skip_on": [],
             "then": null,
             "until": null,
-            "use": "unity-review-fix-lite-hydrogen",
+            "use": "unity-review-fix-lite-helium",
             "when": "((steps.test.outputs.passed == false && steps.test.outputs.fixable == true) || (steps.test.outputs.passed == true && steps.checks.outputs.passed == false)) && steps.verify_loop.iteration <= settings.max_fix_rounds",
             "with": {
               "fix_from": "test"
@@ -915,7 +915,7 @@
               "skip_on": [],
               "then": null,
               "until": null,
-              "use": "unity-test-lite-hydrogen",
+              "use": "unity-test-lite-helium",
               "when": null,
               "with": {
                 "ci_dir": "{{ steps.ci.outputs.artifact_dir }}",
@@ -990,7 +990,7 @@
               "skip_on": [],
               "then": null,
               "until": null,
-              "use": "unity-review-fix-lite-hydrogen",
+              "use": "unity-review-fix-lite-helium",
               "when": "((steps.test.outputs.passed == false && steps.test.outputs.fixable == true) || (steps.test.outputs.passed == true && steps.checks.outputs.passed == false)) && steps.verify_loop.iteration <= settings.max_fix_rounds",
               "with": {
                 "fix_from": "test"
@@ -2024,7 +2024,7 @@
       "attempts": 0,
       "blocked_reason": null,
       "branch": "feat/GH-947",
-      "flow": "game-test-code-lite-hydrogen",
+      "flow": "game-test-code-lite-helium",
       "manual_priority": null,
       "phase": "testing",
       "phase_at": "2026-12-12T14:35:09.428574500Z",
@@ -2068,7 +2068,7 @@
     "service": "PixelHood",
     "source": "github",
     "status": "in-review",
-    "summary": "feat(audio): câbler les sons de télégraphe du Grand-duc [full-lite-hydrogen]",
+    "summary": "feat(audio): câbler les sons de télégraphe du Grand-duc [full-lite-helium]",
     "tags": [
       "aidp/ticket",
       "aidp/ticket/in-review",

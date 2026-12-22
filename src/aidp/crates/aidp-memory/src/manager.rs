@@ -5,7 +5,8 @@ use crate::error::{MemoryError, Result};
 use crate::models::add_outcome::AddOutcome;
 use crate::models::constants::limits::{
     AUTO_ACTIVATE_CONFIDENCE, AUTO_ACTIVATE_EVIDENCE, AUTO_ACTIVATE_ISSUES,
-    AUTO_SOURCE_ACTIVATE_CONFIDENCE, DEDUP_CANDIDATES, TEXT_MAX_CHARS, TITLE_MAX_CHARS,
+    AUTO_SOURCE_ACTIVATE_CONFIDENCE, DEDUP_CANDIDATES, MAX_ACTIVE_MEMORIES_PER_PROJECT,
+    TEXT_MAX_CHARS, TITLE_MAX_CHARS,
 };
 use crate::models::constants::schema::{
     MEMORY_CHUNK_PREFIX, MEMORY_ID_PREFIX, MEMORY_PATH_PREFIX, MEMORY_WEIGHTS,
@@ -531,6 +532,14 @@ fn maybe_activate(
     automatic_source: bool,
 ) -> Result<bool> {
     if memory.status != MemoryStatus::Proposed {
+        return Ok(false);
+    }
+    let active: usize = connection.query_row(
+        "SELECT COUNT(*) FROM memories WHERE project = ?1 AND status = ?2",
+        params![memory.project, MemoryStatus::Active.as_str()],
+        |row| row.get(0),
+    )?;
+    if active >= MAX_ACTIVE_MEMORIES_PER_PROJECT {
         return Ok(false);
     }
     let mut issues: Vec<&str> = memory

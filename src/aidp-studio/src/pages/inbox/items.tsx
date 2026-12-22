@@ -10,7 +10,8 @@ import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { blockedReason, ticketNumber } from '../board/columns'
 import { QuestionForm } from '../issue/SessionPanel'
-import { PermissionPrompt, permissionOf } from '../sessions/SessionPage'
+import { PermissionPrompt } from '../sessions/PermissionPrompt'
+import { permissionOf } from '../sessions/SessionPage'
 import { ModelUpdateBody } from './ModelUpdateCard'
 
 export type GroupId = keyof InboxGroups
@@ -81,7 +82,8 @@ export function DecisionItem({ decision, approve, reject, tone }: { decision: Fl
 
 export function QuestionItem({ entry }: { entry: InboxEntry }) {
   const session = useSession(entry.sessionId ?? null).data
-  const questions = session?.pendingQuestion?.questions
+  const pending = session?.pendingQuestion
+  const questions = pending?.questions
   const permission = questions ? permissionOf(questions) : null
   return (
     <Item tone="warn">
@@ -90,9 +92,9 @@ export function QuestionItem({ entry }: { entry: InboxEntry }) {
       {entry.sessionId && questions ? (
         <div className="mt-2">
           {permission ? (
-            <PermissionPrompt sessionId={entry.sessionId} question={permission.question} detail={permission.detail} />
+            <PermissionPrompt key={pending?.toolUseId} sessionId={entry.sessionId} toolUseId={pending?.toolUseId} question={permission.question} detail={permission.detail} />
           ) : (
-            <QuestionForm sessionId={entry.sessionId} questions={questions} />
+            <QuestionForm key={pending?.toolUseId} sessionId={entry.sessionId} toolUseId={pending?.toolUseId} questions={questions} />
           )}
         </div>
       ) : null}

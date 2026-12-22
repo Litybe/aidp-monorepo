@@ -79,16 +79,14 @@ export function Soon({ what }: { what?: string }) {
 /** How long the success line stays on screen. */
 export const SUCCESS_VISIBLE_MS = 4000
 
-/**
- * What happened to the last action: « en cours… » while pending, the error (message and code)
- * until the next try, and, when `doneLabel` is given, a success line for a few seconds.
- */
-function SuccessLine({ label }: { label: string }) {
+/** `keep`: no timer, the line stays on screen (e.g. while the form stays locked). */
+function SuccessLine({ label, keep }: { label: string; keep: boolean }) {
   const [visible, setVisible] = useState(true)
   useEffect(() => {
+    if (keep) return
     const timer = setTimeout(() => setVisible(false), SUCCESS_VISIBLE_MS)
     return () => clearTimeout(timer)
-  }, [])
+  }, [keep])
   return visible ? (
     <p className="text-xs text-ok" role="status">
       {label}
@@ -103,7 +101,12 @@ const REFUSAL_MESSAGES: Record<string, string> = {
   human_gate_skip_refused: "Une validation humaine avant un merge ne peut pas être passée : approuvez-la ou rejetez-la.",
 }
 
-export function FeedbackLine({ feedback, doneLabel }: { feedback: ActionFeedback; doneLabel?: string }) {
+/**
+ * What happened to the last action: « en cours… » while pending, the error (message and code)
+ * until the next try, and, when `doneLabel` is given, a success line for a few seconds.
+ * `keepDone` (default false) keeps that success line on screen instead of starting the timer.
+ */
+export function FeedbackLine({ feedback, doneLabel, keepDone = false }: { feedback: ActionFeedback; doneLabel?: string; keepDone?: boolean }) {
   if (feedback.soon) return <Soon />
   if (feedback.error) {
     return (
@@ -121,5 +124,5 @@ export function FeedbackLine({ feedback, doneLabel }: { feedback: ActionFeedback
       </p>
     )
   }
-  return feedback.done && doneLabel ? <SuccessLine label={doneLabel} /> : null
+  return feedback.done && doneLabel ? <SuccessLine label={doneLabel} keep={keepDone} /> : null
 }

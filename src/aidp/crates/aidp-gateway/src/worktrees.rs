@@ -77,6 +77,8 @@ const GIT_REMOVE: &str = "remove";
 const GIT_BRANCH: &str = "branch";
 const GIT_PRUNE: &str = "prune";
 const GIT_MERGE: &str = "merge";
+const GIT_CHECKOUT: &str = "checkout";
+const GIT_REV_LIST: &str = "rev-list";
 const GIT_SHOW_REF: &str = "show-ref";
 const GIT_SYMBOLIC_REF: &str = "symbolic-ref";
 const GIT_LS_FILES: &str = "ls-files";
@@ -89,6 +91,10 @@ const FLAG_DELETE_FORCE: &str = "-D";
 const FLAG_NEW_BRANCH: &str = "-b";
 const FLAG_TRACK: &str = "--track";
 const FLAG_FF_ONLY: &str = "--ff-only";
+const FLAG_DETACH: &str = "--detach";
+const FLAG_COUNT: &str = "--count";
+const FLAG_IS_ANCESTOR: &str = "--is-ancestor";
+const NO_COMMIT_COUNT: &str = "0";
 const FLAG_VERIFY: &str = "--verify";
 const FLAG_QUIET: &str = "--quiet";
 const FLAG_NUL_SEPARATED: &str = "-z";
@@ -667,6 +673,7 @@ fn ensure_locked(
     }
     .map_err(EnsureError::Git)?;
     copy_local_files(runner, project, &path, copy)?;
+    try_hydrate_unity_worktree(runner, project, &path);
     Ok(Ensured {
         workspace: worktree_workspace(path, branch),
         reused: false,
@@ -680,6 +687,55 @@ fn pr_workspace(path: PathBuf, branch: &str) -> Workspace {
         branch: Some(branch.to_string()),
         name: None,
     }
+}
+
+/// Puts a clean, reused PR worktree back on `branch`, then fast-forwards it to `origin/<branch>`.
+/// A detached HEAD holding commits that neither ref reaches is left as it is.
+fn refresh_pr_worktree(
+    runner: &dyn ProcessRunner,
+    entries: &[WorktreeEntry],
+    entry: &WorktreeEntry,
+    branch: &str,
+) -> Result<(), EnsureError> {
+    let path = entry.path.as_path();
+    let remote_branch = format!("{ORIGIN_REMOTE}/{branch}");
+    if entry.branch.as_deref() != Some(branch) {
+        if let Some(holder) = entries
+            .iter()
+            .find(|other| other.branch.as_deref() == Some(branch))
+        {
+            return Err(EnsureError::BranchCheckedOutElsewhere {
+                path: holder.path.clone(),
+            });
+        }
+        let local = format!("{HEADS_REF_PREFIX}{branch}");
+        let has_local = ref_exists(runner, path, &local);
+        let reachable = |reference: &str| {
+            git_in_worktree(
+                runner,
+                path,
+                &[GIT_MERGE_BASE, FLAG_IS_ANCESTOR, REV_HEAD, reference],
+            )
+            .is_ok()
+        };
+        if entry.detached && !reachable(&remote_branch) && !(has_local && reachable(&local)) {
+            return Ok(());
+        }
+        let checkout: &[&str] = if has_local {
+            &[GIT_CHECKOUT, branch]
+        } else {
+            &[
+                GIT_CHECKOUT,
+                FLAG_TRACK,
+                FLAG_NEW_BRANCH,
+                branch,
+                &remote_branch,
+            ]
+        };
+        git_in_worktree(runner, path, checkout).map_err(EnsureError::Git)?;
+    }
+    let _ = git_in_worktree(runner, path, &[GIT_MERGE, FLAG_FF_ONLY, &remote_branch]);
+    Ok(())
 }
 
 /// Reuse or create the worktree of pull request `number` on `branch`, tracked from `origin/<branch>`.
@@ -696,10 +752,13 @@ pub fn ensure_pr_worktree(
     let _ = git(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]);
     let entries = all_entries(runner, project);
     let wanted = normalize_path(&path);
-    if entries
+    if let Some(entry) = entries
         .iter()
-        .any(|entry| normalize_path(&entry.path) == wanted)
+        .find(|entry| normalize_path(&entry.path) == wanted)
     {
+        if modified_count(runner, &path) == 0 {
+            refresh_pr_worktree(runner, &entries, entry, branch)?;
+        }
         return Ok(Ensured {
             workspace: pr_workspace(path, branch),
             reused: true,
@@ -742,6 +801,66 @@ pub fn ensure_pr_worktree(
         workspace: pr_workspace(path, branch),
         reused: false,
     })
+}
+
+/// Detaches the PR worktree holding one of `branches`, so the main checkout can take it.
+/// Refuses, touching nothing, when it has local edits or unpushed commits; other worktrees are ignored.
+pub fn release_pr_worktree(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    vault: &Path,
+    repo: &str,
+    branches: &[String],
+) -> Result<(), String> {
+    for entry in all_entries(runner, project) {
+        let Some(branch) = entry
+            .branch
+            .as_deref()
+            .filter(|held| branches.iter().any(|wanted| wanted == held))
+        else {
+            continue;
+        };
+        if !is_pr_worktree(&entry.path, vault, repo) {
+            continue;
+        }
+        let refused = |why: &str| {
+            format!(
+                "PR worktree fix is not pushed ({why}): {}",
+                entry.path.display()
+            )
+        };
+        if modified_count(runner, &entry.path) > 0 {
+            return Err(refused("local changes"));
+        }
+        let range = format!("{ORIGIN_REMOTE}/{branch}..{REV_HEAD}");
+        let ahead = git_in_worktree(runner, &entry.path, &[GIT_REV_LIST, FLAG_COUNT, &range])
+            .map_err(|error| refused(&error))?;
+        if ahead.stdout.trim() != NO_COMMIT_COUNT {
+            return Err(refused("commits ahead of origin"));
+        }
+        git_in_worktree(runner, &entry.path, &[GIT_CHECKOUT, FLAG_DETACH])?;
+    }
+    Ok(())
+}
+
+/// Whether `path` is the [`pr_worktree_path`] of some pull request of `repo`.
+fn is_pr_worktree(path: &Path, vault: &Path, repo: &str) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix(PR_WORKTREE_DIR_PREFIX))
+        .and_then(|number| number.parse().ok())
+        .is_some_and(|number| {
+            normalize_path(&pr_worktree_path(vault, repo, number)) == normalize_path(path)
+        })
+}
+
+/// Whether `branch` is a non-empty valid git branch name in `dir`.
+pub fn is_valid_branch_name(runner: &dyn ProcessRunner, dir: &Path, branch: &str) -> bool {
+    !branch.is_empty()
+        && git(runner, dir, &[GIT_CHECK_REF_FORMAT, FLAG_BRANCH, branch])
+            .map(|output| output.success)
+            .unwrap_or(false)
 }
 
 /// Save a PR worktree's unsaved work under `refs/aidp-wip/PR-<number>-<sha12>`, then delete it.
@@ -1226,14 +1345,7 @@ pub fn create_branch_worktree(
     provider_dir: Option<&str>,
 ) -> Result<WorktreeCreateResponse, String> {
     let branch = request.branch.trim();
-    let valid = !branch.is_empty()
-        && git(
-            runner,
-            Path::new(&request.path),
-            &[GIT_CHECK_REF_FORMAT, FLAG_BRANCH, branch],
-        )
-        .map(|output| output.success)
-        .unwrap_or(false);
+    let valid = is_valid_branch_name(runner, Path::new(&request.path), branch);
     if !valid {
         return Err(format!("invalid branch name: {branch}"));
     }
@@ -1262,7 +1374,8 @@ pub fn create_branch_worktree(
     let lock = project_lock(&project);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let wanted = normalize_path(&path);
-    if let Some(entry) = all_entries(runner, &project)
+    let entries = all_entries(runner, &project);
+    if let Some(entry) = entries
         .iter()
         .find(|entry| normalize_path(&entry.path) == wanted)
     {
@@ -1300,7 +1413,39 @@ pub fn create_branch_worktree(
             ],
         )
     }?;
+    try_hydrate_unity_worktree(runner, &project, &path);
     Ok(response)
+}
+
+fn try_hydrate_unity_worktree(runner: &dyn ProcessRunner, project: &Path, worktree: &Path) {
+    if !aidp_unity::project::is_unity_project(worktree) {
+        return;
+    }
+    let git_common_dir = match aidp_unity::cow::resolve_git_common_dir(runner, project) {
+        Ok(dir) => dir,
+        Err(err) => {
+            tracing::warn!(
+                worktree = %worktree.display(),
+                error = %err,
+                "unity cow: cannot resolve git common dir"
+            );
+            return;
+        }
+    };
+    let golden = aidp_unity::cow::golden_root(&git_common_dir, None);
+    if !golden
+        .join(aidp_unity::models::constants::cow::GOLDEN_META_FILE)
+        .is_file()
+    {
+        return;
+    }
+    if let Err(err) = aidp_unity::cow::hydrate(runner, worktree, &git_common_dir, None, false) {
+        tracing::warn!(
+            worktree = %worktree.display(),
+            error = %err,
+            "unity cow hydrate failed"
+        );
+    }
 }
 
 #[cfg(test)]

@@ -29,4 +29,5 @@ pub const INVALID_MAP_MESSAGE: &str = "paire de remplacement non autorisée par 
 pub const SCRIPT_MISSING_MESSAGE: &str = "script model_bump.py introuvable";
 pub const PYTHON_MISSING_MESSAGE: &str = "exécutable python introuvable";
 pub const SPAWN_FAILED_MESSAGE: &str = "échec du lancement du script model_bump.py";
+pub const INTERRUPTED_MESSAGE: &str = "application interrompue par un redémarrage du daemon";
 pub const SCRIPT_EXIT_PREFIX: &str = "model_bump.py a échoué : ";

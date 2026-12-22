@@ -52,13 +52,7 @@ fn parse(content: &str) -> Result<Vec<NewMemoryDraft>> {
     let mut document: Value = serde_json::from_str(content).map_err(invalid)?;
     canonicalize_document(&mut document);
     let file: ProposalFile = serde_json::from_value(document).map_err(invalid)?;
-    if file.proposals.len() > MAX_PROPOSALS_PER_FILE {
-        return Err(MemoryError::Invalid(format!(
-            "{} proposals; at most {MAX_PROPOSALS_PER_FILE} per file",
-            file.proposals.len()
-        )));
-    }
-    Ok(file
+    let mut drafts: Vec<NewMemoryDraft> = file
         .proposals
         .into_iter()
         .map(|proposal| NewMemoryDraft {
@@ -69,7 +63,17 @@ fn parse(content: &str) -> Result<Vec<NewMemoryDraft>> {
             refs: proposal.refs,
             confidence: proposal.confidence.unwrap_or(DEFAULT_CONFIDENCE),
         })
-        .collect())
+        .collect();
+    if drafts.len() > MAX_PROPOSALS_PER_FILE {
+        tracing::warn!(
+            proposals = drafts.len(),
+            kept = MAX_PROPOSALS_PER_FILE,
+            "too many memory proposals; keeping the most confident"
+        );
+        drafts.sort_by(|left, right| right.confidence.total_cmp(&left.confidence));
+        drafts.truncate(MAX_PROPOSALS_PER_FILE);
+    }
+    Ok(drafts)
 }
 
 struct NewMemoryDraft {

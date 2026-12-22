@@ -1,0 +1,59 @@
+version: 5
+id: art-headless-lite-helium
+description: >
+  Single-stage lite headless art test pipeline (provider `hermes-agy`, model `medium`).
+  Verifies pixel art assets of a PR without Unity Editor (Aseprite MCP lint/inspect/unity_validate,
+  palette, `pixellab_fidelity.py`), generates missing `.meta` via `scripts/unity_meta.py`, commits and
+  pushes them on the PR branch. Outputs: `passed`, `report` in result.json.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number; its linked PR holds the asset." }
+  pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
+  feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: art
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: executor
+    model: medium
+    provider: hermes-agy
+    effort: medium
+    skills: [pixel-review, pixel-animation, pixel-palette]
+    scope: { mode: repo_wide }
+    policy:
+      - "Headless: never start Unity Editor, never call Unity MCP, no computer use. Aseprite MCP is allowed."
+      - "Sync PR branch first: `git fetch origin <headRefName>` and `git merge --ff-only origin/<headRefName>`. Not fast-forwardable: `blocked: branch-diverged`."
+      - "Read-only on assets (`.png`, `.aseprite`): never edit them or weaken criteria. Only `.meta` files created by `scripts/unity_meta.py` may be written."
+      - "Pixellab render is deliverable: criteria imposing exact pixels, colour lists, grids or hand drawing are at most `minor`, never fail `passed`."
+      - "Unity-only criteria (scene, Play Mode, clip played, import result) are `deferred` (« reporté, nécessite Unity »), never fail `passed`."
+      - "Findings are a result, not a stop: reply `completed` with `passed: false` once checks ran and blocking/major findings remain."
+      - "Commit and push ONLY `.meta` files created by `unity_meta.py`, by name (never `git add -A`), on the PR branch, never force. Refused push is `failed`."
+      - "Tool outage (MCP silent, timeout, rate limit): reply `failed` with `signals.tool_unavailable: true`, never `needs_review` or `blocked`."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      pr: "{{ inputs.pr }}"
+      task: >
+        You are the only stage of this pipeline. Complete the phases below in order without asking anything.
+
+        PHASE 1 (prepare). Verify worktree (`Assets/` present). Locate PR (`pr`, else linked to `issue`, else open PR
+        of current branch; none: blocked). Run `git fetch origin <headRefName>` and `git merge --ff-only origin/<headRefName>`
+        (diverged: `blocked: branch-diverged`). Read issue CA-n, asset/import requirements, `deferred` list from
+        latest review, PR `.png`/`.aseprite` files, and Pixellab renders in `D:\AIDP\Vault\Pipelines\PixelHood\GH-<issue>\`.
+
+        PHASE 2 (test & meta). For each asset: verify `.png` and `.aseprite` exist, check size/frames/tags/alpha/colors
+        (Aseprite MCP `sprite_inspect`, `tag_list`, `lint`, `unity_validate`, `palette_get`). Run
+        `python D:/AIDP/skill/scripts/pixellab_fidelity.py --base <render> --final <png>` if render exists (exit 1 is
+        `minor` only). Run `python D:/AIDP/skill/scripts/unity_meta.py --repo . --base origin/<base> [--sprite-mode ...]
+        [--pivot ...] [--slice ...]` and save output as `meta.json`. Stage created `.meta` files by name, commit
+        (`chore(art): .meta générés sans éditeur`), and `git push`.
+
+        PHASE 3 (report). Write `test.json`, `report.md` (state at top that test ran without Unity; criteria table,
+        asset measures, fidelity, `.meta` commit, deferred items, findings), `result.json` (`{"passed": <true only when
+        no ko criterion, no blocking/major finding, unity_meta.py had no error, push worked>, "pr": <n>, "failed": [...],
+        "deferred": [...], "criteria": [{"id": "CA-n", "status": "pass|fail|deferred", "proof": "<check or reason>"}],
+        "report": "report.md", "blocked": <reason or null>}`), and `knowledge-proposals.json`
+        (`{"proposals": []}` if none). Mirror `passed` and `report` as signals.
+    outputs: [test.json, meta.json, report.md, result.json, knowledge-proposals.json]

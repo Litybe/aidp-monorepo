@@ -39,7 +39,7 @@ steps:
     with: { body: "unity.sync blocked the editor checkout: {{ steps.sync.outputs.blocked }} (error: {{ steps.sync.outputs.error }})." }
     when: "steps.sync.outputs.passed == false"
     on_error: warn
-  - { id: sync_stop, kind: action, use: fail, phase: Préparation, with: { kind: business, message: "blocked: unity-sync" }, when: "steps.sync.outputs.passed == false" }
+  - { id: sync_stop, kind: action, use: fail, phase: Préparation, with: { kind: business, message: "blocked: unity-sync (error: {{ steps.sync.outputs.error }}; blocked: {{ steps.sync.outputs.blocked }})" }, when: "steps.sync.outputs.passed == false" }
   - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing }, phase: Test Unity }
   # Verify loop, `max` is a literal (3 rounds). Each round replays the CI suites on the branch HEAD, then waits for the PR checks.
   # Round 1 always readies the editor (`unity.ready`: branch synced, editor open and idle, compile green) and runs the single
@@ -89,7 +89,7 @@ steps:
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
   # Merge review: ADVICE ONLY on a ready PR with finished CI. `done` (mergeable automatically) or `not-ready` (a person decides, no fix).
-  - { id: merge_review, kind: pipeline, use: merge-review-lite-hydrogen, phase: Merge, pushes: false, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true", on_error: warn }
+  - { id: merge_review, kind: pipeline, use: merge-review-lite-helium, phase: Merge, pushes: false, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true", on_error: warn }
   - id: merge_review_comment
     kind: action
     use: gh.pr_comment

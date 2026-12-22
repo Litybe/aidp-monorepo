@@ -43,11 +43,13 @@ impl SessionManager {
                 .into());
             }
         }
-        if let Some(request_id) = rec
+        if let Some(pq) = rec
             .pending_question
             .as_ref()
-            .and_then(|question| question.permission_request_id.as_deref())
+            .filter(|question| question.permission_request_id.is_some())
+            .cloned()
         {
+            let request_id = pq.permission_request_id.as_deref().unwrap_or_default();
             let wording = crate::models::HostedPermissionWording::new(self.provider_label(id));
             let answer = body
                 .get("answers")
@@ -60,13 +62,21 @@ impl SessionManager {
                 hosted_permission::DENY => false,
                 _ => return Err(AgentError::Config(wording.invalid_answer()).into()),
             };
-            Self::agent(&live)
-                .ok_or_else(|| anyhow!(wording.invalid_request()))?
-                .reply_permission(request_id, allow)?;
-            {
+            let handle = Self::agent(&live).ok_or_else(|| anyhow!(wording.invalid_request()))?;
+            let popped = {
                 let mut requests = lock(&live.permission_requests);
-                requests.pop_front();
+                let matches_front = requests.front().is_some_and(|req| req.id == request_id);
+                let popped = matches_front.then(|| requests.pop_front()).flatten();
                 self.clear_question(id);
+                popped
+            };
+            if let Err(error) = handle.reply_permission(request_id, allow) {
+                let mut requests = lock(&live.permission_requests);
+                if let Some(req) = popped {
+                    requests.push_front(req);
+                }
+                self.restore_question_if_empty(id, pq);
+                return Err(error.into());
             }
             self.push_event(id, &live, json!({ "kind": SessionEventKind::UserReply, "toolUseId": request_id, "answers": body["answers"] }));
             if let Some(record) = self.snapshot(id) {
@@ -79,20 +89,23 @@ impl SessionManager {
         let images = crate::attachments::validate_and_build(&attachments)
             .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;
         if let (Some(pq), Some(answers)) = (
-            &rec.pending_question,
+            rec.pending_question.clone(),
             body.get("answers").filter(|a| a.is_object()),
         ) {
             let answered = agent_answers(&pq.questions, answers);
             let answered_id = pq.control_request_id.as_deref().unwrap_or(&pq.tool_use_id);
-            Self::with_agent(&live, |handle| {
+            self.clear_question(id);
+            if let Err(error) = Self::with_agent(&live, |handle| {
                 handle.answer_question(answered_id, &answered)
-            })?;
+            }) {
+                self.restore_question_if_empty(id, pq);
+                return Err(error);
+            }
             self.push_event(
                 id,
                 &live,
                 json!({ "kind": SessionEventKind::UserReply, "toolUseId": pq.tool_use_id, "answers": answers }),
             );
-            self.clear_question(id);
             if let Some(rec) = self.snapshot(id) {
                 self.bus.emit(EVENT_ANSWERED, Self::summary(&rec));
             }
@@ -122,18 +135,25 @@ impl SessionManager {
             ) {
                 warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot create turn checkpoint");
             }
+            let resumed = self
+                .transition_best_effort(id, SessionEvent::MessageSent, |_| {})
+                .is_some_and(|result| result.is_ok());
             if let Err(error) = Self::with_agent(&live, |handle| {
                 handle.send_message(text.unwrap_or_default(), &images)
             }) {
+                if resumed {
+                    let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
+                }
                 self.push_event(
                     id,
                     &live,
-                    json!({ "kind": SessionEventKind::Error, "text": error.to_string() }),
+                    json!({ "kind": SessionEventKind::Error, "message": error.to_string() }),
                 );
                 return Err(error);
             }
             // Persisted only after a successful send: no ghost message on error.
             self.push_event(id, &live, serde_json::to_value(event)?);
+            self.emit_updated(id);
             if !inline.is_empty() {
                 self.push_images(id, &live, None, None, &inline, "");
             }
