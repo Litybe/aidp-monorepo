@@ -2,7 +2,9 @@ import { Button } from './ui/Button'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { IS_DESK } from '../api/base'
-import { useChatSessions } from '../api/f1queries'
+import { useAllSessions } from '../api/f1queries'
+import type { SessionInfo } from '../api/types'
+import { sessionTitle } from '../pages/sessions/sessionList'
 import { deskWindow, dropTabAtCursor, listDeskWindows, onTabAttach, onTabDragHover, openInNewWindow, tabDragEnd, tabDragStart, transferTab, type DeskWindowInfo } from '../desk/native'
 import {
   activateTab,
@@ -30,10 +32,10 @@ interface TabMenu {
 }
 
 /** Title of the tab for a route: the page name, or the session's own title on `/sessions/:id`. */
-function tabTitle(pathname: string, sessions: { id: string; title?: string | null; prompt?: string | null }[]): string {
+function tabTitle(pathname: string, sessions: readonly SessionInfo[]): string {
   const id = pathname.startsWith('/sessions/') ? pathname.slice('/sessions/'.length) : ''
   const session = id ? sessions.find((candidate) => candidate.id === id) : undefined
-  return session?.title || session?.prompt?.slice(0, 40) || pageTitle(pathname)
+  return session?.title || session?.prompt ? sessionTitle(session).slice(0, session.title ? undefined : 40) : pageTitle(pathname)
 }
 
 /** Browser-like tabs of the Desk window: each one is a route; drag to reorder, drag out or right-click to detach or move to another window. */
@@ -41,9 +43,9 @@ function DeskTabs() {
   const router = useRouter()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const search = useRouterState({ select: (state) => state.location.searchStr })
-  const sessions = useChatSessions().data
+  const sessions = useAllSessions()
   const path = pathname + search
-  const title = tabTitle(pathname, sessions ?? [])
+  const title = tabTitle(pathname, sessions)
   const [state, setState] = useState<TabsState>(() => initialTabs(path, title))
   const [menu, setMenu] = useState<TabMenu | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)

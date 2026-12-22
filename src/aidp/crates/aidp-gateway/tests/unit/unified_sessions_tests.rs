@@ -70,3 +70,58 @@ fn origin_filter_selects_one_side() {
     assert_eq!(chats[0].id, "d1");
     assert!(chats[0].session.is_some());
 }
+
+#[test]
+fn several_origins_are_listed_together() {
+    let records = vec![
+        record("d1", "studio-chat", None, "C:/a", "2026-01-03"),
+        record("d2", "run", None, "C:/a", "2026-01-04"),
+        record("d3", "pr-fix", None, "C:/a", "2026-01-05"),
+    ];
+    let merged = merge(Vec::new(), records, Some("run,pr-fix"));
+    let ids: Vec<_> = merged.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["d3", "d2"]);
+}
+
+/// A live session shows the branch checked out now; an ended one the branch of its launch, and an old
+/// record only reads its own worktree, because a shared checkout has moved on.
+#[test]
+fn rows_carry_the_branch_of_the_session() {
+    let workspace = aidp_testkit::TempWorkspace::new("unified-branch");
+    let checkout = workspace.child("checkout");
+    let worktree = workspace.child("worktree");
+    let admin = checkout.join(".git/worktrees/one");
+    std::fs::create_dir_all(&admin).unwrap();
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(checkout.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(admin.join("HEAD"), "ref: refs/heads/feat/GH-1\n").unwrap();
+    std::fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", admin.display()),
+    )
+    .unwrap();
+    let branch = |cwd: &Path, live: bool, recorded: Option<&str>| {
+        let mut row = record("d1", "run", None, cwd.to_str().unwrap(), "2026-01-03");
+        if live {
+            row.status = crate::models::enums::SessionStatus::Running;
+        }
+        row.workspace =
+            serde_json::from_value(json!({ "kind": "path", "path": cwd, "branch": recorded }))
+                .unwrap();
+        let merged = merge(Vec::new(), vec![row], Some("run"));
+        let shown = merged[0].git_branch.clone();
+        let session = merged[0].session.as_ref().unwrap();
+        assert_eq!(session.workspace.as_ref().unwrap().branch, shown);
+        shown
+    };
+    assert_eq!(
+        branch(&checkout, true, Some("old")).as_deref(),
+        Some("main")
+    );
+    assert_eq!(
+        branch(&checkout, false, Some("old")).as_deref(),
+        Some("old")
+    );
+    assert_eq!(branch(&checkout, false, None), None);
+    assert_eq!(branch(&worktree, false, None).as_deref(), Some("feat/GH-1"));
+}

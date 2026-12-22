@@ -1401,3 +1401,27 @@ fn it_stream_ping_interval_shortens_from_three_quarters_of_the_budget() {
     assert_eq!(stream_ping_interval(3, 4), SSE_PING_INTERVAL_PRESSURED);
     assert_eq!(stream_ping_interval(2, 4), SSE_PING_INTERVAL);
 }
+
+/// A resume runs in the folder of its parent, not in the project checkout, and keeps its ticket.
+#[test]
+fn a_resume_keeps_the_folder_and_the_ticket_of_its_parent() {
+    let parent: SessionRecord = serde_json::from_value(json!({
+        "id": "parent",
+        "projectId": "p",
+        "projectName": "p",
+        "cwd": "W:/wt/GH-1",
+        "engine": "prompt",
+        "permissionMode": "default",
+        "status": "failed",
+        "startedAt": "2026-01-01",
+        "origin": { "kind": "run" },
+        "target": "GH-1",
+    }))
+    .unwrap();
+    let request = resume_request(parent, &json!({ "autoClose": false }));
+    let workspace = request.workspace.unwrap();
+    assert_eq!(workspace.path.as_deref(), Some("W:/wt/GH-1"));
+    assert_eq!(request.target.as_deref(), Some("GH-1"));
+    assert_eq!(request.resume_from.as_deref(), Some("parent"));
+    assert_eq!(request.auto_close, Some(false));
+}

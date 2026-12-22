@@ -2,14 +2,16 @@ import { Button } from '../../components/ui/Button'
 import { Select } from '../../components/ui/Fields'
 import { Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { useChatSessions, useRemoteSessions } from '../../api/f1queries'
+import { useAllSessions, useRemoteSessions } from '../../api/f1queries'
 import { useProjects } from '../../api/queries'
+import { useUiPrefs } from '../../api/uiPrefs'
+import { SessionKindFilter } from '../../components/SessionKindFilter'
 import { BUTTON, BUTTON_PRIMARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
-import { buildSessionList, type Bucket, type SessionItem } from './sessionList'
+import { buildSessionList, isWorkflowSession, ofKind, sessionTitle, type Bucket, type SessionItem } from './sessionList'
 import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
 import { RenameSessionButton, SessionTitleInput, useRenameSession } from './SessionTitleEditor'
 
@@ -46,7 +48,8 @@ function Row({ item, onRename }: { item: SessionItem; onRename: (id: string, tit
     )
   }
   const { chat } = item
-  const title = chat.title || chat.prompt || item.id
+  const title = sessionTitle(chat)
+  const place = [item.projectName, chat.workspace?.branch].filter(Boolean).join(' · ')
   if (editing) {
     return (
       <li className={`${ROW} min-h-14 justify-center`}>
@@ -71,12 +74,13 @@ function Row({ item, onRename }: { item: SessionItem; onRename: (id: string, tit
     <li>
       <Link to="/sessions/$id" params={{ id: item.id }} className={`${ROW} min-h-14 justify-center`}>
         <span className="flex items-center justify-between gap-2">
+          {isWorkflowSession(chat) ? <Icon name="bolt" size={14} role="img" aria-label="Session de workflow" aria-hidden={false} className="shrink-0 text-accent" /> : null}
           <span className="min-w-0 flex-1 truncate font-medium text-ink">{title}</span>
           <RenameSessionButton title={title} onClick={() => setEditing(true)} />
           {chat.provider ? <Pill tone="muted">{chat.provider}</Pill> : null}
           <SessionStatusPill status={chat.status} />
         </span>
-        {item.projectName ? <span className="text-xs text-ink-faint">{item.projectName}</span> : null}
+        {place ? <span className="text-xs break-words text-ink-faint">{place}</span> : null}
       </Link>
     </li>
   )
@@ -86,14 +90,15 @@ function Row({ item, onRename }: { item: SessionItem; onRename: (id: string, tit
 export function MobileSessionList() {
   const sessions = useRemoteSessions()
   const projects = useProjects().data
-  const chatList = useChatSessions().data
+  const chatList = useAllSessions()
+  const kind = useUiPrefs().sessionKind
   const rename = useRenameSession()
   const [filter, setFilter] = useState<Filter>('active')
   const [project, setProject] = useState('')
   const items = useMemo(() => {
     const names = new Map((projects ?? []).map((p) => [p.id, p.name]))
-    return buildSessionList(chatList ?? [], sessions.data ?? [], names)
-  }, [chatList, sessions.data, projects])
+    return ofKind(buildSessionList(chatList, sessions.data ?? [], names), kind)
+  }, [chatList, sessions.data, projects, kind])
   const projectOptions = useMemo(() => [...new Map(items.filter((item) => item.projectId).map((item) => [item.projectId, item.projectName])).entries()], [items])
   const isArchived = (item: SessionItem) => item.kind === 'chat' && item.chat.archived === true
   const inProject = items.filter((item) => (!project || item.projectId === project) && (filter === 'archived') === isArchived(item))
@@ -109,6 +114,7 @@ export function MobileSessionList() {
           <Icon name="chat" size={20} />
         </Link>
       </header>
+      <SessionKindFilter className="w-full" />
       <div className="flex flex-wrap items-center gap-2">
         {FILTERS.map((f) => {
           const n = count(f.key, f.buckets)

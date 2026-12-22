@@ -458,6 +458,16 @@ impl Filter {
         let slot = format!("?{}", self.values.len());
         self.clauses.push(clause.replace('?', &slot));
     }
+
+    fn bind_any(&mut self, column: &str, values: &[String]) {
+        let mut slots = Vec::new();
+        for value in values {
+            self.values.push(value.clone().into());
+            slots.push(format!("?{}", self.values.len()));
+        }
+        self.clauses
+            .push(format!("{column} IN ({})", slots.join(", ")));
+    }
 }
 
 fn build_filter(query: &SessionQuery) -> Filter {
@@ -487,14 +497,10 @@ fn build_filter(query: &SessionQuery) -> Filter {
         filter.bind("ticket_key = ?", ticket.clone().into());
     }
     if let Some(tickets) = &query.tickets {
-        let mut slots = Vec::new();
-        for ticket in tickets {
-            filter.values.push(ticket.clone().into());
-            slots.push(format!("?{}", filter.values.len()));
-        }
-        filter
-            .clauses
-            .push(format!("ticket_key IN ({})", slots.join(", ")));
+        filter.bind_any("ticket_key", tickets);
+    }
+    if let Some(origins) = &query.origins {
+        filter.bind_any("origin_kind", origins);
     }
     if query.with_ticket {
         filter.clauses.push("ticket_key IS NOT NULL".to_string());

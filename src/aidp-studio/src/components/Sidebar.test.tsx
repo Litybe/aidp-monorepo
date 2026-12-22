@@ -224,6 +224,30 @@ describe('Sidebar', () => {
     expect(within(ext.closest('button')!).getByText('fix/old')).toBeInTheDocument()
   })
 
+  it('lists the workflow sessions with their ticket, stage and branch, and filters by kind', async () => {
+    const run = chat({ id: 'w1', title: '20261222-1 / executor', target: 'GH-827', model: 'medium', origin: { kind: 'run', ref: '20261222-1', label: 'executor' }, workspace: { kind: 'path', path: 'W:/wt', branch: 'feat/GH-827' } })
+    mockApi({
+      'GET /projects': { body: projects },
+      'GET /remote-sessions': { body: [] },
+      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', origin: { kind: 'studio-chat' } }) }] },
+      'GET /sessions/unified?origin=run,flow,pr-fix': { body: [{ session: run }] },
+      'GET /sessions/unified?origin=external': { body: [] },
+      'GET /terminals': { body: { items: [] } },
+      'PATCH /ui-prefs': { body: {} },
+    })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const row = (await screen.findByText('GH-827 · executor')).closest('div.group\\/row') as HTMLElement
+    expect(within(row).getByText('Medium · feat/GH-827')).toBeInTheDocument()
+    expect(within(row).getByRole('img', { name: 'Session de workflow' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Chats' }))
+    expect(screen.queryByText('GH-827 · executor')).toBeNull()
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Workflows' }))
+    expect(screen.queryByText('Alpha')).toBeNull()
+    expect(screen.getByText('GH-827 · executor')).toBeInTheDocument()
+    expect(getUiPrefs().sessionKind).toBe('workflows')
+  })
+
   it('renames a daemon session from menu and double-click, rejects empty, and ignores remote', async () => {
     localStorage.setItem('aidp-studio-sessions-meta', JSON.stringify({ s1: { title: 'Vieux local' } }))
     const calls = mockApi({
