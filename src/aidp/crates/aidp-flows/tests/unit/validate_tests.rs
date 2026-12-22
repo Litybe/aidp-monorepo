@@ -222,3 +222,53 @@ fn refuses_entries_landing_inside_a_loop_keeping_later_steps_or_assuming_unknown
     assert_eq!(bad.len(), BAD_ENTRY_ISSUES);
     assert_eq!(report.errors.len(), BAD_ENTRY_ISSUES);
 }
+
+const RETRY_EFFORT_HIGH: &str = "high";
+
+#[test]
+fn accepts_known_retry_effort_on_a_pipeline_step() {
+    let def = def_of(
+        "id: f
+version: 1
+steps:
+  - { id: a, kind: pipeline, use: dev, retry_effort: high }
+",
+    );
+
+    assert!(validate(&def, &catalog()).is_valid());
+    assert_eq!(
+        def.steps[0].retry_effort.as_deref(),
+        Some(RETRY_EFFORT_HIGH)
+    );
+}
+
+#[test]
+fn refuses_an_unknown_retry_effort() {
+    let def = def_of(
+        "id: f
+version: 1
+steps:
+  - { id: a, kind: pipeline, use: dev, retry_effort: extreme }
+",
+    );
+
+    let report = validate(&def, &catalog());
+
+    assert_eq!(codes(&report.errors), vec![IssueCode::BadRetryEffort]);
+    assert!(report.errors[0].message.contains(RETRY_EFFORT_HIGH));
+}
+
+#[test]
+fn refuses_retry_effort_on_a_non_pipeline_step() {
+    let def = def_of(
+        "id: f
+version: 1
+steps:
+  - { id: a, kind: action, use: noop, retry_effort: high }
+",
+    );
+
+    let report = validate(&def, &catalog());
+
+    assert_eq!(codes(&report.errors), vec![IssueCode::BadRetryEffort]);
+}

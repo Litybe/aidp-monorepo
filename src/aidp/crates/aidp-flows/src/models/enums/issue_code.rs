@@ -13,5 +13,6 @@ pub enum IssueCode {
     UnknownPipelineTemplate,
     CatalogUnreadable,
     BadResource,
+    BadRetryEffort,
     BadEntry,
 }
