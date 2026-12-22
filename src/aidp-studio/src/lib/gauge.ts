@@ -1,3 +1,4 @@
+import type { UsageLevel } from '../api/generated/UsageLevel'
 import type { DispatcherBudget, LiveWindow, RateLimitSnapshot, RateLimitWindow } from '../api/types'
 
 export type GaugeLevel = 'ok' | 'warn' | 'danger' | 'unknown'
@@ -7,7 +8,9 @@ export type WindowName = 'fiveHour' | 'sevenDay'
 export interface GaugeInput {
   utilization: number | null
   resetsAtMs: number | null
-  /** Threshold of the dispatcher for this window (0..1). */
+  /** Level computed by the daemon; null without a measure. */
+  level: UsageLevel | null
+  /** Threshold of the dispatcher for this window (0..1), shown as a mark only. */
   limit: number
 }
 
@@ -21,8 +24,6 @@ export interface GaugeModel {
 
 /** Dispatcher defaults when no budget-aware tick has run yet (`limit5h` / `limit7d` are 0 then). */
 export const DEFAULT_LIMITS: Record<WindowName, number> = { fiveHour: 0.8, sevenDay: 0.9 }
-/** Below the limit by less than this, the gauge warns. */
-export const WARN_MARGIN = 0.15
 /** A number below this is UNIX seconds, above it milliseconds. */
 const SECONDS_MS_PIVOT = 1e11
 
@@ -45,16 +46,18 @@ export function isExpired(resetsAtMs: number | null, nowMs: number): boolean {
   return resetsAtMs !== null && resetsAtMs <= nowMs
 }
 
+const GAUGE_LEVEL: Record<UsageLevel, GaugeLevel> = { ok: 'ok', warn: 'warn', critical: 'danger' }
+
+/** The daemon's level as a gauge colour; `unknown` without one. */
+export const gaugeLevel = (level: UsageLevel | null | undefined): GaugeLevel => (level ? GAUGE_LEVEL[level] : 'unknown')
+
 /** The gauge of one window; `expired` comes from the ticker (see {@link isExpired}). */
-export function computeGauge(input: GaugeInput, expired: boolean): GaugeModel {
+export function computeGauge(input: Omit<GaugeInput, 'limit'>, expired: boolean): GaugeModel {
   const { utilization, resetsAtMs } = input
   if (utilization === null || !Number.isFinite(utilization) || expired) {
     return { percent: null, level: 'unknown', resetsAtMs, expired }
   }
-  const limit = input.limit > 0 ? input.limit : 1
-  const level: GaugeLevel =
-    utilization >= limit ? 'danger' : utilization >= limit - WARN_MARGIN ? 'warn' : 'ok'
-  return { percent: Math.round(clamp01(utilization) * 100), level, resetsAtMs, expired }
+  return { percent: Math.round(clamp01(utilization) * 100), level: gaugeLevel(input.level), resetsAtMs, expired }
 }
 
 const MINUTE_MS = 60_000
@@ -97,6 +100,7 @@ function fromWindow(window: LiveWindow | RateLimitWindow | null | undefined, lim
   return {
     utilization: window ? window.utilization : null,
     resetsAtMs: window ? toResetMs(window.resetsAt) : null,
+    level: window?.level ?? null,
     limit,
   }
 }

@@ -392,11 +392,13 @@
   ],
   "rateLimit": {
     "fiveHour": {
+      "level": "ok",
       "resetsAt": 1700000000,
       "utilization": 0.5
     },
     "isUsingOverage": true,
     "sevenDay": {
+      "level": "ok",
       "resetsAt": 1700600000,
       "utilization": 0.25
     },

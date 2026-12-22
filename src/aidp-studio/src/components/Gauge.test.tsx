@@ -29,11 +29,11 @@ describe('Gauge', () => {
     vi.useRealTimers()
   })
 
-  it('shows the percent, the threshold colour and a live reset countdown', () => {
+  it('shows the percent, the level and a live reset countdown', () => {
     const visibility = new FakeVisibility()
     render(
       <RealtimeContext.Provider value={realtime(visibility)}>
-        <Gauge label="5h" utilization={0.62} resetsAtMs={NOW + 2 * MINUTE + 30_000} limit={0.8} source="live" />
+        <Gauge label="5h" utilization={0.62} resetsAtMs={NOW + 2 * MINUTE + 30_000} level="ok" limit={0.8} source="live" />
       </RealtimeContext.Provider>,
     )
     expect(screen.getByText('62%')).toBeInTheDocument()
@@ -54,12 +54,12 @@ describe('Gauge', () => {
     expect(screen.getByTestId('gauge-5h')).toHaveAttribute('data-level', 'unknown')
   })
 
-  it('warns near the threshold and shows an unknown window plainly', () => {
+  it('warns at the level of the daemon and shows an unknown window plainly', () => {
     const visibility = new FakeVisibility()
     render(
       <RealtimeContext.Provider value={realtime(visibility)}>
-        <Gauge label="5h" utilization={0.7} resetsAtMs={null} limit={0.8} source="history" />
-        <Gauge label="7j" utilization={null} resetsAtMs={null} limit={0.9} source="none" />
+        <Gauge label="5h" utilization={0.7} resetsAtMs={null} level="warn" limit={0.8} source="history" />
+        <Gauge label="7j" utilization={null} resetsAtMs={null} level={null} limit={0.9} source="none" />
       </RealtimeContext.Provider>,
     )
     expect(screen.getByTestId('gauge-5h')).toHaveAttribute('data-level', 'warn')

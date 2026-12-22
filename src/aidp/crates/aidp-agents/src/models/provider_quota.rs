@@ -1,3 +1,4 @@
+use aidp_api_types::UsageLevel;
 use serde::{Deserialize, Serialize};
 
 use super::quota_subscription::QuotaSubscription;
@@ -10,6 +11,7 @@ pub struct QuotaWindow {
     pub label: String,
     pub window: String,
     pub remaining_fraction: f64,
+    pub level: UsageLevel,
     /// RFC 3339 instant the window resets; `None` when the provider reports none.
     pub reset_at: Option<String>,
 }

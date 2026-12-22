@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use aidp_agents::{parse_reset_time, QuotaGroup, QuotaReport, QuotaWindow};
+use aidp_agents::{parse_reset_time, QuotaGroup, QuotaReport, QuotaWindow, UsageLevel};
 use serde_json::Value;
 
 const USAGE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -36,11 +36,13 @@ pub fn parse_usage(output: &str) -> QuotaReport {
                 .into_iter()
                 .flatten()
                 .filter_map(|bucket| {
+                    let remaining_fraction = bucket["remaining_fraction"].as_f64()?;
                     Some(QuotaWindow {
                         id: text(bucket, "id"),
                         label: text(bucket, "name"),
                         window: text(bucket, "window"),
-                        remaining_fraction: bucket["remaining_fraction"].as_f64()?,
+                        remaining_fraction,
+                        level: UsageLevel::of_used(1.0 - remaining_fraction),
                         reset_at: bucket["reset_time"].as_str().and_then(parse_reset_time),
                     })
                 })

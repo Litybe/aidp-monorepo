@@ -5,6 +5,7 @@ import { BUTTON, BUTTON_PRIMARY, type Tone } from '../../components/ui/classes'
 import { Card } from '../../components/ui/Card'
 import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
+import { copyText } from '../../lib/clipboard'
 import { showToast } from '../../lib/toast'
 import {
   embeddedPercent,
@@ -34,12 +35,8 @@ function InstallHelp({ path }: { path: string }) {
   const [copied, setCopied] = useState(false)
   const command = installCommand(path)
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(command)
-      setCopied(true)
-    } catch {
-      showToast('Copie impossible : sélectionne la commande à la main.')
-    }
+    if (await copyText(command)) setCopied(true)
+    else showToast('Copie impossible : sélectionne la commande à la main.')
   }
   return (
     <div className="flex flex-col gap-2 text-xs">
