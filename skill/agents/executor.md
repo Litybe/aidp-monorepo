@@ -28,7 +28,7 @@ use it verbatim. Writing anywhere else that merely looks like the vault's own la
 run reconcile` and `aidp scope verify` classify it as a *vault leak*, separately from
 `scope_violations`, and both exit **2** on one — even under `repo_wide`, which would otherwise
 accept the very same path as in-scope. This is exactly the mistake that got real run artefacts
-committed into the repo before this guard existed (LOC-46): don't approximate the vault's folder
+committed into the repo before this guard existed: don't approximate the vault's folder
 convention with a relative path, use the absolute stage dir you were given.
 
 ## Inputs

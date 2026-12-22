@@ -3,11 +3,11 @@
 End-to-end tests of `aidp`: the **installed binary** against the **real skill**, with no mock,
 no fixture template and nothing compiled from the aidp sources.
 
-| Repository | Holds |
+| Path in the monorepo | Holds |
 |---|---|
-| `AlexisVuk/ai-dev-pipeline-v7` | The `aidp` Rust workspace, with its unit and integration tests (every external input mocked, templates frozen under `fixtures/skill`). |
-| `AlexisVuk/ai-dev-pipeline-skill` | The Claude skill: `SKILL.md`, `templates/`, `agents/`, `commands/`, `hooks/`. |
-| `AlexisVuk/aidp-e2e` (this one) | The tests that need both, for real. |
+| `src/aidp/` | The `aidp` Rust workspace, with its unit and integration tests (every external input mocked, templates frozen under `fixtures/skill`). |
+| `skill/` | The Claude skill: `SKILL.md`, `templates/`, `agents/`, `commands/`, `hooks/`. |
+| `src/aidp-e2e/` (this one) | The tests that need both, for real. |
 
 ## What is covered
 
