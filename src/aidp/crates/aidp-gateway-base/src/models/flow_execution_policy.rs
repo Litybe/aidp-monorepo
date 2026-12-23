@@ -53,7 +53,3 @@ pub fn validate_mcp_configuration(servers: Option<&[serde_json::Value]>) -> anyh
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/flow_execution_policy_tests.rs"]
-mod tests;

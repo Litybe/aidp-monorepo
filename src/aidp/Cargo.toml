@@ -6,6 +6,7 @@ members = [
   "crates/aidp-cli",
   "crates/aidp-integrations",
   "crates/aidp-gateway",
+  "crates/aidp-gateway-base",
   "crates/aidp-tickets",
   "crates/aidp-testkit",
   "crates/aidp-agents",

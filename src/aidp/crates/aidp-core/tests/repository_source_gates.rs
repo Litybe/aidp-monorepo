@@ -89,7 +89,11 @@ const AGENTS_LEAF_ALLOWED: &[&str] = &["aidp-api-types", "aidp-util"];
 /// Sources that read the Studio checkout on purpose: the generated TypeScript bindings test.
 const BOUNDARY_ALLOWLIST: &[&str] = &["crates/aidp-api-types/tests/unit/ts_bindings_tests.rs"];
 
-const PROVIDER_FENCED_DIRS: &[&str] = &["crates/aidp-gateway/src", "crates/aidp-cli/src"];
+const PROVIDER_FENCED_DIRS: &[&str] = &[
+    "crates/aidp-gateway/src",
+    "crates/aidp-gateway-base/src",
+    "crates/aidp-cli/src",
+];
 const PROVIDER_CRATES: &[&str] = &[
     "aidp_provider_claude",
     "aidp_provider_gemini",
@@ -153,7 +157,7 @@ const FORBIDDEN_PANIC_NET_FRAGMENTS: &[&str] = &[
 const TEST_HARNESS_CRATE_DIR: &str = "aidp-testkit";
 /// The single production file allowed to catch a panic: the gateway's resident-loop
 /// supervisor, which counts and logs every panic instead of hiding it.
-const RESIDENT_LOOP_SUPERVISOR: &str = "aidp-gateway/src/threads.rs";
+const RESIDENT_LOOP_SUPERVISOR: &str = "aidp-gateway-base/src/threads.rs";
 
 /// Marker line after which a file's own test module begins.
 const TEST_MODULE_MARKER: &str = "#[cfg(test)]";
@@ -703,7 +707,7 @@ fn panic_net_rule_reports_a_forbidden_fragment_and_keeps_exemptions() {
     let integration = fake("crates/x/tests/a.rs", forbidden);
     let unit = fake("crates/x/src/tests/units/a.rs", forbidden);
     let harness = fake("crates/aidp-testkit/src/lib.rs", forbidden);
-    let supervisor = fake("crates/aidp-gateway/src/threads.rs", forbidden);
+    let supervisor = fake("crates/aidp-gateway-base/src/threads.rs", forbidden);
     let found = panic_net_rule(&[production, integration, unit, harness, supervisor]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
@@ -785,6 +789,7 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
     );
     let session_layer = fake("crates/aidp-gateway/src/sessions.rs", &import);
     let gemini_session_layer = fake("crates/aidp-gateway/src/launcher.rs", &gemini_import);
+    let base_layer = fake("crates/aidp-gateway-base/src/bus.rs", &import);
     let cli_command = fake("crates/aidp-cli/src/commands/memory_hook.rs", &import);
     let gemini_cli_command = fake("crates/aidp-cli/src/commands/agents.rs", &gemini_import);
     let integration_test = fake("crates/aidp-gateway/tests/mcp_providers.rs", &import);
@@ -792,6 +797,7 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
         registry,
         session_layer,
         gemini_session_layer,
+        base_layer,
         cli_command,
         gemini_cli_command,
         integration_test,
@@ -801,6 +807,7 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
         vec![
             "[provider-isolation] crates/aidp-gateway/src/sessions.rs".to_string(),
             "[provider-isolation] crates/aidp-gateway/src/launcher.rs".to_string(),
+            "[provider-isolation] crates/aidp-gateway-base/src/bus.rs".to_string(),
             "[provider-isolation] crates/aidp-cli/src/commands/memory_hook.rs".to_string(),
             "[provider-isolation] crates/aidp-cli/src/commands/agents.rs".to_string()
         ]
