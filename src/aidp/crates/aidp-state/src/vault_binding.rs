@@ -20,9 +20,13 @@ fn bindings() -> std::sync::MutexGuard<'static, Bindings> {
 
 static CANONICAL: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
 
-/// `path.canonicalize()`, remembered per process for a path that exists: resolving it costs
-/// several system calls and the dispatcher asks on every tick.
+/// `path.canonicalize()`, remembered per process for an absolute path that exists: resolving it
+/// costs several system calls and the dispatcher asks on every tick. A relative path is resolved
+/// each time, it follows the current directory.
 fn canonical_of(path: &Path) -> Option<PathBuf> {
+    if path.is_relative() {
+        return Some(plain_path(&path.canonicalize().ok()?));
+    }
     let known = CANONICAL.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(found) = known
         .lock()

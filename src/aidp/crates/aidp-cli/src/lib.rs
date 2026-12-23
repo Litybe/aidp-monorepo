@@ -61,6 +61,8 @@ pub struct EmbeddedPorts {
     pub git: Option<Box<dyn aidp_core::git::Git>>,
     pub runner: Option<Arc<dyn aidp_core::process_runner::ProcessRunner>>,
     pub stdin: Option<Vec<u8>>,
+    /// Adds the logs of the command to its stderr, as the binary does.
+    pub capture_logs: bool,
 }
 
 /// Reads standard input from the injected override when present, else from the real process stdin.
@@ -107,7 +109,7 @@ pub fn execute_embedded_with(
 
 fn run_embedded_with(arguments: Vec<String>, ports: EmbeddedPorts) -> EmbeddedCommandResult {
     let arguments = std::iter::once(PROGRAM.to_string()).chain(arguments);
-    let (cli, _) = match parse_cli_from(arguments) {
+    let (cli, name) = match parse_cli_from(arguments) {
         Ok(parsed) => parsed,
         Err(error) => {
             let is_stderr = error.use_stderr();
@@ -140,6 +142,12 @@ fn run_embedded_with(arguments: Vec<String>, ports: EmbeddedPorts) -> EmbeddedCo
     ) {
         return command_error(ExitStatus::PolicyRefusal, SERVER_REFUSAL);
     }
+    let logs = ports.capture_logs.then(logging::LogBuffer::default);
+    let _log_guard = logs.as_ref().map(|logs| {
+        let guard = logging::capture_logs(globals.verbose, logs);
+        tracing::info!(target: LOG_TARGET, command = name.as_str(), "{}", COMMAND_STARTED);
+        guard
+    });
     let previous_stdin = STDIN_OVERRIDE.with(|cell| cell.replace(ports.stdin));
     let _stdin_restore = StdinRestore {
         previous: previous_stdin,
@@ -166,10 +174,14 @@ fn run_embedded_with(arguments: Vec<String>, ports: EmbeddedPorts) -> EmbeddedCo
         }
         ctx
     });
-    match context.and_then(|ctx| execute(&ctx, command)) {
+    let mut result = match context.and_then(|ctx| execute(&ctx, command)) {
         Ok(output) => finish_embedded(output),
         Err(error) => command_error(exit::classify(&error), &format!("{error:?}")),
+    };
+    if let Some(logs) = logs {
+        result.stderr.insert_str(0, &logs.text());
     }
+    result
 }
 
 fn finish_embedded(output: CommandOutput) -> EmbeddedCommandResult {

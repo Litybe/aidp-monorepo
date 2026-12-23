@@ -1,5 +1,9 @@
 //! Integration tests for model update inbox entry, detail and decide routes.
 
+use aidp_core::host_runner::install;
+use aidp_core::process_runner::{
+    ProcessRunner, ProcessSpec, ScriptedOutput, ScriptedProcessRunner, SpawnedChild,
+};
 use aidp_gateway::http::{serve_on, HttpConfig};
 use aidp_gateway::models::constants::flow_execution::GATEWAY_DIR_ENV;
 use aidp_gateway::models::constants::hermes_home::HERMES_DIR;
@@ -12,6 +16,8 @@ use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const HTTP_ACCEPTED: u16 = 202;
@@ -26,21 +32,39 @@ fn sample_proposal() -> ModelUpdateProposal {
     serde_json::from_str(PROPOSAL_FIXTURE).unwrap()
 }
 
-fn write_fake_script(local_dir: &std::path::Path, log_path: &std::path::Path) {
+/// The update script, played in memory: records its arguments and settles the proposal.
+struct FakeScript {
+    log: PathBuf,
+}
+
+impl ProcessRunner for FakeScript {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        let arguments = &spec.args[1..];
+        fs::write(&self.log, arguments.join(" "))?;
+        let proposal = PathBuf::from(&spec.envs[GATEWAY_DIR_ENV]).join(PROPOSAL_FILE_NAME);
+        let mut data: Value = serde_json::from_slice(&fs::read(&proposal)?)?;
+        let ignored = arguments.iter().any(|argument| argument == "ignore");
+        data["status"] = json!(if ignored { "ignored" } else { "applied" });
+        data["message"] = json!("ok");
+        fs::write(&proposal, data.to_string())?;
+        ScriptedProcessRunner::new()
+            .with_output(ScriptedOutput {
+                status_code: 0,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+            .output(spec)
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::Error::other(spec.program.clone()))
+    }
+}
+
+fn write_script_file(local_dir: &std::path::Path) {
     let scripts_dir = local_dir.join(HERMES_DIR).join(SCRIPTS_DIR);
     fs::create_dir_all(&scripts_dir).unwrap();
-    let log_escaped = log_path.to_string_lossy().replace('\\', "/");
-    let script = format!(
-        "import json, os, sys\n\
-from pathlib import Path\n\
-Path(r'{log_escaped}').write_text(' '.join(sys.argv[1:]), encoding='utf-8')\n\
-p = Path(os.environ['{GATEWAY_DIR_ENV}']) / '{PROPOSAL_FILE_NAME}'\n\
-data = json.loads(p.read_text(encoding='utf-8'))\n\
-data['status'] = 'ignored' if 'ignore' in sys.argv[1:] else 'applied'\n\
-data['message'] = 'ok'\n\
-p.write_text(json.dumps(data), encoding='utf-8')\n"
-    );
-    fs::write(scripts_dir.join(SCRIPT_FILE_NAME), script).unwrap();
+    fs::write(scripts_dir.join(SCRIPT_FILE_NAME), "").unwrap();
 }
 
 fn spawn_server(
@@ -85,7 +109,8 @@ fn model_update_inbox_detail_decide_and_validation() {
     let state = TempWorkspace::new("model-update-state");
     let local = home.child("local");
     let log = home.child("args.log");
-    write_fake_script(&local, &log);
+    write_script_file(&local);
+    let _runner = install(Arc::new(FakeScript { log: log.clone() }));
     let local_text = local.to_string_lossy().to_string();
     let home_text = home.path().to_string_lossy().to_string();
     let _env = EnvGuard::with(&[

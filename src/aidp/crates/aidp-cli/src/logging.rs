@@ -1,7 +1,8 @@
 //! The only subscriber of the workspace: every log goes to stderr, never to stdout.
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
 use tracing::level_filters::LevelFilter;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::layer::SubscriberExt;
@@ -78,6 +79,54 @@ fn stderr_layer() -> Box<dyn Layer<Registry> + Send + Sync> {
     }
 }
 
+/// The log lines of one embedded command, in place of stderr.
+#[derive(Clone, Default)]
+pub struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+impl LogBuffer {
+    fn bytes(&self) -> MutexGuard<'_, Vec<u8>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.bytes()).into_owned()
+    }
+}
+
+impl Write for LogBuffer {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        self.bytes().write(line)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Sends the logs of the current thread to `buffer`, as a piped stderr gets them, until the guard drops.
+pub fn capture_logs(verbose: u8, buffer: &LogBuffer) -> tracing::subscriber::DefaultGuard {
+    let buffer = buffer.clone();
+    let layer = fmt::layer()
+        .with_writer(move || buffer.clone())
+        .json()
+        .with_ansi(false);
+    tracing_subscriber::registry()
+        .with(layer)
+        .with(environment_filter(verbose, LevelFilter::WARN))
+        .set_default()
+}
+
+fn environment_filter(verbose: u8, default_level: LevelFilter) -> EnvFilter {
+    build_filter(
+        verbose,
+        std::env::var(RUST_LOG_VAR).ok(),
+        std::env::var(AIDP_LOG_VAR).ok(),
+        default_level,
+    )
+}
+
 /// Installs the subscriber. With a directory, the gateway file layer is added and
 /// its guard returned; keep it alive until the process ends.
 pub fn init_logging(verbose: u8, file_layer_dir: Option<&Path>) -> Option<WorkerGuard> {
@@ -94,12 +143,7 @@ pub fn init_logging(verbose: u8, file_layer_dir: Option<&Path>) -> Option<Worker
     let _ = tracing_subscriber::registry()
         .with(stderr_layer())
         .with(file_layer)
-        .with(build_filter(
-            verbose,
-            std::env::var(RUST_LOG_VAR).ok(),
-            std::env::var(AIDP_LOG_VAR).ok(),
-            default_level,
-        ))
+        .with(environment_filter(verbose, default_level))
         .try_init();
     guard
 }
