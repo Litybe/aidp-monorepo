@@ -24,7 +24,7 @@ pub fn check_generated_ts(name: &str, expected: &str) {
     assert_eq!(
         committed,
         expected,
-        "{} is stale: run `{UPDATE_ENV}=1 cargo test -p aidp-api-types -p aidp-unity ts_bindings` and commit src/aidp-studio/src/api/generated",
+        "{} is stale: run `{UPDATE_ENV}=1 cargo test -p aidp-api-types -p aidp-unity -p aidp-gateway ts_bindings` and commit src/aidp-studio/src/api/generated",
         path.display()
     );
 }

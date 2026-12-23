@@ -6,7 +6,7 @@ import { apiPost } from '../../api/http'
 import { routes, useApiAction } from '../../api/actions'
 import { recordFlowToggle, toggleFlow } from '../../api/flowUndo'
 import { useTicketCosts } from '../../api/f1queries'
-import type { QueueEntry, Ticket, TicketCost } from '../../api/types'
+import type { QueueEntry, Ticket, TicketCostSummary } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { StatusIcon } from '../../components/StatusIcon'
 import { LaunchRunButton } from '../../components/run/LaunchButtons'
@@ -50,13 +50,13 @@ export function ElapsedLabel({ startedAt }: { startedAt: string }) {
   return <span>{label}</span>
 }
 
-export function costLabel(cost: TicketCost | undefined): string {
+export function costLabel(cost: TicketCostSummary | undefined): string {
   if (!cost) return ''
-  const tokens = cost.totals?.totalTokens ?? cost.totalTokens ?? cost.tokens
+  const tokens = cost.totals.totalTokens
   if (typeof cost.costUsd === 'number' && cost.costUsd > 0) {
-    return typeof tokens === 'number' && tokens > 0 ? `${formatUsd(cost.costUsd)} · ${formatTokens(tokens)}` : formatUsd(cost.costUsd)
+    return tokens > 0 ? `${formatUsd(cost.costUsd)} · ${formatTokens(tokens)}` : formatUsd(cost.costUsd)
   }
-  return typeof tokens === 'number' && tokens > 0 ? formatTokens(tokens) : ''
+  return tokens > 0 ? formatTokens(tokens) : ''
 }
 
 function CostChip({ ticketKey }: { ticketKey: string }) {
@@ -70,18 +70,6 @@ function CostChip({ ticketKey }: { ticketKey: string }) {
   ) : null
 }
 
-/** Review and test rounds: from the cost route when it says, else the flow iteration. */
-function turnsLabel(ticket: Ticket, cost: TicketCost | undefined): string {
-  const parts: string[] = []
-  const review = cost?.reviewTurns
-  const test = cost?.testTurns
-  if (typeof review === 'number') parts.push(`revue ${review}`)
-  if (typeof test === 'number') parts.push(`test ${test}`)
-  if (parts.length === 0 && typeof cost?.turns === 'number') parts.push(`${cost.turns} tours`)
-  if (parts.length === 0 && (ticket.flowSummary?.iteration ?? 0) > 1) parts.push(`tour ${ticket.flowSummary?.iteration}`)
-  return parts.join(' · ')
-}
-
 interface CardProps {
   ticket: Ticket
   queue: readonly QueueEntry[]
@@ -90,9 +78,8 @@ interface CardProps {
 }
 
 function TurnsChip({ ticket }: { ticket: Ticket }) {
-  const cost = useTicketCosts(ticket.key)
-  const label = turnsLabel(ticket, cost)
-  return label ? <span title="Tours de revue et de test">{label}</span> : null
+  const iteration = ticket.flowSummary?.iteration ?? 0
+  return iteration > 1 ? <span title="Tours de revue et de test">tour {iteration}</span> : null
 }
 
 export function CardActions({ ticket, queue }: CardProps) {

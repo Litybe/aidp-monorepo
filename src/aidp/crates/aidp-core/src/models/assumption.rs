@@ -4,18 +4,22 @@ use serde::{Deserialize, Serialize};
 
 /// One journaled autonomous choice, with its reason and the alternative it rejected.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Assumption {
     #[serde(default)]
     pub stage: String,
     pub choice: String,
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub rejected_alternative: Option<String>,
     #[serde(default)]
     pub auto_answered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub question_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub question: Option<String>,
 }
 

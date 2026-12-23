@@ -9,7 +9,11 @@ description = "aidp gateway: the resident control plane — headless claude sess
 [lints]
 workspace = true
 
+[features]
+ts = ["dep:ts-rs", "aidp-flows/ts", "aidp-agents/ts", "aidp-core/ts", "aidp-integrations/ts", "aidp-tickets/ts", "aidp-memory/ts", "aidp-api-types/ts"]
+
 [dependencies]
+ts-rs = { version = "12", optional = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender = { workspace = true }
@@ -45,6 +49,8 @@ portable-pty = "0.8"
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
+aidp-gateway = { path = ".", features = ["ts"] }
+ts-rs = "12"
 aidp-state = { path = "../aidp-state", features = ["statement-trace"] }
 aidp-testkit.workspace = true
 tempfile.workspace = true

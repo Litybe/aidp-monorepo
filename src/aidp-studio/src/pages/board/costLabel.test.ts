@@ -9,7 +9,7 @@ describe('costLabel', () => {
 
   it('falls back to tokens when there are no dollars', () => {
     expect(costLabel({ totals: { totalTokens: 4200 } })).toBe(formatTokens(4200))
-    expect(costLabel({ costUsd: 0, totalTokens: 4200 })).toBe(formatTokens(4200))
+    expect(costLabel({ costUsd: 0, totals: { totalTokens: 4200 } })).toBe(formatTokens(4200))
   })
 
   it('is empty for an unspent ticket', () => {

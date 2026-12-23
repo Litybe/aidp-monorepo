@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 /// Where an incident of the doctor stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "DoctorStatus"))]
 #[serde(rename_all = "snake_case")]
 pub enum DoctorIncidentStatus {
     /// Detected; the investigation has not started yet.

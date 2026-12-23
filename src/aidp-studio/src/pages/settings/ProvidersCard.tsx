@@ -355,7 +355,7 @@ function RuleBlock({
         </div>
         <div className="flex flex-col gap-1">
           <span className="text-xs text-ink-muted">Natures</span>
-          <ChipSelect label={`Natures de la règle ${n}`} options={PROVIDER_KINDS} value={rule.kinds} onChange={(kinds) => onChange({ kinds })} />
+          <ChipSelect label={`Natures de la règle ${n}`} options={PROVIDER_KINDS} value={rule.kinds} onChange={(kinds) => onChange({ kinds: PROVIDER_KINDS.filter((kind) => kinds.includes(kind)) })} />
           <Errors messages={at('when.kinds')} />
         </div>
         <div className="flex flex-col gap-1">

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 /// Runtime state of one step.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct StepState {
     pub status: StepStatus,
     #[serde(default)]
@@ -12,6 +13,7 @@ pub struct StepState {
     #[serde(default)]
     pub detail: Option<String>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
     pub outputs: BTreeMap<String, Value>,
     #[serde(default)]
     pub iteration: u32,

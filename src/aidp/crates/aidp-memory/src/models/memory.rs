@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// A durable lesson of the project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Memory {
     pub id: String,

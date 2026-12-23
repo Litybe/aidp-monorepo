@@ -2,11 +2,12 @@ import type {
   EnvPut,
   ProviderPut,
   ProviderSettings,
+  ProviderKind,
   ProviderSettingsPut,
+  RuleWhenPut,
   ProviderView,
   RoutePreviewRequest,
   RoutingRuleView,
-  RuleWhen,
 } from '../../api/types/providers'
 
 /** Ids the daemon refuses for a provider. */
@@ -56,7 +57,7 @@ export interface RuleDraft {
   name: string
   roles: string[]
   tiers: string[]
-  kinds: string[]
+  kinds: ProviderKind[]
   templates: string[]
   stages: string[]
   keywords: string[]
@@ -192,8 +193,8 @@ function providerToPut(draft: ProviderDraft, secretsWritable: boolean): Provider
 }
 
 /** The conditions of a rule: an empty one is left out of the body. */
-export function whenToPut(rule: RuleDraft): RuleWhen {
-  const when: RuleWhen = {}
+export function whenToPut(rule: RuleDraft): RuleWhenPut {
+  const when: RuleWhenPut = {}
   if (rule.roles.length > 0) when.roles = [...rule.roles]
   if (rule.tiers.length > 0) when.tiers = [...rule.tiers]
   if (rule.kinds.length > 0) when.kinds = [...rule.kinds]

@@ -29,6 +29,8 @@ const MIME_PLAIN: &str = "text/plain; charset=utf-8";
 
 /// What the UI shows a file as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "RunFileKind"))]
 #[serde(rename_all = "lowercase")]
 pub enum FileKind {
     Md,
@@ -40,6 +42,7 @@ pub enum FileKind {
 
 /// One row of the listing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RunFile {
     /// Path relative to the run directory, `/` separated.
     pub path: String,

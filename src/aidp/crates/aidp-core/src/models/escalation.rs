@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// One escalated decision a stage reported in `signals.escalations`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Escalation {
     #[serde(default)]
     pub stage: String,

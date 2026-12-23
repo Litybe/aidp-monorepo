@@ -1,6 +1,8 @@
 // Tickets as `GET /api/tickets` serves them (frontmatter of the ticket note, snake_case where the
 // Rust struct has no rename) plus the C11 fields (camelCase) added by P2 / F1-daemon / P5.
 
+export type { TicketCost } from '../generated/TicketCost'
+
 export type TicketRoute = 'code' | 'art' | 'map' | 'doc' | 'audio'
 
 /** C11: `flowSummary`, null without an active flow. */
@@ -79,18 +81,6 @@ export interface TicketDetail {
   body: string
 }
 
-/** `GET /api/tickets/:key/cost` (T1); every field is optional until the route is final. */
-export interface TicketCost {
-  costUsd?: number | null
-  tokens?: number | null
-  totalTokens?: number | null
-  /** The daemon's sum over the ticket's sessions. */
-  totals?: { totalTokens?: number | null } | null
-  turns?: number | null
-  reviewTurns?: number | null
-  testTurns?: number | null
-}
-
 /** The nine columns of the board (PLAN-GAMEDEV §3.1); done tickets have no column. */
 export type ColumnId =
   | 'triage'
@@ -129,4 +119,10 @@ export interface TicketPr {
   mergeStateStatus?: 'clean' | 'dirty' | 'behind' | 'blocked' | 'unstable' | 'has_hooks' | 'draft' | 'unknown'
   /** Commits the base has that the PR branch lacks. */
   behindBy?: number
+}
+
+/** One ticket of `GET /api/tickets/costs`; a `TicketCost` has these fields too. */
+export interface TicketCostSummary {
+  costUsd?: number
+  totals: { totalTokens: number }
 }

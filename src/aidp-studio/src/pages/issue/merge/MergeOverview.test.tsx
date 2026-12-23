@@ -1,3 +1,4 @@
+import { stepState } from '../../../test/steps'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { FlowRun } from '../../../api/types'
 import { mockApi, renderPage } from '../../../test/harness'
@@ -15,7 +16,7 @@ const flow: FlowRun = {
   },
   status: 'waiting_human',
   current: 'merge_approval',
-  steps: { test: { status: 'done' }, merge_approval: { status: 'waiting_human' } },
+  steps: { test: stepState({ status: 'done' }), merge_approval: stepState({ status: 'waiting_human' }) },
   sessions: { 'review:0:start_pipeline': 'run-b', 'produce:0:start_pipeline': 'run-a', 'test:0:start_pipeline': 'run-c' },
   pr: { number: 7, repository: 'Litybe/PixelHood' },
 }
@@ -115,7 +116,7 @@ describe('merge overview', () => {
     expect(await screen.findByText('+gros fichier')).toBeInTheDocument()
   })
 
-  const otherGate: FlowRun = { ...flow, def: { ...flow.def, steps: [{ id: 'merge_gate', kind: 'human' }] }, current: 'merge_gate', steps: { merge_gate: { status: 'waiting_human' } } }
+  const otherGate: FlowRun = { ...flow, def: { ...flow.def, steps: [{ id: 'merge_gate', kind: 'human' }] }, current: 'merge_gate', steps: { merge_gate: stepState({ status: 'waiting_human' }) } }
 
   it('keeps the old page for a ticket that does not wait for a merge', async () => {
     const running = ticket('art')

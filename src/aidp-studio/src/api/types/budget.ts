@@ -1,33 +1,18 @@
 // Budget page: C6/C7 of gamedev-contracts.md, T1 to T6 of PLAN-GAMEDEV.md section 6.
 
+import type { BudgetSettings } from '../generated/BudgetSettings'
+import type { NightSettings } from '../generated/NightSettings'
+import type { PerTicketBudget } from '../generated/PerTicketBudget'
+export type { BudgetSettings } from '../generated/BudgetSettings'
+export type { NightSettings } from '../generated/NightSettings'
+export type { PerTicketBudget } from '../generated/PerTicketBudget'
+export type { UsageBucket } from '../generated/UsageBucket'
+export type { UsageResponse } from '../generated/UsageResponse'
+
 export const ROUTES = ['code', 'art', 'map', 'doc', 'audio'] as const
 export type Route = (typeof ROUTES)[number]
 
-/** One bucket of `GET /api/usage?groupBy=`; `key` depends on the grouping. */
-export interface UsageBucket {
-  key: string
-  label?: string
-  inputTokens: number
-  outputTokens: number
-  cacheReadTokens: number
-  cacheCreateTokens: number
-  totalTokens: number
-  estimatedCostUsd: number
-  sessions: number
-  turns: number
-  /** Run ids behind a `ticket` bucket; absent for the other groupings. */
-  runs?: string[]
-}
-
 export type UsageGroupBy = 'day' | 'route' | 'stage' | 'model' | 'ticket'
-
-export interface UsageResponse {
-  from?: string
-  to?: string
-  groupBy: string
-  totals: UsageBucket
-  buckets: UsageBucket[]
-}
 
 /** `GET /api/pixellab/balance`: the last known balance (raw `get_balance` answer) and when it was seen. */
 export interface PixellabBalance {
@@ -42,36 +27,6 @@ export interface CostAnomaly {
   ticketKey?: string
   message: string
   at?: string
-}
-
-/** Token ceilings of `budget.per_ticket` (tokens, `0` = no ceiling); `default` covers a ticket without route. */
-export type PerTicketBudget = Record<Route | 'default', number>
-
-/** `dispatcher.night` of `config.yaml`; `start` and `end` are local `HH:MM`. */
-export interface NightSettings {
-  enabled: boolean
-  start: string
-  end: string
-  heavy_after_reset: boolean
-  heavy_window_minutes: number
-}
-
-/**
- * `GET /api/settings/budget`: the keys of `config.yaml`, unchanged (snake_case). Utilizations and
- * reserves are fractions 0..1, `stop_at_7d_percent` a percentage (`85` = 85 %) or `null` when unset.
- */
-export interface BudgetSettings {
-  budget: {
-    max_utilization_5h: number
-    max_utilization_7d: number
-    reserve_per_run_5h: number
-    reserve_per_run_7d: number
-    unknown_policy: string
-    learn: boolean
-    per_ticket: PerTicketBudget
-    pixellab: { min_reserve: number; per_ticket: number }
-  }
-  dispatcher: { slots: number; /** C13: test lane; absent on a daemon that predates it. */ test_slots?: number; /** Bug lane; absent on a daemon that predates it. */ bug_slots?: number; stop_at_7d_percent: number | null; night: NightSettings }
 }
 
 /** Body of `PUT /api/settings/budget`: any subset of the keys; `stop_at_7d_percent: null` clears the stop. */
