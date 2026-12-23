@@ -9,7 +9,6 @@ pub const UNSUPPORTED_DENY_RULES_MESSAGE: &str =
 pub const UNENFORCED_REFUSAL_HEAD: &str = "the Gemini provider cannot enforce these restrictions: ";
 pub const UNENFORCED_REFUSAL_TAIL: &str =
     "; set `unenforced_rules` to `allow` on the provider entry to launch without them";
-pub const UNENFORCED_WARNING_HEAD: &str = "gemini does not enforce: ";
 pub const AUTONOMOUS_PROFILE_RULE: &str = "the autonomous deny list (force push, push to main or master, PR merge or close, rm -rf, writes to ~/.aidp, reads of secret and credential files)";
 pub const PUSH_BRANCH_RULE_PREFIX: &str = "push only to branch ";
 pub const RULE_SEPARATOR: &str = ", ";

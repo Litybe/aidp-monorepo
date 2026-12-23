@@ -72,32 +72,6 @@ pub fn redact_url_in(text: &str, raw_url: &str) -> String {
     out
 }
 
-/// Tiny base64 encoder (avoid extra dep). Used by Jira/Confluence basic auth.
-pub fn jira_b64(s: &str) -> String {
-    const ALPH: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let bytes = s.as_bytes();
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(ALPH[((n >> 18) & 63) as usize] as char);
-        out.push(ALPH[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            ALPH[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            ALPH[(n & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/lib_tests.rs"]
 mod lib_tests;

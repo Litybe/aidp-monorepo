@@ -15,9 +15,6 @@ pub const DEFAULT_LIMIT: u32 = 200;
 /// Separator between the owner and the name of a repository.
 pub const REPO_SEPARATOR: char = '/';
 
-/// Separator between the prefix and the number of a mirror key.
-pub const KEY_SEPARATOR: char = '-';
-
 /// Separator between a status and a blocked reason in a `status_labels` key.
 pub const STATUS_REASON_SEPARATOR: char = ':';
 

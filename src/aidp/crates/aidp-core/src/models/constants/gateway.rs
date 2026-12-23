@@ -9,5 +9,3 @@ pub const DEFAULT_GIT_PUSH_TIMEOUT_SECONDS: u64 = 15 * 60;
 pub const DEFAULT_UNITY_REFRESH_TIMEOUT_SECONDS: u64 = 11 * 60;
 /// Days a final session, flow, run, legacy import or archived ticket keeps its detail; `0` never purges.
 pub const DEFAULT_DETAIL_RETENTION_DAYS: u32 = 30;
-/// Smallest value a gateway ceiling or timeout may take.
-pub const GATEWAY_MIN_VALUE: usize = 1;

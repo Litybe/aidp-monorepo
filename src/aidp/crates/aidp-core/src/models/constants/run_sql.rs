@@ -19,10 +19,6 @@ pub const LEGACY_NATIVE_RUN_FILE: &str = "native-run.json";
 pub const LEGACY_WORKSPACE_PIPELINES: &str = ".aidp/pipelines";
 /// Deepest nesting below `Pipelines/` that holds a run (`<repo>/<feature>/<run_id>`).
 pub const IMPORT_MAX_DEPTH: usize = 4;
-/// Native status written for a run row with no daemon view.
-pub const STATUS_FINAL_DONE: &str = "done";
-/// Native status written for a failed run row with no daemon view.
-pub const STATUS_FINAL_FAILED: &str = "failed";
 
 pub const UPSERT_RUN: &str = "INSERT INTO runs (run_id, pipeline_id, repo, feature, mode, route_input, run_dir, workspace_root, vault_root, status, is_final, workflow_run_id, started_at, started_at_ms, updated_at_ms, ended_at_ms, revision, cost_usd, tokens_billable, data, native) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1, ?17, ?18, ?19, ?20) \

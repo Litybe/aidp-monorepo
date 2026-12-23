@@ -929,12 +929,7 @@ pub fn push_labels_since(
     (pushed, errors)
 }
 
-/// [`push_labels`] over every configured repository: the daemon's write-back after a transition.
-pub fn push_configured_labels(store: &TicketStore, port: &dyn GithubPort) -> (u32, Vec<String>) {
-    push_configured_labels_since(store, port, None)
-}
-
-/// [`push_configured_labels`] limited to the mirrors written after `since_ms`.
+/// Pushes the labels the configuration asks for to the mirrors written after `since_ms`.
 pub fn push_configured_labels_since(
     store: &TicketStore,
     port: &dyn GithubPort,

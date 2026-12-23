@@ -1,8 +1,6 @@
 pub use crate::models::enums::{FlowError, FlowStatus, FrameKind, OnError, StepKind, StepStatus};
 pub use crate::models::{FlowDef, FlowState, Frame, Step, StepState};
 
-/// Ticket source value that `skip_on: local` matches.
-pub const LOCAL_SOURCE: &str = "local";
 /// Name of the block inserted after a step that pushes.
 pub const CI_BLOCK: &str = "ci";
 /// Prefix of the id of an inserted CI block reference.

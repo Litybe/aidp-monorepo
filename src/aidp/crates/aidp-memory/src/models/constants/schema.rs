@@ -7,8 +7,6 @@ pub const MIGRATIONS: &[&str] = &[
 ];
 /// Project key of the memories that apply to every project.
 pub const GLOBAL_PROJECT: &str = "_global";
-/// Tokenizer of every full-text table.
-pub const FTS_TOKENIZER: &str = "unicode61 remove_diacritics 2";
 /// BM25 column weights of `chunks_fts`: title, text, identifiers, path.
 pub const CHUNK_WEIGHTS: &str = "5.0, 1.0, 2.0, 1.5";
 /// BM25 column weights of `memories_fts`: title, text.

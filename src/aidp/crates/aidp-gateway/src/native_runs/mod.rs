@@ -19,7 +19,6 @@ pub mod task_isolation;
 use crate::bus::Bus;
 use crate::flows::lock::WorkspaceLock;
 use crate::flows::registry::BudgetGuard;
-use crate::inbox::InboxEntry;
 use crate::model_service::ModelService;
 use crate::models::agent_claim::AgentClaim;
 use crate::models::agent_claim_request::AgentClaimRequest;
@@ -35,7 +34,7 @@ use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::native_reason::NativeReason;
 use crate::models::enums::native_stage_status::NativeStageStatus;
-use crate::models::enums::{InboxAction, InboxKind, RunMachineEvent};
+use crate::models::enums::RunMachineEvent;
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
@@ -980,29 +979,6 @@ impl NativeRunManager {
             Some((owner, _)) if owner == run_id => Ok(live),
             _ => Err(not_found(format!("{ERROR_FOREIGN_JOB} `{job_id}`"))),
         }
-    }
-
-    /// One inbox entry per run waiting at a gate.
-    pub fn gate_inbox_entries(&self) -> Vec<InboxEntry> {
-        self.list()
-            .into_iter()
-            .filter_map(|view| {
-                let stage = view.pending_gate.clone()?;
-                Some(InboxEntry {
-                    kind: InboxKind::Gate.as_str().to_string(),
-                    action: InboxAction::Open.as_str().to_string(),
-                    title: format!("{}: approve {stage}", view.run_id),
-                    detail: Some(view.template_id.clone()),
-                    session_id: None,
-                    fingerprint: Some(format!("{}:{stage}", view.run_id)),
-                    automation_id: None,
-                    project_id: Some(view.request.project_id.clone()),
-                    project_name: None,
-                    at: view.started_at,
-                    urgency: 0,
-                })
-            })
-            .collect()
     }
 }
 
