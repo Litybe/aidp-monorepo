@@ -23,8 +23,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use tempfile::NamedTempFile;
 
 const VIEWER_LOGIN_POINTER: &str = "/data/viewer/login";
@@ -57,6 +56,55 @@ pub fn with_runner<R>(runner: Arc<dyn ProcessRunner>, work: impl FnOnce() -> R) 
     work()
 }
 
+static GH_RUNNER: OnceLock<Mutex<Option<Arc<dyn ProcessRunner>>>> = OnceLock::new();
+
+/// Restores the previous `gh` runner override on drop.
+pub struct GhRunnerGuard {
+    previous: Option<Arc<dyn ProcessRunner>>,
+}
+
+impl Drop for GhRunnerGuard {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = GH_RUNNER.get_or_init(|| Mutex::new(None)).lock() {
+            *slot = self.previous.take();
+        }
+    }
+}
+
+/// Installs `runner` for every `gh` call in this process until the guard drops.
+/// Works across HTTP server threads spawned by `serve_on`.
+pub fn install_runner(runner: Arc<dyn ProcessRunner>) -> GhRunnerGuard {
+    let previous = GH_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.replace(runner));
+    GhRunnerGuard { previous }
+}
+
+fn installed_runner() -> Option<Arc<dyn ProcessRunner>> {
+    GH_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+}
+
+/// The runner of the active [`with_runner`] on this thread, else the installed one.
+fn injected_runner() -> Option<Arc<dyn ProcessRunner>> {
+    TEST_RUNNER
+        .with(|cell| cell.borrow().clone())
+        .or_else(installed_runner)
+}
+
+/// Refuses GitHub when offline; an installed runner never reaches it.
+fn ensure_reachable() -> anyhow::Result<()> {
+    if installed_runner().is_none() {
+        aidp_core::offline::ensure_online()?;
+    }
+    Ok(())
+}
+
 /// Puts the previous working-directory override back when dropped, so
 /// `in_dir` restores it on a normal return and on a panic alike.
 struct WorkingDirRestore {
@@ -79,15 +127,6 @@ pub fn in_dir<R>(dir: &Path, work: impl FnOnce() -> R) -> R {
     work()
 }
 
-/// Points `command` at the directory set by the active `in_dir`, if any.
-fn apply_working_dir(command: &mut Command) {
-    WORKING_DIR.with(|cell| {
-        if let Some(dir) = cell.borrow().as_ref() {
-            command.current_dir(dir);
-        }
-    });
-}
-
 /// The `programs.*` setting for `logical`, used as is when absolute, else resolved on `PATH`.
 fn resolve_configured(logical: &str) -> Option<PathBuf> {
     let configured = aidp_core::program::configured_now(logical);
@@ -97,37 +136,11 @@ fn resolve_configured(logical: &str) -> Option<PathBuf> {
     crate::resolve_program(&configured)
 }
 
-/// A `Command` for `gh`, resolved via [`crate::resolve_program`] and scoped to
-/// the active [`in_dir`] override. Every `gh` spawn in this module goes
-/// through this, so none of them can fall back to a shell.
-fn gh_command() -> anyhow::Result<Command> {
-    aidp_core::offline::ensure_online()?;
-    let program = resolve_configured(GH_PROGRAM).ok_or_else(|| anyhow::anyhow!(GH_NOT_FOUND))?;
-    let mut command = Command::new(program);
-    apply_working_dir(&mut command);
-    Ok(command)
-}
-
-/// A `Command` for `git`, resolved via [`crate::resolve_program`] and scoped
-/// to the active [`in_dir`] override.
-fn git_command() -> anyhow::Result<Command> {
-    let program = resolve_configured(GIT_PROGRAM).ok_or_else(|| anyhow::anyhow!(GIT_NOT_FOUND))?;
-    let mut command = Command::new(program);
-    apply_working_dir(&mut command);
-    Ok(command)
-}
-
 fn resolve_program_for_run(logical: &str, not_found: &str) -> anyhow::Result<String> {
-    let configured = aidp_core::program::configured_now(logical);
-    if TEST_RUNNER.with(|cell| cell.borrow().is_some()) {
-        return Ok(configured);
+    if injected_runner().is_some() {
+        return Ok(aidp_core::program::configured_now(logical));
     }
-    let resolved = if Path::new(&configured).is_absolute() {
-        Some(PathBuf::from(configured))
-    } else {
-        crate::resolve_program(&configured)
-    };
-    resolved
+    resolve_configured(logical)
         .map(|path| path.to_string_lossy().into_owned())
         .ok_or_else(|| anyhow::anyhow!("{not_found}"))
 }
@@ -142,17 +155,25 @@ fn run_process(program: String, args: Vec<String>) -> std::io::Result<std::proce
         piped_stderr: true,
         ..ProcessSpec::default()
     };
-    let injected = TEST_RUNNER.with(|cell| cell.borrow().clone());
-    match injected {
+    let not_found = if spec.program == GH_PROGRAM {
+        GH_NOT_FOUND
+    } else {
+        GIT_NOT_FOUND
+    };
+    match injected_runner() {
         Some(runner) => runner.output(&spec),
         None => OsProcessRunner.output(&spec),
     }
+    .map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => std::io::Error::new(error.kind(), not_found),
+        _ => error,
+    })
 }
 
 // ----------------------------------------------------------------- shell ----
 
 pub(crate) fn gh(args: &[&str], repo: Option<&str>) -> anyhow::Result<String> {
-    aidp_core::offline::ensure_online()?;
+    ensure_reachable()?;
     let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
     let mut full_args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     if let Some(r) = repo {
@@ -235,7 +256,7 @@ fn pr_create_on(
     };
 
     let result = (|| -> anyhow::Result<String> {
-        aidp_core::offline::ensure_online()?;
+        ensure_reachable()?;
         let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
         let mut args = vec![
             "pr".to_string(),
@@ -566,7 +587,7 @@ fn thread_comment(raw: RawThreadComment, viewer: &str) -> ThreadComment {
 
 /// Runs `gh` with `args` and returns its stdout, failing with `label` and stderr.
 pub(crate) fn gh_stdout(label: &str, args: &[&str]) -> anyhow::Result<String> {
-    aidp_core::offline::ensure_online()?;
+    ensure_reachable()?;
     let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
     let out = run_process(program, args.iter().map(|s| (*s).to_string()).collect())?;
     if !out.status.success() {

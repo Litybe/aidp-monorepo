@@ -152,27 +152,6 @@ impl State {
         }))
     }
 
-    pub(super) fn ls_files(&self, call: &Call<'_>, context: &Context) -> Reply {
-        let Some(path) = &context.tree else {
-            return fail(EXIT_FATAL, NOT_A_REPOSITORY);
-        };
-        let filters = call.paths();
-        lines(
-            self.trees[path]
-                .index
-                .keys()
-                .filter(|name| matches_paths(name, &filters))
-                .map(|name| {
-                    if !call.has(FLAG_VERBOSE) {
-                        name.clone()
-                    } else if self.skipped.contains(&path.join(name)) {
-                        format!("S {name}")
-                    } else {
-                        format!("H {name}")
-                    }
-                }),
-        )
-    }
 
     pub(super) fn update_index(&mut self, call: &Call<'_>, context: &Context) -> Reply {
         let (Some(path), Some(name)) = (&context.tree, call.positional().last().copied()) else {

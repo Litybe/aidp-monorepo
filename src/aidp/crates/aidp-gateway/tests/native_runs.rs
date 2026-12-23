@@ -15,7 +15,7 @@ use aidp_agents::{
 };
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::escalation::Escalation;
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
 use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
@@ -27,7 +27,7 @@ use aidp_gateway::native_runs::state::RunStore;
 use aidp_gateway::native_runs::{http_routes, NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
-use aidp_testkit::{EnvGuard, GitFixture, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use fake_provider::{Behaviour, Call, Refusal, ScriptedProvider, BLOCKING_SIGNAL, PROVIDER_ID};
 use serde_json::Value;
 use tiny_http::Method;
@@ -88,16 +88,6 @@ const ALLOWED_FILE: &str = "allowed/ok.txt";
 const KEEP_FILE: &str = "allowed/keep.txt";
 const KEEP_CONTENTS: &str = "keep
 ";
-const NATIVE_IDENTITY_NAME: &str = "native";
-const NATIVE_IDENTITY_EMAIL: &str = "native@example.test";
-const WORKSPACE_FIXTURE: GitFixture<'static> = GitFixture {
-    files: &[(README, ORIGINAL_README), (KEEP_FILE, KEEP_CONTENTS)],
-    empty_directories: &[],
-    branch: None,
-    user_name: NATIVE_IDENTITY_NAME,
-    user_email: NATIVE_IDENTITY_EMAIL,
-    autocrlf_off: true,
-};
 const SETTLE: Duration = Duration::from_secs(45);
 const POLL: Duration = Duration::from_millis(20);
 const RUN_POLL: Duration = Duration::from_millis(10);
@@ -196,12 +186,16 @@ struct Harness {
     state_dir: PathBuf,
     workspace: PathBuf,
     stack: Stack,
+    git: Arc<FakeGit>,
     _root: TempWorkspace,
     _env: EnvGuard,
 }
 
-fn init_workspace(directory: &Path) {
-    WORKSPACE_FIXTURE.copy_into(directory);
+fn init_workspace(directory: &Path) -> Arc<FakeGit> {
+    std::fs::create_dir_all(directory).unwrap();
+    let git = Arc::new(FakeGit::new());
+    git.seed(directory, None, "main", &[(README, ORIGINAL_README), (KEEP_FILE, KEEP_CONTENTS)]);
+    git
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -233,8 +227,9 @@ fn build_stack(
     bus: &Arc<Bus>,
     projects: &Arc<Projects>,
     provider: &Arc<SpyProvider>,
+    git: Arc<FakeGit>,
 ) -> Stack {
-    let runner: Arc<dyn ProcessRunner> = Arc::new(ScriptedProcessRunner::new());
+    let runner: Arc<dyn ProcessRunner> = git;
     let sessions =
         SessionManager::load_with_runner(state_dir, bus.clone(), projects.clone(), runner)
             .with_provider(PROVIDER_ID, provider.clone())
@@ -265,7 +260,7 @@ impl Harness {
         for directory in [&vault, &home, &state_dir] {
             std::fs::create_dir_all(directory).unwrap();
         }
-        init_workspace(&workspace);
+        let git = init_workspace(&workspace);
         let env = EnvGuard::with(&[
             (VAULT_ENV, Some(vault.to_str().unwrap())),
             (HOME_ENV, Some(home.to_str().unwrap())),
@@ -278,7 +273,7 @@ impl Harness {
             inner: provider.clone(),
             specs: Mutex::new(Vec::new()),
         });
-        let stack = build_stack(&state_dir, &bus, &projects, &spy);
+        let stack = build_stack(&state_dir, &bus, &projects, &spy, git.clone());
         Harness {
             provider,
             spy,
@@ -288,13 +283,14 @@ impl Harness {
             state_dir,
             workspace,
             stack,
+            git,
             _root: root,
             _env: env,
         }
     }
 
     fn restarted_stack(&self) -> Stack {
-        build_stack(&self.state_dir, &self.bus, &self.projects, &self.spy)
+        build_stack(&self.state_dir, &self.bus, &self.projects, &self.spy, self.git.clone())
     }
 
     fn request(&self, template: &Path, auto_approve: &[&str]) -> StartNativeRun {

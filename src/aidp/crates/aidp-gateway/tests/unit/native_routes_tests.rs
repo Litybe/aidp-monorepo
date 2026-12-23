@@ -124,7 +124,7 @@ fn manager(dir: &std::path::Path) -> Arc<NativeRunManager> {
     ]);
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(dir));
-    let sessions = SessionManager::load(dir, bus.clone(), projects.clone());
+    let sessions = SessionManager::load_with_runner(dir, bus.clone(), projects.clone(), Arc::new(aidp_testkit::FakeGit::new()));
     NativeRunManager::new(NativeDeps::new(
         sessions,
         projects,

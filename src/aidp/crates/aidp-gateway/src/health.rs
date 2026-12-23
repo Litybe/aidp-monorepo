@@ -432,12 +432,16 @@ fn cached_login_probe(sessions: &SessionManager) -> ProbeOutcome {
     })
 }
 
-/// Run the default provider's login probe, bounded by `PROBE_TIMEOUT`.
+/// Run the default provider's login probe through the session manager's runner.
 fn probe_login(sessions: &SessionManager) -> ProbeOutcome {
     let probe = sessions.default_provider().ok()?.login_probe_command()?;
-    let mut cmd = Command::new(probe.program);
-    cmd.args(probe.args);
-    run_bounded_with(cmd, PROBE_TIMEOUT)
+    let spec = aidp_core::process_runner::ProcessSpec::new(probe.program).args(probe.args);
+    let output = sessions.runner().output(&spec).ok()?;
+    Some((
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    ))
 }
 
 /// Run the doctor, login and `aidp` binary probes concurrently, so a cold

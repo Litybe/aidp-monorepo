@@ -122,7 +122,8 @@ impl SessionManager {
             };
             let inline: Vec<crate::session_images::InlineImage> =
                 images.iter().map(Into::into).collect();
-            if let Err(error) = crate::session_checkpoints::create_checkpoint(
+            if let Err(error) = crate::session_checkpoints::create_checkpoint_on(
+                self.runner.as_ref(),
                 Path::new(&rec.cwd),
                 id,
                 turn,

@@ -1,5 +1,5 @@
 use super::*;
-use aidp_core::process_runner::OsProcessRunner;
+use aidp_testkit::FakeGit;
 
 const REPO: &str = "repo";
 
@@ -34,7 +34,7 @@ fn scratch_names_follow_the_pattern() {
 fn project_kind_resolves_to_the_project_path() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = resolve_workspace(
-        &OsProcessRunner,
+        &FakeGit::new(),
         &request(WorkspaceKind::Project),
         &project(dir.path()),
         None,
@@ -105,7 +105,7 @@ fn missing_ticket_worktree_is_a_conflict() {
     let mut ticket = request(WorkspaceKind::Ticket);
     ticket.ticket = Some("LOC-9".to_string());
     let error = resolve_workspace(
-        &OsProcessRunner,
+        &FakeGit::new(),
         &ticket,
         &project(dir.path()),
         Some(vault.path()),
@@ -121,7 +121,7 @@ fn scratch_without_vault_is_a_config_error() {
     let mut scratch = request(WorkspaceKind::Scratch);
     scratch.name = Some("ok-name".to_string());
     let error =
-        resolve_workspace(&OsProcessRunner, &scratch, &project(dir.path()), None).unwrap_err();
+        resolve_workspace(&FakeGit::new(), &scratch, &project(dir.path()), None).unwrap_err();
     assert_eq!(error.status, ApiStatus::Config);
 }
 
@@ -132,7 +132,7 @@ fn scratch_with_invalid_name_is_a_bad_request() {
     let mut scratch = request(WorkspaceKind::Scratch);
     scratch.name = Some("Bad Name".to_string());
     let error = resolve_workspace(
-        &OsProcessRunner,
+        &FakeGit::new(),
         &scratch,
         &project(dir.path()),
         Some(vault.path()),

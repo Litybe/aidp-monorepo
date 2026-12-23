@@ -40,6 +40,8 @@ pub struct State {
     pub commits: HashMap<String, Commit>,
     pub repos: BTreeMap<PathBuf, Repo>,
     pub trees: BTreeMap<PathBuf, Tree>,
+    /// The indexes written under `GIT_INDEX_FILE`, by file.
+    pub alternates: HashMap<String, Files>,
     pub next: u64,
     /// Files marked `skip-worktree`, as absolute paths.
     pub skipped: BTreeSet<PathBuf>,
@@ -110,7 +112,7 @@ impl State {
         let tree = self
             .trees
             .iter()
-            .filter(|(path, _)| wanted.starts_with(path))
+            .filter(|(path, _)| wanted.starts_with(path) && path.join(GIT_MARKER).exists())
             .max_by_key(|(path, _)| path.as_os_str().len());
         if let Some((path, tree)) = tree {
             return Some(Context {
@@ -267,7 +269,8 @@ impl State {
             .head_id(tree)
             .map(|id| self.files_of(&id))
             .unwrap_or_default();
-        let disk = scan(tree_path);
+        let mut disk = scan(tree_path);
+        disk.retain(|name, _| tree.index.contains_key(name) || !ignored(tree_path, name));
         let mut paths: BTreeSet<&String> = BTreeSet::new();
         paths.extend(committed.keys());
         paths.extend(tree.index.keys());
@@ -305,6 +308,20 @@ impl State {
         }
         lines
     }
+}
+
+/// Whether the root `.gitignore` of `root` names `path`: exact names and `*suffix` patterns.
+pub fn ignored(root: &Path, path: &str) -> bool {
+    let rules = std::fs::read_to_string(root.join(IGNORE_FILE)).unwrap_or_default();
+    let name = path.rsplit('/').next().unwrap_or(path);
+    rules
+        .lines()
+        .map(str::trim)
+        .filter(|rule| !rule.is_empty())
+        .any(|rule| match rule.strip_prefix(IGNORE_WILDCARD) {
+            Some(suffix) => name.ends_with(suffix),
+            None => path == rule || name == rule,
+        })
 }
 
 fn untracked_display(path: &str, index: &Files) -> String {

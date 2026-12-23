@@ -87,7 +87,7 @@ fn rig(tag: &str, config: &str) -> Rig {
     aidp_tickets::testing::write_config(vault.path(), config);
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(state.path()));
-    let sessions = SessionManager::load(state.path(), bus.clone(), projects.clone());
+    let sessions = SessionManager::load_with_runner(state.path(), bus.clone(), projects.clone(), Arc::new(aidp_testkit::FakeGit::new()));
     let ports = Ports {
         sessions: Arc::new(FixedProject(vault.path().to_path_buf())),
         budget: Arc::new(AllowAll),

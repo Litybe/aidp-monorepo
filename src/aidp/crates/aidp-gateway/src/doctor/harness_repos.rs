@@ -6,7 +6,7 @@ use crate::models::constants::doctor::{
     CLONE_REMOTE, ENV_SOURCE_ROOT, GITHUB_HOST, HARNESS_REPOS, HARNESS_REPO_AIDP,
     HARNESS_REPO_SKILL,
 };
-use aidp_core::process_runner::OsProcessRunner;
+use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::tool_client::{ToolClient, ToolError};
 use aidp_tickets::config::DoctorConfig;
 use std::path::{Path, PathBuf};
@@ -40,11 +40,15 @@ pub fn remote_repo(url: &str) -> Option<String> {
 }
 
 /// The clone when it is a git repository whose `origin` names `repo`, else why not.
-fn verified(repo: &str, clone: &Path) -> Result<PathBuf, String> {
+fn verified(
+    runner: &dyn ProcessRunner,
+    repo: &str,
+    clone: &Path,
+) -> Result<PathBuf, String> {
     if !clone.join(".git").exists() {
         return Err(format!("{} is not a git repository", clone.display()));
     }
-    let url = ToolClient::git(&OsProcessRunner, clone)
+    let url = ToolClient::git(runner, clone)
         .text(&["remote", "get-url", CLONE_REMOTE])
         .map_err(|error| match error {
             ToolError::NotStarted { source, .. } => {
@@ -102,9 +106,21 @@ pub fn resolver(
     source: Option<PathBuf>,
     skill: Option<PathBuf>,
 ) -> HarnessRepos {
+    resolver_on(Arc::new(OsProcessRunner), settings, source, skill)
+}
+
+/// [`resolver`] reading each clone's remote through `runner`.
+fn resolver_on(
+    runner: Arc<dyn ProcessRunner>,
+    settings: DoctorSettings,
+    source: Option<PathBuf>,
+    skill: Option<PathBuf>,
+) -> HarnessRepos {
     Arc::new(move |repo: &str| {
         let config = settings();
-        match candidate(repo, &config, &source, &skill).and_then(|clone| verified(repo, &clone)) {
+        match candidate(repo, &config, &source, &skill)
+            .and_then(|clone| verified(runner.as_ref(), repo, &clone))
+        {
             Ok(clone) => Some(clone),
             Err(reason) => {
                 tracing::warn!(%repo, %reason, "no usable local clone of harness repository");
