@@ -3,7 +3,6 @@
 use super::pack_lines;
 use crate::models::raw_chunk::RawChunk;
 
-const FRONTMATTER_FENCE: &str = "---";
 const FRONTMATTER_MAX_LINES: usize = 200;
 const CODE_FENCES: [&str; 2] = ["```", "~~~"];
 const HEADING_MARK: char = '#';
@@ -14,7 +13,7 @@ const KIND_SECTION: &str = "section";
 /// Cuts a Markdown or plain text file; `fallback_title` names text before the first heading.
 pub fn chunk_markdown(text: &str, fallback_title: &str) -> Vec<RawChunk> {
     let lines: Vec<&str> = text.lines().collect();
-    let first_line = frontmatter_end(&lines);
+    let first_line = frontmatter_end(text);
     let mut chunks: Vec<RawChunk> = Vec::new();
     let mut headings: Vec<(usize, String)> = Vec::new();
     let mut section: Vec<(usize, &str)> = Vec::new();
@@ -65,17 +64,12 @@ pub fn title_of_note(body: &str) -> Option<String> {
     None
 }
 
-fn frontmatter_end(lines: &[&str]) -> usize {
-    if lines.first().map(|line| line.trim()) != Some(FRONTMATTER_FENCE) {
-        return 0;
-    }
-    lines
-        .iter()
-        .enumerate()
-        .skip(1)
-        .take(FRONTMATTER_MAX_LINES)
-        .find(|(_, line)| line.trim() == FRONTMATTER_FENCE)
-        .map_or(0, |(index, _)| index + 1)
+/// Lines of the opening frontmatter; `0` past [`FRONTMATTER_MAX_LINES`], where `---` is a mere rule.
+fn frontmatter_end(text: &str) -> usize {
+    aidp_util::text::split_frontmatter(text)
+        .map(|(yaml, _)| yaml.lines().count() + 2)
+        .filter(|&lines| lines <= FRONTMATTER_MAX_LINES + 1)
+        .unwrap_or(0)
 }
 
 fn parse_heading(line: &str) -> Option<(usize, String)> {

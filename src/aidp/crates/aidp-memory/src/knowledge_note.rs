@@ -2,7 +2,6 @@
 
 use crate::chunking::markdown::title_of_note;
 use crate::models::constants::knowledge::GLOSSARY_NOTE_TYPE;
-use crate::models::constants::notes::FRONTMATTER_FENCE;
 use crate::models::enums::NoteStatus;
 use crate::models::knowledge_note::KnowledgeNote;
 use crate::models::note_frontmatter::NoteFrontmatter;
@@ -13,15 +12,8 @@ const TITLE_JOINER: &str = " > ";
 /// The frontmatter YAML and the body of a file; `None` without a closed frontmatter.
 pub fn split_frontmatter(content: &str) -> Option<(String, String)> {
     let normalized = content.replace("\r\n", "\n");
-    let fence = format!("{FRONTMATTER_FENCE}\n");
-    let rest = normalized
-        .trim_start_matches('\u{feff}')
-        .strip_prefix(&fence)?;
-    let (yaml, body) = rest.split_once(&format!("\n{fence}")).or_else(|| {
-        rest.strip_suffix(&format!("\n{FRONTMATTER_FENCE}"))
-            .map(|yaml| (yaml, ""))
-    })?;
-    Some((yaml.to_string(), body.to_string()))
+    let (yaml, body) = aidp_util::text::split_frontmatter(&normalized)?;
+    Some((yaml.trim_end().to_string(), body.to_string()))
 }
 
 /// Parses a knowledge file; a missing or invalid frontmatter reads as an empty one.
