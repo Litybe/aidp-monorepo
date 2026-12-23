@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use tempfile::NamedTempFile;
 
 const VIEWER_LOGIN_POINTER: &str = "/data/viewer/login";
@@ -56,50 +56,18 @@ pub fn with_runner<R>(runner: Arc<dyn ProcessRunner>, work: impl FnOnce() -> R) 
     work()
 }
 
-static GH_RUNNER: OnceLock<Mutex<Option<Arc<dyn ProcessRunner>>>> = OnceLock::new();
-
-/// Restores the previous `gh` runner override on drop.
-pub struct GhRunnerGuard {
-    previous: Option<Arc<dyn ProcessRunner>>,
-}
-
-impl Drop for GhRunnerGuard {
-    fn drop(&mut self) {
-        if let Ok(mut slot) = GH_RUNNER.get_or_init(|| Mutex::new(None)).lock() {
-            *slot = self.previous.take();
-        }
-    }
-}
-
-/// Installs `runner` for every `gh` call in this process until the guard drops.
-/// Works across HTTP server threads spawned by `serve_on`.
-pub fn install_runner(runner: Arc<dyn ProcessRunner>) -> GhRunnerGuard {
-    let previous = GH_RUNNER
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .ok()
-        .and_then(|mut slot| slot.replace(runner));
-    GhRunnerGuard { previous }
-}
-
-fn installed_runner() -> Option<Arc<dyn ProcessRunner>> {
-    GH_RUNNER
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone())
-}
+pub use aidp_core::host_runner::{install as install_runner, RunnerGuard as GhRunnerGuard};
 
 /// The runner of the active [`with_runner`] on this thread, else the installed one.
 fn injected_runner() -> Option<Arc<dyn ProcessRunner>> {
     TEST_RUNNER
         .with(|cell| cell.borrow().clone())
-        .or_else(installed_runner)
+        .or_else(aidp_core::host_runner::installed)
 }
 
 /// Refuses GitHub when offline; an installed runner never reaches it.
 fn ensure_reachable() -> anyhow::Result<()> {
-    if installed_runner().is_none() {
+    if aidp_core::host_runner::installed().is_none() {
         aidp_core::offline::ensure_online()?;
     }
     Ok(())

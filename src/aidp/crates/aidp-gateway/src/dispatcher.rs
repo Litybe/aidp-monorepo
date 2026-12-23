@@ -26,7 +26,7 @@ use crate::time::{now_iso, now_ms};
 use crate::worktrees;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_core::DomainError;
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::pr::PrState as GhPrState;
@@ -265,7 +265,7 @@ impl WorktreeOps {
     /// Real git processes and a real sleep.
     pub(crate) fn system() -> Self {
         WorktreeOps {
-            runner: Arc::new(OsProcessRunner),
+            runner: aidp_core::host_runner::current(),
             sleeper: Arc::new(thread::sleep),
         }
     }

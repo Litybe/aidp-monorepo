@@ -46,7 +46,7 @@ use crate::prs::{ticket_key_of_branch, PrRouteError};
 use crate::sessions::{Origin, StartRequest, ALLOWED_PUSH_BRANCH_ENV};
 use crate::worktrees::{self, EnsureError};
 use aidp_core::clock::SystemClock;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_core::DomainError;
 use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_integrations::gh::pr_review_threads_with_handed;
@@ -470,7 +470,7 @@ pub fn create_pr_worktree(
     }
     let branch = request.branch.trim();
     let project_path = Path::new(&project.path);
-    if !worktrees::is_valid_branch_name(&OsProcessRunner, project_path, branch) {
+    if !worktrees::is_valid_branch_name(&*aidp_core::host_runner::current(), project_path, branch) {
         return Err(failure(
             ApiStatus::BadRequest,
             format!("invalid branch name: {branch}"),
@@ -478,7 +478,7 @@ pub fn create_pr_worktree(
     }
     let workspace = plan_workspace_for(&app.vault_root, project_path, pr.number, branch);
     prepare_workspace(
-        &OsProcessRunner,
+        &*aidp_core::host_runner::current(),
         &workspace,
         &app.vault_root,
         project_path,
@@ -829,7 +829,7 @@ pub fn handle_fix(app: &App, request: PrFixRequest) -> Result<Value, PrRouteErro
                 .is_some_and(|view| !view.status.is_terminal())
         }),
         host: &host,
-        runner: Arc::new(OsProcessRunner),
+        runner: aidp_core::host_runner::current(),
         sleeper: Arc::new(std::thread::sleep),
         bus: app.bus.clone(),
         clock: &SystemClock,

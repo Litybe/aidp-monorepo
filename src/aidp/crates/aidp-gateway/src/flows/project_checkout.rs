@@ -16,7 +16,6 @@ use crate::models::constants::project_checkout::{
 use crate::models::ActionJob;
 use crate::prs::TICKET_BRANCH_PREFIXES;
 use crate::unity_lock::{self, Acquire};
-use aidp_core::process_runner::OsProcessRunner;
 use aidp_flows::models::constants::resource;
 use aidp_flows::models::enums::WorkspaceMode;
 use aidp_flows::{ActionOutcome, FlowState, FlowStatus, StepStatus, MANUAL_PREFIX};
@@ -258,7 +257,7 @@ impl Executor {
         let key = super::pipeline_inputs::ticket_key(state);
         let branches = TICKET_BRANCH_PREFIXES.map(|prefix| format!("{prefix}{key}"));
         crate::worktrees::release_pr_worktree(
-            &OsProcessRunner,
+            &*self.ports.runner,
             &project.path,
             self.store.vault_root(),
             &aidp_core::vault::repo_segment(&project.path),

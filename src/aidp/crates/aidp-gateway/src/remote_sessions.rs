@@ -9,7 +9,7 @@ use crate::projects::Project;
 use crate::sync::lock;
 use crate::time::now_iso;
 use aidp_agents::{AgentError, AgentProvider};
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
@@ -34,7 +34,7 @@ impl Default for RemoteSessions {
     fn default() -> Self {
         Self {
             entries: Entries::default(),
-            runner: Arc::new(OsProcessRunner),
+            runner: aidp_core::host_runner::current(),
         }
     }
 }

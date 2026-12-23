@@ -72,8 +72,14 @@ const TEST_PROCESS_FRAGMENTS: &[&str] = &[
     "CARGO_BIN_EXE_",
     "cargo_bin",
 ];
-/// This file names the fragments it forbids.
-const TEST_PROCESS_RULE_FILE: &str = "crates/aidp-core/tests/repository_source_gates.rs";
+/// Tests that name a fragment and start nothing: this file, the refusal of the system runner when
+/// offline, the command a provider hands over, and a `clap` parser.
+const TEST_PROCESS_ALLOWLIST: &[&str] = &[
+    "crates/aidp-core/tests/repository_source_gates.rs",
+    "crates/aidp-core/tests/unit/offline_tests.rs",
+    "crates/aidp-gateway/src/tests/units/remote_sessions_tests.rs",
+    "crates/aidp-cli/tests/unit/choices_tests.rs",
+];
 
 const HTTP_ROUTER: &str = "crates/aidp-gateway/src/http.rs";
 const HTTP_ROUTE_PATTERN: &str = r"Method::(?:Get|Post|Put|Delete|Patch),";
@@ -605,7 +611,11 @@ fn test_process_rule(sources: &[SourceFile]) -> Vec<String> {
     sources
         .iter()
         .filter(|source| under(source, CRATES_DIR))
-        .filter(|source| source.relative != Path::new(TEST_PROCESS_RULE_FILE))
+        .filter(|source| {
+            !TEST_PROCESS_ALLOWLIST
+                .iter()
+                .any(|allowed| source.relative == Path::new(allowed))
+        })
         .flat_map(|source| {
             let in_toolkit = under(source, "crates/aidp-testkit");
             let tested = if is_production_source(source) && !in_toolkit {

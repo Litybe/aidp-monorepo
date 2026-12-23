@@ -700,23 +700,12 @@ fn doctor_relational_exit_code() {
 /// Scenario 16: scope verify detects out-of-scope modifications when base_sha is present.
 #[test]
 fn scope_verify_with_base_sha_detects_violations() {
-    // Guarded by git availability, per the ticket's instructions.
-
     let ws = workspace();
 
     // Make the workspace root a git repo BEFORE `run init`, so `base_sha`
     // (via Ctx's git port once wired from aidp-core) is Some(...).
     let fake_git = aidp_testkit::FakeGit::new();
-    fs::write(ws.child("seed.txt"), "seed").expect("Failed to write seed file");
-    git_in(&fake_git, ws.path(), &["init", "-q"]);
-    git_in(
-        &fake_git,
-        ws.path(),
-        &["config", "user.email", "test@example.com"],
-    );
-    git_in(&fake_git, ws.path(), &["config", "user.name", "aidp tests"]);
-    git_in(&fake_git, ws.path(), &["add", "."]);
-    git_in(&fake_git, ws.path(), &["commit", "-q", "-m", "chore: seed"]);
+    fake_git.seed(ws.path(), None, "main", &[("seed.txt", "seed")]);
 
     let run_id = seeded_run(&ws);
     let run_dir = run_dir_of(&ws, &run_id);
