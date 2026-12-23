@@ -1,9 +1,9 @@
-use super::enums::AntigravityPhase;
+use super::enums::SessionPhase;
 
-/// What the control and the pump of one Antigravity session share, behind one lock.
+/// What the control and the pump of one session share, behind one lock.
 #[derive(Debug, Default)]
-pub struct AntigravityTurnState {
-    pub phase: AntigravityPhase,
+pub struct TurnState {
+    pub phase: SessionPhase,
     /// The first message was sent: later ones resume the provider session.
     pub prompted: bool,
     pub provider_session_id: Option<String>,

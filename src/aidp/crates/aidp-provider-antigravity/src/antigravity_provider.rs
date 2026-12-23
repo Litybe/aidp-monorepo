@@ -2,8 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use aidp_agents::{
@@ -12,19 +11,20 @@ use aidp_agents::{
     ProviderEntry,
 };
 use aidp_core::process_runner::ProcessRunner;
+use aidp_provider_stdio::launch::{is_reserved_env, launch_env};
+use aidp_provider_stdio::{start_session, SessionSetup};
 
 use crate::antigravity_catalog::{antigravity_catalog, launch_slug, list_models};
 use crate::antigravity_launch::{unenforced_restrictions, validate_launch};
 use crate::antigravity_program::antigravity_program;
+use crate::antigravity_turns::AntigravityDialect;
 use crate::models::constants::antigravity_launch::{
     CONVERSATION_FLAG, DISPLAY_NAME, INACTIVITY_TIMEOUT, MODEL_FLAG, RESERVED_ENV_PREFIXES,
     STARTUP_TIMEOUT,
 };
 use crate::models::constants::antigravity_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::antigravity_quota::QUOTA_MARKERS;
-use crate::models::exit_signal::ExitSignal;
 pub use crate::models::AntigravityProvider;
-use crate::models::{AntigravityControl, AntigravitySession};
 
 impl AntigravityProvider {
     /// A provider of the configured `id` running `program` with the entry's arguments, environment and rules.
@@ -58,13 +58,6 @@ impl AntigravityProvider {
         self.entry
             .resolved_env(&self.id, |name| std::env::var(name).ok())
     }
-}
-
-fn is_reserved_env(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    RESERVED_ENV_PREFIXES
-        .iter()
-        .any(|prefix| upper.starts_with(prefix))
 }
 
 impl AgentProvider for AntigravityProvider {
@@ -104,7 +97,7 @@ impl AgentProvider for AntigravityProvider {
     }
 
     fn reserved_env(&self, name: &str) -> bool {
-        is_reserved_env(name)
+        is_reserved_env(&RESERVED_ENV_PREFIXES, name)
     }
 
     /// The catalog with what `agy models` printed; the first call starts that run in the background.
@@ -223,35 +216,21 @@ impl AgentProvider for AntigravityProvider {
         );
         validate_launch(&spec, self.entry.unenforced_rules)?;
         let program = antigravity_program(&self.program, self.entry.program.is_some())?;
-        let mut env = spec.env.clone();
-        env.retain(|name, _| !is_reserved_env(name));
-        let provider_env = self.provider_env()?;
-        let secrets = aidp_agents::redact::secret_values(&provider_env);
-        env.extend(provider_env);
+        let (env, secrets) = launch_env(&spec, self.provider_env()?, &RESERVED_ENV_PREFIXES);
         let unenforced = unenforced_restrictions(&spec);
         if !unenforced.is_empty() {
             tracing::warn!(rules = ?unenforced, "{UNENFORCED_LOG_MESSAGE}");
         }
-        let (events, receiver) = mpsc::channel();
-        let session = Arc::new(AntigravitySession {
+        Ok(start_session::<AntigravityDialect>(SessionSetup {
             runner: self.runner.clone(),
             program,
             fixed_args: self.entry.args.clone(),
             spec,
             env,
-            events,
-            state: Mutex::default(),
-            changed: Condvar::new(),
-            child: Mutex::new(None),
-            exit: ExitSignal::default(),
             secrets,
             startup_timeout: self.startup_timeout,
             inactivity_timeout: self.inactivity_timeout,
-        });
-        Ok(AgentHandle::new(
-            receiver,
-            Box::new(AntigravityControl { session }),
-        ))
+        }))
     }
 }
 

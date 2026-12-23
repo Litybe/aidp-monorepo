@@ -55,6 +55,7 @@ const PROVIDER_CRATES: &[&str] = &[
     "aidp_provider_gemini",
     "aidp_provider_antigravity",
     "aidp_provider_hermes",
+    "aidp_provider_stdio",
 ];
 const NEUTRAL_SRC_DIRS: &[&str] = &[
     "crates/aidp-core/src",

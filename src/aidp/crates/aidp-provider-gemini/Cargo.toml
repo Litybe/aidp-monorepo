@@ -13,6 +13,7 @@ workspace = true
 aidp-util = { path = "../aidp-util" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-core = { path = "../aidp-core" }
+aidp-provider-stdio = { path = "../aidp-provider-stdio" }
 serde.workspace = true
 serde_json.workspace = true
 tracing = { workspace = true }

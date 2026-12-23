@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 
-use super::{
-    gemini_args, gemini_process_spec, gemini_prompt, unenforced_restrictions, validate_launch,
-};
+use aidp_provider_stdio::launch::{process_spec, prompt};
+
+use super::{gemini_args, unenforced_restrictions, validate_launch};
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
 const MATRIX_FIXTURE: &str = "tests/fixtures/gemini_argv/launch_matrix.json";
@@ -165,10 +165,10 @@ fn the_host_added_mcp_server_is_dropped_with_a_notice() {
 /// Port of THEIRS `persona_is_prepended_to_the_prompt`.
 #[test]
 fn persona_is_prepended_to_the_prompt() {
-    assert_eq!(gemini_prompt(None, PROMPT), PROMPT);
-    assert_eq!(gemini_prompt(Some("  "), PROMPT), PROMPT);
+    assert_eq!(prompt(None, PROMPT), PROMPT);
+    assert_eq!(prompt(Some("  "), PROMPT), PROMPT);
     assert_eq!(
-        gemini_prompt(Some(PERSONA), PROMPT),
+        prompt(Some(PERSONA), PROMPT),
         format!("{PERSONA}\n\n{PROMPT}")
     );
 }
@@ -239,7 +239,7 @@ fn the_process_description_is_exact_piped_and_grouped() {
         "ANTHROPIC_API_KEY".to_string(),
         "GOOGLE_GENAI_USE_GCA".to_string(),
     ];
-    let process = gemini_process_spec(
+    let process = process_spec(
         Path::new(PROGRAM),
         Vec::new(),
         Path::new(WORK_DIR),
@@ -260,7 +260,7 @@ fn recorded(
     fixed: &[String],
     resume: Option<&str>,
 ) -> serde_json::Value {
-    let process = gemini_process_spec(
+    let process = process_spec(
         Path::new(PROGRAM),
         gemini_args(launch, fixed, resume),
         &launch.work_dir,
