@@ -67,7 +67,8 @@ stages:
         Someone who did not write the code reviews the change and writes the report; you never write or edit it.
         Give them the demand, the diff and the sheets you looked at, never your opinion of the result. They look for
         unmet criteria and real bugs in what the change touches, not for style. Fix what they find, then the same
-        reviewer checks the fixes and completes the report: two rounds at most, what is left stays open in it.
+        reviewer checks the fixes and completes the report: two rounds at most. A defect fixed after the second round
+        gets one last check, limited to that fix, and the report is updated; what is left stays open in it.
         Their report is review.md, in French. First line: `<!-- unity-review-summary round=<round>
         verdict=<done|need-fix> -->`. Then the verdict, each criterion with its status and proof, each defect with
         its `file:line`, what the player sees and whether it is fixed or open, and what could not be checked. `done`
