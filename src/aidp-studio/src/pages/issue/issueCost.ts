@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiGet } from '../../api/client'
+import { apiGet } from '../../api/http'
 import { queryKeys } from '../../api/queries'
 
 /** Token counters and dollars of one slice of work. */

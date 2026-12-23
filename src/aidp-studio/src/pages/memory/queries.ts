@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiGet } from '../../api/client'
+import { apiGet, apiSend, retryOptional } from '../../api/http'
 import { f2Keys } from '../../api/f2Keys'
-import { apiSend, retryOptional } from '../../api/send'
 import type { Memory, MemoryPatch, RagHit, ReindexResult } from '../../api/types/memory'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
 import { asList } from '../../lib/format'

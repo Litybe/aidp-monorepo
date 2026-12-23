@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, apiGet } from '../../api/client'
+import { apiGet, apiSend, retryOptional, withoutSaveFlags } from '../../api/http'
 import { f2Keys } from '../../api/f2Keys'
-import { apiSend, retryOptional, withoutSaveFlags } from '../../api/send'
 import type { ProviderSettings, ProviderSettingsPut, RoutePreview, RoutePreviewRequest } from '../../api/types/providers'
 import type { GeneralPatch, GeneralReply, GeneralSettings } from '../../api/types/general'
 import type { SystemSettings } from './systemDraft'
@@ -56,19 +55,6 @@ export function useSlots() {
     queryFn: ({ signal }) => apiGet<{ slots?: DispatcherSlots }>('/dispatcher', signal),
     select: (body) => body.slots ?? null,
     retry: retryOptional,
-  })
-}
-
-/** A `409` (config file unreadable) will not change by retrying; a `404` is an older daemon. */
-const retryProviders = (failures: number, error: unknown): boolean =>
-  !(error instanceof ApiError && error.status === 409) && retryOptional(failures, error)
-
-/** `GET /api/settings/providers`: providers, routing matrix and the default provider. */
-export function useProviders() {
-  return useQuery({
-    queryKey: f2Keys.settings('providers'),
-    queryFn: ({ signal }) => apiGet<ProviderSettings>('/settings/providers', signal),
-    retry: retryProviders,
   })
 }
 

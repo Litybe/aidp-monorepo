@@ -1,6 +1,7 @@
 import { showToast } from '../lib/toast'
 import { recordUndo } from '../lib/undo'
-import { apiPost, routes } from './actions'
+import { apiPost } from './http'
+import { routes } from './actions'
 
 const toggle = (flowKey: string, pause: boolean) => apiPost(pause ? routes.flowPause(flowKey) : routes.flowResume(flowKey))
 

@@ -1,77 +1,7 @@
 import { authFetch } from './auth'
 import { useMutation } from '@tanstack/react-query'
 import { apiBase } from './base'
-import { ApiError } from './client'
-import type { ApiErrorBody } from './types'
-
-const JSON_TYPE = 'application/json'
-
-/** Called with the path of every successful POST; `main.tsx` plugs the targeted cache refresh in. */
-let actionListener: ((path: string) => void) | null = null
-
-export function setActionListener(listener: ((path: string) => void) | null): void {
-  actionListener = listener
-}
-
-/** A route the daemon does not have yet (C11): the UI shows "bientôt disponible", never an error. */
-export function isNotFound(error: unknown): boolean {
-  return error instanceof ApiError && error.kind === 'http' && (error.status === 404 || error.status === 405)
-}
-
-async function toError(response: Response): Promise<ApiError> {
-  const isJson = (response.headers.get('content-type') ?? '').includes(JSON_TYPE)
-  if (!isJson) {
-    if (response.status >= 500) return new ApiError('unreachable', 'daemon injoignable', response.status)
-    return new ApiError('http', `HTTP ${response.status}`, response.status)
-  }
-  const body = (await response.json().catch(() => null)) as ApiErrorBody | null
-  return new ApiError('http', body?.error ?? `HTTP ${response.status}`, response.status, body?.code ?? null)
-}
-
-/** `POST /api<path>` with an optional JSON body. The answer may be empty. */
-export function apiPost<T = unknown>(path: string, body?: unknown): Promise<T> {
-  return apiSend<T>('POST', path, body)
-}
-
-/** `PUT /api<path>` with a JSON body (replaces a resource). */
-export function apiPut<T = unknown>(path: string, body: unknown): Promise<T> {
-  return apiSend<T>('PUT', path, body)
-}
-
-async function apiSend<T>(method: 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
-  let response: Response
-  try {
-    response = await authFetch(`${apiBase()}${path}`, {
-      method,
-      headers: { Accept: JSON_TYPE, ...(body === undefined ? {} : { 'Content-Type': JSON_TYPE }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
-  } catch {
-    throw new ApiError('unreachable', 'daemon injoignable')
-  }
-  if (!response.ok) throw await toError(response)
-  actionListener?.(path)
-  const text = await response.text()
-  if (text.length === 0) return undefined as T
-  try {
-    return JSON.parse(text) as T
-  } catch {
-    return undefined as T
-  }
-}
-
-/** `GET /api<path>` as text (Markdown artefacts). */
-export async function apiGetText(path: string, signal?: AbortSignal): Promise<string> {
-  let response: Response
-  try {
-    response = await authFetch(`${apiBase()}${path}`, signal ? { signal } : {})
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error
-    throw new ApiError('unreachable', 'daemon injoignable')
-  }
-  if (!response.ok) throw await toError(response)
-  return response.text()
-}
+import { ApiError, isMissing } from './http'
 
 /** URL of a file of a run, for `<img src>`. Each segment is encoded, the slashes stay. */
 export function runFileUrl(runId: string, path: string): string {
@@ -112,9 +42,9 @@ export function useApiAction<V = void>(send: (variables: V) => Promise<unknown>)
   const mutation = useMutation({ mutationFn: send, retry: false })
   const feedback: ActionFeedback = {
     pending: mutation.isPending,
-    error: mutation.error && !isNotFound(mutation.error) ? mutation.error.message : null,
-    code: mutation.error instanceof ApiError && !isNotFound(mutation.error) ? mutation.error.code : null,
-    soon: isNotFound(mutation.error),
+    error: mutation.error && !isMissing(mutation.error) ? mutation.error.message : null,
+    code: mutation.error instanceof ApiError && !isMissing(mutation.error) ? mutation.error.code : null,
+    soon: isMissing(mutation.error),
     done: mutation.isSuccess,
   }
   return { run: mutation.mutate, reset: mutation.reset, feedback }

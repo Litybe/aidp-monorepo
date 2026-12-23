@@ -23,7 +23,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { setActionListener } from './api/actions'
+import { setSendListener } from './api/http'
 import { setToken } from './api/auth'
 import { initDeskBase, IS_DESK } from './api/base'
 import { createQueryClient } from './api/queries'
@@ -43,7 +43,7 @@ if (IS_DESK) installDeskNative()
 installApkLinks()
 const queryClient = createQueryClient()
 const realtime = createRealtime(queryClient)
-setActionListener((path) => refreshAfterAction(path, queryClient))
+setSendListener((path) => refreshAfterAction(path, queryClient))
 const router = createAppRouter()
 realtime.stream.start()
 

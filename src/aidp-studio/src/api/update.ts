@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiPost } from './actions'
-import { apiGet } from './client'
+import { apiGet, apiPost } from './http'
 import type { UpdateStatus } from './generated/UpdateStatus'
 import type { UpdateWhen } from './generated/UpdateWhen'
 

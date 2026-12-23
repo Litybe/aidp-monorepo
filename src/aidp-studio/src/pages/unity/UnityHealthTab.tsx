@@ -1,3 +1,4 @@
+import { Kpi } from './Kpi'
 import { Button } from '../../components/ui/Button'
 import { Select, TextInput } from '../../components/ui/Fields'
 import { useMemo, useState } from 'react'
@@ -16,15 +17,6 @@ const KIND_LABELS: Record<IssueKind, string> = {
   unused_asset: 'Asset orphelin',
 }
 const SEVERITY_TONE: Record<IssueSeverity, string> = { error: 'text-err', warning: 'text-warn', info: 'text-ink-muted' }
-
-function Kpi({ label, value, tone = '' }: { label: string; value: string | number; tone?: string }) {
-  return (
-    <div className={CARD}>
-      <p className="text-xs text-ink-muted">{label}</p>
-      <p className={`text-xl font-semibold ${tone}`}>{value}</p>
-    </div>
-  )
-}
 
 function PathButton({ path, onPick }: { path: string; onPick: (path: string) => void }) {
   return (

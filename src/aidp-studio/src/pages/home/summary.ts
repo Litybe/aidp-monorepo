@@ -1,5 +1,5 @@
+import { isActiveFlow } from '../../lib/status'
 import type { ColumnId, Ticket } from '../../api/types'
-import { ACTIVE_FLOW } from '../board/TicketCard'
 import { type Board, buildBoard, COLUMNS } from '../board/columns'
 
 export interface Summary {
@@ -15,7 +15,7 @@ export interface Summary {
 export function summarize(tickets: readonly Ticket[]): Summary {
   const board = buildBoard(tickets)
   const counts = Object.fromEntries(COLUMNS.map((column) => [column.id, board[column.id].length])) as Record<ColumnId, number>
-  const active = tickets.filter((ticket) => ticket.flowSummary && ACTIVE_FLOW.has(ticket.flowSummary.status))
+  const active = tickets.filter((ticket) => ticket.flowSummary && isActiveFlow(ticket.flowSummary.status))
   const waiting = active.filter((ticket) => ticket.flowSummary?.status === 'waiting_human').length
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0)
   return { board, active, waiting, counts, total }

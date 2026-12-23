@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiGet } from './client'
-import { apiSend } from './send'
+import { apiGet, apiSend } from './http'
 
 export type McpTransport = 'stdio' | 'http'
 

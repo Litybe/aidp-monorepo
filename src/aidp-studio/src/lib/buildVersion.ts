@@ -1,4 +1,4 @@
-import { apiGet } from '../api/client'
+import { apiGet } from '../api/http'
 
 export const BUILD_VERSION = __APP_VERSION__
 const TRIED_KEY = 'aidp-studio.reload-for'

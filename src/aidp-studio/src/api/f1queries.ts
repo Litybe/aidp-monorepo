@@ -1,9 +1,10 @@
+import type { ProviderSettings } from './types/providers'
+import { f2Keys } from './f2Keys'
 import { keepPreviousData, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import { isNotFound } from './actions'
+import { ApiError, apiGet, isMissing, retryOptional } from './http'
 import { authFetch } from './auth'
 import { apiBase } from './base'
-import { ApiError } from './client'
 import type { HermesCronJob } from './generated/HermesCronJob'
 import type { SessionElement } from './generated/SessionElement'
 import type { LaunchDefaults } from './generated/LaunchDefaults'
@@ -11,7 +12,6 @@ import type { SessionActivity } from './generated/SessionActivity'
 import type { SessionCheckpointsResponse } from './generated/SessionCheckpointsResponse'
 import type { SessionFileList } from './generated/SessionFileList'
 import type { SessionGit } from './generated/SessionGit'
-import { apiGet } from './client'
 import { countInbox, inboxQuery, queryKeys } from './queries'
 
 export { inboxQuery }
@@ -67,7 +67,7 @@ export function useTicket(key: string) {
   return useQuery({
     queryKey: f1Keys.ticket(key),
     queryFn: ({ signal }) => apiGet<TicketDetail>(`/tickets/${encodeURIComponent(key)}`, signal),
-    retry: (failures, error) => !isNotFound(error) && failures < 2,
+    retry: (failures, error) => !isMissing(error) && failures < 2,
   })
 }
 
@@ -75,7 +75,7 @@ export function useFlow(key: string) {
   return useQuery({
     queryKey: queryKeys.flow(key),
     queryFn: ({ signal }) => apiGet<FlowRun>(`/flows/${encodeURIComponent(key)}`, signal),
-    retry: (failures, error) => !isNotFound(error) && failures < 2,
+    retry: (failures, error) => !isMissing(error) && failures < 2,
   })
 }
 
@@ -301,7 +301,7 @@ export function useTicketCost(key: string) {
       try {
         return await apiGet<TicketCost>(`/tickets/${encodeURIComponent(key)}/cost`, signal)
       } catch (error) {
-        if (isNotFound(error)) markCostMissing(client)
+        if (isMissing(error)) markCostMissing(client)
         throw error
       }
     },
@@ -334,7 +334,7 @@ export function useTicketCostMap<T>(select: (costs: TicketCosts) => T) {
       try {
         return await apiGet<TicketCosts>('/tickets/costs', signal)
       } catch (error) {
-        if (!isNotFound(error)) throw error
+        if (!isMissing(error)) throw error
         client.setQueryData(COSTS_MISSING, true)
         return NO_COSTS
       }
@@ -395,22 +395,16 @@ export function useInboxTotal(): number {
   return (entries ?? 0) + (blocked ?? 0)
 }
 
-export interface ProviderOption {
-  id: string
-  runner: string | null
-  models: Record<string, string>
-  found: boolean
-  sessionPickable: boolean
-  cooldownUntil: string | null
-  unavailableReason: string | null
-}
+/** A `409` (config file unreadable) will not change by retrying; a `404` is an older daemon. */
+const retryProviders = (failures: number, error: unknown): boolean =>
+  !(error instanceof ApiError && error.status === 409) && retryOptional(failures, error)
 
-/** Providers the daemon can launch (`GET /settings/providers`). */
+/** `GET /api/settings/providers`: providers, routing matrix and the default provider. */
 export function useProviders() {
   return useQuery({
-    queryKey: ['settings', 'providers'] as const,
-    queryFn: ({ signal }) => apiGet<{ default?: string; tiers?: string[]; providers: ProviderOption[] }>('/settings/providers', signal),
-    ...NO_RETRY,
+    queryKey: f2Keys.settings('providers'),
+    queryFn: ({ signal }) => apiGet<ProviderSettings>('/settings/providers', signal),
+    retry: retryProviders,
   })
 }
 

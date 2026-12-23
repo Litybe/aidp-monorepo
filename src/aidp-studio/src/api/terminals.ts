@@ -2,8 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { authFetch } from './auth'
 import { apiBase } from './base'
-import { ApiError, apiGet } from './client'
-import { apiSend } from './send'
+import { ApiError, apiGet, apiSend } from './http'
 
 export interface DaemonTerminal {
   id: string

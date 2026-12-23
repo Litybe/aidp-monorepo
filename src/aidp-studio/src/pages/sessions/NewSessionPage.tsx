@@ -3,10 +3,10 @@ import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
+import { apiSend } from '../../api/http'
 import { routes } from '../../api/actions'
 import { f1Keys, useFolderCommands, useGitBranches, useGithubRepos, useLaunchDefaults, useProviders } from '../../api/f1queries'
 import { queryKeys, useProjects, useProviderQuotas } from '../../api/queries'
-import { apiSend } from '../../api/send'
 import type { Project } from '../../api/types'
 import { BrowseButton } from '../../components/BrowseButton'
 import { useCurrentProject } from '../../components/ProjectSelector'
@@ -175,7 +175,6 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
       } catch {
         // Blocked storage: the next launch starts from the defaults.
       }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects })
       void queryClient.invalidateQueries({ queryKey: f1Keys.githubRepos })
       openSessionInWorkspace(id)
