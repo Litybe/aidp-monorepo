@@ -74,7 +74,6 @@ pub(crate) struct FakeAidp {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum GitMode {
     Fake,
-    Real,
 }
 
 struct Finished {

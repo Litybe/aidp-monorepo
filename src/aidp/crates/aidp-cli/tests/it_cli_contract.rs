@@ -174,6 +174,7 @@ fn an_invalid_track_is_refused_before_any_write_and_a_valid_one_is_stored() {
     let ws = workspace();
     let vault = ws.child("fresh-vault");
     fs::create_dir_all(&vault).expect("create vault");
+    common::bind_child_state(&ws, &vault);
     let new_ticket = |track: &str| {
         aidp(&ws)
             .args(["ticket", "new", "--vault"])

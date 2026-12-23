@@ -10,6 +10,24 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output};
 use std::sync::Arc;
 
+/// Gives the process the current directory a child would have had; restores it on drop.
+/// Only used under the [`EnvGuard`] lock, which serializes the calls.
+struct CurrentDir(PathBuf);
+
+impl CurrentDir {
+    fn enter(directory: &Path) -> std::io::Result<Self> {
+        let previous = std::env::current_dir()?;
+        std::env::set_current_dir(directory)?;
+        Ok(Self(previous))
+    }
+}
+
+impl Drop for CurrentDir {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir(&self.0);
+    }
+}
+
 /// In-process replacement for `assert_cmd::Command` calling `aidp_cli::execute_embedded_with`.
 pub struct AidpCall {
     args: Vec<String>,
@@ -115,6 +133,7 @@ impl AidpCall {
             .map(|(k, v)| (k.as_str(), v.as_deref()))
             .collect();
         let _env = EnvGuard::with(&pairs);
+        let _cwd = self.cwd.as_deref().map(CurrentDir::enter).transpose()?;
         let home = self
             .envs
             .get("HOME")
@@ -244,6 +263,7 @@ pub fn aidp(ws: &TempWorkspace) -> AidpCall {
     // Build the in-process call
     let mut cmd = AidpCall::new();
     cmd.current_dir(ws.path());
+    cmd.git(Box::new(aidp_testkit::FakeGit::new()));
     for name in aidp_testkit::hermetic::inherited_aidp_variables() {
         cmd.env_remove(name);
     }

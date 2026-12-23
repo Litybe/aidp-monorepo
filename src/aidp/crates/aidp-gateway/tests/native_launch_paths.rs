@@ -30,7 +30,7 @@ use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
 use aidp_gateway::worktrees::worktree_path;
 use aidp_provider_claude::claude_provider::CLAUDE_PROVIDER_ID;
-use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, HeldAgentRunner, TempWorkspace};
 use aidp_tickets::lifecycle::{self, PrState};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
@@ -175,7 +175,7 @@ fn build_stack(tag: &str) -> Stack {
     let project = projects.add(workspace.to_str().unwrap());
     let bus = Arc::new(Bus::new());
     let provider = McpRecordingProvider::new(ScriptedProvider::new(None, |_| Behaviour::ok()));
-    let runner: Arc<dyn ProcessRunner> = git;
+    let runner: Arc<dyn ProcessRunner> = Arc::new(HeldAgentRunner::new(FakeGit::clone(&git)));
     let config = ProvidersConfig {
         default: Some(PROVIDER_ID.to_string()),
         entries: BTreeMap::from([(PROVIDER_ID.to_string(), ProviderEntry::default())]),

@@ -172,12 +172,12 @@ impl Git for FakeGit {
         if let Ok(names) = self.run(workspace, &["diff", "--name-only", base, "--"]) {
             paths.extend(names.lines().map(str::to_string));
         }
-        if let Ok(status) = self.run(
-            workspace,
-            &["status", "--porcelain", "--untracked-files=all"],
-        ) {
+        let status = ["status", "--porcelain", "--untracked-files=all"].map(String::from);
+        let status = self.execute(workspace, &status);
+        if status.code == 0 {
             paths.extend(
                 status
+                    .stdout
                     .lines()
                     .filter_map(|line| line.get(3..))
                     .map(str::to_string),
