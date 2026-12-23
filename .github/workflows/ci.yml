@@ -180,11 +180,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      # `npx` does not find the program it just installed on this PC.
-      - name: duplicates
-        run: |
-          npm install --no-save --prefix "$RUNNER_TEMP/jscpd" jscpd@4.0.5
-          node "$RUNNER_TEMP/jscpd/node_modules/jscpd/bin/jscpd" src
+      - run: npx --yes jscpd@4.0.5 src
       - name: studio
         if: steps.f.outputs.studio == 'true'
         working-directory: src/aidp-studio
