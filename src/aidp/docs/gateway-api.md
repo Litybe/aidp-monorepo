@@ -2250,6 +2250,11 @@ the daemon drops that PR's cache entry and publishes `pr.status` with payload
 `{"repo": "owner/name", "number": 123}`. This happens whether or not an automation matches the hook
 id. Automation handling of the delivery is unchanged.
 
+Every authenticated delivery with that header is also published as `github.<event>`, with payload
+`{event, action, repo, pr, title, conclusion, sender, url, projectId, projectName, relevant}`. Event
+automations can listen to it, and the Studio shows « CI terminée » from `github.check_suite` and
+`github.status`.
+
 A `status` delivery names a commit, not a PR: the daemon invalidates every cached PR of the
 repository whose head sha matches and emits one `pr.status` per invalidated PR.
 

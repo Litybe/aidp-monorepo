@@ -103,6 +103,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             {
                 app.pr_status.invalidate_by_sha(&app.bus, &repo, &sha);
             }
+            if !creds.github_event.is_empty() {
+                app.automations.handle_github(creds.github_event, &body);
+            }
             match app.automations.handle_webhook(id, body) {
                 Ok(r) => Reply::Json(
                     STATUS_OK,
