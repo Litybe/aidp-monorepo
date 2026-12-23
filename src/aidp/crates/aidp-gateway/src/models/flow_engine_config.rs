@@ -1,4 +1,4 @@
-use crate::flows::DEFAULT_FLOW;
+use crate::models::constants::ticket_flow::DEFAULT_FLOW;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 

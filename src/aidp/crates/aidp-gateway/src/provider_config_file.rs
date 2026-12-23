@@ -8,8 +8,7 @@ use aidp_agents::ProvidersConfig;
 use serde_json::Value;
 
 use crate::models::constants::provider_settings::{BACKUP_SUFFIX, MESSAGE_NO_HOME};
-use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
-use crate::settings_routes::read_text;
+use crate::models::enums::{ApiStatus, ProviderSettingsFailure, SettingsFailure};
 
 const EMPTY_DOCUMENT: &str = "{}";
 const TMP_SUFFIX: &str = ".tmp";
@@ -28,6 +27,19 @@ pub fn config_file() -> Option<PathBuf> {
 /// [`config_file`], or the failure of a write that has nowhere to go.
 pub fn require_config_file() -> Result<PathBuf, Failure> {
     config_file().ok_or_else(|| Failure::Api(ApiStatus::Config, MESSAGE_NO_HOME.to_string()))
+}
+
+/// The text of `file`, `fallback` when it does not exist; `409` when it is not text.
+pub fn read_text(file: &Path, fallback: &str) -> Result<String, SettingsFailure> {
+    match aidp_state::read_text_file(file) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(fallback.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(SettingsFailure::Api(
+            ApiStatus::Conflict,
+            format!("{} cannot be edited: {error}", file.display()),
+        )),
+        Err(error) => Err(SettingsFailure::Api(ApiStatus::Io, error.to_string())),
+    }
 }
 
 /// The file as a JSON object; a missing file is an empty one, an unreadable one a `409`.

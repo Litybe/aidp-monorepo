@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::models::enums::agent_executor::AgentExecutor;
-use crate::sessions::Origin;
+use crate::models::Origin;
 
 /// What it takes to start a native run, and the body of `POST /api/runs`, where `origin`, `ticket`
 /// and `agent_executor` are the daemon's to set.
@@ -41,7 +41,7 @@ pub struct StartNativeRun {
     pub provider_by_role: BTreeMap<String, String>,
     #[serde(default)]
     pub autonomous: bool,
-    /// Every stage session is headless, see [`crate::sessions::StartRequest::headless`].
+    /// Every stage session is headless, see [`crate::models::StartRequest::headless`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub headless: bool,
     /// Stages whose gate is crossed without asking; `*` means every gate.

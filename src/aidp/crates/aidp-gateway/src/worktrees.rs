@@ -20,6 +20,7 @@ use crate::models::worktree_create_request::WorktreeCreateRequest;
 use crate::models::worktree_create_response::WorktreeCreateResponse;
 pub use crate::models::Workspace;
 use crate::models::WorkspaceRequest;
+pub(crate) use crate::paths::normalize_path;
 
 /// Directory name of a ticket's worktree under its ticket folder.
 pub const WORKTREE_DIR: &str = ".worktree";
@@ -62,7 +63,6 @@ const GIT_SLUG: &str = "git";
 const IO_SLUG: &str = "io";
 const INVALID_KEY_SLUG: &str = "invalid-key";
 const NO_DEFAULT_BRANCH_MESSAGE: &str = "no default branch found on origin";
-const BACKSLASH: char = '\\';
 const SLASH_STR: &str = "/";
 const SLASH: char = '/';
 const GIT_WORKTREE: &str = "worktree";
@@ -231,19 +231,6 @@ pub fn ticket_path_request(
 /// Branch a ticket works on.
 pub fn branch_for(key: &str) -> String {
     format!("{BRANCH_PREFIX}{key}")
-}
-
-/// Canonical form when the path exists, separators unified, lowercased on Windows.
-pub(crate) fn normalize_path(path: &Path) -> String {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let unified =
-        aidp_state::plain_path_str(&resolved.to_string_lossy()).replace(BACKSLASH, SLASH_STR);
-    let trimmed = unified.trim_end_matches(SLASH).to_string();
-    if cfg!(windows) {
-        trimmed.to_lowercase()
-    } else {
-        trimmed
-    }
 }
 
 /// Parse `git worktree list --porcelain`.

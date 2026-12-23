@@ -16,3 +16,5 @@ pub const REPLY_ERROR_KEY: &str = "error";
 pub const REPLY_CODE_KEY: &str = "code";
 /// Body key carrying a PR comment failure after an accepted rejection.
 pub const FIELD_COMMENT_ERROR: &str = "commentError";
+/// Flow started when the request names none.
+pub const DEFAULT_FLOW: &str = "perso-delivery";

@@ -17,8 +17,8 @@ pub mod state;
 pub mod task_isolation;
 
 use crate::bus::Bus;
-use crate::flows::lock::WorkspaceLock;
-use crate::flows::registry::BudgetGuard;
+use crate::models::budget_guard::BudgetGuard;
+use crate::models::workspace_lock::WorkspaceLock;
 use crate::model_service::ModelService;
 use crate::models::agent_claim::AgentClaim;
 use crate::models::agent_claim_request::AgentClaimRequest;

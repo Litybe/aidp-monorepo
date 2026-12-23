@@ -54,7 +54,7 @@ fn every_pull_request_document_is_reported_when_unreadable() {
     for file in expected {
         std::fs::write(workspace.path().join(file), CORRUPT_DOCUMENT).unwrap();
     }
-    let reported: Vec<String> = crate::store::unreadable_documents(workspace.path())
+    let reported: Vec<String> = crate::unreadable_documents::unreadable_documents(workspace.path())
         .into_iter()
         .map(|document| document.file)
         .collect();
