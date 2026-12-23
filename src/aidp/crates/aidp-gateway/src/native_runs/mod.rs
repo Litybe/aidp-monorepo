@@ -34,7 +34,6 @@ use crate::models::constants::pr_workspace_holder::HOLDER_THREAD_SUFFIX;
 use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::native_reason::NativeReason;
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::{InboxAction, InboxKind, RunMachineEvent};
 use crate::models::native_run_start::StartNativeRun;
@@ -50,6 +49,7 @@ use aidp_core::clock::SystemClock;
 use aidp_core::cost::PriceTable;
 use aidp_core::git::{Git, GitCli};
 use aidp_core::id::SystemIdGen;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_state::RunPorts;
 use aidp_core::models::run_summary::RunSummary;
@@ -650,10 +650,7 @@ impl NativeRunManager {
         loop {
             let view = self.get(run_id)?;
             let busy = self.deps.lock.is_busy(&run_lock_key(run_id));
-            let settled = !matches!(
-                view.status,
-                NativeRunStatus::Pending | NativeRunStatus::Running
-            );
+            let settled = !matches!(view.status, RunStatus::Pending | RunStatus::Running);
             if (settled && !busy) || started.elapsed() > timeout {
                 return Some(view);
             }
@@ -685,7 +682,7 @@ impl NativeRunManager {
             );
             if let Err(error) = exec.cancel_idle() {
                 return match live.store.status() {
-                    NativeRunStatus::Cancelled => Ok(()),
+                    RunStatus::Cancelled => Ok(()),
                     status if status.is_terminal() => {
                         Err(conflict(format!("run {run_id} already ended")))
                     }
@@ -822,7 +819,7 @@ impl NativeRunManager {
 
     /// Paused and idle: a sibling stage still executing blocks the change before it touches a row.
     fn require_paused(&self, live: &LiveRun, run_id: &str) -> anyhow::Result<()> {
-        if live.store.status() != NativeRunStatus::Paused {
+        if live.store.status() != RunStatus::Paused {
             return Err(conflict(format!("run {run_id} is not paused")));
         }
         if self.deps.lock.is_busy(&run_lock_key(run_id)) {

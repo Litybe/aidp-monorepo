@@ -77,7 +77,7 @@ fn with_run(mut snapshot: DoctorFlowSnapshot, step: &str, run_id: &str) -> Docto
     snapshot
 }
 
-fn run(run_id: &str, template: &str, status: NativeRunStatus) -> NativeRunView {
+fn run(run_id: &str, template: &str, status: RunStatus) -> NativeRunView {
     NativeRunView {
         run_id: run_id.to_string(),
         template_id: template.to_string(),
@@ -202,7 +202,7 @@ fn a_paused_run_of_a_flow_step_shares_the_flow_incident() {
         IMPLEMENT,
         RUN_ID,
     );
-    let paused = run(RUN_ID, UNITY_TEMPLATE, NativeRunStatus::Paused);
+    let paused = run(RUN_ID, UNITY_TEMPLATE, RunStatus::Paused);
     let found = detect_with(&[snapshot], &[paused], DoctorLiveRun::Running);
     assert_eq!(found.len(), 1, "one incident per ticket and cause");
     assert_eq!(found[0].trigger, DoctorTrigger::FlowFailed);
@@ -220,7 +220,7 @@ fn a_paused_run_is_an_incident_on_its_step() {
         IMPLEMENT,
         RUN_ID,
     );
-    let paused = run(RUN_ID, UNITY_TEMPLATE, NativeRunStatus::Paused);
+    let paused = run(RUN_ID, UNITY_TEMPLATE, RunStatus::Paused);
     let found = detect_with(&[snapshot], &[paused], DoctorLiveRun::Running);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].trigger, DoctorTrigger::RunPaused);
@@ -229,7 +229,7 @@ fn a_paused_run_is_an_incident_on_its_step() {
 
 #[test]
 fn a_paused_run_outside_any_flow_is_filed_under_its_ticket() {
-    let paused = run(OTHER_RUN_ID, UNITY_TEMPLATE, NativeRunStatus::Paused);
+    let paused = run(OTHER_RUN_ID, UNITY_TEMPLATE, RunStatus::Paused);
     let found = detect_with(&[], &[paused], DoctorLiveRun::Running);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].id, run_incident_id(TICKET, OTHER_RUN_ID));
@@ -238,7 +238,7 @@ fn a_paused_run_outside_any_flow_is_filed_under_its_ticket() {
 
 #[test]
 fn a_paused_investigation_never_opens_an_incident() {
-    let paused = run(OTHER_RUN_ID, DOCTOR_TEMPLATE, NativeRunStatus::Paused);
+    let paused = run(OTHER_RUN_ID, DOCTOR_TEMPLATE, RunStatus::Paused);
     assert!(detect_with(&[], &[paused], DoctorLiveRun::Running).is_empty());
 }
 
@@ -375,7 +375,7 @@ fn paused_flow_step(status: FlowStatus) -> DoctorFlowSnapshot {
 }
 
 fn run_started(run_id: &str, template: &str, started: &str) -> NativeRunView {
-    let mut view = run(run_id, template, NativeRunStatus::Paused);
+    let mut view = run(run_id, template, RunStatus::Paused);
     view.started_at = started.to_string();
     view.ended_at = Some(started.to_string());
     view
@@ -385,7 +385,7 @@ fn run_started(run_id: &str, template: &str, started: &str) -> NativeRunView {
 fn a_paused_run_of_a_flow_that_is_over_is_not_an_incident() {
     for status in [FlowStatus::Done, FlowStatus::Aborted] {
         let snapshot = paused_flow_step(status);
-        let paused = run(RUN_ID, UNITY_TEMPLATE, NativeRunStatus::Paused);
+        let paused = run(RUN_ID, UNITY_TEMPLATE, RunStatus::Paused);
         assert!(
             detect_with(&[snapshot], &[paused], DoctorLiveRun::Running).is_empty(),
             "{status:?}"
@@ -402,14 +402,14 @@ fn a_paused_run_that_is_no_longer_the_current_step_is_not_an_incident() {
         .state
         .steps
         .insert(MERGE.to_string(), row(StepStatus::Running, None, JUST_NOW));
-    let paused = run(RUN_ID, UNITY_TEMPLATE, NativeRunStatus::Paused);
+    let paused = run(RUN_ID, UNITY_TEMPLATE, RunStatus::Paused);
     assert!(detect_with(&[snapshot], &[paused], DoctorLiveRun::Running).is_empty());
 }
 
 #[test]
 fn a_paused_run_of_the_current_step_of_a_live_flow_is_a_live_incident() {
     let snapshot = paused_flow_step(FlowStatus::Running);
-    let paused = run(RUN_ID, UNITY_TEMPLATE, NativeRunStatus::Paused);
+    let paused = run(RUN_ID, UNITY_TEMPLATE, RunStatus::Paused);
     let found = detect_with(&[snapshot], &[paused], DoctorLiveRun::Running);
     assert_eq!(found.len(), 1);
     assert!(found[0].live);
@@ -517,7 +517,7 @@ fn an_ended_run_is_stuck_only_after_the_grace_and_several_ticks() {
 
 #[test]
 fn an_art_run_stopped_on_art_findings_is_not_an_incident() {
-    let mut paused = run(OTHER_RUN_ID, ART_TEMPLATE, NativeRunStatus::Paused);
+    let mut paused = run(OTHER_RUN_ID, ART_TEMPLATE, RunStatus::Paused);
     paused.reason = Some(ART_FINDINGS.to_string());
     paused.started_at = JUST_NOW.to_string();
     paused.ended_at = Some(JUST_NOW.to_string());
@@ -526,7 +526,7 @@ fn an_art_run_stopped_on_art_findings_is_not_an_incident() {
 
 #[test]
 fn an_art_run_stopped_on_a_passing_fault_is_an_incident() {
-    let mut paused = run(OTHER_RUN_ID, ART_TEMPLATE, NativeRunStatus::Paused);
+    let mut paused = run(OTHER_RUN_ID, ART_TEMPLATE, RunStatus::Paused);
     paused.reason = Some("MCP server pixellab: CONNECT_TIMEOUT".to_string());
     paused.started_at = JUST_NOW.to_string();
     paused.ended_at = Some(JUST_NOW.to_string());
@@ -548,7 +548,7 @@ fn a_flow_failed_on_art_findings_is_not_an_incident() {
         IMPLEMENT,
         RUN_ID,
     );
-    let mut paused = run(RUN_ID, ART_TEMPLATE, NativeRunStatus::Paused);
+    let mut paused = run(RUN_ID, ART_TEMPLATE, RunStatus::Paused);
     paused.reason = Some(ART_FINDINGS.to_string());
     assert!(detect_with(&[snapshot], &[paused], DoctorLiveRun::Running).is_empty());
 }

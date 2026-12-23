@@ -10,13 +10,13 @@ use super::native_runs::fake_provider::{
     Behaviour, Call, ScriptedProvider, BLOCKING_SIGNAL, PROVIDER_ID,
 };
 use aidp_agents::ProvidersConfig;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::enums::ItemFailurePolicy;
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_core::run;
 use aidp_core::workflow_emit;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
-use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::models::native_run_view::NativeRunView;
@@ -296,10 +296,7 @@ impl Harness {
             if !live.is_empty() {
                 observation.snapshots.insert(live);
             }
-            let settled = !matches!(
-                view.status,
-                NativeRunStatus::Pending | NativeRunStatus::Running
-            );
+            let settled = !matches!(view.status, RunStatus::Pending | RunStatus::Running);
             if settled || Instant::now() > deadline {
                 break;
             }
@@ -406,7 +403,7 @@ fn describe(view: &NativeRunView) -> String {
 }
 
 fn assert_done(view: &NativeRunView) {
-    assert_eq!(view.status, NativeRunStatus::Done, "{}", describe(view));
+    assert_eq!(view.status, RunStatus::Done, "{}", describe(view));
 }
 
 fn assert_row(view: &NativeRunView, name: &str, expected: NativeStageStatus) {
@@ -535,7 +532,7 @@ fn on_item_failure_pause_stops_the_run_after_the_running_tasks() {
         &template(SEQUENTIAL_CAP, STAGE_MAX, ItemFailurePolicy::Pause),
     );
 
-    assert_eq!(view.status, NativeRunStatus::Paused, "{}", describe(&view));
+    assert_eq!(view.status, RunStatus::Paused, "{}", describe(&view));
     let reason = view.reason.clone().unwrap_or_default();
     assert!(reason.contains(FAILED_PAUSE_REASON), "reason: {reason}");
     assert_row(

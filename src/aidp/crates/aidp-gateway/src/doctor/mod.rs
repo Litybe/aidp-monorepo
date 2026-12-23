@@ -34,7 +34,6 @@ use crate::models::constants::doctor::{
     TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
 };
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::{
     DoctorAction, DoctorActionResult, DoctorCategory, DoctorIncidentStatus, DoctorLiveRun,
     DoctorTrigger, FlowExecutorMode,
@@ -46,6 +45,7 @@ use crate::models::{
     DoctorPrLag, DoctorSharedPattern,
 };
 use crate::shutdown::Shutdown;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_flows::ActionOutcome;
 use aidp_tickets::config::DoctorConfig;
 use aidp_tickets::models::constants::github::DEFAULT_KEY_PREFIX;
@@ -1003,8 +1003,8 @@ impl Doctor {
             return;
         };
         match view.status {
-            NativeRunStatus::Pending | NativeRunStatus::Running | NativeRunStatus::WaitingGate => {}
-            NativeRunStatus::Done => self.conclude(incident, &view),
+            RunStatus::Pending | RunStatus::Running | RunStatus::WaitingGate => {}
+            RunStatus::Done => self.conclude(incident, &view),
             other => self.close(
                 &id,
                 DoctorIncidentStatus::InvestigationFailed,
@@ -1307,9 +1307,7 @@ fn parent_key_of(store: &TicketStore, key: &str) -> Option<String> {
 
 fn live_of_view(view: &NativeRunView) -> DoctorLiveRun {
     match view.status {
-        NativeRunStatus::Pending | NativeRunStatus::Running | NativeRunStatus::WaitingGate => {
-            DoctorLiveRun::Running
-        }
+        RunStatus::Pending | RunStatus::Running | RunStatus::WaitingGate => DoctorLiveRun::Running,
         _ => DoctorLiveRun::Ended(view.ended_at.clone()),
     }
 }

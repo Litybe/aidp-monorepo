@@ -13,7 +13,6 @@ use super::{
 use crate::models::constants::plan_task_prompt::SERIALIZED_HEADING;
 use crate::models::enums::apply_verdict::ApplyVerdict;
 use crate::models::enums::native_reason::NativeReason;
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::session_outcome::SessionOutcome;
 use crate::models::enums::RunMachineEvent;
@@ -30,6 +29,7 @@ use aidp_core::exec_plan::{
 };
 use aidp_core::expr;
 use aidp_core::findings::{self, MergeInput};
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::enums::{AgentRole, ItemFailurePolicy};
 use aidp_core::pipeline::{self, Pipeline, Settings};
 use aidp_core::plan::{self, Schedule, ScheduledTask, Serialization, TaskStatus};
@@ -284,10 +284,10 @@ fn task_label(spec: &StageSpec, task_id: &str, alone: bool) -> String {
 }
 
 /// Maps the status a task session ended with to a task outcome.
-fn outcome_of(status: NativeRunStatus, tokens: Option<u64>) -> TaskOutcome {
+fn outcome_of(status: RunStatus, tokens: Option<u64>) -> TaskOutcome {
     let outcome = match status {
-        NativeRunStatus::Running => TaskOutcome::succeeded(tokens, Vec::new()),
-        NativeRunStatus::Cancelled => TaskOutcome::cancelled(),
+        RunStatus::Running => TaskOutcome::succeeded(tokens, Vec::new()),
+        RunStatus::Cancelled => TaskOutcome::cancelled(),
         _ => TaskOutcome {
             reason: None,
             ..TaskOutcome::failed(NativeReason::TaskFailed)
@@ -391,7 +391,7 @@ pub fn flag_overlaps(
             continue;
         };
         outcome.status = TaskStatus::Failed;
-        outcome.run_status = NativeRunStatus::Paused;
+        outcome.run_status = RunStatus::Paused;
         outcome.reason = Some(NativeReason::OverlappingWrites);
         for path in paths {
             if !outcome.violations.contains(&path) {
@@ -465,7 +465,7 @@ fn verify_task_scope(
         return Ok(());
     }
     outcome.status = TaskStatus::Failed;
-    outcome.run_status = NativeRunStatus::Paused;
+    outcome.run_status = RunStatus::Paused;
     outcome.reason = Some(NativeReason::WroteOutsideFiles);
     outcome.violations = verdict.violations;
     Ok(())
@@ -554,7 +554,7 @@ impl RunExec {
     }
 
     /// Runs until the run is done, paused, waiting for a gate, failed or cancelled.
-    pub fn run(&self) -> NativeRunStatus {
+    pub fn run(&self) -> RunStatus {
         if self.control.is_suspended() {
             return self.store.status();
         }
@@ -578,7 +578,7 @@ impl RunExec {
                 if let Err(persist) = self.store.transition(RunMachineEvent::Failed, Some(reason)) {
                     warn!(%persist, "run failure not persisted");
                 }
-                NativeRunStatus::Failed
+                RunStatus::Failed
             }
         };
         self.log_failure(status);
@@ -599,8 +599,8 @@ impl RunExec {
     }
 
     /// Logs the real reason of a run that failed or paused, with its stage and session.
-    fn log_failure(&self, status: NativeRunStatus) {
-        if !matches!(status, NativeRunStatus::Failed | NativeRunStatus::Paused) {
+    fn log_failure(&self, status: RunStatus) {
+        if !matches!(status, RunStatus::Failed | RunStatus::Paused) {
             return;
         }
         let view = self.store.view();
@@ -637,13 +637,13 @@ impl RunExec {
         );
     }
 
-    fn finish(&self, status: NativeRunStatus) {
-        if status == NativeRunStatus::Done {
+    fn finish(&self, status: RunStatus) {
+        if status == RunStatus::Done {
             if let Err(error) = self.store.transition(RunMachineEvent::Finished, None) {
                 warn!(%error, "run completion not persisted");
             }
         }
-        if status == NativeRunStatus::Cancelled {
+        if status == RunStatus::Cancelled {
             if let Err(error) = self.finalize_cancel() {
                 warn!(%error, "cancellation not persisted");
             }
@@ -682,7 +682,7 @@ impl RunExec {
     }
 
     /// Compiles the plan pass by pass until it runs out of steps.
-    fn drive(&self) -> anyhow::Result<NativeRunStatus> {
+    fn drive(&self) -> anyhow::Result<RunStatus> {
         for _ in 0..MAX_COMPILE_PASSES {
             let plan = compile_exec_plan(&self.pipe, &self.store.state(), &DiskPlanSource)?;
             let mut steps = plan.steps.clone();
@@ -690,17 +690,17 @@ impl RunExec {
                 steps.pop();
             }
             let status = self.exec_steps(&steps)?;
-            if status != NativeRunStatus::Running {
+            if status != RunStatus::Running {
                 return Ok(status);
             }
             match plan.end {
-                None => return Ok(NativeRunStatus::Done),
+                None => return Ok(RunStatus::Done),
                 Some(PassEnd::AwaitingPlan {
                     stage, plan_path, ..
                 }) => {
                     if !Path::new(&plan_path).is_file() {
                         return self.halt(
-                            NativeRunStatus::Paused,
+                            RunStatus::Paused,
                             format!(
                                 "`{stage}` needs {plan_path}, which its producer did not write"
                             ),
@@ -713,14 +713,14 @@ impl RunExec {
             }
         }
         self.halt(
-            NativeRunStatus::Failed,
+            RunStatus::Failed,
             "the execution plan did not settle".to_string(),
         )
     }
 
-    fn halt(&self, status: NativeRunStatus, reason: String) -> anyhow::Result<NativeRunStatus> {
+    fn halt(&self, status: RunStatus, reason: String) -> anyhow::Result<RunStatus> {
         let event = match status {
-            NativeRunStatus::Failed => RunMachineEvent::Failed,
+            RunStatus::Failed => RunMachineEvent::Failed,
             _ => RunMachineEvent::Halted,
         };
         self.store.transition(event, Some(reason))?;
@@ -728,10 +728,10 @@ impl RunExec {
     }
 
     /// Runs `steps` in order. `Running` means every step went through; any other status stops the walk.
-    fn exec_steps(&self, steps: &[Step]) -> anyhow::Result<NativeRunStatus> {
+    fn exec_steps(&self, steps: &[Step]) -> anyhow::Result<RunStatus> {
         for step in steps {
             if self.control.is_cancelled() {
-                return Ok(NativeRunStatus::Cancelled);
+                return Ok(RunStatus::Cancelled);
             }
             let status = match step {
                 Step::Stage(spec) => self.exec_stage(spec, false)?,
@@ -770,17 +770,17 @@ impl RunExec {
                     merge_hint,
                     ..
                 } => self.exec_plan_tasks(stage, plan_path, *max, kinds, merge_hint.as_deref())?,
-                Step::CompositeBoundary { .. } => NativeRunStatus::Running,
+                Step::CompositeBoundary { .. } => RunStatus::Running,
                 Step::Skipped { stage, reason } => {
                     self.skip_static(stage, reason)?;
-                    NativeRunStatus::Running
+                    RunStatus::Running
                 }
             };
-            if status != NativeRunStatus::Running {
+            if status != RunStatus::Running {
                 return Ok(status);
             }
         }
-        Ok(NativeRunStatus::Running)
+        Ok(RunStatus::Running)
     }
 
     fn skip_static(&self, stage: &str, reason: &SkipReason) -> anyhow::Result<()> {
@@ -792,22 +792,19 @@ impl RunExec {
     }
 
     /// `Some(status)` when the row needs no execution: `Running` for done or skipped, else the halt.
-    fn already_settled(&self, name: &str) -> anyhow::Result<Option<NativeRunStatus>> {
+    fn already_settled(&self, name: &str) -> anyhow::Result<Option<RunStatus>> {
         let Some(row) = self.store.row(name) else {
             return Ok(None);
         };
         match row.status {
-            NativeStageStatus::Done | NativeStageStatus::Skipped => {
-                Ok(Some(NativeRunStatus::Running))
-            }
+            NativeStageStatus::Done | NativeStageStatus::Skipped => Ok(Some(RunStatus::Running)),
             NativeStageStatus::Failed => {
                 let reason = row.reason.unwrap_or_default();
-                Ok(Some(self.halt(
-                    NativeRunStatus::Paused,
-                    format!("{name}: {reason}"),
-                )?))
+                Ok(Some(
+                    self.halt(RunStatus::Paused, format!("{name}: {reason}"))?,
+                ))
             }
-            NativeStageStatus::Cancelled => Ok(Some(NativeRunStatus::Cancelled)),
+            NativeStageStatus::Cancelled => Ok(Some(RunStatus::Cancelled)),
             NativeStageStatus::Pending | NativeStageStatus::Running => Ok(None),
         }
     }
@@ -829,7 +826,7 @@ impl RunExec {
     }
 
     /// Waits at the stage gate. `Some(status)` stops the walk (cancelled while waiting).
-    fn cross_gate(&self, spec: &StageSpec) -> anyhow::Result<Option<NativeRunStatus>> {
+    fn cross_gate(&self, spec: &StageSpec) -> anyhow::Result<Option<RunStatus>> {
         let Some(gate) = &spec.gate else {
             return Ok(None);
         };
@@ -850,7 +847,7 @@ impl RunExec {
         self.emit(EVENT_RUN_WAITING_GATE, Some(&spec.name));
         loop {
             if self.control.is_cancelled() {
-                return Ok(Some(NativeRunStatus::Cancelled));
+                return Ok(Some(RunStatus::Cancelled));
             }
             if self.store.is_gate_approved(&spec.name) {
                 if let Err(error) = self.store.transition(RunMachineEvent::GateApproved, None) {
@@ -863,12 +860,12 @@ impl RunExec {
     }
 
     /// Runs one plain stage: condition, gate, session, reply, pause rules.
-    fn exec_stage(&self, spec: &StageSpec, parallel: bool) -> anyhow::Result<NativeRunStatus> {
+    fn exec_stage(&self, spec: &StageSpec, parallel: bool) -> anyhow::Result<RunStatus> {
         if let Some(status) = self.already_settled(&spec.name)? {
             return Ok(status);
         }
         if self.skipped_by_condition(spec)? {
-            return Ok(NativeRunStatus::Running);
+            return Ok(RunStatus::Running);
         }
         if let Some(status) = self.cross_gate(spec)? {
             return Ok(status);
@@ -901,7 +898,7 @@ impl RunExec {
     }
 
     /// Records the outcome of a stage session and applies the pause rules.
-    fn conclude(&self, spec: &StageSpec, run: SessionRun) -> anyhow::Result<NativeRunStatus> {
+    fn conclude(&self, spec: &StageSpec, run: SessionRun) -> anyhow::Result<RunStatus> {
         let name = spec.name.as_str();
         if !matches!(run.outcome, SessionOutcome::Completed(_)) {
             if let Some(usage) = &run.usage {
@@ -912,7 +909,7 @@ impl RunExec {
             SessionOutcome::Cancelled => {
                 self.store
                     .cancel_row(name, NativeReason::Cancelled.as_str())?;
-                return Ok(NativeRunStatus::Cancelled);
+                return Ok(RunStatus::Cancelled);
             }
             SessionOutcome::Failed(reason) => return self.fail_stage(name, &reason),
             SessionOutcome::Completed(envelope) => envelope,
@@ -931,13 +928,13 @@ impl RunExec {
             return self.fail_stage(name, &reason);
         }
         self.emit(EVENT_RUN_STAGE_CHANGED, Some(name));
-        Ok(NativeRunStatus::Running)
+        Ok(RunStatus::Running)
     }
 
-    fn fail_stage(&self, name: &str, reason: &str) -> anyhow::Result<NativeRunStatus> {
+    fn fail_stage(&self, name: &str, reason: &str) -> anyhow::Result<RunStatus> {
         self.store.fail(name, reason)?;
         self.emit(EVENT_RUN_STAGE_CHANGED, Some(name));
-        self.halt(NativeRunStatus::Paused, format!("{name}: {reason}"))
+        self.halt(RunStatus::Paused, format!("{name}: {reason}"))
     }
 
     fn harness_gap(&self, spec: &StageSpec) -> Option<String> {
@@ -1012,11 +1009,11 @@ impl RunExec {
     }
 
     /// Runs adjacent independent stages, at most `max_parallel` at once.
-    fn exec_parallel(&self, stages: &[StageSpec]) -> anyhow::Result<NativeRunStatus> {
+    fn exec_parallel(&self, stages: &[StageSpec]) -> anyhow::Result<RunStatus> {
         let cap = max_parallel(&self.pipe.settings);
-        let mut outcome = NativeRunStatus::Running;
+        let mut outcome = RunStatus::Running;
         for chunk in stages.chunks(cap) {
-            let results: Vec<anyhow::Result<NativeRunStatus>> = std::thread::scope(|scope| {
+            let results: Vec<anyhow::Result<RunStatus>> = std::thread::scope(|scope| {
                 let handles: Vec<_> = chunk
                     .iter()
                     .map(|spec| scope.spawn(move || self.exec_stage(spec, true)))
@@ -1032,11 +1029,11 @@ impl RunExec {
             });
             for result in results {
                 let status = result?;
-                if outcome == NativeRunStatus::Running {
+                if outcome == RunStatus::Running {
                     outcome = status;
                 }
             }
-            if outcome != NativeRunStatus::Running {
+            if outcome != RunStatus::Running {
                 break;
             }
         }
@@ -1054,9 +1051,9 @@ impl RunExec {
         max: u32,
         continue_when_exhausted: bool,
         body: &[Step],
-    ) -> anyhow::Result<NativeRunStatus> {
+    ) -> anyhow::Result<RunStatus> {
         if self.store.row_status(container) == Some(NativeStageStatus::Done) {
-            return Ok(NativeRunStatus::Running);
+            return Ok(RunStatus::Running);
         }
         let names = step_names(body);
         let mut iteration = self.store.loop_iteration(container);
@@ -1075,7 +1072,7 @@ impl RunExec {
             }
             resuming = false;
             let status = self.exec_steps(body)?;
-            if status != NativeRunStatus::Running {
+            if status != RunStatus::Running {
                 return Ok(status);
             }
             if let (Some(producer), Some(source)) = (body_producer, source_stage) {
@@ -1088,12 +1085,12 @@ impl RunExec {
                 "`{container}` did not converge after {iteration} iteration(s); blocking findings remain"
             );
             if !continue_when_exhausted {
-                return self.halt(NativeRunStatus::Paused, reason);
+                return self.halt(RunStatus::Paused, reason);
             }
             warn!("{reason}; `on_exhausted: continue`, the run goes on");
         }
         self.store.complete_container(container)?;
-        Ok(NativeRunStatus::Running)
+        Ok(RunStatus::Running)
     }
 
     fn loop_condition(
@@ -1169,12 +1166,12 @@ impl RunExec {
         max: u32,
         fold: bool,
         merge_hint: Option<&str>,
-    ) -> anyhow::Result<NativeRunStatus> {
+    ) -> anyhow::Result<RunStatus> {
         if let Some(status) = self.already_settled(&spec.name)? {
             return Ok(status);
         }
         if self.skipped_by_condition(spec)? {
-            return Ok(NativeRunStatus::Running);
+            return Ok(RunStatus::Running);
         }
         if let Some(status) = self.cross_gate(spec)? {
             return Ok(status);
@@ -1183,7 +1180,7 @@ impl RunExec {
         if shards.is_empty() {
             self.store
                 .skip(&spec.name, NativeReason::NoItems.as_str())?;
-            return Ok(NativeRunStatus::Running);
+            return Ok(RunStatus::Running);
         }
         self.store.begin(&spec.name)?;
         self.emit(EVENT_RUN_STAGE_CHANGED, Some(&spec.name));
@@ -1200,7 +1197,7 @@ impl RunExec {
         let policy = self.pipe.settings.on_item_failure;
         let cap = max_parallel(&self.pipe.settings);
         for chunk in pending.chunks(cap) {
-            let results: Vec<anyhow::Result<NativeRunStatus>> = std::thread::scope(|scope| {
+            let results: Vec<anyhow::Result<RunStatus>> = std::thread::scope(|scope| {
                 let handles: Vec<_> = chunk
                     .iter()
                     .map(|(index, labels)| {
@@ -1219,12 +1216,12 @@ impl RunExec {
             });
             for result in results {
                 let status = result?;
-                if status == NativeRunStatus::Cancelled {
+                if status == RunStatus::Cancelled {
                     return Ok(status);
                 }
-                if status != NativeRunStatus::Running && policy == ItemFailurePolicy::Pause {
+                if status != RunStatus::Running && policy == ItemFailurePolicy::Pause {
                     return self.halt(
-                        NativeRunStatus::Paused,
+                        RunStatus::Paused,
                         format!("a shard of `{}` failed", spec.name),
                     );
                 }
@@ -1243,7 +1240,7 @@ impl RunExec {
         labels: &[String],
         stage_dir: &Path,
         base: &str,
-    ) -> anyhow::Result<NativeRunStatus> {
+    ) -> anyhow::Result<RunStatus> {
         let id = format!("{SHARD_PREFIX}{}", index + 1);
         let label = row_name(&spec.name, &id);
         let reply_dir = stage_dir.join(SHARDS_DIR).join(&id);
@@ -1274,11 +1271,11 @@ impl RunExec {
         stage: &str,
         label: &str,
         run: SessionRun,
-    ) -> anyhow::Result<NativeRunStatus> {
+    ) -> anyhow::Result<RunStatus> {
         if matches!(run.outcome, SessionOutcome::Cancelled) {
             self.store
                 .cancel_row(label, NativeReason::Cancelled.as_str())?;
-            return Ok(NativeRunStatus::Cancelled);
+            return Ok(RunStatus::Cancelled);
         }
         if let Some(usage) = &run.usage {
             self.store.add_usage(stage, usage)?;
@@ -1288,9 +1285,9 @@ impl RunExec {
             SessionOutcome::Failed(reason) => {
                 self.store.fail(label, &reason)?;
                 self.emit(EVENT_RUN_STAGE_CHANGED, Some(label));
-                return Ok(NativeRunStatus::Paused);
+                return Ok(RunStatus::Paused);
             }
-            SessionOutcome::Cancelled => return Ok(NativeRunStatus::Cancelled),
+            SessionOutcome::Cancelled => return Ok(RunStatus::Cancelled),
         };
         self.store.settle(label, &envelope, None, run.duration_ms)?;
         let status = EnvelopeStatus::parse(&envelope.status);
@@ -1300,9 +1297,9 @@ impl RunExec {
         }
         self.emit(EVENT_RUN_STAGE_CHANGED, Some(label));
         Ok(if failed {
-            NativeRunStatus::Paused
+            RunStatus::Paused
         } else {
-            NativeRunStatus::Running
+            RunStatus::Running
         })
     }
 
@@ -1353,7 +1350,7 @@ impl RunExec {
         spec: &StageSpec,
         prompt: String,
         stage_dir: &Path,
-    ) -> anyhow::Result<NativeRunStatus> {
+    ) -> anyhow::Result<RunStatus> {
         let job = SessionJob {
             stage: spec.clone(),
             label: spec.name.clone(),
@@ -1374,12 +1371,12 @@ impl RunExec {
         stage_max: u32,
         kinds: &[String],
         merge_hint: Option<&str>,
-    ) -> anyhow::Result<NativeRunStatus> {
+    ) -> anyhow::Result<RunStatus> {
         if let Some(status) = self.already_settled(&spec.name)? {
             return Ok(status);
         }
         if self.skipped_by_condition(spec)? {
-            return Ok(NativeRunStatus::Running);
+            return Ok(RunStatus::Running);
         }
         if let Some(status) = self.cross_gate(spec)? {
             return Ok(status);
@@ -1471,25 +1468,25 @@ impl RunExec {
         if self.control.is_cancelled()
             || outcomes
                 .iter()
-                .any(|(_, outcome)| outcome.run_status == NativeRunStatus::Cancelled)
+                .any(|(_, outcome)| outcome.run_status == RunStatus::Cancelled)
         {
-            return Ok(NativeRunStatus::Cancelled);
+            return Ok(RunStatus::Cancelled);
         }
         let failed = outcomes
             .iter()
             .find(|(_, outcome)| !outcome.is_success())
             .map(|(index, outcome)| (&schedule.tasks[*index], outcome));
         if let Some((scheduled, outcome)) = failed {
-            if alone && outcome.run_status != NativeRunStatus::Paused {
+            if alone && outcome.run_status != RunStatus::Paused {
                 return Ok(outcome.run_status);
             }
             if alone || halt_on_failure {
                 let label = task_label(spec, &scheduled.task.id, alone);
-                return self.halt(NativeRunStatus::Paused, format!("task `{label}` failed"));
+                return self.halt(RunStatus::Paused, format!("task `{label}` failed"));
             }
         }
         if alone {
-            return Ok(NativeRunStatus::Running);
+            return Ok(RunStatus::Running);
         }
         let digest = self.task_digest(spec, &schedule.tasks, &stage_dir);
         let prompt = format!(
@@ -1641,7 +1638,7 @@ impl RunExec {
             isolation,
             session_succeeded(&run),
         ) {
-            let mut outcome = outcome_of(NativeRunStatus::Running, tokens);
+            let mut outcome = outcome_of(RunStatus::Running, tokens);
             verify_task_scope(
                 self.deps.runner.as_ref(),
                 task_workspace,

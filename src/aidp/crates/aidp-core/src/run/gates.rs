@@ -32,9 +32,9 @@ pub fn overall_status(state: &RunState) -> RunStatus {
         .iter()
         .any(|s| s.status == StageStatus::InProgress)
     {
-        RunStatus::InProgress
+        RunStatus::Running
     } else if state.pending_gate.is_some() {
-        RunStatus::AwaitingGate
+        RunStatus::WaitingGate
     } else if state
         .stages
         .iter()

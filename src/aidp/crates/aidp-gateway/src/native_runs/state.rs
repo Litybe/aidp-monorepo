@@ -5,7 +5,6 @@ use super::agent_board::AgentBoard;
 use super::autonomy::{reply_assumptions, reply_escalations};
 use crate::models::constants::native_shutdown::SUSPENDED_STORE;
 use crate::models::enums::native_reason::NativeReason;
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::{
     PermissionMode, RunMachineEffect, RunMachineEvent, StageMachineEffect, StageMachineEvent,
@@ -22,6 +21,7 @@ use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::assumption::Assumption;
 use aidp_core::models::constants::run_purge::DETAIL_PURGED_REFUSAL;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_journal_entry::RunJournalEntry;
 use aidp_core::models::run_record::NativeColumns;
 use aidp_core::plan::{ScheduleState, TaskStatus};
@@ -177,7 +177,7 @@ impl RunStore {
         let view = NativeRunView {
             run_id: state.run_id.clone(),
             template_id: state.pipeline_id.clone(),
-            status: NativeRunStatus::Pending,
+            status: RunStatus::Pending,
             reason: None,
             workspace,
             run_dir: state.run_dir.clone(),
@@ -333,7 +333,7 @@ impl RunStore {
         self.try_update(|state, view| Ok(change(state, view)))
     }
 
-    pub fn status(&self) -> NativeRunStatus {
+    pub fn status(&self) -> RunStatus {
         lock(&self.inner).view.status
     }
 

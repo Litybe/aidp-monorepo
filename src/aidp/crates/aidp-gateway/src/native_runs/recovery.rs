@@ -3,15 +3,15 @@
 
 use super::state::RunStore;
 use super::NativeRunManager;
-use crate::models::enums::native_run_status::NativeRunStatus;
+use aidp_core::models::enums::run_status::RunStatus;
 use std::sync::Arc;
 use tracing::warn;
 
 /// True for a status a restart picks up again; a paused run waits for a human, a final one is over.
-pub fn is_resumable(status: NativeRunStatus) -> bool {
+pub fn is_resumable(status: RunStatus) -> bool {
     matches!(
         status,
-        NativeRunStatus::Pending | NativeRunStatus::Running | NativeRunStatus::WaitingGate
+        RunStatus::Pending | RunStatus::Running | RunStatus::WaitingGate
     )
 }
 

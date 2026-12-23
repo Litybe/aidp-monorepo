@@ -61,19 +61,20 @@ fn envelope_status_round_trips_and_defaults_to_unknown() {
     assert_eq!(EnvelopeStatus::default(), EnvelopeStatus::Unknown);
 }
 
-/// Display, as_str and the String conversion agree for every run status.
+/// The daemon and the skill write the same states with two words that differ.
 #[test]
-fn run_status_string_forms_agree() {
-    for (status, wire) in [
-        (RunStatus::Failed, "failed"),
-        (RunStatus::Done, "done"),
-        (RunStatus::InProgress, "in_progress"),
-        (RunStatus::AwaitingGate, "awaiting_gate"),
-        (RunStatus::Pending, "pending"),
-        (RunStatus::Paused, "paused"),
+fn run_status_has_one_word_per_vocabulary() {
+    for (status, daemon, skill) in [
+        (RunStatus::Pending, "pending", "pending"),
+        (RunStatus::Running, "running", "in_progress"),
+        (RunStatus::WaitingGate, "waiting_gate", "awaiting_gate"),
+        (RunStatus::Paused, "paused", "paused"),
+        (RunStatus::Done, "done", "done"),
+        (RunStatus::Failed, "failed", "failed"),
+        (RunStatus::Cancelled, "cancelled", "cancelled"),
     ] {
-        assert_eq!(status.as_str(), wire);
-        assert_eq!(status.to_string(), wire);
-        assert_eq!(String::from(status), wire);
+        assert_eq!(status.as_str(), daemon);
+        assert_eq!(serde_json::json!(status), daemon);
+        assert_eq!(status.skill_word(), skill);
     }
 }

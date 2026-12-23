@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aidp_agents::{ProviderEntry, ProvidersConfig};
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_gateway::automations::AutomationEngine;
 use aidp_gateway::bus::Bus;
@@ -22,7 +23,6 @@ use aidp_gateway::flows::registry::{
 use aidp_gateway::launcher::RunLauncher;
 use aidp_gateway::models::constants::engine::{ENGINE_NATIVE, ENGINE_WORKFLOW};
 use aidp_gateway::models::enums::agent_executor::AgentExecutor;
-use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::launched_run::LaunchedRun;
 use aidp_gateway::models::native_run_view::NativeRunView;
 use aidp_gateway::models::{LocalLock, PipelineLaunch, ProjectRef};
@@ -395,7 +395,7 @@ fn session_start_with_a_template_id_creates_a_native_run() {
     );
     let view = stack.finish(&run_id);
 
-    assert_eq!(view.status, NativeRunStatus::Done);
+    assert_eq!(view.status, RunStatus::Done);
     assert_eq!(stack.state_json(&view)[MODE_KEY], ENGINE_NATIVE);
     assert!(!view.autonomous);
 }
@@ -456,7 +456,7 @@ fn automation_trigger_creates_an_autonomous_native_run() {
 
     let run_id = run.session_id.expect("the native run id is recorded");
     let view = stack.finish(&run_id);
-    assert_eq!(view.status, NativeRunStatus::Done);
+    assert_eq!(view.status, RunStatus::Done);
     assert!(view.autonomous);
 }
 
