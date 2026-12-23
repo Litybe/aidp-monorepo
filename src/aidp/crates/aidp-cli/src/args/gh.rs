@@ -2,8 +2,8 @@
 
 use crate::models::enums::code_review_arg::CodeReviewArg;
 use crate::models::gh_args::{BOTS, DIFF_SIDE, REVIEW_EVENT};
+use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
-use aidp_integrations::models::enums::diff_side::DiffSide;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use clap::Subcommand;
 use std::path::PathBuf;
