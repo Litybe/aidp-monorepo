@@ -5,7 +5,6 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-const GIT_PROGRAM: &str = "git";
 const BASE_BRANCH: &str = "master";
 const SOURCE_DIR: &str = "src";
 const SOURCE_FILE: &str = "src/lib.rs";
@@ -33,13 +32,6 @@ const KEY_LINE: &str = "line";
 const KEY_SEVERITY: &str = "severity";
 const KEY_BLOCKING: &str = "has_blocking_findings";
 const SEVERITY_BLOCKING: &str = "blocking";
-const CONFIG_FLAG: &str = "-c";
-const GIT_IDENTITY_ARGS: [&str; 4] = [
-    CONFIG_FLAG,
-    "user.name=test",
-    CONFIG_FLAG,
-    "user.email=test@example.com",
-];
 const GIT_INIT: &str = "init";
 const GIT_BRANCH_FLAG: &str = "-b";
 const GIT_ADD: &str = "add";

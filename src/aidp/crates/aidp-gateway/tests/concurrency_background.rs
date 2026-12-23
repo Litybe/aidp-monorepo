@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -31,33 +31,10 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Pause between two accept attempts on a non-blocking stub listener.
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
-/// Liveness route.
-const HEALTH_PATH: &str = "/api/health";
-/// Full diagnostics route.
-const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
-/// Keys of the liveness body.
-const LIVENESS_KEYS: &[&str] = &["ok", "startedAt", "uptimeSec", "version"];
 /// Recent bus events route, asking for the whole buffer.
 const RECENT_EVENTS_PATH: &str = "/api/events/recent?limit=500";
 /// Automation creation route.
 const AUTOMATIONS_PATH: &str = "/api/automations";
-/// Key of the thread snapshot in the health body.
-const THREADS_KEY: &str = "threads";
-
-/// Stem the fake is installed under, so `PATH` resolves it as `claude`.
-const CLAUDE_STEM: &str = "claude";
-/// Environment variable naming the claude executable.
-const CLAUDE_BIN_VAR: &str = "AIDP_CLAUDE_BIN";
-/// Process search path variable.
-const PATH_VAR: &str = "PATH";
-/// Seconds the fake sleeps: far longer than the daemon's probe timeout.
-const FAKE_CLAUDE_SLEEP_SECS: u64 = 30;
-/// Longest a health call may take once the probe cache is warm.
-const WARM_HEALTH_BUDGET: Duration = Duration::from_secs(1);
-/// Wait for the daemon's probe cache to expire, when an earlier scenario warmed it.
-const PROBE_CACHE_EXPIRY_WAIT: Duration = Duration::from_secs(32);
-/// Longest wait for a killed probe process to disappear.
-const PROBE_KILL_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Environment variables that keep git and gh from prompting.
 const NON_INTERACTIVE_ENV: &[(&str, Option<&str>)] = &[
@@ -188,14 +165,6 @@ fn wait_until(deadline: Duration, mut condition: impl FnMut() -> bool) -> bool {
         }
         thread::sleep(POLL_INTERVAL);
     }
-}
-
-/// `PATH` with `dir` searched first.
-fn path_with_first(dir: &Path) -> String {
-    let current = std::env::var_os(PATH_VAR).unwrap_or_default();
-    let entries = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&current));
-    let joined = std::env::join_paths(entries).expect("join PATH entries");
-    joined.into_string().expect("PATH is valid unicode")
 }
 
 /// Connection counters of a stub server.

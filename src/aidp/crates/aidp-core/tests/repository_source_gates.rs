@@ -45,14 +45,11 @@ const PROCESS_LAUNCH_CALL: &str = "Command::new(";
 /// Sources that build a process themselves; the others go through `bounded_process`, `tool_client` or
 /// `process_runner`. This list only shrinks.
 const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
-    "crates/aidp-cli/src/commands/memory_hook.rs",
-    "crates/aidp-cli/src/commands/shared.rs",
     "crates/aidp-core/src/process_runner.rs",
     "crates/aidp-gateway/src/health.rs",
     "crates/aidp-gateway/src/hermes_cron.rs",
     "crates/aidp-gateway/src/model_update.rs",
     "crates/aidp-gateway/src/update_source.rs",
-    "crates/aidp-integrations/src/gh.rs",
     "crates/aidp-provider-antigravity/src/antigravity_usage.rs",
     "crates/aidp-provider-claude/src/claude_runner.rs",
     "crates/aidp-provider-hermes/src/hermes_catalog.rs",

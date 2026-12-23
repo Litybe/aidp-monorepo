@@ -6,8 +6,6 @@ use common::*;
 use std::fs;
 use tempfile::TempDir;
 
-const MAX_WORKERS: usize = 4;
-
 /// Snapshot redaction: replace the run id, then rewrite every emitted
 /// workspace path (`./.aidp/...`) to forward slashes.
 ///
@@ -232,16 +230,6 @@ fn validate_all_accepts_every_shipped_template() {
         ids.contains(&"dev-composed".to_string()),
         "results should contain 'dev-composed'"
     );
-}
-
-/// Number of workers: available cores, capped at `MAX_WORKERS` and the item count.
-fn worker_count_for(item_count: usize) -> usize {
-    std::thread::available_parallelism()
-        .map(|cores| cores.get())
-        .unwrap_or(1)
-        .min(MAX_WORKERS)
-        .min(item_count)
-        .max(1)
 }
 
 /// Test the minimal template: should have HELPERS + GUARD_JS, no other blocks.

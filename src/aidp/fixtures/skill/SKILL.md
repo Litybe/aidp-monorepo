@@ -59,9 +59,7 @@ Selected threads only: `aidp gh pr-fix <repo> <n> --threads <ids> [--points <ids
 PR actions: `aidp gh pr-ready`, `pr-update-branch`, `pr-merge`, `thread-reply` and `thread-resolve`; `aidp gh pr-create --draft` opens a draft PR (the `pr_draft` setting sets the default). See `docs/exit-codes.md`.
 
 Test infrastructure notes (LOC-49), relevant when `cargo test --workspace` runs in a `verify` stage:
-- `aidp-testkit`'s `ProcShim` installs a real `<name>.exe` on Windows (an argv-recorder dev binary that
-  writes one argument per line into `ARGV_FILE`), not a `.bat`: `CreateProcessW` cannot run a `.bat`
-  as a command.
+- No test starts a program: git answers from memory (`aidp_testkit::FakeGit`), the others are scripted.
 - The `aidp-integrations` mock server shuts down deterministically (`MockHandle` stop/`Drop` returns
   promptly).
 

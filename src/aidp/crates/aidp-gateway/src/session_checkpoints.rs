@@ -110,10 +110,6 @@ fn compact_label(label: &str) -> String {
     }
 }
 
-fn run_git(cwd: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> anyhow::Result<String> {
-    run_git_on(&*aidp_core::host_runner::current(), cwd, args, extra_env)
-}
-
 fn run_git_on(
     runner: &dyn ProcessRunner,
     cwd: &Path,

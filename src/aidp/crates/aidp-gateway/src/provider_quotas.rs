@@ -10,10 +10,9 @@ use aidp_agents::{
     AgentProvider, ProviderEntry, ProviderQuota, ProviderRunner, ProvidersConfig, QuotaReport,
     QuotaUsage,
 };
-use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
 
-use crate::builtin_providers::{builtin_providers, production_runner};
+use crate::builtin_providers::builtin_providers;
 
 const CACHE_TTL: Duration = Duration::from_secs(60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);

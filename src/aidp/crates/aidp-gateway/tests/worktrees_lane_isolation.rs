@@ -5,7 +5,6 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_gateway::worktrees;
 use aidp_testkit::{FakeGit, TempWorkspace};
 use std::fs;
-use std::path::Path;
 use std::process::Output;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};

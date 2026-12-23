@@ -7,7 +7,6 @@ use mcp_recording_provider::McpRecordingProvider;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -62,14 +61,6 @@ const MODE_KEY: &str = "mode";
 const ORIGINAL_README: &str = "original\n";
 const README: &str = "README.md";
 const ORIGIN_DIR: &str = "origin.git";
-const ORIGIN_REMOTE: &str = "origin";
-const GIT_CLONE: &str = "clone";
-const GIT_QUIET: &str = "-q";
-const GIT_BARE: &str = "--bare";
-const GIT_REMOTE: &str = "remote";
-const GIT_ADD: &str = "add";
-const GIT_FETCH: &str = "fetch";
-const CURRENT_DIR: &str = ".";
 const TICKET_KEY: &str = "TEST-1";
 const PR_DIR: &str = "pr";
 const PR_FILE: &str = "pr.json";

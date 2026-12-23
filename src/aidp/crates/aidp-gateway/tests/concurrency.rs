@@ -19,8 +19,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Environment variable naming the `claude` executable the daemon spawns.
-const CLAUDE_BIN_ENV: &str = "AIDP_CLAUDE_BIN";
 /// Environment variable overriding the in-flight request ceiling.
 const MAX_INFLIGHT_ENV: &str = "AIDP_MAX_INFLIGHT_REQUESTS";
 /// Marker file that stops the automation engine from seeding defaults.
@@ -36,16 +34,10 @@ const LOOPBACK: &str = "127.0.0.1";
 
 /// Engine that sends the raw prompt to `claude`.
 const ENGINE_PROMPT: &str = "prompt";
-/// Session status after `POST /api/sessions/:id/cancel`.
-const STATUS_CANCELLED: &str = "cancelled";
-/// Session status of a live session found by a daemon shutdown.
-const STATUS_ORPHANED: &str = "orphaned";
 /// Status of the sessions seeded before boot.
 const STATUS_DONE: &str = "done";
 /// Short prompt of an ordinary session start.
 const SHORT_PROMPT: &str = "hello";
-/// Character repeated to build the large prompt.
-const LARGE_PROMPT_FILLER: char = 'x';
 
 /// Comment frame an SSE stream sends first.
 const SSE_CONNECTED_MARKER: &str = ": connected";
@@ -66,30 +58,8 @@ const SSE_READ_TIMEOUT: Duration = Duration::from_secs(60);
 const RAW_READ_TIMEOUT: Duration = Duration::from_millis(500);
 /// Interval between two polls of a condition.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-/// Deadline for a fake `claude` to record its PID.
-const PID_DEADLINE: Duration = Duration::from_secs(10);
-/// Deadline for a killed process to disappear or a status to settle.
-const SETTLE_DEADLINE: Duration = Duration::from_secs(10);
 /// Deadline for an SSE stream to send its connect frame.
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
-/// Deadline for the listener port to be bindable again after `stop()`.
-const REBIND_DEADLINE: Duration = Duration::from_secs(1);
-/// Upper bound on a responsive call (start, cancel, `stop()`).
-/// The guarded bugs block 30 s and up, so 10 s tolerates a loaded machine.
-const RESPONSIVE_BOUND: Duration = Duration::from_secs(10);
-
-/// Filler bytes the fake writes to stdout before reading its prompt.
-const ADMISSION_STDOUT_BYTES: usize = 256 * 1024;
-/// Size of the prompt written to the first session's stdin.
-const LARGE_PROMPT_BYTES: usize = 1024 * 1024;
-/// Seconds the fake sleeps in the admission scenario.
-const ADMISSION_SLEEP_SECS: u64 = 30;
-/// Seconds the fake sleeps in the cancel scenario.
-const CANCEL_SLEEP_SECS: u64 = 60;
-/// Seconds the fake sleeps in the shutdown scenario.
-const SHUTDOWN_SLEEP_SECS: u64 = 300;
-/// Delay between the first and second session start.
-const SECOND_START_DELAY: Duration = Duration::from_secs(2);
 
 /// Events emitted before overflow is checked.
 const MIN_OVERFLOW_EVENTS: usize = 10_000;
@@ -135,7 +105,6 @@ const OK: u16 = 200;
 struct Daemon {
     handle: Option<ServeHandle>,
     port: u16,
-    state_dir: PathBuf,
 }
 
 impl Daemon {
@@ -155,8 +124,6 @@ impl Drop for Daemon {
         self.stop();
     }
 }
-
-const HOME_TAG: &str = "gw-conc-home";
 
 /// A temp workspace that lives until the test process exits.
 fn leaked_workspace(tag: &str) -> &'static TempWorkspace {
@@ -182,7 +149,6 @@ fn boot_daemon(tag: &str, seed: impl FnOnce(&Path)) -> Daemon {
     Daemon {
         handle: Some(handle),
         port,
-        state_dir,
     }
 }
 
@@ -197,10 +163,6 @@ fn status_and_body(result: Result<ureq::Response, ureq::Error>) -> (u16, Value) 
     (status, response.into_json().unwrap_or(Value::Null))
 }
 
-fn post_json(daemon: &Daemon, path: &str, body: Value) -> (u16, Value) {
-    status_and_body(agent().post(&daemon.url(path)).send_json(body))
-}
-
 fn get_json(daemon: &Daemon, path: &str) -> (u16, Value) {
     status_and_body(agent().get(&daemon.url(path)).call())
 }
@@ -212,48 +174,6 @@ fn wait_until(deadline: Duration, what: &str, mut condition: impl FnMut() -> boo
         assert!(Instant::now() < end, "timed out after {deadline:?}: {what}");
         thread::sleep(POLL_INTERVAL);
     }
-}
-
-/// Register a fresh project directory named `name`; returns its id.
-fn register_project(daemon: &Daemon, name: &str) -> String {
-    let dir = daemon.state_dir.join(name);
-    fs::create_dir_all(&dir).expect("create project dir");
-    let (status, body) = post_json(
-        daemon,
-        "/api/projects",
-        json!({ "path": dir.to_string_lossy() }),
-    );
-    assert_eq!(status, OK, "project registration failed: {body}");
-    body["id"].as_str().expect("project id").to_string()
-}
-
-fn start_request(project_id: &str, prompt: &str) -> Value {
-    json!({ "projectId": project_id, "engine": ENGINE_PROMPT, "prompt": prompt })
-}
-
-/// Start a session and assert it answered `200` with an id; returns the id.
-fn start_session(daemon: &Daemon, project_id: &str, prompt: &str) -> String {
-    let (status, body) = post_json(daemon, "/api/sessions", start_request(project_id, prompt));
-    session_id_of(status, &body)
-}
-
-fn session_id_of(status: u16, body: &Value) -> String {
-    assert_eq!(status, OK, "session start failed: {body}");
-    body["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no session id in {body}"))
-        .to_string()
-}
-
-fn cancel_session(daemon: &Daemon, id: &str) -> u16 {
-    post_json(daemon, &format!("/api/sessions/{id}/cancel"), json!({})).0
-}
-
-fn session_status(daemon: &Daemon, id: &str) -> Option<String> {
-    let (status, body) = get_json(daemon, &format!("/api/sessions/{id}"));
-    (status == OK)
-        .then(|| body["status"].as_str().map(str::to_string))
-        .flatten()
 }
 
 fn seed_sessions(state_dir: &Path) -> Vec<String> {
@@ -475,11 +395,6 @@ fn scenario_5_bus_subscriber_queue_is_bounded() {
         "{queued} events queued for one subscriber, bound is {SUBSCRIBER_CAPACITY}"
     );
     assert_eq!(bus.dropped_events(), (BUS_EMITS - queued) as u64);
-}
-
-fn session_file_status(state_dir: &Path, id: &str) -> Option<String> {
-    let database = aidp_state::StateDb::open_in(state_dir).ok()?;
-    aidp_gateway::session_db::get(&database, id).map(|record| record.status.as_str().to_string())
 }
 
 fn open_stalled_request(port: u16) -> TcpStream {
