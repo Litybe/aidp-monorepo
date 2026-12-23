@@ -8,37 +8,40 @@
 //!
 //! `aidp gateway serve` runs the daemon; [`cli_api`] holds the one-shot HTTP client verbs.
 
+pub use aidp_gateway_base::{
+    bus, ids, observability, path_segments, paths, purge_paths, retention, routes, shutdown, store,
+    swr_cache, sync, threads, time, unity_lock,
+};
+use aidp_gateway_sessions::rag_mcp;
+pub use aidp_gateway_sessions::{
+    aidp_bin, attachments, builtin_providers, changes, cost_routes, diff_parser, general_settings,
+    issue_cost, mcp_configurations, pixellab_usage, projects, provider_config_file, queue, routing,
+    run_costs, runs, session_activity, session_checkpoints, session_context, session_db,
+    session_images, session_machine, session_recost, session_resume, sessions, ticket_ceiling,
+    ticket_cost, usage, workflow_progress, workspace_resolver, worktrees,
+};
+
 pub mod agent_job_machine;
-pub mod aidp_bin;
 pub mod art_assets;
-pub mod attachments;
 pub mod attention;
 pub mod automation_command;
 pub mod automations;
-pub mod builtin_providers;
-pub mod bus;
 pub mod catalog;
-pub mod changes;
 pub mod cli_api;
 pub mod client;
-pub mod cost_routes;
 pub mod cron;
 pub mod crypto;
 pub mod daemon_lock;
-pub mod diff_parser;
 pub mod dispatcher;
 pub mod doctor;
 pub mod flows;
-pub mod general_settings;
 pub mod github_rate_limit;
 pub mod github_repos;
 pub mod health;
 pub mod hermes_cron;
 pub mod hermes_home;
 pub mod http;
-pub mod ids;
 pub mod inbox;
-pub mod issue_cost;
 pub mod json_store;
 pub mod launch_defaults;
 pub mod launch_gates;
@@ -46,7 +49,6 @@ pub mod launcher;
 pub mod legacy_archive;
 pub mod local_view;
 pub mod manual_run;
-pub mod mcp_configurations;
 pub mod mcp_servers;
 pub mod memory_ingest;
 pub mod memory_routes;
@@ -58,11 +60,7 @@ pub mod native_run_machine;
 pub mod native_runs;
 pub mod native_stage_machine;
 pub mod net;
-pub mod observability;
 pub mod owned_sessions;
-pub mod path_segments;
-pub mod paths;
-pub mod pixellab_usage;
 pub mod pr_actions;
 pub mod pr_adoption;
 pub mod pr_attention;
@@ -75,74 +73,41 @@ pub mod pr_marks;
 pub mod pr_viewed;
 pub mod pr_workspace_holder;
 pub mod presets;
-pub mod projects;
-pub mod provider_config_file;
 pub mod provider_quotas;
 pub mod provider_settings;
 pub mod provider_settings_input;
 pub mod prs;
 pub mod purge_loop;
-pub mod purge_paths;
-pub mod queue;
-mod rag_mcp;
 pub mod remote_sessions;
-pub mod retention;
 pub mod route_caches;
-pub mod routes;
-pub mod routing;
-pub mod run_costs;
 pub mod run_files;
-pub mod runs;
-pub mod session_activity;
-pub mod session_checkpoints;
-pub mod session_context;
-pub mod session_db;
 pub mod session_elements;
 pub mod session_files;
 pub mod session_git_ops;
-pub mod session_images;
-pub mod session_machine;
 pub mod session_media;
-pub mod session_recost;
-pub mod session_resume;
 pub mod session_routes;
 pub mod session_search;
 pub mod session_text_files;
 pub mod session_visibility;
-pub mod sessions;
 pub mod settings_routes;
 pub mod settings_yaml;
-pub mod shutdown;
 pub mod slash_commands;
 pub mod squad_prs;
 pub mod state_rebind;
 pub mod static_ui;
-pub mod store;
 pub mod subscription_quotas;
-pub mod swr_cache;
-pub mod sync;
 pub mod template;
 pub mod terminals;
-pub mod threads;
-pub mod ticket_ceiling;
-pub mod ticket_cost;
 pub mod ticket_flow_summary;
 pub mod ticket_force;
 pub mod ticket_links;
 pub mod ticket_sync;
 pub mod ticket_text_feed;
-pub mod time;
 pub mod unified_sessions;
 pub mod unity_captures;
 pub mod unity_inspect;
-pub mod unity_lock;
 pub mod unity_routes;
 pub mod unity_status;
 pub mod unreadable_documents;
 pub mod update;
 pub mod update_source;
-pub mod usage;
-pub mod workspace_resolver;
-pub mod worktrees;
-
-pub mod workflow_progress;

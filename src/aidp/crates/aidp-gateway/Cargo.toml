@@ -10,23 +10,19 @@ description = "aidp gateway: the resident control plane — headless claude sess
 workspace = true
 
 [features]
-ts = ["dep:ts-rs", "aidp-flows/ts", "aidp-agents/ts", "aidp-core/ts", "aidp-integrations/ts", "aidp-tickets/ts", "aidp-memory/ts", "aidp-api-types/ts"]
+ts = ["dep:ts-rs", "aidp-gateway-base/ts", "aidp-gateway-sessions/ts", "aidp-flows/ts", "aidp-agents/ts", "aidp-core/ts", "aidp-integrations/ts", "aidp-tickets/ts", "aidp-memory/ts", "aidp-api-types/ts"]
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
+aidp-gateway-base = { path = "../aidp-gateway-base" }
+aidp-gateway-sessions = { path = "../aidp-gateway-sessions" }
 ts-rs = { version = "12", optional = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
-tracing-appender = { workspace = true }
 aidp-core = { path = "../aidp-core" }
 aidp-integrations = { path = "../aidp-integrations" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-api-types = { path = "../aidp-api-types" }
 aidp-unity = { path = "../aidp-unity" }
-aidp-provider-claude = { path = "../aidp-provider-claude" }
-aidp-provider-antigravity = { path = "../aidp-provider-antigravity" }
-aidp-provider-gemini = { path = "../aidp-provider-gemini" }
-aidp-provider-hermes = { path = "../aidp-provider-hermes" }
 aidp-tickets = { path = "../aidp-tickets" }
 aidp-memory = { path = "../aidp-memory" }
 aidp-state = { path = "../aidp-state" }
@@ -50,11 +46,13 @@ portable-pty = "0.8"
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
+aidp-provider-claude = { path = "../aidp-provider-claude" }
 aidp-gateway = { path = ".", features = ["ts"] }
 ts-rs = "12"
 aidp-state = { path = "../aidp-state", features = ["statement-trace"] }
 aidp-testkit.workspace = true
 tempfile.workspace = true
+tracing-subscriber = { workspace = true }
 insta.workspace = true
 
 [[test]]

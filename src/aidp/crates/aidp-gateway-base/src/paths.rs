@@ -41,7 +41,7 @@ pub fn skill_generation() -> String {
 }
 
 /// Resolves the bundled command even when the skill directory is named by its content hash.
-pub(crate) fn configured_skill_generation(root: &std::path::Path) -> String {
+pub fn configured_skill_generation(root: &std::path::Path) -> String {
     use crate::models::constants::skill_paths::*;
     if let Some(commands) = aidp_core::toolset::commands_dir() {
         for generation in GENERATIONS {

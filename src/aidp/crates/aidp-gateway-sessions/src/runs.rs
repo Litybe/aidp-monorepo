@@ -73,7 +73,7 @@ fn database_of(anchor: &Path) -> Option<Arc<aidp_state::StateDb>> {
 
 /// The stored state of the run whose directory is `run_dir`, or `None` when the database holds
 /// no such run.
-pub(crate) fn read_run_state(run_dir: &Path) -> Option<RunState> {
+pub fn read_run_state(run_dir: &Path) -> Option<RunState> {
     let database = database_of(run_dir)?;
     aidp_core::run::find_by_dir(&database, run_dir)
         .ok()

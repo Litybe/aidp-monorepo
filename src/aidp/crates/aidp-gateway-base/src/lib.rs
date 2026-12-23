@@ -1,0 +1,19 @@
+//! What the layers of the gateway daemon share: event bus, identifiers, paths, file store,
+//! caches, resident loops and the models more than one of them reads.
+
+pub mod bus;
+pub mod ids;
+pub mod models;
+pub mod observability;
+pub mod path_segments;
+pub mod paths;
+pub mod purge_paths;
+pub mod retention;
+pub mod routes;
+pub mod shutdown;
+pub mod store;
+pub mod swr_cache;
+pub mod sync;
+pub mod threads;
+pub mod time;
+pub mod unity_lock;

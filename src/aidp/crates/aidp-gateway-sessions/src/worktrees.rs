@@ -20,7 +20,7 @@ use crate::models::worktree_create_request::WorktreeCreateRequest;
 use crate::models::worktree_create_response::WorktreeCreateResponse;
 pub use crate::models::Workspace;
 use crate::models::WorkspaceRequest;
-pub(crate) use crate::paths::normalize_path;
+pub use crate::paths::normalize_path;
 
 /// Directory name of a ticket's worktree under its ticket folder.
 pub const WORKTREE_DIR: &str = ".worktree";
@@ -192,7 +192,7 @@ pub fn worktree_path(vault: &Path, repo: &str, key: &str) -> PathBuf {
 }
 
 /// Ticket key owning a path shaped `.../<KEY>/.worktree`, `None` for any other path.
-pub(crate) fn worktree_owner(path: &Path) -> Option<String> {
+pub fn worktree_owner(path: &Path) -> Option<String> {
     if path.file_name()?.to_str()? != WORKTREE_DIR {
         return None;
     }
@@ -1217,7 +1217,7 @@ fn remove_stale(
 
 /// Deletes `path` through `delete`, retrying a locked directory (Windows `os error 32`, a handle
 /// still open) [`REMOVE_ATTEMPTS`] times with [`REMOVE_RETRY_DELAY`] between attempts.
-pub(crate) fn remove_dir_with_retries(
+pub fn remove_dir_with_retries(
     path: &Path,
     sleeper: &dyn Fn(Duration),
     delete: &dyn Fn(&Path) -> std::io::Result<()>,

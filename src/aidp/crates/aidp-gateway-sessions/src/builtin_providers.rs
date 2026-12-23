@@ -145,6 +145,10 @@ pub fn hermes_transcript(requested: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/claude_argv_recorder.rs"]
+mod claude_argv_recorder;
+
+#[cfg(test)]
 #[path = "../tests/unit/claude_argv_golden_tests.rs"]
 mod claude_argv_golden_tests;
 

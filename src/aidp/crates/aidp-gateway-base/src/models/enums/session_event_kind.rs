@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The closed set of `kind` values a session event carries, written by
-/// [`crate::sessions`] and read back by its transcript renderer.
+/// the gateway's session layer and read back by its transcript renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionEventKind {

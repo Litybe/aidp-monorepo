@@ -18,7 +18,7 @@ fn variable<'a>(environment: &'a [(String, String)], name: &str) -> Option<&'a s
 }
 
 /// The project the `rag` server searches for a run: its own, when the pipeline sets `settings.knowledge`.
-pub(crate) fn project_of(settings: &Settings, project_id: &str) -> Option<String> {
+pub fn project_of(settings: &Settings, project_id: &str) -> Option<String> {
     KnowledgeSettings::from_settings(settings)
         .enabled
         .then(|| project_id.to_string())
