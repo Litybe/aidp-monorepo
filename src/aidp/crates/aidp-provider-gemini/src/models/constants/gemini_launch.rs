@@ -1,6 +1,7 @@
 //! Program, flags, environment, exit codes and timeouts of a `gemini` launch.
 
-pub use aidp_util::programs::{CREATE_NO_WINDOW, GEMINI_PROGRAM};
+pub use aidp_agents::config::GEMINI_PROGRAM;
+pub use aidp_util::programs::CREATE_NO_WINDOW;
 use std::time::Duration;
 
 /// Environment variable that overrides the `gemini` executable.

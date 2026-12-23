@@ -1,7 +1,4 @@
 use aidp_util::names::AIDP_DIR;
-pub use aidp_util::programs::{
-    ANTIGRAVITY_PROGRAM, CLAUDE_PROGRAM, GEMINI_PROGRAM, HERMES_PROGRAM,
-};
 use std::path::{Path, PathBuf};
 
 use crate::models::constants::provider_config::{BUILTIN_ENTRY_RULE, EMPTY_ENV_NAME, ENV_CONFLICT};
@@ -11,6 +8,12 @@ use crate::models::enums::provider_origin::ProviderOrigin;
 use crate::models::enums::provider_runner::ProviderRunner;
 pub use crate::models::providers_config::ProvidersConfig;
 use crate::models::routing_config::RoutingConfig;
+
+/// Programs of the built-in providers, by their name on `PATH`.
+pub const CLAUDE_PROGRAM: &str = "claude";
+pub const GEMINI_PROGRAM: &str = "gemini";
+pub const ANTIGRAVITY_PROGRAM: &str = "agy";
+pub const HERMES_PROGRAM: &str = "hermes";
 
 pub const CLAUDE_PROVIDER: &str = "claude";
 pub const CLAUDE_HOME_DIR: &str = ".claude";

@@ -1,6 +1,6 @@
 //! Program, flags, environment, exit codes and timeouts of an `agy` launch.
 
-pub use aidp_util::programs::ANTIGRAVITY_PROGRAM;
+pub use aidp_agents::config::ANTIGRAVITY_PROGRAM;
 use std::time::Duration;
 
 /// Environment variable that overrides the `agy` executable.
