@@ -247,8 +247,6 @@ pub use session_query::render_markdown;
 mod session_agent_events;
 use session_agent_events::{agent_answers, session_error};
 
-use session_query::tail;
-
 /// Error message `start()` refuses a new launch with once `shutdown()` has
 /// begun; `http.rs` maps it to `503`.
 pub const SHUTTING_DOWN_ERROR: &str = "gateway is shutting down";
@@ -422,7 +420,7 @@ impl SessionManager {
         let Some(cutoff) = crate::retention::detail_cutoff() else {
             return 0;
         };
-        let cutoff = cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let cutoff = aidp_util::time::iso_millis(cutoff);
         match crate::session_db::purge_details(&self.database, &cutoff, SESSION_PURGE_BATCH) {
             Ok(ids) => {
                 for id in &ids {
@@ -443,8 +441,7 @@ impl SessionManager {
 
     /// Drops the lines of the routing decision log older than `gateway.detail_retention_days` (`0`: none) and the oldest beyond the size bound; returns how many went.
     pub fn purge_routing_log(&self) -> usize {
-        let cutoff = crate::retention::detail_cutoff()
-            .map(|cutoff| cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let cutoff = crate::retention::detail_cutoff().map(aidp_util::time::iso_millis);
         crate::routing::prune_decisions(&self.state_dir, cutoff.as_deref())
     }
 }

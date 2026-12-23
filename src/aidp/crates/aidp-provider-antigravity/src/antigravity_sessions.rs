@@ -130,7 +130,7 @@ fn path_of(value: &str) -> String {
     let Some(rest) = value.strip_prefix("file://") else {
         return value.to_string();
     };
-    let decoded = percent_decode(rest);
+    let decoded = aidp_util::url::decode_path(rest);
     let bytes = decoded.as_bytes();
     let drive = bytes.len() > 2 && bytes[0] == b'/' && bytes[2] == b':';
     if drive {
@@ -138,29 +138,6 @@ fn path_of(value: &str) -> String {
     } else {
         decoded
     }
-}
-
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let hex = bytes
-            .get(index + 1..index + 3)
-            .and_then(|pair| std::str::from_utf8(pair).ok())
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
-        match (bytes[index], hex) {
-            (b'%', Some(byte)) => {
-                out.push(byte);
-                index += 3;
-            }
-            (byte, _) => {
-                out.push(byte);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]

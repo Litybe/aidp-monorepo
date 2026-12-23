@@ -13,6 +13,7 @@ workspace = true
 ts = ["dep:ts-rs", "aidp-flows/ts", "aidp-agents/ts", "aidp-core/ts", "aidp-integrations/ts", "aidp-tickets/ts", "aidp-memory/ts", "aidp-api-types/ts"]
 
 [dependencies]
+aidp-util = { path = "../aidp-util" }
 ts-rs = { version = "12", optional = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
@@ -55,7 +56,6 @@ aidp-state = { path = "../aidp-state", features = ["statement-trace"] }
 aidp-testkit.workspace = true
 tempfile.workspace = true
 insta.workspace = true
-proptest.workspace = true
 
 [[test]]
 name = "pr_routes"

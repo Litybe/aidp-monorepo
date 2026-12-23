@@ -100,7 +100,7 @@ pub fn aidp(ws: &TempWorkspace) -> Command {
     // we don't serialize tests with a process-wide mutex lock like EnvGuard does.
 
     // Set HOME and USERPROFILE to isolated directories.
-    // aidp_core::vault::home_dir() reads USERPROFILE first and only falls back
+    // aidp_util::paths::home_dir() reads USERPROFILE first and only falls back
     // to HOME, so we must set both to prevent the real Windows profile from
     // being reachable when USERPROFILE is not explicitly set.
     cmd.env("HOME", home_dir.to_string_lossy().to_string());

@@ -408,7 +408,7 @@ fn cache_file() -> Option<PathBuf> {
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
-            aidp_core::vault::home_dir().map(|h| h.join(HOME_AIDP_DIR).join(GATEWAY_DIR_NAME))
+            aidp_util::paths::home_dir().map(|h| h.join(HOME_AIDP_DIR).join(GATEWAY_DIR_NAME))
         })?;
     Some(state_dir.join(SESSION_CACHE_FILE))
 }

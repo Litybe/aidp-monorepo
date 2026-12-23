@@ -7,7 +7,7 @@
 //! - port traits: each port trait is declared once and implemented at least twice
 //! - ureq: outbound HTTP never goes through a ureq free function
 //! - provider isolation: the gateway reaches the Claude provider crate only from an allowlist
-//! - agents leaf: `aidp-agents` depends on no other workspace crate but the serde-only `aidp-api-types`
+//! - agents leaf: `aidp-agents` depends on no other workspace crate but the leaves `aidp-api-types` and `aidp-util`
 //! - http routes: `http.rs` gains no route, a new one goes in the module of its domain
 
 use regex::Regex;
@@ -45,7 +45,7 @@ const HTTP_ROUTER_ROUTES: usize = 156;
 
 const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
 const WORKSPACE_CRATE_PREFIX: &str = "aidp-";
-const AGENTS_LEAF_ALLOWED: &[&str] = &["aidp-api-types"];
+const AGENTS_LEAF_ALLOWED: &[&str] = &["aidp-api-types", "aidp-util"];
 /// Sources that read the Studio checkout on purpose: the generated TypeScript bindings test.
 const BOUNDARY_ALLOWLIST: &[&str] = &["crates/aidp-api-types/tests/unit/ts_bindings_tests.rs"];
 
@@ -63,6 +63,7 @@ const NEUTRAL_SRC_DIRS: &[&str] = &[
     "crates/aidp-integrations/src",
     "crates/aidp-state/src",
     "crates/aidp-fsm/src",
+    "crates/aidp-util/src",
     "crates/aidp-agents/src",
     "crates/aidp-cli/src",
     "crates/aidp-flows/src",

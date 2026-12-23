@@ -185,7 +185,7 @@ fn a_shared_incident_covers_its_pattern_for_24_hours_unless_it_failed() {
     let store = IncidentStore::load(root.path());
     let id = store.open(cap_candidate(KEY, 1), AT).unwrap().candidate.id;
     let patterns = vec!["no_player_in_scene".to_string()];
-    let now = crate::doctor::detect::millis_of(AT).unwrap() + HOUR_MS;
+    let now = aidp_util::time::millis_of(AT).unwrap() + HOUR_MS;
     assert!(store.covering(&patterns, now).is_none());
     store.update(&id, AT, |row| {
         row.shared_pattern = Some("no_player_in_scene".to_string());

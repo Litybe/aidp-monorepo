@@ -154,7 +154,7 @@ pub fn queue_reason(read_only: bool) -> QueueReason {
 }
 
 fn queued_instant(entry: &QueuedLaunch) -> i64 {
-    crate::session_db::queued_at_millis(&entry.queued_at).unwrap_or(i64::MAX)
+    aidp_util::time::millis_of(&entry.queued_at).unwrap_or(i64::MAX)
 }
 
 pub struct Queue {

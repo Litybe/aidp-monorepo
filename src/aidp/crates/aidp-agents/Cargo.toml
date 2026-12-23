@@ -9,6 +9,7 @@ publish = false
 ts = ["dep:ts-rs"]
 
 [dependencies]
+aidp-util = { path = "../aidp-util" }
 ts-rs = { version = "12", optional = true }
 aidp-api-types = { path = "../aidp-api-types" }
 chrono.workspace = true

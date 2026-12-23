@@ -10,7 +10,6 @@ use crate::models::ProviderHealth;
 use crate::sessions::SessionManager;
 use crate::sync::lock;
 use aidp_agents::{PROVIDERS_KEY, PROVIDER_VERSION_ARG};
-use aidp_core::clock::{Clock, SystemClock};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -579,10 +578,6 @@ fn doctor_json_for_command(cmd: Command) -> Value {
     .to_value()
 }
 
-fn now_iso() -> String {
-    SystemClock.now_utc().to_rfc3339()
-}
-
 /// Login state from the provider login probe; an inconclusive
 /// probe falls back to the turn-event heuristic over recent sessions.
 pub fn login_state(sessions: &SessionManager) -> Value {
@@ -599,7 +594,7 @@ fn login_state_from(login_probe: ProbeOutcome, sessions: &SessionManager) -> Val
                 LOGIN_STATE_KEY: LoginState::Expired.as_str(),
                 "source": LoginSource::Probe.as_str(),
                 "detail": combined.trim().chars().take(200).collect::<String>(),
-                "checkedAt": now_iso(),
+                "checkedAt": crate::time::now_iso(),
             });
         }
         if success {
@@ -607,7 +602,7 @@ fn login_state_from(login_probe: ProbeOutcome, sessions: &SessionManager) -> Val
                 LOGIN_STATE_KEY: LoginState::Ok.as_str(),
                 "source": LoginSource::Probe.as_str(),
                 "detail": Value::Null,
-                "checkedAt": now_iso(),
+                "checkedAt": crate::time::now_iso(),
             });
         }
     }
@@ -619,7 +614,7 @@ fn login_state_from(login_probe: ProbeOutcome, sessions: &SessionManager) -> Val
                 LOGIN_STATE_KEY: LoginState::Expired.as_str(),
                 "source": LoginSource::TurnEnd.as_str(),
                 "detail": format!("{detail} (session {})", rec.id),
-                "checkedAt": now_iso(),
+                "checkedAt": crate::time::now_iso(),
             });
         }
     }
@@ -628,7 +623,7 @@ fn login_state_from(login_probe: ProbeOutcome, sessions: &SessionManager) -> Val
         LOGIN_STATE_KEY: LoginState::Unknown.as_str(),
         "source": LoginSource::None.as_str(),
         "detail": Value::Null,
-        "checkedAt": now_iso(),
+        "checkedAt": crate::time::now_iso(),
     })
 }
 

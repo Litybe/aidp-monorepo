@@ -49,7 +49,7 @@ pub(crate) fn redact(configuration: Option<&McpConfiguration>, text: &str) -> St
                     for parameter in query.split('&') {
                         if let Some((_, value)) = parameter.split_once('=') {
                             values.push(value.to_string());
-                            values.push(decode_query(value));
+                            values.push(aidp_util::url::decode_query(value));
                         }
                     }
                 }
@@ -123,30 +123,6 @@ pub(crate) fn redact_event(
         _ => {}
     }
     event
-}
-
-fn decode_query(value: &str) -> String {
-    let mut bytes = Vec::new();
-    let mut index = 0;
-    let source = value.as_bytes();
-    while index < source.len() {
-        if source[index] == b'%' && index + 2 < source.len() {
-            if let Ok(hex) = std::str::from_utf8(&source[index + 1..index + 3]) {
-                if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    bytes.push(byte);
-                    index += 3;
-                    continue;
-                }
-            }
-        }
-        bytes.push(if source[index] == b'+' {
-            b' '
-        } else {
-            source[index]
-        });
-        index += 1;
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| value.to_string())
 }
 
 fn redact_protocol_value(configuration: Option<&McpConfiguration>, value: &mut serde_json::Value) {

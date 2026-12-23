@@ -160,12 +160,6 @@ pub fn session_env(run_id: &str, stage: &str, autonomous: bool) -> BTreeMap<Stri
     env
 }
 
-/// The tail of `text`, for a failure reason.
-fn tail(text: &str, count: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    chars[chars.len().saturating_sub(count)..].iter().collect()
-}
-
 /// Token usage and cost of a finished session, `None` when the provider reported no tokens.
 pub fn usage_of(record: &SessionRecord) -> Option<StageUsage> {
     let tokens = record.usage.as_ref()?;
@@ -380,7 +374,7 @@ impl Dispatcher {
                     let reason = format!(
                         "session {}: {}{}{}",
                         other.as_str(),
-                        tail(text, LAST_TEXT_TAIL),
+                        aidp_util::text::tail(text, LAST_TEXT_TAIL),
                         permission_note(awaited.asked_mode, awaited.observed_mode.as_deref()),
                         if fell_back { FALLBACK_NOTE } else { "" }
                     );

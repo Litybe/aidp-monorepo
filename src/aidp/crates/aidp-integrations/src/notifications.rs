@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// The PR notification toggles of the current user; all on when absent or unreadable.
 pub fn load_notifications_pr() -> NotificationsPrConfig {
-    aidp_core::vault::home_dir()
+    aidp_util::paths::home_dir()
         .map(|home| load_notifications_pr_from(&home.join(CONFIG_FILE_DIR).join(CONFIG_FILE_NAME)))
         .unwrap_or_default()
 }

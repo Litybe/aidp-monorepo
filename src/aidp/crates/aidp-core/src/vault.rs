@@ -198,7 +198,7 @@ pub fn resolve_global() -> Option<Vault> {
 
 /// `~/.aidp/config.json`, holding `{"vault": "<path>"}`.
 pub fn config_file() -> Option<PathBuf> {
-    home_dir().map(|h| h.join(".aidp").join(CONFIG_FILE_NAME))
+    aidp_util::paths::home_dir().map(|h| h.join(".aidp").join(CONFIG_FILE_NAME))
 }
 
 fn from_config() -> Option<PathBuf> {
@@ -544,17 +544,9 @@ pub fn sanitize_segment(s: &str) -> Option<String> {
     }
 }
 
-/// The user's home directory: `USERPROFILE` first, then `HOME`.
-/// Returns `None` when neither variable is set.
-pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-}
-
 fn expand_home(raw: &str) -> String {
     if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        if let Some(h) = home_dir() {
+        if let Some(h) = aidp_util::paths::home_dir() {
             return h.join(rest).to_string_lossy().into_owned();
         }
     }

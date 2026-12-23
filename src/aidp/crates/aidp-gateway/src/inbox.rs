@@ -76,7 +76,7 @@ fn session_title(s: &SessionRecord) -> String {
 fn cutoff_24h_before(now: &str) -> Option<String> {
     let parsed = chrono::DateTime::parse_from_rfc3339(now).ok()?;
     let cutoff = parsed - chrono::Duration::hours(24);
-    Some(cutoff.to_rfc3339())
+    Some(aidp_util::time::iso_millis(cutoff.to_utc()))
 }
 
 /// One entry per unread record that was meant to notify.

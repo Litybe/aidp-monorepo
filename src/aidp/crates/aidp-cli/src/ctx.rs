@@ -56,7 +56,7 @@ impl Ctx {
         Ok(Self {
             globals,
             cwd: std::env::current_dir()?,
-            home: aidp_core::vault::home_dir(),
+            home: aidp_util::paths::home_dir(),
             skill_root,
             explicit_skill_root,
             clock: Box::new(SystemClock),

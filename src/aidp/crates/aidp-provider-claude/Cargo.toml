@@ -10,6 +10,7 @@ description = "aidp Claude Code provider: argv, stdin lines, control, stream nor
 workspace = true
 
 [dependencies]
+aidp-util = { path = "../aidp-util" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-core = { path = "../aidp-core" }
 serde.workspace = true

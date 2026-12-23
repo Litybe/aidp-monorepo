@@ -558,7 +558,7 @@ fn probe_provider_version(
 
 /// Every configured agent provider must resolve to a runnable binary.
 fn providers_check(ctx: &Ctx) -> DoctorCheck {
-    let config = match aidp_core::vault::home_dir() {
+    let config = match aidp_util::paths::home_dir() {
         Some(home) => aidp_agents::ProvidersConfig::load(&home),
         None => Ok(aidp_agents::ProvidersConfig::default()),
     };

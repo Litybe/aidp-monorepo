@@ -13,6 +13,7 @@ use crate::models::enums::{DoctorLiveRun, DoctorTrigger};
 use crate::models::native_run_view::NativeRunView;
 use crate::models::{DoctorCandidate, DoctorFlowSnapshot};
 use aidp_flows::{effect_id, FlowStatus, StepKind, StepReason, StepState, StepStatus};
+use aidp_util::time::millis_of;
 use std::collections::BTreeSet;
 
 const MILLIS_PER_MINUTE: i64 = 60_000;
@@ -51,13 +52,6 @@ pub fn step_incident_id(key: &str, step: &str, iteration: u32) -> String {
 /// Id of the incident of native run `run_id` outside any flow, filed under `key`.
 pub fn run_incident_id(key: &str, run_id: &str) -> String {
     format!("{key}{INCIDENT_SEPARATOR}{RUN_CAUSE_PREFIX}{run_id}")
-}
-
-/// Epoch milliseconds of an RFC 3339 time.
-pub fn millis_of(at: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(at)
-        .ok()
-        .map(|time| time.timestamp_millis())
 }
 
 /// Every broken flow and run that is still live, one candidate per ticket and cause. Flows

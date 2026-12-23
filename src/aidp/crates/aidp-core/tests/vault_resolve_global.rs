@@ -2,7 +2,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use aidp_core::vault::{home_dir, resolve_global};
+use aidp_core::vault::resolve_global;
+use aidp_util::paths::home_dir;
 
 const VAULT_VARIABLE: &str = "AIDP_VAULT";
 const HOME_VARIABLE: &str = "HOME";
