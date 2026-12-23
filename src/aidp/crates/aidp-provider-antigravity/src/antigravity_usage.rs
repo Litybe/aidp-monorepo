@@ -1,14 +1,13 @@
 //! The quota of an `agy` install: `agy usage --json` run once and parsed.
 
-use std::io::Read;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::Command;
 use std::time::Duration;
 
 use aidp_agents::{parse_reset_time, QuotaGroup, QuotaReport, QuotaWindow, UsageLevel};
+use aidp_core::bounded_process::run_bounded;
 use serde_json::Value;
 
-const USAGE_TIMEOUT: Duration = Duration::from_secs(10);
+const USAGE_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_ERROR_CHARS: usize = 200;
 
 /// Parses the JSON `agy usage --json` prints; a failure carries the message the CLI printed.
@@ -56,38 +55,18 @@ pub fn parse_usage(output: &str) -> QuotaReport {
 }
 
 /// Runs `program usage --json` with `env` and parses it; a spawn failure or timeout is an error report.
+/// What was printed counts even when the CLI lingers past the limit.
 pub fn read_usage(program: &std::path::Path, env: &[(String, String)]) -> QuotaReport {
-    let mut child = match Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(["usage", "--json"])
-        .envs(env.iter().map(|(name, value)| (name, value)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => return QuotaReport::failed(format!("agy usage: {error}")),
-    };
-    let Some(mut stdout) = child.stdout.take() else {
-        return QuotaReport::failed("agy usage: no stdout");
-    };
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        let _ = sender.send(text);
-    });
-    match receiver.recv_timeout(USAGE_TIMEOUT) {
-        Ok(text) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            parse_usage(&text)
-        }
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
+        .envs(env.iter().map(|(name, value)| (name, value)));
+    match run_bounded(&mut command, USAGE_TIMEOUT) {
+        Err(error) => QuotaReport::failed(format!("agy usage: {error}")),
+        Ok(output) if output.timed_out() && output.stdout.is_empty() => {
             QuotaReport::failed("agy usage timed out")
         }
+        Ok(output) => parse_usage(&output.stdout_text()),
     }
 }
 

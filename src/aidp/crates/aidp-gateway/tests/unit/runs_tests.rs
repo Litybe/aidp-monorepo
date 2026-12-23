@@ -389,7 +389,7 @@ fn sleep_unless_stopped_returns_early_on_shutdown() {
 
     let start = Instant::now();
     // Request a 5-second sleep but interrupt it after ~50ms
-    let completed = sleep_unless_stopped(&shutdown, std::time::Duration::from_secs(5));
+    let completed = shutdown.sleep(std::time::Duration::from_secs(5));
     let elapsed = start.elapsed();
 
     setter.join().unwrap();

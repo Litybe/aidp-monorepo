@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 fn long_command() -> Command {
     if cfg!(windows) {

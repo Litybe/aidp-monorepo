@@ -316,16 +316,7 @@ fn git(cwd: &Path) -> ProcessSpec {
 }
 
 fn output_of(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> anyhow::Result<Vec<u8>> {
-    let output = runner.output(spec)?;
-    if output.status.success() {
-        return Ok(output.stdout);
-    }
-    anyhow::bail!(
-        "{} {} failed: {}",
-        spec.program,
-        spec.args.join(" "),
-        String::from_utf8_lossy(&output.stderr).trim()
-    )
+    Ok(aidp_core::tool_client::checked(runner, spec)?)
 }
 
 fn run_checked(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> anyhow::Result<()> {

@@ -1678,8 +1678,12 @@ impl Executor {
                 return Ok(());
             }
         }
+        self.send_retry(&state.key, step_id)
+    }
+
+    fn send_retry(self: &Arc<Self>, key: &str, step_id: &str) -> anyhow::Result<()> {
         self.deliver_locked(
-            &state.key,
+            key,
             Event::Retry {
                 step: step_id.to_string(),
                 at: self.now(),
@@ -1698,14 +1702,7 @@ impl Executor {
                 return Ok(());
             }
         }
-        self.deliver_locked(
-            &state.key,
-            Event::Retry {
-                step: step_id.to_string(),
-                at: self.now(),
-            },
-        )
-        .map(|_| ())
+        self.send_retry(&state.key, step_id)
     }
 
     fn retry_when_budget_allows(
@@ -1718,14 +1715,7 @@ impl Executor {
         if !self.ports.budget.allows(&template) {
             return Ok(());
         }
-        self.deliver_locked(
-            key,
-            Event::Retry {
-                step: step_id.to_string(),
-                at: self.now(),
-            },
-        )
-        .map(|_| ())
+        self.send_retry(key, step_id)
     }
 
     fn reconcile_wait(

@@ -2,7 +2,6 @@
 
 use crate::models::body_payload::BodyPayload;
 use crate::models::comment_write_outcome::CommentWriteOutcome;
-use crate::models::constants::process::GH_PROGRAM;
 use crate::models::enums::comment_kind::CommentKind;
 use crate::models::enums::review_event::ReviewEvent;
 use crate::models::inline_comment_payload::InlineCommentPayload;
@@ -11,8 +10,8 @@ use crate::models::review_draft::ReviewDraft;
 use crate::models::review_payload::ReviewPayload;
 use crate::models::review_submit_outcome::ReviewSubmitOutcome;
 use crate::IntegrationError;
-use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::ProcessRunner;
+use aidp_core::tool_client::ToolClient;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -47,16 +46,12 @@ fn bad_reply() -> IntegrationError {
     IntegrationError::Upstream(BAD_REPLY.to_string())
 }
 
+/// The stdout of `gh args`, which must exit 0.
 pub(crate) fn run_gh(
     runner: &dyn ProcessRunner,
     args: Vec<String>,
 ) -> Result<String, IntegrationError> {
-    let spec = ProcessSpec::new(GH_PROGRAM).args(args);
-    let output = runner.output(&spec)?;
-    if !output.status.success() {
-        return Err(upstream(String::from_utf8_lossy(&output.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(ToolClient::gh(runner).raw(&args)?)
 }
 
 pub(crate) fn strings(parts: &[&str]) -> Vec<String> {

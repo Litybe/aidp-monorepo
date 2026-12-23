@@ -10,12 +10,12 @@ use crate::models::constants::doctor::{
 use crate::models::{
     DoctorBugFix, DoctorFileChange, DoctorInfraFile, DoctorPrLag, DoctorSharedPattern,
 };
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_core::process_runner::ProcessRunner;
+use aidp_core::tool_client::{ToolClient, ToolError};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const GIT_PROGRAM: &str = "git";
 const NO_PROMPT_VARIABLE: &str = "GIT_TERMINAL_PROMPT";
 const NO_PROMPT_VALUE: &str = "0";
 const FIELD_SEPARATOR: char = '\u{1f}';
@@ -60,30 +60,18 @@ pub struct Git<'a> {
 }
 
 impl Git<'_> {
+    fn client(&self) -> ToolClient<'_> {
+        ToolClient::git(self.runner, self.cwd).env(NO_PROMPT_VARIABLE, NO_PROMPT_VALUE)
+    }
+
     /// The raw output of `git args`.
-    pub fn output(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
-        let mut spec = ProcessSpec::new(GIT_PROGRAM).args(args.iter().map(|part| part.to_string()));
-        spec.cwd = Some(self.cwd.to_path_buf());
-        spec.envs
-            .insert(NO_PROMPT_VARIABLE.to_string(), NO_PROMPT_VALUE.to_string());
-        self.runner.output(&spec)
+    pub fn output(&self, args: &[&str]) -> Result<std::process::Output, ToolError> {
+        self.client().output(args)
     }
 
     /// The trimmed stdout of `git args`, or the error with stderr.
     pub fn run(&self, args: &[&str]) -> Result<String, String> {
-        let output = self
-            .output(args)
-            .map_err(|error| format!("git {}: {error}", args.join(" ")))?;
-        if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-        } else {
-            Err(format!(
-                "git {} exited {:?}: {}",
-                args.join(" "),
-                output.status.code(),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))
-        }
+        self.client().text(args).map_err(|error| error.to_string())
     }
 
     pub fn resolves(&self, reference: &str) -> bool {

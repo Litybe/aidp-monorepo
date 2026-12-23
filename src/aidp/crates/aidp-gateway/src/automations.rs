@@ -352,23 +352,6 @@ fn delivery_trace(
     )
 }
 
-/// Sleep up to `total` duration, waking every ~200ms to check the shutdown flag.
-/// Returns false if interrupted by the flag, true if the full duration elapsed.
-fn sleep_unless_stopped(shutdown: &crate::shutdown::Shutdown, total: StdDuration) -> bool {
-    let mut elapsed = StdDuration::ZERO;
-    let slice = StdDuration::from_millis(200);
-    while elapsed < total {
-        if shutdown.is_set() {
-            return false;
-        }
-        let remaining = total - elapsed;
-        let to_sleep = std::cmp::min(remaining, slice);
-        thread::sleep(to_sleep);
-        elapsed += to_sleep;
-    }
-    true
-}
-
 /// State file holding the persisted automations.
 const AUTOMATIONS_FILE: &str = "automations.json";
 /// Append-only file of automation runs.
@@ -695,7 +678,7 @@ impl AutomationEngine {
                 if shutdown_tick.is_set() {
                     break;
                 }
-                if !sleep_unless_stopped(&shutdown_tick, StdDuration::from_secs(5)) {
+                if !shutdown_tick.sleep(StdDuration::from_secs(5)) {
                     break;
                 }
                 crate::threads::guarded(crate::threads::AUTOMATIONS_SCHEDULER, || {

@@ -2,17 +2,17 @@
 //! spawns it, [`RecordingGit`] fakes it for tests.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::Ordering;
 
 use crate::gitlog::Commit;
 use crate::models::constants::git::{
-    ABBREV_REF_FLAG, COMMITTER_DATE_FORMAT_FLAG, GIT_DIR_FLAG, GIT_PROGRAM, HEAD_REF,
-    IS_INSIDE_WORK_TREE_FLAG, LAST_ONE_FLAG, LIST, LOG, LOG_FORMAT_FLAG, NAME_ONLY_FLAG,
-    PATH_SEPARATOR_ARG, PORCELAIN_FLAG, RECORDING_GIT_POISONED, REV_PARSE, WORKTREE,
-    WORKTREE_LINE_PREFIX,
+    ABBREV_REF_FLAG, COMMITTER_DATE_FORMAT_FLAG, HEAD_REF, IS_INSIDE_WORK_TREE_FLAG, LAST_ONE_FLAG,
+    LIST, LOG, LOG_FORMAT_FLAG, NAME_ONLY_FLAG, PATH_SEPARATOR_ARG, PORCELAIN_FLAG,
+    RECORDING_GIT_POISONED, REV_PARSE, WORKTREE, WORKTREE_LINE_PREFIX,
 };
 use crate::models::port::SharedPort;
+use crate::process_runner::OsProcessRunner;
+use crate::tool_client::ToolClient;
 
 pub use crate::models::git::{GitCallCounts, RecordingGit};
 
@@ -47,22 +47,7 @@ pub trait Git: SharedPort {
 /// any failure or empty output. Trims only the trailing newline: a porcelain
 /// status line may start with a significant space.
 pub(crate) fn run_git_capture(workspace: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new(crate::program::configured_now(GIT_PROGRAM))
-        .args(args)
-        .current_dir(workspace)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&output.stdout)
-        .trim_end()
-        .to_string();
-    if s.is_empty() {
-        None
-    } else {
-        Some(s)
-    }
+    ToolClient::git(&OsProcessRunner, workspace).optional(args)
 }
 
 /// The real adapter: every method is one `git` spawn.
@@ -87,23 +72,9 @@ impl Git for GitCli {
         if let Some(s) = since {
             args.push(format!("--since={s}"));
         }
-        let output = Command::new(crate::program::configured_now(GIT_PROGRAM))
-            .args(&args)
-            .current_dir(workspace)
-            .output()
-            .map_err(|e| {
-                anyhow::anyhow!("failed to spawn git log in {}: {e}", workspace.display())
-            })?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!(
-                "git log exited with status {} in {}: {}",
-                output.status.code().unwrap_or(-1),
-                workspace.display(),
-                stderr.trim()
-            );
-        }
-        let raw = String::from_utf8_lossy(&output.stdout);
+        let raw = ToolClient::git(&OsProcessRunner, workspace)
+            .raw(&args)
+            .map_err(|error| anyhow::anyhow!("{error} (in {})", workspace.display()))?;
         Ok(crate::gitlog::parse_log(&raw))
     }
 
@@ -112,44 +83,27 @@ impl Git for GitCli {
     }
 
     fn last_commit_date(&self, workspace: &Path, file: &str) -> Option<String> {
-        let output = Command::new(crate::program::configured_now(GIT_PROGRAM))
-            .arg(GIT_DIR_FLAG)
-            .arg(workspace)
-            .arg(LOG)
-            .arg(LAST_ONE_FLAG)
-            .arg(COMMITTER_DATE_FORMAT_FLAG)
-            .arg(PATH_SEPARATOR_ARG)
-            .arg(file)
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        (!text.is_empty()).then_some(text)
+        run_git_capture(
+            workspace,
+            &[
+                LOG,
+                LAST_ONE_FLAG,
+                COMMITTER_DATE_FORMAT_FLAG,
+                PATH_SEPARATOR_ARG,
+                file,
+            ],
+        )
     }
 
     fn is_usable(&self, workspace: &Path) -> bool {
-        Command::new(crate::program::configured_now(GIT_PROGRAM))
-            .arg(GIT_DIR_FLAG)
-            .arg(workspace)
-            .arg(REV_PARSE)
-            .arg(IS_INSIDE_WORK_TREE_FLAG)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        ToolClient::git(&OsProcessRunner, workspace)
+            .succeeds(&[REV_PARSE, IS_INSIDE_WORK_TREE_FLAG])
     }
 
     fn worktree_list(&self, workspace: &Path) -> Vec<PathBuf> {
-        let output = match Command::new(crate::program::configured_now(GIT_PROGRAM))
-            .args([WORKTREE, LIST, PORCELAIN_FLAG])
-            .current_dir(workspace)
-            .output()
-        {
-            Ok(o) if o.status.success() => o,
-            _ => return Vec::new(),
+        let Some(text) = run_git_capture(workspace, &[WORKTREE, LIST, PORCELAIN_FLAG]) else {
+            return Vec::new();
         };
-        let text = String::from_utf8_lossy(&output.stdout);
         let root_canon = workspace
             .canonicalize()
             .unwrap_or_else(|_| workspace.to_path_buf());

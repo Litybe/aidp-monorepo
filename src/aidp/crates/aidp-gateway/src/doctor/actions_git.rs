@@ -32,8 +32,24 @@ fn pull_request_branch(target: &ActionTarget<'_>) -> String {
         .unwrap_or_else(|| converge::parent_branch(&candidate.ticket))
 }
 
-fn forbidden(branch: &str) -> bool {
-    PROTECTED_BRANCHES.contains(&branch) || branch.starts_with(FORBIDDEN_BRANCH_PREFIX)
+/// Why the doctor may not touch `branch`: the one place that protects `main` and its kin.
+pub(super) fn refuse_protected(branch: &str) -> Result<(), String> {
+    if PROTECTED_BRANCHES.contains(&branch) || branch.starts_with(FORBIDDEN_BRANCH_PREFIX) {
+        return Err(format!("branch `{branch}` is forbidden"));
+    }
+    Ok(())
+}
+
+/// Fetches `branch` once it is known to be allowed; its remote tip and the remote base.
+pub(super) fn fetched_tips(git: &Git<'_>, branch: &str) -> Result<(String, String), String> {
+    refuse_protected(branch)?;
+    converge::fetch(git, branch);
+    let remote_tip = format!("{HARNESS_REMOTE}/{branch}");
+    let base = format!("{HARNESS_REMOTE}/{HARNESS_BASE}");
+    if !git.resolves(&remote_tip) || !git.resolves(&base) {
+        return Err(format!("`{branch}` or `{base}` is not on {HARNESS_REMOTE}"));
+    }
+    Ok((remote_tip, base))
 }
 
 /// Runs `work` in a temporary detached worktree of `clone` cut from `start`; the worktree is
@@ -146,20 +162,15 @@ pub(super) fn resolve_meta_conflict(target: &ActionTarget<'_>) -> DoctorActionRe
         return Refused("no checkout for the project of the ticket".to_string());
     };
     let branch = pull_request_branch(target);
-    if forbidden(&branch) {
-        return Refused(format!("branch `{branch}` is forbidden"));
-    }
     let runner = target.engine.executor().ports().runner.clone();
     let git = Git {
         runner: runner.as_ref(),
         cwd: &clone,
     };
-    converge::fetch(&git, &branch);
-    let remote_tip = format!("{HARNESS_REMOTE}/{branch}");
-    let base = format!("{HARNESS_REMOTE}/{HARNESS_BASE}");
-    if !git.resolves(&remote_tip) || !git.resolves(&base) {
-        return Refused(format!("`{branch}` or `{base}` is not on {HARNESS_REMOTE}"));
-    }
+    let (remote_tip, base) = match fetched_tips(&git, &branch) {
+        Ok(tips) => tips,
+        Err(reason) => return Refused(reason),
+    };
     let name = format!("{}-meta", crate::doctor::bundle_name(&candidate.id));
     in_temporary_worktree(target, &clone, &name, &remote_tip, |worktree| {
         merge_keeping_main_meta(target, worktree, &branch, &base)
@@ -246,25 +257,20 @@ pub(super) fn rebuild_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
         return Refused("no checkout for the project of the ticket".to_string());
     };
     let branch = pull_request_branch(target);
-    if forbidden(&branch) {
-        return Refused(format!("branch `{branch}` is forbidden"));
-    }
     let name = crate::doctor::bundle_name(&candidate.id);
     let rebuilt = format!("{REBUILD_BRANCH_PREFIX}{name}");
-    if forbidden(&rebuilt) {
-        return Refused(format!("branch `{rebuilt}` is forbidden"));
+    if let Err(reason) = refuse_protected(&rebuilt) {
+        return Refused(reason);
     }
     let runner = target.engine.executor().ports().runner.clone();
     let git = Git {
         runner: runner.as_ref(),
         cwd: &clone,
     };
-    converge::fetch(&git, &branch);
-    let remote_tip = format!("{HARNESS_REMOTE}/{branch}");
-    let base = format!("{HARNESS_REMOTE}/{HARNESS_BASE}");
-    if !git.resolves(&remote_tip) || !git.resolves(&base) {
-        return Refused(format!("`{branch}` or `{base}` is not on {HARNESS_REMOTE}"));
-    }
+    let (remote_tip, base) = match fetched_tips(&git, &branch) {
+        Ok(tips) => tips,
+        Err(reason) => return Refused(reason),
+    };
     let range = format!("{base}..{remote_tip}");
     let commits: Vec<String> = match git.run(&["rev-list", "--reverse", "--no-merges", &range]) {
         Ok(list) => list.lines().map(str::to_string).collect(),

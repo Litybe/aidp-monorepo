@@ -11,12 +11,11 @@ use crate::flows::facts;
 use crate::flows::registry::{FlowAction, SubprocessAction};
 use crate::flows::FlowEngine;
 use crate::models::constants::doctor::{
-    AIDP_LABEL, AIDP_TICKET, DOCTOR_ACTOR, FORBIDDEN_BRANCH_PREFIX, GH_PROGRAM, GH_REPO_FLAG,
-    GH_UPDATE_BRANCH, HARNESS_AUTHOR, HARNESS_BASE, HARNESS_BRANCH_PREFIX, HARNESS_REMOTE,
-    HARNESS_REPO_AIDP, HARNESS_REPO_SKILL, PARAM_CRITERION, PARAM_DEFECT, PARAM_DEFECT_FILE,
-    PARAM_FILES, PARAM_HARNESS_REPO, PARAM_PR, PARAM_REPO, PARAM_RESOURCE, PARAM_STEP,
-    PARAM_SUMMARY, PROTECTED_BRANCHES, REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY,
-    STATE_TO_TEST, WORKTREES_DIR,
+    AIDP_LABEL, AIDP_TICKET, DOCTOR_ACTOR, GH_PROGRAM, GH_REPO_FLAG, GH_UPDATE_BRANCH,
+    HARNESS_AUTHOR, HARNESS_BASE, HARNESS_BRANCH_PREFIX, HARNESS_REMOTE, HARNESS_REPO_AIDP,
+    HARNESS_REPO_SKILL, PARAM_CRITERION, PARAM_DEFECT, PARAM_DEFECT_FILE, PARAM_FILES,
+    PARAM_HARNESS_REPO, PARAM_PR, PARAM_REPO, PARAM_RESOURCE, PARAM_STEP, PARAM_SUMMARY,
+    REBASE_PARAMS, RESTORE_COMMIT_PREFIX, STATE_READY, STATE_TO_TEST, WORKTREES_DIR,
 };
 use crate::models::constants::flow_actions::{
     ACTION_GH_MERGE, PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_FLOW_BUG_REARM, WITH_ALLOW_EXTRA,
@@ -25,19 +24,19 @@ use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
 use crate::models::{ActionContext, DoctorDiagnosis, DoctorIncident};
 use crate::unity_lock::resource_key;
+use aidp_core::bounded_process::finish_within;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
 use aidp_flows::{ActionOutcome, StepKind, StepStatus};
 use aidp_tickets::config::DoctorConfig;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
-const COMMAND_POLL: Duration = Duration::from_millis(50);
+const TIMED_OUT_CODE: i32 = -1;
 const KEY_PLACEHOLDER: &str = "{key}";
 
 /// What an action needs.
@@ -295,32 +294,8 @@ pub(crate) fn is_repo_slug(value: &str) -> bool {
 fn run_command(target: &ActionTarget<'_>, spec: &ProcessSpec) -> std::io::Result<i32> {
     let runner = target.engine.executor().ports().runner.clone();
     let mut child = runner.spawn(spec)?;
-    let drains: Vec<_> = [child.take_stdout(), child.take_stderr()]
-        .into_iter()
-        .flatten()
-        .map(|mut stream| {
-            std::thread::spawn(move || {
-                let mut sink = Vec::new();
-                let _ = stream.read_to_end(&mut sink);
-            })
-        })
-        .collect();
-    let deadline = Instant::now() + COMMAND_TIMEOUT;
-    let code = loop {
-        if let Some(code) = child.try_wait()? {
-            break code;
-        }
-        if Instant::now() >= deadline {
-            child.kill()?;
-            let _ = child.wait();
-            break -1;
-        }
-        std::thread::sleep(COMMAND_POLL);
-    };
-    for drain in drains {
-        let _ = drain.join();
-    }
-    Ok(code)
+    let output = finish_within(&mut *child, COMMAND_TIMEOUT)?;
+    Ok(output.code.unwrap_or(TIMED_OUT_CODE))
 }
 
 /// The project of the incident: named by the incident, else the one of the flow's ticket.
@@ -572,21 +547,15 @@ fn restore_test_infra(target: &ActionTarget<'_>) -> DoctorActionResult {
         return Refused("no checkout for the project of the ticket".to_string());
     };
     let branch = converge::parent_branch(ticket);
-    if PROTECTED_BRANCHES.contains(&branch.as_str()) || branch.starts_with(FORBIDDEN_BRANCH_PREFIX)
-    {
-        return Refused(format!("branch `{branch}` is forbidden"));
-    }
     let runner = target.engine.executor().ports().runner.clone();
     let git = Git {
         runner: runner.as_ref(),
         cwd: &clone,
     };
-    converge::fetch(&git, &branch);
-    let remote_tip = format!("{HARNESS_REMOTE}/{branch}");
-    let base = format!("{HARNESS_REMOTE}/{HARNESS_BASE}");
-    if !git.resolves(&remote_tip) || !git.resolves(&base) {
-        return Refused(format!("`{branch}` or `{base}` is not on {HARNESS_REMOTE}"));
-    }
+    let (remote_tip, base) = match actions_git::fetched_tips(&git, &branch) {
+        Ok(tips) => tips,
+        Err(reason) => return Refused(reason),
+    };
     let changed = converge::infra_changes(&git, &base, &remote_tip);
     let mut wanted = list_param(target, PARAM_FILES);
     if wanted.is_empty() {
@@ -901,8 +870,8 @@ fn open_harness_pr(target: &ActionTarget<'_>) -> DoctorActionResult {
     };
     let name = crate::doctor::bundle_name(&target.incident.candidate.id);
     let branch = format!("{HARNESS_BRANCH_PREFIX}{name}");
-    if branch.starts_with(FORBIDDEN_BRANCH_PREFIX) {
-        return Refused(format!("branch `{branch}` is forbidden"));
+    if let Err(reason) = actions_git::refuse_protected(&branch) {
+        return Refused(reason);
     }
     let worktree: PathBuf = target.state_dir.join(WORKTREES_DIR).join(&name);
     let base = format!("{HARNESS_REMOTE}/{HARNESS_BASE}");
