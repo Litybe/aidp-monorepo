@@ -34,7 +34,7 @@ impl StateDb {
         }
         let connection = Connection::open(path)
             .with_context(|| format!("opening the state database {}", path.display()))?;
-        Self::prepare(connection, Some(plain_path(path)))
+        Self::prepare(connection, Some(plain_path(path)), false)
     }
 
     /// Opens `<state_dir>/state.db`.
@@ -44,11 +44,25 @@ impl StateDb {
 
     /// An in-memory database, for tests.
     pub fn open_in_memory() -> anyhow::Result<StateDb> {
-        Self::prepare(Connection::open_in_memory()?, None)
+        Self::prepare(Connection::open_in_memory()?, None, false)
     }
 
     /// The process-wide handle for `path`: the same `Arc` while one is alive, a fresh one after.
     pub fn shared(path: &Path) -> anyhow::Result<Arc<StateDb>> {
+        Self::shared_by(path, Self::open)
+    }
+
+    /// [`shared`](Self::shared) for a database deleted after use: it never waits for the disk.
+    pub(crate) fn shared_throwaway(path: &Path) -> anyhow::Result<Arc<StateDb>> {
+        Self::shared_by(path, |key| {
+            Self::prepare(Connection::open(key)?, Some(plain_path(key)), true)
+        })
+    }
+
+    fn shared_by(
+        path: &Path,
+        open: impl FnOnce(&Path) -> anyhow::Result<StateDb>,
+    ) -> anyhow::Result<Arc<StateDb>> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating {}", parent.display()))?;
@@ -62,15 +76,24 @@ impl StateDb {
         if let Some(existing) = handles.get(&key).and_then(Weak::upgrade) {
             return Ok(existing);
         }
-        let handle = Arc::new(Self::open(&key)?);
+        let handle = Arc::new(open(&key)?);
         handles.insert(key, Arc::downgrade(&handle));
         Ok(handle)
     }
 
-    fn prepare(mut connection: Connection, path: Option<PathBuf>) -> anyhow::Result<StateDb> {
+    fn prepare(
+        mut connection: Connection,
+        path: Option<PathBuf>,
+        throwaway: bool,
+    ) -> anyhow::Result<StateDb> {
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        if throwaway {
+            connection.pragma_update(None, PRAGMA_SYNCHRONOUS, SYNCHRONOUS_OFF)?;
+        }
         Self::enable_wal(&connection)?;
-        connection.pragma_update(None, PRAGMA_SYNCHRONOUS, SYNCHRONOUS_NORMAL)?;
+        if !throwaway {
+            connection.pragma_update(None, PRAGMA_SYNCHRONOUS, SYNCHRONOUS_NORMAL)?;
+        }
         connection.pragma_update(None, PRAGMA_FOREIGN_KEYS, true)?;
         connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
         connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
