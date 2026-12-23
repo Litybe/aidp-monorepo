@@ -1,3 +1,5 @@
+import { readStoredJson, writeStored } from '../../lib/storage'
+
 export interface TreeItem {
   path: string
 }
@@ -260,24 +262,11 @@ export function flattenTree<T extends TreeItem>(
 }
 
 export function loadOpenFolders(tab: string): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${tab}`)
-    if (!raw) return new Set()
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return new Set()
-    return new Set(parsed.filter((v): v is string => typeof v === 'string'))
-  } catch {
-    return new Set()
-  }
+  const parsed = readStoredJson(`${STORAGE_PREFIX}${tab}`)
+  return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [])
 }
 
-export function saveOpenFolders(tab: string, open: ReadonlySet<string>): void {
-  try {
-    window.localStorage.setItem(`${STORAGE_PREFIX}${tab}`, JSON.stringify([...open]))
-  } catch {
-    // Ignore storage quota or private mode failures.
-  }
-}
+export const saveOpenFolders = (tab: string, open: ReadonlySet<string>): void => writeStored(`${STORAGE_PREFIX}${tab}`, JSON.stringify([...open]))
 
 export function joinProjectPath(projectPath: string, relativePath: string): string {
   const base = projectPath.replace(/[\\/]+$/, '')

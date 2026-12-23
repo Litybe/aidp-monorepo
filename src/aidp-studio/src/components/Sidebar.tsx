@@ -26,6 +26,7 @@ import { ProjectSelector } from './ProjectSelector'
 import { SessionKindFilter } from './SessionKindFilter'
 import { Segmented } from './ui/Segmented'
 import { Icon, type IconName } from './ui/Icon'
+import { readStored, writeStored } from '../lib/storage'
 
 const STORAGE_KEY = 'aidp-studio.sidebar'
 const PAST_LIMIT = 100
@@ -94,21 +95,9 @@ function SessionHoverCard({ item, title, rect }: { item: SessionItem; title: str
   )
 }
 
-function readCollapsed(): boolean {
-  try {
-    return localStorage.getItem(STORAGE_KEY) === 'collapsed'
-  } catch {
-    return false
-  }
-}
+const readCollapsed = (): boolean => readStored(STORAGE_KEY) === 'collapsed'
 
-function writeCollapsed(collapsed: boolean): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, collapsed ? 'collapsed' : 'open')
-  } catch {
-    // Storage disabled: the choice lasts for this page only.
-  }
-}
+const writeCollapsed = (collapsed: boolean): void => writeStored(STORAGE_KEY, collapsed ? 'collapsed' : 'open')
 
 function shortAge(ms: number, nowMs: number): string {
   if (!ms) return ''

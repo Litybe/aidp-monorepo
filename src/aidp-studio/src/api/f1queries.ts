@@ -22,7 +22,6 @@ import type {
   ModelUpdateProposal,
   QueueEntry,
   RunDetail,
-  RunFile,
   SessionInfo,
   SlashCommandItem,
   Ticket,
@@ -357,15 +356,6 @@ export function useTicketPr(key: string, enabled: boolean) {
   return useQuery({
     queryKey: f1Keys.pr(key),
     queryFn: ({ signal }) => apiGet<TicketPr>(`/tickets/${encodeURIComponent(key)}/pr`, signal),
-    enabled,
-    ...NO_RETRY,
-  })
-}
-
-export function useRunFiles(runId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: f1Keys.runFiles(runId),
-    queryFn: ({ signal }) => apiGet<RunFile[]>(`/runs/${encodeURIComponent(runId)}/files`, signal),
     enabled,
     ...NO_RETRY,
   })

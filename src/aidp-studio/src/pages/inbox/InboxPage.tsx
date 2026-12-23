@@ -3,8 +3,8 @@ import { Button } from '../../components/ui/Button'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost } from '../../api/http'
-import { gateDecision, routes, stepChoices, useApiAction } from '../../api/actions'
-import { useFlow, useInbox, useSession, useTickets } from '../../api/f1queries'
+import { routes, useApiAction } from '../../api/actions'
+import { useInbox, useSession, useTickets } from '../../api/f1queries'
 import type { FlowDecision, InboxEntry, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { GateContext } from '../../components/GateContext'
@@ -17,10 +17,11 @@ import { isEditable } from '../../lib/shortcuts'
 import { ticketNumber } from '../board/columns'
 import { QuestionForm } from '../issue/SessionPanel'
 import { ALLOW, DENY, REPLY_SENT_LABEL, useSessionReply } from '../sessions/permission'
-import { permissionOf } from '../sessions/SessionPage'
+import { permissionOf } from '../sessions/permission'
 import { openSessionInWorkspace } from '../sessions/sessionMeta'
 import { groupInbox, inboxTotal } from './groups'
 import { ModelUpdateBody } from './ModelUpdateCard'
+import { useGateDecision } from './useGateDecision'
 import { countByCategory, filterInboxItems, flattenInbox, resolveInboxShortcut, type InboxFilter, type UnifiedInboxItem } from './queue'
 
 const ITEM_ICON: Record<UnifiedInboxItem['kind'], IconName> = {
@@ -70,14 +71,8 @@ function DecisionDetail({
   onActions: (actions: DetailActions) => void
 }) {
   const navigate = useNavigate()
-  const inbox = useFlow(decision.key).data?.inbox
-  const choices = stepChoices(inbox, decision.stepId)
-  const gate = [...(inbox ?? [])].reverse().find((item) => item.step === decision.stepId && !item.resolved_at)
+  const { gate, post } = useGateDecision(decision)
   const [confirmingReject, setConfirmingReject] = useState(false)
-  const post = useApiAction((verb: 'approve' | 'reject') => {
-    const request = gateDecision(decision.key, decision.stepId, verb === 'approve', choices)
-    return apiPost(request.path, request.body)
-  })
   const openTicket = useCallback(() => void navigate({ to: '/issue/$key', params: { key: decision.key } }), [navigate, decision.key])
   const runRef = useRef(post.run)
   useEffect(() => {

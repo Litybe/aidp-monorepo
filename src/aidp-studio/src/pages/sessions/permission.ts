@@ -1,3 +1,4 @@
+import type { AskQuestion } from '../../api/types'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect } from 'react'
 import { apiPost } from '../../api/http'
@@ -42,4 +43,15 @@ export function useSessionReply(sessionId: string, toolUseId?: string) {
     [locked, mutate],
   )
   return { ...reply, run, locked }
+}
+
+/** The longest tool description (name and JSON input) a permission prompt reads; the prompt folds what is long. */
+const PERMISSION_DETAIL_CHARS = 64_000
+
+/** The prompt of a tool permission, with what the tool wants to do; null for an `AskUserQuestion`. */
+export function permissionOf(questions: readonly AskQuestion[]): { question: string; detail: string } | null {
+  const [only] = questions
+  if (questions.length !== 1 || !only || !isPermissionQuestion(only.question)) return null
+  const detail = only.options?.find((option) => option.label === ALLOW)?.description ?? ''
+  return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
 }

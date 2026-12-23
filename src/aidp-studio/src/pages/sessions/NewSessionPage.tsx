@@ -26,6 +26,7 @@ import { filePayload, imagePayload, isImageFile, textWithLinks, type ComposerMes
 import { ModelEffortPicker } from './ModelEffortPicker'
 import { NEW_SESSION_DRAFT, sessionBranch } from './newSession'
 import { openSessionInWorkspace } from './sessionMeta'
+import { readStoredJson, writeStored } from '../../lib/storage'
 
 const STORAGE_KEY = 'aidp.quickLaunch'
 const FORM_ID = 'new-session'
@@ -46,13 +47,7 @@ interface Remembered {
 /** `claude` as a title: `Claude`. */
 const providerTitle = (id: string) => providerName(id).replace(/^./, (first) => first.toUpperCase())
 
-function recall(): Remembered {
-  try {
-    return JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '{}') as Remembered
-  } catch {
-    return {}
-  }
-}
+const recall = (): Remembered => (readStoredJson(STORAGE_KEY) ?? {}) as Remembered
 
 /** Popover list with a search field. */
 function SearchList({ label, groups, value, onPick }: { label: string; groups: { title?: string; items: { id: string; label: string; hint?: string }[] }[]; value: string; onPick: (id: string) => void }) {
@@ -170,11 +165,7 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
     },
     onSuccess: ({ id, projectId: launchedIn }) => {
       const remembered: Remembered = { projectId: launchedIn, providerId: pickedProvider, model: chosen?.id ?? '', effort: chosenEffort, mode: effectiveMode, worktree }
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(remembered))
-      } catch {
-        // Blocked storage: the next launch starts from the defaults.
-      }
+      writeStored(STORAGE_KEY, JSON.stringify(remembered))
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects })
       void queryClient.invalidateQueries({ queryKey: f1Keys.githubRepos })
       openSessionInWorkspace(id)

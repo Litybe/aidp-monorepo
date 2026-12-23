@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { mockFetch, renderPage } from '../../test/render'
-import { providersView } from './providersFixture'
+import { providersView } from '../../test/providersFixture'
 import { ProvidersProvider, ProvidersSection, RoutingMatrixSection } from './ProvidersCard'
 
 function ProvidersCard() {

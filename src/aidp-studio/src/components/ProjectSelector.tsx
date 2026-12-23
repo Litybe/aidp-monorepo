@@ -1,37 +1,23 @@
 import { Select } from './ui/Fields'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { useProjects } from '../api/queries'
+import { createListeners, readStored, writeStored } from '../lib/storage'
 import { Icon } from './ui/Icon'
 
 const STORAGE_KEY = 'aidp-studio.project'
 
-function readStored(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-const listeners = new Set<() => void>()
+const { subscribe, emit } = createListeners()
 let memory: string | null = null
 
-const subscribe = (listener: () => void) => {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-function writeStored(projectId: string): void {
+/** Makes `projectId` the selected project, as the selector does. */
+export function selectProject(projectId: string): void {
   memory = projectId
-  try {
-    localStorage.setItem(STORAGE_KEY, projectId)
-  } catch {
-    // Private mode or storage disabled: the choice lasts for this page only.
-  }
-  for (const listener of listeners) listener()
+  writeStored(STORAGE_KEY, projectId)
+  emit()
 }
 
-const readSelected = () => memory ?? readStored()
+/** The id picked last, whether or not that project is still registered. */
+export const readSelected = () => memory ?? readStored(STORAGE_KEY)
 
 /** Id of the project picked in the selector (the first one by default); null while none is registered. */
 export function useCurrentProject(): string | null {
@@ -42,9 +28,6 @@ export function useCurrentProject(): string | null {
 
 /** A project other than the selected one for the queries below it: a Unity card of a chat follows its session's project. */
 export const ProjectOverrideContext = createContext<string | null>(null)
-
-/** Makes `projectId` the selected project, as the selector does. */
-export const selectProject = (projectId: string): void => writeStored(projectId)
 
 /** The project of the code below: a Unity card of a chat gives its session's, elsewhere the selected one. */
 export function useScopedProject(): string | null {
@@ -86,7 +69,7 @@ export function ProjectSelector({ className = '' }: { className?: string }) {
         aria-label="Projet"
         className="h-[30px] w-full cursor-pointer rounded-sm border border-line bg-card pl-7 pr-7 text-[13px] font-semibold text-ink hover:border-line-strong"
         value={current?.id ?? ''}
-        onChange={(event) => writeStored(event.target.value)}
+        onChange={(event) => selectProject(event.target.value)}
       >
         {list.map((project) => (
           <option key={project.id} value={project.id}>

@@ -7,25 +7,13 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { showToast } from '../../lib/toast'
 import { runInShell } from '../terminals/deskTerm'
 import { BUMPS, devCommand, type Bump, type DevAction } from './devCommand'
+import { readStored, writeStored } from '../../lib/storage'
 
 const REPO_KEY = 'aidp-studio.dev.repo'
 const TARGET_KEY = 'aidp-studio.dev.target'
 const DEFAULT_REPO = 'D:\\AIDP'
 
-const read = (key: string, fallback: string) => {
-  try {
-    return localStorage.getItem(key) ?? fallback
-  } catch {
-    return fallback
-  }
-}
-const write = (key: string, value: string) => {
-  try {
-    localStorage.setItem(key, value)
-  } catch {
-    // Storage disabled: the value lasts for this page only.
-  }
-}
+const read = (key: string, fallback: string) => readStored(key) ?? fallback
 
 const TITLES: Record<DevAction, string> = { start: 'Dev : démarrer', stop: 'Dev : arrêter', status: 'Dev : statut', smoke: 'Dev : smoke test', release: 'Release' }
 
@@ -39,8 +27,8 @@ export default function DevPage() {
   const run = (action: DevAction) => {
     const command = devCommand(repo, action, target, bump)
     if (!command) return showToast('Chemin du dépôt ou nom / chemin du worktree invalide.')
-    write(REPO_KEY, repo.trim())
-    write(TARGET_KEY, target.trim())
+    writeStored(REPO_KEY, repo.trim())
+    writeStored(TARGET_KEY, target.trim())
     setConfirming(false)
     runInShell(repo.trim(), TITLES[action], command).then(
       () => showToast('Terminal ouvert : voir la page Terminaux.'),
