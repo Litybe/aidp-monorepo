@@ -458,10 +458,10 @@ fn parallel_tasks_on_distinct_files_both_land_in_the_ticket_tree_and_leave_no_is
     assert!(observation.ever_together(&[TASK_ONE, TASK_TWO]));
     assert_eq!(harness.read_workspace(FILE_A), task_content(TASK_ONE));
     assert_eq!(harness.read_workspace(FILE_B), task_content(TASK_TWO));
-    let leftovers = std::fs::read_dir(view.run_dir.join(ISOLATION_FOLDER))
-        .map(|entries| entries.count())
-        .unwrap_or(0);
-    assert_eq!(leftovers, 0);
+    let leftovers: Vec<_> = std::fs::read_dir(view.run_dir.join(ISOLATION_FOLDER))
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
 }
 
 #[test]
