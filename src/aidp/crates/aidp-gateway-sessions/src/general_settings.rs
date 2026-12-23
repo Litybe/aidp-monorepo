@@ -359,5 +359,5 @@ pub fn max_parallel(document: &Value) -> Option<usize> {
 }
 
 #[cfg(test)]
-#[path = "tests/units/general_settings_tests.rs"]
+#[path = "../tests/unit/general_settings_tests.rs"]
 mod tests;

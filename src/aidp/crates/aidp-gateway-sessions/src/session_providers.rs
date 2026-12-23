@@ -19,11 +19,11 @@ impl SessionManager {
         &self.mcp_configurations
     }
 
-    pub(crate) fn runtime_environment(&self) -> BTreeMap<String, String> {
+    pub fn runtime_environment(&self) -> BTreeMap<String, String> {
         lock(&self.runtime_environment).clone().unwrap_or_default()
     }
 
-    pub(crate) fn configured_skill_root(&self) -> Option<PathBuf> {
+    pub fn configured_skill_root(&self) -> Option<PathBuf> {
         lock(&self.runtime_environment)
             .as_ref()
             .and_then(|environment| environment.get(SKILL_ROOT_ENV).map(PathBuf::from))

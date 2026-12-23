@@ -92,6 +92,7 @@ const BOUNDARY_ALLOWLIST: &[&str] = &["crates/aidp-api-types/tests/unit/ts_bindi
 const PROVIDER_FENCED_DIRS: &[&str] = &[
     "crates/aidp-gateway/src",
     "crates/aidp-gateway-base/src",
+    "crates/aidp-gateway-sessions/src",
     "crates/aidp-cli/src",
 ];
 const PROVIDER_CRATES: &[&str] = &[
@@ -127,7 +128,8 @@ const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
     "crates/aidp-flows/src/models/constants/ai_reviewer.rs",
 ];
 /// The only source allowed to name a provider crate: the registry that launches them.
-const PROVIDER_CRATE_ALLOWLIST: &[&str] = &["crates/aidp-gateway/src/builtin_providers.rs"];
+const PROVIDER_CRATE_ALLOWLIST: &[&str] =
+    &["crates/aidp-gateway-sessions/src/builtin_providers.rs"];
 
 /// Top-level entries of the skill and of the e2e suite: they are never read from here.
 const FOREIGN_ENTRIES: &[&str] = &[
@@ -790,6 +792,7 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
     let session_layer = fake("crates/aidp-gateway/src/sessions.rs", &import);
     let gemini_session_layer = fake("crates/aidp-gateway/src/launcher.rs", &gemini_import);
     let base_layer = fake("crates/aidp-gateway-base/src/bus.rs", &import);
+    let moved_session_layer = fake("crates/aidp-gateway-sessions/src/sessions.rs", &import);
     let cli_command = fake("crates/aidp-cli/src/commands/memory_hook.rs", &import);
     let gemini_cli_command = fake("crates/aidp-cli/src/commands/agents.rs", &gemini_import);
     let integration_test = fake("crates/aidp-gateway/tests/mcp_providers.rs", &import);
@@ -798,6 +801,7 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
         session_layer,
         gemini_session_layer,
         base_layer,
+        moved_session_layer,
         cli_command,
         gemini_cli_command,
         integration_test,
@@ -808,6 +812,7 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
             "[provider-isolation] crates/aidp-gateway/src/sessions.rs".to_string(),
             "[provider-isolation] crates/aidp-gateway/src/launcher.rs".to_string(),
             "[provider-isolation] crates/aidp-gateway-base/src/bus.rs".to_string(),
+            "[provider-isolation] crates/aidp-gateway-sessions/src/sessions.rs".to_string(),
             "[provider-isolation] crates/aidp-cli/src/commands/memory_hook.rs".to_string(),
             "[provider-isolation] crates/aidp-cli/src/commands/agents.rs".to_string()
         ]

@@ -259,7 +259,7 @@ fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::StateDb>> {
 
 impl SessionManager {
     /// The process runner used for agent launches and probes.
-    pub(crate) fn runner(&self) -> &dyn ProcessRunner {
+    pub fn runner(&self) -> &dyn ProcessRunner {
         &*self.runner
     }
 
