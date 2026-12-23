@@ -1,8 +1,8 @@
 import { Link } from '@tanstack/react-router'
 import { memo, useMemo } from 'react'
 import { apiPost } from '../../api/http'
-import { gateDecision, routes, stepChoices, useApiAction } from '../../api/actions'
-import { useFlow, useInbox, useTicketCostMap, useTickets, type TicketCosts } from '../../api/f1queries'
+import { routes, useApiAction } from '../../api/actions'
+import { useInbox, useTicketCostMap, useTickets, type TicketCosts } from '../../api/f1queries'
 import { useDispatcherBudget, useDispatcherPaused, useLastRateLimit, useSubscriptionQuotas } from '../../api/queries'
 import type { DispatcherBudget, FlowDecision, InboxEntry, Ticket } from '../../api/types'
 import type { UnityStatus } from '../../api/types/unity'
@@ -21,6 +21,7 @@ import { blockedReason, displayTitle, ticketNumber } from '../board/columns'
 import { costLabel, ElapsedLabel } from '../board/TicketCard'
 import { groupInbox, inboxTotal } from '../inbox/groups'
 import { keyOf, QuestionItem } from '../inbox/items'
+import { useGateDecision } from '../inbox/useGateDecision'
 import { ticketLabel, useUnityStatus } from '../unity/queries'
 import { summarize } from './summary'
 import { QuotaBar, quotaTextClass } from '../../components/QuotaBar'
@@ -72,12 +73,7 @@ const ActiveRow = memo(function ActiveRow({ ticket, cost }: { ticket: Ticket; co
 })
 
 function DecisionRow({ decision, approve, reject }: { decision: FlowDecision; approve: string; reject?: string }) {
-  const inbox = useFlow(decision.key).data?.inbox
-  const choices = stepChoices(inbox, decision.stepId)
-  const post = useApiAction((verb: 'approve' | 'reject') => {
-    const request = gateDecision(decision.key, decision.stepId, verb === 'approve', choices)
-    return apiPost(request.path, request.body)
-  })
+  const { post } = useGateDecision(decision)
   return (
     <li className="flex flex-col">
       <div className="flex min-h-[38px] items-center gap-3 rounded-sm px-2 hover:bg-card">

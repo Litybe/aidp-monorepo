@@ -1,18 +1,19 @@
 import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { queryKeys, useGatewayStatus, useProjects } from '../../api/queries'
-import { apiSend, fieldErrors } from '../../api/http'
+import { apiSend } from '../../api/http'
 import type { GatewayStatus, Project } from '../../api/types'
 import type { GeneralSettings } from '../../api/types/general'
 import { Async } from '../../components/Async'
 import { BrowseButton } from '../../components/BrowseButton'
 import { formatDateTime } from '../../lib/format'
-import { useGeneralDraft, type GeneralKey } from './generalDraft'
+import type { GeneralKey } from './generalDraft'
 import { Errors, FIELD, TOUCH } from './providersParts'
-import { useGeneral, useSaveGeneral } from './queries'
-import { Field, Group, ReadOnlyRow, SectionFooter, SectionShell, useReportDirty } from './settingsParts'
+import { useGeneral } from './queries'
+import { Field, Group, ReadOnlyRow, SectionFooter, SectionShell } from './settingsParts'
+import { useGeneralForm } from './useGeneralForm'
 
 const KEYS: readonly GeneralKey[] = ['vault', 'clone_root']
 
@@ -24,28 +25,16 @@ const selectDaemon = (status: GatewayStatus) => ({
 })
 
 function PathsForm({ settings }: { settings: GeneralSettings }) {
-  const save = useSaveGeneral()
-  const form = useGeneralDraft(settings, KEYS)
-  useReportDirty(form.dirty)
-  const field = (key: GeneralKey) => ({
-    keyName: key,
-    env: settings.env[key],
-    restart: settings.restart.includes(key),
-    errors: fieldErrors(save.error, key),
-  })
+  const { form, field, locked, submit, footer } = useGeneralForm(settings, KEYS)
   const text = (key: GeneralKey) => (
     <TextInput
       id={key}
       className={FIELD}
-      disabled={settings.env[key] !== undefined}
+      disabled={locked(key)}
       value={String(form.shown(key) ?? '')}
       onChange={(event) => form.set(key, event.target.value.trim() === '' ? null : event.target.value)}
     />
   )
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (form.patch) save.mutate(form.patch)
-  }
   return (
     <form onSubmit={submit} className="flex flex-col gap-4" aria-label="Chemins du daemon">
       <Group title="Dossiers de travail">
@@ -56,7 +45,7 @@ function PathsForm({ settings }: { settings: GeneralSettings }) {
           {text('clone_root')}
         </Field>
       </Group>
-      <SectionFooter dirty={form.dirty} pending={save.isPending} error={save.error} saved={save.data} reload={save.data?.reloadRequired === true} onCancel={form.cancel} />
+      <SectionFooter {...footer} />
     </form>
   )
 }

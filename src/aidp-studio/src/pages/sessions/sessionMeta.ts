@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { createListeners, readStoredJson, writeStored } from '../../lib/storage'
 import { isLive } from './sessionState'
 
 export type LocalStatus = 'en_cours' | 'a_reprendre' | 'termine' | 'archive'
@@ -29,27 +30,15 @@ export const STATUS_OPTIONS: { value: LocalStatus; label: string }[] = [
 
 export function loadMetas(): Record<string, SessionMeta> {
   const out: Record<string, SessionMeta> = Object.create(null) as Record<string, SessionMeta>
-  try {
-    const raw = localStorage.getItem(META_KEY)
-    if (!raw) return out
-    const parsed: unknown = JSON.parse(raw)
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return out
-    for (const [k, v] of Object.entries(parsed)) {
-      if (v !== null && typeof v === 'object' && !Array.isArray(v)) out[k] = v as SessionMeta
-    }
-    return out
-  } catch {
-    return out
+  const parsed = readStoredJson(META_KEY)
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return out
+  for (const [k, v] of Object.entries(parsed)) {
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) out[k] = v as SessionMeta
   }
+  return out
 }
 
-export function saveMetas(metas: Record<string, SessionMeta>): void {
-  try {
-    localStorage.setItem(META_KEY, JSON.stringify(metas))
-  } catch {
-    // ignore storage quota errors
-  }
-}
+export const saveMetas = (metas: Record<string, SessionMeta>): void => writeStored(META_KEY, JSON.stringify(metas))
 
 /** Live daemon status wins; else manual override; else mapped daemon status. */
 export function effectiveSessionStatus(daemonStatus: string, meta?: SessionMeta): LocalStatus {
@@ -69,7 +58,7 @@ const DEFAULT_WORKSPACE: WorkspaceState = {
   sideOpen: true,
 }
 
-const wsListeners = new Set<() => void>()
+const workspace = createListeners()
 let cachedRaw: string | null | undefined
 let cachedWs: WorkspaceState = DEFAULT_WORKSPACE
 
@@ -108,16 +97,11 @@ export function saveWorkspace(ws: WorkspaceState): void {
   } catch {
     // ignore
   }
-  for (const listener of wsListeners) listener()
-}
-
-const subscribeWorkspace = (listener: () => void) => {
-  wsListeners.add(listener)
-  return () => wsListeners.delete(listener)
+  workspace.emit()
 }
 
 export function useWorkspace(): WorkspaceState {
-  return useSyncExternalStore(subscribeWorkspace, loadWorkspace, () => DEFAULT_WORKSPACE)
+  return useSyncExternalStore(workspace.subscribe, loadWorkspace, () => DEFAULT_WORKSPACE)
 }
 
 export function openSessionInWorkspace(id: string): void {

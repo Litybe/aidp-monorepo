@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { createListeners, readStored, writeStored } from '../lib/storage'
 import { apiBase, hasServerUrl, IS_ANDROID } from './base'
 
 const STORAGE_KEY = 'aidp-studio.token'
@@ -7,31 +8,10 @@ const STORAGE_KEY = 'aidp-studio.token'
  * The UI token (`AIDP_UI_TOKEN`) for off-loopback access. Memory first; `localStorage` only when the
  * user ticks « se souvenir ». Never put in a URL, never logged. On loopback no token is needed.
  */
-let token: string | null = readStored()
+let token: string | null = readStored(STORAGE_KEY)
 let loginRequired = false
-const listeners = new Set<() => void>()
-const tokenListeners = new Set<() => void>()
-
-function readStored(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-function writeStored(value: string | null): void {
-  try {
-    if (value === null) localStorage.removeItem(STORAGE_KEY)
-    else localStorage.setItem(STORAGE_KEY, value)
-  } catch {
-    // Storage disabled: the token lasts for this page only.
-  }
-}
-
-function emit(set: Set<() => void>): void {
-  for (const listener of set) listener()
-}
+const login = createListeners()
+const tokenChange = createListeners()
 
 export function getToken(): string | null {
   return token
@@ -44,31 +24,31 @@ export function authHeaders(): Record<string, string> {
 
 export function setToken(value: string, remember: boolean): void {
   token = value.trim() === '' ? null : value.trim()
-  writeStored(remember ? token : null)
+  writeStored(STORAGE_KEY, remember ? token : null)
   loginRequired = false
-  emit(listeners)
-  emit(tokenListeners)
+  login.emit()
+  tokenChange.emit()
 }
 
 export function clearToken(): void {
   token = null
-  writeStored(null)
-  emit(listeners)
-  emit(tokenListeners)
+  writeStored(STORAGE_KEY, null)
+  login.emit()
+  tokenChange.emit()
 }
 
 /** A route answered `401`: the app shows the « Connexion » page. */
 export function markUnauthorized(): void {
   if (loginRequired) return
   loginRequired = true
-  emit(listeners)
+  login.emit()
 }
 
 /** Android: the daemon address changed; restart the stream and the cache (the token stays as is). */
 export function notifyServerChange(): void {
   loginRequired = false
-  emit(listeners)
-  emit(tokenListeners)
+  login.emit()
+  tokenChange.emit()
 }
 
 export function isLoginRequired(): boolean {
@@ -76,22 +56,14 @@ export function isLoginRequired(): boolean {
 }
 
 /** Called when the token changes (login, logout): the stream and the cache restart. */
-export function onTokenChange(listener: () => void): () => void {
-  tokenListeners.add(listener)
-  return () => tokenListeners.delete(listener)
-}
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
+export const onTokenChange = tokenChange.subscribe
 
 export function useLoginRequired(): boolean {
-  return useSyncExternalStore(subscribe, isLoginRequired)
+  return useSyncExternalStore(login.subscribe, isLoginRequired)
 }
 
 export function useHasToken(): boolean {
-  return useSyncExternalStore(subscribe, () => token !== null)
+  return useSyncExternalStore(login.subscribe, () => token !== null)
 }
 
 /** `fetch` with the token header; a `401` flips the app to the login page. */

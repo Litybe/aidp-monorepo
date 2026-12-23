@@ -7,6 +7,7 @@ import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DispatcherIndicator } from '../../components/DispatcherIndicator'
 import { NewRunButton } from '../../components/run/LaunchButtons'
 import { isKind, type Kind } from './columns'
+import { readStored, writeStored } from '../../lib/storage'
 
 /** Global board actions: Sync GitHub, dispatcher pause/resume, and « Nouveau run » on request. */
 export function Toolbar({ withNewRun = false, showDispatcher = true }: { withNewRun?: boolean; showDispatcher?: boolean }) {
@@ -43,20 +44,12 @@ const KINDS: readonly { id: Kind; label: string }[] = [
 /** « Tous / Dev / Bugs », remembered in localStorage (which may be missing or throw). */
 export function useStoredKind(): [Kind, (kind: Kind) => void] {
   const [kind, setKind] = useState<Kind>(() => {
-    try {
-      const stored = localStorage.getItem(KIND_KEY)
-      return isKind(stored) ? stored : 'all'
-    } catch {
-      return 'all'
-    }
+    const stored = readStored(KIND_KEY)
+    return isKind(stored) ? stored : 'all'
   })
   const choose = (next: Kind) => {
     setKind(next)
-    try {
-      localStorage.setItem(KIND_KEY, next)
-    } catch {
-      // Private window or blocked storage: the choice just is not kept.
-    }
+    writeStored(KIND_KEY, next)
   }
   return [kind, choose]
 }

@@ -1,5 +1,5 @@
 import { addToChain, draftToPut, envFromToPut, envToPut, isDirty, moveItem, newEnv, newEnvFrom, newRule, previewBody, providerIdProblem, removeAt, removeProvider, viewToDraft } from './providersDraft'
-import { providersView } from './providersFixture'
+import { providersView } from '../../test/providersFixture'
 
 describe('providersDraft', () => {
   it('round-trips the view into the same PUT body, claude omitted when empty, secrets as keep', () => {

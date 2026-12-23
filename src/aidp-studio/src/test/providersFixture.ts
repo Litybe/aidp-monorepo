@@ -1,4 +1,4 @@
-import type { ProviderSettings } from '../../api/types/providers'
+import type { ProviderSettings } from '../api/types/providers'
 
 /** The `GET /settings/providers` example of the daemon. */
 export function providersView(overrides: Partial<ProviderSettings> = {}): ProviderSettings {

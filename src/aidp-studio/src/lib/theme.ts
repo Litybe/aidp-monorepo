@@ -1,17 +1,14 @@
 import { useSyncExternalStore } from 'react'
+import { createListeners, readStored, writeStored } from './storage'
 
 export type Theme = 'dark' | 'light'
 
 const STORAGE_KEY = 'aidp-studio.theme'
-const listeners = new Set<() => void>()
+const { subscribe, emit } = createListeners()
 
-function readStored(): Theme | null {
-  try {
-    const value = localStorage.getItem(STORAGE_KEY)
-    return value === 'dark' || value === 'light' ? value : null
-  } catch {
-    return null
-  }
+function storedTheme(): Theme | null {
+  const value = readStored(STORAGE_KEY)
+  return value === 'dark' || value === 'light' ? value : null
 }
 
 function systemTheme(): Theme {
@@ -19,7 +16,7 @@ function systemTheme(): Theme {
 }
 
 export function getTheme(): Theme {
-  return readStored() ?? systemTheme()
+  return storedTheme() ?? systemTheme()
 }
 
 function applyTheme(theme: Theme): void {
@@ -27,13 +24,9 @@ function applyTheme(theme: Theme): void {
 }
 
 export function setTheme(theme: Theme): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, theme)
-  } catch {
-    // Storage disabled: apply for the current page only.
-  }
+  writeStored(STORAGE_KEY, theme)
   applyTheme(theme)
-  for (const listener of listeners) listener()
+  emit()
 }
 
 export function toggleTheme(): Theme {
@@ -51,15 +44,10 @@ export function initTheme(): void {
   initialized = true
   const media = window.matchMedia?.('(prefers-color-scheme: light)')
   media?.addEventListener?.('change', () => {
-    if (readStored() !== null) return
+    if (storedTheme() !== null) return
     applyTheme(systemTheme())
-    for (const listener of listeners) listener()
+    emit()
   })
-}
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
 }
 
 export function useTheme(): Theme {

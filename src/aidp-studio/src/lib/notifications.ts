@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { IS_ANDROID, IS_DESK } from '../api/base'
 import type { BusEvent } from '../api/types'
 import { sendDeskNotification } from '../desk/native'
+import { createListeners, readStoredJson, writeStored } from './storage'
 
 export type NotificationKind = 'permission' | 'ci' | 'quota'
 export type NotificationPrefs = Record<NotificationKind, boolean>
@@ -23,52 +24,35 @@ const CRITICAL_THRESHOLD = 0.85
 const DEDUP_TTL_MS = 60_000
 const RECONNECT_GRACE_MS = 2_000
 const CI_EVENTS = new Set(['github.check_suite', 'github.check_run', 'github.workflow_run', 'github.status'])
-const listeners = new Set<() => void>()
+const { subscribe, emit } = createListeners()
 const recentKeys = new Map<string, number>()
 let cachedPrefs: NotificationPrefs | null = null
 let quotaCriticalActive = false
 let suppressUntilMs = 0
 
-function readStored(): NotificationPrefs {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_NOTIFICATION_PREFS }
-    const parsed = JSON.parse(raw) as Partial<Record<NotificationKind, unknown>>
-    return {
-      permission: typeof parsed.permission === 'boolean' ? parsed.permission : true,
-      ci: typeof parsed.ci === 'boolean' ? parsed.ci : true,
-      quota: typeof parsed.quota === 'boolean' ? parsed.quota : true,
-    }
-  } catch {
-    return { ...DEFAULT_NOTIFICATION_PREFS }
+function storedPrefs(): NotificationPrefs {
+  const parsed = (readStoredJson(STORAGE_KEY) ?? {}) as Partial<Record<NotificationKind, unknown>>
+  return {
+    permission: typeof parsed.permission === 'boolean' ? parsed.permission : true,
+    ci: typeof parsed.ci === 'boolean' ? parsed.ci : true,
+    quota: typeof parsed.quota === 'boolean' ? parsed.quota : true,
   }
 }
 
 export function getNotificationPrefs(): NotificationPrefs {
-  cachedPrefs ??= readStored()
+  cachedPrefs ??= storedPrefs()
   return cachedPrefs
 }
 
 export function setNotificationPref(kind: NotificationKind, enabled: boolean): void {
   const next: NotificationPrefs = { ...getNotificationPrefs(), [kind]: enabled }
   cachedPrefs = next
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // Storage disabled: keep in memory for this page.
-  }
-  for (const listener of listeners) listener()
+  writeStored(STORAGE_KEY, JSON.stringify(next))
+  emit()
 }
 
 export function useNotificationPrefs(): NotificationPrefs {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-    getNotificationPrefs,
-    () => DEFAULT_NOTIFICATION_PREFS,
-  )
+  return useSyncExternalStore(subscribe, getNotificationPrefs, () => DEFAULT_NOTIFICATION_PREFS)
 }
 
 export function getWebNotificationPermission(): NotificationPermission | 'unsupported' {
