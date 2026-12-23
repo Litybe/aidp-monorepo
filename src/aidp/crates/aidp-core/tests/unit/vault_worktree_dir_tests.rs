@@ -1,5 +1,5 @@
 use super::*;
-use crate::run::init;
+use crate::fake_ports::init;
 use aidp_testkit::TempWorkspace;
 use std::path::{Path, PathBuf};
 

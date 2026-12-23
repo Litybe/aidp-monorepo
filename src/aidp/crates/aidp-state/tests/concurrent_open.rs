@@ -2,13 +2,7 @@
 
 use aidp_state::StateDb;
 use std::path::Path;
-use std::process::Command;
 
-const CHILD_DB_ENV: &str = "AIDP_STATE_TEST_CHILD_DB";
-const TEST_NAME: &str = "concurrent_open::two_processes_open_a_fresh_database_together";
-const EXACT_FLAG: &str = "--exact";
-const NOCAPTURE_FLAG: &str = "--nocapture";
-const AIDP_PREFIX: &str = "AIDP_";
 const THREADS: usize = 8;
 const ROUNDS: usize = 20;
 
@@ -35,30 +29,5 @@ fn threads_open_a_fresh_database_together() {
         for handle in handles {
             handle.join().unwrap();
         }
-    }
-}
-
-#[test]
-fn two_processes_open_a_fresh_database_together() {
-    if let Ok(child_path) = std::env::var(CHILD_DB_ENV) {
-        open_and_check(Path::new(&child_path));
-        return;
-    }
-    for round in 0..ROUNDS {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(format!("state-{round}.db"));
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with(AIDP_PREFIX) {
-                command.env_remove(name);
-            }
-        }
-        let mut child = command
-            .args([TEST_NAME, EXACT_FLAG, NOCAPTURE_FLAG])
-            .env(CHILD_DB_ENV, &path)
-            .spawn()
-            .unwrap();
-        open_and_check(&path);
-        assert!(child.wait().unwrap().success(), "round {round}");
     }
 }

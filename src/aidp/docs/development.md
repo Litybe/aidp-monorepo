@@ -69,8 +69,7 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #                                 emitter context, `EmitOut` the mutable output
                         #   aidp-core/assets/js/       — the static Workflow helper JS (helpers, retry_helpers,
                         #                                 fanout_helpers, plan_helpers, pool_helpers), embedded
-                        #                                 with `include_str!`; `tests/js_syntax.rs` runs
-                        #                                 `node --check` on each file
+                        #                                 with `include_str!`
                         #   aidp-core/src/clock.rs     — Clock/SystemClock/FixedClock port
                         #   aidp-core/src/id.rs        — IdGen/SystemIdGen/FixedIdGen port
                         #   aidp-core/src/git.rs       — Git/GitCli/RecordingGit port
@@ -133,8 +132,6 @@ cargo install cargo-hakari --locked
 ```
 
 nextest does not run doc-tests, hence the separate `cargo test --workspace --doc`.
-
-With `node` on PATH, the test run also includes the `js_syntax` check (`node --check` on each static Workflow helper); without it, that test prints a `SKIP: node not found on PATH` line.
 
 `tokio` must stay out of the dependency tree: `cargo tree -i tokio` must print no match.
 

@@ -208,7 +208,7 @@ fn detach(command: &mut Command) {
     );
 }
 
-fn refuse_gh_when_offline(spec: &ProcessSpec) -> std::io::Result<()> {
+pub(crate) fn refuse_gh_when_offline(spec: &ProcessSpec) -> std::io::Result<()> {
     let reaches_network = crate::offline::is_gh_program(&spec.program)
         || crate::offline::is_network_git(&spec.program, &spec.args);
     if reaches_network && crate::offline::is_offline() {

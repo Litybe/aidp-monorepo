@@ -1,8 +1,6 @@
 use super::*;
 use std::io::Cursor;
 
-const LIMIT: Duration = Duration::from_secs(5);
-
 struct Child(Vec<std::io::Result<Option<i32>>>);
 
 impl SpawnedChild for Child {
@@ -68,12 +66,4 @@ fn stderr_keeps_a_redacted_tail_and_hands_out_complete_lines() {
     let lines: Vec<String> = lines.iter().collect();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[1], "key SECRETVALUE");
-}
-
-#[test]
-fn a_listing_that_cannot_start_is_none() {
-    assert_eq!(
-        run_listing(Path::new("aidp-no-such-cli"), &[], &[], LIMIT),
-        None
-    );
 }

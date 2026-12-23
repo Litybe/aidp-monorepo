@@ -411,6 +411,7 @@ impl NativeRunManager {
             git: git.as_ref(),
             prices: &prices,
             usage: &NoUsage,
+            runner: self.deps.runner.as_ref(),
         };
         let mut state = run::init_with_mode(
             &template,

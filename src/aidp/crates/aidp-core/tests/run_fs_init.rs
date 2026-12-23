@@ -7,6 +7,7 @@ use aidp_core::run::*;
 
 use crate::common;
 use common::*;
+use crate::common::ports::init;
 
 #[test]
 fn init_populates_plan_layers() {
