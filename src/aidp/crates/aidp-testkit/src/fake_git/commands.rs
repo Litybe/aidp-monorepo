@@ -105,6 +105,7 @@ impl State {
             CMD_CONFIG if call.args.last() == Some(&CONFIG_USER_EMAIL) => {
                 ok(format!("{AUTHOR_EMAIL}\n"))
             }
+            CMD_CONFIG if call.args.get(1) == Some(&CONFIG_ADD) => self.config_add(&call),
             CMD_CONFIG | CMD_MAINTENANCE => ok(""),
             CMD_REMOTE => self.remote(&call),
             CMD_CHECK_REF_FORMAT => check_ref_format(&call),
@@ -144,6 +145,7 @@ impl State {
             CMD_RESTORE => self.restore(call, context),
             CMD_COMMIT => self.commit(call, context),
             CMD_MERGE => self.merge_command(call, context),
+            CMD_PULL => self.pull(call, context),
             CMD_PUSH => self.push(call, context),
             CMD_APPLY => self.apply(call, context),
             CMD_SHOW => self.show(call, context),
@@ -155,6 +157,39 @@ impl State {
                 format!("{UNSUPPORTED}: {}", call.args.join(" ")),
             ),
         }
+    }
+
+    fn config_add(&mut self, call: &Call<'_>) -> Reply {
+        let (Some(name), Some(value)) = (call.args.get(2), call.args.get(3)) else {
+            return fail(EXIT_FATAL, UNSUPPORTED);
+        };
+        if let Some(context) = self.locate(&call.cwd) {
+            self.merge_heads
+                .entry((context.repo, name.to_string()))
+                .or_default()
+                .push(value.to_string());
+        }
+        ok("")
+    }
+
+    /// Only the refusal of a branch with several merge heads; any other `pull` is unsupported.
+    fn pull(&self, call: &Call<'_>, context: &Context) -> Reply {
+        let head = context
+            .tree
+            .as_ref()
+            .and_then(|path| self.trees.get(path))
+            .map(|tree| &tree.head);
+        if let Some(Head::Branch(branch)) = head {
+            let name = format!("{CONFIG_BRANCH_PREFIX}{branch}{CONFIG_MERGE_SUFFIX}");
+            let heads = self.merge_heads.get(&(context.repo.clone(), name));
+            if heads.is_some_and(|heads| heads.len() > 1) {
+                return fail(EXIT_FATAL, SEVERAL_MERGE_HEADS);
+            }
+        }
+        fail(
+            EXIT_FATAL,
+            format!("{UNSUPPORTED}: {}", call.args.join(" ")),
+        )
     }
 
     fn remote(&mut self, call: &Call<'_>) -> Reply {

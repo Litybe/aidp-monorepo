@@ -3,20 +3,14 @@
 //!
 //! Scenario numbering follows the ticket: 5 (body over the bound, 413, both
 //! via `Read::take` and via `Content-Length`, plus the exact-limit body), 6/7/10
-//! (memory stays bounded for a 413 or a 403 on a 400 MiB body), 8 (malformed
+//! (a refused body is drained before the 413 or the 403), 8 (malformed
 //! JSON is named), 9 (an empty body is unchanged), 11 (a non-ASCII request line
 //! is closed by tiny_http). Scenarios 1 to 4 live in `http_contract.rs` and in
 //! the unit tests of `src/http.rs`.
 //!
-//! Two deliberate harness choices:
-//! - The client for big bodies is a raw `TcpStream` streaming from ONE fixed
-//!   64 KiB buffer: the test process never allocates a body, so what is
-//!   measured is the daemon, and a daemon closing early shows up as a write
-//!   error (a test failure: LOC-25 drains the whole body before replying).
-//! - Memory is measured on a daemon living in its own process (this test
-//!   binary re-executed on its `memory::daemon_child` test): `PeakWorkingSet64` is a
-//!   per-process high-water mark, and the other tests of this binary run
-//!   concurrently in the same process.
+//! The client for big bodies is a raw `TcpStream` streaming from ONE fixed 64 KiB buffer; a
+//! daemon closing early shows up as a write error: it drains the whole body before replying.
+//! Peak memory itself needs a daemon in a process of its own, so no test measures it.
 //!
 //! No test sets `AIDP_MAX_BODY_BYTES`: the environment is process-global and
 //! the tests of a binary run in parallel threads, so the default
@@ -37,6 +31,10 @@ use std::time::Duration;
 
 /// Size of the single buffer every big body is streamed from.
 const CHUNK: usize = 64 * 1024;
+/// How long the daemon must stay silent while the end of a refused body is withheld.
+const SILENCE: Duration = Duration::from_millis(300);
+/// Announced length of a refused body: one byte above the bound.
+const REFUSED_LEN: u64 = MAX_BODY_BYTES as u64 + 1;
 
 /// In-process daemon on an ephemeral port, same pattern as `http_contract.rs`.
 fn boot_server(read_only: bool) -> (ServeHandle, u16) {
@@ -163,6 +161,26 @@ fn send_filled(
         Framing::Length(_) => stream_fill(&mut stream, byte, len),
         Framing::Chunked => stream_chunked(&mut stream, byte, len),
     }
+    raw_response(&mut stream)
+}
+
+/// `method path` refused with a body over the bound: its last chunk is withheld first, and no
+/// answer may come before it, since replying over an unread body makes the daemon allocate it.
+fn send_refused(port: u16, method: &str, path: &str) -> (u16, String) {
+    let mut stream = connect(port);
+    write_head(&mut stream, method, path, &Framing::Length(REFUSED_LEN));
+    stream_fill(&mut stream, 0, REFUSED_LEN - CHUNK as u64);
+    stream
+        .set_read_timeout(Some(SILENCE))
+        .expect("set_read_timeout");
+    match stream.read(&mut [0u8; 1]) {
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+        early => panic!("answered before the body was drained: {early:?}"),
+    }
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("set_read_timeout");
+    stream_fill(&mut stream, 0, CHUNK as u64);
     raw_response(&mut stream)
 }
 
@@ -344,5 +362,37 @@ fn scenario_11_non_ascii_request_line_is_closed_by_tiny_http() {
             .expect("GET /api/gateway/status after the rejected line");
         assert_eq!(resp.status(), 200);
     }
+    handle.stop();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Scenarios 6, 7, 10: a refused body is drained, never buffered by the reply
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn scenario_6_413_bounds_daemon_memory() {
+    let (handle, port) = boot_server(false);
+    let (status, body) = send_refused(port, "POST", "/api/sessions");
+    assert_json_error(status, &body, 413);
+    handle.stop();
+}
+
+#[test]
+fn scenario_7_get_with_huge_content_length_is_413_and_bounded() {
+    let (handle, port) = boot_server(false);
+    let (status, body) = send_refused(port, "GET", "/api/gateway/status");
+    assert_json_error(status, &body, 413);
+    handle.stop();
+}
+
+#[test]
+fn scenario_10_read_only_403_does_not_buffer() {
+    let (handle, port) = boot_server(true);
+    let (status, body) = send_refused(port, "POST", "/api/sessions");
+    assert_eq!(status, 403, "body {body:?}");
+    assert_eq!(
+        body,
+        r#"{"code":"forbidden","error":"read-only mode: set AIDP_READ_ONLY=0 to allow writes"}"#
+    );
     handle.stop();
 }

@@ -191,7 +191,7 @@ impl ProcessRunner for OsProcessRunner {
         cmd.stdout(stdio_for(spec.piped_stdout));
         cmd.stderr(stdio_for(spec.piped_stderr));
         if spec.detached {
-            detach(&mut cmd);
+            detach(&mut cmd, spec.owned_process_group);
         }
         let child = cmd.spawn()?;
         Ok(Box::new(OsSpawnedChild {
@@ -201,16 +201,21 @@ impl ProcessRunner for OsProcessRunner {
     }
 }
 
-fn detach(command: &mut Command) {
+/// `hidden` keeps the windowless console of an owned group: PowerShell needs one.
+fn detach(command: &mut Command, hidden: bool) {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        command,
-        crate::models::constants::process_tree::DETACHED_PROCESS_FLAGS,
-    );
+    if !hidden {
+        std::os::windows::process::CommandExt::creation_flags(
+            command,
+            crate::models::constants::process_tree::DETACHED_PROCESS_FLAGS,
+        );
+    }
+    #[cfg(not(windows))]
+    let _ = hidden;
 }
 
 /// Refuses to start a program from a cargo test binary: a test mocks the port instead.

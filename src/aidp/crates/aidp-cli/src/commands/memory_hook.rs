@@ -228,6 +228,7 @@ fn launch_distill_if_due(
     spec.envs
         .insert(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string());
     spec.detached = true;
+    spec.owned_process_group = cfg!(windows);
     runner.spawn(&spec).context("extraction not started")?;
     Ok(())
 }

@@ -133,7 +133,16 @@ impl RemoteSessions {
                 if let Some(dir) = command.get_current_dir() {
                     spec.cwd = Some(PathBuf::from(dir));
                 }
-                spec.piped_stdin = false;
+                for (name, value) in command.get_envs() {
+                    let name = name.to_string_lossy().into_owned();
+                    match value {
+                        Some(value) => {
+                            spec.envs.insert(name, value.to_string_lossy().into_owned());
+                        }
+                        None => spec.env_remove.push(name),
+                    }
+                }
+                spec.piped_stdin = true;
                 spec.piped_stdout = true;
                 spec.piped_stderr = true;
                 spec.owned_process_group = true;
@@ -156,6 +165,8 @@ impl RemoteSessions {
                 return session;
             }
         };
+        // The server reads an empty input, never the daemon's own.
+        drop(child.take_stdin());
         let stdout = child.take_stdout();
         let stderr = child.take_stderr();
         let child = Arc::new(Mutex::new(child));
@@ -237,7 +248,10 @@ impl RemoteSessions {
 
 fn kill_entry(entry: &Entry) {
     if let Some(child) = &entry.child {
-        let _ = lock(child).kill_tree();
+        let mut child = lock(child);
+        if child.kill_tree().is_err() {
+            let _ = child.kill();
+        }
     }
 }
 

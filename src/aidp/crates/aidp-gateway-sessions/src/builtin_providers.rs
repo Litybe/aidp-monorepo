@@ -129,7 +129,7 @@ pub fn usage_reader(projects_dir: Option<PathBuf>) -> Arc<dyn UsageReader> {
 
 /// The runner that spawns real agent processes.
 pub fn production_runner() -> Arc<dyn ProcessRunner> {
-    Arc::new(ClaudeProcessRunner)
+    aidp_core::host_runner::installed().unwrap_or_else(|| Arc::new(ClaudeProcessRunner))
 }
 
 /// The model map of the Hermes configuration, empty when it cannot be read.

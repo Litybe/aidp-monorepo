@@ -152,6 +152,7 @@ fn run_embedded_with(arguments: Vec<String>, ports: EmbeddedPorts) -> EmbeddedCo
     let _stdin_restore = StdinRestore {
         previous: previous_stdin,
     };
+    let injected = ports.runner.clone();
     let context = Ctx::new(globals).map(|mut ctx| {
         if let Some(cwd) = ports.cwd {
             ctx.cwd = cwd;
@@ -174,7 +175,12 @@ fn run_embedded_with(arguments: Vec<String>, ports: EmbeddedPorts) -> EmbeddedCo
         }
         ctx
     });
-    let mut result = match context.and_then(|ctx| execute(&ctx, command)) {
+    let work = || context.and_then(|ctx| execute(&ctx, command));
+    let outcome = match injected {
+        Some(runner) => aidp_integrations::gh::with_runner(runner, work),
+        None => work(),
+    };
+    let mut result = match outcome {
         Ok(output) => finish_embedded(output),
         Err(error) => command_error(exit::classify(&error), &format!("{error:?}")),
     };
