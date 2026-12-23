@@ -8,6 +8,7 @@
 //! - ureq: outbound HTTP never goes through a ureq free function
 //! - provider isolation: the gateway reaches the Claude provider crate only from an allowlist
 //! - agents leaf: `aidp-agents` depends on no other workspace crate but the leaves `aidp-api-types` and `aidp-util`
+//! - test process: no test starts a program, real or fake; it mocks the port instead
 //! - http routes: `http.rs` gains no route, a new one goes in the module of its domain
 
 use regex::Regex;
@@ -38,6 +39,7 @@ const RULE_PROVIDER_LITERALS: &str = "provider-literals";
 const RULE_AGENTS_LEAF: &str = "agents-leaf";
 const RULE_HTTP_ROUTES: &str = "http-routes";
 const RULE_PROCESS_LAUNCH: &str = "process-launch";
+const RULE_TEST_PROCESS: &str = "test-process";
 
 const PROCESS_LAUNCH_CALL: &str = "Command::new(";
 /// Sources that build a process themselves; the others go through `bounded_process`, `tool_client` or
@@ -60,6 +62,18 @@ const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
     "crates/aidp-unity/src/focus.rs",
     "crates/aidp-unity/src/status.rs",
 ];
+
+/// What a test would start a program with: the process API, the runners of the real system and the
+/// built executables.
+const TEST_PROCESS_FRAGMENTS: &[&str] = &[
+    "Command::new(",
+    "OsProcessRunner",
+    "GitCli",
+    "CARGO_BIN_EXE_",
+    "cargo_bin",
+];
+/// This file names the fragments it forbids.
+const TEST_PROCESS_RULE_FILE: &str = "crates/aidp-core/tests/repository_source_gates.rs";
 
 const HTTP_ROUTER: &str = "crates/aidp-gateway/src/http.rs";
 const HTTP_ROUTE_PATTERN: &str = r"Method::(?:Get|Post|Put|Delete|Patch),";
@@ -581,6 +595,52 @@ fn process_launch_rule(sources: &[SourceFile], allowed: &[&str]) -> Vec<String> 
         .collect()
 }
 
+/// The part of `content` from the file's own test module on.
+fn test_slice(content: &str) -> &str {
+    &content[production_slice(content).len()..]
+}
+
+/// No test, nor the test toolkit, starts a program: neither a real one nor a fake one.
+fn test_process_rule(sources: &[SourceFile]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|source| under(source, CRATES_DIR))
+        .filter(|source| source.relative != Path::new(TEST_PROCESS_RULE_FILE))
+        .flat_map(|source| {
+            let in_toolkit = under(source, "crates/aidp-testkit");
+            let tested = if is_production_source(source) && !in_toolkit {
+                test_slice(&source.content)
+            } else {
+                source.content.as_str()
+            };
+            let first_line = source.content[..source.content.len() - tested.len()]
+                .matches('\n')
+                .count()
+                + 1;
+            tested
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| !line.trim_start().starts_with("//"))
+                .filter(|(_, line)| {
+                    TEST_PROCESS_FRAGMENTS
+                        .iter()
+                        .any(|fragment| line.contains(fragment))
+                })
+                .map(move |(index, _)| {
+                    violation_line(
+                        RULE_TEST_PROCESS,
+                        format!(
+                            "{}:{}: mock the port instead of starting a program",
+                            source.relative.display(),
+                            first_line + index
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 #[test]
 fn repository_sources_respect_every_gate() {
     let root = workspace_root();
@@ -602,6 +662,7 @@ fn repository_sources_respect_every_gate() {
     ));
     violations.extend(http_routes_rule(&sources, HTTP_ROUTER_ROUTES));
     violations.extend(process_launch_rule(&sources, PROCESS_LAUNCH_ALLOWLIST));
+    violations.extend(test_process_rule(&sources));
     assert!(
         violations.is_empty(),
         "repository source gates failed:\n{}",
@@ -786,6 +847,23 @@ fn process_launch_rule_reports_a_new_launcher_and_a_stale_exception() {
     assert!(process_launch_rule(&sources, &[known]).is_empty());
     assert_eq!(process_launch_rule(&sources, &[]).len(), 1);
     assert_eq!(process_launch_rule(&sources[1..], &[known]).len(), 1);
+}
+
+#[test]
+fn test_process_rule_reports_a_launch_in_tests_only() {
+    let launch = "fn a() {}\nfn b() { Command::new(PROGRAM); }\n";
+    let sources = [
+        fake("crates/x/tests/a.rs", launch),
+        fake("crates/x/src/tests/units/b.rs", launch),
+        fake("crates/aidp-testkit/src/c.rs", launch),
+        fake("crates/x/src/d.rs", &format!("{TEST_MODULE_MARKER}\n{launch}")),
+        fake("crates/x/src/e.rs", launch),
+        fake("crates/x/tests/f.rs", "/// `Command::new(PROGRAM)`\n"),
+    ];
+    let found = test_process_rule(&sources);
+    assert_eq!(found.len(), 4, "{found:?}");
+    assert!(found[0].contains(":2:"), "{found:?}");
+    assert!(found[3].contains(":3:"), "{found:?}");
 }
 
 #[test]
