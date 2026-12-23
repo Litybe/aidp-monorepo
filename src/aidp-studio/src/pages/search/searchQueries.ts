@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { apiGet } from '../../api/client'
+import { apiGet } from '../../api/http'
 import type { SessionSearchResponse } from '../../api/generated/SessionSearchResponse'
 import { buildSearchQueryString, type SearchFilters } from './searchModel'
 

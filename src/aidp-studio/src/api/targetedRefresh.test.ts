@@ -6,7 +6,7 @@ import { refreshAfterAction, refreshTicket, ticketOfPath } from './targetedRefre
 import type { Ticket } from './types'
 
 const apiGet = vi.hoisted(() => vi.fn())
-vi.mock('./client', async (original) => ({ ...(await original<typeof import('./client')>()), apiGet }))
+vi.mock('./http', async (original) => ({ ...(await original<typeof import('./http')>()), apiGet }))
 
 const ticket = (key: string, status: string): Ticket => ({ key, summary: key, status })
 

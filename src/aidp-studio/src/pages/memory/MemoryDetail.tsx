@@ -1,7 +1,7 @@
 import { Button } from '../../components/ui/Button'
 import { Select, TextArea, TextInput } from '../../components/ui/Fields'
 import { useState } from 'react'
-import { ApiValidationError } from '../../api/send'
+import { ApiValidationError } from '../../api/http'
 import { MEMORY_KINDS, type Memory, type MemoryKind } from '../../api/types/memory'
 import { formatDateTime } from '../../lib/format'
 import { KIND_LABEL, STATUS_LABEL, useApprove, useArchive, useEditMemory, useMerge } from './queries'

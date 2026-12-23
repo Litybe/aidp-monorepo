@@ -1,7 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { apiGetText } from '../../../api/actions'
-import { apiGet } from '../../../api/client'
+import { apiGet, apiGetText } from '../../../api/http'
 import type { FlowRun, PrFileDiff, PrFilesPage } from '../../../api/types'
 import { runIdsOf } from '../flowTimeline'
 import { useAllRunFiles } from '../tabs'

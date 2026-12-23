@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { apiGet } from '../../api/client'
+import { apiGet } from '../../api/http'
 
 export type RefLink =
   | { kind: 'pr' | 'issue'; owner: string; repo: string; number: number; label: string; url: string }

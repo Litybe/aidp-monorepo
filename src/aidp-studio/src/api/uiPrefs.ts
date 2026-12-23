@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { apiGet } from './client'
-import { apiSend } from './send'
+import { apiGet, apiSend } from './http'
 
 export type SessionGroupMode = 'date' | 'status' | 'project'
 export type SessionKindFilter = 'all' | 'chats' | 'workflows'

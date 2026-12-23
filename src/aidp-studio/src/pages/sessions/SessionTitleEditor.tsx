@@ -1,9 +1,8 @@
 import { TextInput } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { queryKeys } from '../../api/queries'
-import { apiSend } from '../../api/send'
+import { apiSend } from '../../api/http'
 import { Icon } from '../../components/ui/Icon'
 import { showToast } from '../../lib/toast'
 
@@ -14,16 +13,12 @@ export function normalizeSessionTitle(draft: string, current: string): string | 
   return next
 }
 
-/** Mutates `PATCH /api/sessions/:id { title }` and invalidates session list/detail queries. */
+/** Mutates `PATCH /api/sessions/:id { title }`. */
 export function useRenameSession() {
-  const queryClient = useQueryClient()
   return useMutation({
     retry: false,
     mutationFn: ({ id, title }: { id: string; title: string }) =>
       apiSend('PATCH', `/sessions/${encodeURIComponent(id)}`, { title }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
-    },
     onError: (error) => {
       const message = error instanceof Error ? error.message : 'erreur inconnue'
       showToast(`Renommage impossible : ${message}`)
