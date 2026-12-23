@@ -32,98 +32,15 @@ impl SessionManager {
             .and_then(|entry| self.snapshot(&entry.id))
             .filter(|record| record.resumed);
         if let Some(record) = &resuming {
-            req.resume_from = None;
-            req.external = None;
-            req.context_from = None;
-            req.prompt = Some(record.prompt.clone());
-            req.inputs = record.inputs.clone();
-            req.provider = record.provider.clone();
-            req.permission_mode = record
-                .effective_permission_mode
-                .clone()
-                .filter(|mode| PermissionMode::parse(mode).is_some())
-                .or(req.permission_mode);
-            req.max_budget_usd = record
-                .max_budget_usd
-                .map(|max| (max - record.cost_usd.unwrap_or(0.0)).max(0.0));
+            replay_stored_launch(&mut req, record);
         }
-        if req.external != Some(true) {
-            if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
-                let parent_provider = parent.provider.as_deref().unwrap_or(LEGACY_PROVIDER);
-                if req.provider.as_deref().is_some_and(|provider| {
-                    provider != parent_provider && provider != AUTO_PROVIDER
-                }) {
-                    bail!(crate::models::constants::session_resume::RESUME_PROVIDER_MISMATCH);
-                }
-                req.provider = Some(parent_provider.to_string());
-                if req.mcp_config_id.is_none() {
-                    req.mcp_config_id = parent.mcp_config_id;
-                }
-                req.headless |= parent.headless;
-            }
-        }
+        self.inherit_from_parent(&mut req)?;
         let mcp_configuration = self
             .mcp_configurations
             .resolve(req.mcp_config_id.as_deref())?;
         let project = launch_project(&self.projects, &req)?;
-        let engine = req
-            .engine
-            .clone()
-            .filter(|e| !e.is_empty())
-            .unwrap_or_else(|| {
-                if req.template_id.is_some() {
-                    ENGINE_WORKFLOW.to_string()
-                } else {
-                    ENGINE_PROMPT.to_string()
-                }
-            });
-        if engine != ENGINE_PROMPT
-            && req
-                .template_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .is_none()
-        {
-            bail!("templateId is required");
-        }
-        let images = crate::attachments::validate_and_build(&req.attachments)
-            .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;
-        if engine == ENGINE_PROMPT
-            && req
-                .prompt
-                .as_deref()
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-                .is_none()
-        {
-            bail!("prompt is required");
-        }
-        if let Some(m) = req.permission_mode.as_deref().filter(|m| !m.is_empty()) {
-            validate_permission_mode(m)?;
-        }
-        if let Some(e) = req.effort.as_deref().filter(|e| !e.is_empty()) {
-            validate_effort(e)?;
-        }
-        if let Some(m) = req.model.as_deref().filter(|m| !m.is_empty()) {
-            validate_model(m)?;
-        }
-        let route_request = RouteRequest {
-            role: req
-                .route_role
-                .clone()
-                .unwrap_or_else(|| AgentRole::Executor.as_str().to_string()),
-            tier: req.model.clone().filter(|model| !model.is_empty()),
-            kind: if req.route_stage.is_some() {
-                RouteKind::Stage
-            } else {
-                RouteKind::Session
-            },
-            template: req.template_id.clone(),
-            stage: req.route_stage.clone(),
-            prompt_chars: req.prompt.as_deref().map_or(0, |text| text.chars().count()),
-            text: req.prompt.clone().unwrap_or_default(),
-        };
+        let (engine, images) = checked_launch(&req)?;
+        let route_request = route_request(&req);
         let permission_mode = launch_permission_mode(req.permission_mode.as_deref(), req.headless)?;
         let profile = SessionProfile::from_env(&req.env);
         let allowed_push_branch = req
@@ -168,63 +85,17 @@ impl SessionManager {
             span.record(FIELD_TICKET_KEY, ticket_key);
         }
 
-        let mut chain_depth: Option<u32> = None;
-        let mut chain_block = String::new();
-        let mut resolved_max_budget_usd = req.max_budget_usd;
-        if let Some(pid) = &req.context_from {
-            if let Some(parent) = self.snapshot(pid) {
-                let mut ancestry: Vec<String> = Vec::new();
-                let mut cursor = Some(parent.clone());
-                let mut steps = 0u32;
-                while let Some(cur) = cursor {
-                    ancestry.push(cur.id.clone());
-                    steps += 1;
-                    if steps > max_chain_depth() + 2 {
-                        break;
-                    }
-                    cursor = match &cur.context_from {
-                        Some(next_id) => self.snapshot(next_id),
-                        None => None,
-                    };
-                }
-
-                match decide_chain(&id, &ancestry, parent.chain_depth.unwrap_or(0)) {
-                    ChainDecision::Cycle(cycle_id) => {
-                        bail!("cannot chain: cycle through session {cycle_id}");
-                    }
-                    ChainDecision::TooDeep { depth, max } => {
-                        bail!("cannot chain: depth {depth} exceeds the maximum {max}");
-                    }
-                    ChainDecision::Admit { depth } => {
-                        chain_depth = Some(depth);
-                        resolved_max_budget_usd =
-                            inherit_budget(parent.max_budget_usd, req.max_budget_usd);
-                        if let Some(run_ref) =
-                            crate::runs::resolve_run(&parent.cwd, parent.workflow_run_id.as_deref())
-                        {
-                            if !crate::runs::run_is_gate_blocked(&run_ref.run_dir) {
-                                if let Some(artefacts) =
-                                    crate::runs::read_chain_artefacts(&run_ref.run_dir)
-                                {
-                                    chain_block = crate::runs::build_context_block(&artefacts);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
+        let chain = self.chain_to_parent(&id, &req)?;
         let generation = self
             .runtime_environment()
             .get(SKILL_ROOT_ENV)
             .map(|root| crate::paths::configured_skill_generation(Path::new(root)))
             .unwrap_or_else(skill_generation);
         let prompt = build_prompt(&req, &engine, &generation);
-        let prompt = if chain_block.is_empty() {
+        let prompt = if chain.block.is_empty() {
             prompt
         } else {
-            format!("{prompt}\n\n{chain_block}")
+            format!("{prompt}\n\n{}", chain.block)
         };
         let mode = permission_mode.as_wire_str().to_string();
         let origin = req
@@ -241,49 +112,7 @@ impl SessionManager {
             .contains_key(crate::models::constants::agent_jobs::ENV_RUN);
         let additional_allowed_tools = crate::rag_mcp::allowed_tools(req.rag_project.as_deref());
 
-        let gates: Vec<&str> = req
-            .auto_approve_gates
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(String::as_str)
-            .filter(|g| !g.trim().is_empty())
-            .collect();
-        let mut extra_env: Vec<(String, String)> = Vec::new();
-        if !gates.is_empty() {
-            extra_env.push((AUTO_APPROVE_GATES_ENV.to_string(), gates.join(",")));
-        }
-        let runtime_environment = self.runtime_environment();
-        let configured_binary = runtime_environment.get(crate::aidp_bin::AIDP_BIN_ENV);
-        if let Some(binary) = configured_binary {
-            extra_env.extend(crate::aidp_bin::resolve_child_env(
-                Some(binary.into()),
-                std::env::current_exe(),
-                runtime_environment
-                    .get(crate::aidp_bin::PATH_ENV)
-                    .map(Into::into),
-            )?);
-        } else {
-            extra_env.extend(crate::aidp_bin::child_env_from_process()?);
-        }
-        extra_env.extend(req.env.iter().map(|(k, v)| (k.clone(), v.clone())));
-        if let Some(environment) = lock(&self.runtime_environment).as_ref() {
-            extra_env.extend(
-                environment
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone())),
-            );
-        }
-        if req.headless {
-            use crate::models::constants::launch_policy::{
-                HEADLESS_SESSION_ENV, HEADLESS_SESSION_VALUE,
-            };
-            extra_env.push((
-                HEADLESS_SESSION_ENV.to_string(),
-                HEADLESS_SESSION_VALUE.to_string(),
-            ));
-        }
-
+        let mut extra_env = self.child_environment(&req)?;
         let env_remove = self.strip_foreign_env(&provider, &mut extra_env);
         let additional_mcp_configuration = req
             .rag_project
@@ -302,7 +131,7 @@ impl SessionManager {
             headless: req.headless,
             resume_session_id,
             fork_session: req.fork_session,
-            max_budget_usd: resolved_max_budget_usd,
+            max_budget_usd: chain.max_budget_usd,
             allowed_tools: req.allowed_tools.clone(),
             additional_allowed_tools,
             add_dirs: req.add_dirs.clone(),
@@ -363,7 +192,7 @@ impl SessionManager {
                 .launched_model(agent_spec.model.as_deref(), req.effort.as_deref())
                 .or_else(|| req.model.clone()),
             effort: req.effort.clone(),
-            max_budget_usd: resolved_max_budget_usd,
+            max_budget_usd: chain.max_budget_usd,
             status: SessionStatus::Queued,
             started_at: now_iso(),
             ended_at: None,
@@ -391,7 +220,7 @@ impl SessionManager {
             icon: None,
             start_sha,
             context_from: req.context_from.clone(),
-            chain_depth,
+            chain_depth: chain.depth,
             workspace: Some(workspace.clone()),
             warnings,
             headless: req.headless,
@@ -406,22 +235,12 @@ impl SessionManager {
             return Err(aidp_core::DomainError::ShuttingDown.into());
         }
         let read_only = permission_mode == PermissionMode::Plan;
-        let (writer_keys, read_only_keys) = self.running_lane_keys();
-        let writer_group = req.shared_writer_group.as_deref();
-        let live_sessions = lock(&self.live).len();
-        let gateway = aidp_core::settings::current().gateway.clone();
-        let lane_busy = crate::queue::admit_lane(
+        let queue_reason = self.queue_reason(
             &workspace_key,
             read_only,
-            writer_group,
-            &writer_keys,
-            &read_only_keys,
-            gateway.read_only_sessions(),
-        ) == Admission::Queue;
-        if lane_busy
-            || crate::queue::admit_global(live_sessions, gateway.max_live_sessions())
-                == Admission::Queue
-        {
+            req.shared_writer_group.as_deref(),
+        );
+        if let Some(reason) = queue_reason {
             if let Some(entry) = existing {
                 drop(one_session_per_project_gate);
                 return Ok(Launch::Queued(Box::new(QueuedLaunch {
@@ -441,11 +260,7 @@ impl SessionManager {
                 queued_at: rec.started_at.clone(),
                 origin: rec.origin.clone(),
                 workspace_key: Some(workspace_key),
-                reason: Some(if lane_busy {
-                    crate::queue::queue_reason(read_only)
-                } else {
-                    crate::models::enums::queue_reason::QueueReason::GlobalCeiling
-                }),
+                reason: Some(reason),
                 request: serde_json::to_value(&req)?,
             };
             let entry = self.queue.enqueue(entry, &rec)?;
@@ -454,36 +269,7 @@ impl SessionManager {
             return Ok(Launch::Queued(Box::new(entry)));
         }
         if existing.is_some() {
-            let mut launching = rec.clone();
-            launching.status = SessionStatus::Starting;
-            let keep_stored = resuming.is_some();
-            let launched = self.transition(&id, SessionEvent::Launch, |stored| {
-                if keep_stored {
-                    stored.cost_base_usd = stored.cost_usd;
-                    for warning in &launching.warnings {
-                        if !stored.warnings.contains(warning) {
-                            stored.warnings.push(warning.clone());
-                        }
-                    }
-                    return;
-                }
-                let (prompt, inputs, title) = (
-                    std::mem::take(&mut stored.prompt),
-                    stored.inputs.take(),
-                    stored.title.take(),
-                );
-                let (pinned, archived, unread) = (stored.pinned, stored.archived, stored.unread);
-                *stored = launching;
-                stored.prompt = prompt;
-                stored.inputs = inputs;
-                stored.title = title;
-                (stored.pinned, stored.archived, stored.unread) = (pinned, archived, unread);
-            });
-            match launched {
-                Some(Ok(_)) => {}
-                Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
-                _ => bail!(QUEUED_SESSION_GONE),
-            }
+            self.mark_launching(&id, &rec, resuming.is_some())?;
         }
 
         if let Some(decision) = &decision {
@@ -515,18 +301,10 @@ impl SessionManager {
             }
         };
         if existing.is_some() {
-            let started = self.transition(&id, SessionEvent::Started, |_| {});
-            if !matches!(started, Some(Ok(_))) {
-                let _ = handle.cancel();
-                let _ = handle.wait();
-                let exited = SessionEvent::Exited { success: false };
-                let _ = self.transition_best_effort(&id, exited, |_| {});
+            if let Err(error) = self.confirm_started(&id, &handle) {
                 drop(one_session_per_project_gate);
                 self.emit_updated(&id);
-                match started {
-                    Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
-                    _ => bail!(QUEUED_SESSION_GONE),
-                }
+                return Err(error);
             }
             if resuming.is_some() {
                 let _ = self.transition_best_effort(&id, SessionEvent::TurnEnded, |_| {});
@@ -534,20 +312,7 @@ impl SessionManager {
         }
         rec.status = SessionStatus::Running;
         let (events, control) = handle.split();
-        let live = Arc::new(Live {
-            handle: Mutex::new(Some(control)),
-            events: Mutex::new(crate::models::EventWindow::default()),
-            log: Mutex::new(crate::models::event_log::EventLog::new(
-                self.events_file(&id),
-            )),
-            last_turn_error: AtomicBool::new(false),
-            provider_error: Mutex::new(None),
-            workflow_runs: Mutex::new(HashSet::new()),
-            workflow_stop: Arc::new(AtomicBool::new(false)),
-            image_paths: Mutex::new(HashSet::new()),
-            message_text: Mutex::new((None, String::new())),
-            permission_requests: Mutex::new(std::collections::VecDeque::new()),
-        });
+        let live = Arc::new(self.new_live(&id, control));
         if let Some(group) = req
             .shared_writer_group
             .as_ref()
@@ -585,6 +350,225 @@ impl SessionManager {
             });
         }
         Ok(Launch::Started(Box::new(rec)))
+    }
+
+    /// A launch that resumes a gateway session keeps its provider, MCP configuration and headless mode.
+    fn inherit_from_parent(&self, req: &mut StartRequest) -> anyhow::Result<()> {
+        if req.external != Some(true) {
+            if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
+                let parent_provider = parent.provider.as_deref().unwrap_or(LEGACY_PROVIDER);
+                if req.provider.as_deref().is_some_and(|provider| {
+                    provider != parent_provider && provider != AUTO_PROVIDER
+                }) {
+                    bail!(crate::models::constants::session_resume::RESUME_PROVIDER_MISMATCH);
+                }
+                req.provider = Some(parent_provider.to_string());
+                if req.mcp_config_id.is_none() {
+                    req.mcp_config_id = parent.mcp_config_id;
+                }
+                req.headless |= parent.headless;
+            }
+        }
+        Ok(())
+    }
+
+    /// What the launch takes from the session it continues: its place in the chain, the documents of
+    /// its run and what is left of its budget.
+    fn chain_to_parent(&self, id: &str, req: &StartRequest) -> anyhow::Result<ParentChain> {
+        let mut chain = ParentChain {
+            depth: None,
+            block: String::new(),
+            max_budget_usd: req.max_budget_usd,
+        };
+        if let Some(pid) = &req.context_from {
+            if let Some(parent) = self.snapshot(pid) {
+                let mut ancestry: Vec<String> = Vec::new();
+                let mut cursor = Some(parent.clone());
+                let mut steps = 0u32;
+                while let Some(cur) = cursor {
+                    ancestry.push(cur.id.clone());
+                    steps += 1;
+                    if steps > max_chain_depth() + 2 {
+                        break;
+                    }
+                    cursor = match &cur.context_from {
+                        Some(next_id) => self.snapshot(next_id),
+                        None => None,
+                    };
+                }
+
+                match decide_chain(id, &ancestry, parent.chain_depth.unwrap_or(0)) {
+                    ChainDecision::Cycle(cycle_id) => {
+                        bail!("cannot chain: cycle through session {cycle_id}");
+                    }
+                    ChainDecision::TooDeep { depth, max } => {
+                        bail!("cannot chain: depth {depth} exceeds the maximum {max}");
+                    }
+                    ChainDecision::Admit { depth } => {
+                        chain.depth = Some(depth);
+                        chain.max_budget_usd =
+                            inherit_budget(parent.max_budget_usd, req.max_budget_usd);
+                        if let Some(run_ref) =
+                            crate::runs::resolve_run(&parent.cwd, parent.workflow_run_id.as_deref())
+                        {
+                            if !crate::runs::run_is_gate_blocked(&run_ref.run_dir) {
+                                if let Some(artefacts) =
+                                    crate::runs::read_chain_artefacts(&run_ref.run_dir)
+                                {
+                                    chain.block = crate::runs::build_context_block(&artefacts);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(chain)
+    }
+
+    /// The variables the session gets on top of the daemon's; the later ones win.
+    fn child_environment(&self, req: &StartRequest) -> anyhow::Result<Vec<(String, String)>> {
+        let gates: Vec<&str> = req
+            .auto_approve_gates
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(String::as_str)
+            .filter(|g| !g.trim().is_empty())
+            .collect();
+        let mut extra_env: Vec<(String, String)> = Vec::new();
+        if !gates.is_empty() {
+            extra_env.push((AUTO_APPROVE_GATES_ENV.to_string(), gates.join(",")));
+        }
+        let runtime_environment = self.runtime_environment();
+        let configured_binary = runtime_environment.get(crate::aidp_bin::AIDP_BIN_ENV);
+        if let Some(binary) = configured_binary {
+            extra_env.extend(crate::aidp_bin::resolve_child_env(
+                Some(binary.into()),
+                std::env::current_exe(),
+                runtime_environment
+                    .get(crate::aidp_bin::PATH_ENV)
+                    .map(Into::into),
+            )?);
+        } else {
+            extra_env.extend(crate::aidp_bin::child_env_from_process()?);
+        }
+        extra_env.extend(req.env.iter().map(|(k, v)| (k.clone(), v.clone())));
+        if let Some(environment) = lock(&self.runtime_environment).as_ref() {
+            extra_env.extend(
+                environment
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+        }
+        if req.headless {
+            use crate::models::constants::launch_policy::{
+                HEADLESS_SESSION_ENV, HEADLESS_SESSION_VALUE,
+            };
+            extra_env.push((
+                HEADLESS_SESSION_ENV.to_string(),
+                HEADLESS_SESSION_VALUE.to_string(),
+            ));
+        }
+        Ok(extra_env)
+    }
+
+    /// Why the launch must wait: its lane is taken, or the daemon runs as many sessions as it may.
+    fn queue_reason(
+        &self,
+        workspace_key: &str,
+        read_only: bool,
+        writer_group: Option<&str>,
+    ) -> Option<crate::models::enums::queue_reason::QueueReason> {
+        let (writer_keys, read_only_keys) = self.running_lane_keys();
+        let live_sessions = lock(&self.live).len();
+        let gateway = aidp_core::settings::current().gateway.clone();
+        let lane_busy = crate::queue::admit_lane(
+            workspace_key,
+            read_only,
+            writer_group,
+            &writer_keys,
+            &read_only_keys,
+            gateway.read_only_sessions(),
+        ) == Admission::Queue;
+        if lane_busy {
+            return Some(crate::queue::queue_reason(read_only));
+        }
+        let full = crate::queue::admit_global(live_sessions, gateway.max_live_sessions())
+            == Admission::Queue;
+        full.then_some(crate::models::enums::queue_reason::QueueReason::GlobalCeiling)
+    }
+
+    /// Moves a queued session to `starting`. A resumed one keeps what it stored, a new one takes
+    /// `rec` but for the prompt, the title and the marks set while it waited.
+    fn mark_launching(
+        &self,
+        id: &str,
+        rec: &SessionRecord,
+        keep_stored: bool,
+    ) -> anyhow::Result<()> {
+        let mut launching = rec.clone();
+        launching.status = SessionStatus::Starting;
+        let launched = self.transition(id, SessionEvent::Launch, |stored| {
+            if keep_stored {
+                stored.cost_base_usd = stored.cost_usd;
+                for warning in &launching.warnings {
+                    if !stored.warnings.contains(warning) {
+                        stored.warnings.push(warning.clone());
+                    }
+                }
+                return;
+            }
+            let (prompt, inputs, title) = (
+                std::mem::take(&mut stored.prompt),
+                stored.inputs.take(),
+                stored.title.take(),
+            );
+            let (pinned, archived, unread) = (stored.pinned, stored.archived, stored.unread);
+            *stored = launching;
+            stored.prompt = prompt;
+            stored.inputs = inputs;
+            stored.title = title;
+            (stored.pinned, stored.archived, stored.unread) = (pinned, archived, unread);
+        });
+        match launched {
+            Some(Ok(_)) => Ok(()),
+            Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
+            _ => bail!(QUEUED_SESSION_GONE),
+        }
+    }
+
+    /// Records that the process of a queued session runs, or stops it when the session is gone.
+    fn confirm_started(&self, id: &str, handle: &aidp_agents::AgentHandle) -> anyhow::Result<()> {
+        let started = self.transition(id, SessionEvent::Started, |_| {});
+        if !matches!(started, Some(Ok(_))) {
+            let _ = handle.cancel();
+            let _ = handle.wait();
+            let exited = SessionEvent::Exited { success: false };
+            let _ = self.transition_best_effort(id, exited, |_| {});
+            match started {
+                Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
+                _ => bail!(QUEUED_SESSION_GONE),
+            }
+        }
+        Ok(())
+    }
+
+    fn new_live(&self, id: &str, control: Arc<dyn AgentControl>) -> Live {
+        Live {
+            handle: Mutex::new(Some(control)),
+            events: Mutex::new(crate::models::EventWindow::default()),
+            log: Mutex::new(crate::models::event_log::EventLog::new(
+                self.events_file(id),
+            )),
+            last_turn_error: AtomicBool::new(false),
+            provider_error: Mutex::new(None),
+            workflow_runs: Mutex::new(HashSet::new()),
+            workflow_stop: Arc::new(AtomicBool::new(false)),
+            image_paths: Mutex::new(HashSet::new()),
+            message_text: Mutex::new((None, String::new())),
+            permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        }
     }
 
     pub fn start(self: &Arc<Self>, req: StartRequest) -> anyhow::Result<Launch> {
@@ -746,6 +730,98 @@ impl SessionManager {
             model: resolved.model,
             decision,
         })
+    }
+}
+
+/// What a launch takes from the session it continues.
+struct ParentChain {
+    depth: Option<u32>,
+    block: String,
+    max_budget_usd: Option<f64>,
+}
+
+/// Replays the launch a stopped session stored: its own prompt, provider and what is left to spend.
+fn replay_stored_launch(req: &mut StartRequest, record: &SessionRecord) {
+    req.resume_from = None;
+    req.external = None;
+    req.context_from = None;
+    req.prompt = Some(record.prompt.clone());
+    req.inputs = record.inputs.clone();
+    req.provider = record.provider.clone();
+    req.permission_mode = record
+        .effective_permission_mode
+        .clone()
+        .filter(|mode| PermissionMode::parse(mode).is_some())
+        .or(req.permission_mode.take());
+    req.max_budget_usd = record
+        .max_budget_usd
+        .map(|max| (max - record.cost_usd.unwrap_or(0.0)).max(0.0));
+}
+
+/// The engine and the images of a launch whose request is complete and valid.
+fn checked_launch(req: &StartRequest) -> anyhow::Result<(String, Vec<AgentImage>)> {
+    let engine = req
+        .engine
+        .clone()
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| {
+            if req.template_id.is_some() {
+                ENGINE_WORKFLOW.to_string()
+            } else {
+                ENGINE_PROMPT.to_string()
+            }
+        });
+    if engine != ENGINE_PROMPT
+        && req
+            .template_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .is_none()
+    {
+        bail!("templateId is required");
+    }
+    let images = crate::attachments::validate_and_build(&req.attachments)
+        .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;
+    if engine == ENGINE_PROMPT
+        && req
+            .prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .is_none()
+    {
+        bail!("prompt is required");
+    }
+    if let Some(m) = req.permission_mode.as_deref().filter(|m| !m.is_empty()) {
+        validate_permission_mode(m)?;
+    }
+    if let Some(e) = req.effort.as_deref().filter(|e| !e.is_empty()) {
+        validate_effort(e)?;
+    }
+    if let Some(m) = req.model.as_deref().filter(|m| !m.is_empty()) {
+        validate_model(m)?;
+    }
+    Ok((engine, images))
+}
+
+/// What the routing matrix reads of a launch.
+fn route_request(req: &StartRequest) -> RouteRequest {
+    RouteRequest {
+        role: req
+            .route_role
+            .clone()
+            .unwrap_or_else(|| AgentRole::Executor.as_str().to_string()),
+        tier: req.model.clone().filter(|model| !model.is_empty()),
+        kind: if req.route_stage.is_some() {
+            RouteKind::Stage
+        } else {
+            RouteKind::Session
+        },
+        template: req.template_id.clone(),
+        stage: req.route_stage.clone(),
+        prompt_chars: req.prompt.as_deref().map_or(0, |text| text.chars().count()),
+        text: req.prompt.clone().unwrap_or_default(),
     }
 }
 
