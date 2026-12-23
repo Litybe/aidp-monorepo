@@ -85,7 +85,8 @@ fn autodetect_prefers_the_aidp_named_vault_and_records_the_tie() {
 fn autodetect_returns_none_without_a_vault() {
     let _temp_ws = tmp("autodetect-none");
     let root = _temp_ws.path();
-    let ws = root.join("a").join("b");
+    let ws = root.join("a/b/c/d/e/f");
+    assert_eq!(ws.ancestors().nth(AUTODETECT_MAX_ANCESTORS), Some(root));
     std::fs::create_dir_all(&ws).unwrap();
     assert!(autodetect(&ws).is_none());
 }
