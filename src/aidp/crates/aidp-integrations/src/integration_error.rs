@@ -4,6 +4,8 @@
 //! every function here keeps returning `anyhow::Result` so its `?` call
 //! sites are unchanged.
 
+use aidp_core::tool_client::ToolError;
+
 /// A failure kind an integration caller can recover and branch on.
 #[derive(Debug, thiserror::Error)]
 pub enum IntegrationError {
@@ -25,6 +27,15 @@ pub enum IntegrationError {
     Upstream(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl From<ToolError> for IntegrationError {
+    fn from(error: ToolError) -> Self {
+        match error {
+            ToolError::NotStarted { source, .. } => IntegrationError::Io(source),
+            ToolError::Failed { stderr, .. } => IntegrationError::Upstream(stderr),
+        }
+    }
 }
 
 impl aidp_core::models::enums::HasErrorKind for IntegrationError {

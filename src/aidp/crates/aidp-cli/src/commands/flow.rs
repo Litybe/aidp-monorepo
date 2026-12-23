@@ -6,7 +6,7 @@ use crate::models::constants::flow_pr::*;
 use crate::models::enums::{BranchKind, ValidationStatus};
 use crate::models::ticket_heading::TicketHeading;
 use crate::models::validation_report_body::ValidationReportBody;
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::tool_client::ToolClient;
 use aidp_core::{ExitStatus, Format, TypedExit};
 use aidp_flows::{validate, Catalog, FlowDef, Report};
 use aidp_gateway::flows::events::{FIELD_CURRENT, FIELD_KEY, FIELD_STATUS};
@@ -442,10 +442,7 @@ fn flow_ticket(ctx: &Ctx, key: &str) -> Option<Value> {
 }
 
 fn git_output(ctx: &Ctx, workspace: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
-    let spec = ProcessSpec::new(GIT_PROGRAM)
-        .args(args.iter().copied())
-        .cwd(workspace);
-    Ok(ctx.runner.output(&spec)?)
+    Ok(ToolClient::git(ctx.runner.as_ref(), workspace).output(args)?)
 }
 
 fn git_succeeds(ctx: &Ctx, workspace: &Path, args: &[&str]) -> anyhow::Result<bool> {

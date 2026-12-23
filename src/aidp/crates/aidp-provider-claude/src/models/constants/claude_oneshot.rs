@@ -13,7 +13,6 @@ pub const FLAGS_AFTER_MODEL: [&str; 8] = [
     "text",
 ];
 pub const REPLY_FILE: &str = "reply.txt";
-pub const POLL_MS: u64 = 500;
 pub const NOT_STARTED: &str = "claude not started";
 pub const EXITED_WITH: &str = "claude exited with";
 pub const DID_NOT_ANSWER: &str = "claude did not answer within";

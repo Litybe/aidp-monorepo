@@ -3,11 +3,11 @@
 use crate::models::constants::hermes_cron::*;
 use crate::models::enums::hermes_cron_error::HermesCronError;
 use aidp_api_types::HermesCronJob;
+use aidp_core::bounded_process::run_bounded;
 use serde_json::Value;
-use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 /// `$HERMES_HOME/cron/jobs.json`, `%LOCALAPPDATA%/hermes/cron/jobs.json`, else `~/.hermes/cron/jobs.json`.
 pub fn jobs_path() -> Option<PathBuf> {
@@ -88,34 +88,18 @@ pub fn set_enabled(id: &str, enabled: bool) -> Result<HermesCronJob, HermesCronE
     let binary = hermes_binary()
         .ok_or_else(|| HermesCronError::Unavailable(NO_HERMES_MESSAGE.to_string()))?;
     let action = if enabled { RESUME_ARG } else { PAUSE_ARG };
-    let mut child = Command::new(binary)
-        .args([CRON_ARG, action, id])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| HermesCronError::Unavailable(error.to_string()))?;
-    let deadline = Instant::now() + Duration::from_millis(COMMAND_TIMEOUT_MS);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS))
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(HermesCronError::TimedOut);
-            }
-            Err(error) => return Err(HermesCronError::Failed(error.to_string())),
-        }
-    };
-    if !status.success() {
-        let mut detail = String::new();
-        if let Some(mut stderr) = child.stderr.take() {
-            let _ = stderr.read_to_string(&mut detail);
-        }
-        return Err(HermesCronError::Failed(detail.trim().to_string()));
+    let output = run_bounded(
+        Command::new(binary).args([CRON_ARG, action, id]),
+        Duration::from_millis(COMMAND_TIMEOUT_MS),
+    )
+    .map_err(|error| HermesCronError::Unavailable(error.to_string()))?;
+    if output.timed_out() {
+        return Err(HermesCronError::TimedOut);
+    }
+    if !output.success() {
+        return Err(HermesCronError::Failed(
+            output.stderr_text().trim().to_string(),
+        ));
     }
     list_jobs()
         .into_iter()

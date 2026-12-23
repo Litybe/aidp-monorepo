@@ -4,13 +4,14 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
-use std::time::{Duration, Instant};
 
 use aidp_agents::{AgentError, CompletionRequest};
+use aidp_core::bounded_process::finish_within;
+use aidp_core::process_runner::spawn_owned;
 
 use crate::claude_runner::claude_command_removing;
 use crate::models::constants::claude_oneshot::{
-    DID_NOT_ANSWER, EXITED_WITH, FLAGS_AFTER_MODEL, MODEL_FLAG, NOT_STARTED, POLL_MS, PROMPT_FLAG,
+    DID_NOT_ANSWER, EXITED_WITH, FLAGS_AFTER_MODEL, MODEL_FLAG, NOT_STARTED, PROMPT_FLAG,
     REPLY_FILE,
 };
 
@@ -38,27 +39,17 @@ pub fn complete(
     command
         .stdout(Stdio::from(File::create(&reply_path)?))
         .stderr(Stdio::null());
-    let mut child = command
-        .spawn()
+    let mut child = spawn_owned(&mut command)
         .map_err(|error| AgentError::Spawn(format!("{NOT_STARTED}: {error}")))?;
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(mut stdin) = child.take_stdin() {
         stdin.write_all(request.prompt.as_bytes())?;
     }
-    let deadline = Instant::now() + request.timeout;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            if !status.success() {
-                return Err(AgentError::Spawn(format!("{EXITED_WITH} {status}")));
-            }
-            return Ok(std::fs::read_to_string(&reply_path)?);
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            return Err(AgentError::Spawn(format!(
-                "{DID_NOT_ANSWER} {} s",
-                request.timeout.as_secs()
-            )));
-        }
-        std::thread::sleep(Duration::from_millis(POLL_MS));
+    match finish_within(&mut *child, request.timeout)?.code {
+        Some(0) => Ok(std::fs::read_to_string(&reply_path)?),
+        Some(code) => Err(AgentError::Spawn(format!("{EXITED_WITH} {code}"))),
+        None => Err(AgentError::Spawn(format!(
+            "{DID_NOT_ANSWER} {} s",
+            request.timeout.as_secs()
+        ))),
     }
 }

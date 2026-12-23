@@ -1,10 +1,9 @@
 use super::CommandOutput;
 use crate::args::SkillRulesOp;
 use crate::ctx::Ctx;
-use aidp_core::process_runner::ProcessSpec;
+use aidp_core::tool_client::ToolClient;
 use std::path::Path;
 
-const GIT_PROGRAM: &str = "git";
 const MERGE_BASE_ARGS: [&str; 1] = ["merge-base"];
 const HEAD_REF: &str = "HEAD";
 const DIFF_ARGS: [&str; 3] = ["diff", "--unified=0", "--no-color"];
@@ -40,21 +39,7 @@ pub fn run(ctx: &Ctx, op: SkillRulesOp) -> anyhow::Result<CommandOutput> {
 
 /// Runs git in `repo` and returns its stdout, failing on a non-zero exit.
 fn git_output(ctx: &Ctx, repo: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let spec = ProcessSpec::new(GIT_PROGRAM)
-        .args(args.iter().copied())
-        .cwd(repo);
-    let output = ctx
-        .runner
-        .output(&spec)
-        .map_err(|error| anyhow::anyhow!("run git: {error}"))?;
-    if !output.status.success() {
-        anyhow::bail!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(ToolClient::git(ctx.runner.as_ref(), repo).raw(args)?)
 }
 
 /// The unified diff from the merge-base of `base` and HEAD to the working tree.

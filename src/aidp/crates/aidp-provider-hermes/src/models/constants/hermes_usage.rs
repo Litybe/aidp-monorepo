@@ -13,5 +13,3 @@ pub const DEFAULT_GROUP_NAME: &str = "Account limits";
 pub const PERCENT_SCALE: f64 = 100.0;
 pub const EMPTY_MESSAGE: &str = "hermes usage returned nothing";
 pub const TIMEOUT_MESSAGE: &str = "hermes usage timed out";
-/// Windows process flag that keeps `hermes usage` from opening a console window.
-pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;

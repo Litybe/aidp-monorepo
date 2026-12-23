@@ -25,19 +25,19 @@ use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
 use crate::models::{ActionContext, DoctorDiagnosis, DoctorIncident};
 use crate::unity_lock::resource_key;
+use aidp_core::bounded_process::finish_within;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
 use aidp_flows::{ActionOutcome, StepKind, StepStatus};
 use aidp_tickets::config::DoctorConfig;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
-const COMMAND_POLL: Duration = Duration::from_millis(50);
+const TIMED_OUT_CODE: i32 = -1;
 const KEY_PLACEHOLDER: &str = "{key}";
 
 /// What an action needs.
@@ -295,32 +295,8 @@ pub(crate) fn is_repo_slug(value: &str) -> bool {
 fn run_command(target: &ActionTarget<'_>, spec: &ProcessSpec) -> std::io::Result<i32> {
     let runner = target.engine.executor().ports().runner.clone();
     let mut child = runner.spawn(spec)?;
-    let drains: Vec<_> = [child.take_stdout(), child.take_stderr()]
-        .into_iter()
-        .flatten()
-        .map(|mut stream| {
-            std::thread::spawn(move || {
-                let mut sink = Vec::new();
-                let _ = stream.read_to_end(&mut sink);
-            })
-        })
-        .collect();
-    let deadline = Instant::now() + COMMAND_TIMEOUT;
-    let code = loop {
-        if let Some(code) = child.try_wait()? {
-            break code;
-        }
-        if Instant::now() >= deadline {
-            child.kill()?;
-            let _ = child.wait();
-            break -1;
-        }
-        std::thread::sleep(COMMAND_POLL);
-    };
-    for drain in drains {
-        let _ = drain.join();
-    }
-    Ok(code)
+    let output = finish_within(&mut *child, COMMAND_TIMEOUT)?;
+    Ok(output.code.unwrap_or(TIMED_OUT_CODE))
 }
 
 /// The project of the incident: named by the incident, else the one of the flow's ticket.

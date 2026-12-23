@@ -1,13 +1,13 @@
 //! Git worktree checkpoints (`refs/aidp/checkpoints/<session>/<turn>`) and explicit rewind.
 
-use crate::models::constants::process::GIT_PROGRAM;
 use crate::models::constants::session_checkpoints::{
     BLOCKED_LIVE_SESSION, BLOCKED_MAIN_WORKTREE, BLOCKED_NOT_GIT, GIT_SEPARATOR, MAX_SHA_CHARS,
     MIN_SHA_CHARS, REF_PREFIX,
 };
 use crate::models::temp_index::TempIndex;
 use aidp_api_types::SessionCheckpoint;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
+use aidp_core::process_runner::OsProcessRunner;
+use aidp_core::tool_client::ToolClient;
 use anyhow::{anyhow, bail, Context};
 use std::collections::HashSet;
 use std::path::Path;
@@ -111,21 +111,11 @@ fn compact_label(label: &str) -> String {
 }
 
 fn run_git(cwd: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> anyhow::Result<String> {
-    let mut spec = ProcessSpec::new(GIT_PROGRAM)
-        .args(args.iter().map(|s| (*s).to_string()))
-        .cwd(cwd.to_path_buf());
-    for (k, v) in extra_env {
-        spec.envs.insert((*k).to_string(), (*v).to_string());
-    }
-    let out = OsProcessRunner.output(&spec)?;
-    if !out.status.success() {
-        bail!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+    let git = extra_env.iter().fold(
+        ToolClient::git(&OsProcessRunner, cwd),
+        |git, (name, value)| git.env(name, value),
+    );
+    Ok(git.raw(args)?.trim_end().to_string())
 }
 
 /// Captures the current worktree (tracked + untracked, excluding gitignored) onto a private ref

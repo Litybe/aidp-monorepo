@@ -37,3 +37,11 @@ try {
     exit 0
 } catch { exit 1 }
 } "#;
+/// How long a bounded run sleeps between two exit polls.
+pub const BOUNDED_EXIT_POLL: Duration = Duration::from_millis(50);
+/// How long a bounded run waits for its output streams once the child has ended.
+pub const DRAIN_GRACE: Duration = Duration::from_secs(2);
+/// Size of one read of an output stream.
+pub const DRAIN_READ_BYTES: usize = 64 * 1024;
+/// Most bytes kept per stream of a bounded run: the newest.
+pub const MAX_CAPTURED_BYTES: usize = 8 * 1024 * 1024;

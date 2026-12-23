@@ -2,7 +2,6 @@
 
 use crate::diff_hunks::{anchor_in_hunks, parse_hunks};
 use crate::gh::pr_review_threads;
-use crate::models::constants::process::GH_PROGRAM;
 use crate::models::constants::review_post::{
     BAD_REVIEWS_REPLY, BODY_KEY, COMMENT_HEADING_CLOSE, COMMENT_HEADING_OPEN, DEFAULT_SEVERITY,
     FILES_PER_PAGE, FIRST_PAGE, GH_API, HEAD_SHA_POINTER, INVALID_FINDINGS, MAX_FILE_PAGES,
@@ -23,9 +22,8 @@ use crate::models::thread_reopen_outcome::ThreadReopenOutcome;
 use crate::models::thread_result::ThreadResult;
 use crate::pr_actions::{thread_reply, thread_resolve};
 use crate::pr_detail::pr_files;
-use crate::pr_writes::review_submit;
+use crate::pr_writes::{review_submit, run_gh};
 use crate::IntegrationError;
-use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -37,13 +35,9 @@ fn upstream(error: impl ToString) -> IntegrationError {
     IntegrationError::Upstream(error.to_string())
 }
 
-fn run_gh(runner: &dyn ProcessRunner, path: String) -> Result<Value, IntegrationError> {
-    let spec = ProcessSpec::new(GH_PROGRAM).args(vec![GH_API.to_string(), path]);
-    let output = runner.output(&spec)?;
-    if !output.status.success() {
-        return Err(upstream(String::from_utf8_lossy(&output.stderr).trim()));
-    }
-    serde_json::from_slice(&output.stdout).map_err(upstream)
+fn read_api(runner: &dyn ProcessRunner, path: String) -> Result<Value, IntegrationError> {
+    let reply = run_gh(runner, vec![GH_API.to_string(), path])?;
+    serde_json::from_str(&reply).map_err(upstream)
 }
 
 fn load_findings(path: &Path) -> Result<Vec<ReviewFinding>, IntegrationError> {
@@ -96,7 +90,7 @@ fn review_body_markers(
     repo: &str,
     number: u64,
 ) -> Result<Vec<FindingMarker>, IntegrationError> {
-    let reviews = run_gh(runner, format!("repos/{repo}/pulls/{number}/reviews"))?;
+    let reviews = read_api(runner, format!("repos/{repo}/pulls/{number}/reviews"))?;
     let list = reviews
         .as_array()
         .ok_or_else(|| upstream(BAD_REVIEWS_REPLY))?;
@@ -128,7 +122,7 @@ fn head_sha(
     repo: &str,
     number: u64,
 ) -> Result<String, IntegrationError> {
-    let pull = run_gh(runner, format!("repos/{repo}/pulls/{number}"))?;
+    let pull = read_api(runner, format!("repos/{repo}/pulls/{number}"))?;
     pull.pointer(HEAD_SHA_POINTER)
         .and_then(Value::as_str)
         .map(str::to_string)

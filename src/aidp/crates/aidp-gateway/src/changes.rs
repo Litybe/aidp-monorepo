@@ -18,13 +18,14 @@
 //! `.current_dir(cwd)` instead of widening that shared helper's signature.
 
 use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
-use crate::models::constants::process::{CAT_FILE, EXISTS_FLAG, GH_PROGRAM, GIT_PROGRAM};
+use crate::models::constants::process::{CAT_FILE, EXISTS_FLAG};
 use crate::models::constants::session_git_ops::{
     AHEAD_BEHIND_ARGS, BASE_BRANCH_CANDIDATES, EMPTY_RANGE, HEAD_REF, LAST_RANGE, MERGE_BASE,
     PARENT_REF, REV_PARSE, SCOPE_BRANCH, SCOPE_LAST, VERIFY_FLAG,
 };
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
+use aidp_core::process_runner::OsProcessRunner;
+use aidp_core::tool_client::ToolClient;
 use aidp_unity::diff_alerts::unity_diff_alerts;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -153,21 +154,7 @@ pub fn merge(status: Vec<ChangedFile>, stat: Vec<(String, u32, u32)>) -> Vec<Cha
 /// repository, empty output) — every impure function in this module is built
 /// from this primitive and inherits its non-failure contract.
 fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
-    let spec = ProcessSpec::new(GIT_PROGRAM)
-        .args(args.iter().map(|a| a.to_string()))
-        .cwd(cwd.to_path_buf());
-    let output = OsProcessRunner.output(&spec).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&output.stdout)
-        .trim_end()
-        .to_string();
-    if s.is_empty() {
-        None
-    } else {
-        Some(s)
-    }
+    ToolClient::git(&OsProcessRunner, cwd).optional(args)
 }
 
 /// `git rev-parse HEAD`, i.e. `startSha`.
@@ -247,13 +234,7 @@ pub fn file_diff(cwd: &Path, base: &str, file: &str) -> Option<String> {
 /// this repository.
 pub fn sha_exists(cwd: &Path, sha: &str) -> bool {
     let arg = format!("{sha}^{{commit}}");
-    let spec = ProcessSpec::new(GIT_PROGRAM)
-        .args([CAT_FILE.to_string(), EXISTS_FLAG.to_string(), arg])
-        .cwd(cwd.to_path_buf());
-    OsProcessRunner
-        .output(&spec)
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    ToolClient::git(&OsProcessRunner, cwd).succeeds(&[CAT_FILE, EXISTS_FLAG, &arg])
 }
 
 /// `status(cwd).len()`, for the bus event.
@@ -291,14 +272,11 @@ fn pr_view_args(branch: Option<&str>) -> Vec<&str> {
 /// on a per-request or per-tick path — only on a session-ended event or on
 /// the periodic merge probe.
 fn pr_view(cwd: &Path, branch: Option<&str>) -> Option<Value> {
-    let spec = ProcessSpec::new(GH_PROGRAM)
-        .args(pr_view_args(branch).into_iter().map(|a| a.to_string()))
-        .cwd(cwd.to_path_buf());
-    let output = OsProcessRunner.output(&spec).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    serde_json::from_slice(&output.stdout).ok()
+    let reply = ToolClient::gh(&OsProcessRunner)
+        .within(cwd)
+        .bytes(&pr_view_args(branch))
+        .ok()?;
+    serde_json::from_slice(&reply).ok()
 }
 
 /// PR of the checked-out branch in `cwd`; network-backed, so never per request

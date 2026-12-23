@@ -10,21 +10,17 @@ use crate::models::ProviderHealth;
 use crate::sessions::SessionManager;
 use crate::sync::lock;
 use aidp_agents::{PROVIDERS_KEY, PROVIDER_VERSION_ARG};
+use aidp_core::bounded_process::run_bounded;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::io::Read;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::Command;
 use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// How long we allow the login probe to run before giving up on the
 /// probe and falling back to the turn-event heuristic.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// How often `wait_or_kill` checks whether a probe child has exited.
-const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// How long a doctor or login probe result is reused before it is run again.
 const PROBE_CACHE_TTL: Duration = Duration::from_secs(30);
@@ -202,58 +198,10 @@ fn expired_from_events(events: &[Value]) -> Option<String> {
         })
 }
 
-/// Run a `Command` bounded by `timeout`; `None` on spawn failure or timeout,
-/// killing and reaping the child.
+/// Run a `Command` bounded by `timeout`; `None` on spawn failure or timeout.
 fn run_bounded_with(mut cmd: Command, timeout: Duration) -> ProbeOutcome {
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let stdout_reader = spawn_pipe_reader(child.stdout.take());
-    let stderr_reader = spawn_pipe_reader(child.stderr.take());
-    let status = wait_or_kill(&mut child, timeout)?;
-    Some((
-        status.success(),
-        join_pipe_reader(stdout_reader),
-        join_pipe_reader(stderr_reader),
-    ))
-}
-
-/// Drain one child pipe on its own thread, so a full pipe buffer can never
-/// stall the child while `wait_or_kill` polls it.
-fn spawn_pipe_reader<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut captured = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut captured);
-        }
-        captured
-    })
-}
-
-/// Collect what a pipe reader captured, lossily decoded as UTF-8.
-fn join_pipe_reader(reader: JoinHandle<Vec<u8>>) -> String {
-    let captured = reader.join().unwrap_or_default();
-    String::from_utf8_lossy(&captured).into_owned()
-}
-
-/// Poll `child` until it exits or `timeout` elapses; on expiry or a read
-/// failure it is killed and reaped, returning `None`.
-fn wait_or_kill(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_POLL_INTERVAL),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
+    let output = run_bounded(&mut cmd, timeout).ok()?;
+    (!output.timed_out()).then(|| (output.success(), output.stdout_text(), output.stderr_text()))
 }
 
 /// The value in `slot` if it is younger than `ttl`, cloned under the value

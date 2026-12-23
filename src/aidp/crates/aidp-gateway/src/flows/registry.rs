@@ -27,14 +27,14 @@ pub use crate::models::{
 use crate::native_runs::dispatch::autonomous_env;
 use crate::prs::PrStatusCache;
 use crate::sessions::{Launch, Origin, OriginKind, SessionManager, StartRequest};
+use aidp_core::bounded_process::finish_within;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_flows::{ActionOutcome, Catalog, PipelineRunStatus, FAILURE_REASON_OUTPUT};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// `with` key selecting the failure family of the `fail` action.
 pub const WITH_KIND: &str = "kind";
@@ -52,7 +52,6 @@ pub const WITH_ENGINE: &str = "engine";
 pub const DEFAULT_AUTONOMOUS: bool = true;
 
 const DEFAULT_FAIL_MESSAGE: &str = "fail action";
-const NO_STDERR: &str = "";
 const ERROR_DETAIL_MAX_CHARS: usize = 2000;
 const OUTPUT_RESULT: &str = "result";
 const OUTPUT_STDOUT: &str = "stdout";
@@ -74,7 +73,6 @@ const VERIFY_FILE: &str = "verify.json";
 const RUN_STATUS_KEY: &str = "status";
 const TICKET_PROJECT: &str = "project";
 const TICKET_SERVICE: &str = "service";
-const PROCESS_POLL: Duration = Duration::from_millis(20);
 const TIMEOUT_MESSAGE: &str = "timed out";
 const SPAWN_FAILED_MESSAGE: &str = "cannot start the process";
 const EXIT_CODES_BUSINESS: &[i32] = &[3, 4, 6];
@@ -255,39 +253,23 @@ impl FlowAction for SubprocessAction {
                 return ActionOutcome::TechnicalError(format!("{SPAWN_FAILED_MESSAGE}: {error}"))
             }
         };
-        let stdout_reader = child.take_stdout().map(drain);
-        let stderr_reader = child.take_stderr().map(drain);
         let timeout = self.resolved_timeout();
-        let deadline = crate::swr_cache::deadline_after(timeout);
-        let code = loop {
-            match child.try_wait() {
-                Ok(Some(code)) => break code,
-                Ok(None) if Instant::now() >= deadline => {
-                    if let Err(error) = child.kill().and_then(|()| child.wait().map(|_| ())) {
-                        return ActionOutcome::TechnicalError(error.to_string());
-                    }
-                    if let Some(reader) = stdout_reader {
-                        let _ = reader.join();
-                    }
-                    if let Some(reader) = stderr_reader {
-                        let _ = reader.join();
-                    }
-                    return ActionOutcome::TechnicalError(format!(
-                        "{TIMEOUT_MESSAGE} after {}s",
-                        timeout.as_secs()
-                    ));
-                }
-                Ok(None) => std::thread::sleep(PROCESS_POLL),
-                Err(error) => return ActionOutcome::TechnicalError(error.to_string()),
-            }
+        let output = match finish_within(&mut *child, timeout) {
+            Ok(output) => output,
+            Err(error) => return ActionOutcome::TechnicalError(error.to_string()),
         };
-        let stdout = stdout_reader
-            .and_then(|handle| handle.join().ok())
-            .unwrap_or_default();
-        let stderr = stderr_reader
-            .and_then(|handle| handle.join().ok())
-            .unwrap_or_else(|| NO_STDERR.to_string());
-        classify_exit(code, &stdout, &stderr, &self.business_codes)
+        let Some(code) = output.code else {
+            return ActionOutcome::TechnicalError(format!(
+                "{TIMEOUT_MESSAGE} after {}s",
+                timeout.as_secs()
+            ));
+        };
+        classify_exit(
+            code,
+            &output.stdout_text(),
+            &output.stderr_text(),
+            &self.business_codes,
+        )
     }
 }
 
@@ -339,25 +321,6 @@ fn placeholder_value(
         Some(Value::Null) | None => Err(format!("{MISSING_VALUE_MESSAGE} `{name}`")),
         Some(other) => Ok(other.to_string()),
     }
-}
-
-/// Largest part of a child's output that is kept; the rest is drained and dropped.
-const OUTPUT_CAP_BYTES: u64 = 8 * 1024 * 1024;
-
-/// Reads a child's output to its end on a helper thread.
-fn drain(mut source: Box<dyn Read + Send>) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let text = read_capped(&mut source, OUTPUT_CAP_BYTES);
-        let _ = std::io::copy(&mut source, &mut std::io::sink());
-        text
-    })
-}
-
-/// Up to `cap` bytes of `source` as lossy UTF-8, so a cut or invalid byte keeps the rest.
-pub(crate) fn read_capped(source: &mut impl Read, cap: u64) -> String {
-    let mut bytes = Vec::new();
-    let _ = source.take(cap).read_to_end(&mut bytes);
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Maps an exit code to an outcome: 0 is success, a declared business code is escalated, other is failed.
