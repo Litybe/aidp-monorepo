@@ -43,7 +43,10 @@ impl Fixture {
     fn push_elsewhere(&self, name: &str, body: &str, branch: &str) -> String {
         let other = self.root.path().join(ELSEWHERE);
         let other_text = other.to_str().unwrap();
-        self.run(&self.work, &["worktree", "add", other_text, MAIN]);
+        self.run(
+            &self.work,
+            &["worktree", "add", "--detach", other_text, MAIN],
+        );
         write(&other, name, body);
         self.run(&other, &["add", "--", name]);
         self.run(&other, &["commit", "-m", branch]);

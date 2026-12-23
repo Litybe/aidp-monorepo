@@ -152,6 +152,7 @@ impl AidpCall {
             git: self.git.take(),
             runner: self.runner.take(),
             stdin: self.stdin.take(),
+            capture_logs: true,
         };
         let result = aidp_cli::execute_embedded_with(self.args.clone(), ports);
         Ok(Output {

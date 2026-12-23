@@ -1,9 +1,8 @@
 //! Loads model update proposals and triggers the fixed `model_bump.py` script in the background.
 
-use aidp_core::process_runner::refuse_in_tests;
+use aidp_core::process_runner::ProcessSpec;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -189,17 +188,15 @@ pub fn decide(
     save_proposal(state_dir, &proposal).map_err(ModelUpdateError::Io)?;
     let args = build_args(&script, decision, map);
     let dir = state_dir.to_path_buf();
+    let runner = aidp_core::host_runner::current();
     std::thread::spawn(move || {
         let _guard = guard;
-        let result = refuse_in_tests(python.as_ref()).and_then(|()| {
-            Command::new(&python)
-                .args(&args)
-                .env(GATEWAY_DIR_ENV, &dir)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .output()
-        });
+        let mut spec = ProcessSpec::new(python.to_string_lossy()).args(args);
+        spec.envs.insert(
+            GATEWAY_DIR_ENV.to_string(),
+            dir.to_string_lossy().into_owned(),
+        );
+        let result = runner.output(&spec);
         match result {
             Err(error) => {
                 mark_failed_if_still_applying(&dir, format!("{SPAWN_FAILED_MESSAGE} : {error}"));

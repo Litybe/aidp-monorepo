@@ -32,14 +32,16 @@ fn chunks_after_index(config: Option<&str>) -> u64 {
     report["chunks"].as_u64().unwrap()
 }
 
-/// Without the settings being applied, both runs chunk with the default size and the counts are equal.
+/// What the default size gives; the settings are read once per process, so each size has its test.
+const DEFAULT_CHUNKS: u64 = 3;
+
+#[test]
+fn rag_index_chunks_with_the_default_size() {
+    assert_eq!(chunks_after_index(None), DEFAULT_CHUNKS);
+}
+
 #[test]
 fn rag_index_chunks_with_the_vault_markdown_max_chars() {
-    let default_chunks = chunks_after_index(None);
     let small_chunks = chunks_after_index(Some(SMALL_CHUNK_CONFIG));
-    assert!(default_chunks >= 1);
-    assert!(
-        small_chunks > default_chunks,
-        "{small_chunks} vs {default_chunks}"
-    );
+    assert!(small_chunks > DEFAULT_CHUNKS, "{small_chunks}");
 }

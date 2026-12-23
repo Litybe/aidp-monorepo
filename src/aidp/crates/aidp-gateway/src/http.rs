@@ -644,7 +644,7 @@ fn pr_detail_call_in<T>(
         squad: &app.squad_prs,
         drafts: &app.pr_drafts,
         viewed: &app.pr_viewed,
-        runner: runner,
+        runner,
         workspace_root,
     };
     pr_reply(handler(&ctx, input))
