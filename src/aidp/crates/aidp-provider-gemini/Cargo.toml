@@ -10,6 +10,7 @@ description = "aidp Gemini CLI provider: argv, env, one-prompt turns, stream tra
 workspace = true
 
 [dependencies]
+aidp-util = { path = "../aidp-util" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-core = { path = "../aidp-core" }
 serde.workspace = true

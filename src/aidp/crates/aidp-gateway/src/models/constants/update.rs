@@ -1,5 +1,9 @@
 //! Names of the update package, its files and the routes of `/api/update`.
 
+pub use crate::models::constants::http_status::{
+    STATUS_ACCEPTED, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_FORBIDDEN, STATUS_OK,
+};
+
 pub const SEGMENT_UPDATE: &str = "update";
 pub const SEGMENT_DOWNLOAD: &str = "download";
 pub const SEGMENT_APPLY: &str = "apply";
@@ -28,11 +32,6 @@ pub const TAR_EXTRACT_FLAG: &str = "-xf";
 pub const TAR_DIR_FLAG: &str = "-C";
 pub const TAG_PREFIX: char = 'v';
 pub const CHECK_TTL_SECS: u64 = 3600;
-pub const HTTP_OK: u16 = 200;
-pub const HTTP_ACCEPTED: u16 = 202;
-pub const HTTP_BAD_REQUEST: u16 = 400;
-pub const HTTP_FORBIDDEN: u16 = 403;
-pub const HTTP_CONFLICT: u16 = 409;
 pub const NOT_LOOPBACK_MESSAGE: &str = "update actions are accepted from the loopback address only";
 pub const NO_PACKAGE_MESSAGE: &str = "no verified update package is downloaded";
 pub const NO_RELEASE_MESSAGE: &str = "no release was found yet";

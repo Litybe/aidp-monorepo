@@ -1,3 +1,4 @@
+use aidp_util::names::AIDP_DIR;
 use std::path::{Path, PathBuf};
 
 use crate::models::constants::provider_config::{BUILTIN_ENTRY_RULE, EMPTY_ENV_NAME, ENV_CONFLICT};
@@ -8,20 +9,21 @@ use crate::models::enums::provider_runner::ProviderRunner;
 pub use crate::models::providers_config::ProvidersConfig;
 use crate::models::routing_config::RoutingConfig;
 
-pub const CLAUDE_PROVIDER: &str = "claude";
+/// Programs of the built-in providers, by their name on `PATH`.
 pub const CLAUDE_PROGRAM: &str = "claude";
-pub const CLAUDE_HOME_DIR: &str = ".claude";
-pub const CLAUDE_HOME_JSON: &str = ".claude.json";
 pub const GEMINI_PROGRAM: &str = "gemini";
 pub const ANTIGRAVITY_PROGRAM: &str = "agy";
 pub const HERMES_PROGRAM: &str = "hermes";
+
+pub const CLAUDE_PROVIDER: &str = "claude";
+pub const CLAUDE_HOME_DIR: &str = ".claude";
+pub const CLAUDE_HOME_JSON: &str = ".claude.json";
 /// The provider of records that name none: they predate multiple providers.
 pub const LEGACY_PROVIDER: &str = CLAUDE_PROVIDER;
 pub const FAKE_PROVIDER: &str = "fake";
 pub const BUILTIN_PROVIDERS: &[&str] = &[CLAUDE_PROVIDER, FAKE_PROVIDER];
 pub const PROVIDERS_KEY: &str = "providers";
 pub const PROVIDER_VERSION_ARG: &str = "--version";
-const AIDP_DIR: &str = ".aidp";
 const CONFIG_FILE: &str = "config.json";
 
 impl ProvidersConfig {

@@ -1,5 +1,6 @@
 //! Claude Code provider: command-line construction and stream-json events over a [`ProcessRunner`].
 
+pub(crate) use aidp_agents::config::CLAUDE_PROGRAM;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -46,7 +47,6 @@ use crate::models::{
 
 /// Provider id of the Claude Code CLI.
 pub const CLAUDE_PROVIDER_ID: &str = "claude";
-pub(crate) const CLAUDE_PROGRAM: &str = "claude";
 pub(crate) const BASE_CLAUDE_ARGS: &[&str] = &[
     "-p",
     "--output-format",

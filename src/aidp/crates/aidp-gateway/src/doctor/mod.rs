@@ -50,6 +50,7 @@ use aidp_flows::ActionOutcome;
 use aidp_tickets::config::DoctorConfig;
 use aidp_tickets::models::constants::github::DEFAULT_KEY_PREFIX;
 use aidp_tickets::store::TicketStore;
+use aidp_util::names::PIPELINES_DIR;
 use converge::{Git, ReportText};
 use detect::DetectInput;
 use policy::Decision;
@@ -71,7 +72,6 @@ const NONE_TEXT: &str = "-";
 const INVESTIGATION_RETRY_NOTE: &str = "the first investigation failed: a second one starts";
 /// Largest stage file read to look for a passing fault.
 const REPLY_MAX_BYTES: u64 = 64 * 1024;
-const PIPELINES_DIR: &str = "Pipelines";
 
 /// What the doctor is built from.
 pub struct DoctorDeps {

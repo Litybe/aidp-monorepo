@@ -1,3 +1,4 @@
+pub use aidp_util::names::GIT_DIR;
 use std::time::Duration;
 
 /// A stage agent of the daemon carries this variable: its session is not the user's.
@@ -18,8 +19,6 @@ pub const DISTILL_LOG_FILE: &str = "distill.log";
 pub const DISTILL_SCRATCH_DIR: &str = "distill-tmp";
 /// The extraction found no agent provider to ask.
 pub const NO_PROVIDER: &str = "no agent provider to extract with";
-/// Folder that marks a git repository.
-pub const GIT_DIR: &str = ".git";
 /// Field of a hook reply that names the event.
 pub const EVENT_SESSION_START: &str = "SessionStart";
 /// Field of a hook reply that names the event.

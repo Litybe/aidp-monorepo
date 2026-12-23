@@ -1,5 +1,9 @@
 //! Limits, content types and headers of the session file route.
 
+pub use crate::models::constants::http_status::{
+    STATUS_PARTIAL_CONTENT, STATUS_RANGE_NOT_SATISFIABLE,
+};
+
 pub const MAX_MEDIA_BYTES: u64 = 100 * 1024 * 1024;
 pub const QUERY_DOWNLOAD: &str = "download";
 pub const DOWNLOAD_FLAGS: &[&str] = &["1", "true"];
@@ -13,8 +17,6 @@ pub const ACCEPT_RANGES_BYTES: &str = "bytes";
 pub const RANGE_UNIT_PREFIX: &str = "bytes=";
 pub const RANGE_SEPARATOR: char = '-';
 pub const RANGE_UNSATISFIED_PREFIX: &str = "bytes */";
-pub const HTTP_PARTIAL_CONTENT: u16 = 206;
-pub const HTTP_RANGE_NOT_SATISFIABLE: u16 = 416;
 pub const FALLBACK_FILE_NAME: &str = "download";
 pub const REPLACEMENT_CHAR: char = '_';
 pub const MEDIA_TYPES: &[(&str, &str)] = &[

@@ -20,12 +20,12 @@ use aidp_core::models::constants::scope::{MODE_CUSTOM, MODE_STAGE_DIR_ONLY};
 use aidp_core::plan::normalize_plan_path;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::scope::{classify, ScopeRules};
+use aidp_util::programs::GIT_PROGRAM;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const GIT_PROGRAM: &str = "git";
 const CAT_FILE_ARG: &str = "cat-file";
 const EXISTS_FLAG: &str = "-e";
 const CHECKOUT_ARG: &str = "checkout";

@@ -1221,7 +1221,7 @@ fn native_reply_body() -> Value {
     });
     match reply {
         Reply::Json(status, body) => {
-            assert_eq!(status, HTTP_OK);
+            assert_eq!(status, STATUS_OK);
             body
         }
         _ => panic!("a native launch must answer JSON"),

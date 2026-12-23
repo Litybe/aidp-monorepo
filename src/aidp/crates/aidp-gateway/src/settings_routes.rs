@@ -5,6 +5,7 @@
 
 use crate::http::App;
 use crate::models::budget_settings::BudgetSettings;
+use crate::models::constants::http_status::STATUS_OK;
 use crate::models::constants::settings::{
     AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS,
     CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SECTION_KEY,
@@ -37,8 +38,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tiny_http::Method;
-
-const STATUS_OK: u16 = 200;
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 

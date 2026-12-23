@@ -1,5 +1,6 @@
 use super::knowledge_proposals::HISTORY_DIR;
 use super::sessions::JOURNAL_DIR;
+pub use aidp_util::names::PROJECTS_FILE;
 
 /// Folder of the BIBLE under a project.
 pub const BIBLE_DIR: &str = ".claude/BIBLE";
@@ -11,8 +12,6 @@ pub const README_FILE: &str = "README.md";
 pub const CODE_DIR: &str = "Assets";
 /// Graphify graph relative to a project.
 pub const GRAPH_FILE: &str = "graphify-out/graph.json";
-/// Registry of the daemon projects, under the gateway directory.
-pub const PROJECTS_FILE: &str = "projects.json";
 /// Folder of the memory database under the gateway directory.
 pub const MEMORY_DIR: &str = "memory";
 /// File name of the memory database.

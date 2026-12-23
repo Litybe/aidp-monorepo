@@ -2,6 +2,8 @@
 //! `GET /api/runs/:id/files` lists them, `GET /api/runs/:id/files/*path` serves one.
 //! Every path is confined to the run directory; symbolic links are never followed.
 
+use crate::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_TOO_LARGE};
+use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::constants::static_ui::{CACHE_REVALIDATE, MIME_DEFAULT, SEGMENT_SEPARATOR};
 use crate::models::static_file::StaticFile;
 use crate::native_runs::NativeRunManager;
@@ -10,7 +12,6 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;
 
-const API_PREFIX: &str = "/api";
 const RUNS_SEGMENT: &str = "runs";
 const FILES_SEGMENT: &str = "files";
 /// Most entries one listing returns.
@@ -19,8 +20,6 @@ pub const MAX_ENTRIES: usize = 2000;
 pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// Deepest directory level the listing walks.
 const MAX_DEPTH: usize = 32;
-const STATUS_NOT_FOUND: u16 = 404;
-const STATUS_TOO_LARGE: u16 = 413;
 const NO_RUN: &str = "run not found";
 const NO_FILE: &str = "file not found";
 const TOO_LARGE: &str = "file too large";

@@ -1,5 +1,6 @@
 //! Names, files and limits of the pipeline doctor.
 
+pub use aidp_util::programs::GH_PROGRAM;
 use std::time::Duration;
 
 /// Pipeline template of an investigation.
@@ -128,8 +129,6 @@ pub const FORMAT_JSON: &str = "json-compact";
 pub const STATE_TO_TEST: &str = "to-test";
 /// Label state that puts a ticket back into the dev queue.
 pub const STATE_READY: &str = "ready";
-/// The GitHub CLI.
-pub const GH_PROGRAM: &str = "gh";
 /// `gh pr update-branch` arguments before the number; merge is the default method.
 pub const GH_UPDATE_BRANCH: [&str; 2] = ["pr", "update-branch"];
 /// `gh` flag naming the repository.

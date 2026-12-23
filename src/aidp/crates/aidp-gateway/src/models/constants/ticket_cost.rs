@@ -1,5 +1,7 @@
 //! Names and limits of the per-ticket cost report.
 
+pub use aidp_util::names::PIPELINES_DIR;
+
 /// `groupBy` values served by the ticket-aware usage report, besides the plain ones.
 pub const GROUP_TICKET: &str = "ticket";
 pub const GROUP_MODEL: &str = "model";
@@ -13,8 +15,6 @@ pub const TOTAL_KEY: &str = "total";
 pub const FIVE_HOUR_SECONDS: i64 = 5 * 3600;
 /// Length of the 7-day rate-limit window, in seconds.
 pub const SEVEN_DAY_SECONDS: i64 = 7 * 24 * 3600;
-/// Directory of the pipeline runs inside the vault.
-pub const PIPELINES_DIR: &str = "Pipelines";
 /// Run directories read per ticket, newest first.
 pub const MAX_RUNS_PER_TICKET: usize = 100;
 /// Tickets needed before an anomaly can be reported.
