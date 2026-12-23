@@ -346,12 +346,3 @@ fn scenario_11_non_ascii_request_line_is_closed_by_tiny_http() {
     }
     handle.stop();
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Scenarios 6, 7, 10: memory stays bounded (Windows only)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// The ticket's reference measure is the peak working set of the daemon's process:
-/// `PeakWorkingSet64` on Windows, `VmHWM` of `/proc/<pid>/status` on Linux. The daemon runs in a
-/// child process of its own, so the peak is the daemon's alone; what is bounded is its growth
-/// over its own baseline while a huge body is refused.

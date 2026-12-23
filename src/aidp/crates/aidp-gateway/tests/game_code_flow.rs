@@ -393,7 +393,12 @@ fn world(tag: &str, script: Script, tickets: &[&str]) -> World {
     }
     let origin = root.child("origin.git");
     let git = Arc::new(FakeGit::new());
-    git.seed(&workspace, Some(&origin), MAIN_BRANCH, &[(README_FILE, README_CONTENTS)]);
+    git.seed(
+        &workspace,
+        Some(&origin),
+        MAIN_BRANCH,
+        &[(README_FILE, README_CONTENTS)],
+    );
     let env = EnvGuard::with(&[
         ("AIDP_VAULT", Some(vault.to_str().unwrap())),
         ("HOME", Some(home.to_str().unwrap())),
@@ -1173,14 +1178,17 @@ impl World {
         let path = aidp_gateway::worktrees::pr_worktree_path(&self.vault, &repo, number);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let path_text = path.to_str().unwrap();
-        self.git.run(project, &["worktree", "add", "-b", branch, path_text]).unwrap();
+        self.git
+            .run(project, &["worktree", "add", "-b", branch, path_text])
+            .unwrap();
         self.git.run(&path, &["push", "origin", branch]).unwrap();
         path
     }
 }
 
 fn head_name(git: &FakeGit, directory: &Path) -> String {
-    git.run(directory, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap()
+    git.run(directory, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .unwrap()
 }
 
 fn passing_script() -> Script {
@@ -1200,8 +1208,8 @@ fn a_clean_pushed_pr_worktree_releases_the_branch_before_the_checkout() {
     world.start_test(TICKET_KEY);
     world.wait_gate(TICKET_KEY);
 
-    assert_eq!(head_name(&held), "HEAD");
-    assert_eq!(head_name(&other), OTHER_BRANCH);
+    assert_eq!(head_name(&world.git, &held), "HEAD");
+    assert_eq!(head_name(&world.git, &other), OTHER_BRANCH);
 }
 
 fn refused_release(tag: &str, spoil: impl FnOnce(&FakeGit, &Path)) {
@@ -1228,7 +1236,7 @@ fn refused_release(tag: &str, spoil: impl FnOnce(&FakeGit, &Path)) {
 
 #[test]
 fn a_modified_pr_worktree_keeps_the_branch_and_stops_the_checkout() {
-    refused_release("release-dirty", |held| {
+    refused_release("release-dirty", |_, held| {
         std::fs::write(held.join(LOCAL_FILE), LOCAL_FILE).unwrap();
     });
 }

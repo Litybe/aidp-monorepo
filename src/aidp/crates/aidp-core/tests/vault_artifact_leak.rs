@@ -26,10 +26,7 @@ fn fixture_pipeline_path() -> PathBuf {
 /// Builds an in-memory git repo with one commit (`base_sha`), and a `RunState`
 /// pointing at the `vault_leak_repo_wide` fixture's single `repo_wide`
 /// `implement` stage, already marked `Success`.
-fn seeded_state(
-    workspace: &TempWorkspace,
-    vault_root: Option<PathBuf>,
-) -> (FakeGit, RunState) {
+fn seeded_state(workspace: &TempWorkspace, vault_root: Option<PathBuf>) -> (FakeGit, RunState) {
     let ws_path = workspace.path().to_path_buf();
     let git = FakeGit::new();
     git.seed(&ws_path, None, MAIN_BRANCH, &[]);

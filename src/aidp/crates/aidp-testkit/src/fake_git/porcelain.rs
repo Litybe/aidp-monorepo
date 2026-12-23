@@ -3,9 +3,7 @@
 use std::path::Path;
 
 use super::commands::{fail, lines, ok, Call, Reply};
-use super::state::{
-    key, matches_paths, scan, write_files, Context, Files, Head, Repo, State, Tree,
-};
+use super::state::{key, scan, write_files, Context, Files, Head, Repo, State, Tree};
 use crate::models::constants::fake_git::*;
 
 impl State {
@@ -151,7 +149,6 @@ impl State {
                 .then(|| format!("{id}\t{name}"))
         }))
     }
-
 
     pub(super) fn update_index(&mut self, call: &Call<'_>, context: &Context) -> Reply {
         let (Some(path), Some(name)) = (&context.tree, call.positional().last().copied()) else {

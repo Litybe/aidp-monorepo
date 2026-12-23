@@ -1,5 +1,5 @@
-use aidp_core::process_runner::ScriptedProcessRunner;
 use super::*;
+use aidp_core::process_runner::ScriptedProcessRunner;
 
 const SUBSCRIPTION_ALIAS: &str = "work";
 const ENDPOINT_ALIAS: &str = "proxy";
@@ -13,8 +13,7 @@ fn alias(id: &str, env: &[(&str, &str)]) -> ClaudeCodeProvider {
             .collect(),
         ..ProviderEntry::default()
     };
-    ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()))
-        .with_alias(id, &entry)
+    ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new())).with_alias(id, &entry)
 }
 
 /// Only a launch on the CLI subscription has windows: the plain provider and an alias without an endpoint.

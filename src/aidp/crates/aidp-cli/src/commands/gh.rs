@@ -6,6 +6,8 @@ use crate::models::pr_policy_report::PrPolicyReport;
 use crate::models::squad_pr_row::SquadPrRow;
 use crate::models::squad_prs_envelope::SquadPrsEnvelope;
 use crate::models::squad_repos_envelope::SquadReposEnvelope;
+use aidp_core::models::process::ProcessSpec;
+use aidp_core::process_runner::ProcessRunner;
 use aidp_core::{ExitStatus, Format, TypedExit};
 use aidp_flows::models::constants::policy::{TITLE_NO_POLICY, TITLE_POLICY_REFUSED};
 use aidp_flows::models::enums::PolicyCheck;
@@ -28,8 +30,6 @@ use aidp_integrations::{
     gh, github_labels, pr, pr_actions, pr_comments, pr_detail, pr_policy, pr_writes, review_post,
     squad, workflow_run, IntegrationError,
 };
-use aidp_core::models::process::ProcessSpec;
-use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -49,10 +49,7 @@ impl squad::GhRunner for ProcessGhRunner {
         };
         let out = self.0.output(&spec).map_err(|error| error.to_string())?;
         if !out.status.success() {
-            return Err(format!(
-                "gh api: {}",
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            return Err(format!("gh api: {}", String::from_utf8_lossy(&out.stderr)));
         }
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
     }

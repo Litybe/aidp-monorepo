@@ -1,7 +1,7 @@
-use aidp_core::process_runner::ScriptedProcessRunner;
 use super::*;
 use crate::claude_provider::ClaudeCodeProvider;
 use aidp_agents::AgentProvider;
+use aidp_core::process_runner::ScriptedProcessRunner;
 use std::sync::Arc;
 
 const MODEL: &str = "claude-sonnet-4-5";
@@ -20,8 +20,7 @@ const ENDPOINT_ENV: &str =
 
 fn alias(entry_json: &str) -> ClaudeCodeProvider {
     let entry: ProviderEntry = serde_json::from_str(entry_json).unwrap();
-    ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()))
-        .with_alias("free", &entry)
+    ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new())).with_alias("free", &entry)
 }
 
 /// The real Anthropic endpoint trusts the cost the CLI reported.

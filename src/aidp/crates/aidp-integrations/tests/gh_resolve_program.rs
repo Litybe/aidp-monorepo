@@ -47,10 +47,8 @@ fn gh_verbs_spawn_through_resolve_program() {
     aidp_integrations::gh::with_runner(port, || {
         aidp_integrations::gh::pr_create(PR_TITLE, PR_BODY, None)
             .expect("pr_create through the runner must succeed");
-        aidp_integrations::gh::pr_view(PR_NUMBER)
-            .expect("pr_view through the runner must succeed");
-        aidp_integrations::gh::pr_diff(PR_NUMBER)
-            .expect("pr_diff through the runner must succeed");
+        aidp_integrations::gh::pr_view(PR_NUMBER).expect("pr_view through the runner must succeed");
+        aidp_integrations::gh::pr_diff(PR_NUMBER).expect("pr_diff through the runner must succeed");
     });
 
     let calls = runner.calls();

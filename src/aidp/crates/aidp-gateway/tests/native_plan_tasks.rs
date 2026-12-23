@@ -690,5 +690,9 @@ fn the_native_run_leaves_the_files_of_the_plan_changed() {
         .filter(|line| !line.contains(RUN_ARTIFACT_DIR))
         .collect();
     assert_eq!(changed.len(), FOUR_TASK_FILE_COUNT, "{changed:?}");
-    assert!(harness.git.unsupported().is_empty(), "{:?}", harness.git.unsupported());
+    assert!(
+        harness.git.unsupported().is_empty(),
+        "{:?}",
+        harness.git.unsupported()
+    );
 }

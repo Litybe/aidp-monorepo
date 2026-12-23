@@ -4,9 +4,7 @@
 
 use std::path::Path;
 
-use crate::doctor_flow::{
-    world_full, Investigation, World, KEY, MALFORMED_REPLY,
-};
+use crate::doctor_flow::{world_full, Investigation, World, KEY, MALFORMED_REPLY};
 use aidp_flows::FlowStatus;
 use aidp_gateway::models::enums::{DoctorAction, DoctorIncidentStatus, DoctorTrigger};
 use serde_json::{json, Value};

@@ -8,7 +8,7 @@ mod state;
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use aidp_core::git::Git;
 use aidp_core::gitlog::Commit;
@@ -30,10 +30,11 @@ fn status_of(code: i32) -> std::process::ExitStatus {
 }
 
 /// Every `git` command is answered from memory; any other program, and any spawn, is refused.
-#[derive(Default)]
+/// A clone answers from the same repositories.
+#[derive(Default, Clone)]
 pub struct FakeGit {
-    state: Mutex<State>,
-    unsupported: Mutex<Vec<String>>,
+    state: Arc<Mutex<State>>,
+    unsupported: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeGit {
@@ -128,7 +129,7 @@ impl ProcessRunner for FakeGit {
         let index = spec
             .envs
             .iter()
-            .find(|(name, _)| name == constants::ENV_INDEX_FILE);
+            .find(|(name, _)| *name == constants::ENV_INDEX_FILE);
         match index {
             Some((_, file)) => {
                 let reply = self

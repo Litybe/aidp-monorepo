@@ -248,16 +248,19 @@ fn it_second_session_on_one_worktree_queues_then_drains() {
 fn it_branch_checked_out_elsewhere_refuses_without_creating_a_session() {
     let fx = fixture();
     let elsewhere = fx.project_dir.parent().unwrap().join("elsewhere");
-    fx.runner.git.run(
-        &fx.project_dir,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            &format!("feat/{TAKEN_KEY}"),
-            elsewhere.to_str().unwrap(),
-        ],
-    ).unwrap();
+    fx.runner
+        .git
+        .run(
+            &fx.project_dir,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                &format!("feat/{TAKEN_KEY}"),
+                elsewhere.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
 
     let error = match fx.manager.start(request(&fx, ORIGIN_API, Some(TAKEN_KEY))) {
         Ok(_) => panic!("the launch must be refused"),

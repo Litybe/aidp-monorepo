@@ -420,15 +420,19 @@ impl State {
                     .filter(|name| !tree.index.contains_key(name) && !ignored(root, name)),
             );
         }
-        let end = if call.has(FLAG_NUL) { ' ' } else { '
-' };
+        let end = if call.has(FLAG_NUL) { '\0' } else { '\n' };
         ok(names
             .iter()
             .filter(|name| matches_paths(name, &filters))
-            .map(|name| match (call.has(FLAG_VERBOSE), self.skipped.contains(&root.join(name))) {
-                (false, _) => format!("{name}{end}"),
-                (true, true) => format!("S {name}{end}"),
-                (true, false) => format!("H {name}{end}"),
+            .map(|name| {
+                match (
+                    call.has(FLAG_VERBOSE),
+                    self.skipped.contains(&root.join(name)),
+                ) {
+                    (false, _) => format!("{name}{end}"),
+                    (true, true) => format!("S {name}{end}"),
+                    (true, false) => format!("H {name}{end}"),
+                }
             })
             .collect::<String>())
     }
@@ -441,8 +445,7 @@ impl State {
         else {
             return fail(EXIT_FATAL, UNKNOWN_REVISION);
         };
-        let end = if call.has(FLAG_NUL) { ' ' } else { '
-' };
+        let end = if call.has(FLAG_NUL) { '\0' } else { '\n' };
         ok(self
             .files_of(&id)
             .keys()
@@ -481,12 +484,19 @@ impl State {
         else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
-        ok(format!("{}
-", self.make_commit(Vec::new(), "tree", index)))
+        ok(format!(
+            "{}
+",
+            self.make_commit(Vec::new(), "tree", index)
+        ))
     }
 
     fn commit_tree(&mut self, call: &Call<'_>, context: &Context) -> Reply {
-        let Some(tree) = call.args.get(1).and_then(|spec| self.resolve(context, spec)) else {
+        let Some(tree) = call
+            .args
+            .get(1)
+            .and_then(|spec| self.resolve(context, spec))
+        else {
             return fail(EXIT_FATAL, UNKNOWN_REVISION);
         };
         let parents = call
@@ -496,8 +506,11 @@ impl State {
             .collect();
         let message = call.after(FLAG_MESSAGE).unwrap_or_default();
         let files = self.files_of(&tree);
-        ok(format!("{}
-", self.make_commit(parents, message, files)))
+        ok(format!(
+            "{}
+",
+            self.make_commit(parents, message, files)
+        ))
     }
 
     fn update_ref(&mut self, call: &Call<'_>, context: &Context) -> Reply {
@@ -659,8 +672,10 @@ impl State {
                     "%s",
                     self.commits[&id].message.lines().next().unwrap_or_default(),
                 )
-                .replace("%n", "
-")
+                .replace(
+                    "%n", "
+",
+                )
                 .replace("%cI", COMMIT_TIMESTAMP)
                 .replace("%ae", AUTHOR_EMAIL)
                 .replace("%ce", AUTHOR_EMAIL)
@@ -854,7 +869,9 @@ impl State {
                 repo.refs.insert(reference, commit.clone());
                 Head::Branch(name.clone())
             }
-            None if !call.has(FLAG_DETACH) && self.has_branch(&context.repo, start) => Head::Branch(start.to_string()),
+            None if !call.has(FLAG_DETACH) && self.has_branch(&context.repo, start) => {
+                Head::Branch(start.to_string())
+            }
             None => Head::Detached(commit.clone()),
         };
         let target = Path::new(path);
@@ -1378,12 +1395,11 @@ fn check_ref_format(call: &Call<'_>) -> Reply {
         || name.contains("..")
         || name.contains("//")
         || name.ends_with(".lock")
-        || name.contains([' ', '~', '^', ':', '?', '*', '[', '\']);
+        || name.contains([' ', '~', '^', ':', '?', '*', '[', '\\']);
     if refused {
         fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {name}"))
     } else {
-        ok(format!("{name}
-"))
+        ok(format!("{name}\n"))
     }
 }
 

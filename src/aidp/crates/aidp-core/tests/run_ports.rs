@@ -4,8 +4,8 @@ use aidp_core::git::RecordingGit;
 use aidp_core::id::FixedIdGen;
 use aidp_core::run::{init_with, reconcile_with, RunPorts, RunState};
 use aidp_core::usage_reader::NoUsage;
-use std::sync::atomic::Ordering;
 use aidp_testkit::FakeGit;
+use std::sync::atomic::Ordering;
 
 const FIXED_RUN_ID: &str = "FIXED-0001";
 const FIXED_TIMESTAMP: &str = "2026-01-01T00:00:00Z";

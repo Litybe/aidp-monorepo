@@ -125,8 +125,11 @@ impl RemoteSessions {
                 other => anyhow::anyhow!(other),
             })
             .and_then(|command| {
-                let mut spec = ProcessSpec::new(command.get_program().to_string_lossy())
-                    .args(command.get_args().map(|arg| arg.to_string_lossy().into_owned()));
+                let mut spec = ProcessSpec::new(command.get_program().to_string_lossy()).args(
+                    command
+                        .get_args()
+                        .map(|arg| arg.to_string_lossy().into_owned()),
+                );
                 if let Some(dir) = command.get_current_dir() {
                     spec.cwd = Some(PathBuf::from(dir));
                 }

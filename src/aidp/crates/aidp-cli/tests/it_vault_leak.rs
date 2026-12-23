@@ -24,11 +24,6 @@ use common::*;
 use serde_json::json;
 use std::fs;
 
-/// Always true when using in-memory `FakeGit`.
-fn git_available() -> bool {
-    true
-}
-
 /// Runs `git <args>` against an in-memory `FakeGit` rooted at `dir`.
 fn git_in(fake: &aidp_testkit::FakeGit, dir: &std::path::Path, args: &[&str]) {
     fake.run(dir, args)
@@ -38,12 +33,7 @@ fn git_in(fake: &aidp_testkit::FakeGit, dir: &std::path::Path, args: &[&str]) {
 /// Initializes `ws` as a fake git repo with one seed commit.
 fn git_init_with_seed_commit(ws: &aidp_testkit::TempWorkspace) -> aidp_testkit::FakeGit {
     let fake = aidp_testkit::FakeGit::new();
-    fs::write(ws.child("seed.txt"), "seed").expect("Failed to write seed file");
-    git_in(&fake, ws.path(), &["init", "-q"]);
-    git_in(&fake, ws.path(), &["config", "user.email", "test@example.com"]);
-    git_in(&fake, ws.path(), &["config", "user.name", "aidp tests"]);
-    git_in(&fake, ws.path(), &["add", "."]);
-    git_in(&fake, ws.path(), &["commit", "-q", "-m", "chore: seed"]);
+    fake.seed(ws.path(), None, "main", &[("seed.txt", "seed")]);
     fake
 }
 
@@ -137,10 +127,6 @@ fn run_scope_verify(
 /// names the offending path. No scope violation is raised for it.
 #[test]
 fn scope_verify_with_vault_leaks_only_exits_4_with_stderr() {
-    if !git_available() {
-        eprintln!("skipping: git not on PATH");
-        return;
-    }
     let ws = workspace();
     let fake_git = git_init_with_seed_commit(&ws);
     let run_id = seeded_run_from(&ws, "vault-leak-repo-wide.yaml", &fake_git);
@@ -182,10 +168,6 @@ fn scope_verify_with_vault_leaks_only_exits_4_with_stderr() {
 /// get merged).
 #[test]
 fn scope_verify_with_scope_violations_only_exits_6() {
-    if !git_available() {
-        eprintln!("skipping: git not on PATH");
-        return;
-    }
     let ws = workspace();
     let fake_git = git_init_with_seed_commit(&ws);
     // t05-minimal's "only" stage has no `scope:` — defaults to
@@ -197,7 +179,7 @@ fn scope_verify_with_scope_violations_only_exits_6() {
     fs::create_dir_all(out_of_scope.parent().unwrap()).unwrap();
     fs::write(&out_of_scope, "// not in any declared scope").unwrap();
 
-    let output = run_scope_verify(&ws, &run_id);
+    let output = run_scope_verify(&ws, &run_id, &fake_git);
     assert_eq!(
         output.status.code(),
         Some(6),
@@ -209,10 +191,6 @@ fn scope_verify_with_scope_violations_only_exits_6() {
 /// Case 3: both a vault leak and a scope violation → exits 4 (leak wins).
 #[test]
 fn scope_verify_with_both_exits_4_leak_wins() {
-    if !git_available() {
-        eprintln!("skipping: git not on PATH");
-        return;
-    }
     let ws = workspace();
     let fake_git = git_init_with_seed_commit(&ws);
     let run_id = seeded_run_from(&ws, "t05-minimal.yaml", &fake_git);
@@ -240,10 +218,11 @@ fn scope_verify_with_both_exits_4_leak_wins() {
 #[test]
 fn scope_verify_clean_run_state_exits_0() {
     let ws = workspace();
-    let run_id = seeded_run_from(&ws, "t05-minimal.yaml");
+    let no_repository = aidp_testkit::FakeGit::new();
+    let run_id = seeded_run_from(&ws, "t05-minimal.yaml", &no_repository);
 
     // No git repo, no patching — nothing to diff, nothing to flag.
-    let output = run_scope_verify(&ws, &run_id);
+    let output = run_scope_verify(&ws, &run_id, &no_repository);
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -257,11 +236,6 @@ fn scope_verify_clean_run_state_exits_0() {
 /// → exits 4.
 #[test]
 fn run_reconcile_with_vault_leak_file_exits_4() {
-    if !git_available() {
-        eprintln!("skipping run_reconcile_with_vault_leak_file_exits_4: git not on PATH");
-        return;
-    }
-
     let ws = workspace();
     let fake_git = git_init_with_seed_commit(&ws);
 

@@ -1,6 +1,7 @@
 //! Pull-request page routes served over HTTP with `gh` replaced by a recording shim.
 
 use aidp_core::models::enums::diff_side::DiffSide;
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway::models::enums::pr_refusal_reason::PrRefusalReason;
 use aidp_gateway::models::file_blob::FileBlob;
@@ -10,16 +11,15 @@ use aidp_gateway::models::pr_review_comment_request::PrReviewCommentRequest;
 use aidp_gateway::models::pr_review_request::PrReviewRequest;
 use aidp_gateway::models::pr_viewed_request::PrViewedRequest;
 use aidp_gateway::pr_viewed::PrViewed;
+use aidp_integrations::gh::{install_runner, GhRunnerGuard};
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use aidp_integrations::models::review_draft::ReviewDraft;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use aidp_integrations::gh::{install_runner, GhRunnerGuard};
 use aidp_testkit::{EnvGuard, TempWorkspace};
-use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use serde_json::Value;
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 const HOOK_TOKEN: &str = "hook-secret";
 const LOOPBACK_HOST: &str = "127.0.0.1";

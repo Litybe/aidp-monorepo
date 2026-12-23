@@ -36,14 +36,18 @@ fn restore_makes_worktree_and_index_equal_to_checkpoint_and_keeps_a_safety_copy(
         dir,
         None,
         "main",
-        &[(GITIGNORE, IGNORE_RULES), (TRACKED, "base
-")],
+        &[
+            (GITIGNORE, IGNORE_RULES),
+            (
+                TRACKED, "base
+",
+            ),
+        ],
     );
     write(dir, TRACKED, AT_CHECKPOINT);
     write(dir, KEPT_UNTRACKED, AT_CHECKPOINT);
-    let checkpoint =
-        create_checkpoint_on(&git, dir, SESSION, CHECKPOINT_TURN, CHECKPOINT_LABEL)
-            .expect("checkpoint");
+    let checkpoint = create_checkpoint_on(&git, dir, SESSION, CHECKPOINT_TURN, CHECKPOINT_LABEL)
+        .expect("checkpoint");
 
     write(dir, TRACKED, LATER);
     std::fs::remove_file(dir.join(KEPT_UNTRACKED)).expect("remove");

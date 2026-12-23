@@ -99,13 +99,11 @@ impl Git for GitRunner<'_> {
     }
 
     fn is_usable(&self, workspace: &Path) -> bool {
-        ToolClient::git(self.0, workspace)
-            .succeeds(&[REV_PARSE, IS_INSIDE_WORK_TREE_FLAG])
+        ToolClient::git(self.0, workspace).succeeds(&[REV_PARSE, IS_INSIDE_WORK_TREE_FLAG])
     }
 
     fn worktree_list(&self, workspace: &Path) -> Vec<PathBuf> {
-        let Some(text) =
-            run_git_capture(self.0, workspace, &[WORKTREE, LIST, PORCELAIN_FLAG])
+        let Some(text) = run_git_capture(self.0, workspace, &[WORKTREE, LIST, PORCELAIN_FLAG])
         else {
             return Vec::new();
         };

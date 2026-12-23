@@ -400,7 +400,12 @@ fn purge_orphaned_removes_only_orphaned_records_and_their_files() {
 
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    let mgr = SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
+    let mgr = SessionManager::load_with_runner(
+        &state_dir,
+        bus,
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
 
     let purged = mgr.purge_orphaned();
     assert_eq!(purged, vec!["orphan-a".to_string(), "orphan-b".to_string()]);
@@ -582,7 +587,12 @@ fn dequeue_next_starts_nothing_once_shutdown_has_begun() {
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
     let project = projects.add(project_dir.to_str().unwrap());
-    let manager = SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        bus,
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
     enqueue_session(
         &manager,
         QueuedLaunch {
@@ -626,7 +636,12 @@ fn start_refuses_a_new_launch_once_shutdown_has_begun() {
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
     let project = projects.add(project_dir.to_str().unwrap());
-    let manager = SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        bus,
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
 
     manager.shutdown();
     let result = manager.start(StartRequest {
@@ -667,7 +682,12 @@ fn manager_with_session(ws: &TempWorkspace) -> Arc<SessionManager> {
     .unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()))
+    SessionManager::load_with_runner(
+        &state_dir,
+        bus,
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    )
 }
 
 /// The first captured run id is stored on the session.
@@ -1127,7 +1147,12 @@ fn workspace_holder_names_the_holding_stage() {
     let state_dir = workspace.child("state");
     std::fs::create_dir_all(&state_dir).unwrap();
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    let manager = SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, Arc::new(aidp_testkit::FakeGit::new()));
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
 
     assert!(manager.try_hold_workspace_for_stage(HELD_WORKSPACE_KEY, HELD_STAGE_NAME));
     let holder = manager.workspace_holder(HELD_WORKSPACE_KEY).unwrap();
@@ -1213,7 +1238,12 @@ fn checkout_roots_fixture(
         .set_test_checkout(&added.id, checkout_dir.to_str())
         .expect("absolute checkout")
         .expect("known project");
-    let manager = SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, Arc::new(aidp_testkit::FakeGit::new()));
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
     (workspace, manager, project, checkout_dir, unrelated_dir)
 }
 
@@ -1271,7 +1301,12 @@ fn startup_keeps_no_final_session_in_memory_orphans_the_running_and_fails_a_queu
     }
     let before = std::fs::read(sessions_dir.join("was-running.json")).unwrap();
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    let mgr = SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, Arc::new(aidp_testkit::FakeGit::new()));
+    let mgr = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
 
     let resident: Vec<String> = lock(&mgr.index).keys().cloned().collect();
     assert!(resident.is_empty());
@@ -1300,9 +1335,14 @@ fn loading_fails_when_the_state_database_cannot_be_opened() {
     std::fs::create_dir_all(aidp_state::db_path(&state_dir)).unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    let error = SessionManager::try_load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()))
-        .err()
-        .expect("a state database that cannot be opened must stop the load");
+    let error = SessionManager::try_load_with_runner(
+        &state_dir,
+        bus,
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    )
+    .err()
+    .expect("a state database that cannot be opened must stop the load");
     let text = format!("{error:#}");
     assert!(text.contains("state.db"), "{text}");
     assert!(text.contains("cannot be opened"), "{text}");
@@ -1342,7 +1382,12 @@ fn manager_in(workspace: &TempWorkspace) -> Arc<SessionManager> {
     let state_dir = workspace.child("state");
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()))
+    SessionManager::load_with_runner(
+        &state_dir,
+        bus,
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    )
 }
 
 #[test]

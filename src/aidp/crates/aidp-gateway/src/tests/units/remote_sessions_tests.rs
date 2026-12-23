@@ -33,6 +33,10 @@ impl SpawnedChild for ScriptedChild {
         self.stdout.take()
     }
 
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        None
+    }
+
     fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
         self.stderr.take()
     }
@@ -114,8 +118,12 @@ impl ProcessRunner for ScriptedRunner {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, message));
         }
         Ok(Box::new(ScriptedChild {
-            stdout: Some(Box::new(Cursor::new(self.behavior.stdout.clone().into_bytes()))),
-            stderr: Some(Box::new(Cursor::new(self.behavior.stderr.clone().into_bytes()))),
+            stdout: Some(Box::new(Cursor::new(
+                self.behavior.stdout.clone().into_bytes(),
+            ))),
+            stderr: Some(Box::new(Cursor::new(
+                self.behavior.stderr.clone().into_bytes(),
+            ))),
             hold_open: self.behavior.hold_open,
             killed: AtomicBool::new(false),
             code: self.behavior.code,
@@ -191,8 +199,10 @@ fn wait_for(manager: &RemoteSessions, done: impl Fn(&RemoteSession) -> bool) -> 
 #[test]
 fn url_flips_starting_to_running_then_stop_removes_it() {
     let manager = manager_with(ScriptedBehavior {
-        stdout: format!("{URL}
-"),
+        stdout: format!(
+            "{URL}
+"
+        ),
         hold_open: true,
         ..ScriptedBehavior::default()
     });
@@ -209,7 +219,8 @@ fn url_flips_starting_to_running_then_stop_removes_it() {
 fn clean_exit_is_exited_and_nonzero_is_failed_with_output() {
     let exited = manager_with(ScriptedBehavior {
         stdout: "hi
-".into(),
+"
+        .into(),
         ..ScriptedBehavior::default()
     });
     exited.start(Some("custom"));
@@ -219,7 +230,8 @@ fn clean_exit_is_exited_and_nonzero_is_failed_with_output() {
 
     let failed = manager_with(ScriptedBehavior {
         stderr: "boom
-".into(),
+"
+        .into(),
         code: 3,
         ..ScriptedBehavior::default()
     });
@@ -260,8 +272,10 @@ fn list_is_newest_first() {
 fn it_production_spawns_claude_remote_control_with_the_name() {
     let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
     let runner = ScriptedRunner::new(ScriptedBehavior {
-        stdout: format!("{URL}
-"),
+        stdout: format!(
+            "{URL}
+"
+        ),
         ..ScriptedBehavior::default()
     });
     let provider = crate::builtin_providers::builtin_providers(

@@ -21,7 +21,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn fx.run_git(&self, dir: &Path, args: &[&str]) -> String {
+    fn run_git(&self, dir: &Path, args: &[&str]) -> String {
         self.git.run(dir, args).unwrap()
     }
 }
@@ -97,15 +97,7 @@ fn it_modified_worktree_is_salvaged_then_removed() {
     std::fs::write(path.join("a.txt"), "changed").unwrap();
     std::fs::write(path.join("new.txt"), "new").unwrap();
     assert_eq!(modified_count(&fx.git, &path), 2);
-    let removed = remove(
-        &fx.git,
-        &no_sleep,
-        &fx.project,
-        &path,
-        KEY,
-        &claude_dirs(),
-    )
-    .unwrap();
+    let removed = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap();
     let reference = removed.salvaged_ref.unwrap();
     assert!(reference.starts_with(&format!("{WIP_REF_PREFIX}{KEY}-")));
     assert_eq!(
@@ -114,7 +106,9 @@ fn it_modified_worktree_is_salvaged_then_removed() {
     );
     fx.run_git(&fx.project, &["rev-parse", "--verify", &reference]);
     assert!(!path.exists());
-    assert!(fx.run_git(&fx.project, &["branch", "--list", "feat/LOC-1"]).is_empty());
+    assert!(fx
+        .run_git(&fx.project, &["branch", "--list", "feat/LOC-1"])
+        .is_empty());
 }
 
 #[test]
@@ -131,7 +125,9 @@ fn it_clean_worktree_is_removed_without_a_wip_ref() {
     )
     .unwrap();
     assert!(removed.salvaged_ref.is_none());
-    assert!(fx.run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX]).is_empty());
+    assert!(fx
+        .run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX])
+        .is_empty());
 }
 
 #[test]
@@ -159,7 +155,10 @@ fn it_scratch_branches_from_freshly_fetched_origin_default() {
     let other = fx._root.path().join("other");
     std::fs::create_dir_all(&other).unwrap();
     fx.git.seed(&other, None, "master", &[("a.txt", "a")]);
-    fx.run_git(&other, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    fx.run_git(
+        &other,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
     std::fs::write(other.join("b.txt"), "b").unwrap();
     fx.run_git(&other, &["add", "."]);
     fx.run_git(&other, &["commit", "-m", "advance"]);
@@ -179,13 +178,14 @@ fn it_releasing_a_dirty_scratch_saves_a_wip_ref_then_removes_it() {
         .unwrap()
         .workspace;
     std::fs::write(workspace.path.join("new.txt"), "new").unwrap();
-    let removed =
-        release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap();
+    let removed = release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap();
     let reference = removed.salvaged_ref.unwrap();
     assert!(reference.starts_with(&format!("{WIP_REF_PREFIX}scratch-{SCRATCH}-")));
     fx.run_git(&fx.project, &["rev-parse", "--verify", &reference]);
     assert!(!workspace.path.exists());
-    assert!(fx.run_git(&fx.project, &["branch", "--list", "scratch/idea"]).is_empty());
+    assert!(fx
+        .run_git(&fx.project, &["branch", "--list", "scratch/idea"])
+        .is_empty());
 }
 
 #[test]
@@ -194,11 +194,12 @@ fn it_releasing_a_clean_scratch_removes_it_directly() {
     let workspace = ensure_scratch(&fx.git, &fx.project, &fx.vault, REPO, SCRATCH)
         .unwrap()
         .workspace;
-    let removed =
-        release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap();
+    let removed = release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap();
     assert!(removed.salvaged_ref.is_none());
     assert!(!workspace.path.exists());
-    assert!(fx.run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX]).is_empty());
+    assert!(fx
+        .run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX])
+        .is_empty());
 }
 
 #[test]
@@ -288,7 +289,7 @@ fn failing_status() -> std::process::ExitStatus {
     std::os::unix::process::ExitStatusExt::from_raw(1 << 8)
 }
 
-fn locked_runner(&fx.git, git: &FakeGit, failures: u32, stderr: &'static str) -> LockedRunner<'_> {
+fn locked_runner<'a>(git: &'a FakeGit, failures: u32, stderr: &'static str) -> LockedRunner<'a> {
     LockedRunner {
         git,
         failures: failures.into(),
@@ -442,15 +443,7 @@ fn it_stale_dir_nested_in_another_repo_never_commits_there_and_is_cleaned() {
     let fx = fixture();
     let path = stale_dir_in_outer_repo(&fx);
     let head = fx.run_git(&fx.project, &["rev-parse", "HEAD"]);
-    let removed = remove(
-        &fx.git,
-        &no_sleep,
-        &fx.project,
-        &path,
-        KEY,
-        &claude_dirs(),
-    )
-    .unwrap();
+    let removed = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap();
     assert_eq!(removed.salvaged_ref, None);
     assert_eq!(fx.run_git(&fx.project, &["rev-parse", "HEAD"]), head);
     assert!(fx.project.join("dirty.txt").exists());
@@ -463,15 +456,7 @@ fn it_stale_dir_with_foreign_files_is_kept_without_any_commit() {
     let path = stale_dir_in_outer_repo(&fx);
     std::fs::write(path.join("notes.md"), "mine").unwrap();
     let head = fx.run_git(&fx.project, &["rev-parse", "HEAD"]);
-    let error = remove(
-        &fx.git,
-        &no_sleep,
-        &fx.project,
-        &path,
-        KEY,
-        &claude_dirs(),
-    )
-    .unwrap_err();
+    let error = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap_err();
     assert!(matches!(error, crate::worktrees::RemoveError::Stale { .. }));
     assert_eq!(fx.run_git(&fx.project, &["rev-parse", "HEAD"]), head);
     assert!(path.join("notes.md").exists());
@@ -487,15 +472,7 @@ fn it_dirty_worktree_wip_commit_lands_on_its_own_branch() {
         .path;
     std::fs::write(path.join("work.txt"), "wip").unwrap();
     let head = fx.run_git(&fx.project, &["rev-parse", "HEAD"]);
-    let removed = remove(
-        &fx.git,
-        &no_sleep,
-        &fx.project,
-        &path,
-        KEY,
-        &claude_dirs(),
-    )
-    .unwrap();
+    let removed = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap();
     let reference = removed.salvaged_ref.unwrap();
     assert_eq!(fx.run_git(&fx.project, &["rev-parse", "HEAD"]), head);
     assert_eq!(
@@ -514,15 +491,7 @@ fn it_unlisted_leftover_dir_is_cleaned_and_registration_pruned() {
         .path;
     std::fs::remove_dir_all(&path).unwrap();
     std::fs::create_dir_all(path.join(".claude")).unwrap();
-    remove(
-        &fx.git,
-        &no_sleep,
-        &fx.project,
-        &path,
-        KEY,
-        &claude_dirs(),
-    )
-    .unwrap();
+    remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap();
     assert!(!path.exists());
     let list = fx.run_git(&fx.project, &["worktree", "list", "--porcelain"]);
     assert!(!list.contains("LOC-1"), "{list}");

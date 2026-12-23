@@ -245,14 +245,20 @@ fn detached_distill_spec(session: &str, note: &Path, cwd: &str) -> anyhow::Resul
         quoted(&std::env::current_exe()?.to_string_lossy()),
         quoted(&arguments)
     );
-    Ok(ProcessSpec::new(aidp_core::settings::current().programs.powershell())
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script]))
+    Ok(
+        ProcessSpec::new(aidp_core::settings::current().programs.powershell()).args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ]),
+    )
 }
 
 #[cfg(not(windows))]
 fn detached_distill_spec(session: &str, note: &Path, cwd: &str) -> anyhow::Result<ProcessSpec> {
-    Ok(ProcessSpec::new(std::env::current_exe()?.to_string_lossy())
-        .args([
+    Ok(
+        ProcessSpec::new(std::env::current_exe()?.to_string_lossy()).args([
             "memory",
             "distill",
             "--session",
@@ -261,7 +267,8 @@ fn detached_distill_spec(session: &str, note: &Path, cwd: &str) -> anyhow::Resul
             &note.to_string_lossy(),
             "--project",
             cwd,
-        ]))
+        ]),
+    )
 }
 
 /// Extracts the durable memories of a journal; the outcome is appended to the extraction log.

@@ -1,7 +1,7 @@
 use super::contracts::validate_tool_enforcement_against;
 use super::*;
-use crate::models::enums::ToolEnforcement;
 use crate::fake_ports;
+use crate::models::enums::ToolEnforcement;
 use crate::run;
 use aidp_testkit::TempWorkspace;
 
@@ -278,9 +278,8 @@ fn it_no_bare_agent_in_any_template() {
         let ws_guard = aidp_testkit::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
-        let st =
-            fake_ports::init(&path, &ws, inputs, None)
-                .unwrap_or_else(|e| panic!("run::init({id}): {e}"));
+        let st = fake_ports::init(&path, &ws, inputs, None)
+            .unwrap_or_else(|e| panic!("run::init({id}): {e}"));
         let js = emit(&st).unwrap_or_else(|e| panic!("emit({id}): {e}"));
         // Plan-driven templates: pass 1 (no plan.json on disk yet) is the
         // only script compiled without external state, and the only one
@@ -343,9 +342,8 @@ fn it_migrated_doctrine_reaches_the_emitted_prompt() {
         let ws_guard = aidp_testkit::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
-        let st =
-            fake_ports::init(&path, &ws, inputs, None)
-                .unwrap_or_else(|e| panic!("run::init({id}): {e}"));
+        let st = fake_ports::init(&path, &ws, inputs, None)
+            .unwrap_or_else(|e| panic!("run::init({id}): {e}"));
         let js = emit(&st).unwrap_or_else(|e| panic!("emit({id}): {e}"));
 
         assert!(
@@ -1618,9 +1616,8 @@ fn it_fan_out_fold_defaults_to_true_and_preserves_shard_count() {
         let ws_guard = aidp_testkit::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
-        let mut rst =
-            fake_ports::init(&path, &ws, inputs, None)
-                .unwrap_or_else(|e| panic!("run::init({id}): {e}"));
+        let mut rst = fake_ports::init(&path, &ws, inputs, None)
+            .unwrap_or_else(|e| panic!("run::init({id}): {e}"));
         cross_all_composite_boundaries(&mut rst);
         let js = emit(&rst).unwrap_or_else(|e| panic!("emit({id}): {e}"));
 
