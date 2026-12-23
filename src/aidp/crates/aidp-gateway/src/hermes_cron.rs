@@ -6,8 +6,43 @@ use aidp_api_types::HermesCronJob;
 use aidp_core::bounded_process::run_bounded;
 use serde_json::Value;
 use std::path::PathBuf;
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+
+static CRON_RUNNER: OnceLock<Mutex<Option<Arc<dyn ProcessRunner>>>> = OnceLock::new();
+
+/// Restores the previous `hermes cron` runner override on drop.
+pub struct RunnerGuard {
+    previous: Option<Arc<dyn ProcessRunner>>,
+}
+
+impl Drop for RunnerGuard {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = CRON_RUNNER.get_or_init(|| Mutex::new(None)).lock() {
+            *slot = self.previous.take();
+        }
+    }
+}
+
+/// Installs `runner` for `hermes cron pause|resume` calls until the guard drops.
+pub fn install_runner(runner: Arc<dyn ProcessRunner>) -> RunnerGuard {
+    let previous = CRON_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.replace(runner));
+    RunnerGuard { previous }
+}
+
+fn installed_runner() -> Option<Arc<dyn ProcessRunner>> {
+    CRON_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+}
 
 /// `$HERMES_HOME/cron/jobs.json`, `%LOCALAPPDATA%/hermes/cron/jobs.json`, else `~/.hermes/cron/jobs.json`.
 pub fn jobs_path() -> Option<PathBuf> {
@@ -85,21 +120,33 @@ pub fn set_enabled(id: &str, enabled: bool) -> Result<HermesCronJob, HermesCronE
     if !list_jobs().iter().any(|job| job.id == id) {
         return Err(HermesCronError::NotFound);
     }
-    let binary = hermes_binary()
-        .ok_or_else(|| HermesCronError::Unavailable(NO_HERMES_MESSAGE.to_string()))?;
     let action = if enabled { RESUME_ARG } else { PAUSE_ARG };
-    let output = run_bounded(
-        Command::new(binary).args([CRON_ARG, action, id]),
-        Duration::from_millis(COMMAND_TIMEOUT_MS),
-    )
-    .map_err(|error| HermesCronError::Unavailable(error.to_string()))?;
-    if output.timed_out() {
-        return Err(HermesCronError::TimedOut);
-    }
-    if !output.success() {
-        return Err(HermesCronError::Failed(
-            output.stderr_text().trim().to_string(),
-        ));
+    if let Some(runner) = installed_runner() {
+        let spec = ProcessSpec::new(HERMES_PROGRAM).args([CRON_ARG, action, id]);
+        let output = runner
+            .output(&spec)
+            .map_err(|error| HermesCronError::Unavailable(error.to_string()))?;
+        if !output.status.success() {
+            return Err(HermesCronError::Failed(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ));
+        }
+    } else {
+        let binary = hermes_binary()
+            .ok_or_else(|| HermesCronError::Unavailable(NO_HERMES_MESSAGE.to_string()))?;
+        let output = run_bounded(
+            Command::new(binary).args([CRON_ARG, action, id]),
+            Duration::from_millis(COMMAND_TIMEOUT_MS),
+        )
+        .map_err(|error| HermesCronError::Unavailable(error.to_string()))?;
+        if output.timed_out() {
+            return Err(HermesCronError::TimedOut);
+        }
+        if !output.success() {
+            return Err(HermesCronError::Failed(
+                output.stderr_text().trim().to_string(),
+            ));
+        }
     }
     list_jobs()
         .into_iter()

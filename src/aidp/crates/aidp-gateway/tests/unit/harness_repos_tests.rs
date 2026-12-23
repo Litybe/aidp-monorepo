@@ -1,21 +1,11 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
-use std::process::Command;
+use aidp_testkit::{FakeGit, TempWorkspace};
 
-fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
-
-fn clone_with_origin(ws: &TempWorkspace, name: &str, origin: &str) -> PathBuf {
+fn clone_with_origin(git: &FakeGit, ws: &TempWorkspace, name: &str, origin: &str) -> PathBuf {
     let dir = ws.child(name);
     std::fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q"]);
-    git(&dir, &["remote", "add", "origin", origin]);
+    git.seed(&dir, None, "main", &[]);
+    git.run(&dir, &["remote", "add", "origin", origin]).unwrap();
     dir
 }
 
@@ -31,17 +21,19 @@ fn settings_with(entries: &[(&str, &Path)]) -> DoctorSettings {
 
 #[test]
 fn a_configured_clone_with_a_matching_remote_resolves() {
+    let git = Arc::new(FakeGit::new());
     let ws = TempWorkspace::new("harness-repo-ok");
-    let clone = clone_with_origin(&ws, "studio", "https://github.com/Litybe/aidp-studio.git");
-    let resolve = resolver(settings_with(&[("Litybe/aidp-studio", &clone)]), None, None);
+    let clone = clone_with_origin(&git, &ws, "studio", "https://github.com/Litybe/aidp-studio.git");
+    let resolve = resolver_on(git.clone(), settings_with(&[("Litybe/aidp-studio", &clone)]), None, None);
     assert_eq!(resolve("Litybe/aidp-studio"), Some(clone));
 }
 
 #[test]
 fn the_repository_match_ignores_case() {
+    let git = Arc::new(FakeGit::new());
     let ws = TempWorkspace::new("harness-repo-case");
-    let clone = clone_with_origin(&ws, "unity", "git@github.com:litybe/AIDP-UNITY.git");
-    let resolve = resolver(settings_with(&[("Litybe/aidp-unity", &clone)]), None, None);
+    let clone = clone_with_origin(&git, &ws, "unity", "git@github.com:litybe/AIDP-UNITY.git");
+    let resolve = resolver_on(git.clone(), settings_with(&[("Litybe/aidp-unity", &clone)]), None, None);
     assert_eq!(resolve("litybe/aidp-unity"), Some(clone));
     let config = DoctorConfig::default();
     assert_eq!(
@@ -53,29 +45,31 @@ fn the_repository_match_ignores_case() {
 
 #[test]
 fn a_clone_whose_remote_names_another_repository_is_refused() {
+    let git = Arc::new(FakeGit::new());
     let ws = TempWorkspace::new("harness-repo-mismatch");
-    let clone = clone_with_origin(&ws, "wrong", "https://github.com/Litybe/aidp-skill");
-    let resolve = resolver(settings_with(&[("Litybe/aidp-studio", &clone)]), None, None);
+    let clone = clone_with_origin(&git, &ws, "wrong", "https://github.com/Litybe/aidp-skill");
+    let resolve = resolver_on(git.clone(), settings_with(&[("Litybe/aidp-studio", &clone)]), None, None);
     assert_eq!(resolve("Litybe/aidp-studio"), None);
 }
 
 #[test]
 fn the_environment_clones_are_verified_too() {
+    let git = Arc::new(FakeGit::new());
     let ws = TempWorkspace::new("harness-repo-env");
-    let good = clone_with_origin(&ws, "daemon", "ssh://git@github.com/Litybe/aidp.git");
-    let bad = clone_with_origin(&ws, "skill", "https://github.com/Litybe/aidp");
-    let resolve = resolver(settings_with(&[]), Some(good.clone()), Some(bad));
+    let good = clone_with_origin(&git, &ws, "daemon", "ssh://git@github.com/Litybe/aidp.git");
+    let bad = clone_with_origin(&git, &ws, "skill", "https://github.com/Litybe/aidp");
+    let resolve = resolver_on(git.clone(), settings_with(&[]), Some(good.clone()), Some(bad));
     assert_eq!(resolve("Litybe/aidp"), Some(good));
     assert_eq!(resolve("Litybe/aidp-skill"), None);
 }
 
 #[test]
 fn a_config_entry_wins_over_the_environment() {
+    let git = Arc::new(FakeGit::new());
     let ws = TempWorkspace::new("harness-repo-wins");
-    let env = clone_with_origin(&ws, "env", "https://github.com/Litybe/aidp.git");
-    let configured = clone_with_origin(&ws, "configured", "https://github.com/Litybe/aidp.git");
-    let resolve = resolver(
-        settings_with(&[("Litybe/aidp", &configured)]),
+    let env = clone_with_origin(&git, &ws, "env", "https://github.com/Litybe/aidp.git");
+    let configured = clone_with_origin(&git, &ws, "configured", "https://github.com/Litybe/aidp.git");
+    let resolve = resolver_on(git.clone(), settings_with(&[("Litybe/aidp", &configured)]),
         Some(env),
         None,
     );
@@ -84,12 +78,12 @@ fn a_config_entry_wins_over_the_environment() {
 
 #[test]
 fn unknown_missing_or_non_git_paths_resolve_to_nothing() {
+    let git = Arc::new(FakeGit::new());
     let ws = TempWorkspace::new("harness-repo-none");
     let plain = ws.child("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let missing = ws.child("missing");
-    let resolve = resolver(
-        settings_with(&[
+    let resolve = resolver_on(git.clone(), settings_with(&[
             ("Litybe/aidp-studio", &plain),
             ("Litybe/aidp-unity", &missing),
         ]),

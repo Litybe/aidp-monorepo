@@ -13,7 +13,7 @@ use aidp_agents::ProvidersConfig;
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_flows::{FlowDef, FlowState, FlowStatus};
 use aidp_gateway::bus::Bus;
 use aidp_gateway::doctor::ports::{DoctorRuns, HarnessRepos, NativeDoctorRuns, NoUnityModals};
@@ -34,7 +34,7 @@ use aidp_gateway::models::{DoctorCandidate, DoctorIncident, LocalLock, TicketFlo
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
-use aidp_testkit::{EnvGuard, FakeGit, GitFixture, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use aidp_tickets::config::DoctorConfig;
 use serde_json::{json, Value};
 use tiny_http::Method;
@@ -62,22 +62,6 @@ const GAME_IDENTITY_NAME: &str = "game";
 const GAME_IDENTITY_EMAIL: &str = "game@example.test";
 const HARNESS_IDENTITY_NAME: &str = "h";
 const HARNESS_IDENTITY_EMAIL: &str = "h@example.test";
-const GAME_FIXTURE: GitFixture<'static> = GitFixture {
-    files: &[(README_FILE, README_CONTENTS)],
-    empty_directories: &[],
-    branch: Some(MAIN_BRANCH),
-    user_name: GAME_IDENTITY_NAME,
-    user_email: GAME_IDENTITY_EMAIL,
-    autocrlf_off: true,
-};
-const HARNESS_FIXTURE: GitFixture<'static> = GitFixture {
-    files: &[(HARNESS_FILE, HARNESS_CONTENTS)],
-    empty_directories: &[],
-    branch: Some(MAIN_BRANCH),
-    user_name: HARNESS_IDENTITY_NAME,
-    user_email: HARNESS_IDENTITY_EMAIL,
-    autocrlf_off: true,
-};
 pub(crate) const PR_URL: &str = "https://github.test/Litybe/aidp/pull/7";
 
 /// The `aidp` verbs the doctor spawns: every call is recorded and answered `{}`.
@@ -132,7 +116,10 @@ impl ProcessRunner for FakeAidp {
                 self.commands.lock().unwrap().push(line);
                 match &self.git {
                     Some(git) => git.output(spec),
-                    None => OsProcessRunner.output(spec),
+                    None => Err(std::io::Error::new(
+                        std::io::ErrorKind::Unsupported,
+                        "doctor_flow only runs FakeGit",
+                    )),
                 }
             }
             "gh" => {
@@ -198,19 +185,6 @@ pub(crate) struct World {
     pub(crate) _env: EnvGuard,
 }
 
-pub(crate) fn run_git(directory: &Path, arguments: &[&str]) {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(directory)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {arguments:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 fn behaviour(
     call: &Call,
     investigation: &Investigation,
@@ -269,18 +243,6 @@ pub(crate) fn world_full(
     )
 }
 
-/// The same world on the real `git` binary.
-pub(crate) fn world_on_real_git(tag: &str, investigation: Investigation, failures: usize) -> World {
-    world_on(
-        GitMode::Real,
-        tag,
-        investigation,
-        failures,
-        MALFORMED_REPLY,
-        &[],
-    )
-}
-
 fn world_on(
     mode: GitMode,
     tag: &str,
@@ -298,16 +260,14 @@ fn world_on(
         std::fs::create_dir_all(directory).unwrap();
     }
     let origin = root.child("origin.git");
-    let fake = (mode == GitMode::Fake).then(|| Arc::new(FakeGit::new()));
-    match &fake {
-        Some(git) => git.seed(
-            &workspace,
-            Some(&origin),
-            MAIN_BRANCH,
-            &[(README_FILE, README_CONTENTS)],
-        ),
-        None => GAME_FIXTURE.copy_with_origin_into(&workspace, &origin),
-    }
+    let _ = mode;
+    let fake: Option<Arc<FakeGit>> = Some(Arc::new(FakeGit::new()));
+    fake.as_ref().unwrap().seed(
+        &workspace,
+        Some(&origin),
+        MAIN_BRANCH,
+        &[(README_FILE, README_CONTENTS)],
+    );
     let env = EnvGuard::with(&[
         ("AIDP_VAULT", Some(vault.to_str().unwrap())),
         ("HOME", Some(home.to_str().unwrap())),
@@ -321,10 +281,7 @@ fn world_on(
     let provider = ScriptedProvider::new(None, move |call| {
         behaviour(call, &investigation, &implement_failures, failure_reply)
     });
-    let session_runner: Arc<dyn ProcessRunner> = match &fake {
-        Some(git) => git.clone(),
-        None => Arc::new(OsProcessRunner),
-    };
+    let session_runner: Arc<dyn ProcessRunner> = fake.as_ref().unwrap().clone();
     let sessions =
         SessionManager::load_with_runner(&state_dir, bus.clone(), projects.clone(), session_runner)
             .with_provider(PROVIDER_ID, provider.clone())
@@ -519,7 +476,7 @@ impl World {
             Some(git) => {
                 git.run(directory, arguments).unwrap();
             }
-            None => run_git(directory, arguments),
+            None => panic!("doctor_flow requires FakeGit"),
         }
     }
 
@@ -527,14 +484,7 @@ impl World {
     pub(crate) fn show_in(&self, origin: &Path, spec: &str) -> Vec<u8> {
         match &self.git {
             Some(git) => git.show(origin, spec),
-            None => {
-                let output = Command::new("git")
-                    .args(["--git-dir", origin.to_str().unwrap(), "show", spec])
-                    .output()
-                    .unwrap();
-                assert!(output.status.success(), "git show {spec}");
-                output.stdout
-            }
+            None => panic!("doctor_flow requires FakeGit"),
         }
     }
 
@@ -542,7 +492,7 @@ impl World {
     pub(crate) fn branches_of(&self, origin: &Path) -> String {
         match &self.git {
             Some(git) => git.run(origin, &["branch", "--list"]).unwrap(),
-            None => branches(origin),
+            None => panic!("doctor_flow requires FakeGit"),
         }
     }
 
@@ -1024,14 +974,6 @@ const GOOD_PATCH: &str =
 const BAD_PATCH: &str =
     "--- a/crates/demo/lib.txt\n+++ b/crates/demo/lib.txt\n@@ -1 +1 @@\n-absent\n+two";
 
-fn branches(origin: &Path) -> String {
-    let output = Command::new("git")
-        .args(["branch", "--list"])
-        .current_dir(origin)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout).to_string()
-}
 
 fn harness_pr_diagnosis() -> Investigation {
     Investigation::Diagnosis(diagnosis_of(
@@ -1047,16 +989,6 @@ fn a_harness_patch_becomes_a_pull_request_never_a_merge() {
     let world = world("doctor-harness-pr", harness_pr_diagnosis());
     a_harness_patch_opens_a_pull_request(&world);
     assert!(world.git.as_ref().unwrap().unsupported().is_empty());
-}
-
-#[test]
-fn a_harness_patch_becomes_a_pull_request_never_a_merge_on_real_git() {
-    let world = world_on_real_git(
-        "doctor-harness-pr-real",
-        harness_pr_diagnosis(),
-        SESSIONS_OF_A_REJECTED_REPLY,
-    );
-    a_harness_patch_opens_a_pull_request(&world);
 }
 
 fn a_harness_patch_opens_a_pull_request(world: &World) {

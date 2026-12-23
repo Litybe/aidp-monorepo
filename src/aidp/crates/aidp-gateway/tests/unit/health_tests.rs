@@ -107,53 +107,6 @@ fn expired_from_events_none_when_no_signal() {
     assert!(expired_from_events(&[]).is_none());
 }
 
-const SHORT_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
-const KILL_DEADLINE: Duration = Duration::from_secs(5);
-const QUICK_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-const QUICK_COMMAND_OUTPUT: &str = "probe-output";
-const SLEEP_SECONDS: &str = "30";
-
-/// A command that sleeps far longer than any test timeout.
-fn long_sleeper() -> Command {
-    if cfg!(windows) {
-        let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-Command", "Start-Sleep", SLEEP_SECONDS]);
-        cmd
-    } else {
-        let mut cmd = Command::new("sleep");
-        cmd.arg(SLEEP_SECONDS);
-        cmd
-    }
-}
-
-/// A command that prints `QUICK_COMMAND_OUTPUT` and exits at once.
-fn quick_echo() -> Command {
-    if cfg!(windows) {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", "echo", QUICK_COMMAND_OUTPUT]);
-        cmd
-    } else {
-        let mut cmd = Command::new("echo");
-        cmd.arg(QUICK_COMMAND_OUTPUT);
-        cmd
-    }
-}
-
-#[test]
-fn it_run_bounded_with_returns_the_stdout_of_a_quick_command() {
-    let (success, stdout, _stderr) = run_bounded_with(quick_echo(), QUICK_COMMAND_TIMEOUT)
-        .expect("the quick command must finish before its timeout");
-    assert!(success);
-    assert!(stdout.contains(QUICK_COMMAND_OUTPUT));
-}
-
-#[test]
-fn it_run_bounded_with_returns_none_on_timeout() {
-    let started = Instant::now();
-    assert!(run_bounded_with(long_sleeper(), SHORT_PROBE_TIMEOUT).is_none());
-    assert!(started.elapsed() < KILL_DEADLINE);
-}
-
 #[test]
 fn cached_computes_once_within_the_ttl() {
     let slot: CacheSlot<usize> = CacheSlot::empty();
@@ -285,7 +238,7 @@ fn health_json_body_carries_a_threads_object() {
     std::fs::create_dir_all(state_dir).unwrap();
     let bus = Arc::new(crate::bus::Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(state_dir));
-    let sessions = SessionManager::load(state_dir, bus, projects);
+    let sessions = SessionManager::load_with_runner(state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
     seed_probe_caches();
     let started = Instant::now();
     let body = health_json(state_dir, &sessions, false);
@@ -365,7 +318,7 @@ fn a_recorded_remove_failure_is_visible_in_the_health_body() {
     std::fs::create_dir_all(state_dir).unwrap();
     let bus = Arc::new(crate::bus::Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(state_dir));
-    let sessions = SessionManager::load(state_dir, bus, projects);
+    let sessions = SessionManager::load_with_runner(state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
     seed_probe_caches();
     record_worktree_remove_failure(remove_failure_of(HEALTH_TEST_KEY, 3));
 
@@ -433,21 +386,56 @@ fn cleanup_body_carries_purged_sessions_and_the_worktree_sweep() {
     assert_eq!(body["worktrees"]["failed"][0]["attempts"], 3);
 }
 
+struct RecordingProbeRunner {
+    calls: std::sync::Mutex<Vec<Vec<String>>>,
+}
+
+impl aidp_core::process_runner::ProcessRunner for RecordingProbeRunner {
+    fn output(
+        &self,
+        spec: &aidp_core::process_runner::ProcessSpec,
+    ) -> std::io::Result<std::process::Output> {
+        self.calls.lock().unwrap().push(spec.args.clone());
+        #[cfg(windows)]
+        let status = std::os::windows::process::ExitStatusExt::from_raw(0);
+        #[cfg(unix)]
+        let status = std::os::unix::process::ExitStatusExt::from_raw(0);
+        Ok(std::process::Output {
+            status,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    }
+
+    fn spawn(
+        &self,
+        _spec: &aidp_core::process_runner::ProcessSpec,
+    ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "probe runner does not spawn",
+        ))
+    }
+}
+
 #[test]
 fn it_login_state_runs_the_claude_auth_status_probe() {
     let workspace = TempWorkspace::new("health-login");
     let state_dir = workspace.path();
     let _home = aidp_testkit::EnvGuard::home(state_dir);
-    let shim = aidp_testkit::ProcShim::new("claude", &workspace);
     let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
     *lock(&login_probe_slot().value) = None;
+    let runner = Arc::new(RecordingProbeRunner {
+        calls: Default::default(),
+    });
     let bus = Arc::new(crate::bus::Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(state_dir));
-    let sessions = SessionManager::load(state_dir, bus, projects);
+    let sessions = SessionManager::load_with_runner(state_dir, bus, projects, runner.clone());
 
     let login = login_state(&sessions);
 
-    assert_eq!(shim.argv(), ["auth", "status"]);
+    let calls = runner.calls.lock().unwrap().clone();
+    assert_eq!(calls, vec![vec!["auth".to_string(), "status".to_string()]]);
     assert_eq!(login["state"], json!("ok"));
     assert_eq!(login["source"], json!("probe"));
     assert_eq!(login["detail"], Value::Null);

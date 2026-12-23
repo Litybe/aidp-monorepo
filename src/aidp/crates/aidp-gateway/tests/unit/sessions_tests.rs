@@ -3,9 +3,8 @@ use crate::models::constants::session_sql::SELECT_PURGEABLE_SESSIONS;
 use crate::models::enums::PermissionMode;
 use crate::store::append_jsonl;
 use crate::store::write_json;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::{FakeGit, TempWorkspace};
 use std::io::Write;
-use std::process::{Command, Stdio};
 use std::time::Instant;
 
 /// Pause between two probes of a held child's release flag.
@@ -15,14 +14,6 @@ const SCRATCH_NAME: &str = "archive-scratch";
 const VERBATIM_WORKTREE: &str = r"\\?\D:\AIDP\Vault\Pipelines\PixelHood\GH-477\.worktree";
 const PLAIN_WORKTREE: &str = r"D:\AIDP\Vault\Pipelines\PixelHood\GH-477\.worktree";
 const VERBATIM_MARKER_ESCAPED: &str = r"\\\\?\\";
-const GIT_PROGRAM: &str = "git";
-const GIT_IDENTITY: &[&str] = &[
-    "-c",
-    "user.name=tester",
-    "-c",
-    "user.email=tester@example.com",
-];
-
 #[test]
 fn validators_accept_dispatcher_defaults() {
     let cfg = aidp_tickets::config::DispatcherConfig::default();
@@ -409,7 +400,7 @@ fn purge_orphaned_removes_only_orphaned_records_and_their_files() {
 
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    let mgr = SessionManager::load(&state_dir, bus, projects);
+    let mgr = SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
 
     let purged = mgr.purge_orphaned();
     assert_eq!(purged, vec!["orphan-a".to_string(), "orphan-b".to_string()]);
@@ -591,7 +582,7 @@ fn dequeue_next_starts_nothing_once_shutdown_has_begun() {
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
     let project = projects.add(project_dir.to_str().unwrap());
-    let manager = SessionManager::load(&state_dir, bus, projects);
+    let manager = SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
     enqueue_session(
         &manager,
         QueuedLaunch {
@@ -635,7 +626,7 @@ fn start_refuses_a_new_launch_once_shutdown_has_begun() {
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
     let project = projects.add(project_dir.to_str().unwrap());
-    let manager = SessionManager::load(&state_dir, bus, projects);
+    let manager = SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
 
     manager.shutdown();
     let result = manager.start(StartRequest {
@@ -676,7 +667,7 @@ fn manager_with_session(ws: &TempWorkspace) -> Arc<SessionManager> {
     .unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    SessionManager::load(&state_dir, bus, projects)
+    SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()))
 }
 
 /// The first captured run id is stored on the session.
@@ -857,12 +848,13 @@ impl SpawnedChild for HeldChild {
 /// Spawns children that stay alive until killed and record what is written to their stdin.
 #[derive(Default)]
 struct HeldRunner {
+    git: FakeGit,
     stdin_logs: Mutex<Vec<Arc<Mutex<Vec<u8>>>>>,
 }
 
 impl ProcessRunner for HeldRunner {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        aidp_core::process_runner::OsProcessRunner.output(spec)
+        self.git.output(spec)
     }
 
     fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
@@ -1061,29 +1053,22 @@ fn a_queued_writer_is_dequeued_while_a_plan_session_runs_on_its_workspace() {
     );
 }
 
-fn run_git(directory: &Path, args: &[&str]) {
-    let status = Command::new(GIT_PROGRAM)
-        .args(GIT_IDENTITY)
-        .args(args)
-        .current_dir(directory)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .expect("git runs");
-    assert!(status.success(), "git {args:?} failed");
-}
-
 /// A done session record bound to a scratch worktree of a fresh git project.
-fn scratch_session(manager: &SessionManager, project_id: &str, id: &str) -> Workspace {
+fn scratch_session(
+    manager: &SessionManager,
+    git: &FakeGit,
+    project_id: &str,
+    id: &str,
+) -> Workspace {
     let project = manager.projects.get(project_id).expect("project");
     let project_dir = PathBuf::from(&project.path);
     let scratch_path = project_dir.join("scratch-tree");
     if !project_dir.join(".git").exists() {
-        run_git(&project_dir, &["init", "--initial-branch=master"]);
-        run_git(&project_dir, &["commit", "--allow-empty", "-m", "init"]);
+        git.seed(&project_dir, None, "master", &[]);
         let branch = worktrees::scratch_branch_for(SCRATCH_NAME);
         let path = scratch_path.to_string_lossy().to_string();
-        run_git(&project_dir, &["worktree", "add", "-b", &branch, &path]);
+        git.run(&project_dir, &["worktree", "add", "-b", &branch, &path])
+            .expect("scratch worktree");
     }
     let workspace = Workspace {
         kind: WorkspaceKind::Scratch,
@@ -1109,9 +1094,9 @@ fn archive(manager: &SessionManager, id: &str) {
 
 #[test]
 fn it_archiving_a_session_keeps_a_scratch_workspace_another_session_still_uses() {
-    let (_workspace, manager, project_id, _runner) = held_manager("gw-archive-shared");
-    let workspace = scratch_session(&manager, &project_id, "sess-a");
-    scratch_session(&manager, &project_id, "sess-b");
+    let (_workspace, manager, project_id, runner) = held_manager("gw-archive-shared");
+    let workspace = scratch_session(&manager, &runner.git, &project_id, "sess-a");
+    scratch_session(&manager, &runner.git, &project_id, "sess-b");
 
     archive(&manager, "sess-a");
 
@@ -1120,8 +1105,8 @@ fn it_archiving_a_session_keeps_a_scratch_workspace_another_session_still_uses()
 
 #[test]
 fn it_archiving_the_only_session_of_a_scratch_workspace_releases_it() {
-    let (_workspace, manager, project_id, _runner) = held_manager("gw-archive-sole");
-    let workspace = scratch_session(&manager, &project_id, "sess-a");
+    let (_workspace, manager, project_id, runner) = held_manager("gw-archive-sole");
+    let workspace = scratch_session(&manager, &runner.git, &project_id, "sess-a");
 
     archive(&manager, "sess-a");
 
@@ -1142,7 +1127,7 @@ fn workspace_holder_names_the_holding_stage() {
     let state_dir = workspace.child("state");
     std::fs::create_dir_all(&state_dir).unwrap();
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    let manager = SessionManager::load(&state_dir, Arc::new(Bus::new()), projects);
+    let manager = SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, Arc::new(aidp_testkit::FakeGit::new()));
 
     assert!(manager.try_hold_workspace_for_stage(HELD_WORKSPACE_KEY, HELD_STAGE_NAME));
     let holder = manager.workspace_holder(HELD_WORKSPACE_KEY).unwrap();
@@ -1228,7 +1213,7 @@ fn checkout_roots_fixture(
         .set_test_checkout(&added.id, checkout_dir.to_str())
         .expect("absolute checkout")
         .expect("known project");
-    let manager = SessionManager::load(&state_dir, Arc::new(Bus::new()), projects);
+    let manager = SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, Arc::new(aidp_testkit::FakeGit::new()));
     (workspace, manager, project, checkout_dir, unrelated_dir)
 }
 
@@ -1286,7 +1271,7 @@ fn startup_keeps_no_final_session_in_memory_orphans_the_running_and_fails_a_queu
     }
     let before = std::fs::read(sessions_dir.join("was-running.json")).unwrap();
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    let mgr = SessionManager::load(&state_dir, Arc::new(Bus::new()), projects);
+    let mgr = SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, Arc::new(aidp_testkit::FakeGit::new()));
 
     let resident: Vec<String> = lock(&mgr.index).keys().cloned().collect();
     assert!(resident.is_empty());
@@ -1315,7 +1300,7 @@ fn loading_fails_when_the_state_database_cannot_be_opened() {
     std::fs::create_dir_all(aidp_state::db_path(&state_dir)).unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    let error = SessionManager::try_load(&state_dir, bus, projects)
+    let error = SessionManager::try_load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()))
         .err()
         .expect("a state database that cannot be opened must stop the load");
     let text = format!("{error:#}");
@@ -1357,7 +1342,7 @@ fn manager_in(workspace: &TempWorkspace) -> Arc<SessionManager> {
     let state_dir = workspace.child("state");
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    SessionManager::load(&state_dir, bus, projects)
+    SessionManager::load_with_runner(&state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()))
 }
 
 #[test]
@@ -2720,8 +2705,8 @@ fn a_rate_limit_without_a_window_keeps_the_current_one_until_it_resets() {
 
 #[test]
 fn patch_sets_and_clears_color_and_icon() {
-    let (_workspace, manager, project_id, _runner) = held_manager("gw-patch-look");
-    scratch_session(&manager, &project_id, "sess-look");
+    let (_workspace, manager, project_id, runner) = held_manager("gw-patch-look");
+    scratch_session(&manager, &runner.git, &project_id, "sess-look");
     let set = manager
         .patch("sess-look", &json!({ "color": "#ff8800", "icon": "star" }))
         .expect("known session");

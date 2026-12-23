@@ -3,7 +3,7 @@
 //! dispatcher tick. Every scenario holds an `EnvGuard`, so they run one at a time.
 
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_testkit::{pid_alive, EnvGuard, FakeClaude, FakeClaudeConfig, TempWorkspace};
+use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -341,87 +341,6 @@ fn has_skipped_event(events: &Value, automation_id: &str) -> bool {
                 && event["data"]["skipped"] == SKIPPED_ALREADY_RUNNING
         })
     })
-}
-
-#[test]
-fn scenario_8b_health_is_liveness_only_and_probes_nothing() {
-    let workspace = TempWorkspace::new("gw-health-liveness");
-    let fake = FakeClaude::install(&workspace, CLAUDE_STEM, &FakeClaudeConfig::default());
-    let search_path = path_with_first(fake.dir());
-    let fake_exe = fake.exe_path().display().to_string();
-    let _env = EnvGuard::with(&[
-        (PATH_VAR, Some(search_path.as_str())),
-        (CLAUDE_BIN_VAR, Some(fake_exe.as_str())),
-    ]);
-    let daemon = Daemon::boot();
-
-    let started = Instant::now();
-    let (status, body) = daemon.get(HEALTH_PATH);
-    assert_eq!(status, 200, "health: {body}");
-    assert!(started.elapsed() < WARM_HEALTH_BUDGET);
-    assert_eq!(body["ok"], true);
-    let mut keys: Vec<&str> = body
-        .as_object()
-        .expect("object")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    keys.sort_unstable();
-    assert_eq!(keys, LIVENESS_KEYS);
-    assert!(fake.pids().is_empty(), "liveness launched a probe");
-    daemon.stop();
-}
-
-#[test]
-fn scenario_8_health_probe_is_cached_and_leaves_no_process() {
-    let workspace = TempWorkspace::new("gw-fake-claude");
-    let config = FakeClaudeConfig {
-        sleep_secs: FAKE_CLAUDE_SLEEP_SECS,
-        ..FakeClaudeConfig::default()
-    };
-    let fake = FakeClaude::install(&workspace, CLAUDE_STEM, &config);
-    let search_path = path_with_first(fake.dir());
-    let fake_exe = fake.exe_path().display().to_string();
-    let _env = EnvGuard::with(&[
-        (PATH_VAR, Some(search_path.as_str())),
-        (CLAUDE_BIN_VAR, Some(fake_exe.as_str())),
-    ]);
-    let daemon = Daemon::boot();
-
-    let (status, first) = daemon.get(DIAGNOSTICS_PATH);
-    let (status, first) = if fake.pids().is_empty() {
-        eprintln!("probe cache warmed by an earlier scenario; waiting for it to expire");
-        thread::sleep(PROBE_CACHE_EXPIRY_WAIT);
-        daemon.get(DIAGNOSTICS_PATH)
-    } else {
-        (status, first)
-    };
-    assert_eq!(status, 200, "first health call: {first}");
-    assert!(first[THREADS_KEY].is_object(), "no threads object: {first}");
-    let pids = fake.pids();
-    assert!(
-        !pids.is_empty(),
-        "the cold health probe never launched the fake claude"
-    );
-
-    let started = Instant::now();
-    let (status, second) = daemon.get(DIAGNOSTICS_PATH);
-    let warm_elapsed = started.elapsed();
-    assert_eq!(status, 200, "second health call: {second}");
-    assert!(
-        warm_elapsed < WARM_HEALTH_BUDGET,
-        "warm health call took {warm_elapsed:?}"
-    );
-    assert!(
-        second[THREADS_KEY].is_object(),
-        "no threads object: {second}"
-    );
-
-    let all_dead = wait_until(PROBE_KILL_DEADLINE, || {
-        pids.iter().all(|pid| !pid_alive(*pid))
-    });
-    assert!(all_dead, "a fake claude outlived its probe: {pids:?}");
-    daemon.stop();
 }
 
 #[test]

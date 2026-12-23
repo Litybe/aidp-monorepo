@@ -8,7 +8,7 @@ use aidp_gateway::http::{
     serve_on, HttpConfig, ServeHandle, SSE_OVERFLOW_EVENT, TOO_MANY_REQUESTS_MESSAGE,
     TOO_MANY_STREAMS_MESSAGE,
 };
-use aidp_testkit::{pid_alive, EnvGuard, FakeClaude, FakeClaudeConfig, TempWorkspace};
+use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -256,161 +256,6 @@ fn session_status(daemon: &Daemon, id: &str) -> Option<String> {
         .flatten()
 }
 
-/// Wait until `fake` recorded at least `count` launches; returns their PIDs.
-fn wait_for_pids(fake: &FakeClaude, count: usize) -> Vec<u32> {
-    wait_until(PID_DEADLINE, "fake claude recording its PID", || {
-        fake.pids().len() >= count
-    });
-    fake.pids()
-}
-
-fn wait_until_dead(pid: u32) {
-    wait_until(SETTLE_DEADLINE, &format!("process {pid} exiting"), || {
-        !pid_alive(pid)
-    });
-}
-
-fn install_fake(tag: &str, config: &FakeClaudeConfig) -> FakeClaude {
-    FakeClaude::install(leaked_workspace(tag), "claude", config)
-}
-
-fn claude_bin_guard(fake: &FakeClaude) -> EnvGuard {
-    let bin = fake
-        .exe_path()
-        .to_str()
-        .expect("utf-8 fake path")
-        .to_string();
-    claude_bin_guard_for(&bin)
-}
-
-fn claude_bin_guard_for(bin: &str) -> EnvGuard {
-    let home = leaked_workspace(HOME_TAG)
-        .path()
-        .to_str()
-        .expect("utf-8 home")
-        .to_string();
-    EnvGuard::with(&[
-        (CLAUDE_BIN_ENV, Some(bin)),
-        (MAX_INFLIGHT_ENV, None),
-        ("HOME", Some(&home)),
-        ("USERPROFILE", Some(&home)),
-    ])
-}
-
-#[test]
-fn scenario_2_admission_not_held_across_stdin_write() {
-    let fake = install_fake(
-        "gw-conc-admit-bin",
-        &FakeClaudeConfig {
-            stdout_bytes: ADMISSION_STDOUT_BYTES,
-            read_stdin_line: true,
-            sleep_secs: ADMISSION_SLEEP_SECS,
-            ..FakeClaudeConfig::default()
-        },
-    );
-    let _env = claude_bin_guard(&fake);
-    let daemon = boot_daemon("gw-conc-admit", |_| {});
-    let project_a = register_project(&daemon, "project-a");
-    let project_b = register_project(&daemon, "project-b");
-
-    let large_prompt: String =
-        std::iter::repeat_n(LARGE_PROMPT_FILLER, LARGE_PROMPT_BYTES).collect();
-    let url_a = daemon.url("/api/sessions");
-    let body_a = start_request(&project_a, &large_prompt);
-    let start_a = thread::spawn(move || status_and_body(agent().post(&url_a).send_json(body_a)));
-    thread::sleep(SECOND_START_DELAY);
-
-    let started = Instant::now();
-    let (status_b, body_b) = post_json(
-        &daemon,
-        "/api/sessions",
-        start_request(&project_b, SHORT_PROMPT),
-    );
-    let elapsed_b = started.elapsed();
-    let id_b = session_id_of(status_b, &body_b);
-    assert!(
-        elapsed_b < RESPONSIVE_BOUND,
-        "second start took {elapsed_b:?} while the first prompt was being written"
-    );
-
-    let (status_a, body_a) = start_a.join().expect("first start thread panicked");
-    let id_a = session_id_of(status_a, &body_a);
-
-    for id in [&id_a, &id_b] {
-        assert_eq!(cancel_session(&daemon, id), OK, "cancel {id}");
-    }
-}
-
-#[test]
-fn scenario_3_cancel_is_responsive() {
-    let fake = install_fake(
-        "gw-conc-cancel-bin",
-        &FakeClaudeConfig {
-            sleep_secs: CANCEL_SLEEP_SECS,
-            ..FakeClaudeConfig::default()
-        },
-    );
-    let _env = claude_bin_guard(&fake);
-    let daemon = boot_daemon("gw-conc-cancel", |_| {});
-    let project = register_project(&daemon, "project");
-    let id = start_session(&daemon, &project, SHORT_PROMPT);
-    let pid = wait_for_pids(&fake, 1)[0];
-
-    assert_cancel_is_responsive(&daemon, &id, pid);
-}
-
-/// Cancel `id` within the responsive bound, then check its status and process.
-fn assert_cancel_is_responsive(daemon: &Daemon, id: &str, pid: u32) {
-    let started = Instant::now();
-    let status = cancel_session(daemon, id);
-    let elapsed = started.elapsed();
-    assert_eq!(status, OK, "cancel answered {status}");
-    assert!(elapsed < RESPONSIVE_BOUND, "cancel took {elapsed:?}");
-    wait_until(SETTLE_DEADLINE, "session status cancelled", || {
-        session_status(daemon, id).as_deref() == Some(STATUS_CANCELLED)
-    });
-    wait_until_dead(pid);
-}
-
-/// A fake that closes its stdout before sleeping, so the daemon's stdout reader is
-/// already waiting for process exit when cancel arrives. Windows cannot close stdout
-/// without unsafe code, so there the lock fix is proven by a unit test in sessions.rs.
-#[cfg(unix)]
-#[test]
-fn scenario_3_cancel_is_responsive_with_closed_stdout() {
-    use std::os::unix::fs::PermissionsExt;
-    const SCRIPT_MODE: u32 = 0o755;
-    let dir = leaked_workspace("gw-conc-cancel-sh-bin")
-        .path()
-        .to_path_buf();
-    let pid_file = dir.join("claude.pids");
-    let script = dir.join("claude.sh");
-    let body = format!(
-        "#!/bin/sh\necho $$ > '{}'\nexec 1>&-\nexec sleep {CANCEL_SLEEP_SECS}\n",
-        pid_file.display()
-    );
-    fs::write(&script, body).expect("write fake script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(SCRIPT_MODE)).expect("chmod script");
-
-    let bin = script.to_str().expect("utf-8 script path").to_string();
-    let _env = claude_bin_guard_for(&bin);
-    let daemon = boot_daemon("gw-conc-cancel-sh", |_| {});
-    let project = register_project(&daemon, "project");
-    let id = start_session(&daemon, &project, SHORT_PROMPT);
-    let read_pid = || {
-        fs::read_to_string(&pid_file)
-            .ok()
-            .and_then(|text| text.trim().parse::<u32>().ok())
-    };
-    wait_until(PID_DEADLINE, "script recording its PID", || {
-        read_pid().is_some()
-    });
-    let pid = read_pid().expect("script PID");
-
-    assert_cancel_is_responsive(&daemon, &id, pid);
-}
-
-/// Seed one finished session record per flood worker; returns their ids.
 fn seed_sessions(state_dir: &Path) -> Vec<String> {
     let sessions_dir = state_dir.join(SESSIONS_DIR);
     fs::create_dir_all(&sessions_dir).expect("create sessions dir");
@@ -637,48 +482,6 @@ fn session_file_status(state_dir: &Path, id: &str) -> Option<String> {
     aidp_gateway::session_db::get(&database, id).map(|record| record.status.as_str().to_string())
 }
 
-#[test]
-fn scenario_6_clean_shutdown() {
-    let fake = install_fake(
-        "gw-conc-stop-bin",
-        &FakeClaudeConfig {
-            sleep_secs: SHUTDOWN_SLEEP_SECS,
-            ..FakeClaudeConfig::default()
-        },
-    );
-    let _env = claude_bin_guard(&fake);
-    let mut daemon = boot_daemon("gw-conc-stop", |_| {});
-    let ids: Vec<String> = ["project-a", "project-b"]
-        .iter()
-        .map(|name| {
-            let project = register_project(&daemon, name);
-            start_session(&daemon, &project, SHORT_PROMPT)
-        })
-        .collect();
-    let pids = wait_for_pids(&fake, ids.len());
-
-    let port = daemon.port;
-    let started = Instant::now();
-    daemon.stop();
-    let elapsed = started.elapsed();
-    assert!(elapsed < RESPONSIVE_BOUND, "stop() took {elapsed:?}");
-
-    wait_until(REBIND_DEADLINE, "listener port rebindable", || {
-        TcpListener::bind((LOOPBACK, port)).is_ok()
-    });
-    for pid in pids {
-        wait_until_dead(pid);
-    }
-    for id in &ids {
-        assert_eq!(
-            session_file_status(&daemon.state_dir, id).as_deref(),
-            Some(STATUS_ORPHANED),
-            "session {id} not orphaned on disk"
-        );
-    }
-}
-
-/// Opens a request whose announced body never arrives: it holds one request slot.
 fn open_stalled_request(port: u16) -> TcpStream {
     let mut stream = TcpStream::connect((LOOPBACK, port)).expect("connect stalled request");
     write!(

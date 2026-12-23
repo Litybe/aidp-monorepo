@@ -1,5 +1,7 @@
-//! A command automation runs a real child process: exit codes, output, env, no templating.
+//! A command automation runs through the process runner port: exit codes, output, env, no templating.
 
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_gateway::automation_command::install_runner;
 use aidp_gateway::automations::AutomationEngine;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::models::constants::automation_command::{
@@ -8,9 +10,11 @@ use aidp_gateway::models::constants::automation_command::{
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
 use aidp_gateway::shutdown::Shutdown;
-use aidp_testkit::TempWorkspace;
+use aidp_testkit::{FakeGit, TempWorkspace};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::io::{Cursor, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const STATUS_DONE: &str = "done";
@@ -26,38 +30,90 @@ const WAIT_STEP: Duration = Duration::from_millis(50);
 const WAIT_BOUND: Duration = Duration::from_secs(20);
 const SLEEP_BOUND: Duration = Duration::from_secs(4);
 
-#[cfg(windows)]
-const SLEEP_SCRIPT: &str = "ping -n 8 127.0.0.1 >NUL";
-#[cfg(not(windows))]
-const SLEEP_SCRIPT: &str = "sleep 7";
+struct ScriptedChild {
+    stdout: Option<Box<dyn Read + Send>>,
+    stderr: Option<Box<dyn Read + Send>>,
+    code: i32,
+    delay: Duration,
+    started: Instant,
+    killed: AtomicBool,
+}
 
-#[cfg(windows)]
-const SHORT_SLEEP_SCRIPT: &str = "ping -n 4 127.0.0.1 >NUL";
-#[cfg(not(windows))]
-const SHORT_SLEEP_SCRIPT: &str = "sleep 3";
+impl SpawnedChild for ScriptedChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stdout.take()
+    }
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        None
+    }
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stderr.take()
+    }
+    fn id(&self) -> Option<u32> {
+        None
+    }
+    fn wait(&mut self) -> std::io::Result<i32> {
+        while !self.killed.load(Ordering::SeqCst) && self.started.elapsed() < self.delay {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(self.code)
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        if self.killed.load(Ordering::SeqCst) || self.started.elapsed() >= self.delay {
+            Ok(Some(self.code))
+        } else {
+            Ok(None)
+        }
+    }
+    fn kill(&mut self) -> std::io::Result<()> {
+        self.killed.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
 
-#[cfg(windows)]
-const MANY_LINES_SCRIPT: &str = "for /L %i in (1,1,500) do @echo line%i";
-#[cfg(not(windows))]
-const MANY_LINES_SCRIPT: &str = "i=1; while [ $i -le 500 ]; do echo line$i; i=$((i+1)); done";
+#[derive(Default)]
+struct ScriptedCommandRunner {
+    stdout: String,
+    stderr: String,
+    code: i32,
+    delay: Duration,
+    missing: bool,
+    recorded: Mutex<Vec<ProcessSpec>>,
+}
 
-#[cfg(windows)]
-const SHELL: (&str, &str) = ("cmd", "/C");
-#[cfg(not(windows))]
-const SHELL: (&str, &str) = ("sh", "-c");
-
-#[cfg(windows)]
-const ENV_REFERENCE: &str =
-    "%AIDP_AUTOMATION_ID% %AIDP_AUTOMATION_RUN_ID% %AIDP_AUTOMATION_CONTEXT%";
-#[cfg(not(windows))]
-const ENV_REFERENCE: &str = "$AIDP_AUTOMATION_ID $AIDP_AUTOMATION_RUN_ID $AIDP_AUTOMATION_CONTEXT";
+impl ProcessRunner for ScriptedCommandRunner {
+    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "automation command runner only spawns",
+        ))
+    }
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        self.recorded.lock().unwrap().push(spec.clone());
+        if self.missing {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "program not found",
+            ));
+        }
+        Ok(Box::new(ScriptedChild {
+            stdout: Some(Box::new(Cursor::new(self.stdout.clone().into_bytes()))),
+            stderr: Some(Box::new(Cursor::new(self.stderr.clone().into_bytes()))),
+            code: self.code,
+            delay: self.delay,
+            started: Instant::now(),
+            killed: AtomicBool::new(false),
+        }))
+    }
+}
 
 fn engine_with_bus(workspace: &TempWorkspace) -> (Arc<AutomationEngine>, Arc<Bus>) {
     let dir = workspace.path();
     std::fs::create_dir_all(dir).unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(dir));
-    let sessions = SessionManager::load(dir, bus.clone(), projects.clone());
+    let sessions =
+        SessionManager::load_with_runner(dir, bus.clone(), projects.clone(), Arc::new(FakeGit::new()));
     (
         AutomationEngine::load(dir, sessions, projects, bus.clone()),
         bus,
@@ -79,19 +135,24 @@ fn wait_until(condition: impl Fn() -> bool) -> bool {
     false
 }
 
-fn shell_automation(script: &str) -> Value {
+fn command_automation(args: &[&str]) -> Value {
     json!({
         "name": "command",
         "trigger": { "kind": "webhook" },
-        "action": { "kind": "command", "program": SHELL.0, "args": [SHELL.1, script] },
+        "action": { "kind": "command", "program": "scripted-cmd", "args": args },
     })
 }
 
 #[test]
 fn exit_zero_is_done_with_the_output_in_the_note() {
+    let _guard = install_runner(Arc::new(ScriptedCommandRunner {
+        stdout: "hello
+".to_string(),
+        ..Default::default()
+    }));
     let workspace = TempWorkspace::new("command-done");
     let engine = engine(&workspace);
-    let automation = engine.upsert(shell_automation("echo hello")).unwrap();
+    let automation = engine.upsert(command_automation(&["hello"])).unwrap();
     let run = engine
         .run_automation(&automation.id, REASON, json!({}))
         .unwrap();
@@ -102,11 +163,13 @@ fn exit_zero_is_done_with_the_output_in_the_note() {
 
 #[test]
 fn non_zero_exit_is_failed_with_the_code() {
+    let _guard = install_runner(Arc::new(ScriptedCommandRunner {
+        code: EXIT_CODE,
+        ..Default::default()
+    }));
     let workspace = TempWorkspace::new("command-failed");
     let engine = engine(&workspace);
-    let automation = engine
-        .upsert(shell_automation(&format!("exit {EXIT_CODE}")))
-        .unwrap();
+    let automation = engine.upsert(command_automation(&["fail"])).unwrap();
     let run = engine
         .run_automation(&automation.id, REASON, json!({}))
         .unwrap();
@@ -119,6 +182,10 @@ fn non_zero_exit_is_failed_with_the_code() {
 
 #[test]
 fn a_missing_program_is_failed() {
+    let _guard = install_runner(Arc::new(ScriptedCommandRunner {
+        missing: true,
+        ..Default::default()
+    }));
     let workspace = TempWorkspace::new("command-missing");
     let engine = engine(&workspace);
     let automation = engine
@@ -137,25 +204,41 @@ fn a_missing_program_is_failed() {
 
 #[test]
 fn arguments_are_not_rendered_and_the_context_is_exported() {
+    let runner = Arc::new(ScriptedCommandRunner::default());
+    let _guard = install_runner(runner.clone());
     let workspace = TempWorkspace::new("command-env");
     let engine = engine(&workspace);
-    let script = format!("echo {TEMPLATE_ARG} {ENV_REFERENCE}");
-    let automation = engine.upsert(shell_automation(&script)).unwrap();
+    let automation = engine.upsert(command_automation(&[TEMPLATE_ARG])).unwrap();
     let run = engine
         .run_automation(&automation.id, REASON, json!({ "payload": "injected" }))
         .unwrap();
     assert_eq!(run.status, STATUS_DONE);
-    let note = run.note.unwrap();
-    assert!(
-        note.contains(&format!("{} {} ", automation.id, run.id)),
-        "{note}"
+    let recorded = runner.recorded.lock().unwrap();
+    let spec = &recorded[0];
+    assert_eq!(spec.args, [TEMPLATE_ARG]);
+    assert_eq!(
+        spec.envs.get("AIDP_AUTOMATION_ID").map(String::as_str),
+        Some(automation.id.as_str())
     );
-    assert!(note.contains("injected"), "{note}");
-    assert!(note.contains(TEMPLATE_ARG), "{note}");
+    assert_eq!(
+        spec.envs.get("AIDP_AUTOMATION_RUN_ID").map(String::as_str),
+        Some(run.id.as_str())
+    );
+    assert!(
+        spec.envs
+            .get("AIDP_AUTOMATION_CONTEXT")
+            .is_some_and(|v| v.contains("injected")),
+        "{:?}",
+        spec.envs
+    );
 }
 
 #[test]
 fn a_command_over_its_timeout_is_failed_and_returns_promptly() {
+    let _guard = install_runner(Arc::new(ScriptedCommandRunner {
+        delay: Duration::from_secs(7),
+        ..Default::default()
+    }));
     let workspace = TempWorkspace::new("command-timeout");
     let engine = engine(&workspace);
     let automation = engine
@@ -164,8 +247,8 @@ fn a_command_over_its_timeout_is_failed_and_returns_promptly() {
             "trigger": { "kind": "webhook" },
             "action": {
                 "kind": "command",
-                "program": SHELL.0,
-                "args": [SHELL.1, SLEEP_SCRIPT],
+                "program": "scripted-cmd",
+                "args": ["slow"],
                 "timeoutSeconds": TIMEOUT_SECONDS,
             },
         }))
@@ -184,9 +267,15 @@ fn a_command_over_its_timeout_is_failed_and_returns_promptly() {
 
 #[test]
 fn long_output_keeps_only_the_end_in_the_note() {
+    let lines: String = (1..=500).map(|i| format!("line{i}
+")).collect();
+    let _guard = install_runner(Arc::new(ScriptedCommandRunner {
+        stdout: lines,
+        ..Default::default()
+    }));
     let workspace = TempWorkspace::new("command-long-output");
     let engine = engine(&workspace);
-    let automation = engine.upsert(shell_automation(MANY_LINES_SCRIPT)).unwrap();
+    let automation = engine.upsert(command_automation(&["lines"])).unwrap();
     let run = engine
         .run_automation(&automation.id, REASON, json!({}))
         .unwrap();
@@ -198,6 +287,10 @@ fn long_output_keeps_only_the_end_in_the_note() {
 
 #[test]
 fn an_event_command_does_not_block_the_bus_and_skips_a_second_run_in_flight() {
+    let _guard = install_runner(Arc::new(ScriptedCommandRunner {
+        delay: Duration::from_secs(3),
+        ..Default::default()
+    }));
     let workspace = TempWorkspace::new("command-event");
     let (engine, bus) = engine_with_bus(&workspace);
     let shutdown = Arc::new(Shutdown::new());
@@ -209,8 +302,8 @@ fn an_event_command_does_not_block_the_bus_and_skips_a_second_run_in_flight() {
             "trigger": { "kind": "event", "on": [EVENT_TYPE] },
             "action": {
                 "kind": "command",
-                "program": SHELL.0,
-                "args": [SHELL.1, SHORT_SLEEP_SCRIPT],
+                "program": "scripted-cmd",
+                "args": ["slow"],
             },
         }))
         .unwrap();

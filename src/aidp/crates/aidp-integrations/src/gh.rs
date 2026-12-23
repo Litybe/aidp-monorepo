@@ -21,7 +21,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
 use tempfile::NamedTempFile;
 
 const VIEWER_LOGIN_POINTER: &str = "/data/viewer/login";
@@ -31,6 +33,44 @@ thread_local! {
     /// Directory every `git`/`gh` command built in this module runs in, while
     /// an `in_dir` call is active on this thread. `None` means the process cwd.
     static WORKING_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+static GH_RUNNER: OnceLock<Mutex<Option<Arc<dyn ProcessRunner>>>> = OnceLock::new();
+
+/// Restores the previous `gh` runner override on drop.
+pub struct GhRunnerGuard {
+    previous: Option<Arc<dyn ProcessRunner>>,
+}
+
+impl Drop for GhRunnerGuard {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = GH_RUNNER.get_or_init(|| Mutex::new(None)).lock() {
+            *slot = self.previous.take();
+        }
+    }
+}
+
+/// Installs `runner` for every `gh` call in this process until the guard drops.
+/// Works across HTTP server threads spawned by `serve_on`.
+pub fn install_runner(runner: Arc<dyn ProcessRunner>) -> GhRunnerGuard {
+    let previous = GH_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.replace(runner));
+    GhRunnerGuard { previous }
+}
+
+fn installed_runner() -> Option<Arc<dyn ProcessRunner>> {
+    GH_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+}
+
+fn current_working_dir() -> Option<PathBuf> {
+    WORKING_DIR.with(|cell| cell.borrow().clone())
 }
 
 /// Puts the previous working-directory override back when dropped, so
@@ -96,12 +136,24 @@ fn git_command() -> anyhow::Result<Command> {
 // ----------------------------------------------------------------- shell ----
 
 pub(crate) fn gh(args: &[&str], repo: Option<&str>) -> anyhow::Result<String> {
-    let mut c = gh_command()?;
-    c.args(args);
+    let mut full_args: Vec<&str> = args.to_vec();
     if let Some(r) = repo {
-        c.args(["--repo", r]);
+        full_args.push("--repo");
+        full_args.push(r);
     }
-    let out = c.output().map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?;
+    let out = if let Some(runner) = installed_runner() {
+        let mut spec = ProcessSpec::new(GH_PROGRAM).args(full_args.iter().copied());
+        if let Some(dir) = current_working_dir() {
+            spec = spec.cwd(dir);
+        }
+        runner
+            .output(&spec)
+            .map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?
+    } else {
+        let mut c = gh_command()?;
+        c.args(&full_args);
+        c.output().map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?
+    };
     if !out.status.success() {
         anyhow::bail!(
             "gh {}: {}",
@@ -495,8 +547,16 @@ fn thread_comment(raw: RawThreadComment, viewer: &str) -> ThreadComment {
 
 /// Runs `gh` with `args` and returns its stdout, failing with `label` and stderr.
 pub(crate) fn gh_stdout(label: &str, args: &[&str]) -> anyhow::Result<String> {
-    let mut command = gh_command()?;
-    let out = command.args(args).output()?;
+    let out = if let Some(runner) = installed_runner() {
+        let mut spec = ProcessSpec::new(GH_PROGRAM).args(args.iter().copied());
+        if let Some(dir) = current_working_dir() {
+            spec = spec.cwd(dir);
+        }
+        runner.output(&spec)?
+    } else {
+        let mut command = gh_command()?;
+        command.args(args).output()?
+    };
     if !out.status.success() {
         anyhow::bail!("{label}: {}", String::from_utf8_lossy(&out.stderr));
     }
