@@ -1,7 +1,7 @@
 //! Environment a gateway-launched `claude` child needs to resolve the
 //! `aidp` binary without depending on the inherited PATH.
 
-use crate::session_error::SessionError;
+use aidp_core::DomainError;
 pub use aidp_util::env::AIDP_BIN_ENV;
 use std::ffi::OsString;
 use std::io;
@@ -17,7 +17,7 @@ pub fn resolve_child_env(
     user_bin: Option<OsString>,
     current_exe: io::Result<PathBuf>,
     inherited_path: Option<OsString>,
-) -> Result<Vec<(String, String)>, SessionError> {
+) -> Result<Vec<(String, String)>, DomainError> {
     let binary = match user_bin.filter(|value| !value.is_empty()) {
         Some(value) => validate_user_binary(PathBuf::from(value))?,
         None => validate_current_exe(current_exe)?,
@@ -32,7 +32,7 @@ pub fn resolve_child_env(
 
 /// Reads the process environment and executable, then delegates to
 /// [`resolve_child_env`].
-pub fn child_env_from_process() -> Result<Vec<(String, String)>, SessionError> {
+pub fn child_env_from_process() -> Result<Vec<(String, String)>, DomainError> {
     resolve_child_env(
         std::env::var_os(AIDP_BIN_ENV),
         std::env::current_exe(),
@@ -41,25 +41,25 @@ pub fn child_env_from_process() -> Result<Vec<(String, String)>, SessionError> {
 }
 
 /// A user-provided binary must be an absolute path to an existing file.
-fn validate_user_binary(binary: PathBuf) -> Result<PathBuf, SessionError> {
+fn validate_user_binary(binary: PathBuf) -> Result<PathBuf, DomainError> {
     if binary.is_absolute() && binary.is_file() {
         return Ok(binary);
     }
-    Err(SessionError::Config(format!(
+    Err(DomainError::Config(format!(
         "{AIDP_BIN_ENV}={} is not an absolute path to an existing file",
         binary.display()
     )))
 }
 
 /// The running executable is the fallback and must still exist on disk.
-fn validate_current_exe(current_exe: io::Result<PathBuf>) -> Result<PathBuf, SessionError> {
+fn validate_current_exe(current_exe: io::Result<PathBuf>) -> Result<PathBuf, DomainError> {
     match current_exe {
         Ok(binary) if binary.is_file() => Ok(binary),
-        Ok(binary) => Err(SessionError::Config(format!(
+        Ok(binary) => Err(DomainError::Config(format!(
             "aidp binary not found at {}; set {AIDP_BIN_ENV} to its absolute path",
             binary.display()
         ))),
-        Err(error) => Err(SessionError::Config(format!(
+        Err(error) => Err(DomainError::Config(format!(
             "could not locate the aidp binary ({error}); set {AIDP_BIN_ENV} to its absolute path"
         ))),
     }
@@ -69,7 +69,7 @@ fn validate_current_exe(current_exe: io::Result<PathBuf>) -> Result<PathBuf, Ses
 fn prefixed_path(
     binary_dir: &Path,
     inherited_path: Option<OsString>,
-) -> Result<String, SessionError> {
+) -> Result<String, DomainError> {
     let inherited_entries: Vec<PathBuf> = inherited_path
         .as_deref()
         .map(|value| std::env::split_paths(value).collect())
@@ -80,23 +80,23 @@ fn prefixed_path(
     }
     entries.extend(inherited_entries);
     let joined = std::env::join_paths(&entries).map_err(|error| {
-        SessionError::Config(format!(
+        DomainError::Config(format!(
             "cannot build {PATH_ENV} with {}: {error}",
             binary_dir.display()
         ))
     })?;
     joined.into_string().map_err(|_| {
-        SessionError::Config(format!(
+        DomainError::Config(format!(
             "{PATH_ENV} containing {} is not valid UTF-8",
             binary_dir.display()
         ))
     })
 }
 
-fn path_to_string(path: &Path) -> Result<String, SessionError> {
+fn path_to_string(path: &Path) -> Result<String, DomainError> {
     path.to_str()
         .map(str::to_string)
-        .ok_or_else(|| SessionError::Config(format!("{} is not valid UTF-8", path.display())))
+        .ok_or_else(|| DomainError::Config(format!("{} is not valid UTF-8", path.display())))
 }
 
 #[cfg(test)]

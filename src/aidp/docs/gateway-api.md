@@ -167,7 +167,7 @@ The gateway resolves `aidp` once per launch, in `SessionManager::start`. The chi
 inherited `PATH` (joined with the platform separator). A session therefore runs the same `aidp` as
 the daemon, even when no `aidp` is on the user's `PATH`. If the binary cannot be found (an invalid
 user `AIDP_BIN`, or no current executable), the launch is refused before anything is queued or
-spawned: `SessionError::Config`, answered as `503 {"error": "<message naming the path and
+spawned: `DomainError::Config`, answered as `503 {"error": "<message naming the path and
 AIDP_BIN>", "code": "config"}`. This covers every launch path (`POST /api/sessions`, presets,
 automations, the ticket dispatcher, queue replay), since all go through `start()`. A binary deleted
 after launch still fails inside the session with exit 127.

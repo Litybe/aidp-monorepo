@@ -403,7 +403,7 @@ impl SessionManager {
         let one_session_per_project_gate = lock(&self.admission);
         if self.shutting_down.load(Ordering::SeqCst) {
             drop(one_session_per_project_gate);
-            return Err(crate::session_error::SessionError::ShuttingDown.into());
+            return Err(aidp_core::DomainError::ShuttingDown.into());
         }
         let read_only = permission_mode == PermissionMode::Plan;
         let (writer_keys, read_only_keys) = self.running_lane_keys();
@@ -773,10 +773,7 @@ pub(super) fn launch_project(
 ) -> anyhow::Result<crate::projects::Project> {
     if !req.project_id.trim().is_empty() {
         return projects.get(&req.project_id).ok_or_else(|| {
-            crate::session_error::SessionError::NotFound(
-                project_const::PROJECT_NOT_FOUND.to_string(),
-            )
-            .into()
+            aidp_core::DomainError::NotFound(project_const::PROJECT_NOT_FOUND.to_string()).into()
         });
     }
     let path = match &req.workspace {

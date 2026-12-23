@@ -147,7 +147,7 @@ fn run_not_found_message_reports_the_search_without_duplicating_not_found() {
     }
     let empty = run_not_found_message(&request(None, &[]), since, 0, None);
     assert!(empty.contains("ref=main") && empty.contains("latest_created_at=none"));
-    let text = IntegrationError::NotFound(empty).to_string();
+    let text = IntegrationError::not_found(empty).to_string();
     assert_eq!(text.matches("not found").count(), 1, "{text}");
 }
 

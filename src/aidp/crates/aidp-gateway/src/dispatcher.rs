@@ -19,7 +19,6 @@ use crate::models::{
 use crate::native_runs::dispatch::autonomous_env;
 use crate::projects::Projects;
 use crate::prs::TICKET_BRANCH_PREFIXES;
-use crate::session_error::SessionError;
 use crate::sessions::{
     Launch, Origin, SessionManager, StartRequest, WorktreeRefused, EVENT_SESSION_ENDED,
 };
@@ -28,6 +27,7 @@ use crate::time::{now_iso, now_ms};
 use crate::worktrees;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::DomainError;
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::pr::PrState as GhPrState;
 use aidp_tickets::budget;
@@ -2320,7 +2320,7 @@ impl Dispatcher {
                 warn!("cannot start {} under a flow: {e}", l.key);
                 return LaunchAttemptOutcome::Launched(flow_ref);
             }
-            Err(e) if e.downcast_ref::<aidp_tickets::TicketError>().is_some() => {
+            Err(e) if e.downcast_ref::<aidp_core::DomainError>().is_some() => {
                 return skipped(aidp_tickets::SkipReason::Vanished);
             }
             Err(e) => {
@@ -2524,18 +2524,18 @@ impl Dispatcher {
     ) -> anyhow::Result<AdoptResponse> {
         let (ticket, _, _) = store
             .get(key)
-            .map_err(|e| anyhow::Error::new(SessionError::NotFound(e.to_string())))?;
+            .map_err(|e| anyhow::Error::new(DomainError::NotFound(e.to_string())))?;
         let project = self.projects.get(&ticket.service).ok_or_else(|| {
-            SessionError::NotFound(format!("no project named `{}`", ticket.service))
+            DomainError::NotFound(format!("no project named `{}`", ticket.service))
         })?;
         let view =
             crate::pr_adoption::view_pr(Path::new(&project.path), reference).ok_or_else(|| {
-                SessionError::NotFound(format!("pull request `{reference}` not found"))
+                DomainError::NotFound(format!("pull request `{reference}` not found"))
             })?;
         let candidate = match crate::pr_adoption::classify_view(&view, &feature_branch(key)) {
             PrClassification::Adoptable(candidate) => candidate,
             PrClassification::ClosedUnmerged => {
-                return Err(SessionError::Conflict(format!(
+                return Err(DomainError::Conflict(format!(
                     "pull request `{reference}` is closed without being merged"
                 ))
                 .into())
@@ -2549,7 +2549,7 @@ impl Dispatcher {
                 SystemClock.now_utc(),
             ))
         })?;
-        let event = adopted.map_err(|e| SessionError::Conflict(e.to_string()))?;
+        let event = adopted.map_err(|e| DomainError::Conflict(e.to_string()))?;
         self.announce_adoption(&ticket, &event)?;
         let (_, body, _) = store.get(key)?;
         Ok(AdoptResponse { ticket, body })

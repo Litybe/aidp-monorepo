@@ -1,4 +1,5 @@
 use super::*;
+use aidp_core::DomainError;
 use aidp_testkit::TempWorkspace;
 
 const FIELD_MODE_KEY: &str = "mode";
@@ -704,29 +705,29 @@ fn reply_status_and_code(reply: Reply) -> (u16, String) {
 fn api_err_maps_every_session_error_variant_to_its_documented_status() {
     let cases: Vec<(anyhow::Error, u16, &str)> = vec![
         (
-            SessionError::NotFound("x".to_string()).into(),
+            DomainError::NotFound("x".to_string()).into(),
             404,
             "not_found",
         ),
         (
-            SessionError::Conflict("x".to_string()).into(),
+            DomainError::Conflict("x".to_string()).into(),
             409,
             "conflict",
         ),
-        (SessionError::ShuttingDown.into(), 503, "shutting_down"),
+        (DomainError::ShuttingDown.into(), 503, "shutting_down"),
         (
-            SessionError::Unauthorized("x".to_string()).into(),
+            DomainError::Unauthorized("x".to_string()).into(),
             401,
             "unauthorized",
         ),
-        (SessionError::Config("x".to_string()).into(), 503, "config"),
+        (DomainError::Config("x".to_string()).into(), 503, "config"),
         (
-            SessionError::Upstream("x".to_string()).into(),
+            DomainError::Upstream("x".to_string()).into(),
             502,
             "upstream",
         ),
         (
-            SessionError::Io(std::io::Error::other("x")).into(),
+            DomainError::Io(std::io::Error::other("x")).into(),
             500,
             "io",
         ),
@@ -742,28 +743,28 @@ fn api_err_maps_every_session_error_variant_to_its_documented_status() {
 fn api_err_maps_every_ticket_error_variant_to_its_documented_status() {
     let cases: Vec<(anyhow::Error, u16, &str)> = vec![
         (
-            TicketError::NotFound("x".to_string()).into(),
+            DomainError::NotFound("x".to_string()).into(),
             404,
             "not_found",
         ),
         (
-            TicketError::Conflict("x".to_string()).into(),
+            DomainError::Conflict("x".to_string()).into(),
             409,
             "conflict",
         ),
         (
-            TicketError::Unauthorized("x".to_string()).into(),
+            DomainError::Unauthorized("x".to_string()).into(),
             401,
             "unauthorized",
         ),
-        (TicketError::Config("x".to_string()).into(), 503, "config"),
+        (DomainError::Config("x".to_string()).into(), 503, "config"),
         (
-            TicketError::Upstream("x".to_string()).into(),
+            DomainError::Upstream("x".to_string()).into(),
             502,
             "upstream",
         ),
         (
-            TicketError::Io(std::io::Error::other("x")).into(),
+            DomainError::Io(std::io::Error::other("x")).into(),
             500,
             "io",
         ),
@@ -779,22 +780,22 @@ fn api_err_maps_every_ticket_error_variant_to_its_documented_status() {
 fn api_err_maps_every_integration_error_variant_to_its_documented_status() {
     let cases: Vec<(anyhow::Error, u16, &str)> = vec![
         (
-            IntegrationError::NotFound("x".to_string()).into(),
+            IntegrationError::not_found("x".to_string()).into(),
             404,
             "not_found",
         ),
         (
-            IntegrationError::Conflict("x".to_string()).into(),
+            IntegrationError::conflict("x".to_string()).into(),
             409,
             "conflict",
         ),
         (
-            IntegrationError::Unauthorized("x".to_string()).into(),
+            DomainError::Unauthorized("x".to_string()).into(),
             401,
             "unauthorized",
         ),
         (
-            IntegrationError::Config {
+            IntegrationError::MissingVariable {
                 var: "AIDP_JIRA_BASE",
                 remedy: "set it",
             }
@@ -803,12 +804,12 @@ fn api_err_maps_every_integration_error_variant_to_its_documented_status() {
             "config",
         ),
         (
-            IntegrationError::Upstream("x".to_string()).into(),
+            IntegrationError::upstream("x".to_string()).into(),
             502,
             "upstream",
         ),
         (
-            IntegrationError::Io(std::io::Error::other("x")).into(),
+            IntegrationError::from(std::io::Error::other("x")).into(),
             500,
             "io",
         ),
@@ -829,9 +830,8 @@ fn api_err_falls_back_to_bad_request_for_an_untyped_anyhow_error() {
 
 #[test]
 fn api_err_finds_a_typed_error_wrapped_in_context() {
-    let wrapped: anyhow::Error =
-        anyhow::Error::new(SessionError::NotFound("session x".to_string()))
-            .context("while resuming");
+    let wrapped: anyhow::Error = anyhow::Error::new(DomainError::NotFound("session x".to_string()))
+        .context("while resuming");
     let (status, code) = reply_status_and_code(api_err(wrapped));
     assert_eq!(status, 404);
     assert_eq!(code, "not_found");

@@ -106,7 +106,7 @@ and loads, with an empty body, no extra keys and an empty journal. `GET /api/tic
 `aidp ticket show --json` carry `detailPurged: true` in the ticket object (additive; absent otherwise).
 
 A purged ticket is read-only for text: any save that gives it a body or extra keys, or a status other than
-`done` / `cancelled` (reopening it), is refused with `TicketError::Conflict` ("the detail of this ticket
+`done` / `cancelled` (reopening it), is refused with `DomainError::Conflict` ("the detail of this ticket
 was purged after its retention period"; `409` over HTTP); hot field edits (labels, summary, PR link) go
 through and never recreate a cold row. Nothing un-archives it and nothing restores its text from GitHub.
 

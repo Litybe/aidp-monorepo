@@ -1,5 +1,4 @@
-/// Shared classification for the crate error types (`SessionError`, `TicketError`,
-/// `IntegrationError`) that otherwise redeclare the same variant set.
+/// What a failure means to the caller, whatever the type that carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     /// The requested resource does not exist.

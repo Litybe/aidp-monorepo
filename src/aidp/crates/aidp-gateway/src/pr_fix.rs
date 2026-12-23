@@ -43,11 +43,11 @@ use crate::models::ApiError;
 use crate::pr_fix_recipe::{load_recipe, parse_summary, render};
 use crate::pr_workspace_holder;
 use crate::prs::{ticket_key_of_branch, PrRouteError};
-use crate::session_error::SessionError;
 use crate::sessions::{Origin, StartRequest, ALLOWED_PUSH_BRANCH_ENV};
 use crate::worktrees::{self, EnsureError};
 use aidp_core::clock::SystemClock;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::DomainError;
 use aidp_integrations::branch_key::ticket_key_from_branch;
 use aidp_integrations::gh::pr_review_threads_with_handed;
 use aidp_integrations::models::pr_thread_mark::PrThreadMark;
@@ -127,7 +127,7 @@ impl PrFixGithub for GhFixGithub {
 
     fn threads(&self, repo: &str, number: u64) -> Result<Value, IntegrationError> {
         pr_review_threads_with_handed(Some(&number.to_string()), Some(repo), true, &HashSet::new())
-            .map_err(|error| IntegrationError::Upstream(error.to_string()))
+            .map_err(|error| IntegrationError::upstream(error.to_string()))
     }
 }
 
@@ -387,7 +387,7 @@ fn ensure_failure(error: EnsureError) -> PrRouteError {
 
 fn start_failure(error: anyhow::Error) -> PrRouteError {
     let status = error
-        .downcast_ref::<SessionError>()
+        .downcast_ref::<DomainError>()
         .map(|typed| ApiStatus::from(typed.kind()))
         .unwrap_or(ApiStatus::Conflict);
     failure(status, error.to_string())

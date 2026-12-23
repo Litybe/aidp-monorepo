@@ -3,6 +3,7 @@ use crate::pr::{build_status, BranchRules};
 use aidp_core::models::process::ScriptedOutput;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_core::process_runner::{ScriptedProcessRunner, SpawnedChild};
+use aidp_core::DomainError;
 use serde_json::json;
 use std::collections::VecDeque;
 use std::process::Output;
@@ -133,14 +134,20 @@ fn two_hundred_comments_cost_one_paginated_query() {
 fn missing_pull_request_is_not_found() {
     let reply = json!({"data": {"repository": {"pullRequest": null}}}).to_string();
     let error = pr_detail_with_status(&scripted(&reply), REPO, 7, status()).unwrap_err();
-    assert!(matches!(error, IntegrationError::NotFound(_)));
+    assert!(matches!(
+        error,
+        IntegrationError::Domain(DomainError::NotFound(_))
+    ));
 }
 
 #[test]
 fn malformed_slug_is_rejected_before_any_call() {
     let runner = QueuedRunner::new(Vec::new());
     let error = pr_detail_with_status(&runner, "norepo", 7, status()).unwrap_err();
-    assert!(matches!(error, IntegrationError::NotFound(_)));
+    assert!(matches!(
+        error,
+        IntegrationError::Domain(DomainError::NotFound(_))
+    ));
     assert_eq!(runner.call_count(), 0);
 }
 
@@ -152,7 +159,9 @@ fn failed_gh_call_is_upstream() {
         stderr: b"HTTP 502".to_vec(),
     });
     let error = pr_files(&runner, REPO, 7, 1, 30).unwrap_err();
-    assert!(matches!(error, IntegrationError::Upstream(message) if message == "HTTP 502"));
+    assert!(
+        matches!(error, IntegrationError::Domain(DomainError::Upstream(message)) if message == "HTTP 502")
+    );
 }
 
 #[test]
@@ -207,7 +216,10 @@ fn file_diff_is_sliced_from_the_full_diff() {
         "diff --git a/dir/b.rs b/dir/b.rs\n@@ -1 +1 @@\n-x\n+y\n"
     );
     let missing = pr_file_diff(&scripted(full), REPO, 7, "b.rs").unwrap_err();
-    assert!(matches!(missing, IntegrationError::NotFound(_)));
+    assert!(matches!(
+        missing,
+        IntegrationError::Domain(DomainError::NotFound(_))
+    ));
 }
 
 #[test]

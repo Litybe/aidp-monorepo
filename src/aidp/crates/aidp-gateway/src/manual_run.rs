@@ -7,9 +7,9 @@ use crate::models::native_error_body::NativeErrorBody;
 use crate::models::native_run_start::StartNativeRun;
 use crate::native_runs::NativeRunManager;
 use crate::projects::Project;
-use crate::session_error::SessionError;
 use crate::sessions::Origin;
 use aidp_core::pipeline;
+use aidp_core::DomainError;
 use aidp_tickets::models::track::Track;
 use aidp_tickets::store::TicketStore;
 use aidp_util::names::TEMPLATES_DIR;
@@ -55,7 +55,7 @@ pub(crate) fn check_flow(skill_root: Option<PathBuf>, flow: &str) -> anyhow::Res
     let root = skill_root.ok_or_else(|| anyhow::anyhow!("unknown flow `{flow}`: no catalogue"))?;
     match crate::catalog::PipelineCatalog::new(root).flow(flow) {
         Ok(_) => Ok(()),
-        Err(error) if error.is::<SessionError>() => {
+        Err(error) if error.is::<DomainError>() => {
             anyhow::bail!("unknown flow `{flow}`")
         }
         Err(error) => Err(error),

@@ -7,7 +7,7 @@ use crate::models::constants::sql::{
     SELECT_TICKETS, SELECT_TICKET_HOT, TICKET_HOT_COLUMNS, UPSERT_TICKET_COLD,
 };
 use crate::store::ListFilter;
-use crate::ticket_error::TicketError;
+use aidp_core::DomainError;
 use anyhow::Context;
 use rusqlite::types::Value;
 use rusqlite::{params_from_iter, Connection, OptionalExtension};
@@ -130,7 +130,7 @@ pub(crate) fn write(
     };
     let finished = matches!(ticket.status, Status::Done | Status::Cancelled);
     if purged && (!finished || !body.is_empty() || !extra.is_empty()) {
-        return Err(TicketError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
+        return Err(DomainError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
     }
     let mut values = hot_values(ticket, archived)?;
     values[ARCHIVED_COLUMN] = if finished {

@@ -68,7 +68,7 @@ fn integration(error: IntegrationError) -> PrRouteError {
 
 fn to_value(payload: impl Serialize) -> Result<Value, PrRouteError> {
     serde_json::to_value(payload)
-        .map_err(|error| integration(IntegrationError::Upstream(error.to_string())))
+        .map_err(|error| integration(IntegrationError::upstream(error.to_string())))
 }
 
 /// Parses a comment id from a route segment; anything but digits is a 400.
@@ -518,7 +518,7 @@ pub fn handle_drafts_put(
 ) -> Result<Value, PrRouteError> {
     ctx.drafts
         .put(&request.repo, request.number, request.drafts.clone())
-        .map_err(|error| integration(IntegrationError::Upstream(error.to_string())))?;
+        .map_err(|error| integration(IntegrationError::upstream(error.to_string())))?;
     to_value(request.drafts)
 }
 
@@ -600,7 +600,7 @@ pub fn handle_viewed(
     request: PrViewedRequest,
 ) -> Result<Value, PrRouteError> {
     let store_error =
-        |error: anyhow::Error| integration(IntegrationError::Upstream(error.to_string()));
+        |error: anyhow::Error| integration(IntegrationError::upstream(error.to_string()));
     if request.viewed {
         let file = find_file(ctx, &request.repo, request.number, &request.path)?;
         let sha = file

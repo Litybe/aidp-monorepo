@@ -271,7 +271,7 @@ pub fn pr_resolve_checked(
     let out = match gh(&refs, repo) {
         Ok(out) => out,
         Err(e) if is_no_pr_found(&e.to_string()) => return Ok(None),
-        Err(e) => return Err(crate::IntegrationError::Upstream(e.to_string())),
+        Err(e) => return Err(crate::IntegrationError::upstream(e.to_string())),
     };
     let v = json_of(&out);
     let Some(number) = v.get("number").and_then(|n| n.as_i64()) else {

@@ -17,7 +17,6 @@ use crate::models::native_stage_view::NativeStageView;
 use crate::models::NativeStageMachineState;
 use crate::native_run_machine::NativeRunMachine;
 use crate::native_stage_machine::NativeStageMachine;
-use crate::session_error::SessionError;
 use crate::sync::lock;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::cost::PriceTable;
@@ -27,6 +26,7 @@ use aidp_core::models::run_journal_entry::RunJournalEntry;
 use aidp_core::models::run_record::NativeColumns;
 use aidp_core::plan::{ScheduleState, TaskStatus};
 use aidp_core::run::{self, RunCost, RunState, StageStatus, StageUsage};
+use aidp_core::DomainError;
 use aidp_fsm::Machine;
 use aidp_state::StateDb;
 use serde_json::Value;
@@ -237,7 +237,7 @@ impl RunStore {
         let view = view_of(Some(&view_text), &state, run_id)?;
         if view.detail_purged {
             return Err(
-                SessionError::Conflict(format!("{DETAIL_PURGED_REFUSAL}: run {run_id}")).into(),
+                DomainError::Conflict(format!("{DETAIL_PURGED_REFUSAL}: run {run_id}")).into(),
             );
         }
         Ok(RunStore {
@@ -358,7 +358,7 @@ impl RunStore {
             let (status, effects) =
                 NativeRunMachine::advance(previous, event).map_err(|reject| {
                     tracing::warn!(code = reject.code(), run = %view.run_id, status = previous.as_str(), ?event, "run transition refused");
-                    anyhow::Error::from(SessionError::Conflict(format!(
+                    anyhow::Error::from(DomainError::Conflict(format!(
                         "{}: run {} is {}",
                         reject.code(),
                         view.run_id,

@@ -2,7 +2,7 @@ use super::*;
 use crate::ledger::{self, Event};
 use crate::model::Actor;
 use crate::model::Status;
-use crate::ticket_error::TicketError;
+use aidp_core::DomainError;
 use aidp_core::Format;
 #[path = "test_support.rs"]
 #[allow(clippy::duplicate_mod)]
@@ -215,8 +215,8 @@ fn a_purged_ticket_refuses_a_body_a_reopening_and_never_regrows_a_cold_row() {
     for refused in [body_refused, reopened] {
         let error = refused.unwrap_err();
         assert!(matches!(
-            error.downcast_ref::<TicketError>(),
-            Some(TicketError::Conflict(message)) if message.contains("purged")
+            error.downcast_ref::<DomainError>(),
+            Some(DomainError::Conflict(message)) if message.contains("purged")
         ));
     }
     assert!(store.detail_purged("LOC-1"));
@@ -264,8 +264,8 @@ fn the_cli_shows_a_purged_ticket_as_json_with_the_marker_and_refuses_its_text() 
         crate::cli::render(&store, "LOC-1"),
     ] {
         assert!(matches!(
-            refused.unwrap_err().downcast_ref::<TicketError>(),
-            Some(TicketError::Conflict(_))
+            refused.unwrap_err().downcast_ref::<DomainError>(),
+            Some(DomainError::Conflict(_))
         ));
     }
     assert_eq!(crate::cli::render(&store, "LOC-3").unwrap(), SEED_BODY);

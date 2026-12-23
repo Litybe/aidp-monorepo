@@ -146,7 +146,7 @@ impl TicketStore {
         self.database
             .read(|connection| ticket_rows::fetch(connection, key))?
             .ok_or_else(|| {
-                crate::ticket_error::TicketError::NotFound(
+                aidp_core::DomainError::NotFound(
                     crate::models::constants::messages::ticket_not_found(key),
                 )
                 .into()
@@ -307,7 +307,7 @@ impl TicketStore {
         self.database.write(|transaction| {
             let (mut ticket, mut body, mut extra) = ticket_rows::fetch(transaction, key)?
                 .ok_or_else(|| {
-                    crate::ticket_error::TicketError::NotFound(
+                    aidp_core::DomainError::NotFound(
                         crate::models::constants::messages::ticket_not_found(key),
                     )
                 })?;
