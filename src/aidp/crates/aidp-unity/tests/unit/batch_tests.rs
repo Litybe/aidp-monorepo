@@ -25,6 +25,8 @@ fn edit_mode_is_headless_and_play_mode_is_not() {
     assert!(edit.contains(&FLAG_NO_GRAPHICS.to_string()));
     assert!(!play.contains(&FLAG_NO_GRAPHICS.to_string()));
     assert_eq!(edit[0], FLAG_BATCH_MODE);
+    assert!(edit.contains(&FLAG_NO_BURST.to_string()));
+    assert!(play.contains(&FLAG_NO_BURST.to_string()));
     assert!(!edit.contains(&FLAG_TEST_FILTER.to_string()));
 }
 

@@ -5,27 +5,20 @@ using UnityEngine;
 
 namespace Aidp.Playtest
 {
-    /// <summary>Captures d'ecran (ScreenCapture) en PNG. Sans fenetre (batchmode), la capture est sautee, jamais fatale.</summary>
+    /// <summary>Captures d'ecran en PNG. Sans fenetre (batchmode), la camera principale est rendue dans une texture : l'UI en overlay n'y est pas. Jamais fatale.</summary>
     public static class ScreenshotService
     {
         /// <summary>Capture a la fin de la frame ; <paramref name="onDone"/> recoit true si le fichier existe.</summary>
         public static IEnumerator CaptureTo(string absolutePath, Action<bool> onDone, int maxWidth = PlaytestConstants.DefaultCaptureMaxWidth)
         {
             // WaitForEndOfFrame ne reprend jamais en batchmode (pas de fenetre) : le scenario resterait bloque hors de tout timeout.
-            if (Application.isBatchMode)
-            {
-                onDone?.Invoke(false);
-                yield break;
-            }
-
-            yield return new WaitForEndOfFrame();
+            if (!Application.isBatchMode)
+                yield return new WaitForEndOfFrame();
             bool ok = false;
             Texture2D texture = null;
             try
             {
-                if (Application.isBatchMode && SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
-                    throw new InvalidOperationException("no graphics device");
-                texture = ScreenCapture.CaptureScreenshotAsTexture();
+                texture = Application.isBatchMode ? RenderMainCamera() : ScreenCapture.CaptureScreenshotAsTexture();
                 if (texture != null)
                     texture = Downscale(texture, maxWidth);
                 if (texture != null)
@@ -45,6 +38,33 @@ namespace Aidp.Playtest
             }
 
             onDone?.Invoke(ok);
+        }
+
+        /// <summary>Image de la camera principale, ou null sans carte graphique (-nographics) ni camera.</summary>
+        private static Texture2D RenderMainCamera()
+        {
+            Camera camera = Camera.main;
+            if (camera == null || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                return null;
+            RenderTexture rt = RenderTexture.GetTemporary(PlaytestConstants.BatchCaptureWidth, PlaytestConstants.BatchCaptureHeight, 24);
+            RenderTexture previousTarget = camera.targetTexture;
+            RenderTexture previousActive = RenderTexture.active;
+            try
+            {
+                camera.targetTexture = rt;
+                camera.Render();
+                RenderTexture.active = rt;
+                var result = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+                result.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+                result.Apply();
+                return result;
+            }
+            finally
+            {
+                camera.targetTexture = previousTarget;
+                RenderTexture.active = previousActive;
+                RenderTexture.ReleaseTemporary(rt);
+            }
         }
 
         /// <summary>Reduit la texture a maxWidth (ratio garde, jamais agrandie) ; point si le facteur est un diviseur entier (pixel art net), sinon bilineaire. Detruit la source.</summary>

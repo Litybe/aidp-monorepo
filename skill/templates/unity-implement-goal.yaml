@@ -1,0 +1,109 @@
+version: 5
+id: unity-implement-goal
+description: >
+  Goal-first variant of `unity-implement-lite-sonnet`: same inputs, same outputs read by the flows
+  (`pr`, `branch`, `summary`), same limits. It states what to deliver and how success is judged, and
+  leaves the way to work to the agent. The change is played, filmed and reviewed by someone who did not write it
+  before the hand back, so no review pipeline follows. Never merges, never marks the PR ready.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number to implement. Empty: the demand is `prompt`." }
+  prompt: { required: false, kind: string, default: "", description: "Plain-text demand when there is no GitHub issue (a local ticket body)." }
+  track: { required: false, kind: enum, values: [standard, bug], default: standard, description: "bug: a test reproduces the bug before the fix. standard: straight to the implementation." }
+  base_branch: { required: false, kind: string, default: "", description: "Branch the ticket starts from and its PR targets, when it is not the default one. Empty: the default branch." }
+  feature: { required: false, kind: string, description: "Feature or ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: code
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: unity-issue-implementer
+    model: medium
+    provider: hermes-claude
+    effort: medium
+    scope: { mode: repo_wide }
+    policy:
+      - "The user's Unity Editor stays open and untouched: no Unity run on the main project, no computer use. `unity_lane.py` compiles, tests and plays scenarios in its own project."
+      - "Prefabs, scenes and .meta files are generated, never written by hand: `python D:/AIDP/skill/scripts/unity_batch.py --project <worktree> --method Game.Cli.Editor.CliCommands.<CreatePrefab|EditScene|BuildScene|Reimport> --arg ...`."
+      - "A test is never weakened, skipped or deleted to get a green result."
+      - "The PR stays a draft: never merge it, never mark it ready."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      prompt: "{{ inputs.prompt }}"
+      track: "{{ inputs.track }}"
+      base_branch: "{{ inputs.base_branch }}"
+      task: |
+        GOAL
+        Deliver the demand (`gh issue view <issue> --comments`, or `prompt` when there is no issue) as a
+        draft PR that can go to the player as it is.
+
+        SUCCESS
+        - In the game, each acceptance criterion behaves as the issue describes, for the player who sees it
+          and not only for the values a test reads.
+        - Each criterion has a proof that passes: an EditMode test for a rule, a scenario file
+          `Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json` for what is seen in play (format:
+          templates/recipes/unity-verify.md §3), played by `unity_lane.py verify ... --tests PlayMode --filter
+          "issue-<n>"`.
+        - Every speed, duration, distance and damage figure of the issue is measured in play by an assertion.
+        - What the change touches has no real bug left, even one that no criterion mentions.
+        - The code follows the `unity-csharp-dev` skill and looks like the code around it.
+        - On the commit you push, `python D:/AIDP/skill/scripts/unity_lane.py verify --lane <dev|bug> --source
+          <checkout> --tests EditMode` exits 0, or its only failures are listed in
+          W:/aidp-cache/unity-baseline/PixelHood/latest.json. It tests committed files only. Exit 2 is an
+          infrastructure fault: retry once, then reply `blocked: unity-lane`.
+        - Before the review, on the commit to review, these PlayMode tests pass too: those of the issue, and the
+          tests common to all enemies or to the player for what the change touches (every enemy when shared code
+          changes). The whole PlayMode suite is left to the test stage.
+        - When `track` is bug: a test that failed on the old code for the reported reason now passes. If the bug
+          cannot be reproduced, reply `blocked: no-repro`.
+
+        WHAT SHOWS ON SCREEN
+        `--film` on the PlayMode command gives, for each scenario, a GIF and a sheet of six enlarged images (`films`
+        in its JSON); `capture` steps choose the images. The PR shows the GIF of each behaviour the player sees:
+        `python D:/AIDP/skill/scripts/pr_media.py --repo <owner/repo> --pr <n> <files>` prints the lines to paste.
+        Look at three sheets at most, for what no test can tell: the drawing, its readability, an effect. Say what is
+        on each image before you conclude; "cannot tell" is not a pass. A defect a test can catch gets that test.
+
+        REVIEW
+        Someone who did not write the code reviews the change and writes the report; you never write or edit it.
+        Give them the demand, the diff, the sheets you looked at and the test results of the exact commit they read,
+        never your opinion of the result. They run no test. After a fix, the same tests pass again on the new commit
+        before the reviewer checks it. They look for
+        unmet criteria and real bugs in what the change touches, not for style. A useful review:
+        - reads the existing code the change calls or modifies, not only the diff;
+        - for each state of an enemy or of the player the change touches, follows what happens on one hit, two quick
+          hits, a dash through, the player passing behind or leaving, and death;
+        - for each effect that starts (colour, sound, speed, freeze, timer, object), finds what ends it on every exit;
+        - tries to prove wrong each criterion said to be met, before accepting it;
+        - lists the cases no test plays.
+        Fix what they find, then the same
+        reviewer checks the fixes and completes the report: two rounds at most. A defect fixed after the second round
+        gets one last check, limited to that fix, and the report is updated; what is left stays open in it.
+        Their report is review.md, in French. First line: `<!-- unity-review-summary round=<round>
+        verdict=<done|need-fix> -->`. Then the verdict, each criterion with its status and proof, each defect with
+        its `file:line`, what the player sees and whether it is fixed or open, and what could not be checked. `done`
+        means no unmet criterion and no real bug left open. Publish it unchanged on the last pushed commit: `gh api
+        repos/<owner/repo>/pulls/<pr>/reviews --method POST`, event COMMENT, `commit_id` that commit. When no such
+        reviewer is available, publish nothing, say it in the PR and hand back `review: none`.
+
+        YOUR CALL
+        Whatever the issue leaves open is yours to decide, a better solution than the one it suggests
+        included. Say what you chose and why in the PR. Report a contradiction in the issue the same way.
+
+        PULL REQUEST
+        Branch from `base_branch`, or from the default branch when it is empty; keep the current branch when it
+        is already a work branch, and update the PR when the issue already has one. The body says, in French,
+        what changes in the game, with its GIFs, the proof of each criterion, the choices you made, the result of
+        `unity_lane.py`, the defects still open, and what is left to do by hand. It ends with `Closes #<issue>`.
+
+        HAND BACK
+        - pr.json {number, url, branch, summary}
+        - result.json {"pr": <number>, "branch": "<head branch>", "summary": "<two sentences>", "track":
+          "<standard|bug>", "compile_ok": <bool>, "editmode_failed": <n>, "repro_green": <bool or null>,
+          "criteria_unmet": <n>, "spec_issues": <n>, "review": "<done|need-fix|none>"}
+        - review.md, as the reviewer wrote it (absent when `review` is none)
+        - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
+        Mirror pr, branch, criteria_unmet, spec_issues and review as signals.
+    outputs: [pr.json, result.json, knowledge-proposals.json]

@@ -2,6 +2,8 @@
 
 pub const DEFAULT_EDITOR: &str = "C:/Unity_Install/6000.6.8f1/Editor/Unity.exe";
 pub const FLAG_BATCH_MODE: &str = "-batchmode";
+/// Tests do not need Burst; its compiler server holds about 1 GB of RAM.
+pub const FLAG_NO_BURST: &str = "--burst-disable-compilation";
 pub const FLAG_NO_GRAPHICS: &str = "-nographics";
 pub const FLAG_PROJECT_PATH: &str = "-projectPath";
 pub const FLAG_RUN_TESTS: &str = "-runTests";
