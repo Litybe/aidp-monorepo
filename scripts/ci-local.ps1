@@ -10,7 +10,8 @@ $ErrorActionPreference = 'Stop'
 $Repo = 'Litybe/aidp-monorepo'
 $Name = 'pc-aidp'
 $Runner = 'D:\actions-runner-aidp'
-$Work = 'D:\gha-work-aidp'
+# On the SSD: some Studio tests time out on the hard disk that holds D:.
+$Work = 'W:\gha-work-aidp'
 $Git = (Get-ItemProperty 'HKLM:\SOFTWARE\GitForWindows').InstallPath
 # The PATH of Windows, not the one of the calling shell: cmd.exe finds nothing past 8191 characters.
 $env:PATH = "$Git\cmd;$Git\bin;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
