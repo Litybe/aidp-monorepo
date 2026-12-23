@@ -1,18 +1,15 @@
 //! The `claude` command line of a launched session, recorded and compared with a fixture.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use super::claude_argv_recorder::*;
 use crate::bus::Bus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
-use serde::{Deserialize, Serialize};
 
-const UPDATE_ENV: &str = "UPDATE_GOLDEN";
 const PIPELINE_FIXTURE: &str = "tests/fixtures/claude_argv/pipeline_session.json";
 const FREE_FIXTURE: &str = "tests/fixtures/claude_argv/free_session.json";
 const NATIVE_STAGE_FIXTURE: &str = "tests/fixtures/claude_argv/native_stage_session.json";
@@ -22,153 +19,14 @@ const RUN_DIR: &str = "run-dir";
 const VAULT_DIR: &str = "vault";
 const DEFAULT_MODE: &str = "default";
 const DENIED_SHELL_COMMAND: &str = "git push";
-const AIDP_BIN_KEY: &str = "AIDP_BIN";
-const PATH_KEY: &str = "PATH";
-const AIDP_BIN_PLACEHOLDER: &str = "<aidp-bin>";
-const PATH_PLACEHOLDER: &str = "<path>";
-const PROJECT_DIR_NAME: &str = "project";
-const PROJECT_PLACEHOLDER: &str = "<project>";
 const ENGINE_V7: &str = "v7";
-const ENGINE_PROMPT: &str = "prompt";
 const MATRIX_FIXTURE: &str = "tests/fixtures/claude_argv/launch_matrix.json";
-const AUTONOMOUS_ENV: &str = "AIDP_AUTONOMOUS";
-const ALLOWED_PUSH_BRANCH_ENV: &str = "AIDP_ALLOWED_PUSH_BRANCH";
 const RUN_ENV: &str = "AIDP_RUN";
 const MCP_CONFIGURATION_ID: &str = "matrix";
 const RESUMED_CLAUDE_ID: &str = "11111111-2222-3333-4444-555555555555";
 const FIRST_SESSION_INIT: &str = r#"{"type":"system","subtype":"init","session_id":"11111111-2222-3333-4444-555555555555","model":"opus","permissionMode":"default","tools":[]}"#;
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 const POLL: std::time::Duration = std::time::Duration::from_millis(20);
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct RecordedLaunch {
-    program: String,
-    args: Vec<String>,
-    cwd: String,
-    piped_stdin: bool,
-    piped_stdout: bool,
-    piped_stderr: bool,
-    envs: BTreeMap<String, String>,
-}
-
-struct EmptyChild {
-    stdout: Vec<u8>,
-}
-
-impl SpawnedChild for EmptyChild {
-    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
-        Some(Box::new(Cursor::new(std::mem::take(&mut self.stdout))))
-    }
-    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
-        Some(Box::new(std::io::sink()))
-    }
-    fn id(&self) -> Option<u32> {
-        None
-    }
-    fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
-    }
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(0))
-    }
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-#[derive(Default)]
-struct RecordingRunner {
-    specs: Mutex<Vec<ProcessSpec>>,
-    first_stdout: Mutex<Option<String>>,
-}
-
-impl ProcessRunner for RecordingRunner {
-    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        Err(std::io::Error::other("output is not used by sessions"))
-    }
-    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        self.specs.lock().unwrap().push(spec.clone());
-        let stdout = self.first_stdout.lock().unwrap().take().unwrap_or_default();
-        Ok(Box::new(EmptyChild {
-            stdout: stdout.into_bytes(),
-        }))
-    }
-}
-
-fn normalize(spec: &ProcessSpec) -> RecordedLaunch {
-    let cwd = spec.cwd.clone().unwrap_or_default();
-    let cwd = if cwd.ends_with(PROJECT_DIR_NAME) {
-        PROJECT_PLACEHOLDER.to_string()
-    } else {
-        cwd.to_string_lossy().to_string()
-    };
-    let current_exe = std::env::current_exe()
-        .unwrap()
-        .to_string_lossy()
-        .to_string();
-    let envs = spec
-        .envs
-        .iter()
-        .map(|(key, value)| {
-            let value = match key.as_str() {
-                AIDP_BIN_KEY => AIDP_BIN_PLACEHOLDER.to_string(),
-                PATH_KEY => PATH_PLACEHOLDER.to_string(),
-                _ if *value == current_exe => AIDP_BIN_PLACEHOLDER.to_string(),
-                _ => value.clone(),
-            };
-            (key.clone(), value)
-        })
-        .collect();
-    RecordedLaunch {
-        program: spec.program.clone(),
-        args: spec.args.clone(),
-        cwd,
-        piped_stdin: spec.piped_stdin,
-        piped_stdout: spec.piped_stdout,
-        piped_stderr: spec.piped_stderr,
-        envs,
-    }
-}
-
-fn record_launch(tag: &str, request: impl FnOnce(String) -> StartRequest) -> RecordedLaunch {
-    let current_exe = std::env::current_exe().unwrap();
-    let _env = EnvGuard::set(AIDP_BIN_KEY, current_exe.to_str().unwrap());
-    let ws = TempWorkspace::new(tag);
-    let state_dir = ws.child("state");
-    std::fs::create_dir_all(&state_dir).unwrap();
-    let project_dir = ws.child(PROJECT_DIR_NAME);
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let bus = Arc::new(Bus::new());
-    let projects = Arc::new(Projects::load(&state_dir));
-    let project = projects.add(project_dir.to_str().unwrap());
-    let runner = Arc::new(RecordingRunner::default());
-    let manager = SessionManager::load_with_runner(&state_dir, bus, projects, runner.clone());
-    match manager.start(request(project.id)).unwrap() {
-        Launch::Started(_) => {}
-        Launch::Queued(_) => panic!("expected an immediate launch"),
-    }
-    let specs = runner.specs.lock().unwrap();
-    assert_eq!(specs.len(), 1);
-    normalize(&specs[0])
-}
-
-fn assert_matches_fixture(recorded: &RecordedLaunch, fixture: &str) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
-    if std::env::var(UPDATE_ENV).is_ok() {
-        let text = serde_json::to_string_pretty(recorded).unwrap() + "\n";
-        std::fs::write(&path, text).unwrap();
-    }
-    let expected: RecordedLaunch =
-        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(&expected, recorded);
-}
-
-fn base_request(project_id: String) -> StartRequest {
-    StartRequest {
-        project_id,
-        ..StartRequest::default()
-    }
-}
 
 #[test]
 fn it_pipeline_session_command_line_is_stable() {
@@ -221,14 +79,6 @@ fn it_headless_stage_session_command_line_is_stable() {
         ..base_request(project_id)
     });
     assert_matches_fixture(&recorded, HEADLESS_STAGE_FIXTURE);
-}
-
-fn prompt_request(project_id: String) -> StartRequest {
-    StartRequest {
-        engine: Some(ENGINE_PROMPT.to_string()),
-        prompt: Some("matrix".to_string()),
-        ..base_request(project_id)
-    }
 }
 
 fn env_request(project_id: String, env: &[(&str, &str)]) -> StartRequest {
@@ -332,8 +182,6 @@ fn record_with_mcp(tag: &str, request: impl FnOnce(String) -> StartRequest) -> R
     normalize(&specs[0])
 }
 
-const PR_FIX_BRANCH: &str = "fix/pr-7";
-const DONT_ASK_MODE: &str = "dontAsk";
 const PLAN_MODE: &str = "plan";
 const OPUS_TIER: &str = "opus";
 const OPUS_MODEL: &str = "claude-opus-test";
@@ -603,21 +451,6 @@ fn it_launch_matrix_command_lines_are_stable() {
     );
     cases.insert("resume".to_string(), recorded_resume());
     cases.insert(
-        "pr_fix".to_string(),
-        record_launch("claude_argv_matrix_pr_fix", |id| StartRequest {
-            env: BTreeMap::from([
-                (AUTONOMOUS_ENV.to_string(), "1".to_string()),
-                (
-                    ALLOWED_PUSH_BRANCH_ENV.to_string(),
-                    PR_FIX_BRANCH.to_string(),
-                ),
-            ]),
-            permission_mode: Some(DONT_ASK_MODE.to_string()),
-            allowed_tools: crate::pr_fix::allowed_tools(),
-            ..prompt_request(id)
-        }),
-    );
-    cases.insert(
         "tier_with_models_override".to_string(),
         record_configured(
             "claude_argv_matrix_tier",
@@ -707,68 +540,4 @@ fn it_configured_program_and_args_launch_the_agent() {
     let specs = runner.specs.lock().unwrap();
     assert_eq!(specs[0].program, "/opt/wrapper");
     assert_eq!(specs[0].args[..2], ["--wrapped", "-p"]);
-}
-
-const HEAD_PUSH_COMMAND: &str = "git push origin fix/pr-7";
-const OTHER_PUSH_COMMAND: &str = "git push origin other";
-const BASH_RULE_OPEN: &str = "Bash(";
-const BASH_RULE_CLOSE: &str = ")";
-const RULE_WILDCARD: &str = "*";
-const ALLOWED_TOOLS_FLAG: &str = "--allowedTools";
-const FLAG_PREFIX: &str = "--";
-
-/// Whether an allow rule `Bash(<prefix>*)` or `Bash(<command>)` covers `command`.
-fn rule_permits(rule: &str, command: &str) -> bool {
-    let Some(body) = rule
-        .strip_prefix(BASH_RULE_OPEN)
-        .and_then(|rest| rest.strip_suffix(BASH_RULE_CLOSE))
-    else {
-        return false;
-    };
-    match body.strip_suffix(RULE_WILDCARD) {
-        Some(prefix) => command.starts_with(prefix),
-        None => body == command,
-    }
-}
-
-/// The rules of every `--allowedTools` group of `args`, one list per group.
-fn allowed_tool_groups(args: &[String]) -> Vec<Vec<&str>> {
-    let mut groups = Vec::new();
-    let mut remaining = args.iter().map(String::as_str);
-    while remaining.any(|argument| argument == ALLOWED_TOOLS_FLAG) {
-        let group: Vec<&str> = remaining
-            .clone()
-            .take_while(|argument| !argument.starts_with(FLAG_PREFIX))
-            .collect();
-        remaining.nth(group.len().saturating_sub(1));
-        groups.push(group);
-    }
-    groups
-}
-
-/// A PR fix launch lets the session push its head branch, in every allowed-tools group, and no other.
-#[test]
-fn it_pr_fix_allow_list_permits_the_head_branch_push_and_refuses_another_branch() {
-    let recorded = record_launch("claude_argv_pr_fix_allow", |id| StartRequest {
-        env: BTreeMap::from([
-            (AUTONOMOUS_ENV.to_string(), "1".to_string()),
-            (
-                ALLOWED_PUSH_BRANCH_ENV.to_string(),
-                PR_FIX_BRANCH.to_string(),
-            ),
-        ]),
-        permission_mode: Some(DONT_ASK_MODE.to_string()),
-        allowed_tools: crate::pr_fix::allowed_tools(),
-        ..prompt_request(id)
-    });
-    let groups = allowed_tool_groups(&recorded.args);
-    assert_eq!(groups.len(), 2, "{:?}", recorded.args);
-    for group in groups {
-        assert!(group
-            .iter()
-            .any(|rule| rule_permits(rule, HEAD_PUSH_COMMAND)));
-        assert!(!group
-            .iter()
-            .any(|rule| rule_permits(rule, OTHER_PUSH_COMMAND)));
-    }
 }

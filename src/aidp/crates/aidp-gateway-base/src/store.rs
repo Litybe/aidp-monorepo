@@ -147,7 +147,7 @@ pub fn append_jsonl<T: Serialize>(file: &Path, obj: &T) {
 }
 
 /// Message logged when a jsonl append fails.
-pub(crate) const APPEND_FAILED_MESSAGE: &str = "append_jsonl failed";
+pub const APPEND_FAILED_MESSAGE: &str = "append_jsonl failed";
 
 fn warn_append_failure(file: &Path, error: &dyn std::fmt::Display) {
     tracing::warn!(

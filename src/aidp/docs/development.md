@@ -35,7 +35,7 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #   src/ctx.rs — `Ctx`, holding the Clock/Git/ProcessRunner/IdGen ports, with the
                         #     vault resolved lazily per command;
                         #   src/commands/<verb>.rs — one value-returning function per top-level subcommand.
-                        #   aidp-tickets, aidp-gateway and aidp-integrations depend on neither clap nor print.
+                        #   aidp-tickets, aidp-gateway(-base, -sessions) and aidp-integrations depend on neither clap nor print.
                         #   Pure helpers live in aidp-core: text::levenshtein, cost::anomaly,
                         #   cost::repricing, and the typed hooks merge. The local gate forbids clap in
                         #   those libraries (§3).
@@ -48,6 +48,10 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #   message (Gemini, Antigravity, Hermes in stream-json): a `StdioDialect` each
                         #   Crates: (aidp-cli, aidp-core, aidp-integrations,
                         #   aidp-workspace-hack — feature unification, managed by cargo hakari (§4),
+                        #   aidp-gateway-base — what the layers of the gateway share: bus, ids, paths,
+                        #   file store, caches, resident loops, shared models; aidp-gateway re-exports it,
+                        #   aidp-gateway-sessions — headless agent sessions, their queue and database,
+                        #   projects, git worktrees, run states and costs; re-exported by aidp-gateway,
                         #   aidp-gateway — resident control plane: sessions, automations, HTTP+SSE,
                         #   aidp-tickets — local ticket store behind `aidp ticket` (docs/tickets.md);
                         #   no dependency on aidp-integrations,
@@ -89,7 +93,7 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #                                 Tests: co-located pure tests, plus
                         #                                 tests/run_fs.rs and tests/run_git.rs
                         #   aidp-gateway now depends on aidp-core; claude spawning lives in
-                        #   aidp-provider-claude/src/claude_runner.rs behind SessionManager::load_with_runner
+                        #   aidp-provider-claude/src/claude_runner.rs behind SessionManager::load_with_runner (aidp-gateway-sessions)
 ```
 
 ## 2. Formatting (`rustfmt.toml`)
@@ -135,14 +139,14 @@ nextest does not run doc-tests, hence the separate `cargo test --workspace --doc
 
 `tokio` must stay out of the dependency tree: `cargo tree -i tokio` must print no match.
 
-The gate also keeps `clap` out of the library crates `aidp-tickets`, `aidp-gateway` and `aidp-integrations` (only `aidp-cli` parses arguments and prints), and `aidp-flows` pure. Each command below must report no match:
+The gate also keeps `clap` out of the library crates `aidp-tickets`, `aidp-gateway`, `aidp-gateway-base`, `aidp-gateway-sessions` and `aidp-integrations` (only `aidp-cli` parses arguments and prints), and `aidp-flows` pure. Each command below must report no match:
 
 ```bash
-cargo tree -p aidp-integrations -p aidp-gateway -p aidp-tickets -i clap -e normal
+cargo tree -p aidp-integrations -p aidp-gateway -p aidp-gateway-base -p aidp-gateway-sessions -p aidp-tickets -i clap -e normal
 cargo tree -p aidp-flows -i clap -e normal
 cargo tree -p aidp-flows -i aidp-core -e normal
 cargo tree -p aidp-flows -i aidp-integrations -e normal
-grep -rn 'derive(Subcommand' crates/aidp-integrations crates/aidp-gateway crates/aidp-tickets
+grep -rn 'derive(Subcommand' crates/aidp-integrations crates/aidp-gateway crates/aidp-gateway-base crates/aidp-gateway-sessions crates/aidp-tickets
 ```
 
 `unsafe_code = "forbid"` is the workspace default for every crate.

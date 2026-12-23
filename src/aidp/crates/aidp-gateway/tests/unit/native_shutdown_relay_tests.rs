@@ -1,12 +1,21 @@
+//! A native shutdown passes on the failure of a session it could not stop, then succeeds on retry.
+
 use super::*;
-use aidp_agents::{AgentControl, AgentError, ExitReason};
+use aidp_agents::{
+    AgentControl, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities,
+    ExitReason,
+};
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use std::sync::atomic::AtomicUsize;
+use std::sync::mpsc::{channel, Sender};
 
-const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
-const TEST_NAME: &str = "session-shutdown-retry";
+const TEST_NAME: &str = "native-shutdown-relay";
 const STATE: &str = "state";
+const PROJECT: &str = "project";
+const PROVIDER_ID: &str = "failing";
+const PROMPT_ENGINE: &str = "prompt";
+const PROMPT: &str = "hold";
 const HOME: &str = "HOME";
 const USERPROFILE: &str = "USERPROFILE";
 const VAULT: &str = "AIDP_VAULT";
@@ -33,6 +42,31 @@ impl AgentControl for FailingControl {
     fn reply_permission(&self, _: &str, _: bool) -> Result<(), AgentError> {
         Err(AgentError::UnsupportedControl)
     }
+    fn send_message(&self, _: &str, _: &[aidp_agents::AgentImage]) -> Result<(), AgentError> {
+        Ok(())
+    }
+}
+
+/// Keeps every event channel open, so a launched session stays running.
+struct FailingProvider {
+    phase: Arc<AtomicUsize>,
+    events: Mutex<Vec<Sender<AgentEvent>>>,
+}
+impl AgentProvider for FailingProvider {
+    fn id(&self) -> &str {
+        PROVIDER_ID
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+    fn start(&self, _: AgentSpec) -> Result<AgentHandle, AgentError> {
+        let (sender, events) = channel();
+        lock(&self.events).push(sender);
+        let control = FailingControl {
+            phase: self.phase.clone(),
+        };
+        Ok(AgentHandle::new(events, Box::new(control)))
+    }
 }
 
 #[test]
@@ -44,38 +78,40 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
         (VAULT, Some(OFF)),
     ]);
     let state = workspace.child(STATE);
+    let project_dir = workspace.child(PROJECT);
+    std::fs::create_dir_all(&project_dir).unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(&state));
+    let project = projects.add(project_dir.to_str().unwrap());
+    let phase = Arc::new(AtomicUsize::new(0));
     let manager = SessionManager::load_with_runner(
         &state,
         bus.clone(),
         projects.clone(),
         Arc::new(ScriptedProcessRunner::new()),
-    );
-    let mut record: SessionRecord = serde_json::from_str(RECORD).unwrap();
-    record.cwd = workspace.path().display().to_string();
-    let id = record.id.clone();
-    lock(&manager.index).insert(id.clone(), Arc::new(record));
-    let phase = Arc::new(AtomicUsize::new(0));
-    let live = Arc::new(Live {
-        handle: Mutex::new(Some(Arc::new(FailingControl {
+    )
+    .with_provider(
+        PROVIDER_ID,
+        Arc::new(FailingProvider {
             phase: phase.clone(),
-        }))),
-        events: Mutex::new(crate::models::EventWindow::default()),
-        log: Mutex::new(crate::models::event_log::EventLog::new(
-            std::path::PathBuf::new(),
-        )),
-        last_turn_error: AtomicBool::new(false),
-        provider_error: Mutex::new(None),
-        workflow_runs: Mutex::new(HashSet::new()),
-        workflow_stop: Arc::new(AtomicBool::new(false)),
-        image_paths: Default::default(),
-        message_text: Default::default(),
-        permission_requests: Mutex::new(std::collections::VecDeque::new()),
-    });
-    lock(&manager.live).insert(id.clone(), live.clone());
-    let native = crate::native_runs::NativeRunManager::new(
-        crate::native_runs::NativeDeps::new(
+            events: Mutex::default(),
+        }),
+    );
+    let crate::sessions::Launch::Started(record) = manager
+        .start(crate::sessions::StartRequest {
+            project_id: project.id,
+            engine: Some(PROMPT_ENGINE.to_string()),
+            prompt: Some(PROMPT.to_string()),
+            provider: Some(PROVIDER_ID.to_string()),
+            ..Default::default()
+        })
+        .unwrap()
+    else {
+        panic!("expected an immediate launch");
+    };
+    let id = record.id.clone();
+    let native = NativeRunManager::new(
+        NativeDeps::new(
             manager.clone(),
             projects,
             bus,
@@ -93,12 +129,16 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
             .unwrap_err()
             .to_string()
             .contains(message));
-        assert_eq!(manager.get(&id).unwrap().status, SessionStatus::Running);
-        assert!(lock(&live.handle).is_some());
-        assert!(lock(&manager.live).contains_key(&id));
+        assert_eq!(
+            manager.get(&id).unwrap().status,
+            crate::models::enums::SessionStatus::Running
+        );
     }
     phase.store(2, Ordering::SeqCst);
     native.try_shutdown().unwrap();
-    assert_eq!(manager.get(&id).unwrap().status, SessionStatus::Orphaned);
+    assert_eq!(
+        manager.get(&id).unwrap().status,
+        crate::models::enums::SessionStatus::Orphaned
+    );
     native.try_shutdown().unwrap();
 }

@@ -845,3 +845,11 @@ pub fn handle_fix(app: &App, request: PrFixRequest) -> Result<Value, PrRouteErro
 #[cfg(test)]
 #[path = "../tests/unit/pr_fix_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../aidp-gateway-sessions/tests/unit/claude_argv_recorder.rs"]
+mod claude_argv_recorder;
+
+#[cfg(test)]
+#[path = "../tests/unit/claude_argv_pr_fix_tests.rs"]
+mod claude_argv_pr_fix_tests;
