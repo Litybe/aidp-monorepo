@@ -573,3 +573,32 @@ fn list_runs_serves_runs_recorded_after_the_first_read() {
     eng.handle_webhook(&a.id, json!({})).unwrap();
     assert_eq!(eng.list_runs(Some(&a.id), 10).len(), 1);
 }
+
+/// A finished check suite carries what the Studio notification shows; a started one is not relevant.
+#[test]
+fn a_check_suite_delivery_is_mirrored_on_the_bus() {
+    let (engine, _workspace) = engine("github-check-suite");
+    for (action, relevant) in [("completed", true), ("requested", false)] {
+        let events = engine.bus.subscribe();
+        engine.handle_github(
+            "check_suite",
+            &json!({
+                "action": action,
+                "repository": { "name": "widgets", "full_name": "acme/widgets" },
+                "check_suite": {
+                    "conclusion": "failure",
+                    "app": { "name": "GitHub Actions" },
+                    "pull_requests": [{ "number": 42 }],
+                },
+            }),
+        );
+        let event = events.recv().unwrap();
+        assert_eq!(event["type"], "github.check_suite");
+        let data = &event["data"];
+        assert_eq!(data["relevant"], relevant);
+        assert_eq!(data["conclusion"], "failure");
+        assert_eq!(data["pr"], 42);
+        assert_eq!(data["title"], "GitHub Actions");
+        assert_eq!(data["repo"], "acme/widgets");
+    }
+}

@@ -19,6 +19,7 @@ const EVENT_HEADER: &str = "X-GitHub-Event";
 const SIGNATURE_HEADER: &str = "X-Hub-Signature-256";
 const EVENT_CHECK_RUN: &str = "check_run";
 const PR_STATUS_EVENT: &str = "pr.status";
+const GITHUB_CHECK_RUN_EVENT: &str = "github.check_run";
 const UNKNOWN_AUTOMATION: &str = "no-such-automation";
 const REPO: &str = "acme/widgets";
 const PR_NUMBER: u64 = 42;
@@ -203,6 +204,11 @@ fn it_signed_webhook_for_unknown_automation_still_invalidates() {
         .iter()
         .any(|event| event["type"] == PR_STATUS_EVENT && event["data"]["number"] == PR_NUMBER);
     assert!(emitted, "no pr.status event in {events}");
+    let mirrored =
+        events.as_array().unwrap().iter().any(|event| {
+            event["type"] == GITHUB_CHECK_RUN_EVENT && event["data"]["pr"] == PR_NUMBER
+        });
+    assert!(mirrored, "no {GITHUB_CHECK_RUN_EVENT} event in {events}");
     handle.stop();
 }
 

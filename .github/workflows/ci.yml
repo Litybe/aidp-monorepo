@@ -2,8 +2,11 @@ name: ci
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  # Not on push: the pull request just tested the same code. The weekly run on main keeps the Rust
+  # cache every pull request restores.
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,13 +18,14 @@ env:
 
 jobs:
   changes:
+    if: vars.CI_LOCAL != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      rust: ${{ steps.f.outputs.rust }}
-      studio: ${{ steps.f.outputs.studio }}
+      rust: ${{ github.event_name != 'pull_request' || steps.f.outputs.rust }}
+      studio: ${{ github.event_name != 'pull_request' || steps.f.outputs.studio }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
@@ -152,3 +156,52 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
+
+  # The whole CI on the owner's PC when the GitHub minutes are used up: `scripts/ci-local.ps1 on`.
+  # Every other job is then skipped. It runs on Windows, so an error only Linux shows goes unseen.
+  local:
+    if: vars.CI_LOCAL == 'true' && github.event_name == 'pull_request'
+    runs-on: [self-hosted, aidp]
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Keeps the ignored files, `target/` first: a cold build takes much longer.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          clean: false
+      - run: git clean -ffd
+      - id: f
+        run: |
+          git diff --quiet HEAD^1 HEAD -- src/aidp .github/workflows/ci.yml || echo "rust=true" >> "$GITHUB_OUTPUT"
+          git diff --quiet HEAD^1 HEAD -- src/aidp-studio .github/workflows/ci.yml || echo "studio=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npx --yes jscpd@4.0.5 src
+      - name: studio
+        if: steps.f.outputs.studio == 'true'
+        working-directory: src/aidp-studio
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm run build
+          npm test
+      - name: rust
+        if: steps.f.outputs.rust == 'true'
+        working-directory: src/aidp
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo nextest run --workspace -P ci
+          cargo test --workspace --doc
+          cargo hakari verify
+          cargo deny check
+          cargo build -p aidp-cli
+          # Like a GitHub machine: without the skills installed on this PC, which it would check against.
+          HOME="$RUNNER_TEMP" USERPROFILE="$RUNNER_TEMP" target/debug/aidp validate --all

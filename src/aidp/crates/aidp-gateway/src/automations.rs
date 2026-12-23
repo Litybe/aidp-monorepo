@@ -1471,7 +1471,7 @@ impl AutomationEngine {
     }
 
     /// Handles a GitHub webhook delivery: emits `github.<event>` on the bus.
-    pub fn handle_github(&self, event: &str, payload: &Value) -> Value {
+    pub fn handle_github(&self, event: &str, payload: &Value) {
         let s = |v: Option<&Value>| v.and_then(|x| x.as_str()).map(|x| x.to_string());
         let repo = s(payload.pointer("/repository/name")).unwrap_or_default();
         let full = s(payload.pointer("/repository/full_name")).unwrap_or_else(|| repo.clone());
@@ -1480,13 +1480,16 @@ impl AutomationEngine {
             .pointer("/pull_request/number")
             .or_else(|| payload.pointer("/issue/number"))
             .or_else(|| payload.pointer("/check_run/pull_requests/0/number"))
+            .or_else(|| payload.pointer("/check_suite/pull_requests/0/number"))
             .or_else(|| payload.pointer("/workflow_run/pull_requests/0/number"))
             .and_then(|v| v.as_u64());
         let title = s(payload
             .pointer("/pull_request/title")
             .or_else(|| payload.pointer("/issue/title"))
             .or_else(|| payload.pointer("/workflow_run/name"))
-            .or_else(|| payload.pointer("/check_run/name")));
+            .or_else(|| payload.pointer("/check_run/name"))
+            .or_else(|| payload.pointer("/check_suite/app/name"))
+            .or_else(|| payload.get("context")));
         let conclusion = s(payload
             .pointer("/check_run/conclusion")
             .or_else(|| payload.pointer("/check_suite/conclusion"))
@@ -1522,8 +1525,7 @@ impl AutomationEngine {
             "relevant": relevant,
         });
         self.bus
-            .emit(&format!("{GITHUB_EVENT_PREFIX}{event}"), data.clone());
-        data
+            .emit(&format!("{GITHUB_EVENT_PREFIX}{event}"), data);
     }
 }
 
