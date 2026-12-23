@@ -163,6 +163,8 @@ jobs:
     if: vars.CI_LOCAL == 'true' && github.event_name == 'pull_request'
     runs-on: [self-hosted, aidp]
     timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: 0
     defaults:
       run:
         shell: bash
