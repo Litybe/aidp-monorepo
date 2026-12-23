@@ -37,6 +37,30 @@ const RULE_PROVIDER_ISOLATION: &str = "provider-isolation";
 const RULE_PROVIDER_LITERALS: &str = "provider-literals";
 const RULE_AGENTS_LEAF: &str = "agents-leaf";
 const RULE_HTTP_ROUTES: &str = "http-routes";
+const RULE_PROCESS_LAUNCH: &str = "process-launch";
+
+const PROCESS_LAUNCH_CALL: &str = "Command::new(";
+/// Sources that build a process themselves; the others go through `bounded_process`, `tool_client` or
+/// `process_runner`. This list only shrinks.
+const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
+    "crates/aidp-cli/src/commands/memory_hook.rs",
+    "crates/aidp-cli/src/commands/shared.rs",
+    "crates/aidp-core/src/process_runner.rs",
+    "crates/aidp-gateway/src/health.rs",
+    "crates/aidp-gateway/src/hermes_cron.rs",
+    "crates/aidp-gateway/src/model_update.rs",
+    "crates/aidp-gateway/src/update_source.rs",
+    "crates/aidp-integrations/src/gh.rs",
+    "crates/aidp-provider-antigravity/src/antigravity_usage.rs",
+    "crates/aidp-provider-claude/src/claude_runner.rs",
+    "crates/aidp-provider-hermes/src/hermes_catalog.rs",
+    "crates/aidp-provider-hermes/src/hermes_usage.rs",
+    "crates/aidp-provider-stdio/src/streams.rs",
+    "crates/aidp-unity/src/batch.rs",
+    "crates/aidp-unity/src/focus.rs",
+    "crates/aidp-unity/src/ready.rs",
+    "crates/aidp-unity/src/status.rs",
+];
 
 const HTTP_ROUTER: &str = "crates/aidp-gateway/src/http.rs";
 const HTTP_ROUTE_PATTERN: &str = r"Method::(?:Get|Post|Put|Delete|Patch),";
@@ -532,6 +556,32 @@ fn http_routes_rule(sources: &[SourceFile], expected: usize) -> Vec<String> {
         .collect()
 }
 
+/// Only the sources of `allowed` build a process, and each of them still does.
+fn process_launch_rule(sources: &[SourceFile], allowed: &[&str]) -> Vec<String> {
+    let launchers: Vec<String> = sources
+        .iter()
+        .filter(|source| is_production_source(source) && !under(source, "crates/aidp-testkit"))
+        .filter(|source| {
+            production_slice(&source.content).lines().any(|line| {
+                !line.trim_start().starts_with("//") && line.contains(PROCESS_LAUNCH_CALL)
+            })
+        })
+        .map(|source| source.relative.to_string_lossy().replace('\\', "/"))
+        .collect();
+    let added = launchers
+        .iter()
+        .filter(|path| !allowed.contains(&path.as_str()))
+        .map(|path| format!("{path}: launch through bounded_process or tool_client"));
+    let gone = allowed
+        .iter()
+        .filter(|path| !launchers.iter().any(|launcher| launcher == *path))
+        .map(|path| format!("{path}: remove it from PROCESS_LAUNCH_ALLOWLIST"));
+    added
+        .chain(gone)
+        .map(|detail| violation_line(RULE_PROCESS_LAUNCH, detail))
+        .collect()
+}
+
 #[test]
 fn repository_sources_respect_every_gate() {
     let root = workspace_root();
@@ -552,6 +602,7 @@ fn repository_sources_respect_every_gate() {
         &fs::read_to_string(root.join(AGENTS_MANIFEST)).unwrap_or_default(),
     ));
     violations.extend(http_routes_rule(&sources, HTTP_ROUTER_ROUTES));
+    violations.extend(process_launch_rule(&sources, PROCESS_LAUNCH_ALLOWLIST));
     assert!(
         violations.is_empty(),
         "repository source gates failed:\n{}",
@@ -724,6 +775,18 @@ fn http_routes_rule_accepts_only_the_recorded_count() {
     assert!(http_routes_rule(&router, 2).is_empty());
     assert!(http_routes_rule(&router, 1)[0].contains("module of its domain"));
     assert!(http_routes_rule(&router, 3)[0].contains("lower HTTP_ROUTER_ROUTES"));
+}
+
+#[test]
+fn process_launch_rule_reports_a_new_launcher_and_a_stale_exception() {
+    let known = "crates/aidp-core/src/known.rs";
+    let sources = [
+        fake(known, "fn a() { Command::new(PROGRAM); }"),
+        fake("crates/aidp-core/src/doc.rs", "/// `Command::new(\"x\")`"),
+    ];
+    assert!(process_launch_rule(&sources, &[known]).is_empty());
+    assert_eq!(process_launch_rule(&sources, &[]).len(), 1);
+    assert_eq!(process_launch_rule(&sources[1..], &[known]).len(), 1);
 }
 
 #[test]
