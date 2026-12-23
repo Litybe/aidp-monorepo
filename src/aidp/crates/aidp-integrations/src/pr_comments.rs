@@ -29,7 +29,7 @@ pub fn is_bot(author: &str, bot_authors: &[String]) -> bool {
 
 fn parse_raw(text: &str) -> Result<Vec<RawComment>, IntegrationError> {
     let pages: Vec<Vec<RawComment>> = serde_json::from_str(text)
-        .map_err(|error| IntegrationError::Upstream(error.to_string()))?;
+        .map_err(|error| IntegrationError::upstream(error.to_string()))?;
     Ok(pages.into_iter().flatten().collect())
 }
 
@@ -90,7 +90,7 @@ fn pr_path(slug: &str, resource: &str, number: u64, leaf: &str) -> String {
 
 fn fetch(path: &str) -> Result<String, IntegrationError> {
     gh(&[GH_API, PAGINATE_FLAG, SLURP_FLAG, path], None)
-        .map_err(|error| IntegrationError::Upstream(error.to_string()))
+        .map_err(|error| IntegrationError::upstream(error.to_string()))
 }
 
 /// Reads the PR's conversation comments and non-empty review bodies, split into points.
@@ -100,7 +100,7 @@ pub fn pr_comments(
     bot_authors: &[String],
 ) -> Result<Vec<GlobalComment>, IntegrationError> {
     let slug =
-        repo_slug(repo).ok_or_else(|| IntegrationError::NotFound(NO_REPOSITORY.to_string()))?;
+        repo_slug(repo).ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))?;
     let conversation = fetch(&pr_path(&slug, ISSUES_SEGMENT, number, COMMENTS_SEGMENT))?;
     let reviews = fetch(&pr_path(&slug, PULLS_SEGMENT, number, REVIEWS_SEGMENT))?;
     parse_comments(&conversation, &reviews, bot_authors)

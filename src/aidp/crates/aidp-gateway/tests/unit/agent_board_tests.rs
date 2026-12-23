@@ -5,6 +5,7 @@ use crate::models::constants::agent_jobs::{
 };
 use crate::native_runs::agent_job_builder::fixture::{sample_job, RUN_ID, VALID_REPLY};
 use crate::native_runs::reply::REPLY_FILE;
+use aidp_core::DomainError;
 
 const LABEL: &str = "implement";
 const OTHER_LABEL: &str = "implement#T2";
@@ -47,8 +48,8 @@ fn result(token: &str, outcome: &str, reason: Option<&str>) -> AgentJobResult {
     }
 }
 
-fn session_error(error: &anyhow::Error) -> &SessionError {
-    error.downcast_ref::<SessionError>().unwrap()
+fn session_error(error: &anyhow::Error) -> &DomainError {
+    error.downcast_ref::<DomainError>().unwrap()
 }
 
 fn write_reply(dir: &Path, text: &str) {
@@ -118,7 +119,7 @@ fn a_second_claim_with_a_live_lease_conflicts() {
             NOW + SECOND,
         )
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
 }
 
 #[test]
@@ -128,7 +129,7 @@ fn claiming_an_unknown_job_is_not_found() {
     let error = board
         .claim(&job_id_of(RUN_ID, 99), &AgentClaimRequest::default(), NOW)
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::NotFound(_)));
+    assert!(matches!(session_error(&error), DomainError::NotFound(_)));
 }
 
 #[test]
@@ -145,7 +146,7 @@ fn a_heartbeat_renews_the_lease_and_refuses_a_wrong_token() {
     let error = board
         .heartbeat(&published.job_id, "other", NOW + 31 * SECOND)
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
 }
 
 #[test]
@@ -162,7 +163,7 @@ fn an_expired_lease_returns_the_job_resumed_with_the_resume_note() {
     let stale = board
         .heartbeat(&published.job_id, &first.claim_token, expiry)
         .unwrap_err();
-    assert!(matches!(session_error(&stale), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&stale), DomainError::Conflict(_)));
     let second = claim(&board, &published.job_id, expiry);
     assert!(second.resumed);
     assert_ne!(second.claim_token, first.claim_token);
@@ -336,7 +337,7 @@ fn the_same_result_posted_twice_is_a_duplicate_and_another_one_conflicts() {
     let error = board
         .deliver(&published.job_id, &different, NOW)
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
 }
 
 #[test]
@@ -352,7 +353,7 @@ fn a_result_with_a_wrong_token_conflicts() {
             NOW,
         )
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
 }
 
 #[test]
@@ -368,7 +369,7 @@ fn an_unknown_outcome_is_refused() {
             NOW,
         )
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Config(_)));
+    assert!(matches!(session_error(&error), DomainError::Config(_)));
 }
 
 #[test]
@@ -414,7 +415,7 @@ fn cancelling_closes_open_jobs_and_ignores_late_results() {
     let error = board
         .claim(&pending.job_id, &AgentClaimRequest::default(), NOW)
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
     assert!(board.summaries(NOW).unwrap().is_empty());
 }
 
@@ -486,7 +487,7 @@ fn a_cancelled_job_ignores_a_result_only_for_the_token_holder() {
             NOW,
         )
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
     let ignored = board
         .deliver(
             &published.job_id,
@@ -514,12 +515,12 @@ fn a_host_that_lost_its_lease_cannot_heartbeat_or_deliver_before_the_sweep() {
         .unwrap_err();
     assert!(matches!(
         session_error(&delivered),
-        SessionError::Conflict(_)
+        DomainError::Conflict(_)
     ));
     let beat = board
         .heartbeat(&published.job_id, &claimed.claim_token, late)
         .unwrap_err();
-    assert!(matches!(session_error(&beat), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&beat), DomainError::Conflict(_)));
     let record = board.record(&published.job_id).unwrap();
     assert_eq!(record.state, AgentJobState::Pending);
     assert!(record.resumed);
@@ -562,7 +563,7 @@ fn the_old_host_cannot_deliver_once_a_new_host_claimed_the_resumed_job() {
             expiry,
         )
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
     assert!(board
         .heartbeat(&published.job_id, &first.claim_token, expiry)
         .is_err());
@@ -597,7 +598,7 @@ fn a_failed_job_refuses_a_late_result_from_its_old_host() {
             NOW + 2 * lease,
         )
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
 }
 
 #[test]
@@ -609,7 +610,7 @@ fn a_pending_job_unclaimed_cannot_be_delivered_and_a_cancel_after_done_changes_n
     let error = board
         .deliver(&published.job_id, &result("", OUTCOME_COMPLETED, None), NOW)
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
     let claimed = claim(&board, &published.job_id, NOW);
     board
         .deliver(
@@ -690,7 +691,7 @@ fn cancelling_a_job_whose_claim_expired_and_a_claim_after_cancel_both_conflict()
     let error = board
         .claim(&published.job_id, &AgentClaimRequest::default(), NOW)
         .unwrap_err();
-    assert!(matches!(session_error(&error), SessionError::Conflict(_)));
+    assert!(matches!(session_error(&error), DomainError::Conflict(_)));
     assert!(!board.has_claimed());
     assert!(!board.sweep(NOW + 2 * CLAIM_TIMEOUT_MS).unwrap());
 }

@@ -11,7 +11,7 @@ use crate::models::agent_job_result::AgentJobResult;
 use crate::models::agent_job_summary::AgentJobSummary;
 use crate::models::enums::agent_job_kind::AgentJobKind;
 use crate::native_runs::agent_job_builder::fixture::{sample_job, RUN_ID as FIXTURE_RUN_ID};
-use crate::session_error::SessionError;
+use aidp_core::DomainError;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -109,7 +109,7 @@ impl SessionPort for AgentSessions {
     ) -> anyhow::Result<AgentClaim> {
         let mut claimed = self.claimed.lock().unwrap();
         if *claimed {
-            return Err(SessionError::Conflict("already claimed".to_string()).into());
+            return Err(DomainError::Conflict("already claimed".to_string()).into());
         }
         *claimed = true;
         self.record(&format!("claim {job_id}"));

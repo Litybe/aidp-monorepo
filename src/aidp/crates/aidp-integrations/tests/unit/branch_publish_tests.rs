@@ -1,4 +1,5 @@
 use super::*;
+use aidp_core::DomainError;
 use aidp_testkit::TempWorkspace;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -291,7 +292,7 @@ fn publish_with(tools: &FakeTools, expected: Option<&str>) -> anyhow::Result<Flo
 fn is_conflict(error: &anyhow::Error) -> bool {
     matches!(
         error.downcast_ref::<IntegrationError>(),
-        Some(IntegrationError::Conflict(_))
+        Some(IntegrationError::Domain(DomainError::Conflict(_)))
     )
 }
 
@@ -567,7 +568,7 @@ fn a_graphql_error_is_an_upstream_failure() {
     assert!(
         matches!(
             error.downcast_ref::<IntegrationError>(),
-            Some(IntegrationError::Upstream(_))
+            Some(IntegrationError::Domain(DomainError::Upstream(_)))
         ),
         "{error}"
     );

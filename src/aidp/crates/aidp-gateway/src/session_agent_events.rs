@@ -791,10 +791,8 @@ pub(super) fn agent_answers(questions: &Value, replies: &Value) -> Vec<AgentAnsw
 
 pub(super) fn session_error(error: AgentError) -> anyhow::Error {
     match error {
-        AgentError::NotFound(message) => {
-            crate::session_error::SessionError::NotFound(message).into()
-        }
-        AgentError::Config(message) => crate::session_error::SessionError::Config(message).into(),
+        AgentError::NotFound(message) => aidp_core::DomainError::NotFound(message).into(),
+        AgentError::Config(message) => aidp_core::DomainError::Config(message).into(),
         other => other.into(),
     }
 }

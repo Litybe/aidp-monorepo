@@ -998,7 +998,7 @@ pub fn build_status(
 
 fn split_slug(repo: &str) -> Result<(&str, &str), IntegrationError> {
     repo.split_once('/').ok_or_else(|| {
-        IntegrationError::NotFound(format!("{} {repo}", gh_args::NO_REPOSITORY_MESSAGE))
+        IntegrationError::not_found(format!("{} {repo}", gh_args::NO_REPOSITORY_MESSAGE))
     })
 }
 
@@ -1025,11 +1025,11 @@ fn fetch_graphql(repo: &str, number: u64) -> Result<Value, IntegrationError> {
             &number_arg,
         ],
     )
-    .map_err(|error| IntegrationError::Upstream(error.to_string()))?;
+    .map_err(|error| IntegrationError::upstream(error.to_string()))?;
     let parsed: Value = serde_json::from_str(&body)
-        .map_err(|error| IntegrationError::Upstream(error.to_string()))?;
+        .map_err(|error| IntegrationError::upstream(error.to_string()))?;
     merge_graphql_pages(parsed)
-        .ok_or_else(|| IntegrationError::Upstream(gh_args::MISSING_PR_PAYLOAD.to_string()))
+        .ok_or_else(|| IntegrationError::upstream(gh_args::MISSING_PR_PAYLOAD.to_string()))
 }
 
 /// Combines paginated GraphQL review threads while retaining the first page's PR facts.
@@ -1086,7 +1086,7 @@ pub fn pr_status_with_rules(
         .and_then(|repository| repository.get(wire::PULL_REQUEST))
         .filter(|value| !value.is_null())
         .ok_or_else(|| {
-            IntegrationError::NotFound(format!("{} #{number}", gh_args::NO_PR_MESSAGE))
+            IntegrationError::not_found(format!("{} #{number}", gh_args::NO_PR_MESSAGE))
         })?;
     let state: PrState = lowercase_or_default(pr, wire::STATE);
     let base = text(pr, wire::BASE_REF_NAME).unwrap_or_default();
@@ -1097,7 +1097,7 @@ pub fn pr_status_with_rules(
     let branch_rules = rules(repo, &base);
     let read_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     build_status(repo, &data, behind_by, branch_rules, read_at)
-        .ok_or_else(|| IntegrationError::Upstream(gh_args::MISSING_PR_PAYLOAD.to_string()))
+        .ok_or_else(|| IntegrationError::upstream(gh_args::MISSING_PR_PAYLOAD.to_string()))
 }
 
 /// Reads a PR's status. `repo` and `number` default to the current checkout
@@ -1113,10 +1113,10 @@ pub fn pr_status(
             Some(value) => value,
             None => pr_resolve_checked(number_text.as_deref(), repo)?
                 .and_then(|pr| pr.get(wire::NUMBER).and_then(Value::as_u64))
-                .ok_or_else(|| IntegrationError::NotFound(gh_args::NO_PR_MESSAGE.to_string()))?,
+                .ok_or_else(|| IntegrationError::not_found(gh_args::NO_PR_MESSAGE.to_string()))?,
         };
         let slug = repo_slug(repo).ok_or_else(|| {
-            IntegrationError::NotFound(gh_args::NO_REPOSITORY_MESSAGE.to_string())
+            IntegrationError::not_found(gh_args::NO_REPOSITORY_MESSAGE.to_string())
         })?;
         pr_status_with_rules(&slug, resolved_number, &fetch_branch_rules)
     };

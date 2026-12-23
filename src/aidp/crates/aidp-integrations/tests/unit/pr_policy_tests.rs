@@ -1,4 +1,5 @@
 use super::*;
+use aidp_core::DomainError;
 
 const PULL_REQUEST: &str = include_str!("fixtures/pr_policy/pull_request.json");
 const FILES: &str = include_str!("fixtures/pr_policy/files.jsonl");
@@ -38,7 +39,7 @@ fn a_listing_too_large_to_evaluate_is_refused() {
     let listing = "{\"path\":\"a\",\"status\":\"modified\"}\n".repeat(MAX_FILES);
     assert!(matches!(
         changed_files(&listing),
-        Err(IntegrationError::Conflict(message)) if message == TOO_MANY_FILES
+        Err(IntegrationError::Domain(DomainError::Conflict(message))) if message == TOO_MANY_FILES
     ));
 }
 
@@ -76,7 +77,7 @@ fn more_commits_than_one_page_are_refused() {
     payload["commits"]["totalCount"] = Value::from(MAX_COMMITS + 1);
     assert!(matches!(
         facts_of(&payload, Vec::new()),
-        Err(IntegrationError::Conflict(message)) if message == TOO_MANY_COMMITS
+        Err(IntegrationError::Domain(DomainError::Conflict(message))) if message == TOO_MANY_COMMITS
     ));
     payload["commits"] = Value::Null;
     assert!(facts_of(&payload, Vec::new()).is_err());

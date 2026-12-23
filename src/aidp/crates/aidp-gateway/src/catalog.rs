@@ -9,10 +9,10 @@ use crate::models::constants::catalog::*;
 use crate::models::native_error_body::NativeErrorBody;
 pub use crate::models::pipeline_catalog::PipelineCatalog;
 use crate::models::{ApiError, FlowReply};
-use crate::session_error::SessionError;
 use crate::swr_cache::SwrCache;
 use aidp_core::pipeline::{self, Pipeline, MAX_PIPELINE_BYTES};
 use aidp_core::settings::current;
+use aidp_core::DomainError;
 use aidp_flows::FlowDef;
 use serde::Serialize;
 use serde_json::Value;
@@ -56,7 +56,7 @@ impl PipelineCatalog {
                 return Ok(path);
             }
         }
-        Err(SessionError::NotFound(id.to_string()).into())
+        Err(DomainError::NotFound(id.to_string()).into())
     }
 
     fn contained(&self, path: &Path) -> anyhow::Result<()> {
@@ -138,10 +138,10 @@ impl PipelineCatalog {
         let existing = self.file(id, false);
         let path = if create {
             if existing.is_ok() {
-                return Err(SessionError::Conflict(id.to_string()).into());
+                return Err(DomainError::Conflict(id.to_string()).into());
             }
             if let Err(error) = existing {
-                if !error.is::<SessionError>() {
+                if !error.is::<DomainError>() {
                     return Err(error);
                 }
             }
@@ -298,7 +298,7 @@ pub fn handle(
             [TEMPLATES] | [TEMPLATES, _] | [FLOWS] | [FLOWS, _]
         );
     let result = skill_root
-        .ok_or_else(|| SessionError::Config(SKILL_UNAVAILABLE.to_string()).into())
+        .ok_or_else(|| DomainError::Config(SKILL_UNAVAILABLE.to_string()).into())
         .and_then(|root| {
             if !cacheable {
                 let answer = dispatch(&PipelineCatalog::new(root), method, &segments, body);
@@ -317,7 +317,7 @@ pub fn handle(
                         &segments,
                         &Value::Null,
                     )?
-                    .ok_or_else(|| SessionError::NotFound(missing).into())
+                    .ok_or_else(|| DomainError::NotFound(missing).into())
                 })
                 .map(Some)
         });

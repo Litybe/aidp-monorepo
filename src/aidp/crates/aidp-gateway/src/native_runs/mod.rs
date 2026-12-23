@@ -43,7 +43,6 @@ use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::models::unsettled_runs::UnsettledRuns;
 use crate::pr_workspace_holder;
 use crate::projects::Projects;
-use crate::session_error::SessionError;
 use crate::sessions::SessionManager;
 use crate::sync::lock;
 use crate::threads;
@@ -59,6 +58,7 @@ use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::usage_reader::NoUsage;
 use aidp_core::vault::Vault;
+use aidp_core::DomainError;
 use aidp_util::names::TEMPLATES_DIR;
 use exec_loop::{run_lock_key, RunExec};
 use state::{RunControl, RunStore};
@@ -308,11 +308,11 @@ fn view_of(record: &RunSummary) -> Option<NativeRunView> {
 }
 
 fn not_found(message: String) -> anyhow::Error {
-    SessionError::NotFound(message).into()
+    DomainError::NotFound(message).into()
 }
 
 fn conflict(message: String) -> anyhow::Error {
-    SessionError::Conflict(message).into()
+    DomainError::Conflict(message).into()
 }
 
 /// The request inputs plus `target` seeded from the start target, and `jira_key`
@@ -482,8 +482,8 @@ impl NativeRunManager {
         }
         let database = self.deps.database()?;
         let store = RunStore::open(&database, run_id).map_err(|error| {
-            match error.downcast_ref::<SessionError>() {
-                Some(SessionError::Conflict(_)) => error,
+            match error.downcast_ref::<DomainError>() {
+                Some(DomainError::Conflict(_)) => error,
                 _ => not_found(format!("no run `{run_id}`")),
             }
         })?;
@@ -556,7 +556,7 @@ impl NativeRunManager {
 
     fn require_running(&self) -> anyhow::Result<()> {
         if self.stopping.load(Ordering::SeqCst) {
-            return Err(SessionError::ShuttingDown.into());
+            return Err(DomainError::ShuttingDown.into());
         }
         Ok(())
     }

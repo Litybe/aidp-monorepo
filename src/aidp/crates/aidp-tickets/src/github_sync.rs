@@ -967,7 +967,7 @@ fn write_labels(
 pub(crate) fn github_of(store: &TicketStore, key: &str) -> anyhow::Result<(Ticket, GithubMeta)> {
     let (ticket, _, _) = store.get(key)?;
     let meta = ticket.github.clone().ok_or_else(|| {
-        crate::ticket_error::TicketError::Conflict(format!(
+        aidp_core::DomainError::Conflict(format!(
             "`{key}` is not a GitHub mirror (source: {})",
             ticket.source
         ))
@@ -1002,7 +1002,7 @@ pub fn label_ticket(
 ) -> anyhow::Result<LabelOutcome> {
     let cfg = &store.config().github;
     let label = cfg.state_label(state).ok_or_else(|| {
-        crate::ticket_error::TicketError::Config(format!(
+        aidp_core::DomainError::Config(format!(
             "unknown state label `{state}`: expected one of {}",
             cfg.known_state_labels().join(", ")
         ))

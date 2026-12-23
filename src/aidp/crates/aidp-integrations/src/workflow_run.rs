@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 mod tests;
 
 fn upstream(error: anyhow::Error) -> IntegrationError {
-    IntegrationError::Upstream(error.to_string())
+    IntegrationError::upstream(error.to_string())
 }
 
 /// `KEY=VALUE` inputs of a request, each checked to carry a key.
@@ -28,7 +28,7 @@ pub fn validate_inputs(inputs: &[String]) -> Result<(), IntegrationError> {
             .split_once(INPUT_SEPARATOR)
             .is_some_and(|(key, _)| !key.trim().is_empty());
         if !has_key {
-            return Err(IntegrationError::Conflict(format!("{BAD_INPUT} `{input}`")));
+            return Err(IntegrationError::conflict(format!("{BAD_INPUT} `{input}`")));
         }
     }
     Ok(())
@@ -108,7 +108,7 @@ pub fn merge_json_files(dir: &Path) -> Result<Option<Value>, IntegrationError> {
     for file in files {
         let text = std::fs::read_to_string(&file)?;
         let value: Value = serde_json::from_str(&text).map_err(|error| {
-            IntegrationError::Upstream(format!("{BAD_ARTIFACT_JSON} {}: {error}", file.display()))
+            IntegrationError::upstream(format!("{BAD_ARTIFACT_JSON} {}: {error}", file.display()))
         })?;
         match value {
             Value::Object(object) => merged.extend(object),
@@ -159,7 +159,7 @@ fn find_run(
     loop {
         let text = gh_strings(&args, request.repo.as_deref())?;
         let listings: Vec<WorkflowRunListing> = serde_json::from_str(&text)
-            .map_err(|error| IntegrationError::Upstream(error.to_string()))?;
+            .map_err(|error| IntegrationError::upstream(error.to_string()))?;
         if let Some(found) = newest_run_since(&listings, since) {
             return Ok(found.database_id);
         }
@@ -173,7 +173,7 @@ fn find_run(
                 })
                 .max_by_key(|(created, _)| *created)
                 .map(|(_, raw)| raw);
-            return Err(IntegrationError::NotFound(run_not_found_message(
+            return Err(IntegrationError::not_found(run_not_found_message(
                 request,
                 since,
                 listings.len(),
@@ -201,12 +201,12 @@ fn await_run(
     loop {
         let text = gh_strings(&args, request.repo.as_deref())?;
         let view: WorkflowRunView = serde_json::from_str(&text)
-            .map_err(|error| IntegrationError::Upstream(error.to_string()))?;
+            .map_err(|error| IntegrationError::upstream(error.to_string()))?;
         if view.status == STATUS_COMPLETED {
             return Ok(view);
         }
         if Instant::now() >= deadline {
-            return Err(IntegrationError::Upstream(format!(
+            return Err(IntegrationError::upstream(format!(
                 "{RUN_TIMEOUT} (run {run_id})"
             )));
         }

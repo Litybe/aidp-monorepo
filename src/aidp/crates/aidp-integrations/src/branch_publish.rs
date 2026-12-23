@@ -251,7 +251,7 @@ pub fn create_ref_request(
 }
 
 fn conflict(message: String) -> anyhow::Error {
-    IntegrationError::Conflict(message).into()
+    IntegrationError::conflict(message).into()
 }
 
 /// A negative verdict (exit 6): the flow escalates with this reason instead of retrying.
@@ -264,7 +264,7 @@ fn nothing_to_publish(default_branch: &str) -> anyhow::Error {
 }
 
 fn upstream(message: String) -> anyhow::Error {
-    IntegrationError::Upstream(message).into()
+    IntegrationError::upstream(message).into()
 }
 
 fn current_branch(context: &PublishContext<'_>) -> anyhow::Result<String> {
@@ -274,9 +274,9 @@ fn current_branch(context: &PublishContext<'_>) -> anyhow::Result<String> {
 
 fn origin_repository(context: &PublishContext<'_>) -> anyhow::Result<GithubRepository> {
     let url = git_optional(context, &[CONFIG, GET_FLAG, ORIGIN_URL_KEY])?
-        .ok_or_else(|| IntegrationError::NotFound(NO_ORIGIN.to_string()))?;
+        .ok_or_else(|| IntegrationError::not_found(NO_ORIGIN.to_string()))?;
     parse_owner_repo(&url)
-        .ok_or_else(|| IntegrationError::NotFound(UNPARSABLE_ORIGIN.to_string()).into())
+        .ok_or_else(|| IntegrationError::not_found(UNPARSABLE_ORIGIN.to_string()).into())
 }
 
 /// The node id and the default branch of `repository`.
@@ -316,7 +316,7 @@ fn graphql(
     request: &impl Serialize,
 ) -> anyhow::Result<Value> {
     let body_path = context.scratch.join(file_name);
-    std::fs::write(&body_path, serde_json::to_vec(request)?).map_err(IntegrationError::Io)?;
+    std::fs::write(&body_path, serde_json::to_vec(request)?).map_err(IntegrationError::from)?;
     let body_argument = body_path.to_string_lossy().to_string();
     let output = run(
         context,
@@ -384,7 +384,7 @@ fn run(context: &PublishContext<'_>, program: &str, args: &[&str]) -> anyhow::Re
     context
         .runner
         .output(&spec)
-        .map_err(|error| IntegrationError::Io(error).into())
+        .map_err(|error| IntegrationError::from(error).into())
 }
 
 fn git_output(context: &PublishContext<'_>, args: &[&str]) -> anyhow::Result<Output> {

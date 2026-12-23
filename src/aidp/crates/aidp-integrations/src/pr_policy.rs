@@ -22,7 +22,7 @@ use aidp_flows::models::{ChangedFile, PolicyAccount, PullRequestFacts};
 use serde_json::Value;
 
 fn upstream(error: impl ToString) -> IntegrationError {
-    IntegrationError::Upstream(error.to_string())
+    IntegrationError::upstream(error.to_string())
 }
 
 fn text_at<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -79,7 +79,7 @@ pub fn changed_files(listing: &str) -> Result<Vec<ChangedFile>, IntegrationError
         });
     }
     if files.len() >= MAX_FILES {
-        return Err(IntegrationError::Conflict(TOO_MANY_FILES.to_string()));
+        return Err(IntegrationError::conflict(TOO_MANY_FILES.to_string()));
     }
     Ok(files)
 }
@@ -94,7 +94,7 @@ pub fn facts_of(
         .pointer(COMMITS_TOTAL_POINTER)
         .and_then(Value::as_u64);
     if total.is_none_or(|count| count > MAX_COMMITS) {
-        return Err(IntegrationError::Conflict(TOO_MANY_COMMITS.to_string()));
+        return Err(IntegrationError::conflict(TOO_MANY_COMMITS.to_string()));
     }
     let opened_by = pull_request
         .get(AUTHOR_KEY)
@@ -170,7 +170,7 @@ fn fetch_repository(owner: &str, name: &str, number: u64) -> Result<Value, Integ
                 .is_some_and(Value::is_object)
         })
         .cloned()
-        .ok_or_else(|| IntegrationError::NotFound(MISSING_PULL_REQUEST.to_string()))
+        .ok_or_else(|| IntegrationError::not_found(MISSING_PULL_REQUEST.to_string()))
 }
 
 /// True when a `gh api` failure says the file does not exist, as opposed to an unreadable one.
@@ -211,10 +211,10 @@ fn fetch_policy(slug: &str, branch: &str) -> Result<Option<(String, String)>, In
 /// Everything the approvals policy of pull request `pr` is evaluated from.
 pub fn pr_policy_inputs(pr: u64, repo: Option<&str>) -> Result<PrPolicyInputs, IntegrationError> {
     let slug =
-        repo_slug(repo).ok_or_else(|| IntegrationError::NotFound(NO_REPOSITORY.to_string()))?;
+        repo_slug(repo).ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))?;
     let (owner, name) = slug
         .split_once('/')
-        .ok_or_else(|| IntegrationError::NotFound(NO_REPOSITORY.to_string()))?;
+        .ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))?;
     let repository = fetch_repository(owner, name, pr)?;
     let pull_request = &repository[PULL_REQUEST_KEY];
     let endpoint = format!("repos/{slug}/pulls/{pr}/files");

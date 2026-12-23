@@ -535,15 +535,15 @@ fn done_with_pr_while_blocked_lands_in_review() {
 
 #[test]
 fn illegal_transition_error_downcasts_to_conflict() {
+    use aidp_core::DomainError;
     use aidp_tickets::model::guard;
-    use aidp_tickets::TicketError;
 
     let err = guard(Status::Todo, Status::Done, Actor::Human, true).unwrap_err();
     assert!(err.to_string().contains("not a legal transition"));
     let typed = err
-        .downcast_ref::<TicketError>()
-        .expect("illegal transition must downcast to TicketError");
-    assert!(matches!(typed, TicketError::Conflict(_)));
+        .downcast_ref::<DomainError>()
+        .expect("illegal transition must downcast to DomainError");
+    assert!(matches!(typed, DomainError::Conflict(_)));
 }
 
 #[test]

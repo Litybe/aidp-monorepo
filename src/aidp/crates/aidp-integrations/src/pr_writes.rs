@@ -39,11 +39,11 @@ mod wire {
 }
 
 fn upstream(error: impl ToString) -> IntegrationError {
-    IntegrationError::Upstream(error.to_string())
+    IntegrationError::upstream(error.to_string())
 }
 
 fn bad_reply() -> IntegrationError {
-    IntegrationError::Upstream(BAD_REPLY.to_string())
+    IntegrationError::upstream(BAD_REPLY.to_string())
 }
 
 /// The stdout of `gh args`, which must exit 0.

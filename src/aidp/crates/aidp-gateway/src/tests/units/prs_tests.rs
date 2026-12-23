@@ -80,7 +80,7 @@ fn expired_entry_is_refetched() {
 fn failed_fetch_is_not_cached() {
     let (cache, _) = cache_with_time();
     let failure = cache.get(REPO, NUMBER, false, || {
-        Err(IntegrationError::Upstream("down".to_string()))
+        Err(IntegrationError::upstream("down".to_string()))
     });
     assert!(failure.is_err());
     assert_eq!(cache.cached_count(), 0);
