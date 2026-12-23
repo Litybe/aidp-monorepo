@@ -1,9 +1,9 @@
+import { useProviders } from '../../api/f1queries'
 import { Button } from '../../components/ui/Button'
 import { Select, TextArea, TextInput } from '../../components/ui/Fields'
 import { CLAUDE_ALIASES, tierLabel } from '../../api/types/settings'
 import { createContext, useContext, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
-import { ApiError } from '../../api/client'
-import { ApiValidationError, fieldErrors, isMissing } from '../../api/send'
+import { ApiError, ApiValidationError, fieldErrors, isMissing } from '../../api/http'
 import { PROVIDER_KINDS, PROVIDER_ROLES, type ProviderSettings, type ProviderView } from '../../api/types/providers'
 import { H3 } from '../../components/ui/classes'
 import { Pill } from '../../components/ui/Pill'
@@ -31,7 +31,7 @@ import {
   type RuleDraft,
 } from './providersDraft'
 import { ChainEditor, ChipInput, ChipSelect, Errors, FIELD, SELECT_FIELD, TOUCH } from './providersParts'
-import { useCatalogTemplates, useClearCooldown, useModels, useProviders, useSaveProviders } from './queries'
+import { useCatalogTemplates, useClearCooldown, useModels, useSaveProviders } from './queries'
 import { SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 import { RoutePreviewPanel } from './RoutePreviewPanel'
 

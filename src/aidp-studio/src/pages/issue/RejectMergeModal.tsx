@@ -1,10 +1,10 @@
 import { TextArea } from '../../components/ui/Fields'
 import { Button } from '../../components/ui/Button'
-import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { apiPost, routes } from '../../api/actions'
-import { queryKeys, useProjects } from '../../api/queries'
+import { apiPost } from '../../api/http'
+import { routes } from '../../api/actions'
+import { useProjects } from '../../api/queries'
 import type { FlowRun, Project, Ticket, TicketPr } from '../../api/types'
 import { Modal } from '../../components/run/Modal'
 import { openSessionInWorkspace } from '../sessions/sessionMeta'
@@ -124,7 +124,6 @@ interface Props {
 
 export function RejectMergeModal({ flow, step, ticket, body, pr, resume = false, onClose }: Props) {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const projects = useProjects()
   const criteriaResults = useCriteriaResults(flow)
   const [reason, setReason] = useState(() => (resume ? text(flow.steps[step]?.outputs?.['report']) : ''))
@@ -179,7 +178,6 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, resume = false,
       autoClose: false,
       workspace: { kind: 'path', path: worktree.path },
     })
-    void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
     if (launched.status === 'queued') {
       setQueued(true)
       return
@@ -200,7 +198,6 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, resume = false,
           report: trimmed,
         })
         setRejected(true)
-        void queryClient.invalidateQueries({ queryKey: queryKeys.flow(flow.key) })
         if (reply?.commentError) setCommentError(reply.commentError)
       }
       try {

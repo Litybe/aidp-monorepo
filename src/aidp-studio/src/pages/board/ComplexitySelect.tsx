@@ -1,5 +1,6 @@
 import { Select } from '../../components/ui/Fields'
-import { apiPost, routes, useApiAction } from '../../api/actions'
+import { apiPost } from '../../api/http'
+import { routes, useApiAction } from '../../api/actions'
 import type { Ticket } from '../../api/types'
 
 export const COMPLEXITIES = ['small', 'medium', 'large'] as const

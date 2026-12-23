@@ -2,8 +2,8 @@ import { Button } from '../../components/ui/Button'
 import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { memo, useCallback, useState } from 'react'
 import { AuthImage } from '../../components/AuthImage'
-import { apiGetText, isNotFound, runFileUrl } from '../../api/actions'
-import { apiGet } from '../../api/client'
+import { apiGet, apiGetText, isMissing } from '../../api/http'
+import { runFileUrl } from '../../api/actions'
 import { f1Keys, useJournal, useRunDetail } from '../../api/f1queries'
 import type { Assumption, RunFile } from '../../api/types'
 import { Soon } from '../../components/ActionControls'
@@ -20,7 +20,7 @@ export function useAllRunFiles(runIds: readonly string[], enabled: boolean) {
       files: results.flatMap((result, index) =>
         (result.data ?? []).map((file) => ({ ...file, runId: runIds[index] ?? '' })),
       ),
-      missing: results.length > 0 && results.every((result) => result.isError && isNotFound(result.error)),
+      missing: results.length > 0 && results.every((result) => result.isError && isMissing(result.error)),
       pending: results.some((result) => result.isPending && enabled),
     }),
     [runIds, enabled],
@@ -118,7 +118,7 @@ export const AssumptionsTab = memo(function AssumptionsTab({ runIds }: { runIds:
   const last = runIds[runIds.length - 1] ?? ''
   const detail = useRunDetail(last, last !== '')
   if (last === '') return <p className="text-sm text-ink-faint">Aucun run lié pour l'instant.</p>
-  if (detail.isError && isNotFound(detail.error)) return <Soon what="Hypothèses" />
+  if (detail.isError && isMissing(detail.error)) return <Soon what="Hypothèses" />
   const list = detail.data?.assumptions ?? []
   if (list.length === 0) return <p className="text-sm text-ink-faint">Aucune décision prise sans demander.</p>
   return (
@@ -143,7 +143,7 @@ export const JOURNAL_MAX = 300
 export const JournalTab = memo(function JournalTab({ flowKey }: { flowKey: string }) {
   const journal = useJournal(flowKey, true)
   if (journal.isPending) return <p className="text-sm text-ink-faint">Chargement…</p>
-  if (journal.isError) return isNotFound(journal.error) ? <Soon what="Journal" /> : <p className="text-sm text-err">{journal.error.message}</p>
+  if (journal.isError) return isMissing(journal.error) ? <Soon what="Journal" /> : <p className="text-sm text-err">{journal.error.message}</p>
   const lines = journal.data.slice(-JOURNAL_MAX)
   if (lines.length === 0) return <p className="text-sm text-ink-faint">Journal vide.</p>
   return (

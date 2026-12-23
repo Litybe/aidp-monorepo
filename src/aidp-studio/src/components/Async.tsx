@@ -1,6 +1,6 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { isMissing, isUnsupported } from '../api/send'
+import { isMissing, isUnsupported } from '../api/http'
 import { ComingSoon } from './ComingSoon'
 
 interface AsyncProps<T> {

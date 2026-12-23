@@ -1,5 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { vi } from 'vitest'
+import { setSendListener } from '../../api/http'
+import { refreshAfterAction } from '../../api/targetedRefresh'
 import type { FlowRun, Ticket } from '../../api/types'
 import { mockApi, renderPage } from '../../test/harness'
 import IssuePage from './IssuePage'
@@ -143,7 +145,8 @@ describe('RejectMergeModal', () => {
       },
       'POST /sessions': { status: 500, body: { error: 'boom session' } },
     })
-    renderPage(IssuePage, { pattern: '/issue/$key', url: '/issue/GH-227?tab=resume' })
+    const { queryClient } = renderPage(IssuePage, { pattern: '/issue/$key', url: '/issue/GH-227?tab=resume' })
+    setSendListener((path) => refreshAfterAction(path, queryClient))
 
     await clickReject()
     fireEvent.change(await screen.findByLabelText('Ce qui ne va pas'), { target: { value: 'corriger le son' } })
@@ -155,6 +158,7 @@ describe('RejectMergeModal', () => {
     expect(await screen.findByText(/boom session/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Réessayer la session' })).toBeEnabled()
     expect(posts(calls).filter((call) => call.path.endsWith('/reject'))).toHaveLength(1)
+    setSendListener(null)
   })
 
   it('reopens a fix session on a rejected flow without rejecting again', async () => {

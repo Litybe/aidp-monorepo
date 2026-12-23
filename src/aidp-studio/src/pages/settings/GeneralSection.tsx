@@ -4,7 +4,7 @@ import type { FormEvent } from 'react'
 import { useState } from 'react'
 import { clearToken } from '../../api/auth'
 import { IS_ANDROID, IS_DESK } from '../../api/base'
-import { fieldErrors } from '../../api/send'
+import { fieldErrors } from '../../api/http'
 import { PERMISSION_MODES, type GeneralSettings } from '../../api/types/general'
 import { Async } from '../../components/Async'
 import {

@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { apiPost, gateDecision, routes, stepChoices, useApiAction } from '../../api/actions'
+import { apiPost } from '../../api/http'
+import { gateDecision, routes, stepChoices, useApiAction } from '../../api/actions'
 import { useFlow, useSession } from '../../api/f1queries'
 import type { FlowDecision, InboxEntry, InboxGroups, Ticket } from '../../api/types'
 import { GateContext } from '../../components/GateContext'
