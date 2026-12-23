@@ -295,7 +295,8 @@ impl Doctor {
             recent.insert(view.run_id.clone(), trimmed(view));
         }
         recent.retain(|_, view| {
-            detect::millis_of(&view.started_at).is_some_and(|at| now_ms - at <= FRESH_RUN_MS)
+            aidp_util::time::millis_of(&view.started_at)
+                .is_some_and(|at| now_ms - at <= FRESH_RUN_MS)
         });
         let mut runs = listing.open;
         let mut known: std::collections::BTreeSet<String> =
@@ -826,7 +827,7 @@ impl Doctor {
             .filter(|view| {
                 view.template_id != DOCTOR_TEMPLATE
                     && view.template_id.contains(TEST_TEMPLATE_FRAGMENT)
-                    && detect::millis_of(&view.started_at)
+                    && aidp_util::time::millis_of(&view.started_at)
                         .is_some_and(|at| now_ms - at < ATTEMPT_WINDOW_MS)
             })
             .filter_map(|view| {

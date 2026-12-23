@@ -6,9 +6,7 @@ pub fn now_iso() -> String {
 
 /// `now_iso`, but reading the time from `clock` instead of the system clock.
 pub fn now_iso_with(clock: &dyn Clock) -> String {
-    clock
-        .now_utc()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    aidp_util::time::iso_millis(clock.now_utc())
 }
 
 pub fn now_ms() -> i64 {

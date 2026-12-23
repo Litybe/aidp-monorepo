@@ -11,14 +11,7 @@ use crate::models::constants::child_process::{
     CHILD_EXIT_POLL_INTERVAL, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
 };
 use crate::redact::redact_text;
-
-/// The last `count` characters of `text`, for a failure message.
-pub fn tail_chars(text: &str, count: usize) -> String {
-    let characters: Vec<char> = text.chars().collect();
-    characters[characters.len().saturating_sub(count)..]
-        .iter()
-        .collect()
-}
+use aidp_util::text;
 
 /// Waits for the child in `slot` to exit, holding its mutex only for each poll so a cancel can still kill it.
 /// `None` when the slot is empty or `try_wait` fails.
@@ -58,7 +51,7 @@ pub fn collect_stderr(
                 Ok(0) | Err(_) => break,
                 Ok(count) => {
                     tail.push_str(&String::from_utf8_lossy(&chunk[..count]));
-                    tail = tail_chars(&tail, STDERR_TAIL_CHARS);
+                    tail = text::tail(&tail, STDERR_TAIL_CHARS).to_string();
                 }
             }
         }

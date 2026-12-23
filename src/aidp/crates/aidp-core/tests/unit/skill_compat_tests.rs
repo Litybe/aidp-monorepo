@@ -1,5 +1,5 @@
 use super::{check, check_manifest, min_aidp_version};
-use crate::models::constants::skill_compat::{BYTE_ORDER_MARK, SKILL_MANIFEST_FILE};
+use crate::models::constants::skill_compat::SKILL_MANIFEST_FILE;
 use crate::models::enums::SkillCompat;
 
 const RUNNING: &str = "7.1.0";
@@ -43,7 +43,7 @@ fn reads_the_declared_version() {
 #[test]
 fn reads_the_version_after_a_byte_order_mark_and_crlf_lines() {
     let crlf = manifest(SAME).replace(LINE_FEED, CARRIAGE_RETURN_LINE_FEED);
-    let text = format!("{BYTE_ORDER_MARK}{crlf}");
+    let text = format!("\u{feff}{crlf}");
     assert_eq!(min_aidp_version(&text).unwrap().as_deref(), Some(SAME));
 }
 

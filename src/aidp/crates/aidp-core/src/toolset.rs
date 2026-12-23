@@ -186,9 +186,7 @@ pub fn commands_dir() -> Option<PathBuf> {
 }
 
 fn claude_subdir(subdir: &str) -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(|h| PathBuf::from(h).join(CLAUDE_HOME_DIR).join(subdir))
+    aidp_util::paths::home_dir().map(|home| home.join(CLAUDE_HOME_DIR).join(subdir))
 }
 
 const CLAUDE_HOME_DIR: &str = ".claude";

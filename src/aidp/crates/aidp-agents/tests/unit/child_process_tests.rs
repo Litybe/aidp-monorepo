@@ -2,12 +2,6 @@ use super::*;
 use std::io::Cursor;
 
 #[test]
-fn tail_chars_keeps_the_last_characters() {
-    assert_eq!(tail_chars("abcdef", 3), "def");
-    assert_eq!(tail_chars("ab", 5), "ab");
-}
-
-#[test]
 fn wait_for_child_returns_the_exit_code_and_empties_the_slot() {
     let slot = Mutex::new(Some(0_u8));
     let code = wait_for_child(&slot, |polls| {

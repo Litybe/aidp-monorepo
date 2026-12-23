@@ -33,7 +33,7 @@ pub fn run(ctx: &Ctx, args: ValidateArgs) -> anyhow::Result<CommandOutput> {
 /// Loads the pipeline and the providers config, then rejects any unknown provider id.
 fn check_pipeline_providers(path: &Path) -> anyhow::Result<()> {
     let pipeline = aidp_core::pipeline::load(path)?;
-    let config = aidp_core::vault::home_dir()
+    let config = aidp_util::paths::home_dir()
         .and_then(|home| ProvidersConfig::load(&home).ok())
         .unwrap_or_default();
     unknown_provider_errors(&pipeline, &config)

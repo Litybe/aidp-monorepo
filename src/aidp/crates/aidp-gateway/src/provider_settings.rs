@@ -187,7 +187,7 @@ fn provider_view(
     let cooldown_until = routing
         .and_then(|row| row.cooldown_until_ms)
         .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|until| until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        .map(aidp_util::time::iso_millis);
     ProviderView {
         id: id.to_string(),
         builtin: id == CLAUDE_PROVIDER,

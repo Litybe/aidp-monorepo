@@ -115,30 +115,6 @@ fn query_value(url: &str, name: &str) -> Option<String> {
         .map(|(_, value)| value.to_string())
 }
 
-/// Decodes the `%XX` escapes of one path segment.
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let hex = bytes
-            .get(index + 1..index + 3)
-            .and_then(|pair| std::str::from_utf8(pair).ok())
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
-        match (bytes[index], hex) {
-            (b'%', Some(byte)) => {
-                out.push(byte);
-                index += 3;
-            }
-            (byte, _) => {
-                out.push(byte);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// Seeds issues: `{"repo": "o/r", "issues": [{number, title, body, state, labels: [names],
 /// milestone, blocked_by}]}`; labels become `{name}` objects like the REST API shows them.
 fn seed_issues(state: &mut State, seed: &Value) {
@@ -240,7 +216,7 @@ fn handle_flow(
             to_body(200, &labels.clone())
         }
         (Method::Delete, ["github", "repos", owner, repo, "issues", number, "labels", name]) => {
-            let name = percent_decode(name);
+            let name = aidp_util::url::decode_path(name);
             let Some(issue) = state
                 .flow
                 .issues

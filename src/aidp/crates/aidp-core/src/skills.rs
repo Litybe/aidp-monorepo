@@ -21,7 +21,7 @@ pub fn resolve(name: &str, search_paths: &[&Path]) -> Option<PathBuf> {
 
 pub fn default_search_paths() -> Vec<PathBuf> {
     let mut v = Vec::new();
-    if let Some(home) = dirs_home() {
+    if let Some(home) = aidp_util::paths::home_dir() {
         v.push(home.join(".claude/skills"));
     }
     v
@@ -34,7 +34,7 @@ pub fn skill_root() -> Option<PathBuf> {
             return Some(PathBuf::from(root));
         }
     }
-    let home = crate::vault::home_dir()?;
+    let home = aidp_util::paths::home_dir()?;
     INSTALLED_SKILL_GENERATIONS
         .iter()
         .map(|generation| {
@@ -43,12 +43,6 @@ pub fn skill_root() -> Option<PathBuf> {
                 .join(format!("{INSTALLED_SKILL_DIRECTORY_PREFIX}{generation}"))
         })
         .find(|candidate| candidate.exists())
-}
-
-fn dirs_home() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
 }
 
 /// One declared skill `resolve` cannot find, and the stage declaring it.

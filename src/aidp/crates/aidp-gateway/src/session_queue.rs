@@ -359,7 +359,7 @@ pub(super) fn import_queue_file(
             continue;
         }
         let mut entry = entry.clone();
-        if crate::session_db::queued_at_millis(&entry.queued_at).is_none() {
+        if aidp_util::time::millis_of(&entry.queued_at).is_none() {
             entry.queued_at = now_iso();
         }
         let entry = &entry;

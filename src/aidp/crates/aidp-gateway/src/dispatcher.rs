@@ -40,7 +40,8 @@ use aidp_tickets::model::{self, Actor, IssueType, Status};
 use aidp_tickets::models::enums::DispatcherLaunch;
 use aidp_tickets::plan;
 use aidp_tickets::store::{ListFilter, TicketStore};
-use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
+use aidp_util::time::{iso_of_millis, millis_of};
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -838,21 +839,6 @@ pub(crate) fn reconcile_launch<C: FnOnce(&str)>(launch: &Launch, cancel: C) -> L
     }
 }
 
-/// `ms` (Unix milliseconds) to RFC3339, or `None` outside chrono's representable range.
-fn millis_to_rfc3339(ms: i64) -> Option<String> {
-    Utc.timestamp_millis_opt(ms)
-        .single()
-        .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Millis, true))
-}
-
-/// The inverse of [`millis_to_rfc3339`]: an RFC3339 string back to Unix
-/// milliseconds, or `None` if it does not parse.
-fn parse_rfc3339_ms(s: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|d| d.timestamp_millis())
-}
-
 /// The live `RateLimitInfo` as a `budget::RateSnapshot`, renaming fields with no unit conversion.
 /// `resets_at` stays in seconds and `observed_at` in milliseconds.
 fn to_rate_snapshot(info: &crate::sessions::RateLimitInfo) -> budget::RateSnapshot {
@@ -924,8 +910,8 @@ fn to_budget_state(
         .unwrap_or(0.0);
     let resets_at_5h = snap
         .and_then(|s| s.five_hour.as_ref())
-        .and_then(|w| millis_to_rfc3339(w.resets_at_s * 1000));
-    let observed_at = snap.and_then(|s| millis_to_rfc3339(s.observed_at_ms));
+        .and_then(|w| iso_of_millis(w.resets_at_s * 1000));
+    let observed_at = snap.and_then(|s| iso_of_millis(s.observed_at_ms));
 
     let (verdict, max_launches, why, wait_window) = match v {
         budget::Verdict::Allow { max_launches, .. } => (
@@ -1102,7 +1088,7 @@ impl Dispatcher {
 
     /// Reads the provider quotas (cached 60 s) and feeds the rate-limit snapshot from a subscription report.
     fn feed_subscription_quota(&self) {
-        let Some(home) = aidp_core::vault::home_dir() else {
+        let Some(home) = aidp_util::paths::home_dir() else {
             return;
         };
         let Ok(config) = aidp_agents::ProvidersConfig::load(&home) else {
@@ -1125,7 +1111,7 @@ impl Dispatcher {
         if mode != DispatcherMode::Waiting.as_str() {
             return base;
         }
-        let Some(until_ms) = wait_until.as_deref().and_then(parse_rfc3339_ms) else {
+        let Some(until_ms) = wait_until.as_deref().and_then(millis_of) else {
             return base;
         };
         let remaining_secs = ((until_ms - now_ms()).max(0) / 1000) as u64;
@@ -1528,7 +1514,7 @@ impl Dispatcher {
 
         let is_waiting = matches!(budget_state.verdict.as_str(), VERDICT_WAIT | VERDICT_PAUSED);
         let wait_until = match &rich_verdict {
-            budget::Verdict::Wait { until_ms, .. } => millis_to_rfc3339(*until_ms),
+            budget::Verdict::Wait { until_ms, .. } => iso_of_millis(*until_ms),
             _ => None,
         };
 
@@ -1738,7 +1724,7 @@ impl Dispatcher {
         if prev.mode != DispatcherMode::Waiting.as_str() {
             return None;
         }
-        let until_ms = prev.wait_until.as_deref().and_then(parse_rfc3339_ms)?;
+        let until_ms = prev.wait_until.as_deref().and_then(millis_of)?;
         if now_ms() >= until_ms {
             return None;
         }
@@ -1777,7 +1763,7 @@ impl Dispatcher {
         if prev.mode != DispatcherMode::Waiting.as_str() {
             return None;
         }
-        let until_ms = prev.wait_until.as_deref().and_then(parse_rfc3339_ms)?;
+        let until_ms = prev.wait_until.as_deref().and_then(millis_of)?;
         if now_ms() >= until_ms {
             return None;
         }
@@ -2009,7 +1995,7 @@ impl Dispatcher {
             let window = |w: &crate::sessions::RateLimitWindow| {
                 json!({
                     FIELD_UTILIZATION: w.utilization,
-                    FIELD_RESETS_AT: millis_to_rfc3339(w.resets_at * 1000),
+                    FIELD_RESETS_AT: iso_of_millis(w.resets_at * 1000),
                     FIELD_LEVEL: aidp_api_types::UsageLevel::of_used(w.utilization),
                 })
             };
@@ -2018,7 +2004,7 @@ impl Dispatcher {
                 FIELD_IS_USING_OVERAGE: info.is_using_overage,
                 FIELD_FIVE_HOUR: info.five_hour.as_ref().map(window),
                 FIELD_SEVEN_DAY: info.seven_day.as_ref().map(window),
-                FIELD_OBSERVED_AT: millis_to_rfc3339(info.observed_at),
+                FIELD_OBSERVED_AT: iso_of_millis(info.observed_at),
             })
         });
 

@@ -11,7 +11,6 @@ use aidp_agents::redact::{redact_event, redact_text};
 use aidp_agents::{AgentControl, AgentError, AgentEvent, AgentImage, ExitReason};
 use aidp_core::sync::lock;
 
-use crate::hermes_events::tail_chars;
 use crate::hermes_launch::{
     hermes_args, hermes_first_persona, hermes_process_spec, hermes_prompt, with_denied_mcp_note,
 };
@@ -81,7 +80,7 @@ pub(crate) fn collect_stderr_lines(
                 Ok(count) => {
                     let text = String::from_utf8_lossy(&chunk[..count]);
                     tail.push_str(&text);
-                    tail = tail_chars(&tail, STDERR_TAIL_CHARS);
+                    tail = aidp_util::text::tail(&tail, STDERR_TAIL_CHARS).to_string();
                     pending.push_str(&text);
                     while let Some(end) = pending.find('\n') {
                         let line: String = pending.drain(..=end).collect();

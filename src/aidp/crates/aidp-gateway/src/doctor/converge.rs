@@ -144,10 +144,6 @@ pub fn bug_key_in(subject: &str) -> Option<String> {
     None
 }
 
-fn truncated(text: &str, max_chars: usize) -> String {
-    text.chars().take(max_chars).collect()
-}
-
 fn file_changes(numstat: &str) -> Vec<DoctorFileChange> {
     numstat
         .lines()
@@ -194,7 +190,7 @@ pub fn bug_history(git: &Git<'_>, base: &str, tip: &str, parent: &str) -> Vec<Do
             .unwrap_or_default();
         let stat = git
             .run(&["diff", "--stat", &before, commit])
-            .map(|text| truncated(&text, STAT_MAX_CHARS))
+            .map(|text| aidp_util::text::head(&text, STAT_MAX_CHARS).to_string())
             .unwrap_or_default();
         fixes.push(DoctorBugFix {
             bug,
@@ -351,7 +347,7 @@ pub fn normalize_line(line: &str) -> String {
         .map(normalized_token)
         .filter(|word| !word.is_empty())
         .collect();
-    truncated(&words.join(" "), SIGNATURE_MAX_CHARS)
+    aidp_util::text::head(&words.join(" "), SIGNATURE_MAX_CHARS).to_string()
 }
 
 /// The error signatures of `text`, one entry per key: the known ones by name, then every line
@@ -382,9 +378,9 @@ pub fn signatures(text: &str) -> Vec<(String, String)> {
             continue;
         };
         if key.chars().count() >= SIGNATURE_MIN_CHARS {
-            found
-                .entry(key)
-                .or_insert_with(|| truncated(line, SIGNATURE_MAX_CHARS * 2));
+            found.entry(key).or_insert_with(|| {
+                aidp_util::text::head(line, SIGNATURE_MAX_CHARS * 2).to_string()
+            });
         }
     }
     found.into_iter().collect()

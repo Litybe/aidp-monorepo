@@ -160,7 +160,7 @@ impl IncidentStore {
                     && done.ok
                     && done.detail.contains(BUDGET_RAISED_NOTE)
             })
-            .filter_map(|done| crate::doctor::detect::millis_of(&done.at))
+            .filter_map(|done| aidp_util::time::millis_of(&done.at))
             .filter(|at| now_ms - at < ATTEMPT_WINDOW_MS)
             .count()
     }
@@ -185,7 +185,7 @@ impl IncidentStore {
                     .is_some_and(|pattern| patterns.contains(pattern))
             })
             .find(|incident| {
-                crate::doctor::detect::millis_of(&incident.detected_at)
+                aidp_util::time::millis_of(&incident.detected_at)
                     .is_some_and(|at| now_ms - at < ATTEMPT_WINDOW_MS)
             })
             .cloned()
@@ -210,7 +210,7 @@ impl IncidentStore {
             .filter(|incident| incident.candidate.ticket == ticket)
             .flat_map(|incident| incident.actions.iter())
             .filter(|done| done.action == DoctorAction::RetryStep)
-            .filter_map(|done| crate::doctor::detect::millis_of(&done.at))
+            .filter_map(|done| aidp_util::time::millis_of(&done.at))
             .filter(|at| now_ms - at < ATTEMPT_WINDOW_MS)
             .count()
     }

@@ -20,7 +20,7 @@ pub mod vault_binding;
 pub use db::{checkpoint_open_databases, checkpoint_written_databases, StateDb};
 pub use json_column::{from_json_text, to_json_text};
 pub use paths::{
-    db_path, default_state_dir, default_state_forbidden, forbid_default_state, home_dir, state_dir,
+    db_path, default_state_dir, default_state_forbidden, forbid_default_state, state_dir,
 };
 pub use plain_path::{plain_path, plain_path_str, same_path};
 pub use text_decode::{decode_text, read_text_file};

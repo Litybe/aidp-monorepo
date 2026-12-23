@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// The squad config of the current user; defaults when absent or unreadable.
 pub fn load_config() -> SquadConfig {
-    aidp_core::vault::home_dir()
+    aidp_util::paths::home_dir()
         .map(|home| load_config_from(&home.join(CONFIG_FILE_DIR).join(CONFIG_FILE_NAME)))
         .unwrap_or_default()
 }

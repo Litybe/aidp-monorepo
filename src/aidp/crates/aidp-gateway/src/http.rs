@@ -44,6 +44,7 @@ use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
 use aidp_tickets::note;
 use aidp_tickets::store::{ListFilter, TicketStore};
 use aidp_tickets::{TicketError, Track};
+use aidp_util::url::decode_query;
 use anyhow::anyhow;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -848,7 +849,7 @@ fn listed_external_sessions(
     vault: &Path,
     state_dir: &Path,
 ) -> Result<Vec<(String, aidp_agents::ExternalSessionSummary)>, ApiError> {
-    if aidp_core::vault::home_dir().is_none() {
+    if aidp_util::paths::home_dir().is_none() {
         return Err(ApiError {
             status: ApiStatus::Config,
             message: HOME_NOT_FOUND.to_string(),
@@ -895,7 +896,7 @@ fn list_claude_sessions(
     if crate::session_visibility::hidden_session_cwd(project_path, vault) {
         return Reply::Json(HTTP_OK, json!([]));
     }
-    if aidp_core::vault::home_dir().is_none() {
+    if aidp_util::paths::home_dir().is_none() {
         return api_err(ApiError {
             status: ApiStatus::Config,
             message: HOME_NOT_FOUND.to_string(),
@@ -2304,44 +2305,12 @@ fn record_access(reply: &Reply, started: Instant, method: &Method, path: &str) {
     }
 }
 
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-/// Percent-decoding that is total on every input: the two digits after `%` are read
-/// as raw bytes, never by slicing the `&str`.
-fn urldecode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => out.push(b' '),
-            b'%' if i + 2 < bytes.len() => match (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                (Some(hi), Some(lo)) => {
-                    out.push(hi * 16 + lo);
-                    i += 2;
-                }
-                _ => out.push(b'%'),
-            },
-            b => out.push(b),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
-
 fn parse_query(q: &str) -> HashMap<String, String> {
     q.split('&')
         .filter(|kv| !kv.is_empty())
         .map(|kv| match kv.split_once('=') {
-            Some((k, v)) => (urldecode(k), urldecode(v)),
-            None => (urldecode(kv), String::new()),
+            Some((k, v)) => (decode_query(k), decode_query(v)),
+            None => (decode_query(kv), String::new()),
         })
         .collect()
 }
@@ -3953,7 +3922,7 @@ fn route(
                     .flatten()
                     .map(|c| c.servers.iter().map(|s| s.name.clone()).collect())
                     .unwrap_or_default();
-                let home = aidp_core::vault::home_dir();
+                let home = aidp_util::paths::home_dir();
                 let local = crate::slash_commands::local_app_data();
                 let sources = crate::slash_commands::SlashCommandSources {
                     cwd: std::path::Path::new(&cwd),
@@ -3992,7 +3961,7 @@ fn route(
                     .flatten()
                     .map(|c| c.servers.iter().map(|s| s.name.clone()).collect())
                     .unwrap_or_default();
-                let home = aidp_core::vault::home_dir();
+                let home = aidp_util::paths::home_dir();
                 let local = crate::slash_commands::local_app_data();
                 let sources = crate::slash_commands::SlashCommandSources {
                     cwd: std::path::Path::new(&rec.cwd),
@@ -5120,7 +5089,7 @@ fn route(
             )
         }
         (Method::Get, ["usage", "provider-quotas"]) => {
-            let config = match aidp_core::vault::home_dir() {
+            let config = match aidp_util::paths::home_dir() {
                 Some(home) => match aidp_agents::ProvidersConfig::load(&home) {
                     Ok(config) => config,
                     Err(error) => return Ok(err(HTTP_INTERNAL_ERROR, error)),
