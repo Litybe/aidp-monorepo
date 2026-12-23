@@ -342,6 +342,7 @@ dependencies = [
  "aidp-fsm",
  "aidp-state",
  "aidp-testkit",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
  "chrono",

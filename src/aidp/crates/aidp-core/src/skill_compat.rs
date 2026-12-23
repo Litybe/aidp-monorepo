@@ -2,36 +2,17 @@
 //! declares `min_aidp_version` in its frontmatter.
 
 use crate::models::constants::skill_compat::{
-    BYTE_ORDER_MARK, FRONTMATTER_DELIMITER, SKILL_MANIFEST_FILE, VERSION_SEPARATOR,
-    VERSION_SUFFIX_MARKERS,
+    SKILL_MANIFEST_FILE, VERSION_SEPARATOR, VERSION_SUFFIX_MARKERS,
 };
 use crate::models::enums::SkillCompat;
 use crate::models::skill_frontmatter::SkillFrontmatter;
+use aidp_util::text::split_frontmatter;
 use std::cmp::Ordering;
 use std::path::Path;
 
-/// The YAML between the opening and closing `---` lines of `manifest`, if it has a frontmatter.
-fn frontmatter(manifest: &str) -> Option<&str> {
-    let body = manifest.strip_prefix(BYTE_ORDER_MARK).unwrap_or(manifest);
-    let mut lines = body.split_inclusive('\n');
-    let first = lines.next()?;
-    if first.trim_end() != FRONTMATTER_DELIMITER {
-        return None;
-    }
-    let start = first.len();
-    let mut end = start;
-    for line in lines {
-        if line.trim_end() == FRONTMATTER_DELIMITER {
-            return Some(&body[start..end]);
-        }
-        end += line.len();
-    }
-    None
-}
-
 /// The `min_aidp_version` declared by a `SKILL.md` text, `None` when it declares none.
 pub fn min_aidp_version(manifest: &str) -> Result<Option<String>, String> {
-    let Some(yaml) = frontmatter(manifest) else {
+    let Some((yaml, _)) = split_frontmatter(manifest) else {
         return Ok(None);
     };
     let parsed: SkillFrontmatter =

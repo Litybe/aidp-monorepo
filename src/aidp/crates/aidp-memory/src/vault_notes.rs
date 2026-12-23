@@ -392,14 +392,8 @@ fn render_note(memory: &Memory) -> Result<String> {
 
 fn parse_note(content: &str) -> Result<ParsedNote> {
     let normalized = content.replace("\r\n", "\n");
-    let fence = format!("{FRONTMATTER_FENCE}\n");
-    let rest = normalized
-        .trim_start_matches('\u{feff}')
-        .strip_prefix(&fence)
-        .ok_or_else(|| MemoryError::Invalid("the note has no frontmatter".to_string()))?;
-    let (yaml, body) = rest
-        .split_once(&format!("\n{fence}"))
-        .ok_or_else(|| MemoryError::Invalid("the frontmatter is not closed".to_string()))?;
+    let (yaml, body) = aidp_util::text::split_frontmatter(&normalized)
+        .ok_or_else(|| MemoryError::Invalid("the note has no closed frontmatter".to_string()))?;
     let front: MemoryNote = serde_yaml::from_str(yaml).map_err(invalid_note)?;
     let body = body.trim();
     let (heading, text) = body.split_once('\n').unwrap_or((body, ""));

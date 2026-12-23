@@ -16,6 +16,7 @@
 
 use crate::model::Ticket;
 use crate::safe_name;
+use aidp_util::text::split_frontmatter;
 use anyhow::Context;
 use chrono::{DateTime, SecondsFormat, Utc};
 
@@ -94,15 +95,9 @@ pub struct ParsedNote {
 pub fn parse(text: &str) -> anyhow::Result<ParsedNote> {
     let normalised = normalise_body(text);
 
-    let after_open = normalised.strip_prefix("---\n").ok_or_else(|| {
+    let (yaml_str, body) = split_frontmatter(&normalised).ok_or_else(|| {
         anyhow::anyhow!(
-            "not an aidp ticket note: expected the file to start with a `---` frontmatter delimiter"
-        )
-    })?;
-
-    let (yaml_str, body) = split_frontmatter(after_open).ok_or_else(|| {
-        anyhow::anyhow!(
-            "not an aidp ticket note: the frontmatter is never closed by a `---` delimiter"
+            "not an aidp ticket note: expected a frontmatter opened and closed by a `---` delimiter"
         )
     })?;
 
@@ -288,22 +283,6 @@ pub fn default_body(key: &str, summary: &str) -> String {
         ## ✅ Critères d'acceptation\n\n\
         ## Notes locales\n"
     )
-}
-
-/// Split the text following the opening `---\n` into `(yaml, body)` at the
-/// first closing `---` delimiter. `input` is assumed already
-/// newline-normalised (only `\n`, no `\r`).
-fn split_frontmatter(input: &str) -> Option<(&str, &str)> {
-    if let Some(idx) = input.find("\n---\n") {
-        return Some((&input[..idx], &input[idx + 5..]));
-    }
-    if let Some(yaml) = input.strip_suffix("\n---") {
-        return Some((yaml, ""));
-    }
-    if input == "---" {
-        return Some(("", ""));
-    }
-    None
 }
 
 fn yaml_type_name(v: &serde_yaml::Value) -> &'static str {
