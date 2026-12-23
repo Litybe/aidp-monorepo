@@ -158,7 +158,12 @@ fn build_stack(tag: &str) -> Stack {
     )
     .unwrap();
     let git = Arc::new(FakeGit::new());
-    git.seed(&workspace, Some(&root.child(ORIGIN_DIR)), "main", &[(README, ORIGINAL_README)]);
+    git.seed(
+        &workspace,
+        Some(&root.child(ORIGIN_DIR)),
+        "main",
+        &[(README, ORIGINAL_README)],
+    );
     let claude = stub_claude(&bin_dir);
     // The claude provider also looks `claude` up on PATH: the stub must win over a missing or real one.
     let path = std::env::join_paths(

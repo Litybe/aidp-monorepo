@@ -143,17 +143,21 @@ fn review_submit_posts_one_request_to_the_reviews_endpoint() {
         .expect("run aidp gh review-submit");
     let argvs = gh.argvs();
     assert!(
-        argvs
+        argvs.iter().any(|argv| argv
             .iter()
-            .any(|argv| argv.iter().any(|arg| arg == "repos/owner/name/pulls/7/reviews")),
+            .any(|arg| arg == "repos/owner/name/pulls/7/reviews")),
         "reviews endpoint expected: {argvs:?}"
     );
     assert!(
-        argvs.iter().any(|argv| argv.iter().any(|arg| arg == "POST")),
+        argvs
+            .iter()
+            .any(|argv| argv.iter().any(|arg| arg == "POST")),
         "POST expected: {argvs:?}"
     );
     assert!(
-        argvs.iter().any(|argv| argv.iter().any(|arg| arg == "--input")),
+        argvs
+            .iter()
+            .any(|argv| argv.iter().any(|arg| arg == "--input")),
         "body file expected: {argvs:?}"
     );
 }

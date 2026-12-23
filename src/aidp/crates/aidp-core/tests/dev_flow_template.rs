@@ -12,9 +12,9 @@ use aidp_core::plan::{self, Plan};
 use aidp_core::run::{init_with, record_resume_with, RunPorts};
 use aidp_core::usage_reader::NoUsage;
 use aidp_core::workflow_emit::{compile_with_source, PlanSource};
+use aidp_testkit::FakeGit;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use aidp_testkit::FakeGit;
 
 const PLAN_FIXTURE_PATH: &str = "tests/fixtures/workflow_emit_golden/plan.json";
 const DEV_FLOW_ID: &str = "dev-flow";

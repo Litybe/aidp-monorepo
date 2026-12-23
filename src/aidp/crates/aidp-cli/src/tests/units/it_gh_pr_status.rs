@@ -61,11 +61,15 @@ fn pr_status_never_calls_compare_through_the_gh_shim() {
         .expect("run aidp gh pr-status");
     let argvs = gh.argvs();
     assert!(
-        argvs.iter().any(|args| args.iter().any(|arg| arg == GRAPHQL_ARG)),
+        argvs
+            .iter()
+            .any(|args| args.iter().any(|arg| arg == GRAPHQL_ARG)),
         "gh should have been asked for graphql: {argvs:?}"
     );
     assert!(
-        !argvs.iter().any(|args| args.iter().any(|arg| arg.contains(COMPARE_SEGMENT))),
+        !argvs
+            .iter()
+            .any(|args| args.iter().any(|arg| arg.contains(COMPARE_SEGMENT))),
         "no compare call expected: {argvs:?}"
     );
 }

@@ -466,8 +466,7 @@ fn plan_task_status_line(run_state: &aidp_core::run::RunState) -> Option<String>
 /// The Workflow result JSON, from a file or from stdin when `from` is `-`.
 fn read_result_source(from: &str) -> anyhow::Result<serde_json::Value> {
     let text = if from == STDIN_SOURCE {
-        crate::read_stdin_to_string()
-            .map_err(|e| anyhow::anyhow!("read stdin: {e}"))?
+        crate::read_stdin_to_string().map_err(|e| anyhow::anyhow!("read stdin: {e}"))?
     } else {
         std::fs::read_to_string(from).map_err(|e| anyhow::anyhow!("read {from}: {e}"))?
     };

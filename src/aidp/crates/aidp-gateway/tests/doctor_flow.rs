@@ -338,7 +338,7 @@ fn world_on(
             MAIN_BRANCH,
             &[(HARNESS_FILE, HARNESS_CONTENTS)],
         ),
-        None => HARNESS_FIXTURE.copy_with_origin_into(&harness, &harness_origin),
+        None => std::fs::create_dir_all(&harness).unwrap(),
     }
     let clone = harness;
     let harness_repos: HarnessRepos =
@@ -973,7 +973,6 @@ const GOOD_PATCH: &str =
     "--- a/crates/demo/lib.txt\n+++ b/crates/demo/lib.txt\n@@ -1 +1 @@\n-one\n+two";
 const BAD_PATCH: &str =
     "--- a/crates/demo/lib.txt\n+++ b/crates/demo/lib.txt\n@@ -1 +1 @@\n-absent\n+two";
-
 
 fn harness_pr_diagnosis() -> Investigation {
     Investigation::Diagnosis(diagnosis_of(

@@ -856,7 +856,10 @@ fn test_process_rule_reports_a_launch_in_tests_only() {
         fake("crates/x/tests/a.rs", launch),
         fake("crates/x/src/tests/units/b.rs", launch),
         fake("crates/aidp-testkit/src/c.rs", launch),
-        fake("crates/x/src/d.rs", &format!("{TEST_MODULE_MARKER}\n{launch}")),
+        fake(
+            "crates/x/src/d.rs",
+            &format!("{TEST_MODULE_MARKER}\n{launch}"),
+        ),
         fake("crates/x/src/e.rs", launch),
         fake("crates/x/tests/f.rs", "/// `Command::new(PROGRAM)`\n"),
     ];

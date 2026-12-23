@@ -1,5 +1,5 @@
-use aidp_core::process_runner::ScriptedProcessRunner;
 use super::*;
+use aidp_core::process_runner::ScriptedProcessRunner;
 
 /// The layout names the Claude Code home files the neutral crates used to hardcode.
 #[test]

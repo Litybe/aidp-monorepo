@@ -194,7 +194,12 @@ struct Harness {
 fn init_workspace(directory: &Path) -> Arc<FakeGit> {
     std::fs::create_dir_all(directory).unwrap();
     let git = Arc::new(FakeGit::new());
-    git.seed(directory, None, "main", &[(README, ORIGINAL_README), (KEEP_FILE, KEEP_CONTENTS)]);
+    git.seed(
+        directory,
+        None,
+        "main",
+        &[(README, ORIGINAL_README), (KEEP_FILE, KEEP_CONTENTS)],
+    );
     git
 }
 
@@ -290,7 +295,13 @@ impl Harness {
     }
 
     fn restarted_stack(&self) -> Stack {
-        build_stack(&self.state_dir, &self.bus, &self.projects, &self.spy, self.git.clone())
+        build_stack(
+            &self.state_dir,
+            &self.bus,
+            &self.projects,
+            &self.spy,
+            self.git.clone(),
+        )
     }
 
     fn request(&self, template: &Path, auto_approve: &[&str]) -> StartNativeRun {

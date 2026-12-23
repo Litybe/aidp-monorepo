@@ -8,6 +8,7 @@ use std::fs;
 use std::process::Output;
 
 const GH: &str = "gh";
+const CALLS_FILE: &str = "gh.calls";
 const INPUTS_FILE: &str = "gh.inputs";
 const REPO_SLUG: &str = "owner/name";
 const PR_NUMBER: &str = "7";

@@ -55,15 +55,8 @@ impl World {
     }
 
     fn ensure(&self) -> Result<PathBuf, EnsureError> {
-        ensure_pr_worktree(
-            &self.git,
-            &self.project,
-            &self.vault,
-            REPO,
-            NUMBER,
-            BRANCH,
-        )
-        .map(|ensured| ensured.workspace.path)
+        ensure_pr_worktree(&self.git, &self.project, &self.vault, REPO, NUMBER, BRANCH)
+            .map(|ensured| ensured.workspace.path)
     }
 
     fn release(&self) -> Result<(), String> {
@@ -76,15 +69,15 @@ impl World {
         )
     }
 
-    fn origin_world.head(&self) -> String {
+    fn origin_head(&self) -> String {
         self.run(&self.project, &["rev-parse", &format!("origin/{BRANCH}")])
     }
 
-    fn world.head(&self, directory: &Path) -> String {
+    fn head(&self, directory: &Path) -> String {
         self.run(directory, &["rev-parse", "HEAD"])
     }
 
-    fn world.head_name(&self, directory: &Path) -> String {
+    fn head_name(&self, directory: &Path) -> String {
         self.run(directory, &["rev-parse", "--abbrev-ref", "HEAD"])
     }
 }
@@ -157,7 +150,7 @@ fn releasing_leaves_every_other_holder_on_its_branch() {
     let world = world("pr-other-holder");
     let lane = world.root.child("lane");
     world.run(&world.project, &["fetch", "origin"]);
-    git(
+    world.run(
         &world.project,
         &["worktree", "add", lane.to_str().unwrap(), BRANCH],
     );

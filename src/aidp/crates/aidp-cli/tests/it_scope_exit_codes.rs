@@ -71,11 +71,6 @@ fn patch_run_state(run_dir: &std::path::Path, patch: impl FnOnce(&mut serde_json
         .expect("store the patched state");
 }
 
-/// Always true when using in-memory `FakeGit`.
-fn git_available() -> bool {
-    true
-}
-
 /// Runs `git <args>` against an in-memory `FakeGit` rooted at `dir`.
 fn git_in(fake: &aidp_testkit::FakeGit, dir: &std::path::Path, args: &[&str]) {
     fake.run(dir, args)
@@ -706,10 +701,6 @@ fn doctor_relational_exit_code() {
 #[test]
 fn scope_verify_with_base_sha_detects_violations() {
     // Guarded by git availability, per the ticket's instructions.
-    if !git_available() {
-        eprintln!("skipping scope_verify_with_base_sha_detects_violations: git not on PATH");
-        return;
-    }
 
     let ws = workspace();
 
@@ -718,7 +709,11 @@ fn scope_verify_with_base_sha_detects_violations() {
     let fake_git = aidp_testkit::FakeGit::new();
     fs::write(ws.child("seed.txt"), "seed").expect("Failed to write seed file");
     git_in(&fake_git, ws.path(), &["init", "-q"]);
-    git_in(&fake_git, ws.path(), &["config", "user.email", "test@example.com"]);
+    git_in(
+        &fake_git,
+        ws.path(),
+        &["config", "user.email", "test@example.com"],
+    );
     git_in(&fake_git, ws.path(), &["config", "user.name", "aidp tests"]);
     git_in(&fake_git, ws.path(), &["add", "."]);
     git_in(&fake_git, ws.path(), &["commit", "-q", "-m", "chore: seed"]);

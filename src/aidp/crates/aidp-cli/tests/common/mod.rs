@@ -96,7 +96,10 @@ impl AidpCall {
         self
     }
 
-    pub fn runner(&mut self, runner: Arc<dyn aidp_core::process_runner::ProcessRunner>) -> &mut Self {
+    pub fn runner(
+        &mut self,
+        runner: Arc<dyn aidp_core::process_runner::ProcessRunner>,
+    ) -> &mut Self {
         self.runner = Some(runner);
         self
     }

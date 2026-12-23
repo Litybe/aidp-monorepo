@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::common;
-use common::*;
 use crate::common::ports::reconcile;
+use common::*;
 
 #[test]
 fn reconcile_without_jsonl_records_source_budget() {

@@ -13,7 +13,7 @@ pub mod aidp_bin;
 pub mod art_assets;
 pub mod attachments;
 pub mod attention;
-mod automation_command;
+pub mod automation_command;
 pub mod automations;
 pub mod builtin_providers;
 pub mod bus;

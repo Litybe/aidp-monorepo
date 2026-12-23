@@ -60,7 +60,11 @@ fn init_repo(ws: &aidp_testkit::TempWorkspace) -> (std::path::PathBuf, aidp_test
     fs::write(repo.join(SOURCE_FILE), BASE_SOURCE).expect("write base source");
     git(&fake, &repo, &[GIT_INIT, GIT_BRANCH_FLAG, BASE_BRANCH]);
     git(&fake, &repo, &[GIT_ADD, GIT_ADD_ALL_PATH]);
-    git(&fake, &repo, &[GIT_COMMIT, GIT_MESSAGE_FLAG, BASE_COMMIT_MESSAGE]);
+    git(
+        &fake,
+        &repo,
+        &[GIT_COMMIT, GIT_MESSAGE_FLAG, BASE_COMMIT_MESSAGE],
+    );
     (repo, fake)
 }
 

@@ -51,8 +51,17 @@ fn a_binary_diff_of_a_worktree_applies_to_another_and_ls_files_names_the_untrack
     std::fs::create_dir_all(&work).unwrap();
     let fake = FakeGit::new();
     fake.seed(&work, None, "main", &[("a.txt", "one\n")]);
-    fake.run(&work, &["worktree", "add", "--detach", other.to_str().unwrap(), "HEAD"])
-        .unwrap();
+    fake.run(
+        &work,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            other.to_str().unwrap(),
+            "HEAD",
+        ],
+    )
+    .unwrap();
     std::fs::write(other.join("a.txt"), "two\n").unwrap();
     std::fs::write(other.join("new.txt"), "new\n").unwrap();
     assert_eq!(
@@ -63,8 +72,15 @@ fn a_binary_diff_of_a_worktree_applies_to_another_and_ls_files_names_the_untrack
     let args = ["diff", "--cached", "--binary", "HEAD"].map(String::from);
     let patch = root.path().join("change.patch");
     std::fs::write(&patch, fake.exec(&other, &args).stdout).unwrap();
-    fake.run(&work, &["apply", patch.to_str().unwrap()]).unwrap();
-    assert_eq!(std::fs::read_to_string(work.join("a.txt")).unwrap(), "two\n");
-    assert_eq!(std::fs::read_to_string(work.join("new.txt")).unwrap(), "new\n");
+    fake.run(&work, &["apply", patch.to_str().unwrap()])
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(work.join("a.txt")).unwrap(),
+        "two\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.join("new.txt")).unwrap(),
+        "new\n"
+    );
     assert!(fake.unsupported().is_empty(), "{:?}", fake.unsupported());
 }

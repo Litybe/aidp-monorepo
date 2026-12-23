@@ -8,12 +8,12 @@ use aidp_core::clock::SystemClock;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_integrations::gh::{install_runner, GhRunnerGuard};
 use aidp_testkit::TempWorkspace;
-use std::sync::{Arc, Mutex};
 use aidp_tickets::model::{Autopilot, IssueType, Pr, Priority, Source};
 use serde_json::json;
 use std::fs;
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 const GRAPHQL_OPEN: &str = include_str!(
     "../../../aidp-integrations/src/tests/units/fixtures/pr/graphql_open_pending.json"

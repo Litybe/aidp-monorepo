@@ -36,7 +36,7 @@ fn usage_code() -> Option<i32> {
 
 fn init_git_repo(root: &Path) -> aidp_testkit::FakeGit {
     let git = aidp_testkit::FakeGit::new();
-    git.seed(root, "", "main", &[]);
+    git.seed(root, None, "main", &[]);
     git
 }
 

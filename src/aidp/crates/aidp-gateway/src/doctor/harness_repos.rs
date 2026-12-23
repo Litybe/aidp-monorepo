@@ -40,11 +40,7 @@ pub fn remote_repo(url: &str) -> Option<String> {
 }
 
 /// The clone when it is a git repository whose `origin` names `repo`, else why not.
-fn verified(
-    runner: &dyn ProcessRunner,
-    repo: &str,
-    clone: &Path,
-) -> Result<PathBuf, String> {
+fn verified(runner: &dyn ProcessRunner, repo: &str, clone: &Path) -> Result<PathBuf, String> {
     if !clone.join(".git").exists() {
         return Err(format!("{} is not a git repository", clone.display()));
     }

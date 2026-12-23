@@ -112,8 +112,12 @@ fn engine_with_bus(workspace: &TempWorkspace) -> (Arc<AutomationEngine>, Arc<Bus
     std::fs::create_dir_all(dir).unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(dir));
-    let sessions =
-        SessionManager::load_with_runner(dir, bus.clone(), projects.clone(), Arc::new(FakeGit::new()));
+    let sessions = SessionManager::load_with_runner(
+        dir,
+        bus.clone(),
+        projects.clone(),
+        Arc::new(FakeGit::new()),
+    );
     (
         AutomationEngine::load(dir, sessions, projects, bus.clone()),
         bus,
@@ -147,7 +151,8 @@ fn command_automation(args: &[&str]) -> Value {
 fn exit_zero_is_done_with_the_output_in_the_note() {
     let _guard = install_runner(Arc::new(ScriptedCommandRunner {
         stdout: "hello
-".to_string(),
+"
+        .to_string(),
         ..Default::default()
     }));
     let workspace = TempWorkspace::new("command-done");
@@ -267,8 +272,14 @@ fn a_command_over_its_timeout_is_failed_and_returns_promptly() {
 
 #[test]
 fn long_output_keeps_only_the_end_in_the_note() {
-    let lines: String = (1..=500).map(|i| format!("line{i}
-")).collect();
+    let lines: String = (1..=500)
+        .map(|i| {
+            format!(
+                "line{i}
+"
+            )
+        })
+        .collect();
     let _guard = install_runner(Arc::new(ScriptedCommandRunner {
         stdout: lines,
         ..Default::default()

@@ -149,7 +149,11 @@ fn hermes_cron_put_runs_the_fake_binary_and_rereads_the_job() {
     assert_eq!(job["state"], "paused");
     assert_eq!(
         runner.calls.lock().unwrap().clone(),
-        vec![vec!["cron".to_string(), "pause".to_string(), "abc".to_string()]]
+        vec![vec![
+            "cron".to_string(),
+            "pause".to_string(),
+            "abc".to_string()
+        ]]
     );
     for (id, body, expected) in [
         ("--help", json!({"enabled": true}), HTTP_BAD_REQUEST),

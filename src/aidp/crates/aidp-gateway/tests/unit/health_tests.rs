@@ -238,7 +238,12 @@ fn health_json_body_carries_a_threads_object() {
     std::fs::create_dir_all(state_dir).unwrap();
     let bus = Arc::new(crate::bus::Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(state_dir));
-    let sessions = SessionManager::load_with_runner(state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
+    let sessions = SessionManager::load_with_runner(
+        state_dir,
+        bus,
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
     seed_probe_caches();
     let started = Instant::now();
     let body = health_json(state_dir, &sessions, false);
@@ -318,7 +323,12 @@ fn a_recorded_remove_failure_is_visible_in_the_health_body() {
     std::fs::create_dir_all(state_dir).unwrap();
     let bus = Arc::new(crate::bus::Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(state_dir));
-    let sessions = SessionManager::load_with_runner(state_dir, bus, projects, Arc::new(aidp_testkit::FakeGit::new()));
+    let sessions = SessionManager::load_with_runner(
+        state_dir,
+        bus,
+        projects,
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
     seed_probe_caches();
     record_worktree_remove_failure(remove_failure_of(HEALTH_TEST_KEY, 3));
 
