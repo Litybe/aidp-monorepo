@@ -13,7 +13,8 @@ use std::sync::mpsc::{channel, Sender};
 const TEST_NAME: &str = "native-shutdown-relay";
 const STATE: &str = "state";
 const PROJECT: &str = "project";
-const PROVIDER_ID: &str = "failing";
+/// The provider a launch uses by default.
+const PROVIDER_ID: &str = "claude";
 const PROMPT_ENGINE: &str = "prompt";
 const PROMPT: &str = "hold";
 const HOME: &str = "HOME";
@@ -102,7 +103,6 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
             project_id: project.id,
             engine: Some(PROMPT_ENGINE.to_string()),
             prompt: Some(PROMPT.to_string()),
-            provider: Some(PROVIDER_ID.to_string()),
             ..Default::default()
         })
         .unwrap()
