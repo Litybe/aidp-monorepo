@@ -57,7 +57,7 @@ A purged run still lists and shows (`GET /api/runs`, `GET /api/runs/:id`) with `
 | `run::save`, `create`, `create_in`, `save_in`, `write_run`, `write_run_at` | `aidp-core/src/run/db.rs` 64-125 | writes `data`, `native`, cold, `run_stages` | F, V, R | creation, import and tests only; never reaches a final run |
 | `run::update`, `update_with`, `update_state` | db.rs 135-225 | reads and writes `data` and cold | F | CLI and workflow runs (never purged) from `reconcile.rs`, `gates.rs`, `init.rs`, `stage_knowledge.rs`, `cli/commands/run.rs`; a purged run is not reached |
 | `run::update_native`, `update_native_journaled` | db.rs 168-215 | reads and writes `data`, `native`, cold, journal | F, V, R | through `RunStore` only, which refuses a purged run |
-| `RunStore::create_in`, `open`, `try_update_journaled` | `aidp-gateway/src/native_runs/state.rs` 168, 227, 291 | whole run | F, V, R | `open` refuses a purged run with `409` |
+| `RunStore::create_in`, `open`, `try_update_journaled` | `aidp-gateway-runs/src/native_runs/state.rs` 168, 227, 291 | whole run | F, V, R | `open` refuses a purged run with `409` |
 | `run::find`, `find_by_dir`, `find_by_workflow_run_id`, `load_from`, `load_in` | db.rs 527-575, 765-780 | `data`, cold, `native` | F | CLI `run_loader.rs`, `knowledge.rs`, `runs.rs` 113/158/162 (session to run link: needs ids and paths), `doctor/evidence.rs` 92 (export of the stored state and view): a purged run answers with its slim state, which keeps ids, paths, stage list, cost |
 | `run::list` | db.rs 587 | `data`, cold, `native` | F | `issue_cost.rs` 247 (needs stage usage and cost: kept), `cli/commands/status.rs` 59 (stage counts: kept) |
 | `run::list_summaries`, `find_summary` | db.rs 592, 536 | columns, `native`, cold request | S, V, R | `native_runs/mod.rs` 602/615 (HTTP list and detail), `recovery.rs` 25 (open runs), `cli/commands/cost.rs` 412, `cli/commands/vault.rs` 75: all work on a purged run |
@@ -69,14 +69,14 @@ A purged run still lists and shows (`GET /api/runs`, `GET /api/runs/:id`) with `
 | `doctor/mod.rs` follow-up request | doctor/mod.rs 945-952 | view `request` | V, R | `provider`, `permissionMode`, `headless` kept |
 | `doctor/detect.rs` paused and replaced runs | `aidp-gateway/src/doctor/detect.rs` 401-428 | view `request` | V, R | `ticket`, `target`, `projectId` kept |
 | `dispatcher.rs` live ticket run check | `aidp-gateway/src/dispatcher.rs` 2378 | view `request` | V, R | live runs only; `ticket` kept anyway |
-| `flows/step_outputs.rs` `native_outputs` | `aidp-gateway/src/flows/step_outputs.rs` 62 | stage rows `signals` | V | `signals` kept: a step ended long ago re-reads its outputs |
+| `flows/step_outputs.rs` `native_outputs` | `aidp-gateway-flows/src/flows/step_outputs.rs` 62 | stage rows `signals` | V | `signals` kept: a step ended long ago re-reads its outputs |
 | `run::purge_details` | `aidp-core/src/run/purge.rs` | `data`, `native`, cold, journal, `detail_purged` | F, V | the purge itself |
 | `state rebind` | `aidp-gateway/src/state_rebind.rs` 168, 218 | rewrites `data`, `native`, cold | F, V, R | rewrites purged rows as well (their JSON is shorter) |
 | plain-path migration | `aidp-state/src/plain_migration.rs` 137, 192 | rewrites `data`, `native`, cold | F, V, R | same |
 | legacy import | `aidp-core/src/run/import.rs` 177 | writes through `write_run_at` | F, V | imports legacy files; never touches a purged row |
 | legacy archive, `aidp vault archive-legacy` | `aidp-gateway/src/legacy_archive/` | files only | none | n/a |
 | `aidp run ...` CLI | `aidp-cli/src/commands/` | through `load_in` and `update_state` | F | CLI runs are never purged; a purged daemon run loads its slim state |
-| flows `resume_previous_run` | `aidp-gateway/src/flows/executor.rs` 982 | `resume_paused` of the run manager | V | paused runs only |
+| flows `resume_previous_run` | `aidp-gateway-flows/src/flows/executor.rs` 982 | `resume_paused` of the run manager | V | paused runs only |
 
 From this table: a listing needs only the summary columns plus the view; the heavy parts a final run does not need once it is old are exactly the cold row, the journal and the detail keys listed above; `failed` is purgeable because the daemon retries only a paused run.
 

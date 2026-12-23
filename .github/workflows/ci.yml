@@ -123,7 +123,7 @@ jobs:
       - run: |
           git config --global user.name ci
           git config --global user.email ci@example.invalid
-      - run: cargo nextest run -P windows -p aidp-cli -p aidp-core -p aidp-gateway
+      - run: cargo nextest run -P windows -p aidp-cli -p aidp-core -p aidp-gateway -p aidp-gateway-runs
 
   # Copied blocks over the ceiling of .jscpd.json: reuse the shared piece instead of raising it.
   duplicates:

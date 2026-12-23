@@ -1,4 +1,3 @@
-use super::{prompt_of, REPLY_FILE};
 use crate::models::agent_job::AgentJob;
 use crate::models::agent_job_agent::AgentJobAgent;
 use crate::models::agent_job_io::AgentJobIo;
@@ -11,6 +10,8 @@ use crate::models::constants::agent_jobs::{
 };
 use crate::models::enums::agent_job_kind::AgentJobKind;
 use crate::models::enums::permission_intent::PermissionIntent;
+use crate::native_runs::agent_job_builder::prompt_of;
+use crate::native_runs::reply::REPLY_FILE;
 use std::collections::BTreeMap;
 use std::path::Path;
 

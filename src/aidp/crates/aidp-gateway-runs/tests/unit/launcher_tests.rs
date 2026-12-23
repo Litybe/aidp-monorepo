@@ -1,6 +1,6 @@
 use super::*;
 use crate::bus::Bus;
-use crate::flows::registry::AlwaysAllow;
+use crate::models::budget_guard::AlwaysAllow;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::WorkspaceKind;
 use crate::models::workspace_request::WorkspaceRequest;

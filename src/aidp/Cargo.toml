@@ -8,6 +8,8 @@ members = [
   "crates/aidp-gateway",
   "crates/aidp-gateway-base",
   "crates/aidp-gateway-sessions",
+  "crates/aidp-gateway-runs",
+  "crates/aidp-gateway-flows",
   "crates/aidp-tickets",
   "crates/aidp-testkit",
   "crates/aidp-agents",

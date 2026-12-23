@@ -36,7 +36,7 @@ The plan is pass-scoped and recomputed on every emit. It is never stored in the 
 
 ## How the native executor walks it
 
-The daemon runs a v7 run without a Claude Workflow session. The module `aidp-gateway/src/native_runs/` reads the steps of `compile_exec_plan` in order, stops at the pass end, recompiles, and continues. It never re-implements routing.
+The daemon runs a v7 run without a Claude Workflow session. The module `aidp-gateway-runs/src/native_runs/` reads the steps of `compile_exec_plan` in order, stops at the pass end, recompiles, and continues. It never re-implements routing.
 
 ### Stage sessions
 
