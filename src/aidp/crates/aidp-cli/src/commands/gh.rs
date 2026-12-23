@@ -28,11 +28,35 @@ use aidp_integrations::{
     gh, github_labels, pr, pr_actions, pr_comments, pr_detail, pr_policy, pr_writes, review_post,
     squad, workflow_run, IntegrationError,
 };
+use aidp_core::models::process::ProcessSpec;
+use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::io::Read;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
+
+struct ProcessGhRunner(Arc<dyn ProcessRunner>);
+
+impl squad::GhRunner for ProcessGhRunner {
+    fn run(&self, args: &[String]) -> Result<String, String> {
+        let spec = ProcessSpec {
+            program: "gh".to_string(),
+            args: args.to_vec(),
+            piped_stdout: true,
+            piped_stderr: true,
+            ..ProcessSpec::default()
+        };
+        let out = self.0.output(&spec).map_err(|error| error.to_string())?;
+        if !out.status.success() {
+            return Err(format!(
+                "gh api: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+}
 
 const SECONDS_PER_MINUTE: u64 = 60;
 const STDIN_MARKER: &str = "-";
@@ -78,12 +102,13 @@ fn upstream_failure(message: String) -> anyhow::Error {
 
 fn squad_repos_output(ctx: &Ctx) -> (SquadConfig, Vec<String>, Vec<SquadDegraded>) {
     let config = squad::load_config();
+    let runner = ProcessGhRunner(Arc::clone(&ctx.runner));
     let (repos, degraded) = squad::squad_repos(
         &config,
         NO_FALLBACK_REPOS,
         &state_dir(),
         ctx.clock.as_ref(),
-        &squad::OsGhRunner,
+        &runner,
     );
     (config, repos, degraded)
 }
@@ -107,7 +132,7 @@ fn squad_prs_command(
     author: Option<String>,
     bots: BotsFilter,
 ) -> anyhow::Result<CommandOutput> {
-    let runner = squad::OsGhRunner;
+    let runner = ProcessGhRunner(Arc::clone(&ctx.runner));
     let me = squad::me_login(&runner).map_err(upstream_failure)?;
     let (config, mut repos, mut degraded) = squad_repos_output(ctx);
     if let Some(only) = &repo {
@@ -182,9 +207,7 @@ fn pr_comments_command(pr: u64, repo: Option<&str>) -> anyhow::Result<CommandOut
 
 fn read_body(body_file: &str) -> anyhow::Result<String> {
     if body_file == STDIN_MARKER {
-        let mut body = String::new();
-        std::io::stdin().read_to_string(&mut body)?;
-        return Ok(body);
+        return Ok(crate::read_stdin_to_string()?);
     }
     Ok(std::fs::read_to_string(body_file)?)
 }
@@ -321,6 +344,10 @@ fn unterminated(text: String) -> CommandOutput {
 }
 
 pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
+    aidp_integrations::gh::with_runner(Arc::clone(&ctx.runner), || run_inner(ctx, op))
+}
+
+fn run_inner(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
     Ok(match op {
         Op::PrCreate {
             title,
@@ -385,8 +412,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             apply,
             prefix,
         } => {
-            let runner: std::sync::Arc<dyn aidp_core::process_runner::ProcessRunner> =
-                std::sync::Arc::new(aidp_core::process_runner::OsProcessRunner);
+            let runner = Arc::clone(&ctx.runner);
             let planned = github_labels::plan(runner.as_ref(), &repo, &prefix)?;
             let outcome = if apply {
                 github_labels::apply(runner, planned)

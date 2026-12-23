@@ -41,6 +41,8 @@ pub struct State {
     pub repos: BTreeMap<PathBuf, Repo>,
     pub trees: BTreeMap<PathBuf, Tree>,
     pub next: u64,
+    /// Files marked `skip-worktree`, as absolute paths.
+    pub skipped: BTreeSet<PathBuf>,
 }
 
 pub struct Context {
@@ -272,10 +274,9 @@ impl State {
         paths.extend(disk.keys());
         let mut lines = Vec::new();
         let mut collapsed = BTreeSet::new();
-        for path in paths
-            .into_iter()
-            .filter(|path| matches_paths(path, filters))
-        {
+        for path in paths.into_iter().filter(|path| {
+            matches_paths(path, filters) && !self.skipped.contains(&tree_path.join(path))
+        }) {
             let staged = match (committed.get(path), tree.index.get(path)) {
                 (None, Some(_)) => STATUS_ADDED,
                 (Some(_), None) => STATUS_DELETED,

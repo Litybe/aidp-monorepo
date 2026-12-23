@@ -197,7 +197,12 @@ fn windows_existing_junction_is_moved_not_followed() {
     let external = home.join("external").join("ldtk-delete");
     write(&external.join("SKILL.md"), "x");
     std::fs::create_dir_all(claude_skills(home)).unwrap();
-    make_link(&claude_skills(home).join("ldtk-delete"), &external).unwrap();
+    make_link(
+        &claude_skills(home).join("ldtk-delete"),
+        &external,
+        &RecordingRunner::default(),
+    )
+    .unwrap();
     sync(home, &RecordingRunner::default(), true).unwrap();
     assert!(std::fs::read_link(agents_skill(home, "ldtk-delete")).is_ok());
     assert!(external.join("SKILL.md").exists());

@@ -74,7 +74,7 @@ pub fn sync(home: &Path, runner: &dyn ProcessRunner, apply: bool) -> anyhow::Res
     let mcp = plan_mcp(home, &mut report)?;
     let instructions = plan_instructions(home, &mut report)?;
     if apply {
-        apply_skills(home, &skills)?;
+        apply_skills(home, &skills, runner)?;
         apply_mcp(home, runner, &mcp, &mut report)?;
         if let Some((path, text)) = instructions {
             write_atomic(&path, &text)?;
@@ -236,7 +236,7 @@ fn plan_skills(home: &Path, report: &mut SharedReport) -> SkillsPlan {
     SkillsPlan { moves, links }
 }
 
-fn apply_skills(home: &Path, plan: &SkillsPlan) -> anyhow::Result<()> {
+fn apply_skills(home: &Path, plan: &SkillsPlan, runner: &dyn ProcessRunner) -> anyhow::Result<()> {
     let agents = agents_skills(home);
     let claude = claude_skills(home);
     std::fs::create_dir_all(&agents)?;
@@ -247,7 +247,7 @@ fn apply_skills(home: &Path, plan: &SkillsPlan) -> anyhow::Result<()> {
             std::fs::rename(claude.join(name), agents.join(name))
                 .map_err(|e| anyhow::anyhow!("move skill {name}: {e}"))?;
         }
-        if let Err(error) = make_link(&claude.join(name), &agents.join(name)) {
+        if let Err(error) = make_link(&claude.join(name), &agents.join(name), runner) {
             if moved {
                 let _ = std::fs::rename(agents.join(name), claude.join(name));
             }
@@ -258,17 +258,26 @@ fn apply_skills(home: &Path, plan: &SkillsPlan) -> anyhow::Result<()> {
 }
 
 #[cfg(windows)]
-fn make_link(link: &Path, target: &Path) -> std::io::Result<()> {
+fn make_link(link: &Path, target: &Path, runner: &dyn ProcessRunner) -> std::io::Result<()> {
     let plain = |path: &Path| {
         path.to_string_lossy()
             .trim_start_matches(VERBATIM_PREFIX)
             .to_string()
     };
-    let out = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(plain(link))
-        .arg(plain(target))
-        .output()?;
+    let spec = ProcessSpec {
+        program: "cmd".to_string(),
+        args: vec![
+            "/C".to_string(),
+            "mklink".to_string(),
+            "/J".to_string(),
+            plain(link),
+            plain(target),
+        ],
+        piped_stdout: true,
+        piped_stderr: true,
+        ..ProcessSpec::default()
+    };
+    let out = runner.output(&spec)?;
     if out.status.success() {
         Ok(())
     } else {
@@ -281,7 +290,7 @@ fn make_link(link: &Path, target: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn make_link(link: &Path, target: &Path) -> std::io::Result<()> {
+fn make_link(link: &Path, target: &Path, _runner: &dyn ProcessRunner) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 

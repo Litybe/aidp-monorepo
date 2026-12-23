@@ -1,33 +1,12 @@
 use super::*;
 use crate::commands::flow::git_branch;
 use crate::commands::Payload;
-use aidp_core::process_runner::OsProcessRunner;
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::FakeGit;
 use aidp_tickets::model::{IssueType, Ticket};
 use aidp_tickets::store::TicketStore;
 use std::path::PathBuf;
-use std::process::Command;
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .args([
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "user.name=t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
+use std::sync::Arc;
 
 fn write(dir: &Path, relative: &str, text: &str) {
     let path = dir.join(relative);
@@ -35,10 +14,42 @@ fn write(dir: &Path, relative: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+/// The in-memory `git` shared by a repository, its clones and the context under test.
+#[derive(Clone, Default)]
+struct SharedGit(Arc<FakeGit>);
+
+impl ProcessRunner for SharedGit {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        self.0.output(spec)
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        self.0.spawn(spec)
+    }
+}
+
 struct Repo {
     _root: tempfile::TempDir,
     dir: PathBuf,
     ctx: Ctx,
+    git: SharedGit,
+}
+
+impl Repo {
+    fn new(root: tempfile::TempDir, dir: PathBuf, git: SharedGit) -> Self {
+        let mut ctx = Ctx::for_test(dir.clone(), None);
+        ctx.runner = std::sync::Arc::new(git.clone());
+        Self {
+            _root: root,
+            dir,
+            ctx,
+            git,
+        }
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        self.git.0.run(&self.dir, args).unwrap()
+    }
 }
 
 /// A repository on `main`, a Unity project when `unity` is set.
@@ -46,24 +57,16 @@ fn repo(unity: bool) -> Repo {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("game");
     std::fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "--initial-branch=main"]);
-    write(&dir, "Assets/a.txt", "a");
+    let mut files = vec![("Assets/a.txt", "a")];
     if unity {
-        write(
-            &dir,
+        files.push((
             "ProjectSettings/ProjectVersion.txt",
             "m_EditorVersion: 6000",
-        );
+        ));
     }
-    git(&dir, &["add", "."]);
-    git(&dir, &["commit", "-m", "init"]);
-    let mut ctx = Ctx::for_test(dir.clone(), None);
-    ctx.runner = Box::new(OsProcessRunner);
-    Repo {
-        _root: root,
-        dir,
-        ctx,
-    }
+    let git = SharedGit::default();
+    git.0.seed(&dir, None, "main", &files);
+    Repo::new(root, dir, git)
 }
 
 #[test]
@@ -107,9 +110,9 @@ fn a_line_ending_only_change_is_not_dirty_but_a_content_change_is() {
 two
 ",
     );
-    git(&repo.dir, &["config", "core.autocrlf", "false"]);
-    git(&repo.dir, &["add", "."]);
-    git(&repo.dir, &["commit", "-m", "crlf"]);
+    repo.git(&["config", "core.autocrlf", "false"]);
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "crlf"]);
     write(
         &repo.dir,
         "Assets/crlf.txt",
@@ -132,8 +135,8 @@ three
 fn a_modified_tracked_meta_is_dirty() {
     let repo = repo(true);
     write(&repo.dir, "Assets/b.png.meta", "one");
-    git(&repo.dir, &["add", "."]);
-    git(&repo.dir, &["commit", "-m", "meta"]);
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "meta"]);
     write(&repo.dir, "Assets/b.png.meta", "two");
     let files = dirty_files(&repo.ctx, &repo.dir).unwrap();
     assert_eq!(files.len(), 1, "{files:?}");
@@ -157,27 +160,27 @@ fn editor_owned_files_are_not_dirty_in_a_unity_project() {
 #[test]
 fn restore_goes_back_to_base_despite_untracked_meta() {
     let repo = repo(true);
-    git(&repo.dir, &["switch", "-c", "feat/GH-252"]);
+    repo.git(&["switch", "-c", "feat/GH-252"]);
     write(&repo.dir, "Assets/logo.png.meta", "guid");
     let output = git_restore(&repo.ctx, "GH-252").unwrap();
     assert!(
         matches!(output.payload, Payload::Text(ref text) if text.contains("\"restored\":true"))
     );
-    assert_eq!(git(&repo.dir, &["branch", "--show-current"]), "main");
+    assert_eq!(repo.git(&["branch", "--show-current"]), "main");
     assert!(repo.dir.join("Assets/logo.png.meta").is_file());
 }
 
 #[test]
 fn switch_removes_an_untracked_meta_that_the_target_branch_tracks() {
     let repo = repo(true);
-    git(&repo.dir, &["switch", "-c", "feat/GH-1"]);
+    repo.git(&["switch", "-c", "feat/GH-1"]);
     write(&repo.dir, "Assets/logo.png.meta", "from the branch");
-    git(&repo.dir, &["add", "."]);
-    git(&repo.dir, &["commit", "-m", "meta"]);
-    git(&repo.dir, &["switch", "main"]);
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "meta"]);
+    repo.git(&["switch", "main"]);
     write(&repo.dir, "Assets/logo.png.meta", "from the editor");
     switch(&repo.ctx, &repo.dir, &[GIT_SWITCH, "feat/GH-1"]).unwrap();
-    assert_eq!(git(&repo.dir, &["branch", "--show-current"]), "feat/GH-1");
+    assert_eq!(repo.git(&["branch", "--show-current"]), "feat/GH-1");
     assert_eq!(
         std::fs::read_to_string(repo.dir.join("Assets/logo.png.meta")).unwrap(),
         "from the branch"
@@ -187,11 +190,11 @@ fn switch_removes_an_untracked_meta_that_the_target_branch_tracks() {
 #[test]
 fn switch_keeps_the_failure_outside_a_unity_project() {
     let repo = repo(false);
-    git(&repo.dir, &["switch", "-c", "feat/GH-1"]);
+    repo.git(&["switch", "-c", "feat/GH-1"]);
     write(&repo.dir, "Assets/logo.png.meta", "from the branch");
-    git(&repo.dir, &["add", "."]);
-    git(&repo.dir, &["commit", "-m", "meta"]);
-    git(&repo.dir, &["switch", "main"]);
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-m", "meta"]);
+    repo.git(&["switch", "main"]);
     write(&repo.dir, "Assets/logo.png.meta", "mine");
     assert!(switch(&repo.ctx, &repo.dir, &[GIT_SWITCH, "feat/GH-1"]).is_err());
     assert_eq!(
@@ -224,51 +227,42 @@ fn overwritten_metas_are_read_from_git_stderr() {
 fn clone_of(repo: &Repo) -> Repo {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("test-checkout");
-    let origin = repo.dir.to_string_lossy().to_string();
-    git(root.path(), &["clone", &origin, &dir.to_string_lossy()]);
-    git(&dir, &["config", "user.email", "t@example.com"]);
-    git(&dir, &["config", "user.name", "t"]);
-    let mut ctx = Ctx::for_test(dir.clone(), None);
-    ctx.runner = Box::new(OsProcessRunner);
-    Repo {
-        _root: root,
-        dir,
-        ctx,
-    }
+    repo.git.0.clone_repo(&repo.dir, &dir);
+    Repo::new(root, dir, repo.git.clone())
 }
 
 #[test]
 fn checkout_takes_a_branch_that_exists_only_on_origin() {
     let origin = repo(true);
     let clone = clone_of(&origin);
-    git(&origin.dir, &["switch", "-c", "feat/GH-9"]);
+    origin.git(&["switch", "-c", "feat/GH-9"]);
     write(&origin.dir, "Assets/new.txt", "from the dev worktree");
-    git(&origin.dir, &["add", "."]);
-    git(&origin.dir, &["commit", "-m", "work"]);
-    git(&origin.dir, &["switch", "main"]);
-    assert!(git(&clone.dir, &["branch", "--list", "feat/GH-9"]).is_empty());
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "work"]);
+    origin.git(&["switch", "main"]);
+    assert!(clone.git(&["branch", "--list", "feat/GH-9"]).is_empty());
 
     let output = git_checkout(&clone.ctx, "GH-9").unwrap();
     assert!(
         matches!(output.payload, Payload::Text(ref text) if text.contains("\"blocked\":false"))
     );
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "feat/GH-9");
+    assert_eq!(clone.git(&["branch", "--show-current"]), "feat/GH-9");
     assert!(clone.dir.join("Assets/new.txt").is_file());
 }
 
 #[test]
 fn checkout_reuses_a_local_branch_and_fast_forwards_it_to_origin() {
     let origin = repo(true);
-    git(&origin.dir, &["switch", "-c", "feat/GH-9"]);
+    origin.git(&["switch", "-c", "feat/GH-9"]);
     let clone = clone_of(&origin);
-    git(&clone.dir, &["switch", "main"]);
+    clone.git(&["switch", "main"]);
     write(&origin.dir, "Assets/fix.txt", "pushed fix");
-    git(&origin.dir, &["add", "."]);
-    git(&origin.dir, &["commit", "-m", "fix"]);
-    git(&origin.dir, &["switch", "main"]);
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "fix"]);
+    origin.git(&["switch", "main"]);
 
     git_checkout(&clone.ctx, "GH-9").unwrap();
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "feat/GH-9");
+    assert_eq!(clone.git(&["branch", "--show-current"]), "feat/GH-9");
     assert!(clone.dir.join("Assets/fix.txt").is_file());
 }
 
@@ -277,12 +271,12 @@ fn checkout_creates_a_missing_branch_from_the_up_to_date_origin_base() {
     let origin = repo(true);
     let clone = clone_of(&origin);
     write(&origin.dir, "Assets/later.txt", "merged after the clone");
-    git(&origin.dir, &["add", "."]);
-    git(&origin.dir, &["commit", "-m", "later"]);
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "later"]);
 
     let output = git_checkout(&clone.ctx, "GH-10").unwrap();
     assert!(matches!(output.payload, Payload::Text(ref text) if text.contains("\"created\":true")));
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "feat/GH-10");
+    assert_eq!(clone.git(&["branch", "--show-current"]), "feat/GH-10");
     assert!(clone.dir.join("Assets/later.txt").is_file());
 }
 
@@ -290,14 +284,14 @@ fn checkout_creates_a_missing_branch_from_the_up_to_date_origin_base() {
 fn restore_goes_back_to_base_and_pulls_it() {
     let origin = repo(true);
     let clone = clone_of(&origin);
-    git(&clone.dir, &["switch", "-c", "feat/GH-9"]);
+    clone.git(&["switch", "-c", "feat/GH-9"]);
     write(&origin.dir, "Assets/merged.txt", "merged on main");
-    git(&origin.dir, &["add", "."]);
-    git(&origin.dir, &["commit", "-m", "merged"]);
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "merged"]);
 
     let output = git_restore(&clone.ctx, "GH-9").unwrap();
     assert!(matches!(output.payload, Payload::Text(ref text) if text.contains("\"pulled\":true")));
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "main");
+    assert_eq!(clone.git(&["branch", "--show-current"]), "main");
     assert!(clone.dir.join("Assets/merged.txt").is_file());
 }
 
@@ -323,7 +317,7 @@ fn forced_checkout_discards_local_changes_but_keeps_the_editor_version() {
     assert!(
         matches!(output.payload, Payload::Text(ref text) if text.contains("\"blocked\":false"))
     );
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "feat/GH-12");
+    assert_eq!(clone.git(&["branch", "--show-current"]), "feat/GH-12");
     assert_eq!(
         std::fs::read_to_string(clone.dir.join("Assets/a.txt")).unwrap(),
         "a"
@@ -332,15 +326,17 @@ fn forced_checkout_discards_local_changes_but_keeps_the_editor_version() {
         std::fs::read_to_string(clone.dir.join("ProjectSettings/ProjectVersion.txt")).unwrap(),
         "m_EditorVersion: 6000.6.8f1"
     );
-    assert!(git(&clone.dir, &["ls-files", "-v"]).contains("S ProjectSettings/ProjectVersion.txt"));
-    assert_eq!(git(&clone.dir, &["status", "--porcelain"]), "");
+    assert!(clone
+        .git(&["ls-files", "-v"])
+        .contains("S ProjectSettings/ProjectVersion.txt"));
+    assert_eq!(clone.git(&["status", "--porcelain"]), "");
 
     let restored =
         keeping_editor_version(&clone.ctx, true, || restore_in(&clone.ctx, "GH-12", true)).unwrap();
     assert!(
         matches!(restored.payload, Payload::Text(ref text) if text.contains("\"restored\":true"))
     );
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "");
+    assert_eq!(clone.git(&["branch", "--show-current"]), "");
     assert_eq!(
         std::fs::read_to_string(clone.dir.join("ProjectSettings/ProjectVersion.txt")).unwrap(),
         "m_EditorVersion: 6000.6.8f1"
@@ -358,29 +354,26 @@ const MERGED_FILE: &str = "Assets/merged.txt";
 fn forced_restore_detaches_on_origin_base_held_by_another_worktree() {
     let origin = repo(true);
     let clone = clone_of(&origin);
-    git(&clone.dir, &["switch", "-c", TEST_BRANCH]);
+    clone.git(&["switch", "-c", TEST_BRANCH]);
     let interactive = clone._root.path().join(INTERACTIVE_DIR);
-    git(
-        &clone.dir,
-        &[
-            "worktree",
-            "add",
-            &interactive.to_string_lossy(),
-            BASE_BRANCH,
-        ],
-    );
+    clone.git(&[
+        "worktree",
+        "add",
+        &interactive.to_string_lossy(),
+        BASE_BRANCH,
+    ]);
     write(&origin.dir, MERGED_FILE, "merged on main");
-    git(&origin.dir, &["add", "."]);
-    git(&origin.dir, &["commit", "-m", "merged"]);
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "merged"]);
 
     let restored = restore_in(&clone.ctx, TEST_KEY, true).unwrap();
     assert!(
         matches!(restored.payload, Payload::Text(ref text) if text.contains("\"restored\":true"))
     );
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "");
+    assert_eq!(clone.git(&["branch", "--show-current"]), "");
     assert_eq!(
-        git(&clone.dir, &["rev-parse", "HEAD"]),
-        git(&clone.dir, &["rev-parse", REMOTE_BASE])
+        clone.git(&["rev-parse", "HEAD"]),
+        clone.git(&["rev-parse", REMOTE_BASE])
     );
     assert!(clone.dir.join(MERGED_FILE).is_file());
 }
@@ -442,11 +435,11 @@ fn with_bug_ticket(repo: &mut Repo) {
 
 /// Pushes a commit adding `file` on a new branch `branch` of `origin`, then returns to `main`.
 fn push_branch_with(origin: &Repo, branch: &str, file: &str) {
-    git(&origin.dir, &["switch", "-c", branch]);
+    origin.git(&["switch", "-c", branch]);
     write(&origin.dir, file, "content");
-    git(&origin.dir, &["add", "."]);
-    git(&origin.dir, &["commit", "-m", "work"]);
-    git(&origin.dir, &["switch", "main"]);
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "work"]);
+    origin.git(&["switch", "main"]);
 }
 
 #[test]
@@ -458,7 +451,7 @@ fn git_branch_fetches_and_branches_a_bug_from_the_up_to_date_parent() {
 
     git_branch(&clone.ctx, BUG_KEY).unwrap();
 
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), BUG_BRANCH);
+    assert_eq!(clone.git(&["branch", "--show-current"]), BUG_BRANCH);
     assert!(clone.dir.join("Assets/parent.txt").is_file());
 }
 
@@ -481,23 +474,23 @@ fn checkout_creates_a_bug_branch_from_its_marker_base() {
     let output = checkout_in(&clone.ctx, BUG_KEY, false).unwrap();
 
     assert!(matches!(output.payload, Payload::Text(ref text) if text.contains("\"created\":true")));
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), BUG_BRANCH);
+    assert_eq!(clone.git(&["branch", "--show-current"]), BUG_BRANCH);
     assert!(clone.dir.join("Assets/parent.txt").is_file());
 }
 
 /// A clone whose local `feat/GH-9` diverged from the `origin/feat/GH-9` it tracks.
 fn diverged_clone() -> (Repo, Repo) {
     let origin = repo(true);
-    git(&origin.dir, &["switch", "-c", "feat/GH-9"]);
+    origin.git(&["switch", "-c", "feat/GH-9"]);
     let clone = clone_of(&origin);
     write(&clone.dir, "Assets/local.txt", "local only");
-    git(&clone.dir, &["add", "."]);
-    git(&clone.dir, &["commit", "-m", "local"]);
-    git(&clone.dir, &["switch", "main"]);
+    clone.git(&["add", "."]);
+    clone.git(&["commit", "-m", "local"]);
+    clone.git(&["switch", "main"]);
     write(&origin.dir, "Assets/remote.txt", "pushed fix");
-    git(&origin.dir, &["add", "."]);
-    git(&origin.dir, &["commit", "-m", "remote"]);
-    git(&origin.dir, &["switch", "main"]);
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "remote"]);
+    origin.git(&["switch", "main"]);
     (origin, clone)
 }
 
