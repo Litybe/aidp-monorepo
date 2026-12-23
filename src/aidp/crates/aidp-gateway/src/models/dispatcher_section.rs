@@ -3,6 +3,7 @@ use serde::Serialize;
 
 /// The `dispatcher` keys the budget page edits.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DispatcherSection {
     pub slots: u32,
     pub test_slots: u32,

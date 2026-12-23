@@ -1,6 +1,9 @@
 // Types of the aidp gateway API, written by hand from docs/gateway-api.md (aidp repository).
 // Only the routes F0 reads. The types shared with the daemon live in `./generated` (ts-rs, crate aidp-api-types).
 
+export type { Project } from './generated/Project'
+export type { SlashCommandItem } from './generated/SlashCommandItem'
+
 import type { UsageLevel } from './generated/UsageLevel'
 
 /** `{"error": "...", "code": "..."}`, the body of every daemon error. */
@@ -112,16 +115,6 @@ export interface InboxEntry {
   urgency: number
 }
 
-/** One registered repository of `GET /api/projects`. */
-export interface Project {
-  id: string
-  name: string
-  path: string
-  runsCount: number
-  /** Separate checkout the test runs use; absent or null when none. */
-  testCheckout?: string | null
-}
-
 /** One frame of `GET /api/events` (a `Bus` event). `id` grows by one per event. */
 export interface BusEvent {
   id: number
@@ -138,9 +131,3 @@ export * from './types/runs'
 export * from './types/merge'
 export * from './types/doctor'
 
-/** An entry of `GET /sessions/:id/commands`, offered by the composer's `/` autocomplete. */
-export interface SlashCommandItem {
-  name: string
-  kind: 'skill' | 'command' | 'mcp'
-  description?: string
-}

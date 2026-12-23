@@ -3,6 +3,7 @@ use serde::Serialize;
 
 /// The `budget` keys the settings page edits.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct BudgetSection {
     pub max_utilization_5h: f64,
     pub max_utilization_7d: f64,

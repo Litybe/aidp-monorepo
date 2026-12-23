@@ -1,3 +1,4 @@
+import { stepState } from '../../test/steps'
 import type { FlowRun } from '../../api/types'
 import { buildJobs, defaultJob, isHumanStep } from './flowJobs'
 
@@ -15,10 +16,10 @@ const flow: FlowRun = {
   status: 'failed',
   current: 'check',
   steps: {
-    plan: { status: 'done' },
-    loop: { status: 'running', iteration: 2 },
-    code: { status: 'done' },
-    check: { status: 'failed', detail: 'boom' },
+    plan: stepState({ status: 'done' }),
+    loop: stepState({ status: 'running', iteration: 2 }),
+    code: stepState({ status: 'done' }),
+    check: stepState({ status: 'failed', detail: 'boom' }),
   },
 }
 
@@ -45,8 +46,8 @@ describe('buildJobs', () => {
       def: { id: 'dev', version: 1, steps: [{ id: 'a', phase: 'merge' }, { id: 'b', phase: 'merge' }, { id: 'c', phase: 'merge' }] },
       current: null,
       steps: {
-        a: { status: 'done', started_at: '2026-11-08T10:00:00Z', finished_at: '2026-11-08T10:01:00Z' },
-        b: { status: 'failed', started_at: '2026-11-08T10:01:00Z', finished_at: '2026-11-08T10:02:00Z' },
+        a: stepState({ status: 'done', started_at: '2026-11-08T10:00:00Z', finished_at: '2026-11-08T10:01:00Z' }),
+        b: stepState({ status: 'failed', started_at: '2026-11-08T10:01:00Z', finished_at: '2026-11-08T10:02:00Z' }),
       },
     }
     expect(buildJobs(stopped)[0]?.endedAt).toBe('2026-11-08T10:02:00Z')

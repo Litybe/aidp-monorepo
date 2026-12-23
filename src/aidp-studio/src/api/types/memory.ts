@@ -1,33 +1,15 @@
 // C10 of gamedev-contracts.md: memory object and RAG search.
 
-export const MEMORY_KINDS = ['decision', 'convention', 'lesson', 'gotcha', 'preference', 'fact'] as const
-export type MemoryKind = (typeof MEMORY_KINDS)[number]
+import type { Memory } from '../generated/Memory'
+import type { MemoryKind } from '../generated/MemoryKind'
+import type { MemoryStatus } from '../generated/MemoryStatus'
+export type { Memory } from '../generated/Memory'
+export type { MemoryKind } from '../generated/MemoryKind'
+export type { MemoryRef } from '../generated/MemoryRef'
+export type { MemoryStatus } from '../generated/MemoryStatus'
 
-export const MEMORY_STATUSES = ['proposed', 'active', 'stale', 'archived', 'superseded'] as const
-export type MemoryStatus = (typeof MEMORY_STATUSES)[number]
-
-export interface MemoryRef {
-  type: string
-  id: string
-}
-
-export interface Memory {
-  id: string
-  project?: string
-  kind: MemoryKind
-  title: string
-  text: string
-  scope?: { route?: string; paths?: string[]; tags?: string[] }
-  refs?: MemoryRef[]
-  confidence?: number
-  evidence?: number
-  status: MemoryStatus
-  supersedes?: string | null
-  createdAt?: string
-  updatedAt?: string
-  lastUsedAt?: string | null
-  uses?: number
-}
+export const MEMORY_KINDS = ['decision', 'convention', 'lesson', 'gotcha', 'preference', 'fact', 'incident'] as const satisfies readonly MemoryKind[]
+export const MEMORY_STATUSES = ['proposed', 'active', 'stale', 'archived', 'superseded'] as const satisfies readonly MemoryStatus[]
 
 /** `PATCH /api/memory/:id`. */
 export type MemoryPatch = Partial<Pick<Memory, 'title' | 'text' | 'kind' | 'scope'>>

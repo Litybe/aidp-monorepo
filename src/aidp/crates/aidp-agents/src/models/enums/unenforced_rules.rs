@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// What a provider that cannot enforce a restriction does with a launch that carries one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum UnenforcedRules {
     /// Refuse the launch, naming the rules.

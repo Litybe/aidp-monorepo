@@ -8,6 +8,7 @@ use super::provider_env_view::ProviderEnvView;
 
 /// One provider of the settings page: its entry, its probe and its availability for routing.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderView {
     pub id: String,

@@ -86,6 +86,8 @@ pub struct DispatcherConfig {
 
 /// Night-mode settings: when the dispatcher may start the heavy runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "NightSettings"))]
 #[serde(default)]
 pub struct NightConfig {
     pub enabled: bool,
@@ -206,14 +208,21 @@ pub struct BudgetConfig {
 
 /// Token ceiling per ticket and route; `0` disables the ceiling of that route.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct PerTicketBudget {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub code: TokenAmount,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub art: TokenAmount,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub map: TokenAmount,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub doc: TokenAmount,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub audio: TokenAmount,
     /// Ceiling of a ticket whose route is unknown.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub default: TokenAmount,
 }
 
@@ -246,6 +255,7 @@ impl PerTicketBudget {
 
 /// Pixellab credit guard: the balance the `art` route must keep, and the generations one ticket may use.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct PixellabBudget {
     /// No `art` launch while the last known balance is below this value (`0` = no reserve).

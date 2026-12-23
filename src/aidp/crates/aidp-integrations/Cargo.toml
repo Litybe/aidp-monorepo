@@ -8,7 +8,11 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+ts = ["dep:ts-rs"]
+
 [dependencies]
+ts-rs = { version = "12", optional = true }
 tracing = { workspace = true }
 aidp-core = { path = "../aidp-core" }
 aidp-flows = { path = "../aidp-flows" }

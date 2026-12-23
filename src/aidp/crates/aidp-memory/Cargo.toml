@@ -9,7 +9,11 @@ description = "aidp RAG index (SQLite FTS5 BM25 plus graphify expansion) and pro
 [lints]
 workspace = true
 
+[features]
+ts = ["dep:ts-rs"]
+
 [dependencies]
+ts-rs = { version = "12", optional = true }
 aidp-core = { path = "../aidp-core" }
 aidp-tickets = { path = "../aidp-tickets" }
 rusqlite.workspace = true

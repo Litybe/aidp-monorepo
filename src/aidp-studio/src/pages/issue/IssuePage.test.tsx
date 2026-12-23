@@ -1,3 +1,4 @@
+import { stepState } from '../../test/steps'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { FlowRun } from '../../api/types'
 import { mockApi, renderPage } from '../../test/harness'
@@ -22,9 +23,9 @@ const flow: FlowRun = {
   status: 'waiting_human',
   current: 'merge_gate',
   steps: {
-    plan: { status: 'done', started_at: '2026-11-06T10:00:00Z', finished_at: '2026-11-06T10:05:00Z', outputs: { tokens: 1200 } },
-    implement: { status: 'done', iteration: 2, started_at: '2026-11-06T10:05:00Z', finished_at: '2026-11-06T11:10:00Z' },
-    merge_gate: { status: 'waiting_human' },
+    plan: stepState({ status: 'done', started_at: '2026-11-06T10:00:00Z', finished_at: '2026-11-06T10:05:00Z', outputs: { tokens: 1200 } }),
+    implement: stepState({ status: 'done', iteration: 2, started_at: '2026-11-06T10:05:00Z', finished_at: '2026-11-06T11:10:00Z' }),
+    merge_gate: stepState({ status: 'waiting_human' }),
   },
   sessions: { 'plan:1:start_pipeline': 'run-a', 'implement:1:start_pipeline': 'run-b' },
 }
@@ -96,7 +97,7 @@ describe('markdown', () => {
 
 describe('IssuePage', () => {
   it('shows the header, the timeline by phase and the cost', async () => {
-    mockApi({ ...ROUTES, 'GET /tickets/GH-12/cost': { body: { costUsd: 2.5 } }, 'GET /tickets/GH-12/pr': { body: { number: 40, state: 'open', additions: 10, deletions: 2 } } })
+    mockApi({ ...ROUTES, 'GET /tickets/GH-12/cost': { body: { costUsd: 2.5, totals: { totalTokens: 0 } } }, 'GET /tickets/GH-12/pr': { body: { number: 40, state: 'open', additions: 10, deletions: 2 } } })
     render12()
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Dash en l’air')
     expect(await screen.findByText(/PR #40/)).toBeInTheDocument()

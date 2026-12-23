@@ -6,6 +6,7 @@ use crate::models::model_update_codename::ModelUpdateCodename;
 
 /// Persisted proposal written by `model_bump.py` in the gateway state directory.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelUpdateProposal {
     pub id: String,
