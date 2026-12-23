@@ -1,0 +1,69 @@
+version: 5
+id: map-headless-goal
+description: >
+  Goal-first variant of `map-headless-lite-helium`: same inputs, same outputs read by the flow (`passed`, `report`),
+  same limits. Headless map test without Unity Editor on the PR branch; it commits the missing `.meta`.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number; its linked PR holds the map." }
+  pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
+  ldtk_file: { required: false, kind: string, default: "Assets/MAP_LDTK/Map1.ldtk", description: "LDtk file under test." }
+  graph_file: { required: false, kind: string, default: "Docs/MapDesign/world_graph.json", description: "World graph of the map." }
+  feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: map
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: executor
+    model: medium
+    provider: hermes-agy
+    effort: medium
+    skills: [map-world-design, map-room-design, ldtk]
+    scope: { mode: repo_wide }
+    policy:
+      - "Headless: never start the Unity Editor, never call Unity MCP, no computer use, no PlaytestDriver scenario."
+      - "Allowed repo writes: `git fetch`, `git merge --ff-only` of PR branch, and committing/pushing `.meta` created by `unity_meta.py` by name (never `git add -A`, never force-push)."
+      - "Never edit `.ldtk`, `world_graph.json`, scenes, prefabs or scripts; `ldtk.py` is used only for `validate`, `summary`, `show` and `render`."
+      - "Read skills' scripts before running: `~/.claude/skills/ldtk`, `map-world-design/scripts/validate_graph.py`, `map-room-design/scripts/room_metrics.py`. FAIL = finding, WARN = note."
+      - "Findings are a result, not a stop: reply `completed` with `passed: false` once checks ran; `blocked` only when checks could not run (e.g. `branch-diverged`)."
+      - "A criterion only Unity can verify (scene import, Play Mode crossing, camera) is `deferred` with reason; it never fails. Never weaken a criterion."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      pr: "{{ inputs.pr }}"
+      ldtk_file: "{{ inputs.ldtk_file }}"
+      graph_file: "{{ inputs.graph_file }}"
+      task: |
+        GOAL
+        Say whether the map of the PR holds up, without Unity. The PR is `pr`, else the one linked to `issue`, else the open
+        PR of the current branch (none: blocked). The working directory must hold Assets/. First bring it to the PR head
+        (`git fetch origin <head>`, `git merge --ff-only origin/<head>`; not fast-forwardable: `blocked: branch-diverged`).
+
+        SUCCESS
+        - The touched rooms are known: `ldtk.py --file <f> summary` of `git show origin/<base>:<ldtk_file>` against the
+          working copy.
+        - These ran and their results are reported:
+          `python -c "import json;json.load(open('<ldtk_file>'))"` and `python ~/.claude/skills/ldtk/scripts/ldtk.py --file
+          <ldtk_file> validate` (error = blocking finding);
+          when `graph_file` exists, `python ~/.claude/skills/map-world-design/scripts/validate_graph.py <graph_file> --ldtk
+          <ldtk_file>` (exit 1 = major finding);
+          per touched room, `python ~/.claude/skills/map-room-design/scripts/room_metrics.py --file <ldtk_file> --level
+          <room> [--role <role>] --graph <graph_file>` (FAIL = major, WARN = note) and `Docs/MapDesign/tools/r1lint.py
+          <ldtk_file> <rooms>` when present.
+        - The touched rooms were looked at: `ldtk.py --file <ldtk_file> render <room> --grid --out <stage_dir>/<room>.png`
+          and `show <room>`; five pictures at most, visible defects and softlocks reported.
+        - Each `CA-n` is `ok`, `ko`, `deferred` (needs Unity) or `minor`.
+        - No `.meta` is missing: `python D:/AIDP/skill/scripts/unity_meta.py --repo . --base origin/<base>`, its JSON saved
+          as meta.json; the files it created are committed (`chore(map): .meta générés sans éditeur`) and pushed.
+
+        HAND BACK
+        - test.json, meta.json
+        - report.md: headless notice, JSON/graph/room tables, criteria table, `.meta` commit, deferred items
+        - result.json {"passed": <true only when .ldtk valid, graph passes, no room FAIL, no criterion ko, unity_meta.py has
+          no errors and push worked>, "pr": <n>, "rooms": <n>, "failed": [], "deferred": [], "criteria": [{"id": "CA-n",
+          "status": "pass|fail|deferred", "proof": "<check or reason>"}], "report": "report.md", "blocked": <reason or null>}
+        - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
+        Mirror passed and report as signals.
+    outputs: [test.json, meta.json, report.md, result.json, knowledge-proposals.json]
