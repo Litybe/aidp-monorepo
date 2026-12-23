@@ -1,0 +1,145 @@
+//! Automations, webhooks and launch presets.
+
+use super::*;
+
+pub(super) const HMAC_PREFIX: &str = "sha256=";
+pub(super) const AUTOMATION_NOT_FOUND: &str = "automation not found";
+pub(super) const PRESET_NOT_FOUND: &str = "preset not found";
+pub(super) const WEBHOOKS_DISABLED_MESSAGE: &str = "webhooks disabled: set AIDP_HOOK_TOKEN";
+
+pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
+    let ApiRequest {
+        app,
+        method,
+        segs,
+        q,
+        body,
+        creds,
+    } = request;
+    let qn = |key: &str, default: usize| number_param(q, key, default);
+    Ok(match (method.clone(), segs) {
+        (Method::Get, ["automations"]) => Reply::Json(STATUS_OK, json!(app.automations.list())),
+        (Method::Post, ["automations"]) => match app.automations.upsert(body) {
+            Ok(a) => Reply::Json(STATUS_OK, json!(a)),
+            Err(e) => api_err(e),
+        },
+        (Method::Put, ["automations", id]) => match app.automations.get(id) {
+            None => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
+            Some(cur) => {
+                let mut merged = serde_json::to_value(&cur)?;
+                if let (Some(m), Some(b)) = (merged.as_object_mut(), body.as_object()) {
+                    for (k, v) in b {
+                        m.insert(k.clone(), v.clone());
+                    }
+                }
+                merged["id"] = json!(cur.id);
+                match app.automations.upsert(merged) {
+                    Ok(a) => Reply::Json(STATUS_OK, json!(a)),
+                    Err(e) => api_err(e),
+                }
+            }
+        },
+        (Method::Delete, ["automations", id]) => {
+            if app.automations.delete(id) {
+                ok()
+            } else {
+                err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND)
+            }
+        }
+        (Method::Post, ["automations", id, "run"]) => match app.automations.get(id) {
+            None => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
+            Some(_) => {
+                match app
+                    .automations
+                    .run_automation(id, ORIGIN_UI, json!({ "payload": body }))
+                {
+                    Ok(r) => Reply::Json(STATUS_OK, json!(r)),
+                    Err(e) => api_err(e),
+                }
+            }
+        },
+        (Method::Post, ["automations", id, "test"]) => {
+            match app.automations.test_automation(id, body) {
+                Ok(v) => Reply::Json(STATUS_OK, v),
+                Err(e) => err(STATUS_NOT_FOUND, e),
+            }
+        }
+        (Method::Get, ["automations", id, "runs"]) => {
+            Reply::Json(STATUS_OK, json!(app.automations.list_runs(Some(id), 50)))
+        }
+        (Method::Get, ["automation-runs"]) => Reply::Json(
+            STATUS_OK,
+            json!(app.automations.list_runs(None, qn(QUERY_LIMIT, 50))),
+        ),
+
+        (Method::Post, ["hooks", id]) => {
+            if app.hook_token.is_empty() {
+                return Ok(err(SERVICE_UNAVAILABLE, WEBHOOKS_DISABLED_MESSAGE));
+            }
+            let authed = if creds.hub_sig.is_empty() {
+                ct_eq(&creds.bearer(), &app.hook_token)
+            } else {
+                let expected = format!(
+                    "{HMAC_PREFIX}{}",
+                    hmac_sha256_hex(app.hook_token.as_bytes(), creds.raw_body)
+                );
+                ct_eq(creds.hub_sig, &expected)
+            };
+            if !authed {
+                return Ok(err(STATUS_UNAUTHORIZED, UNAUTHORIZED_MESSAGE));
+            }
+            if let Some(engine) = app.flows.as_ref() {
+                crate::flows::recovery::wake_from_webhook(engine, &body);
+            }
+            for (repo, number) in crate::prs::pr_targets_from_webhook(creds.github_event, &body) {
+                app.pr_status.invalidate(&app.bus, &repo, number);
+            }
+            if crate::squad_prs::is_inbox_event(creds.github_event) {
+                app.squad_prs.invalidate(&app.bus);
+                spawn_attention_pass(app);
+            }
+            if let Some((repo, sha)) =
+                crate::prs::status_target_from_webhook(creds.github_event, &body)
+            {
+                app.pr_status.invalidate_by_sha(&app.bus, &repo, &sha);
+            }
+            match app.automations.handle_webhook(id, body) {
+                Ok(r) => Reply::Json(
+                    STATUS_OK,
+                    json!({ "ok": true, "runId": r.id, "sessionId": r.session_id, "status": r.status }),
+                ),
+                Err(e) => api_err(e),
+            }
+        }
+
+        (Method::Get, ["presets"]) => Reply::Json(STATUS_OK, json!(app.presets.list())),
+        (Method::Post, ["presets"]) => match app.presets.upsert(body) {
+            Ok(p) => Reply::Json(STATUS_OK, json!(p)),
+            Err(e) => api_err(e),
+        },
+        (Method::Delete, ["presets", id]) => {
+            if app.presets.remove(id) {
+                ok()
+            } else {
+                err(STATUS_NOT_FOUND, PRESET_NOT_FOUND)
+            }
+        }
+        (Method::Post, ["presets", id, "start"]) => match app.presets.start(&app.launcher, id) {
+            Ok(launched) => launched_reply(launched),
+            Err(e) => api_err(e),
+        },
+
+        _ => err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND),
+    })
+}
+
+/// Records attention events from the squad cache.
+pub(super) fn attention_pass(app: &App) {
+    crate::squad_prs::refresh_attention(&app.squad_prs, &app.pr_marks, &app.pr_attention, &app.bus);
+}
+
+/// Runs an attention pass on its own thread; the cache fetch may take seconds.
+pub(super) fn spawn_attention_pass(app: &Arc<App>) {
+    let app = Arc::clone(app);
+    thread::spawn(move || attention_pass(&app));
+}

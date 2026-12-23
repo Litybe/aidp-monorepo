@@ -1,7 +1,7 @@
 # Gateway HTTP API
 
 `aidp gateway serve` runs a resident daemon (one per state directory: it holds `daemon.lock` there while it runs) (default `http://127.0.0.1:3001`) that owns every
-session, project, automation and preset — see `crates/aidp-gateway/src/http.rs`. The viewer
+session, project, automation and preset — see `crates/aidp-gateway/src/http.rs`, which sends each request to the module of its first path segment in `src/http/`. The viewer
 proxies `/api/*` to it verbatim; the daemon accepts each path with or without the `/api` prefix, so
 every route below works both as `GET /api/sessions` and `GET /sessions`. The one exception is a
 daemon started with `--ui-dir`: there a `GET` or `HEAD` outside `/api` belongs to the web UI (see
@@ -2758,7 +2758,7 @@ absent `provider` leaves the choice to the automatic routing.
 
 ### `POST /api/automations/:id/run`
 
-Fires an automation for real, right now, outside its own schedule (`http.rs:587-600`). `404`
+Fires an automation for real, right now, outside its own schedule (`http/automations.rs`). `404`
 (`"automation not found"`) on an unknown id.
 
 It runs `run_automation(id, "ui", {"payload": <body>})` and returns the resulting `AutomationRun` (`200`),
