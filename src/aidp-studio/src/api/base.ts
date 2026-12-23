@@ -1,4 +1,5 @@
 import { tauri } from '../desk/native'
+import { readStored, writeStored } from '../lib/storage'
 
 /** Build mode `android` (`vite build --mode android`): the APK is not served by the daemon, so it talks to a LAN address. */
 export const IS_ANDROID = import.meta.env.MODE === 'android'
@@ -17,20 +18,10 @@ export function normalizeServerUrl(raw: string): string | null {
   }
 }
 
-export function getServerUrl(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
+export const getServerUrl = (): string | null => readStored(STORAGE_KEY)
 
 export function setServerUrl(url: string): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, url)
-  } catch {
-    // Storage disabled: the address lasts for this page only.
-  }
+  writeStored(STORAGE_KEY, url)
   memory = url
 }
 

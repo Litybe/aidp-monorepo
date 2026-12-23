@@ -30,11 +30,7 @@ function buildMapPayload(choices: Record<string, string>): Record<string, string
   return Object.keys(map).length > 0 ? map : undefined
 }
 
-export function ModelUpdateBody({
-  compact = false,
-}: {
-  compact?: boolean
-}) {
+export function ModelUpdateBody() {
   const query = useModelUpdate(true)
   const proposal = query.data
   const [choices, setChoices] = useState<Record<string, string>>({})
@@ -53,10 +49,9 @@ export function ModelUpdateBody({
 
   const busy = proposal.status === 'applying' || decide.feedback.pending
   const hasAnyReplacement = proposal.changes.length > 0 || Object.values(choices).some(Boolean)
-  const pad = compact ? 'space-y-3' : 'space-y-4'
 
   return (
-    <div className={pad}>
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
           <Icon name="sparkles" size={15} className="text-accent" />

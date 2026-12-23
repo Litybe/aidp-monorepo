@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { createListeners, readStoredJson, writeStored } from '../lib/storage'
 import { apiGet, apiSend } from './http'
 
 export type SessionGroupMode = 'date' | 'status' | 'project'
@@ -62,27 +63,15 @@ export interface UiPrefsStorage {
 const KEY = 'aidp-studio.uiPrefs'
 
 export const localUiPrefsStorage: UiPrefsStorage = {
-  load() {
-    try {
-      return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiPrefs>
-    } catch {
-      return {}
-    }
-  },
-  save(prefs) {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(prefs))
-    } catch {
-      // Storage disabled: the choice lasts for this page only.
-    }
-  },
+  load: () => (readStoredJson(KEY) ?? {}) as Partial<UiPrefs>,
+  save: (prefs) => writeStored(KEY, JSON.stringify(prefs)),
 }
 
 const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'date', sessionKind: 'all', sessionAppearance: {}, projectAppearance: {}, favoriteModels: [], sidebarWidth: SIDEBAR_DEFAULT, sessionPanelWidth: null, collapsedSections: {}, hideCodeDiffs: false, hideToolProgress: false, showDiffLineNumbers: false }
 
 let storage: UiPrefsStorage = localUiPrefsStorage
 let current: UiPrefs | null = null
-const listeners = new Set<() => void>()
+const { subscribe, emit } = createListeners()
 
 function normalize(raw: Partial<UiPrefs>): UiPrefs {
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
@@ -110,7 +99,7 @@ export function getUiPrefs(): UiPrefs {
 function commit(next: UiPrefs): void {
   current = next
   storage.save(current)
-  listeners.forEach((listener) => listener())
+  emit()
 }
 
 function update(patch: Partial<UiPrefs>): void {
@@ -150,22 +139,19 @@ export function hydrateSessionAppearance(sessions: readonly { id: string; color?
   if (next) commit({ ...getUiPrefs(), sessionAppearance: next })
 }
 
-export function subscribeUiPrefs(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
+export const subscribeUiPrefs = subscribe
 
 /** Replaces the backing store and reloads from it. */
 export function setUiPrefsStorage(next: UiPrefsStorage): void {
   storage = next
   current = null
-  listeners.forEach((listener) => listener())
+  emit()
 }
 
 /** Drops the in-memory copy (tests). */
 export function resetUiPrefs(): void {
   current = null
-  listeners.forEach((listener) => listener())
+  emit()
 }
 
 export const useUiPrefs = (): UiPrefs => useSyncExternalStore(subscribeUiPrefs, getUiPrefs, () => DEFAULTS)

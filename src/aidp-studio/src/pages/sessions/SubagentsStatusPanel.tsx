@@ -1,10 +1,10 @@
 import { Button } from '../../components/ui/Button'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { StreamLine } from '../../api/types'
 import { apiPost } from '../../api/http'
 import { routes, useApiAction } from '../../api/actions'
-import { Icon } from '../../components/ui/Icon'
+import { Icon, type IconName } from '../../components/ui/Icon'
 import { liveTranscriptsOf } from '../issue/stream'
 import { TranscriptView } from './SessionDetails'
 
@@ -97,8 +97,23 @@ function duration(from: number | null, now: number): string {
   return s >= 60 ? `${Math.floor(s / 60)} : ${String(s % 60).padStart(2, '0')}` : `${s} s`
 }
 
-const DRAWER = 'mx-auto w-full max-w-[1100px] text-xs'
-const DRAWER_HEAD = 'flex min-h-8 w-full items-center gap-2 px-1 text-left text-[13px] text-ink-muted hover:text-ink pointer-coarse:min-h-11'
+
+/** A fold under the conversation: `children` gets the id its list must carry, and shows only once open. */
+function Drawer({ label, icon, title, busy = false, children }: { label: string; icon: IconName; title: string; busy?: boolean; children: (listId: string) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const list = useId()
+  return (
+    <section aria-label={label} className="mx-auto w-full max-w-[1100px] text-xs">
+      <Button variant="bare" className="flex min-h-8 w-full items-center gap-2 px-1 text-left text-[13px] text-ink-muted hover:text-ink pointer-coarse:min-h-11" aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)}>
+        <Icon name="chevronDown" size={14} className={`shrink-0 text-ink-faint transition-transform duration-120 ${open ? '' : '-rotate-90'}`} />
+        <Icon name={icon} size={14} className="shrink-0" />
+        <span className="min-w-0 truncate">{title}</span>
+        {busy ? <span aria-hidden="true" className="size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" /> : null}
+      </Button>
+      {open ? children(list) : null}
+    </section>
+  )
+}
 
 /** Collapsible `N sous-agents` drawer: a row shows its state, goal, status/duration and last activity; it opens the transcript (or result). */
 export interface SubagentControls {
@@ -134,20 +149,12 @@ function SteerRow({ id, onSteer, onStop }: { id: string } & SubagentControls) {
 }
 
 export function SubagentsStatusPanel({ rows, sessionId, now, onSteer, onStop }: { rows: readonly SubagentRow[]; sessionId: string; now: number } & SubagentControls) {
-  const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
-  const list = useId()
   if (rows.length === 0) return null
   const summary = subagentsSummary(rows)
   return (
-    <section aria-label="Sous-agents" className={DRAWER}>
-      <Button variant="bare" className={DRAWER_HEAD} aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)}>
-        <Icon name="chevronDown" size={14} className={`shrink-0 text-ink-faint transition-transform duration-120 ${open ? '' : '-rotate-90'}`} />
-        <Icon name="bot" size={14} className="shrink-0" />
-        <span className="min-w-0 truncate">{summary.text}</span>
-        {summary.state === 'running' ? <span aria-hidden="true" className="size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" /> : null}
-      </Button>
-      {open ? (
+    <Drawer label="Sous-agents" icon="bot" title={summary.text} busy={summary.state === 'running'}>
+      {(list) => (
         <ul id={list} className="max-h-44 space-y-0.5 overflow-auto pb-1">
           {rows.map((row) => (
             <li key={row.id}>
@@ -176,8 +183,8 @@ export function SubagentsStatusPanel({ rows, sessionId, now, onSteer, onStop }: 
             </li>
           ))}
         </ul>
-      ) : null}
-    </section>
+      )}
+    </Drawer>
   )
 }
 
@@ -198,17 +205,10 @@ export function backgroundRows(lines: readonly StreamLine[], activity: SessionAc
 
 /** Collapsible `N arrière-plan` drawer, one compact line per command. */
 export function BackgroundPanel({ rows }: { rows: readonly BackgroundRow[] }) {
-  const [open, setOpen] = useState(false)
-  const list = useId()
   if (rows.length === 0) return null
   return (
-    <section aria-label="Arrière-plan" className={DRAWER}>
-      <Button variant="bare" className={DRAWER_HEAD} aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)}>
-        <Icon name="chevronDown" size={14} className={`shrink-0 text-ink-faint transition-transform duration-120 ${open ? '' : '-rotate-90'}`} />
-        <Icon name="terminal" size={14} className="shrink-0" />
-        <span className="min-w-0 truncate">{rows.length} arrière-plan</span>
-      </Button>
-      {open ? (
+    <Drawer label="Arrière-plan" icon="terminal" title={`${rows.length} arrière-plan`}>
+      {(list) => (
         <ul id={list} className="max-h-28 overflow-auto pb-1">
           {rows.map((row) => (
             <li key={row.id} title={row.label} className="flex min-h-7 items-center gap-2 px-2 font-mono text-[12px] text-ink-muted">
@@ -217,7 +217,7 @@ export function BackgroundPanel({ rows }: { rows: readonly BackgroundRow[] }) {
             </li>
           ))}
         </ul>
-      ) : null}
-    </section>
+      )}
+    </Drawer>
   )
 }

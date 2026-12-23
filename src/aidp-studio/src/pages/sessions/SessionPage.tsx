@@ -4,16 +4,12 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost } from '../../api/http'
 import { routes, useApiAction } from '../../api/actions'
-import { f1Keys, useLaunchDefaults, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionCommands, useSessionGit } from '../../api/f1queries'
+import { f1Keys, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionGit } from '../../api/f1queries'
 import type { ForkSessionResponse } from '../../api/generated/ForkSessionResponse'
-import type { RewindMode } from '../../api/generated/RewindMode'
-import type { RewindResponse } from '../../api/generated/RewindResponse'
 import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
-import type { SessionCheckpointsResponse } from '../../api/generated/SessionCheckpointsResponse'
 import type { SetModeResponse } from '../../api/generated/SetModeResponse'
-import type { AskQuestion, SessionInfo, StreamLine, ToolCall } from '../../api/types'
+import type { SessionInfo, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
-import { Modal } from '../../components/run/Modal'
 import { IN_APP_BROWSER_SCOPE, isApk, setInAppBrowser } from '../../desk/native'
 import { BUTTON, BUTTON_ICON } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -26,10 +22,9 @@ import { runInSessionShell } from './sessionShell'
 import { ChatImage } from './ChatImage'
 import { QuestionForm } from '../issue/SessionPanel'
 import { groupByParent, imagesByTool, useSessionStream } from '../issue/stream'
-import { ModelEffortPicker } from './ModelEffortPicker'
 import { useDaemonTerminals } from '../../api/terminals'
 import { SessionTerminal } from './SessionTerminal'
-import { canReply, isCancellable, isFinal, isLive } from './sessionState'
+import { canReply, isCancellable, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
 import { isReadOnlyTool } from './toolView'
 import { setHideCodeDiffs, setHideToolProgress, useUiPrefs } from '../../api/uiPrefs'
@@ -43,31 +38,18 @@ import { RenameSessionButton, SessionTitleInput, useRenameSession } from './Sess
 import { SessionTray } from './SessionTray'
 import { endQuestion, isResumable, isRunByWorkflow, isWorkflowSession, sessionTitle } from './sessionList'
 import { WorkflowBar } from './WorkflowBar'
-import { showToast } from '../../lib/toast'
-import { Composer } from './Composer'
-import { filePayload, imagePayload, isImageFile, textWithFiles, textWithLinks, withPending, type ComposerMessage, type Pending } from './composerFiles'
+import { withPending, type Pending } from './composerFiles'
 import { providerName } from '../../lib/providerLabel'
-import { ALLOW, isPermissionQuestion } from './permission'
 import { QuestionLine } from './QuestionLine'
 import { ChatErrorLine, UserBubble } from './ChatCard'
 import { CHAT_INSERT_EVENT } from './InlinePreview'
 import { PermissionPrompt } from './PermissionPrompt'
+import { permissionOf } from './permission'
+import { RewindModal } from './RewindModal'
+import { SessionComposer } from './SessionComposer'
 
-/** The longest tool description (name and JSON input) a permission prompt reads; the prompt folds what is long. */
-const PERMISSION_DETAIL_CHARS = 64_000
 /** First message of a chat that takes up an ended workflow session: without it the agent would go on with its step. */
 const TAKE_UP_PROMPT = "L'utilisateur reprend cette session à la main. Ne relance aucun travail : résume en quelques lignes où tu en es et ce qui bloque, puis attends sa consigne."
-/** How long a sent message stays shown before the daemon echoes it; after that it is dropped. */
-const PENDING_GRACE_MS = 15_000
-
-/** The prompt of a tool permission, with what the tool wants to do; null for an `AskUserQuestion`. */
-export function permissionOf(questions: readonly AskQuestion[]): { question: string; detail: string } | null {
-  const [only] = questions
-  if (questions.length !== 1 || !only || !isPermissionQuestion(only.question)) return null
-  const detail = only.options?.find((option) => option.label === ALLOW)?.description ?? ''
-  return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
-}
-
 /** The conversation column: 1100 px at most, centred. */
 const COLUMN = 'mx-auto w-full max-w-[1100px] px-4 max-md:px-3 min-[900px]:px-5'
 
@@ -156,13 +138,6 @@ function Speaker({ agent, model }: { agent: string; model: string | null }) {
   )
 }
 
-/** Why the reply box is locked. */
-function placeholderOf(status: string): string {
-  if (status === 'starting') return 'Session en démarrage…'
-  if (status === 'cancelling') return 'Annulation en cours…'
-  return isFinal(status) ? 'Session terminée' : 'Session en attente'
-}
-
 function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean): string | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]
@@ -177,189 +152,6 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
     if (line?.kind === 'text' && line.text.trim() !== '') return line.text
   }
   return null
-}
-
-/** The message bar of a session: its model and effort, `/compact`, and replies with their attachments. */
-function SessionComposer({ sessionId, status, locked, fixedModel, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; locked: boolean; fixedModel: boolean; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
-  const navigate = useNavigate()
-  const replyable = canReply(status) && !locked
-  const mobile = useIsMobile()
-  const commands = useSessionCommands(sessionId).data
-  const canCompact = Boolean(commands?.some((c) => c.kind === 'command' && c.name === 'compact'))
-  const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
-  // `agent` is the display name (`Hermes`); the daemon matches provider ids exactly (`hermes`).
-  const defaults = useLaunchDefaults(agent.toLowerCase()).data
-  const modelChoices = defaults?.models ?? []
-  const currentChoice = modelChoices.find((choice) => choice.id === model)
-  const effortChoices = currentChoice?.efforts ?? modelChoices[0]?.efforts ?? []
-  const wantedEffort = effort ?? currentChoice?.defaultEffort ?? ''
-  const shownEffort = effortChoices.includes(wantedEffort) ? wantedEffort : ''
-  const changeModel = (patch: { model?: string; effort?: string }) => {
-    apiPost<{ sessionId?: string }>(routes.sessionModel(sessionId), patch)
-      .then((res) => {
-        if (res.sessionId && res.sessionId !== sessionId) {
-          if (onSwitchSession) onSwitchSession(res.sessionId)
-          else return navigate({ to: '/sessions/$id', params: { id: res.sessionId } })
-        }
-      })
-      .catch((error: unknown) => showToast(`Changement de modèle impossible : ${error instanceof Error ? error.message : String(error)}`))
-  }
-  const nextId = useRef(1)
-  const send = async ({ text, files, links }: ComposerMessage) => {
-    const images = files.filter((item) => isImageFile(item.file))
-    const others = files.filter((item) => !isImageFile(item.file))
-    const id = nextId.current++
-    // Shown at once; the daemon's own `user_message` replaces it.
-    onPending({ id, text: textWithLinks(textWithFiles(text, others.map((item) => `📎 ${item.file.name}`)), links), images: images.flatMap((item) => (item.preview ? [item.preview] : [])) })
-    try {
-      const paths: string[] = []
-      for (const item of others) {
-        const saved = await apiPost<{ path: string }>(routes.sessionUpload(sessionId), await filePayload(item))
-        paths.push(saved.path)
-      }
-      const attachments = await Promise.all(images.map(imagePayload))
-      await apiPost(routes.sessionReply(sessionId), { text: textWithLinks(textWithFiles(text, paths), links), ...(attachments.length ? { attachments } : {}) })
-      window.setTimeout(() => onSettled(id), PENDING_GRACE_MS)
-    } catch (error) {
-      onSettled(id)
-      showToast(`Envoi impossible : ${error instanceof Error ? error.message : String(error)}`)
-      throw error
-    }
-  }
-  const writePlaceholder = busy ? (mobile ? 'Ajouter une consigne…' : 'Ajouter une consigne : elle sera mise en file d’attente') : mobile ? 'Écrire un message…' : 'Écrire un message, / pour les commandes'
-  return (
-    <>
-      <Composer
-        draftKey={sessionId}
-        label={`Message à ${agent}`}
-        placeholder={replyable ? writePlaceholder : locked && canReply(status) ? 'Prends la main pour écrire à l’agent' : placeholderOf(status)}
-        disabled={!replyable}
-        commands={commands}
-        filesOwner={`/sessions/${encodeURIComponent(sessionId)}`}
-        busy={busy}
-        onStop={onStop}
-        onSend={send}
-        controls={
-          modelChoices.length > 0 ? (
-              <div className="min-w-0 max-md:mr-auto">
-              <ModelEffortPicker
-                choices={modelChoices}
-                modelId={currentChoice ? currentChoice.id : null}
-                fallbackLabel={model ?? 'Modèle par défaut'}
-                efforts={effortChoices}
-                effort={shownEffort}
-                disabled={!replyable || fixedModel}
-                onChangeModel={(id) => changeModel({ model: id })}
-                onChangeEffort={(level) => changeModel({ effort: level })}
-              />
-              </div>
-          ) : null
-        }
-        footer={
-          <div className={`flex flex-wrap items-center gap-1 border-t border-line px-2 py-1 ${mobile && !(replyable && canCompact) && !(model && !currentChoice) ? 'hidden' : ''}`}>
-            <span className="flex min-w-0 items-center gap-2 px-1 text-xs text-ink-muted">
-              {model && !currentChoice ? <span className="truncate">{model}</span> : null}
-            </span>
-            {replyable && canCompact ? (
-              <Button
-                size="xs" className="font-mono pointer-coarse:h-11"
-                title="Compacter le contexte de la session"
-                disabled={reply.feedback.pending}
-                onClick={() => reply.run({ text: '/compact' })}
-              >
-                /compact
-              </Button>
-            ) : null}
-            <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint @max-[56rem]:hidden pointer-coarse:hidden">
-              <span><kbd>⏎</kbd> envoyer</span>
-              <span><kbd>⇧⏎</kbd> ligne</span>
-              <span><kbd>/</kbd> commandes</span>
-              <span><kbd>@</kbd> fichiers</span>
-            </span>
-          </div>
-        }
-      />
-      <FeedbackLine feedback={reply.feedback} />
-    </>
-  )
-}
-
-function RewindModal({
-  sessionId,
-  checkpoint,
-  info,
-  onClose,
-  onDone,
-}: {
-  sessionId: string
-  checkpoint: SessionCheckpoint
-  info: SessionCheckpointsResponse
-  onClose: () => void
-  onDone: (res: RewindResponse) => void
-}) {
-  const [mode, setMode] = useState<RewindMode>('code_only')
-  const rewind = useApiAction((selected: RewindMode) =>
-    apiPost<RewindResponse>(routes.sessionRewind(sessionId), { turn: checkpoint.turn, mode: selected }).then(onDone),
-  )
-  return (
-    <Modal title={`Rembobiner au tour ${checkpoint.turn}`} onClose={onClose}>
-      <div className="space-y-3 text-sm text-ink">
-        <p className="text-xs text-ink-muted">
-          Checkpoint <code className="font-mono text-ink">{checkpoint.sha.slice(0, 7)}</code> — {checkpoint.label}
-        </p>
-        <fieldset className="space-y-2">
-          <legend className="text-xs font-medium text-ink-muted">Portée du rewind</legend>
-          <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-sm border border-line bg-canvas p-2">
-            <input type="radio" name="rewindMode" checked={mode === 'code_only'} onChange={() => setMode('code_only')} className="mt-1" />
-            <span>
-              <span className="block font-medium">Code seul</span>
-              <span className="block text-xs text-ink-faint">Restaure les fichiers du worktree sans modifier la conversation.</span>
-            </span>
-          </label>
-          <label
-            className={`flex min-h-11 items-start gap-2 rounded-sm border border-line bg-canvas p-2 ${info.providerSupportsConversationRewind ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
-            title={info.providerSupportsConversationRewind ? undefined : 'Ce fournisseur ne supporte pas le retour conversationnel à un tour antérieur.'}
-          >
-            <input
-              type="radio"
-              name="rewindMode"
-              disabled={!info.providerSupportsConversationRewind}
-              checked={mode === 'code_and_conversation'}
-              onChange={() => setMode('code_and_conversation')}
-              className="mt-1"
-            />
-            <span>
-              <span className="block font-medium">Code + conversation</span>
-              <span className="block text-xs text-ink-faint">
-                {info.providerSupportsConversationRewind
-                  ? 'Restaure le worktree et ouvre une session Claude reprise (--resume, historique complet conservé).'
-                  : 'Conversation non rembobinée : ce fournisseur ne supporte pas la reprise à un tour.'}
-              </span>
-            </span>
-          </label>
-        </fieldset>
-        {!info.canRewind && info.blockedReason ? (
-          <p className="rounded-sm border border-err/50 bg-err/10 p-2 text-xs text-err" role="alert">
-            {info.blockedReason}
-          </p>
-        ) : null}
-        <FeedbackLine feedback={rewind.feedback} />
-        <div className="flex justify-end gap-2">
-          <Button className="min-h-11" onClick={onClose}>
-            Annuler
-          </Button>
-          <Button
-            variant="primary"
-            className="min-h-11"
-            disabled={!info.canRewind || rewind.feedback.pending}
-            onClick={() => rewind.run(mode)}
-          >
-            {rewind.feedback.pending ? 'Restauration…' : 'Rembobiner le worktree'}
-          </Button>
-        </div>
-      </div>
-    </Modal>
-  )
 }
 
 /** How far from the bottom the list still follows new messages. */
