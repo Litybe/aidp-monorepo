@@ -50,7 +50,8 @@ switch ($Action) {
             Get-ChildItem env: | Where-Object Name -Match '^(AIDP|HERMES)' | ForEach-Object { Remove-Item "env:$($_.Name)" -ErrorAction Ignore }
             Start-Process "$Runner\run.cmd" -WorkingDirectory $Runner -WindowStyle Hidden
         }
-        $deadline = (Get-Date).AddSeconds(60)
+        # GitHub refuses a new session for about a minute after the runner was stopped.
+        $deadline = (Get-Date).AddSeconds(180)
         while ("$(Get-RunnerState)" -notlike 'online*') {
             if ((Get-Date) -gt $deadline) { throw "the runner did not come online: see $Runner\_diag" }
             Start-Sleep 3
