@@ -1066,239 +1066,36 @@ impl AutomationEngine {
         rctx["automation"] = json!({ "id": a.id, "name": a.name });
         rctx["now"] = json!(run.started_at);
 
-        let mut trace: Vec<TraceStep> = vec![trace_step(
+        run.trace.push(trace_step(
             STEP_TRIGGER,
             OUTCOME_MATCHED,
             None,
             json!({ "reason": reason }),
-        )];
+        ));
 
-        let outcome: anyhow::Result<()> = (|| match &a.action {
-            Action::Launch {
-                max_utilization, ..
+        let outcome = match &a.action {
+            Action::Launch { .. } | Action::Prompt { .. } => {
+                self.launch_step(&a, reason, &rctx, &mut run)
             }
-            | Action::Prompt {
-                max_utilization, ..
-            } => {
-                if let Some(why) = self.utilization_block(*max_utilization) {
-                    run.status = OUTCOME_SKIPPED.to_string();
-                    run.note = Some(why.clone());
-                    run.ended_at = Some(now_iso());
-                    trace.push(trace_step(
-                        STEP_GUARDRAIL,
-                        OUTCOME_BLOCKED,
-                        Some(why),
-                        Value::Null,
-                    ));
-                    return Ok(());
-                }
-                trace.push(trace_step(
-                    STEP_GUARDRAIL,
-                    OUTCOME_PASSED,
-                    None,
-                    Value::Null,
-                ));
-                trace.push(render_action_trace(&a.action, &rctx));
-                let mut autonomous = false;
-                let base = match &a.action {
-                    Action::Launch {
-                        autonomous: launch_autonomous,
-                        project_id,
-                        engine,
-                        template_id,
-                        target,
-                        inputs,
-                        permission_mode,
-                        model,
-                        effort,
-                        provider,
-                        max_budget_usd,
-                        context_from,
-                        ..
-                    } => {
-                        let pid = render(project_id, &rctx);
-                        autonomous = *launch_autonomous;
-                        StartRequest {
-                            project_id: if pid.is_empty() {
-                                project_id.clone()
-                            } else {
-                                pid
-                            },
-                            engine: engine.clone(),
-                            template_id: Some(render(template_id, &rctx)),
-                            target: target.as_ref().map(|t| render(t, &rctx)),
-                            inputs: render_map(inputs, &rctx),
-                            permission_mode: Some(permission_mode.clone().unwrap_or_else(|| {
-                                PermissionMode::AcceptEdits.as_wire_str().to_string()
-                            })),
-                            model: model.clone(),
-                            effort: effort.clone(),
-                            provider: provider.clone(),
-                            max_budget_usd: *max_budget_usd,
-                            context_from: context_from
-                                .as_ref()
-                                .map(|c| render(c, &rctx))
-                                .filter(|c| !c.trim().is_empty()),
-                            ..Default::default()
-                        }
-                    }
-                    Action::Prompt {
-                        project_id,
-                        prompt,
-                        permission_mode,
-                        model,
-                        effort,
-                        provider,
-                        max_budget_usd,
-                        ..
-                    } => StartRequest {
-                        project_id: project_id.clone(),
-                        engine: Some(ENGINE_PROMPT.to_string()),
-                        prompt: Some(render(prompt, &rctx)),
-                        permission_mode: Some(permission_mode.clone().unwrap_or_else(|| {
-                            PermissionMode::AcceptEdits.as_wire_str().to_string()
-                        })),
-                        model: model.clone(),
-                        effort: effort.clone(),
-                        provider: provider.clone(),
-                        max_budget_usd: *max_budget_usd,
-                        ..Default::default()
-                    },
-                    _ => unreachable!(),
-                };
-                let req = automation_start_request(base, reason, &a, &run.id);
-                let launch = self.launch(req, autonomous)?;
-                match launch {
-                    LaunchedRun::Native { run_id } => {
-                        run.session_id = Some(run_id);
-                    }
-                    LaunchedRun::Session(Launch::Started(rec)) => {
-                        run.session_id = Some(rec.id);
-                    }
-                    LaunchedRun::Session(Launch::Queued(q)) => {
-                        run.queue_id = Some(q.id.clone());
-                        run.note =
-                            Some("queued behind a running session on this project".to_string());
-                    }
-                }
-                Ok(())
-            }
-            Action::Webhook {
-                url,
-                method,
-                body,
-                headers,
-            } => {
-                trace.push(trace_step(
-                    STEP_GUARDRAIL,
-                    OUTCOME_NOT_APPLICABLE,
-                    Some(DETAIL_NO_SESSION.to_string()),
-                    Value::Null,
-                ));
-                trace.push(render_action_trace(&a.action, &rctx));
-                let u = render(url, &rctx);
-                let lowered = u.trim_start().to_ascii_lowercase();
-                if !lowered.starts_with(URL_SCHEME_HTTP) && !lowered.starts_with(URL_SCHEME_HTTPS) {
-                    bail!(WEBHOOK_SCHEME_REFUSED);
-                }
-                let mut r = match method.as_deref() {
-                    Some(METHOD_PUT_UPPER) | Some(METHOD_PUT_LOWER) => crate::net::agent().put(&u),
-                    _ => crate::net::agent().post(&u),
-                };
-                r = r.set(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON);
-                if let Some(h) = headers {
-                    for (k, v) in h {
-                        r = r.set(k, v);
-                    }
-                }
-                let payload = body
-                    .as_ref()
-                    .map(|b| render(b, &rctx))
-                    .unwrap_or_else(|| rctx.to_string());
-                match r.send_string(&payload) {
-                    Ok(resp) => {
-                        run.status = RUN_STATUS_DONE.to_string();
-                        run.note = Some(format!("HTTP {}", resp.status()));
-                    }
-                    Err(ureq::Error::Status(code, _)) => {
-                        run.status = RUN_STATUS_FAILED.to_string();
-                        run.note = Some(format!("HTTP {code}"));
-                    }
-                    Err(e) => {
-                        run.status = RUN_STATUS_FAILED.to_string();
-                        run.error = Some(aidp_integrations::redact_url_in(&e.to_string(), &u));
-                    }
-                }
-                run.ended_at = Some(now_iso());
-                Ok(())
-            }
-            Action::Command {
-                program,
-                args,
-                cwd,
-                timeout_seconds,
-                env,
-            } => {
-                trace.push(trace_step(
-                    STEP_GUARDRAIL,
-                    OUTCOME_NOT_APPLICABLE,
-                    Some(DETAIL_NO_SESSION.to_string()),
-                    Value::Null,
-                ));
-                trace.push(render_action_trace(&a.action, &rctx));
-                let result = run_command(&CommandInvocation {
-                    program,
-                    args,
-                    cwd: cwd.as_deref(),
-                    env: env.as_ref(),
-                    timeout: StdDuration::from_secs(
-                        timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
-                    ),
-                    automation_id: &a.id,
-                    run_id: &run.id,
-                    context: &rctx.to_string(),
-                });
-                match result.exit {
-                    CommandExit::Code(0) => run.status = RUN_STATUS_DONE.to_string(),
-                    CommandExit::Code(code) => {
-                        run.status = RUN_STATUS_FAILED.to_string();
-                        run.error = Some(exit_code_error(code));
-                    }
-                    CommandExit::TimedOut => {
-                        run.status = RUN_STATUS_FAILED.to_string();
-                        run.error = Some(timeout_error(
-                            timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
-                        ));
-                    }
-                    CommandExit::Failed(error) => {
-                        run.status = RUN_STATUS_FAILED.to_string();
-                        run.error = Some(error);
-                    }
-                }
-                run.note = Some(result.output_tail).filter(|note| !note.is_empty());
-                run.ended_at = Some(now_iso());
+            Action::Webhook { .. } => webhook_step(&a.action, &rctx, &mut run),
+            Action::Command { .. } => {
+                command_step(&a, &rctx, &mut run);
                 Ok(())
             }
             Action::NoOp => {
-                trace.push(trace_step(
-                    STEP_GUARDRAIL,
-                    OUTCOME_NOT_APPLICABLE,
-                    Some(DETAIL_NO_SESSION.to_string()),
-                    Value::Null,
-                ));
-                trace.push(render_action_trace(&a.action, &rctx));
+                trace_without_session(&a.action, &rctx, &mut run);
                 run.status = RUN_STATUS_DONE.to_string();
                 run.ended_at = Some(now_iso());
                 Ok(())
             }
-        })();
+        };
         if let Err(e) = outcome {
             run.status = RUN_STATUS_FAILED.to_string();
             run.error = Some(e.to_string());
             run.ended_at = Some(now_iso());
         }
         if run.status == RUN_STATUS_STARTED {
-            trace.push(trace_step(
+            run.trace.push(trace_step(
                 STEP_DELIVERY,
                 OUTCOME_PENDING,
                 Some(
@@ -1308,9 +1105,9 @@ impl AutomationEngine {
                 Value::Null,
             ));
         } else {
-            trace.push(delivery_trace(&a.delivery, &run.status, None));
+            let step = delivery_trace(&a.delivery, &run.status, None);
+            run.trace.push(step);
         }
-        run.trace = trace;
 
         self.record_run(&run);
         self.bus.emit(
@@ -1325,6 +1122,63 @@ impl AutomationEngine {
             self.deliver(&a, &run, None, &outcome);
         }
         Ok(run)
+    }
+
+    /// Starts the session or the native run of a `launch` or `prompt` action, unless the 5h window
+    /// is too full.
+    fn launch_step(
+        &self,
+        a: &Automation,
+        reason: &str,
+        rctx: &Value,
+        run: &mut AutomationRun,
+    ) -> anyhow::Result<()> {
+        let (Action::Launch {
+            max_utilization, ..
+        }
+        | Action::Prompt {
+            max_utilization, ..
+        }) = &a.action
+        else {
+            return Ok(());
+        };
+        if let Some(why) = self.utilization_block(*max_utilization) {
+            run.status = OUTCOME_SKIPPED.to_string();
+            run.note = Some(why.clone());
+            run.ended_at = Some(now_iso());
+            run.trace.push(trace_step(
+                STEP_GUARDRAIL,
+                OUTCOME_BLOCKED,
+                Some(why),
+                Value::Null,
+            ));
+            return Ok(());
+        }
+        run.trace.push(trace_step(
+            STEP_GUARDRAIL,
+            OUTCOME_PASSED,
+            None,
+            Value::Null,
+        ));
+        run.trace.push(render_action_trace(&a.action, rctx));
+        let Some((base, autonomous)) = action_request(&a.action, rctx) else {
+            return Ok(());
+        };
+        let req = automation_start_request(base, reason, a, &run.id);
+        let launch = self.launch(req, autonomous)?;
+        match launch {
+            LaunchedRun::Native { run_id } => {
+                run.session_id = Some(run_id);
+            }
+            LaunchedRun::Session(Launch::Started(rec)) => {
+                run.session_id = Some(rec.id);
+            }
+            LaunchedRun::Session(Launch::Queued(q)) => {
+                run.queue_id = Some(q.id.clone());
+                run.note = Some("queued behind a running session on this project".to_string());
+            }
+        }
+        Ok(())
     }
 
     /// Dry-run: replays the trigger with `payload` and returns the five-step trace.
@@ -1671,6 +1525,187 @@ impl AutomationEngine {
             .emit(&format!("{GITHUB_EVENT_PREFIX}{event}"), data.clone());
         data
     }
+}
+
+/// The launch a `launch` or `prompt` action asks for, and whether it runs alone.
+fn action_request(action: &Action, rctx: &Value) -> Option<(StartRequest, bool)> {
+    match action {
+        Action::Launch {
+            autonomous,
+            project_id,
+            engine,
+            template_id,
+            target,
+            inputs,
+            permission_mode,
+            model,
+            effort,
+            provider,
+            max_budget_usd,
+            context_from,
+            ..
+        } => {
+            let pid = render(project_id, rctx);
+            let request = StartRequest {
+                project_id: if pid.is_empty() {
+                    project_id.clone()
+                } else {
+                    pid
+                },
+                engine: engine.clone(),
+                template_id: Some(render(template_id, rctx)),
+                target: target.as_ref().map(|t| render(t, rctx)),
+                inputs: render_map(inputs, rctx),
+                permission_mode: Some(
+                    permission_mode
+                        .clone()
+                        .unwrap_or_else(|| PermissionMode::AcceptEdits.as_wire_str().to_string()),
+                ),
+                model: model.clone(),
+                effort: effort.clone(),
+                provider: provider.clone(),
+                max_budget_usd: *max_budget_usd,
+                context_from: context_from
+                    .as_ref()
+                    .map(|c| render(c, rctx))
+                    .filter(|c| !c.trim().is_empty()),
+                ..Default::default()
+            };
+            Some((request, *autonomous))
+        }
+        Action::Prompt {
+            project_id,
+            prompt,
+            permission_mode,
+            model,
+            effort,
+            provider,
+            max_budget_usd,
+            ..
+        } => Some((
+            StartRequest {
+                project_id: project_id.clone(),
+                engine: Some(ENGINE_PROMPT.to_string()),
+                prompt: Some(render(prompt, rctx)),
+                permission_mode: Some(
+                    permission_mode
+                        .clone()
+                        .unwrap_or_else(|| PermissionMode::AcceptEdits.as_wire_str().to_string()),
+                ),
+                model: model.clone(),
+                effort: effort.clone(),
+                provider: provider.clone(),
+                max_budget_usd: *max_budget_usd,
+                ..Default::default()
+            },
+            false,
+        )),
+        Action::Webhook { .. } | Action::Command { .. } | Action::NoOp => None,
+    }
+}
+
+/// Traces an action that starts no session: no guardrail applies to it.
+fn trace_without_session(action: &Action, rctx: &Value, run: &mut AutomationRun) {
+    run.trace.push(trace_step(
+        STEP_GUARDRAIL,
+        OUTCOME_NOT_APPLICABLE,
+        Some(DETAIL_NO_SESSION.to_string()),
+        Value::Null,
+    ));
+    run.trace.push(render_action_trace(action, rctx));
+}
+
+/// Calls the URL of a `webhook` action; an answer other than a success fails the run.
+fn webhook_step(action: &Action, rctx: &Value, run: &mut AutomationRun) -> anyhow::Result<()> {
+    let Action::Webhook {
+        url,
+        method,
+        body,
+        headers,
+    } = action
+    else {
+        return Ok(());
+    };
+    trace_without_session(action, rctx, run);
+    let u = render(url, rctx);
+    let lowered = u.trim_start().to_ascii_lowercase();
+    if !lowered.starts_with(URL_SCHEME_HTTP) && !lowered.starts_with(URL_SCHEME_HTTPS) {
+        bail!(WEBHOOK_SCHEME_REFUSED);
+    }
+    let mut r = match method.as_deref() {
+        Some(METHOD_PUT_UPPER) | Some(METHOD_PUT_LOWER) => crate::net::agent().put(&u),
+        _ => crate::net::agent().post(&u),
+    };
+    r = r.set(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON);
+    if let Some(h) = headers {
+        for (k, v) in h {
+            r = r.set(k, v);
+        }
+    }
+    let payload = body
+        .as_ref()
+        .map(|b| render(b, rctx))
+        .unwrap_or_else(|| rctx.to_string());
+    match r.send_string(&payload) {
+        Ok(resp) => {
+            run.status = RUN_STATUS_DONE.to_string();
+            run.note = Some(format!("HTTP {}", resp.status()));
+        }
+        Err(ureq::Error::Status(code, _)) => {
+            run.status = RUN_STATUS_FAILED.to_string();
+            run.note = Some(format!("HTTP {code}"));
+        }
+        Err(e) => {
+            run.status = RUN_STATUS_FAILED.to_string();
+            run.error = Some(aidp_integrations::redact_url_in(&e.to_string(), &u));
+        }
+    }
+    run.ended_at = Some(now_iso());
+    Ok(())
+}
+
+/// Runs the program of a `command` action to its end.
+fn command_step(a: &Automation, rctx: &Value, run: &mut AutomationRun) {
+    let Action::Command {
+        program,
+        args,
+        cwd,
+        timeout_seconds,
+        env,
+    } = &a.action
+    else {
+        return;
+    };
+    trace_without_session(&a.action, rctx, run);
+    let result = run_command(&CommandInvocation {
+        program,
+        args,
+        cwd: cwd.as_deref(),
+        env: env.as_ref(),
+        timeout: StdDuration::from_secs(timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS)),
+        automation_id: &a.id,
+        run_id: &run.id,
+        context: &rctx.to_string(),
+    });
+    match result.exit {
+        CommandExit::Code(0) => run.status = RUN_STATUS_DONE.to_string(),
+        CommandExit::Code(code) => {
+            run.status = RUN_STATUS_FAILED.to_string();
+            run.error = Some(exit_code_error(code));
+        }
+        CommandExit::TimedOut => {
+            run.status = RUN_STATUS_FAILED.to_string();
+            run.error = Some(timeout_error(
+                timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+            ));
+        }
+        CommandExit::Failed(error) => {
+            run.status = RUN_STATUS_FAILED.to_string();
+            run.error = Some(error);
+        }
+    }
+    run.note = Some(result.output_tail).filter(|note| !note.is_empty());
+    run.ended_at = Some(now_iso());
 }
 
 #[cfg(test)]
