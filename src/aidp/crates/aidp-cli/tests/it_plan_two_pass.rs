@@ -79,7 +79,7 @@ fn scenario_1_2_awaiting_plan_phase() {
     assert!(!run_id.is_empty(), "run init should produce a run_id");
 
     let stderr_init = String::from_utf8_lossy(&output_init.stderr).to_string();
-    let run_dir_impl = extract_run_dir(&stderr_init);
+    let run_dir_impl = ws.path().join(extract_run_dir(&stderr_init));
 
     // First workflow emit (without plan.json)
     let mut cmd_emit1 = aidp_with_fixture_skill(&ws);

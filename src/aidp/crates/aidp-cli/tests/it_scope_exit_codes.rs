@@ -14,12 +14,18 @@ use std::fs;
 
 /// Helper to seed a run using the t05-minimal.yaml fixture and return the run_id.
 fn seeded_run(ws: &aidp_testkit::TempWorkspace) -> String {
+    seeded_run_with(ws, &aidp_testkit::FakeGit::new())
+}
+
+/// [`seeded_run`] reading its base commit from `fake_git`.
+fn seeded_run_with(ws: &aidp_testkit::TempWorkspace, fake_git: &aidp_testkit::FakeGit) -> String {
     let fixture_path = ws.child("t05-minimal.yaml");
     let fixture_src = crate_dir().join("tests/fixtures/t05-minimal.yaml");
     fs::copy(&fixture_src, &fixture_path).expect("Failed to copy fixture");
 
     let mut cmd = aidp(ws);
-    cmd.arg("run")
+    cmd.git(Box::new(fake_git.clone()))
+        .arg("run")
         .arg("init")
         .arg("--pipeline")
         .arg(&fixture_path)
@@ -707,7 +713,7 @@ fn scope_verify_with_base_sha_detects_violations() {
     let fake_git = aidp_testkit::FakeGit::new();
     fake_git.seed(ws.path(), None, "main", &[("seed.txt", "seed")]);
 
-    let run_id = seeded_run(&ws);
+    let run_id = seeded_run_with(&ws, &fake_git);
     let run_dir = run_dir_of(&ws, &run_id);
 
     // The "only" stage must be `success` for `scope verify` to check it - a

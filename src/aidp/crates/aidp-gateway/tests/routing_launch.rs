@@ -515,7 +515,7 @@ fn a_providers_config_the_daemon_cannot_read_refuses_auto_and_alias_launches_lou
     ]);
     let projects = Arc::new(Projects::load(&state_directory));
     let project = projects.add(project_directory.to_str().unwrap());
-    let manager = SessionManager::try_load_with_runner(
+    let manager = SessionManager::try_load_with_user_config(
         &state_directory,
         Arc::new(Bus::new()),
         projects,

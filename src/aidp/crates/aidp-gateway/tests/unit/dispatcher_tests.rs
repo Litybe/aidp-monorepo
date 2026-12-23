@@ -859,7 +859,7 @@ fn dispatcher_waiting_with_template(
         state_dir,
         bus.clone(),
         projects.clone(),
-        Arc::new(aidp_testkit::FakeGit::new()),
+        Arc::new(aidp_testkit::HeldAgentRunner::default()),
     );
 
     let state = DispatcherState {

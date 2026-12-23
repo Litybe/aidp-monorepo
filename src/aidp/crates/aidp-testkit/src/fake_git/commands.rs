@@ -705,6 +705,13 @@ impl State {
         let ids = (self.resolve(context, first), self.resolve(context, second));
         match ids {
             (Some(left), Some(right)) => match self.merge_base(&left, &right) {
+                Some(base) if call.has("--is-ancestor") => {
+                    if base == left {
+                        ok("")
+                    } else {
+                        fail(EXIT_FAILED, "")
+                    }
+                }
                 Some(base) => ok(format!("{base}\n")),
                 None => fail(EXIT_FAILED, ""),
             },
@@ -854,7 +861,12 @@ impl State {
             return fail(EXIT_FATAL, UNSUPPORTED);
         };
         let start = operands.get(1).copied().unwrap_or(HEAD_NAME);
-        let Some(commit) = self.resolve(context, start) else {
+        let detach = call.has(FLAG_DETACH);
+        let tracked = (new_branch.is_none() && !detach && self.resolve(context, start).is_none())
+            .then(|| self.resolve(context, &format!("{DEFAULT_REMOTE}/{start}")))
+            .flatten();
+        let new_branch = new_branch.or_else(|| tracked.is_some().then(|| start.to_string()));
+        let Some(commit) = tracked.or_else(|| self.resolve(context, start)) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {start}"));
         };
         let head = match &new_branch {
@@ -869,7 +881,7 @@ impl State {
                 repo.refs.insert(reference, commit.clone());
                 Head::Branch(name.clone())
             }
-            None if !call.has(FLAG_DETACH) && self.has_branch(&context.repo, start) => {
+            None if !detach && self.has_branch(&context.repo, start) => {
                 Head::Branch(start.to_string())
             }
             None => Head::Detached(commit.clone()),
@@ -1000,11 +1012,18 @@ impl State {
         let Some(commit) = self.resolve(context, start) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {start}"));
         };
+        let forced = call.has(FLAG_FORCE_SHORT) || call.has(FLAG_FORCE);
+        let held = self.trees.values().any(|tree| {
+            tree.repo == context.repo && matches!(&tree.head, Head::Branch(held) if held == name)
+        });
+        if forced && held {
+            return fail(EXIT_FATAL, format!("{BRANCH_HELD}: {name}"));
+        }
         let Some(repo) = self.repos.get_mut(&context.repo) else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
         let reference = format!("{HEADS_PREFIX}{name}");
-        if repo.refs.contains_key(&reference) {
+        if !forced && repo.refs.contains_key(&reference) {
             return fail(EXIT_FATAL, format!("{BRANCH_EXISTS}: {name}"));
         }
         repo.refs.insert(reference, commit);
@@ -1131,8 +1150,16 @@ impl State {
             }
             return ok("");
         }
+        let detach = call.has(FLAG_DETACH);
         let Some(target) = positional.first().copied() else {
-            return fail(EXIT_FATAL, UNSUPPORTED);
+            let head = self.resolve(context, HEAD_NAME).filter(|_| detach);
+            return match (head, self.trees.get_mut(&tree_path)) {
+                (Some(commit), Some(tree)) => {
+                    tree.head = Head::Detached(commit);
+                    ok("")
+                }
+                _ => fail(EXIT_FATAL, UNSUPPORTED),
+            };
         };
         let Some(commit) = self.resolve(context, target) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {target}"));
@@ -1144,7 +1171,7 @@ impl State {
         let files = self.files_of(&commit);
         self.checkout_files(&tree_path, &files);
         if let Some(tree) = self.trees.get_mut(&tree_path) {
-            tree.head = if is_branch {
+            tree.head = if is_branch && !detach {
                 Head::Branch(target.to_string())
             } else {
                 Head::Detached(commit)

@@ -270,14 +270,24 @@ impl SessionManager {
         bus: Arc<Bus>,
         projects: Arc<Projects>,
     ) -> anyhow::Result<Arc<Self>> {
-        let (config, refused) = load_providers_config();
-        let manager = Self::try_load_with_runner(
+        Self::try_load_with_user_config(
             state_dir,
             bus,
             projects,
             crate::builtin_providers::production_runner(),
-        )?
-        .with_providers_config(config);
+        )
+    }
+
+    /// [`SessionManager::try_load`] with an injected runner: the user's providers config is read.
+    pub fn try_load_with_user_config(
+        state_dir: &Path,
+        bus: Arc<Bus>,
+        projects: Arc<Projects>,
+        runner: Arc<dyn ProcessRunner>,
+    ) -> anyhow::Result<Arc<Self>> {
+        let (config, refused) = load_providers_config();
+        let manager = Self::try_load_with_runner(state_dir, bus, projects, runner)?
+            .with_providers_config(config);
         *lock(&manager.providers_error) = refused;
         Ok(manager)
     }

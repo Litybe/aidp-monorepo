@@ -84,3 +84,71 @@ fn a_binary_diff_of_a_worktree_applies_to_another_and_ls_files_names_the_untrack
     );
     assert!(fake.unsupported().is_empty(), "{:?}", fake.unsupported());
 }
+
+fn seeded(tag: &str) -> (crate::TempWorkspace, std::path::PathBuf, FakeGit) {
+    let root = crate::TempWorkspace::new(tag);
+    let workspace = root.child("work");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let fake = FakeGit::new();
+    let origin = root.child("origin.git");
+    fake.seed(&workspace, Some(&origin), "main", &[("dir/a.txt", "a")]);
+    (root, workspace, fake)
+}
+
+#[test]
+fn checkout_detach_without_a_target_keeps_the_files_and_leaves_the_branch() {
+    let (_root, workspace, fake) = seeded("fake-git-detach");
+    std::fs::write(workspace.join("dir/a.txt"), "local").unwrap();
+    fake.run(&workspace, &["checkout", "--detach"]).unwrap();
+    let head = fake.run(&workspace, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(head.unwrap(), "HEAD");
+    let kept = std::fs::read_to_string(workspace.join("dir/a.txt")).unwrap();
+    assert_eq!(kept, "local");
+}
+
+#[test]
+fn worktree_add_of_a_branch_known_only_on_origin_creates_it() {
+    let (root, workspace, fake) = seeded("fake-git-guess-remote");
+    fake.run(&workspace, &["push", "origin", "main:feat/x"])
+        .unwrap();
+    let lane = root.child("lane");
+    fake.run(
+        &workspace,
+        &["worktree", "add", lane.to_str().unwrap(), "feat/x"],
+    )
+    .unwrap();
+    let head = fake.run(&lane, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(head.unwrap(), "feat/x");
+}
+
+#[test]
+fn branch_force_moves_a_free_branch_and_refuses_a_checked_out_one() {
+    let (_root, workspace, fake) = seeded("fake-git-branch-force");
+    fake.run(&workspace, &["branch", "other"]).unwrap();
+    assert!(fake.run(&workspace, &["branch", "other"]).is_err());
+    fake.run(&workspace, &["branch", "-f", "other", "main"])
+        .unwrap();
+    assert!(fake.run(&workspace, &["branch", "-f", "main"]).is_err());
+}
+
+#[test]
+fn changed_keeps_the_first_character_of_an_unstaged_path() {
+    let (_root, workspace, fake) = seeded("fake-git-changed");
+    std::fs::write(workspace.join("dir/a.txt"), "local").unwrap();
+    assert_eq!(fake.changed(&workspace, "HEAD"), ["dir/a.txt"]);
+}
+
+#[test]
+fn is_ancestor_follows_the_direction_of_history() {
+    let workspace = tempfile::tempdir().unwrap();
+    let dir = workspace.path();
+    let fake = FakeGit::new();
+    fake.seed(dir, None, "main", &[("a.txt", "a")]);
+    fake.run(dir, &["branch", "old"]).unwrap();
+    std::fs::write(dir.join("a.txt"), "b").unwrap();
+    fake.run(dir, &["add", "."]).unwrap();
+    fake.run(dir, &["commit", "-q", "-m", "next"]).unwrap();
+    let ancestor = |first, second| fake.run(dir, &["merge-base", "--is-ancestor", first, second]);
+    assert!(ancestor("old", "main").is_ok());
+    assert!(ancestor("main", "old").is_err());
+}

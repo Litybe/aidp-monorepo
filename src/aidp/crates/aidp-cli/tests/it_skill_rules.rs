@@ -32,31 +32,11 @@ const KEY_LINE: &str = "line";
 const KEY_SEVERITY: &str = "severity";
 const KEY_BLOCKING: &str = "has_blocking_findings";
 const SEVERITY_BLOCKING: &str = "blocking";
-const GIT_INIT: &str = "init";
-const GIT_BRANCH_FLAG: &str = "-b";
-const GIT_ADD: &str = "add";
-const GIT_ADD_ALL_PATH: &str = ".";
-const GIT_COMMIT: &str = "commit";
-const GIT_MESSAGE_FLAG: &str = "-m";
-const BASE_COMMIT_MESSAGE: &str = "base";
-
-fn git(fake: &aidp_testkit::FakeGit, repo: &Path, args: &[&str]) {
-    fake.run(repo, args)
-        .unwrap_or_else(|err| panic!("fake git {:?} failed: {err}", args));
-}
-
 fn init_repo(ws: &aidp_testkit::TempWorkspace) -> (std::path::PathBuf, aidp_testkit::FakeGit) {
     let repo = ws.child(REPO_DIR);
     fs::create_dir_all(repo.join(SOURCE_DIR)).expect("create src dir");
     let fake = aidp_testkit::FakeGit::new();
-    fs::write(repo.join(SOURCE_FILE), BASE_SOURCE).expect("write base source");
-    git(&fake, &repo, &[GIT_INIT, GIT_BRANCH_FLAG, BASE_BRANCH]);
-    git(&fake, &repo, &[GIT_ADD, GIT_ADD_ALL_PATH]);
-    git(
-        &fake,
-        &repo,
-        &[GIT_COMMIT, GIT_MESSAGE_FLAG, BASE_COMMIT_MESSAGE],
-    );
+    fake.seed(&repo, None, BASE_BRANCH, &[(SOURCE_FILE, BASE_SOURCE)]);
     (repo, fake)
 }
 

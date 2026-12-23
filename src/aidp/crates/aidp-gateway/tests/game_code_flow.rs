@@ -293,8 +293,8 @@ fn flag_value<'a>(args: &[&'a str], flag: &str) -> Option<&'a str> {
 }
 
 impl ProcessRunner for FakeAidp {
-    fn output(&self, _: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        Err(std::io::Error::other("unexpected output call"))
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        self.git.output(spec)
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {

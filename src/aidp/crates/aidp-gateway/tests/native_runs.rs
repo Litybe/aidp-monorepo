@@ -234,7 +234,7 @@ fn build_stack(
     provider: &Arc<SpyProvider>,
     git: Arc<FakeGit>,
 ) -> Stack {
-    let runner: Arc<dyn ProcessRunner> = git;
+    let runner: Arc<dyn ProcessRunner> = git.clone();
     let sessions =
         SessionManager::load_with_runner(state_dir, bus.clone(), projects.clone(), runner)
             .with_provider(PROVIDER_ID, provider.clone())
@@ -247,7 +247,8 @@ fn build_stack(
         Arc::new(LocalLock::default()),
         state_dir,
         None,
-    );
+    )
+    .with_git(git.clone(), git);
     deps.poll_interval = RUN_POLL;
     Stack {
         sessions,

@@ -6,6 +6,7 @@
 //! - `snapshot_tree`: Directory tree snapshots for dry-run verification
 //! - `normalize`: Normalize command output for snapshot comparison
 //! - `FakeGit`: In-memory `git` behind the `ProcessRunner` and `Git` ports
+//! - `HeldAgentRunner`: `FakeGit` plus a `claude` that stays alive until killed
 
 pub mod env_guard;
 pub mod fake_git;
@@ -14,6 +15,7 @@ pub mod fake_provider;
 pub mod fake_provider_script;
 pub mod fixtures;
 pub mod generated_ts;
+pub mod held_agent_runner;
 pub mod hermetic;
 pub mod models;
 pub mod normalize;
@@ -25,6 +27,7 @@ pub use env_guard::EnvGuard;
 pub use fake_git::FakeGit;
 pub use fake_provider::FakeProvider;
 pub use generated_ts::check_generated_ts;
+pub use held_agent_runner::HeldAgentRunner;
 pub use normalize::normalize;
 pub use recording_writer::RecordingWriter;
 pub use snapshot_tree::{snapshot_tree, tree_stamps};
