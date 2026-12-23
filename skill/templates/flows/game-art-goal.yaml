@@ -1,0 +1,22 @@
+# Goal-first art DEV lane: `game-art-lite` with `art-produce-goal`, which has the asset reviewed by someone who did not
+# make it. No merge here: the test lane is `game-test-art-goal`.
+id: game-art-goal
+version: 1
+inputs:
+  ticket: { required: true }
+steps:
+  - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
+  - { id: produce, kind: pipeline, use: art-produce-goal, phase: Réalisation, pushes: true }
+  - id: review_comment
+    kind: action
+    use: gh.issue_comment
+    phase: Revue
+    with: { body: "Revue game-art-goal : {{ steps.produce.outputs.verdict }}", cost_footer: true }
+    on_error: warn
+  - { id: review_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.produce.outputs.verdict != 'clean' && steps.produce.outputs.verdict != 'fixed'" }
+  - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue game-art-goal : issue bloquée" }, when: "steps.produce.outputs.verdict != 'clean' && steps.produce.outputs.verdict != 'fixed'" }
+  - { id: meta, kind: pipeline, use: art-meta, phase: Métadonnées, pushes: true, on_error: warn }
+  - { id: to_test, kind: action, use: ticket.to_test, phase: Passage en test }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }
