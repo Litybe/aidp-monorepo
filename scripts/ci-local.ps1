@@ -21,7 +21,8 @@ function Invoke-Gh {
 }
 
 function Get-RunnerState {
-    Invoke-Gh api "repos/$Repo/actions/runners" --jq ".runners[] | select(.name == `"$Name`") | `"\(.status) busy=\(.busy)`""
+    $found = (Invoke-Gh api "repos/$Repo/actions/runners" | ConvertFrom-Json).runners | Where-Object name -EQ $Name
+    if ($found) { "$($found.status) busy=$($found.busy)" } else { 'not installed' }
 }
 
 function Get-Listener {
@@ -61,5 +62,6 @@ switch ($Action) {
         Get-Listener | Stop-Process -Force
     }
 }
-$local = (Invoke-Gh variable list --repo $Repo --json 'name,value' --jq '.[] | select(.name == "CI_LOCAL") | .value') -eq 'true'
+$variables = Invoke-Gh variable list --repo $Repo --json 'name,value' | ConvertFrom-Json
+$local = ($variables | Where-Object name -EQ 'CI_LOCAL').value -eq 'true'
 Write-Output "CI: $(if ($local) { 'this PC' } else { 'GitHub' }); runner $Name`: $(Get-RunnerState)"
