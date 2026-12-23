@@ -37,7 +37,7 @@ stages:
       - "Start every generation from the issue reference (`context.pixellab.ref_image` or `context.references` / `source` / `style_ref`) via `get_upload_url`. None: report blocked."
       - "Use Pixellab v3 tools per D:/AIDP/skill/art/pixellab-aidp/RULES.md rule 0 and `validated-workflow.md` (`create_character` / `animate_character` v3, never skeleton-v3 or pixminimax)."
       - "Pixellab makes the final render; Aseprite only touches up format, tags, timing, anchor and minor defects. Never hand-redraw or write a pixel grid."
-      - "Budget: `max_cost` total generations for the issue. Write `pixellab-usage.json` (C6: balanceBefore/After, generations, jobs, recordedAt)."
+      - "Budget: `max_cost` total generations for the issue, 5 of them kept when possible for the fixes after the review. Write `pixellab-usage.json` (C6: balanceBefore/After, generations, jobs, recordedAt)."
       - "Commit only asset files (`.aseprite`, exported sheet/PNG/JSON, previews) on the working branch. No Unity `.meta` in a worktree; never edit/create prefabs/scenes without `unity_batch.py`."
       - "Tool outage (MCP silent, timeout, Pixellab 5xx, rate limit): reply `failed` with `signals.tool_unavailable: true`, never `needs_review` or `blocked`."
       - "Never merge, never mark the PR ready, never force-push."
