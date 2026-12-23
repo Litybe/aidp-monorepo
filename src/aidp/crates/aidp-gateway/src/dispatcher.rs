@@ -241,23 +241,6 @@ fn persisted_form(state: &DispatcherState) -> Option<String> {
     serde_json::to_string(&stable).ok()
 }
 
-/// Sleep up to `total` duration, waking every ~200ms to check the shutdown flag.
-/// Returns false if interrupted by the flag, true if the full duration elapsed.
-fn sleep_unless_stopped(shutdown: &crate::shutdown::Shutdown, total: StdDuration) -> bool {
-    let mut elapsed = StdDuration::ZERO;
-    let slice = StdDuration::from_millis(200);
-    while elapsed < total {
-        if shutdown.is_set() {
-            return false;
-        }
-        let remaining = total - elapsed;
-        let to_sleep = std::cmp::min(remaining, slice);
-        thread::sleep(to_sleep);
-        elapsed += to_sleep;
-    }
-    true
-}
-
 /// The `mode` a tick reports when another tick already holds the tick lock:
 /// it returns at once, touching neither the store nor the persisted state.
 const BUSY_MODE: &str = DispatcherMode::Busy.as_str();
@@ -1041,7 +1024,7 @@ impl Dispatcher {
                         break;
                     }
                     let secs = me.sleep_secs();
-                    if !sleep_unless_stopped(&shutdown_tick, StdDuration::from_secs(secs)) {
+                    if !shutdown_tick.sleep(StdDuration::from_secs(secs)) {
                         break;
                     }
                     crate::threads::guarded(crate::threads::DISPATCHER_TIMER, || {
@@ -1059,10 +1042,7 @@ impl Dispatcher {
                     crate::threads::guarded(crate::threads::DISPATCHER_QUOTA, || {
                         me.feed_subscription_quota()
                     });
-                    if !sleep_unless_stopped(
-                        &shutdown_quota,
-                        StdDuration::from_secs(SUBSCRIPTION_QUOTA_SECS),
-                    ) {
+                    if !shutdown_quota.sleep(StdDuration::from_secs(SUBSCRIPTION_QUOTA_SECS)) {
                         break;
                     }
                 }
