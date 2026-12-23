@@ -1,0 +1,110 @@
+version: 5
+id: art-produce-goal
+description: >
+  Goal-first variant of `art-produce-lite-helium`: same inputs, same limits, same outputs read by the flows (`pr`,
+  `branch`, `summary`), plus `verdict` (clean|fixed|blocked) and `pushed`. It states what to deliver and how success is
+  judged. The asset is reviewed by someone who did not make it before the hand back, so the dev flows run no review
+  pipeline after it. Never merges, never marks the PR ready.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number describing the asset; the PR will close it (`Closes #<n>`)." }
+  prompt: { required: false, kind: string, default: "", description: "What to produce: subject, style, pose, mood, motion. Empty: taken from the issue body." }
+  asset_kind: { required: false, kind: enum, values: [item, item_animation, character, character_animation, ui, ui_animation, tileset, tileset_animation, map_assets, image], default: character, description: "Need to cover; selects the Pixellab tools (RULES.md)." }
+  source: { required: false, kind: string, default: "", description: "Existing asset ref or PNG path in the project. Empty: generate from the prompt." }
+  style_ref: { required: false, kind: string, default: "", description: "Style anchor reused for consistency (validated asset ref or PNG path)." }
+  view: { required: false, kind: enum, values: [side, low top-down, high top-down], default: side, description: "Camera view; side for platformer projects." }
+  size: { required: false, kind: string, default: "", description: "Canvas / tile size (e.g. 32x32, tile 16). Empty: from mcp__aseprite__project_profile." }
+  palette: { required: false, kind: string, default: "rosy-42", description: "Palette name in D:/AIDP/skill/art/pixellab-aidp/assets/rosy-42.* or .gpl/.hex path." }
+  max_cost: { required: false, kind: int, default: 15, description: "Ceiling of Pixellab generations for this issue. Above it, report blocked." }
+  base_branch: { required: false, kind: string, default: "", description: "Branch the ticket starts from and its PR targets. Empty: the default branch." }
+  feature: { required: false, kind: string, description: "Asset or ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: art
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: pixel-artist
+    model: medium
+    provider: hermes-agy
+    effort: medium
+    skills: [pixellab-pip, pixel-art, pixel-palette, pixel-character, pixel-animation, pixel-tileset, pixel-review]
+    scope: { mode: repo_wide }
+    policy:
+      - "Knowledge: `## Knowledge` is reference data; the issue and BIBLE win on conflict. Gap: `rag_search` tool, cite `path:Lx-Ly`."
+      - "Base branch: `base_branch` when non-empty, else repo default branch. Keep current branch if it differs from base, else create `art/<issue>-<slug>`."
+      - "Start every generation from the issue reference (`context.pixellab.ref_image` or `context.references` / `source` / `style_ref`) via `get_upload_url`. None: report blocked."
+      - "Use Pixellab v3 tools per D:/AIDP/skill/art/pixellab-aidp/RULES.md rule 0 and `validated-workflow.md` (`create_character` / `animate_character` v3, never skeleton-v3 or pixminimax)."
+      - "Pixellab makes the final render; Aseprite only touches up format, tags, timing, anchor and minor defects. Never hand-redraw or write a pixel grid."
+      - "Budget: `max_cost` total generations for the issue. Write `pixellab-usage.json` (C6: balanceBefore/After, generations, jobs, recordedAt)."
+      - "Commit only asset files (`.aseprite`, exported sheet/PNG/JSON, previews) on the working branch. No Unity `.meta` in a worktree; never edit/create prefabs/scenes without `unity_batch.py`."
+      - "Tool outage (MCP silent, timeout, Pixellab 5xx, rate limit): reply `failed` with `signals.tool_unavailable: true`, never `needs_review` or `blocked`."
+      - "Never merge, never mark the PR ready, never force-push."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      prompt: "{{ inputs.prompt }}"
+      asset_kind: "{{ inputs.asset_kind }}"
+      source: "{{ inputs.source }}"
+      style_ref: "{{ inputs.style_ref }}"
+      view: "{{ inputs.view }}"
+      size: "{{ inputs.size }}"
+      palette: "{{ inputs.palette }}"
+      max_cost: "{{ inputs.max_cost }}"
+      base_branch: "{{ inputs.base_branch }}"
+      task: |
+        GOAL
+        Deliver the asset asked (`prompt`, else `gh issue view <issue> --comments`) as a draft PR that the player would take
+        for part of the game. On a bug issue (`<!-- aidp:bug`) the demand is its « Critères d'acceptation ».
+
+        SUCCESS
+        - Coherent with the sprites already in the game: proportions, outline, shading, palette, density of detail.
+        - Readable in play: the silhouette and the movement are understood at game scale, on the background it appears on.
+        - Beautiful and expressive, even if it departs a little from the wording of the demand. Matching the BIBLE detail by
+          detail is not a criterion: say where you departed and why.
+        - Judged as the player will see it: at game scale, next to the neighbouring sprites of the game, on its background;
+          when a scenario already shows this asset, filmed in play (`unity_lane.py verify ... --tests PlayMode --film`). Below
+          its neighbours means not finished: do it again within the budget. Say what you see on each image before you
+          conclude; "cannot tell" is not a pass.
+        - Each `CA-n` is met, and the `## Pixellab`, `Animation` and VFX tables of the issue are honoured.
+        - Technically clean: `size` (empty: `mcp__aseprite__project_profile`), every pixel on `palette` (`reduce_colors` +
+          `save_to_asset`, all frames of an animation together; `.gpl` loaded in the `.aseprite`), `body` layer, no AI
+          artefact. The raw render is kept as `pixellab.png` in the stage dir.
+        - An `*_animation` kind also has its tags, ms timings, holds, a stable anchor without boiling, a clean loop, and the
+          exported sheet/PNG/JSON.
+
+        REVIEW
+        Someone who did not produce the work reviews it and writes the report; you never write or edit it.
+        Give them the demand, the diff, the raw render, the comparison images, the `references` / `style_ref` and your measures of the exact commit they read, never your opinion of the result.
+        They measure with Aseprite MCP (`sprite_inspect`, `tag_list`, `lint` with the palette, `anim_audit`,
+        `unity_validate`) and compare the images with the neighbouring sprites. Unity import and `.meta` criteria are
+        deferred (« reporté au test Unity »), never blocking.
+        They try to prove wrong each criterion said to be met before accepting it, and list what could not be checked.
+        Blocking: less good than the neighbouring sprites (coherence, readability, expression), a broken CA-n, a wrong palette, size,
+        frame or file. Everything else is minor: listed, not fixed.
+        You fix the blocking findings, the same checks pass again on the new commit, then the same reviewer checks the
+        fixes and completes the report: two rounds at most. What is left stays open in it.
+        Their report is review.md, in French. First line: `<!-- art-review verdict=<clean|fixed|blocked> -->`. Then each
+        criterion with its status and proof, each finding with where it is and whether it is fixed or open. Publish it
+        unchanged as one PR comment. `clean`: nothing blocking was found. `fixed`: every blocking finding is closed,
+        checked by the reviewer and pushed. `blocked`: one stays open, or no such reviewer is available (then publish
+        nothing and say it in the PR).
+
+        YOUR CALL
+        Art direction, poses, frame count and plan of generations are yours, a better idea than the one the demand suggests
+        included. Say what you chose and why in the PR.
+
+        PULL REQUEST
+        Commit `feat(art): ...` (French), push, open or update a DRAFT PR against the base branch, title `feat(art):
+        <subject>`. The body, in French, shows the asset next to its neighbours and the GIF of each animation (`python
+        D:/AIDP/skill/scripts/pr_media.py --repo <owner/repo> --pr <n> <files>` prints the lines to paste), then files, size,
+        palette, frame timings, generations spent out of `max_cost`, choices, open findings, `Closes #<issue>`.
+
+        HAND BACK
+        - pr.json, pixellab-usage.json
+        - result.json {"pr": <number>, "branch": "<branch>", "summary": "<1-2 sentences>", "verdict": "clean|fixed|blocked",
+          "pushed": <bool>}
+        - review.md, as the reviewer wrote it (absent when there was no reviewer)
+        - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
+        Mirror pr, branch, summary and verdict as signals.
+    outputs: [pr.json, result.json, pixellab-usage.json, knowledge-proposals.json]

@@ -1,0 +1,61 @@
+version: 5
+id: art-headless-goal
+description: >
+  Goal-first variant of `art-headless-lite-helium`: same inputs, same outputs read by the flow (`passed`, `report`),
+  same limits. Headless art test without Unity Editor on the PR branch; it commits the missing `.meta`.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number; its linked PR holds the asset." }
+  pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
+  feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: art
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: executor
+    model: medium
+    provider: hermes-agy
+    effort: medium
+    skills: [pixel-review, pixel-animation, pixel-palette]
+    scope: { mode: repo_wide }
+    policy:
+      - "Headless: never start Unity Editor, never call Unity MCP, no computer use. Aseprite MCP is allowed."
+      - "Sync PR branch first: `git fetch origin <headRefName>` and `git merge --ff-only origin/<headRefName>`. Not fast-forwardable: `blocked: branch-diverged`."
+      - "Read-only on assets (`.png`, `.aseprite`): never edit them or weaken criteria. Only `.meta` files created by `scripts/unity_meta.py` may be written."
+      - "Pixellab render is deliverable: criteria imposing exact pixels, colour lists, grids or hand drawing are at most `minor`, never fail `passed`."
+      - "Unity-only criteria (scene, Play Mode, clip played, import result) are `deferred` (« reporté, nécessite Unity »), never fail `passed`."
+      - "Findings are a result, not a stop: reply `completed` with `passed: false` once checks ran and blocking/major findings remain."
+      - "Commit and push ONLY `.meta` files created by `unity_meta.py`, by name (never `git add -A`), on the PR branch, never force. Refused push is `failed`."
+      - "Tool outage (MCP silent, timeout, Pixellab 5xx, rate limit): reply `failed` with `signals.tool_unavailable: true`, never `needs_review` or `blocked`."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      pr: "{{ inputs.pr }}"
+      task: |
+        GOAL
+        Say whether the assets of the PR are sound, without Unity. The PR is `pr`, else the one linked to `issue`, else the
+        open PR of the current branch (none: blocked). The working directory is the project worktree (`Assets/` present).
+
+        SUCCESS
+        - Each asset has its `.png` and `.aseprite`, and its size, frames, tags, alpha and colors are checked (Aseprite MCP
+          `sprite_inspect`, `tag_list`, `lint`, `unity_validate`, `palette_get`).
+        - When the Pixellab render exists (`D:\AIDP\Vault\Pipelines\PixelHood\GH-<issue>\`), `python
+          D:/AIDP/skill/scripts/pixellab_fidelity.py --base <render> --final <png>` ran (exit 1 is `minor` only).
+        - Each `CA-n`, asset and import requirement is `pass`, `fail` or `deferred`, taking into account the `deferred` list
+          of the latest review.
+        - No `.meta` is missing: `python D:/AIDP/skill/scripts/unity_meta.py --repo . --base origin/<base> [--sprite-mode ...]
+          [--pivot ...] [--slice ...]`, its output saved as meta.json; the files it created are committed (`chore(art): .meta
+          générés sans éditeur`) and pushed.
+
+        HAND BACK
+        - test.json, meta.json
+        - report.md: states at the top that the test ran without Unity; criteria table, asset measures, fidelity, `.meta`
+          commit, deferred items, findings
+        - result.json {"passed": <true only when no ko criterion, no blocking/major finding, unity_meta.py had no error, push
+          worked>, "pr": <n>, "failed": [], "deferred": [], "criteria": [{"id": "CA-n", "status": "pass|fail|deferred",
+          "proof": "<check or reason>"}], "report": "report.md", "blocked": <reason or null>}
+        - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
+        Mirror passed and report as signals.
+    outputs: [test.json, meta.json, report.md, result.json, knowledge-proposals.json]
