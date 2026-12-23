@@ -2,7 +2,6 @@ use crate::exec_plan::compile_exec_plan;
 use crate::exec_plan::test_support::{fixture_inputs, FixedPlan, NoPlan};
 use crate::models::port::PlanSource;
 use crate::pipeline;
-use crate::run;
 use jsonschema::{Draft, JSONSchema};
 
 const SCHEMA_PATH: &str = concat!(
@@ -43,7 +42,8 @@ fn it_every_template_plan_validates_against_the_schema() {
     let mut failures = Vec::new();
     for (id, path) in templates {
         let workspace = aidp_testkit::bound_tempdir();
-        let state = run::init(&path, workspace.path(), fixture_inputs(&id), None).unwrap();
+        let state =
+            crate::fake_ports::init(&path, workspace.path(), fixture_inputs(&id), None).unwrap();
         let pipe = pipeline::load(&state.pipeline_path).unwrap();
         let sources: [(&str, &dyn PlanSource); 2] =
             [("without plan", &NoPlan), ("with plan", &with_plan)];

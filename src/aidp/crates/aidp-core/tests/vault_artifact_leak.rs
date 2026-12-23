@@ -10,65 +10,34 @@
 //! directly (no `aidp run init`), driven straight through
 //! `aidp_core::run::reconcile`.
 use std::path::PathBuf;
-use std::process::Command;
 
-use aidp_core::run::{reconcile, RunState, StageState, StageStatus};
-use aidp_testkit::TempWorkspace;
+use aidp_core::git::{Git, GitRunner};
+use aidp_core::run::{RunState, StageState, StageStatus};
+use aidp_testkit::{FakeGit, TempWorkspace};
 
-const GIT_IDENTITY_ARGS: [&str; 6] = [
-    "-c",
-    "user.name=aidp tests",
-    "-c",
-    "user.email=test@example.com",
-    "-c",
-    "commit.gpgsign=false",
-];
+use crate::common::ports::reconcile_in;
 
-/// Runs git with an inline identity so no `git config` process is needed.
-fn git(dir: &std::path::Path, args: &[&str]) {
-    let status = Command::new("git")
-        .args(GIT_IDENTITY_ARGS)
-        .args(args)
-        .current_dir(dir)
-        .status()
-        .expect("git must be on PATH for this test");
-    assert!(status.success(), "git {:?} failed in {:?}", args, dir);
-}
-
-fn git_available() -> bool {
-    Command::new("git")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
+const MAIN_BRANCH: &str = "main";
 
 fn fixture_pipeline_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vault_leak_repo_wide.yaml")
 }
 
-/// Builds a temp git repo with one commit (`base_sha`), and a `RunState`
+/// Builds an in-memory git repo with one commit (`base_sha`), and a `RunState`
 /// pointing at the `vault_leak_repo_wide` fixture's single `repo_wide`
 /// `implement` stage, already marked `Success`.
-fn seeded_state(workspace: &TempWorkspace, vault_root: Option<PathBuf>) -> RunState {
+fn seeded_state(
+    workspace: &TempWorkspace,
+    vault_root: Option<PathBuf>,
+) -> (FakeGit, RunState) {
     let ws_path = workspace.path().to_path_buf();
-    git(&ws_path, &["init", "-q"]);
-    git(
-        &ws_path,
-        &["commit", "-q", "--allow-empty", "-m", "chore: seed"],
-    );
-    let base_sha = String::from_utf8(
-        Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(&ws_path)
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap()
-    .trim()
-    .to_string();
+    let git = FakeGit::new();
+    git.seed(&ws_path, None, MAIN_BRANCH, &[]);
+    let base_sha = GitRunner(&git)
+        .head(&ws_path)
+        .expect("HEAD must resolve on a seeded repository");
 
-    RunState {
+    let state = RunState {
         run_id: "r-vault-leak".into(),
         pipeline_path: fixture_pipeline_path(),
         pipeline_id: "vault-leak-repo-wide".into(),
@@ -84,7 +53,8 @@ fn seeded_state(workspace: &TempWorkspace, vault_root: Option<PathBuf>) -> RunSt
         vault_root,
         base_sha: Some(base_sha),
         ..Default::default()
-    }
+    };
+    (git, state)
 }
 
 fn done_result() -> serde_json::Value {
@@ -100,13 +70,9 @@ fn done_result() -> serde_json::Value {
 /// have accepted it as in-scope.
 #[test]
 fn reconcile_flags_stray_vault_path_as_leak_not_violation() {
-    if !git_available() {
-        eprintln!("skipping: git not on PATH");
-        return;
-    }
     let workspace = TempWorkspace::new("vault-leak-repo-wide");
     let vault_dir = TempWorkspace::new("vault-leak-repo-wide-vault");
-    let mut st = seeded_state(&workspace, Some(vault_dir.path().to_path_buf()));
+    let (git, mut st) = seeded_state(&workspace, Some(vault_dir.path().to_path_buf()));
 
     let leak_path = workspace.path().join(
         "Pipelines/ai-dev-pipeline-v7/loc-46/20260922-120724-7dd8/implement/changed-files.json",
@@ -118,19 +84,15 @@ fn reconcile_flags_stray_vault_path_as_leak_not_violation() {
     std::fs::create_dir_all(legit_path.parent().unwrap()).unwrap();
     std::fs::write(&legit_path, "fn main() {}").unwrap();
 
-    git(workspace.path(), &["add", "."]);
-    git(
+    git.run(workspace.path(), &["add"]).unwrap();
+    git.run(
         workspace.path(),
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "implement: T1 (with a stray vault path)",
-        ],
-    );
+        &["commit", "-m", "implement: T1 (with a stray vault path)"],
+    )
+    .unwrap();
 
     aidp_core::run::save(&st).unwrap();
-    let outcome = reconcile(&mut st, &done_result());
+    let outcome = reconcile_in(&git, &mut st, &done_result());
     assert!(outcome.is_ok(), "reconcile must succeed: {:?}", outcome);
 
     assert_eq!(
@@ -164,26 +126,23 @@ fn reconcile_flags_stray_vault_path_as_leak_not_violation() {
 /// on purpose (that is what legacy mode is for) and must never be flagged.
 #[test]
 fn reconcile_does_not_flag_vault_shaped_paths_in_legacy_mode() {
-    if !git_available() {
-        eprintln!("skipping: git not on PATH");
-        return;
-    }
     let workspace = TempWorkspace::new("vault-leak-legacy");
-    let mut st = seeded_state(&workspace, None);
+    let (git, mut st) = seeded_state(&workspace, None);
 
     let leak_path = workspace
         .path()
         .join("Pipelines/ai-dev-pipeline-v7/loc-46/run/implement/file.md");
     std::fs::create_dir_all(leak_path.parent().unwrap()).unwrap();
     std::fs::write(&leak_path, "legacy artefact, on purpose").unwrap();
-    git(workspace.path(), &["add", "."]);
-    git(
+    git.run(workspace.path(), &["add"]).unwrap();
+    git.run(
         workspace.path(),
-        &["commit", "-q", "-m", "implement: legacy artefact"],
-    );
+        &["commit", "-m", "implement: legacy artefact"],
+    )
+    .unwrap();
 
     aidp_core::run::save(&st).unwrap();
-    let outcome = reconcile(&mut st, &done_result());
+    let outcome = reconcile_in(&git, &mut st, &done_result());
     assert!(outcome.is_ok(), "reconcile must succeed: {:?}", outcome);
 
     assert!(

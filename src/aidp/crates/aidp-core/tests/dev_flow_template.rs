@@ -14,6 +14,7 @@ use aidp_core::usage_reader::NoUsage;
 use aidp_core::workflow_emit::{compile_with_source, PlanSource};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use aidp_testkit::FakeGit;
 
 const PLAN_FIXTURE_PATH: &str = "tests/fixtures/workflow_emit_golden/plan.json";
 const DEV_FLOW_ID: &str = "dev-flow";
@@ -85,6 +86,7 @@ fn compile_script(id: &str, inputs: Value) -> anyhow::Result<String> {
         git: &git,
         prices: &prices,
         usage: &NoUsage,
+        runner: &FakeGit::new(),
     };
     let mut state = init_with(
         &aidp_testkit::fixtures::template(id),

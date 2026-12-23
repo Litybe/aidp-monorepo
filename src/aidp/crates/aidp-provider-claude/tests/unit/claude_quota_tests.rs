@@ -1,3 +1,4 @@
+use aidp_core::process_runner::ScriptedProcessRunner;
 use super::*;
 
 const SUBSCRIPTION_ALIAS: &str = "work";
@@ -12,14 +13,14 @@ fn alias(id: &str, env: &[(&str, &str)]) -> ClaudeCodeProvider {
             .collect(),
         ..ProviderEntry::default()
     };
-    ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner))
+    ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()))
         .with_alias(id, &entry)
 }
 
 /// Only a launch on the CLI subscription has windows: the plain provider and an alias without an endpoint.
 #[test]
 fn an_endpoint_alias_is_off_the_subscription() {
-    let plain = ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner));
+    let plain = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
     assert!(plain.on_subscription());
     assert!(alias(SUBSCRIPTION_ALIAS, &[("ANTHROPIC_MODEL", "x")]).on_subscription());
     assert!(!alias(ENDPOINT_ALIAS, &[(ENDPOINT_KEY, "http://127.0.0.1:4000")]).on_subscription());
@@ -28,7 +29,7 @@ fn an_endpoint_alias_is_off_the_subscription() {
 /// Usage-window failures and the generic markers are quota errors; an ordinary failure is not.
 #[test]
 fn claude_quota_failures_are_recognised() {
-    let provider = ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner));
+    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
     for text in [
         "Claude AI usage limit reached|1700000000",
         "5-hour limit reached, resets 3pm",
@@ -48,7 +49,7 @@ fn claude_quota_failures_are_recognised() {
 fn an_alias_with_its_own_config_dir_has_its_own_subscription() {
     assert!(alias(SUBSCRIPTION_ALIAS, &[("CLAUDE_CONFIG_DIR", "/work")]).own_subscription());
     assert!(!alias(SUBSCRIPTION_ALIAS, &[("ANTHROPIC_MODEL", "x")]).own_subscription());
-    let plain = ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner));
+    let plain = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
     assert!(!plain.own_subscription());
     assert!(!alias(
         ENDPOINT_ALIAS,

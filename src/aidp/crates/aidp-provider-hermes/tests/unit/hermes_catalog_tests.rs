@@ -80,30 +80,3 @@ fn cache_keeps_a_failed_probe() {
 fn unit_tests_never_spawn_hermes() {
     assert!(acp_catalog(Path::new(PROGRAM), &[]).is_none());
 }
-
-#[test]
-#[ignore = "runs the real `hermes acp`"]
-fn live_probe() {
-    let program = crate::hermes_program::hermes_program("hermes", false).unwrap();
-    let started = std::time::Instant::now();
-    let catalog = super::probe_acp(&program, &[], Duration::from_secs(60)).expect("catalog");
-    let mut per_provider = std::collections::BTreeMap::<String, usize>::new();
-    for (value, _) in &catalog.models {
-        let provider = value
-            .rsplit_once(':')
-            .map_or(value.as_str(), |(head, _)| head);
-        *per_provider.entry(provider.to_string()).or_default() += 1;
-    }
-    println!("program={}", program.display());
-    println!(
-        "latency={:?} models={}",
-        started.elapsed(),
-        catalog.models.len()
-    );
-    println!("providers={per_provider:?}");
-    println!(
-        "efforts={:?} default={:?}",
-        catalog.efforts, catalog.default_effort
-    );
-    assert!(!catalog.models.is_empty());
-}

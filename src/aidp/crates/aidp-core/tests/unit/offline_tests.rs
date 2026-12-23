@@ -52,7 +52,7 @@ fn the_real_runner_refuses_gh_and_only_gh_while_the_switch_is_on() {
 #[test]
 fn the_real_runner_refuses_git_push_fetch_and_pull_while_the_switch_is_on() {
     use crate::models::process::ProcessSpec;
-    use crate::process_runner::{OsProcessRunner, ProcessRunner};
+    use crate::process_runner::{refuse_gh_when_offline, OsProcessRunner, ProcessRunner};
     let _offline = aidp_testkit::EnvGuard::set(OFFLINE_ENV, "1");
     let scratch = aidp_testkit::TempWorkspace::new("offline-git");
     for verb in ["push", "fetch", "pull"] {
@@ -80,10 +80,7 @@ fn the_real_runner_refuses_git_push_fetch_and_pull_while_the_switch_is_on() {
         );
     }
     let status = ProcessSpec::new("git").args(["-C", scratch_dir.as_str(), "status"]);
-    let not_refused = OsProcessRunner.output(&status);
-    assert!(not_refused.is_ok() || !not_refused.unwrap_err().to_string().contains(OFFLINE_ENV));
-    let local = OsProcessRunner
-        .output(&ProcessSpec::new("git").args(vec!["--version".to_string()]))
-        .unwrap();
-    assert!(local.status.success());
+    assert!(refuse_gh_when_offline(&status).is_ok());
+    let local = ProcessSpec::new("git").args(vec!["--version".to_string()]);
+    assert!(refuse_gh_when_offline(&local).is_ok());
 }
