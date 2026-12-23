@@ -413,7 +413,7 @@ fn config_file_check(vault_root: &str) -> Option<DoctorCheck> {
 /// A gateway JSON document that exists but cannot be read: blocking, the daemon never rewrites it.
 fn gateway_documents_check() -> Option<DoctorCheck> {
     let state_dir = aidp_gateway::paths::state_dir().ok()?;
-    let unreadable = aidp_gateway::store::unreadable_documents(&state_dir);
+    let unreadable = aidp_gateway::unreadable_documents::unreadable_documents(&state_dir);
     (!unreadable.is_empty()).then(|| {
         let details: Vec<&str> = unreadable.iter().map(|d| d.error.as_str()).collect();
         DoctorCheck::new(

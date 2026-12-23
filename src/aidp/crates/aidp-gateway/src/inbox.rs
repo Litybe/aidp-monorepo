@@ -15,41 +15,14 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-
 use crate::automations::AutomationRun;
 use crate::models::enums::{InboxAction, InboxKind, SessionStatus};
+pub use crate::models::inbox_entry::InboxEntry;
 use crate::models::pr_attention_record::PrAttentionRecord;
 use crate::sessions::SessionRecord;
 
 /// Urgency of a pull request attention entry, between gates and failures.
 const ATTENTION_URGENCY: u8 = 1;
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct InboxEntry {
-    /// gate | pr.attention | failure | skippedAutomation | runningSession
-    pub kind: String,
-    /// reply | open | launch | dismiss
-    pub action: String,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fingerprint: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub automation_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_name: Option<String>,
-    /// ISO-8601, the instant this entry became relevant. Used for tie-breaking.
-    pub at: String,
-    /// 0 = most urgent. Serialized so the viewer can group without re-deriving.
-    pub urgency: u8,
-}
 
 fn session_title(s: &SessionRecord) -> String {
     if let Some(t) = &s.title {

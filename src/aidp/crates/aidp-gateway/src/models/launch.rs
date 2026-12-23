@@ -1,5 +1,5 @@
+use crate::models::queued_launch::QueuedLaunch;
 use crate::models::SessionRecord;
-use crate::queue::QueuedLaunch;
 use serde_json::{json, Value};
 
 /// The outcome of a launch attempt: either it started immediately, or the

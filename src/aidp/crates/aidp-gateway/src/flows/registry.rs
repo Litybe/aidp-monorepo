@@ -9,6 +9,7 @@ use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
 use crate::models::agent_job_ack::AgentJobAck;
 use crate::models::agent_job_result::AgentJobResult;
 use crate::models::agent_job_summary::AgentJobSummary;
+pub use crate::models::budget_guard::{AlwaysAllow, BudgetGuard};
 use crate::models::constants::aidp::AIDP_PROGRAM;
 use crate::models::constants::flow_facts::{OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE};
 use crate::models::enums::SessionStatus;
@@ -516,26 +517,6 @@ fn not_an_agent_run(run_id: &str) -> anyhow::Error {
 
 /// Sessions read to total the cost of a ticket.
 const TICKET_SESSIONS_LIMIT: usize = 100_000;
-
-/// Decides whether a new pipeline session may start now.
-pub trait BudgetGuard: Send + Sync {
-    fn allows(&self, template: &str) -> bool;
-    /// The per-ticket ceiling `ticket` reached, `None` while it is within its ceilings.
-    fn ticket_ceiling(&self, _ticket: &str) -> Option<crate::ticket_ceiling::CeilingHit> {
-        None
-    }
-    /// Lifts the ceilings of `ticket` after a human approved to continue.
-    fn raise_ticket_ceiling(&self, _ticket: &str) {}
-}
-
-/// A guard that never refuses.
-pub struct AlwaysAllow;
-
-impl BudgetGuard for AlwaysAllow {
-    fn allows(&self, _template: &str) -> bool {
-        true
-    }
-}
 
 /// The dispatcher's budget verdict applied to flow launches: allowed unless
 /// the rate-limit windows say wait or pause.

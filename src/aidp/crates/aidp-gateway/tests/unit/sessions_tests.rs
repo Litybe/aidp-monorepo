@@ -2159,7 +2159,7 @@ fn a_corrupt_queue_json_is_reported_left_in_place_and_imports_nothing() {
     assert!(!state_dir.join(QUEUE_IMPORTED_NAME).exists());
     assert_eq!(manager.queue_depth(), 0);
     assert_eq!(manager.total(), 0);
-    let files: Vec<String> = crate::store::unreadable_documents(&state_dir)
+    let files: Vec<String> = crate::queue::document_error(&state_dir)
         .into_iter()
         .map(|document| document.file)
         .collect();

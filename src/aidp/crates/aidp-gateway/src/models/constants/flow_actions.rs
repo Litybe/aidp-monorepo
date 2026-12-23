@@ -148,3 +148,5 @@ pub const MERGE_NOT_APPROVED_MESSAGE: &str =
 pub const OUTPUT_MERGED: &str = "merged";
 /// `gh.merge` output: the pull request conflicts with its base and was not merged.
 pub const OUTPUT_CONFLICT: &str = "conflict";
+/// Published by the flow executor after a successful `gh.merge`: `{ key, repo }`.
+pub const EVENT_FLOW_MERGED: &str = "flow.merged";

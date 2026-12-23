@@ -312,7 +312,7 @@ pub(super) fn diagnostics_payload(app: &App) -> Value {
     if config_error.is_some() {
         v["ok"] = json!(false);
     }
-    let documents = crate::store::unreadable_documents(&app.state_dir);
+    let documents = crate::unreadable_documents::unreadable_documents(&app.state_dir);
     if !documents.is_empty() {
         v["ok"] = json!(false);
     }
