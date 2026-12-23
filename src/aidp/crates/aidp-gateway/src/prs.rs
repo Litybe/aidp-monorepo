@@ -10,7 +10,6 @@ use crate::sync::lock;
 use aidp_api_types::{SessionCi, SessionGit, SessionPr, SessionPrChecks};
 use aidp_core::clock::Clock;
 use aidp_core::models::enums::HasErrorKind;
-use aidp_core::process_runner::OsProcessRunner;
 use aidp_core::settings::current;
 use aidp_core::tool_client::ToolClient;
 use aidp_core::DomainError;
@@ -546,7 +545,7 @@ pub fn ci_from_runs(runs: &Value, sha: &str) -> SessionCi {
 }
 
 fn gh_runs(dir: &Path, branch: &str) -> Value {
-    ToolClient::gh(&OsProcessRunner)
+    ToolClient::gh(&*aidp_core::host_runner::current())
         .within(dir)
         .bytes(&[
             "run",

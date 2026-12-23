@@ -4,45 +4,13 @@ use crate::models::constants::hermes_cron::*;
 use crate::models::enums::hermes_cron_error::HermesCronError;
 use aidp_api_types::HermesCronJob;
 use aidp_core::bounded_process::run_bounded;
-use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
+use aidp_core::process_runner::ProcessSpec;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-static CRON_RUNNER: OnceLock<Mutex<Option<Arc<dyn ProcessRunner>>>> = OnceLock::new();
-
-/// Restores the previous `hermes cron` runner override on drop.
-pub struct RunnerGuard {
-    previous: Option<Arc<dyn ProcessRunner>>,
-}
-
-impl Drop for RunnerGuard {
-    fn drop(&mut self) {
-        if let Ok(mut slot) = CRON_RUNNER.get_or_init(|| Mutex::new(None)).lock() {
-            *slot = self.previous.take();
-        }
-    }
-}
-
-/// Installs `runner` for `hermes cron pause|resume` calls until the guard drops.
-pub fn install_runner(runner: Arc<dyn ProcessRunner>) -> RunnerGuard {
-    let previous = CRON_RUNNER
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .ok()
-        .and_then(|mut slot| slot.replace(runner));
-    RunnerGuard { previous }
-}
-
-fn installed_runner() -> Option<Arc<dyn ProcessRunner>> {
-    CRON_RUNNER
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone())
-}
+pub use aidp_core::host_runner::install as install_runner;
 
 /// `$HERMES_HOME/cron/jobs.json`, `%LOCALAPPDATA%/hermes/cron/jobs.json`, else `~/.hermes/cron/jobs.json`.
 pub fn jobs_path() -> Option<PathBuf> {
@@ -121,7 +89,7 @@ pub fn set_enabled(id: &str, enabled: bool) -> Result<HermesCronJob, HermesCronE
         return Err(HermesCronError::NotFound);
     }
     let action = if enabled { RESUME_ARG } else { PAUSE_ARG };
-    if let Some(runner) = installed_runner() {
+    if let Some(runner) = aidp_core::host_runner::installed() {
         let spec = ProcessSpec::new(HERMES_PROGRAM).args([CRON_ARG, action, id]);
         let output = runner
             .output(&spec)

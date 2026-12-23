@@ -6,7 +6,7 @@ use crate::models::constants::doctor::{
     CLONE_REMOTE, ENV_SOURCE_ROOT, GITHUB_HOST, HARNESS_REPOS, HARNESS_REPO_AIDP,
     HARNESS_REPO_SKILL,
 };
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::{ToolClient, ToolError};
 use aidp_tickets::config::DoctorConfig;
 use std::path::{Path, PathBuf};
@@ -102,7 +102,7 @@ pub fn resolver(
     source: Option<PathBuf>,
     skill: Option<PathBuf>,
 ) -> HarnessRepos {
-    resolver_on(Arc::new(OsProcessRunner), settings, source, skill)
+    resolver_on(aidp_core::host_runner::current(), settings, source, skill)
 }
 
 /// [`resolver`] reading each clone's remote through `runner`.

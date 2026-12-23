@@ -23,6 +23,7 @@ pub mod git;
 pub mod gitlog;
 pub mod guard;
 pub mod hooks;
+pub mod host_runner;
 pub mod id;
 pub mod kg;
 pub mod knowledge;

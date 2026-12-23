@@ -24,7 +24,6 @@ use crate::models::constants::session_git_ops::{
     PARENT_REF, REV_PARSE, SCOPE_BRANCH, SCOPE_LAST, VERIFY_FLAG,
 };
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
-use aidp_core::process_runner::OsProcessRunner;
 use aidp_core::tool_client::ToolClient;
 use aidp_unity::diff_alerts::unity_diff_alerts;
 use serde::{Deserialize, Serialize};
@@ -154,7 +153,7 @@ pub fn merge(status: Vec<ChangedFile>, stat: Vec<(String, u32, u32)>) -> Vec<Cha
 /// repository, empty output) — every impure function in this module is built
 /// from this primitive and inherits its non-failure contract.
 fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
-    ToolClient::git(&OsProcessRunner, cwd).optional(args)
+    ToolClient::git(&*aidp_core::host_runner::current(), cwd).optional(args)
 }
 
 /// `git rev-parse HEAD`, i.e. `startSha`.
@@ -234,7 +233,11 @@ pub fn file_diff(cwd: &Path, base: &str, file: &str) -> Option<String> {
 /// this repository.
 pub fn sha_exists(cwd: &Path, sha: &str) -> bool {
     let arg = format!("{sha}^{{commit}}");
-    ToolClient::git(&OsProcessRunner, cwd).succeeds(&[CAT_FILE, EXISTS_FLAG, &arg])
+    ToolClient::git(&*aidp_core::host_runner::current(), cwd).succeeds(&[
+        CAT_FILE,
+        EXISTS_FLAG,
+        &arg,
+    ])
 }
 
 /// `status(cwd).len()`, for the bus event.
@@ -272,7 +275,7 @@ fn pr_view_args(branch: Option<&str>) -> Vec<&str> {
 /// on a per-request or per-tick path — only on a session-ended event or on
 /// the periodic merge probe.
 fn pr_view(cwd: &Path, branch: Option<&str>) -> Option<Value> {
-    let reply = ToolClient::gh(&OsProcessRunner)
+    let reply = ToolClient::gh(&*aidp_core::host_runner::current())
         .within(cwd)
         .bytes(&pr_view_args(branch))
         .ok()?;
@@ -533,24 +536,16 @@ mod tests {
         assert!(is_linked_worktree("C:/r/.git/worktrees/w", "C:/r/.git"));
     }
 
-    use aidp_testkit::TempWorkspace;
-    use std::process::Command as StdCommand;
+    use aidp_core::host_runner::{install, RunnerGuard};
+    use aidp_testkit::{FakeGit, TempWorkspace};
+    use std::sync::Arc;
 
-    fn tmp_repo(label: &str) -> TempWorkspace {
+    /// A repository on `main` holding `files`, answered from memory for as long as the guard lives.
+    fn tmp_repo(label: &str, files: &[(&str, &str)]) -> (TempWorkspace, RunnerGuard) {
         let workspace = TempWorkspace::new(&format!("changes-{label}"));
-        let dir = workspace.path();
-        let run = |args: &[&str]| {
-            let st = StdCommand::new("git")
-                .args(args)
-                .current_dir(dir)
-                .status()
-                .expect("git must be on PATH for this test");
-            assert!(st.success(), "git {:?} failed", args);
-        };
-        run(&["init", "-q"]);
-        run(&["config", "user.email", "test@example.com"]);
-        run(&["config", "user.name", "aidp tests"]);
-        workspace
+        let git = FakeGit::new();
+        git.seed(workspace.path(), None, "main", files);
+        (workspace, install(Arc::new(git)))
     }
 
     // --- pure: parse_status ----------------------------------------------
@@ -694,23 +689,12 @@ mod tests {
         assert!(back.deletions.is_none());
     }
 
-    // --- impure: against a real temp repository ------------------------------
+    // --- impure: against an in-memory repository ------------------------------
 
     #[test]
-    fn it_impure_functions_round_trip_on_a_real_repo_and_degrade_outside_one() {
-        let _ws = tmp_repo("roundtrip");
+    fn it_impure_functions_round_trip_on_a_repository_and_degrade_outside_one() {
+        let (_ws, _git) = tmp_repo("roundtrip", &[("tracked.rs", "one\n")]);
         let dir = _ws.path();
-        std::fs::write(dir.join("tracked.rs"), "one\n").unwrap();
-        StdCommand::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        StdCommand::new("git")
-            .args(["commit", "-q", "-m", "feat: base"])
-            .current_dir(dir)
-            .status()
-            .unwrap();
 
         let sha = head(dir).expect("HEAD must resolve on a repo with a commit");
         assert_eq!(sha.len(), 40);
@@ -751,7 +735,7 @@ mod tests {
 
     #[test]
     fn it_build_response_omits_base_sha_missing_when_no_start_sha() {
-        let _ws = tmp_repo("build-response-no-start-sha");
+        let (_ws, _git) = tmp_repo("build-response-no-start-sha", &[]);
         let dir = _ws.path();
         let value = build_response(dir, "sess-1", &dir.display().to_string(), None, false);
         assert!(value.get("baseShaMissing").is_none());
@@ -760,19 +744,8 @@ mod tests {
 
     #[test]
     fn it_build_response_sets_base_sha_missing_when_start_sha_does_not_resolve() {
-        let _ws = tmp_repo("build-response-stale-sha");
+        let (_ws, _git) = tmp_repo("build-response-stale-sha", &[("tracked.rs", "one\n")]);
         let dir = _ws.path();
-        std::fs::write(dir.join("tracked.rs"), "one\n").unwrap();
-        StdCommand::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        StdCommand::new("git")
-            .args(["commit", "-q", "-m", "feat: base"])
-            .current_dir(dir)
-            .status()
-            .unwrap();
         let stale = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
         let value = build_response(
             dir,
@@ -787,19 +760,8 @@ mod tests {
 
     #[test]
     fn it_build_response_merges_diff_and_sums_insertions_deletions_for_a_resolved_sha() {
-        let _ws = tmp_repo("build-response-resolved-sha");
+        let (_ws, _git) = tmp_repo("build-response-resolved-sha", &[("tracked.rs", "one\n")]);
         let dir = _ws.path();
-        std::fs::write(dir.join("tracked.rs"), "one\n").unwrap();
-        StdCommand::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        StdCommand::new("git")
-            .args(["commit", "-q", "-m", "feat: base"])
-            .current_dir(dir)
-            .status()
-            .unwrap();
         let sha = head(dir).unwrap();
 
         std::fs::write(dir.join("tracked.rs"), "one\ntwo\nthree\n").unwrap();
@@ -816,7 +778,7 @@ mod tests {
 
     #[test]
     fn it_file_diff_rejects_dangerous_values() {
-        let _ws = tmp_repo("filediff-reject");
+        let (_ws, _git) = tmp_repo("filediff-reject", &[]);
         let dir = _ws.path();
         assert!(file_diff(dir, "HEAD", "../escape.rs").is_none());
         assert!(file_diff(dir, "HEAD", "/abs/path.rs").is_none());
@@ -826,19 +788,8 @@ mod tests {
 
     #[test]
     fn it_build_structured_diff_parses_hunks_from_repo() {
-        let _ws = tmp_repo("structured-diff");
+        let (_ws, _git) = tmp_repo("structured-diff", &[("a.rs", "let a = 1;\n")]);
         let dir = _ws.path();
-        std::fs::write(dir.join("a.rs"), "let a = 1;\n").unwrap();
-        StdCommand::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        StdCommand::new("git")
-            .args(["commit", "-q", "-m", "init"])
-            .current_dir(dir)
-            .status()
-            .unwrap();
         let sha = head(dir).unwrap();
         std::fs::write(dir.join("a.rs"), "let a = 2;\nlet b = 3;\n").unwrap();
         let diff = build_structured_diff(dir, Some(&sha));

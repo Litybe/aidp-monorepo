@@ -32,7 +32,6 @@ use crate::projects::{Project, Projects};
 use crate::sessions::{Origin, SessionManager, SessionRecord, StartRequest};
 use crate::time::{now_iso, now_ms};
 use aidp_core::clock::{Clock, SystemClock};
-use aidp_core::process_runner::OsProcessRunner;
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::note;
@@ -637,14 +636,15 @@ fn pr_detail_call_in<T>(
         Ok(input) => input,
         Err(message) => return err(STATUS_BAD_REQUEST, message),
     };
-    let runner = aidp_core::process_runner::OsProcessRunner;
+    let runner = aidp_core::host_runner::current();
+    let runner = &*runner;
     let ctx = PrDetailContext {
         cache: &app.pr_status,
         bus: &app.bus,
         squad: &app.squad_prs,
         drafts: &app.pr_drafts,
         viewed: &app.pr_viewed,
-        runner: &runner,
+        runner: runner,
         workspace_root,
     };
     pr_reply(handler(&ctx, input))
@@ -1115,7 +1115,7 @@ fn start_flow_engine(
         clock,
         ids: Arc::new(aidp_core::id::SystemIdGen),
         runner: Arc::new(crate::flows::process_runner::FlowProcessRunner::new(
-            Arc::new(aidp_core::process_runner::OsProcessRunner),
+            aidp_core::host_runner::current(),
             sessions.runtime_environment(),
             sessions
                 .runtime_environment()
@@ -2157,12 +2157,14 @@ fn ticket_project(
 
 /// Worktrees the project holds under the vault that exist on disk.
 fn held_worktrees(project: &Project, vault: &Path) -> usize {
-    crate::worktrees::list(&OsProcessRunner, Path::new(&project.path), vault)
-        .iter()
-        .filter(|entry| {
-            crate::worktrees::worktree_owner(&entry.path).is_some() && entry.path.exists()
-        })
-        .count()
+    crate::worktrees::list(
+        &*aidp_core::host_runner::current(),
+        Path::new(&project.path),
+        vault,
+    )
+    .iter()
+    .filter(|entry| crate::worktrees::worktree_owner(&entry.path).is_some() && entry.path.exists())
+    .count()
 }
 
 fn ensure_error(error: crate::worktrees::EnsureError) -> ApiError {
@@ -2212,7 +2214,7 @@ fn ensure_worktree(
     let copy = crate::worktrees::default_copy(provider.as_ref());
     let base = crate::worktrees::ticket_base(store, key);
     let ensured = crate::worktrees::ensure_based(
-        &OsProcessRunner,
+        &*aidp_core::host_runner::current(),
         project_path,
         vault,
         &repo,
@@ -2222,7 +2224,7 @@ fn ensure_worktree(
     )
     .map_err(ensure_error)?;
     let base_sha = crate::worktrees::base_sha_from(
-        &OsProcessRunner,
+        &*aidp_core::host_runner::current(),
         project_path,
         &ensured.workspace.path,
         base.as_deref(),

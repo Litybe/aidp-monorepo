@@ -197,7 +197,7 @@ Despite being unable to run the verification commands due to network issues, the
    - `EnvGuard::set(key, value)` with restoration on drop
    - `snapshot_tree(path)` for directory tree snapshots
    - `normalize(input, ws)` for path/run-id replacement
-   - `ProcShim::new(name, ws)` for process argument capture
+   - `FakeGit` for git, answered in memory
 
 4. **Upstream tasks completed successfully** — T2 (TempWorkspace/EnvGuard), T3 (snapshot_tree/normalize), T4 (ProcShim/MockServerHandle), T5 (dev-dependencies) all reported successful completion
 

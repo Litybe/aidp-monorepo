@@ -6,7 +6,7 @@ use crate::models::constants::session_checkpoints::{
 };
 use crate::models::temp_index::TempIndex;
 use aidp_api_types::SessionCheckpoint;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_core::tool_client::ToolClient;
 use anyhow::{anyhow, bail, Context};
 use std::collections::HashSet;
@@ -111,7 +111,7 @@ fn compact_label(label: &str) -> String {
 }
 
 fn run_git(cwd: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> anyhow::Result<String> {
-    run_git_on(&OsProcessRunner, cwd, args, extra_env)
+    run_git_on(&*aidp_core::host_runner::current(), cwd, args, extra_env)
 }
 
 fn run_git_on(
@@ -136,7 +136,13 @@ pub fn create_checkpoint(
     turn: u32,
     label: &str,
 ) -> anyhow::Result<SessionCheckpoint> {
-    create_checkpoint_on(&OsProcessRunner, cwd, session_id, turn, label)
+    create_checkpoint_on(
+        &*aidp_core::host_runner::current(),
+        cwd,
+        session_id,
+        turn,
+        label,
+    )
 }
 
 /// [`create_checkpoint`] running git through `runner`.
@@ -199,7 +205,7 @@ pub fn create_checkpoint_on(
 
 /// Lists every checkpoint ref stored for `session_id` in `cwd`, sorted by turn ascending.
 pub fn list_checkpoints(cwd: &Path, session_id: &str) -> Vec<SessionCheckpoint> {
-    list_checkpoints_on(&OsProcessRunner, cwd, session_id)
+    list_checkpoints_on(&*aidp_core::host_runner::current(), cwd, session_id)
 }
 
 /// [`list_checkpoints`] executing git through `runner`.
@@ -238,7 +244,7 @@ pub fn is_valid_sha(sha: &str) -> bool {
 /// from that tree are deleted (gitignored files are left alone), then every path is restored.
 /// The caller takes a safety checkpoint of the current state first.
 pub fn restore_worktree(cwd: &Path, sha: &str) -> anyhow::Result<()> {
-    restore_worktree_on(&OsProcessRunner, cwd, sha)
+    restore_worktree_on(&*aidp_core::host_runner::current(), cwd, sha)
 }
 
 /// [`restore_worktree`] executing git through `runner`.

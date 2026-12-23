@@ -2,7 +2,6 @@
 
 use crate::models::enums::PrClassification;
 use crate::models::{GhPrView, PrCandidate};
-use aidp_core::process_runner::OsProcessRunner;
 use aidp_core::tool_client::ToolClient;
 use aidp_integrations::gh::{in_dir, repo_slug};
 use aidp_integrations::pr::PrState as GhState;
@@ -113,7 +112,7 @@ pub fn view_args(reference: &str) -> Option<Vec<String>> {
 }
 
 fn run_gh(cwd: &Path, args: Vec<String>) -> Option<Vec<u8>> {
-    ToolClient::gh(&OsProcessRunner)
+    ToolClient::gh(&*aidp_core::host_runner::current())
         .within(cwd)
         .bytes(&args)
         .ok()

@@ -53,7 +53,7 @@ use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_state::RunPorts;
 use aidp_core::models::run_summary::RunSummary;
 use aidp_core::pipeline::{self, Pipeline};
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::usage_reader::NoUsage;
 use aidp_core::vault::Vault;
@@ -227,7 +227,7 @@ impl NativeDeps {
             skill_root,
             poll_interval: DEFAULT_POLL,
             model: None,
-            runner: Arc::new(OsProcessRunner),
+            runner: aidp_core::host_runner::current(),
             git: Arc::new(GitCli),
         }
     }
