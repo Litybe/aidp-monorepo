@@ -33,7 +33,7 @@ pub fn build_args(
     log: &Path,
     filter: &[String],
 ) -> Vec<String> {
-    let mut args = vec![FLAG_BATCH_MODE.to_string()];
+    let mut args = vec![FLAG_BATCH_MODE.to_string(), FLAG_NO_BURST.to_string()];
     if platform == TestPlatform::EditMode {
         args.push(FLAG_NO_GRAPHICS.to_string());
     }
