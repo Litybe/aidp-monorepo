@@ -405,11 +405,20 @@ fn state_keys(state: &Value) -> BTreeSet<String> {
 
 fn workflow_state(harness: &Harness) -> Value {
     let vault = aidp_core::vault::resolve_global();
-    let state = aidp_core::run::init(
+    let ports = aidp_core::run::RunPorts {
+        clock: &aidp_core::clock::SystemClock,
+        ids: &aidp_core::id::SystemIdGen,
+        git: harness.git.as_ref(),
+        prices: &aidp_core::cost::PriceTable::from_env_or_embedded(),
+        usage: &aidp_core::usage_reader::NoUsage,
+        runner: harness.git.as_ref(),
+    };
+    let state = aidp_core::run::init_with(
         &dev_exemple_template(),
         &harness.workspace,
         serde_json::to_value(run_inputs()).unwrap(),
         vault.as_ref(),
+        &ports,
     )
     .expect("workflow-mode init");
     aidp_core::run::testing::stored_state_json(&state.run_dir, &state.run_id)

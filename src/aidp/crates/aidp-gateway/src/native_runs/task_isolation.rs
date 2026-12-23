@@ -293,7 +293,9 @@ fn remove_tree(ticket: &Path, path: &Path, runner: &dyn ProcessRunner) {
         warn!(path = %path.display(), %error, "could not remove the isolated task worktree");
     }
     if path.exists() {
-        if let Err(error) = std::fs::remove_dir_all(path) {
+        let delete = |dir: &Path| std::fs::remove_dir_all(dir);
+        let removed = crate::worktrees::remove_dir_with_retries(path, &std::thread::sleep, &delete);
+        if let Err(error) = removed {
             warn!(path = %path.display(), %error, "could not delete the isolated task folder");
         }
     }

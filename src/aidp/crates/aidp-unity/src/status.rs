@@ -28,14 +28,16 @@ impl ProcessSource for SystemProcesses {
 
 #[cfg(windows)]
 fn system_processes() -> Vec<UnityProcess> {
+    use aidp_core::models::constants::settings_programs::PROGRAM_POWERSHELL;
     use std::os::windows::process::CommandExt;
-    let output = std::process::Command::new(aidp_core::program::configured_now(
-        aidp_core::models::constants::settings_programs::PROGRAM_POWERSHELL,
-    ))
-    .args(POWERSHELL_CIM_ARGS)
-    .arg(CIM_SCRIPT)
-    .creation_flags(CREATE_NO_WINDOW)
-    .output();
+    let output =
+        aidp_core::process_runner::refuse_in_tests(PROGRAM_POWERSHELL.as_ref()).and_then(|()| {
+            std::process::Command::new(aidp_core::program::configured_now(PROGRAM_POWERSHELL))
+                .args(POWERSHELL_CIM_ARGS)
+                .arg(CIM_SCRIPT)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+        });
     match output {
         Ok(output) => parse_cim_json(&String::from_utf8_lossy(&output.stdout)),
         Err(error) => {
@@ -47,9 +49,11 @@ fn system_processes() -> Vec<UnityProcess> {
 
 #[cfg(not(windows))]
 fn system_processes() -> Vec<UnityProcess> {
-    let output = std::process::Command::new(PS_PROGRAM)
-        .args(PS_ARGS)
-        .output();
+    let output = aidp_core::process_runner::refuse_in_tests(PS_PROGRAM.as_ref()).and_then(|()| {
+        std::process::Command::new(PS_PROGRAM)
+            .args(PS_ARGS)
+            .output()
+    });
     match output {
         Ok(output) => parse_ps(&String::from_utf8_lossy(&output.stdout)),
         Err(error) => {

@@ -11,7 +11,7 @@ use crate::models::constants::git::{
     RECORDING_GIT_POISONED, REV_PARSE, WORKTREE, WORKTREE_LINE_PREFIX,
 };
 use crate::models::port::SharedPort;
-use crate::process_runner::{OsProcessRunner, ProcessRunner};
+use crate::process_runner::ProcessRunner;
 use crate::tool_client::ToolClient;
 
 pub use crate::models::git::{GitCallCounts, RecordingGit};
@@ -121,36 +121,36 @@ impl Git for GitRunner<'_> {
     }
 }
 
-/// The real adapter: [`GitRunner`] over [`OsProcessRunner`].
+/// The real adapter: [`GitRunner`] over the runner of the host.
 pub struct GitCli;
 
 impl Git for GitCli {
     fn head(&self, workspace: &Path) -> Option<String> {
-        GitRunner(&OsProcessRunner).head(workspace)
+        GitRunner(&*crate::host_runner::current()).head(workspace)
     }
 
     fn branch(&self, workspace: &Path) -> Option<String> {
-        GitRunner(&OsProcessRunner).branch(workspace)
+        GitRunner(&*crate::host_runner::current()).branch(workspace)
     }
 
     fn log(&self, workspace: &Path, n: usize, since: Option<&str>) -> anyhow::Result<Vec<Commit>> {
-        GitRunner(&OsProcessRunner).log(workspace, n, since)
+        GitRunner(&*crate::host_runner::current()).log(workspace, n, since)
     }
 
     fn changed(&self, workspace: &Path, base: &str) -> Vec<String> {
-        GitRunner(&OsProcessRunner).changed(workspace, base)
+        GitRunner(&*crate::host_runner::current()).changed(workspace, base)
     }
 
     fn last_commit_date(&self, workspace: &Path, file: &str) -> Option<String> {
-        GitRunner(&OsProcessRunner).last_commit_date(workspace, file)
+        GitRunner(&*crate::host_runner::current()).last_commit_date(workspace, file)
     }
 
     fn is_usable(&self, workspace: &Path) -> bool {
-        GitRunner(&OsProcessRunner).is_usable(workspace)
+        GitRunner(&*crate::host_runner::current()).is_usable(workspace)
     }
 
     fn worktree_list(&self, workspace: &Path) -> Vec<PathBuf> {
-        GitRunner(&OsProcessRunner).worktree_list(workspace)
+        GitRunner(&*crate::host_runner::current()).worktree_list(workspace)
     }
 }
 

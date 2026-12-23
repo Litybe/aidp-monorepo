@@ -14,7 +14,6 @@ use crate::models::enums::Stack;
 use crate::models::run_state::RunPorts;
 use crate::pipeline;
 use crate::pipeline::Stage;
-use crate::process_runner::OsProcessRunner;
 use crate::stack;
 use crate::usage_reader::NoUsage;
 use std::collections::BTreeMap;
@@ -127,7 +126,7 @@ pub fn init(
         git: &git,
         prices: &prices,
         usage: &NoUsage,
-        runner: &OsProcessRunner,
+        runner: &*crate::host_runner::current(),
     };
     init_with(pipeline_path, workspace_root, inputs, vault, &ports)
 }

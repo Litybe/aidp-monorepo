@@ -1,5 +1,6 @@
 //! Loads model update proposals and triggers the fixed `model_bump.py` script in the background.
 
+use aidp_core::process_runner::refuse_in_tests;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -190,13 +191,15 @@ pub fn decide(
     let dir = state_dir.to_path_buf();
     std::thread::spawn(move || {
         let _guard = guard;
-        let result = Command::new(python)
-            .args(&args)
-            .env(GATEWAY_DIR_ENV, &dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output();
+        let result = refuse_in_tests(python.as_ref()).and_then(|()| {
+            Command::new(&python)
+                .args(&args)
+                .env(GATEWAY_DIR_ENV, &dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output()
+        });
         match result {
             Err(error) => {
                 mark_failed_if_still_applying(&dir, format!("{SPAWN_FAILED_MESSAGE} : {error}"));
