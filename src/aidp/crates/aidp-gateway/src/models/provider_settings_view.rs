@@ -5,6 +5,8 @@ use super::routing_view::RoutingView;
 
 /// The body of `GET /api/settings/providers`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ProviderSettings"))]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSettingsView {
     pub default: Option<String>,

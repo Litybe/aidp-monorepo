@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// One incident of the doctor: what broke, the investigation, the action and its result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DoctorIncident {
     #[serde(flatten)]
@@ -15,45 +16,59 @@ pub struct DoctorIncident {
     pub updated_at: String,
     /// Native run of the `flow-doctor` investigation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub investigation_run_id: Option<String>,
     /// Epoch milliseconds the investigation started, for the per-ticket cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub investigated_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub bundle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub diagnosis: Option<DoctorDiagnosis>,
     /// The latest action of the incident.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub outcome: Option<DoctorActionOutcome>,
     /// Every action of the incident, in order: three at most.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<_>"))]
     pub actions: Vec<DoctorActionOutcome>,
     /// Epoch milliseconds before which a transient incident is not resumed again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub next_attempt_ms: Option<i64>,
     /// Pull request opened for the harness patch of this incident, once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub pr_url: Option<String>,
     /// Why no action ran, or what went wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub note: Option<String>,
     #[serde(default)]
     pub commented: bool,
     /// Key of the shared pattern this incident covers for every ticket it touches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub shared_pattern: Option<String>,
     /// Tickets a shared failure touches: one incident for all of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<_>"))]
     pub affected: Vec<String>,
     /// Epoch milliseconds the bug cap of the ticket was re-armed by this incident.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub rearmed_ms: Option<i64>,
     /// Investigations started for this incident, a retry included.
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<_>"))]
     pub investigations: u32,
     /// Investigations of this incident that failed: the second one is final.
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<_>"))]
     pub investigation_failures: u32,
 }
 

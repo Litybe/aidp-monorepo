@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiGet, apiSend, retryOptional } from '../../api/http'
 import { f2Keys } from '../../api/f2Keys'
-import type { Memory, MemoryPatch, RagHit, ReindexResult } from '../../api/types/memory'
+import type { Memory, MemoryKind, MemoryPatch, RagHit, ReindexResult } from '../../api/types/memory'
 import { useActiveProjectParam } from '../../components/ProjectSelector'
 import { asList } from '../../lib/format'
 
@@ -90,13 +90,14 @@ export function citation(hit: Pick<RagHit, 'path' | 'lines'>): string {
   return hit.path
 }
 
-export const KIND_LABEL: Record<string, string> = {
+export const KIND_LABEL: Record<MemoryKind, string> = {
   decision: 'décision',
   convention: 'convention',
   lesson: 'leçon',
   gotcha: 'piège',
   preference: 'préférence',
   fact: 'fait',
+  incident: 'incident',
 }
 
 export const STATUS_LABEL: Record<string, string> = {

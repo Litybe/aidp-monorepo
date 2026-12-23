@@ -1,13 +1,11 @@
 // Art gallery: tickets, flows and `GET /api/runs/:id/files` (C11, F1 daemon).
 
-export type RunFileKind = 'md' | 'json' | 'png' | 'gif' | 'other'
-
-export interface RunFile {
-  path: string
-  size: number
-  kind: RunFileKind
-  stage?: string
-}
+import type { ArtAssetRun } from '../generated/ArtAssetRun'
+import type { RunFile } from '../generated/RunFile'
+export type { ArtAssetImage } from '../generated/ArtAssetImage'
+export type { ArtAssetRun } from '../generated/ArtAssetRun'
+export type { RunFile } from '../generated/RunFile'
+export type { RunFileKind } from '../generated/RunFileKind'
 
 /** The part of a ticket of `GET /api/tickets` the gallery needs. */
 export interface ArtTicket {
@@ -26,28 +24,6 @@ export interface FlowSessions {
 export interface ArtImage {
   runId: string
   file: RunFile
-}
-
-/** A picture of an art run, from `GET /api/art/assets`. */
-export interface ArtAssetImage {
-  path: string
-  size: number
-  kind: RunFileKind
-  stage: string
-}
-
-/** One art run of `GET /api/art/assets`: finished or not, with its pictures. */
-export interface ArtAssetRun {
-  runId: string
-  templateId: string
-  status: string
-  ticket?: string
-  startedAt: string
-  endedAt?: string
-  /** Review mark out of 10, when a review wrote one. */
-  score?: number
-  cover: ArtAssetImage
-  images: ArtAssetImage[]
 }
 
 export interface ArtAssetsPage {

@@ -2,6 +2,8 @@ use serde::Serialize;
 
 /// One file of a pull request diff; `patch` is absent when missing or over the size cap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "PrFileEntry"))]
 #[serde(rename_all = "camelCase")]
 pub struct PrFile {
     pub filename: String,

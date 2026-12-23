@@ -5,7 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+ts = ["dep:ts-rs"]
+
 [dependencies]
+ts-rs = { version = "12", optional = true }
 aidp-api-types = { path = "../aidp-api-types" }
 chrono.workspace = true
 serde.workspace = true

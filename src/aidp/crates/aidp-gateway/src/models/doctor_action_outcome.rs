@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 
 /// What the daemon did with the action of a diagnosis.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "DoctorOutcome"))]
 #[serde(rename_all = "camelCase")]
 pub struct DoctorActionOutcome {
     pub action: DoctorAction,

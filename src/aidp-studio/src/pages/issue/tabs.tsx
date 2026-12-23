@@ -5,7 +5,7 @@ import { AuthImage } from '../../components/AuthImage'
 import { apiGet, apiGetText, isMissing } from '../../api/http'
 import { runFileUrl } from '../../api/actions'
 import { f1Keys, useJournal, useRunDetail } from '../../api/f1queries'
-import type { Assumption, RunFile } from '../../api/types'
+import type { RunFile } from '../../api/types'
 import { Soon } from '../../components/ActionControls'
 import { formatBytes } from '../../lib/format'
 import { Markdown } from './markdown'
@@ -112,8 +112,6 @@ export const ProofsTab = memo(function ProofsTab({ runIds }: { runIds: readonly 
   )
 })
 
-const pick = (a: Assumption, snake: keyof Assumption, camel: keyof Assumption) => a[snake] ?? a[camel]
-
 export const AssumptionsTab = memo(function AssumptionsTab({ runIds }: { runIds: readonly string[] }) {
   const last = runIds[runIds.length - 1] ?? ''
   const detail = useRunDetail(last, last !== '')
@@ -127,10 +125,8 @@ export const AssumptionsTab = memo(function AssumptionsTab({ runIds }: { runIds:
         <li key={index} className="rounded-card border border-line p-2 text-sm">
           <p className="text-ink">{item.choice}</p>
           {item.reason ? <p className="text-ink-muted">Raison : {item.reason}</p> : null}
-          {pick(item, 'rejected', 'rejected_alternative') ?? item.rejectedAlternative ? (
-            <p className="text-ink-faint">Écarté : {String(pick(item, 'rejected', 'rejected_alternative') ?? item.rejectedAlternative)}</p>
-          ) : null}
-          {pick(item, 'auto_answered', 'autoAnswered') === true ? <p className="text-xs text-accent">répondu automatiquement</p> : null}
+          {item.rejected_alternative ? <p className="text-ink-faint">Écarté : {item.rejected_alternative}</p> : null}
+          {item.auto_answered ? <p className="text-xs text-accent">répondu automatiquement</p> : null}
         </li>
       ))}
     </ul>
@@ -150,8 +146,7 @@ export const JournalTab = memo(function JournalTab({ flowKey }: { flowKey: strin
     <ol className="space-y-1 font-mono text-xs text-ink-soft">
       {lines.map((line, index) => (
         <li key={index}>
-          <span className="text-ink-faint">{line.time ?? ''}</span> {line.step ?? ''} {line.from ?? ''}
-          {line.to ? ` → ${line.to}` : ''} {line.reason ? `(${line.reason})` : ''}
+          <span className="text-ink-faint">{line.at}</span> {line.line}
           {line.actor ? <span className="text-ink-faint"> · {line.actor}</span> : null}
         </li>
       ))}

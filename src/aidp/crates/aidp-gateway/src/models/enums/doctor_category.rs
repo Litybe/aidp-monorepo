@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// The known pipeline failures a diagnosis classifies an incident into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DoctorCategory {
     /// The report stage answered `needs_review` while the PR exists and the recheck is clean.

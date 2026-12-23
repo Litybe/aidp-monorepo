@@ -27,6 +27,7 @@ import type {
   SlashCommandItem,
   Ticket,
   TicketCost,
+  TicketCostSummary,
   TicketDetail,
   TicketPr,
 } from './types'
@@ -311,7 +312,7 @@ export function useTicketCost(key: string) {
 }
 
 /** Cost of every ticket, keyed by ticket key (`GET /tickets/costs`). */
-export type TicketCosts = Record<string, TicketCost>
+export type TicketCosts = Record<string, TicketCostSummary>
 
 const COSTS_MISSING = [...f1Keys.capabilities, 'costs-missing'] as const
 const NO_COSTS: TicketCosts = {}
@@ -347,7 +348,7 @@ export function useTicketCostMap<T>(select: (costs: TicketCosts) => T) {
 }
 
 /** The cost of one board card, read from the shared map. */
-export function useTicketCosts(key: string): TicketCost | undefined {
+export function useTicketCosts(key: string): TicketCostSummary | undefined {
   const select = useCallback((costs: TicketCosts) => costs[key], [key])
   return useTicketCostMap(select).data
 }

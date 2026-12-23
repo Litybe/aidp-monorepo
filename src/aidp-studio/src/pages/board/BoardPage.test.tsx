@@ -75,7 +75,7 @@ describe('BoardPage', () => {
       'GET /tickets': { body: [ready, running] },
       'GET /queue': { body: [] },
       'GET /tickets/costs': {
-        body: { 'GH-12': { costUsd: 1.5 }, 'GH-13': { costUsd: 0.25, reviewTurns: 2, testTurns: 1 } },
+        body: { 'GH-12': { costUsd: 1.5, totals: { totalTokens: 0 } }, 'GH-13': { costUsd: 0.25, totals: { totalTokens: 0 } } },
       },
     })
     renderPage(BoardPage)
@@ -85,7 +85,7 @@ describe('BoardPage', () => {
     const doing = screen.getByRole('region', { name: 'Réalisation' })
     expect(within(doing).getByText('art-produce')).toBeInTheDocument()
     expect(within(doing).getByLabelText('Route Art')).toBeInTheDocument()
-    expect(await within(doing).findByText('revue 2 · test 1')).toBeInTheDocument()
+    expect(await within(doing).findByText(/0,25/)).toBeInTheDocument()
     expect(within(doing).getByText('12 min')).toBeInTheDocument()
   })
 
