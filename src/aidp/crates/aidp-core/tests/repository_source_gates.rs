@@ -48,7 +48,6 @@ const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
     "crates/aidp-core/src/process_runner.rs",
     "crates/aidp-gateway/src/health.rs",
     "crates/aidp-gateway/src/hermes_cron.rs",
-    "crates/aidp-gateway/src/model_update.rs",
     "crates/aidp-gateway/src/update_source.rs",
     "crates/aidp-provider-antigravity/src/antigravity_usage.rs",
     "crates/aidp-provider-claude/src/claude_runner.rs",
