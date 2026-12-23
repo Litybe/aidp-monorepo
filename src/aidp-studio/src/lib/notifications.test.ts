@@ -35,6 +35,7 @@ describe('notifications', () => {
       body: 'AIDP · PR #12 — CI',
     })
     expect(notificationForEvent(ev('github.check_suite', { relevant: false, conclusion: 'success' }))).toBeNull()
+    expect(notificationForEvent(ev('github.check_run', { relevant: true, conclusion: 'success' }))).toBeNull()
     expect(notificationForEvent(ev('gateway.rate_limit', { status: 'allowed_warning', fiveHour: 0.91, sevenDay: 0.4 }))).toEqual({
       kind: 'quota',
       title: 'Quota critique',
@@ -55,7 +56,7 @@ describe('notifications', () => {
     expect(getNotificationPrefs()).toEqual({ permission: true, ci: true, quota: true })
 
     setNotificationPref('ci', false)
-    expect(notifyFromEvent(ev('github.workflow_run', { relevant: true, conclusion: 'success', repo: 'a/b' }), { isDesk: false, isAndroid: false, sendWeb })).toBe(false)
+    expect(notifyFromEvent(ev('github.check_suite', { relevant: true, conclusion: 'success', repo: 'a/b' }), { isDesk: false, isAndroid: false, sendWeb })).toBe(false)
     expect(sendWeb).not.toHaveBeenCalled()
 
     expect(notifyFromEvent(ev('session.question', { projectName: 'P' }), { isDesk: true, isAndroid: false, sendDesk })).toBe(true)

@@ -9,7 +9,7 @@ export type NotificationPrefs = Record<NotificationKind, boolean>
 
 export const NOTIFICATION_LABELS: Record<NotificationKind, { label: string; help: string }> = {
   permission: { label: 'Permission en attente', help: 'Session en attente d’autorisation ou de réponse, gate de flow.' },
-  ci: { label: 'CI terminée', help: 'Checks et workflows GitHub terminés.' },
+  ci: { label: 'CI terminée', help: 'Suites de checks GitHub terminées (demande un webhook GitHub vers le daemon).' },
   quota: { label: 'Quota critique', help: 'Utilisation ≥ 85 % ou dispatcher en pause budget.' },
 }
 
@@ -23,7 +23,8 @@ const STORAGE_KEY = 'aidp-studio.notifications'
 const CRITICAL_THRESHOLD = 0.85
 const DEDUP_TTL_MS = 60_000
 const RECONNECT_GRACE_MS = 2_000
-const CI_EVENTS = new Set(['github.check_suite', 'github.check_run', 'github.workflow_run', 'github.status'])
+/** One per CI: its `check_run` and `workflow_run` events would repeat the same news. */
+const CI_EVENTS = new Set(['github.check_suite', 'github.status'])
 const { subscribe, emit } = createListeners()
 const recentKeys = new Map<string, number>()
 let cachedPrefs: NotificationPrefs | null = null
