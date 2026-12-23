@@ -20,11 +20,11 @@ use crate::models::constants::doctor::{
 use crate::models::constants::flow_actions::{
     ACTION_GH_MERGE, PLACEHOLDER_KEY_ARG, VERB_FLOW, VERB_FLOW_BUG_REARM, WITH_ALLOW_EXTRA,
 };
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
 use crate::models::{ActionContext, DoctorDiagnosis, DoctorIncident};
 use crate::unity_lock::resource_key;
 use aidp_core::bounded_process::finish_within;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_flows::models::constants::resource::UNITY_EDITOR;
 use aidp_flows::{ActionOutcome, StepKind, StepStatus};
@@ -173,7 +173,7 @@ fn resume_run(target: &ActionTarget<'_>) -> DoctorActionResult {
         return Refused("no step to retry".to_string());
     };
     match target.runs.get(run_id) {
-        Some(view) if view.status == NativeRunStatus::Paused => {}
+        Some(view) if view.status == RunStatus::Paused => {}
         Some(_) => return Refused(format!("run `{run_id}` is not paused")),
         None => return Refused(format!("run `{run_id}` is gone")),
     }

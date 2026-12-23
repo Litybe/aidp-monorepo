@@ -9,7 +9,6 @@ use crate::models::constants::flow_inputs::{
     INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT, INPUT_TRACK,
 };
 use crate::models::constants::ticket_flow::FLOW_SESSION_PREFIX;
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::{FlowTicketReason, PrClassification, SessionStatus};
 use crate::models::inbox_changed_event::InboxChangedEvent;
 use crate::models::launched_run::LaunchedRun;
@@ -26,6 +25,7 @@ use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
 use aidp_core::clock::{Clock, SystemClock};
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::DomainError;
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
@@ -459,22 +459,21 @@ fn start_failure_outcome(error: &anyhow::Error) -> LaunchAttemptOutcome {
 }
 
 /// True while a native run has not reached a final status.
-fn is_live_native(status: NativeRunStatus) -> bool {
+fn is_live_native(status: RunStatus) -> bool {
     native_outcome(status).is_none()
 }
 
 /// The ticket outcome of a final native run status, `None` while it is still live.
-fn native_outcome(status: NativeRunStatus) -> Option<lifecycle::SessionOutcome> {
+fn native_outcome(status: RunStatus) -> Option<lifecycle::SessionOutcome> {
     match status {
-        NativeRunStatus::Done => Some(lifecycle::SessionOutcome::Done),
-        NativeRunStatus::Failed => Some(lifecycle::SessionOutcome::Failed {
+        RunStatus::Done => Some(lifecycle::SessionOutcome::Done),
+        RunStatus::Failed => Some(lifecycle::SessionOutcome::Failed {
             rate_limited: false,
         }),
-        NativeRunStatus::Cancelled => Some(lifecycle::SessionOutcome::Cancelled),
-        NativeRunStatus::Pending
-        | NativeRunStatus::Running
-        | NativeRunStatus::WaitingGate
-        | NativeRunStatus::Paused => None,
+        RunStatus::Cancelled => Some(lifecycle::SessionOutcome::Cancelled),
+        RunStatus::Pending | RunStatus::Running | RunStatus::WaitingGate | RunStatus::Paused => {
+            None
+        }
     }
 }
 

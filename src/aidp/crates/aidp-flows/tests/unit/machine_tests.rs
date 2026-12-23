@@ -824,8 +824,14 @@ fn pipeline_run_that_is_not_done_escalates_or_fails() {
     let def = def_with(vec![pipeline("build")]);
     let cases = [
         (PipelineRunStatus::Failed, StepStatus::Failed),
-        (PipelineRunStatus::Paused, StepStatus::Escalated),
-        (PipelineRunStatus::WaitingGate, StepStatus::Escalated),
+        (
+            PipelineRunStatus::from("paused".to_string()),
+            StepStatus::Escalated,
+        ),
+        (
+            PipelineRunStatus::from("waiting_gate".to_string()),
+            StepStatus::Escalated,
+        ),
         (
             PipelineRunStatus::Other("mystery".to_string()),
             StepStatus::Escalated,
@@ -946,13 +952,6 @@ fn pipeline_run_statuses_have_stable_wire_strings_and_parse_back() {
         (PipelineRunStatus::Failed, "failed"),
         (PipelineRunStatus::Orphaned, "orphaned"),
         (PipelineRunStatus::Cancelled, "cancelled"),
-        (PipelineRunStatus::Pending, "pending"),
-        (PipelineRunStatus::Running, "running"),
-        (PipelineRunStatus::Paused, "paused"),
-        (PipelineRunStatus::Skipped, "skipped"),
-        (PipelineRunStatus::WaitingGate, "waiting_gate"),
-        (PipelineRunStatus::InProgress, "in_progress"),
-        (PipelineRunStatus::AwaitingGate, "awaiting_gate"),
     ];
     assert_eq!(expected.len(), PipelineRunStatus::ALL.len());
     for (status, text) in expected {
@@ -1640,7 +1639,7 @@ fn a_pipeline_finished_event_keeps_its_old_serialized_shape() {
     let event: Event = serde_json::from_str(OLD_SHAPE_PIPELINE_FINISHED).unwrap();
     match &event {
         Event::PipelineFinished { run_status, .. } => {
-            assert_eq!(*run_status, PipelineRunStatus::Paused)
+            assert_eq!(*run_status, PipelineRunStatus::from("paused".to_string()))
         }
         other => panic!("expected PipelineFinished, got {other:?}"),
     }
@@ -1662,7 +1661,7 @@ fn a_paused_pipeline_run_escalates_with_its_status_in_the_detail() {
     let def = def_with(vec![pipeline("build")]);
     let event = Event::PipelineFinished {
         effect_id: effect_id("build", 0, EffectName::StartPipeline.as_str()),
-        run_status: PipelineRunStatus::Paused,
+        run_status: PipelineRunStatus::from("paused".to_string()),
         outputs: BTreeMap::new(),
         at: AT.to_string(),
     };

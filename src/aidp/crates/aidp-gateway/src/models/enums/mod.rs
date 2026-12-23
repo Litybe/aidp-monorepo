@@ -37,7 +37,6 @@ pub mod inbox_kind;
 pub mod launched_run;
 pub mod native_reason;
 pub mod native_reply_error;
-pub mod native_run_status;
 pub mod native_stage_status;
 pub mod note_kind;
 pub mod origin_kind;

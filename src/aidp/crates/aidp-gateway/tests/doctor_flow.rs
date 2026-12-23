@@ -13,6 +13,7 @@ use crate::native_runs::fake_provider::{Behaviour, Call, ScriptedProvider, PROVI
 use aidp_agents::ProvidersConfig;
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_flows::{FlowDef, FlowState, FlowStatus};
 use aidp_gateway::bus::Bus;
@@ -26,7 +27,6 @@ use aidp_gateway::launcher::RunLauncher;
 use aidp_gateway::models::constants::doctor::{
     DIAGNOSIS_FILE, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
 };
-use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::enums::{DoctorAction, DoctorIncidentStatus, DoctorTrigger};
 use aidp_gateway::models::flow_execution_policy::FlowExecutionPolicy;
 use aidp_gateway::models::native_run_start::StartNativeRun;
@@ -618,7 +618,7 @@ impl World {
         let deadline = Instant::now() + SETTLE;
         loop {
             let view = self.native.wait_for(&run_id, POLL).unwrap();
-            let settled = view.status.is_terminal() || view.status == NativeRunStatus::Paused;
+            let settled = view.status.is_terminal() || view.status == RunStatus::Paused;
             if settled {
                 break;
             }
@@ -758,10 +758,7 @@ fn a_failed_investigation_never_starts_another_doctor() {
         "{closed:?}"
     );
     let run_id = closed.investigation_run_id.unwrap();
-    assert_eq!(
-        world.native.get(&run_id).unwrap().status,
-        NativeRunStatus::Paused
-    );
+    assert_eq!(world.native.get(&run_id).unwrap().status, RunStatus::Paused);
     assert_eq!(
         world.native.get(&run_id).unwrap().template_id,
         DOCTOR_TEMPLATE

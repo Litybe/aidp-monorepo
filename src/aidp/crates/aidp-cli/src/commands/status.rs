@@ -99,7 +99,7 @@ fn summarize_run(run_state: aidp_core::run::RunState) -> Option<RunSummary> {
         run_id,
         pipeline_id: run_state.pipeline_id,
         target,
-        overall_status: overall.into(),
+        overall_status: overall.skill_word().to_string(),
         current_stage,
         stages_total: run_state.stages.len(),
         stages_done,

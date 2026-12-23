@@ -2,10 +2,11 @@
 //! Matches on the run id captured from the session stream, by primary key in the state database.
 
 use crate::models::constants::run_event::EVENT_TICKET_KEY;
+use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::{AidpCommand, CurrentGate};
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_state::{RunState, StageStatus};
 use aidp_core::run::{read_resume_anchor, ResumeAnchor, WORKFLOW_RESULT_FILE};
-use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -31,42 +32,6 @@ impl MatchBy {
         match self {
             MatchBy::RunId => MATCH_BY_RUN_ID,
         }
-    }
-}
-
-/// Normalised status of a stage or a whole run, serialised as its wire value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RunStatus {
-    Pending,
-    Running,
-    Done,
-    Cancelled,
-    Skipped,
-    Paused,
-    Failed,
-}
-
-impl RunStatus {
-    /// The wire value this status serialises to.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            RunStatus::Pending => "pending",
-            RunStatus::Running => "running",
-            RunStatus::Done => "done",
-            RunStatus::Cancelled => "cancelled",
-            RunStatus::Skipped => "skipped",
-            RunStatus::Paused => "paused",
-            RunStatus::Failed => "failed",
-        }
-    }
-
-    /// Whether a stage in this status needs no further work.
-    const fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            RunStatus::Done | RunStatus::Skipped | RunStatus::Cancelled
-        )
     }
 }
 
@@ -179,13 +144,13 @@ pub fn resolve_run(cwd: &str, workflow_run_id: Option<&str>) -> Option<RunRef> {
 }
 
 /// Map a stage status to its normalised value (`in_progress` becomes running, `success` done).
-pub fn stage_status(status: StageStatus) -> RunStatus {
+pub fn stage_status(status: StageStatus) -> NativeStageStatus {
     match status {
-        StageStatus::Pending => RunStatus::Pending,
-        StageStatus::InProgress => RunStatus::Running,
-        StageStatus::Success => RunStatus::Done,
-        StageStatus::Cancel => RunStatus::Cancelled,
-        StageStatus::Skipped => RunStatus::Skipped,
+        StageStatus::Pending => NativeStageStatus::Pending,
+        StageStatus::InProgress => NativeStageStatus::Running,
+        StageStatus::Success => NativeStageStatus::Done,
+        StageStatus::Cancel => NativeStageStatus::Cancelled,
+        StageStatus::Skipped => NativeStageStatus::Skipped,
     }
 }
 
@@ -224,14 +189,14 @@ pub fn normalize(run_dir: &Path) -> Option<Value> {
     let mut any_done = false;
     for stage in &state.stages {
         let status = stage_status(stage.status);
-        if status == RunStatus::Done {
+        if status == NativeStageStatus::Done {
             done_count += 1;
             any_done = true;
         }
-        if status == RunStatus::Running {
+        if status == NativeStageStatus::Running {
             any_running = true;
         }
-        if !status.is_terminal() {
+        if !(status.is_settled() || status == NativeStageStatus::Cancelled) {
             normalized_all_terminal = false;
         }
         stages.push(json!({
@@ -551,7 +516,7 @@ fn watch_running_sessions(
         if changed {
             let running_stage = stages
                 .iter()
-                .find(|(_, st)| st == RunStatus::Running.as_str());
+                .find(|(_, st)| st == NativeStageStatus::Running.as_str());
             let stage_name = running_stage.map(|(n, _)| n.clone());
             let stage_status = running_stage.map(|(_, st)| st.clone());
             bus.emit(
