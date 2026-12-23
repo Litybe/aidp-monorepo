@@ -1,7 +1,7 @@
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_stage_view::NativeStageView;
 use aidp_core::models::assumption::Assumption;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::escalation::Escalation;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -14,7 +14,7 @@ use std::path::PathBuf;
 pub struct NativeRunView {
     pub run_id: String,
     pub template_id: String,
-    pub status: NativeRunStatus,
+    pub status: RunStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub reason: Option<String>,

@@ -145,7 +145,7 @@ const NATIVE_VIEW_FIXTURE: &str = include_str!("../fixtures/flows/native_run_vie
 const NATIVE_RUN_DIR_FIELD: &str = "runDir";
 const NATIVE_STATUS_FIELD: &str = "status";
 
-fn native_view(status: NativeRunStatus, run_dir: &Path) -> NativeRunView {
+fn native_view(status: RunStatus, run_dir: &Path) -> NativeRunView {
     let mut value: Value = serde_json::from_str(NATIVE_VIEW_FIXTURE).unwrap();
     value[NATIVE_RUN_DIR_FIELD] = json!(run_dir.to_string_lossy());
     value[NATIVE_STATUS_FIELD] = json!(status.as_str());
@@ -157,9 +157,9 @@ fn native_view(status: NativeRunStatus, run_dir: &Path) -> NativeRunView {
 fn native_run_in_flight_is_running() {
     let dir = tempfile::tempdir().unwrap();
     for status in [
-        NativeRunStatus::Pending,
-        NativeRunStatus::Running,
-        NativeRunStatus::WaitingGate,
+        RunStatus::Pending,
+        RunStatus::Running,
+        RunStatus::WaitingGate,
     ] {
         assert_eq!(
             native_session_state(&native_view(status, dir.path())),
@@ -176,7 +176,7 @@ fn native_run_done_ends_with_outputs_from_the_run_dir() {
     std::fs::create_dir_all(&stage).unwrap();
     let pr_file = stage.join(PR_FILE);
     std::fs::write(&pr_file, "{}").unwrap();
-    let state = native_session_state(&native_view(NativeRunStatus::Done, dir.path()));
+    let state = native_session_state(&native_view(RunStatus::Done, dir.path()));
     let SessionState::Ended {
         run_status,
         outputs,
@@ -195,9 +195,9 @@ fn native_run_done_ends_with_outputs_from_the_run_dir() {
 fn native_run_terminal_statuses_map_to_run_statuses() {
     let dir = tempfile::tempdir().unwrap();
     let expected = [
-        (NativeRunStatus::Failed, PipelineRunStatus::Failed),
-        (NativeRunStatus::Paused, PipelineRunStatus::Failed),
-        (NativeRunStatus::Cancelled, PipelineRunStatus::Cancelled),
+        (RunStatus::Failed, PipelineRunStatus::Failed),
+        (RunStatus::Paused, PipelineRunStatus::Failed),
+        (RunStatus::Cancelled, PipelineRunStatus::Cancelled),
     ];
     for (native, flow) in expected {
         match native_session_state(&native_view(native, dir.path())) {
@@ -236,13 +236,13 @@ fn an_action_timeout_comes_from_the_settings_when_it_runs() {
 #[test]
 fn native_failed_run_reports_its_reason_in_the_outputs() {
     let dir = tempfile::tempdir().unwrap();
-    let mut view = native_view(NativeRunStatus::Failed, dir.path());
+    let mut view = native_view(RunStatus::Failed, dir.path());
     view.reason = Some(NATIVE_FAILURE_REASON.to_string());
     let SessionState::Ended { outputs, .. } = native_session_state(&view) else {
         panic!("a failed run must end");
     };
     assert_eq!(outputs[FAILURE_REASON_OUTPUT], json!(NATIVE_FAILURE_REASON));
-    let mut done = native_view(NativeRunStatus::Done, dir.path());
+    let mut done = native_view(RunStatus::Done, dir.path());
     done.reason = Some(NATIVE_FAILURE_REASON.to_string());
     let SessionState::Ended { outputs, .. } = native_session_state(&done) else {
         panic!("a done run must end");

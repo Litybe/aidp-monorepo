@@ -8,11 +8,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aidp_agents::ProvidersConfig;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
 use aidp_gateway::models::constants::pr_workspace_holder::{INPUT_PR, INPUT_TARGET};
-use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::models::pr_workspace_holder::PrWorkspaceHolder;
 use aidp_gateway::models::LocalLock;
@@ -181,7 +181,7 @@ fn it_a_run_with_a_pr_input_records_updates_and_removes_the_holder() {
     harness.wait_for_holder_stage(SECOND_STAGE);
 
     let view = harness.manager.wait_for(&run_id, SETTLE).unwrap();
-    assert_eq!(view.status, NativeRunStatus::Done);
+    assert_eq!(view.status, RunStatus::Done);
     assert_eq!(harness.holder(), None);
 }
 
@@ -225,6 +225,6 @@ fn it_a_failing_run_removes_the_holder() {
     harness.wait_for_holder_stage(FIRST_STAGE);
 
     let view = harness.manager.wait_for(&run_id, SETTLE).unwrap();
-    assert_ne!(view.status, NativeRunStatus::Done);
+    assert_ne!(view.status, RunStatus::Done);
     assert_eq!(harness.holder(), None);
 }

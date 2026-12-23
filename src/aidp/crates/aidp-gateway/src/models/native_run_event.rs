@@ -1,5 +1,5 @@
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::native_stage_status::NativeStageStatus;
+use aidp_core::models::enums::run_status::RunStatus;
 use serde::Serialize;
 
 /// Bus payload of `run.started`, `run.stage_changed`, `run.waiting_gate` and `run.ended`.
@@ -10,7 +10,7 @@ pub struct NativeRunEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticket_key: Option<String>,
     pub template_id: String,
-    pub status: NativeRunStatus,
+    pub status: RunStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

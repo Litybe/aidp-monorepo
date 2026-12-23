@@ -2,7 +2,7 @@
 
 use super::cold;
 use super::import::ensure_imported;
-use super::{overall_status, RunState, RunStatus, StageState};
+use super::{overall_status, RunState, StageState};
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::messages::FAILED_TO_READ_RUN_STATE;
 use crate::models::constants::run_cold::{
@@ -48,10 +48,7 @@ fn path_text(path: &Path) -> String {
 
 fn plain_columns(state: &RunState) -> (String, bool) {
     let status = overall_status(state);
-    (
-        status.as_str().to_string(),
-        matches!(status, RunStatus::Done | RunStatus::Failed),
-    )
+    (status.skill_word().to_string(), status.is_terminal())
 }
 
 /// Replaces the whole row of `state`, creating it when absent. Only for a run no other writer can

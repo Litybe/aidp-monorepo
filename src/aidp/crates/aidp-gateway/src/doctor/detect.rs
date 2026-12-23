@@ -8,10 +8,10 @@ use crate::models::constants::doctor::{
     BUG_CAPPED_STEP, CAP_INCIDENT_SEPARATOR, DOCTOR_TEMPLATE, EFFECT_SEPARATOR, FRESH_RUN_HOURS,
     INCIDENT_SEPARATOR, RUN_CAUSE_PREFIX, RUN_ENDED_GRACE_MINUTES, START_PIPELINE_SUFFIX,
 };
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::{DoctorLiveRun, DoctorTrigger};
 use crate::models::native_run_view::NativeRunView;
 use crate::models::{DoctorCandidate, DoctorFlowSnapshot};
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_flows::{effect_id, FlowStatus, StepKind, StepReason, StepState, StepStatus};
 use aidp_util::time::millis_of;
 use std::collections::BTreeSet;
@@ -82,7 +82,7 @@ pub fn detect(input: &DetectInput<'_>) -> Vec<DoctorCandidate> {
 
 /// A paused native run that is not an investigation: a failed doctor never calls a doctor.
 fn is_broken_run(run: &NativeRunView) -> bool {
-    run.status == NativeRunStatus::Paused && run.template_id != DOCTOR_TEMPLATE
+    run.status == RunStatus::Paused && run.template_id != DOCTOR_TEMPLATE
 }
 
 fn flow_candidate(

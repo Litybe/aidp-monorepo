@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 use aidp_agents::{
     AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProvidersConfig,
 };
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
-use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::models::native_run_view::NativeRunView;
@@ -236,7 +236,7 @@ fn a_stage_that_ends_on_a_quota_error_relaunches_once_on_the_next_provider() {
         .start(start_request(&setup, AUTO_TEMPLATE))
         .unwrap();
     let view = setup.manager.wait_for(&run_id, SETTLE).unwrap();
-    assert_eq!(view.status, NativeRunStatus::Done, "{}", describe(&view));
+    assert_eq!(view.status, RunStatus::Done, "{}", describe(&view));
     assert_eq!(setup.exhausted.launched(), 1);
     assert_eq!(setup.fallback.count(STAGE), 1);
     assert_eq!(view.stage(STAGE).unwrap().attempts, 2);
@@ -281,7 +281,7 @@ fn the_exhausted_provider_stays_out_of_the_next_run() {
     run(&setup, AUTO_TEMPLATE);
     let before = setup.exhausted.launched();
     let view = run(&setup, AUTO_TEMPLATE);
-    assert_eq!(view.status, NativeRunStatus::Done, "{}", describe(&view));
+    assert_eq!(view.status, RunStatus::Done, "{}", describe(&view));
     assert_eq!(setup.exhausted.launched(), before);
 }
 
@@ -301,7 +301,7 @@ fn a_stage_whose_every_provider_is_out_of_quota_fails_after_one_relaunch() {
         .clone()
         .with_provider(FALLBACK, second.clone());
     let view = run(&setup, AUTO_TEMPLATE);
-    assert_ne!(view.status, NativeRunStatus::Done, "{}", describe(&view));
+    assert_ne!(view.status, RunStatus::Done, "{}", describe(&view));
     let row = view.stage(STAGE).unwrap();
     assert_eq!(row.status, NativeStageStatus::Failed);
     let reason = row.reason.as_deref().unwrap();
@@ -316,7 +316,7 @@ fn a_stage_whose_every_provider_is_out_of_quota_fails_after_one_relaunch() {
 fn a_pinned_stage_is_not_relaunched_on_a_quota_error() {
     let setup = standard("routing_native_pinned");
     let view = run(&setup, PINNED_TEMPLATE);
-    assert_ne!(view.status, NativeRunStatus::Done, "{}", describe(&view));
+    assert_ne!(view.status, RunStatus::Done, "{}", describe(&view));
     assert_eq!(setup.exhausted.launched(), 1);
     assert_eq!(setup.fallback.count(STAGE), 0);
     assert_eq!(view.stage(STAGE).unwrap().attempts, 1);
@@ -379,12 +379,7 @@ fn a_cancel_between_the_attempts_stops_the_relaunch() {
     });
     let view = setup.manager.wait_for(&run_id, SETTLE).unwrap();
     canceller.join().unwrap();
-    assert_eq!(
-        view.status,
-        NativeRunStatus::Cancelled,
-        "{}",
-        describe(&view)
-    );
+    assert_eq!(view.status, RunStatus::Cancelled, "{}", describe(&view));
     assert_eq!(setup.exhausted.launched(), 1);
     assert_eq!(setup.fallback.count(STAGE), 0);
 }
@@ -400,7 +395,7 @@ fn parallel_sibling_stages_each_fall_back_once() {
         POLL,
     );
     let view = run(&setup, PARALLEL_TEMPLATE);
-    assert_eq!(view.status, NativeRunStatus::Done, "{}", describe(&view));
+    assert_eq!(view.status, RunStatus::Done, "{}", describe(&view));
     assert_eq!(setup.exhausted.launched(), 2);
     assert_eq!(setup.fallback.count(LEFT_STAGE), 1);
     assert_eq!(setup.fallback.count(RIGHT_STAGE), 1);

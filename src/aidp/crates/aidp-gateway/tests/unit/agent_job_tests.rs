@@ -4,13 +4,13 @@ use crate::models::constants::agent_jobs::{
 };
 use crate::models::constants::session_profile::AUTONOMOUS_ENV;
 use crate::models::enums::native_reply_error::NativeReplyError;
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::native_run_start::StartNativeRun;
 use crate::native_runs::agent_board::AgentBoard;
 use crate::native_runs::agent_job_builder::fixture::{sample_job, PROMPT, RUN_ID};
 use crate::native_runs::reply::repair_instruction;
 use aidp_core::exec_plan::StageSpec;
 use aidp_core::models::enums::reply_schema_kind::ReplySchemaKind;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::enums::{EffortLevel, ModelTier};
 use aidp_core::run::StageState;
 use serde_json::json;
@@ -57,7 +57,7 @@ fn view(request: StartNativeRun) -> NativeRunView {
     NativeRunView {
         run_id: RUN_ID.to_string(),
         template_id: "demo".to_string(),
-        status: NativeRunStatus::Running,
+        status: RunStatus::Running,
         reason: None,
         workspace: PathBuf::from("ws"),
         run_dir: PathBuf::from("run"),

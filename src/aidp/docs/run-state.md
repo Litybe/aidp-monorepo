@@ -28,7 +28,7 @@ runs not yet settled. `status` is the daemon status of a native run (`pending`, 
 
 A write costs few disk pages: `update_native` stores nothing when neither the state nor the view JSON changed (`revision` does not move), and `run_stages` rows are written one by one only when their values changed (a stage that disappeared is deleted). A 12-stage run stepping through begin, settle, a no-op reset and a repeated loop counter went from 48 `runs` updates and 1152 `run_stages` row writes to 25 and 24.
 
-`runs.status` holds two vocabularies. A run with a daemon view stores the `NativeRunStatus` wire value (`pending`, `running`, `waiting_gate`, `paused`, `done`, `failed`, `cancelled`), written by `RunStore` through `columns_of`. A run without one stores `overall_status` of the state (`pending`, `in_progress`, `awaiting_gate`, `paused`, `done`, `failed`), written by `write_run_row` for the CLI and workflow runs; a row with a view keeps the daemon value when the CLI writes it. The journal uses integer codes in both cases.
+`runs.status` holds two vocabularies of one type, `aidp_core::models::enums::run_status::RunStatus`. A run with a daemon view stores its wire value, `RunStatus::as_str` (`pending`, `running`, `waiting_gate`, `paused`, `done`, `failed`, `cancelled`), written by `RunStore` through `columns_of`. A run without one stores the `RunStatus::skill_word` of `overall_status` (`pending`, `in_progress`, `awaiting_gate`, `paused`, `done`, `failed`), written by `write_run_row` for the CLI and workflow runs; a row with a view keeps the daemon value when the CLI writes it. The journal uses integer codes in both cases.
 
 ## Storage
 

@@ -2,9 +2,9 @@
 //! and runs a bounded number of statements.
 
 use crate::doctor_flow::{world_full, Investigation, MALFORMED_REPLY};
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_record::NativeColumns;
 use aidp_core::run::{RunState, StageState, StageStatus};
-use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::models::native_run_view::NativeRunView;
 use aidp_gateway::models::native_stage_view::NativeStageView;
@@ -38,7 +38,7 @@ fn paused_art_run(root: &std::path::Path) -> (RunState, NativeRunView) {
     let view = NativeRunView {
         run_id: RUN_ID.into(),
         template_id: TEMPLATE.into(),
-        status: NativeRunStatus::Paused,
+        status: RunStatus::Paused,
         reason: Some("art: failed".into()),
         workspace: root.to_path_buf(),
         run_dir,

@@ -1,7 +1,7 @@
 use super::*;
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::RunMachineEvent;
 use crate::models::native_run_start::StartNativeRun;
+use aidp_core::models::enums::run_status::RunStatus;
 use std::collections::BTreeMap;
 
 const ENABLED: &str = "version: 5
@@ -106,7 +106,7 @@ fn merging_blocks_never_overwrites_a_frozen_stage_nor_the_run_status() {
     let blocks = store.state().stage_knowledge;
     assert_eq!(blocks["plan"], FROZEN_BLOCK);
     assert_eq!(blocks["implement"], "new");
-    assert_eq!(store.status(), NativeRunStatus::Cancelled);
+    assert_eq!(store.status(), RunStatus::Cancelled);
 }
 
 #[test]

@@ -11,7 +11,6 @@ use crate::models::agent_job_result::AgentJobResult;
 use crate::models::agent_job_summary::AgentJobSummary;
 use crate::models::constants::aidp::AIDP_PROGRAM;
 use crate::models::constants::flow_facts::{OUTPUT_PR_BODY_FILE, OUTPUT_PR_FILE};
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::SessionStatus;
 pub use crate::models::enums::{
     ActionErrorKind, BuiltinAction, BuiltinProbe, Engine, SessionStart, SessionState,
@@ -28,6 +27,7 @@ use crate::native_runs::dispatch::autonomous_env;
 use crate::prs::PrStatusCache;
 use crate::sessions::{Launch, Origin, OriginKind, SessionManager, StartRequest};
 use aidp_core::bounded_process::finish_within;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_flows::{ActionOutcome, Catalog, PipelineRunStatus, FAILURE_REASON_OUTPUT};
 use aidp_util::names::PR_FILE;
@@ -667,14 +667,10 @@ impl ManagerSessions {
 /// A paused run ends as failed; the retried step resumes it through `resume_paused`.
 pub(crate) fn native_session_state(view: &NativeRunView) -> SessionState {
     match view.status {
-        NativeRunStatus::Pending | NativeRunStatus::Running | NativeRunStatus::WaitingGate => {
-            SessionState::Running
-        }
-        NativeRunStatus::Done => native_ended(view, PipelineRunStatus::Done),
-        NativeRunStatus::Cancelled => native_ended(view, PipelineRunStatus::Cancelled),
-        NativeRunStatus::Failed | NativeRunStatus::Paused => {
-            native_ended(view, PipelineRunStatus::Failed)
-        }
+        RunStatus::Pending | RunStatus::Running | RunStatus::WaitingGate => SessionState::Running,
+        RunStatus::Done => native_ended(view, PipelineRunStatus::Done),
+        RunStatus::Cancelled => native_ended(view, PipelineRunStatus::Cancelled),
+        RunStatus::Failed | RunStatus::Paused => native_ended(view, PipelineRunStatus::Failed),
     }
 }
 
