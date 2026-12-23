@@ -202,4 +202,6 @@ jobs:
           cargo test --workspace --doc
           cargo hakari verify
           cargo deny check
-          cargo run -p aidp-cli -- validate --all
+          cargo build -p aidp-cli
+          # Like a GitHub machine: without the skills installed on this PC, which it would check against.
+          HOME="$RUNNER_TEMP" USERPROFILE="$RUNNER_TEMP" target/debug/aidp validate --all
