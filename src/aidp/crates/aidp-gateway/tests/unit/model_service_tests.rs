@@ -98,12 +98,24 @@ fn wait_for(service: &ModelService, state: ModelState) {
     }
 }
 
-fn states(events: &Receiver<Value>) -> Vec<String> {
-    events
-        .try_iter()
-        .filter(|event| event["type"] == EVENT_MEMORY_MODEL)
-        .map(|event| event["data"]["state"].as_str().unwrap().to_string())
-        .collect()
+fn wait_until_freed(model: &Weak<dyn Embedder>) {
+    let deadline = Instant::now() + WAIT;
+    while model.upgrade().is_some() {
+        assert!(Instant::now() < deadline, "the model is still alive");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The next `count` published states: an event follows its state change, so it is waited for.
+fn next_states(events: &Receiver<Value>, count: usize) -> Vec<String> {
+    let mut states = Vec::new();
+    while states.len() < count {
+        let event = events.recv_timeout(WAIT).expect("a state event");
+        if event["type"] == EVENT_MEMORY_MODEL {
+            states.push(event["data"]["state"].as_str().unwrap().to_string());
+        }
+    }
+    states
 }
 
 #[test]
@@ -136,7 +148,7 @@ fn start_loads_in_the_background_and_publishes_each_state() {
     assert!(status.loaded_at.is_some());
     assert_eq!(status.error, None);
     assert_eq!(service.embedder().unwrap().model_id(), FAKE_MODEL);
-    assert_eq!(states(&events), ["loading", "running"]);
+    assert_eq!(next_states(&events, 2), ["loading", "running"]);
 }
 
 #[test]
@@ -157,11 +169,11 @@ fn stop_drops_the_model_so_its_memory_is_freed() {
     let gateway = TempWorkspace::new("model-stop");
     let loader = FakeLoader::new(true);
     let (service, bus) = service(&gateway, &loader);
+    let events = bus.subscribe();
     service.start();
-    wait_for(&service, ModelState::Running);
+    assert_eq!(next_states(&events, 2), ["loading", "running"]);
     let weak = loader.last_loaded();
     assert!(weak.upgrade().is_some());
-    let events = bus.subscribe();
 
     service.stop();
 
@@ -171,7 +183,7 @@ fn stop_drops_the_model_so_its_memory_is_freed() {
     assert_eq!(status.ram_bytes, None);
     assert_eq!(status.loaded_at, None);
     assert!(service.embedder().is_none());
-    assert_eq!(states(&events), ["stopped"]);
+    assert_eq!(next_states(&events, 1), ["stopped"]);
 }
 
 #[test]
@@ -187,7 +199,7 @@ fn a_failed_load_is_an_error_state_that_a_new_start_can_recover_from() {
 
     assert_eq!(service.status().error.as_deref(), Some(LOAD_FAILURE));
     assert!(service.embedder().is_none());
-    assert_eq!(states(&events), ["loading", "error"]);
+    assert_eq!(next_states(&events, 2), ["loading", "error"]);
 
     loader.fail.store(false, Ordering::SeqCst);
     service.start();
@@ -212,10 +224,9 @@ fn stopping_during_a_load_discards_the_model_it_was_loading() {
         assert!(Instant::now() < deadline, "the load never finished");
         std::thread::sleep(Duration::from_millis(5));
     }
-    std::thread::sleep(Duration::from_millis(50));
+    wait_until_freed(&loader.last_loaded());
     assert_eq!(service.status().state, ModelState::Stopped);
     assert!(service.embedder().is_none());
-    assert!(loader.last_loaded().upgrade().is_none());
 }
 
 #[test]
@@ -294,6 +305,7 @@ fn status_serves_the_cached_coverage_and_refreshes_it_in_the_background() {
 }
 
 const SHORT_IDLE: Duration = Duration::from_millis(120);
+const LONG_IDLE: Duration = Duration::from_secs(60);
 const FAST_CHECK: Duration = Duration::from_millis(15);
 
 fn idle_policy(idle: Duration) -> Option<IdlePolicy> {
@@ -310,13 +322,12 @@ fn an_idle_model_is_unloaded_and_the_next_use_reloads_it() {
     let (service, _) = service(&gateway, &loader);
     service.set_idle_policy(idle_policy(SHORT_IDLE));
     service.start();
-    wait_for(&service, ModelState::Running);
-    let first = loader.last_loaded();
 
     wait_for(&service, ModelState::Stopped);
-    assert!(first.upgrade().is_none(), "the weights are freed");
+    wait_until_freed(&loader.last_loaded());
     assert_eq!(service.status().loaded_at, None);
 
+    service.set_idle_policy(None);
     assert!(
         service.embedder().is_none(),
         "the use that triggers the reload gets nothing"
@@ -326,20 +337,22 @@ fn an_idle_model_is_unloaded_and_the_next_use_reloads_it() {
     assert!(service.embedder().is_some());
 }
 
+/// Each use restarts the idle clock that the unload reads.
 #[test]
 fn a_model_in_use_is_not_unloaded() {
     let gateway = TempWorkspace::new("model-idle-busy");
     let loader = FakeLoader::new(true);
     let (service, _) = service(&gateway, &loader);
-    service.set_idle_policy(idle_policy(SHORT_IDLE));
+    service.set_idle_policy(idle_policy(LONG_IDLE));
     service.start();
     wait_for(&service, ModelState::Running);
-    let busy_until = Instant::now() + SHORT_IDLE * 4;
-    while Instant::now() < busy_until {
-        assert!(service.embedder().is_some());
-        std::thread::sleep(FAST_CHECK);
-    }
-    assert_eq!(service.status().state, ModelState::Running);
+    let last_used = || lock(&service.inner).last_used;
+    let loaded = last_used();
+    std::thread::sleep(FAST_CHECK * 2);
+    assert!(service.is_running());
+    assert_eq!(last_used(), loaded, "reading the state is no use");
+    assert!(service.embedder().is_some());
+    assert!(last_used() > loaded);
 }
 
 #[test]
@@ -375,8 +388,8 @@ fn a_background_job_waits_for_the_reload_after_an_idle_unload() {
     let (service, _) = service(&gateway, &loader);
     service.set_idle_policy(idle_policy(SHORT_IDLE));
     service.start();
-    wait_for(&service, ModelState::Running);
     wait_for(&service, ModelState::Stopped);
+    service.set_idle_policy(None);
     assert!(service.embedder_waiting(WAIT).is_some());
 }
 

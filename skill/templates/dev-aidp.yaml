@@ -18,8 +18,8 @@ description: >
       catches.
     * The change usually spans several layers - crates, schema, fixtures, docs
       - so `implement` is plan-driven (one task per layer, file-disjoint) and
-      its `merge_hint` runs the whole gauntlet once on the merged tree after
-      the tasks land.
+      its `merge_hint` runs the local gate once on the merged tree after the
+      tasks land. CI checks the whole workspace on the pull request.
 
   Everything stays on D: (toolchain, target directories, caches). Tracks via
   track = quick | standard | deep: `quick` skips the design study, `deep`
@@ -29,9 +29,12 @@ policy:
   - 'Nothing is installed or written on C:. RUSTUP_HOME, CARGO_HOME and the npm cache already point at D:\DevTools; never run rustup-init, cargo install or a download into the user profile.'
   - 'Each checkout and worktree builds into its own target/. Never set or override CARGO_TARGET_DIR to a directory shared with another checkout. Thread and job counts come from .config/nextest.toml and .cargo/config.toml: never pass --test-threads, -j, --jobs, NEXTEST_TEST_THREADS or RUST_TEST_THREADS.'
   - 'Never run cargo clean or cargo build --release, and never copy anything into D:\AIDP\bin. The installed aidp is refreshed only by the user.'
-  - 'While iterating, check with cargo check -p <crate> and test with cargo nextest run -p <crate> (plain cargo test is for --doc only). Run the whole workspace once, at the end of the stage, and never two cargo commands at once.'
+  - 'While iterating, check with cargo check -p <crate> and test with cargo nextest run -p <crate> (plain cargo test is for --doc only), never two cargo commands at once.'
+  - 'The local gate covers the changed crates and those that list one of them in their Cargo.toml (one -p each). CI checks the whole workspace on the pull request; run it locally only without a remote, or when the root Cargo.toml, Cargo.lock or .cargo/ changed.'
+  - 'Local gate, once at the end of the stage: cargo fmt --all -- --check, then on those crates cargo clippy --all-targets --all-features -- -D warnings, cargo nextest run, cargo nextest run -P integration, cargo test --doc.'
+  - 'A plan task writes code and tests but runs no cargo command: several tasks share one tree and one machine. It names in its summary the tests that prove its change; the end of the implement stage compiles and runs them.'
   - 'The skill (templates, agents, commands, SKILL.md) is read from $AIDP_SKILL_ROOT and never written by this run. A change the skill must follow is written down in plan.md as a follow-up for the skill repository.'
-  - 'To check a change against the real skill, run the binary built from this tree with AIDP_SKILL_ROOT set: cargo run -p aidp-cli -- validate --all.'
+  - 'When a change touches the emitter, the template format or a schema, check it against the real skill: run the binary built from this tree with AIDP_SKILL_ROOT set: cargo run -p aidp-cli -- validate --all.'
 inputs:
   # The request in plain text - "add a `retry:` field to stages", "make
   # knowledge-read cheaper", "document the plan_tasks contract".
@@ -193,13 +196,10 @@ stages:
       merge_hint: >
         Apply the shared-file changes the tasks deferred to you (Cargo.toml,
         Cargo.lock, crate `mod` declarations and re-exports, any schema/*.json
-        touched by more than one task), then run the full gauntlet once from the
-        repo root, (own target/, no thread override, as the pipeline policy says):
-        `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
-        `cargo nextest run --workspace`, `cargo nextest run --workspace -P integration`,
-        `cargo test --workspace --doc`, and
-        `cargo run -p aidp-cli -- validate --all` with AIDP_SKILL_ROOT set, which
-        checks every real template of the skill against this tree's binary.
+        touched by more than one task), then run the local gate of the pipeline
+        policy once on the merged tree, with the check against the real skill
+        when the policy asks for it. No task compiled its code, so expect to fix
+        compile errors first.
         Fix cross-task breakage and write the consolidated changed-files.json.
         A red check never stops the run: do not spend the stage chasing a
         failure you cannot fix. For whatever is still red when you finish,
@@ -246,9 +246,9 @@ stages:
       # the fix: reply `needs_review` naming the tests; the engine passes that on
       # to `rereview` instead of pausing, and the loop's exhaustion guard is the
       # human checkpoint.
-      - { name: refix, effort: medium, agent: executor, model: low, scope: { mode: repo_wide }, needs: [replan], inputs: { task: "Apply the correction plan, following AGENTS.md at the repository root. Fix every blocking finding, failing tests first, including tests that look pre-existing or unrelated to this change. Then re-run from the repository root as the pipeline policy says: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo nextest run --workspace`, `cargo nextest run --workspace -P integration`, `cargo test --workspace --doc`, plus `cargo run -p aidp-cli -- validate --all` with AIDP_SKILL_ROOT set. If anything is still red, reply `needs_review`, name each failing test in `summary` and set `signals.tests_failed`." } }
+      - { name: refix, effort: medium, agent: executor, model: low, scope: { mode: repo_wide }, needs: [replan], inputs: { task: "Apply the correction plan, following AGENTS.md at the repository root. Fix every blocking finding, failing tests first, including tests that look pre-existing or unrelated to this change. Then re-run the local gate of the pipeline policy, for every crate this run changed. If anything is still red, reply `needs_review`, name each failing test in `summary` and set `signals.tests_failed`." } }
       # Re-review the fixed code: the loop must re-produce the `findings` output it loops on, otherwise the loop condition never changes and the review stage is not linked back to the loop.
-      - { name: rereview, model: medium, effort: medium, agent: reviewer, skills: [graphify], needs: [refix], inputs: { task: "Re-review the fixed tree against AGENTS.md. Re-run `cargo nextest run --workspace`, `cargo nextest run --workspace -P integration` and `cargo test --workspace --doc` from the repository root (as the pipeline policy says) yourself rather than trusting refix's report: each failing test is a `blocking` finding (category `tests`), pre-existing or not. Also run `aidp skill-rules check --base <default branch> --out <your stage_dir>/skill-rules.json` from the repo root (<default branch> is `main` when it exists, else `master`) and turn every finding in that file into a `blocking` finding (category `conventions`) in your own findings.json." }, outputs: [findings.json, summary.md] }
+      - { name: rereview, model: medium, effort: medium, agent: reviewer, skills: [graphify], needs: [refix], inputs: { task: "Re-review the fixed tree against AGENTS.md. Re-run the tests of the local gate of the pipeline policy yourself rather than trusting refix's report: each failing test is a `blocking` finding (category `tests`), pre-existing or not. Also run `aidp skill-rules check --base <default branch> --out <your stage_dir>/skill-rules.json` from the repo root (<default branch> is `main` when it exists, else `master`) and turn every finding in that file into a `blocking` finding (category `conventions`) in your own findings.json." }, outputs: [findings.json, summary.md] }
 
   - name: pr
     effort: medium

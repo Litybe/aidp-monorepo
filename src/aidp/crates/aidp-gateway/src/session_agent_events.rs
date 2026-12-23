@@ -330,8 +330,11 @@ impl SessionManager {
                 if relaunched && !is_error {
                     let _ = self.transition_best_effort(id, SessionEvent::TurnCompleted, |_| {});
                 }
+                let mut handed_back = false;
                 if !auto_close {
-                    let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
+                    let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |record| {
+                        handed_back = record.auto_close
+                    });
                 }
                 self.push_event(
                     id,
@@ -361,10 +364,12 @@ impl SessionManager {
                         );
                     });
                 }
-                let (closes_now, idle) = self.snapshot(id).map_or((auto_close, false), |record| {
-                    (record.auto_close, record.status == SessionStatus::Idle)
-                });
-                if closes_now && (auto_close || idle) {
+                let closes_now = if auto_close {
+                    self.snapshot(id).is_none_or(|record| record.auto_close)
+                } else {
+                    handed_back
+                };
+                if closes_now {
                     Self::close_input(live);
                 } else if auto_close {
                     let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});

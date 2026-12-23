@@ -25,22 +25,28 @@ through `AIDP_SKILL_ROOT`. End-to-end tests live in `src/aidp-e2e`.
 
 Run from `src/aidp`.
 
-- Check with `cargo check -p <crate>`; build the whole workspace only at the end of a task.
+- Check with `cargo check -p <crate>`; never build the whole workspace locally, CI does it.
 - Test with `cargo nextest run -p <crate> [-E 'test(<filter>)']`. A crate's integration tests are
   one binary: `--test integration -E 'test(/^<file>::/)'`.
 - Unit vs integration: a unit test does no real I/O outside its own temp workspace (no
   process, port, network or git repository). An integration test runs a whole path with every
-  external input mocked: the frozen skill under `fixtures/skill`, a temporary vault, the mock
-  servers of `fixtures/mocks`, fake `git`/`claude`. Integration tests are every integration binary
+  external input mocked: the frozen skill under `fixtures/skill`, a temporary vault, the in-process
+  mock servers of `fixtures/mocks`, in-code fakes of `git`/`claude`. Integration tests are every integration binary
   (`tests/*.rs`) and every test named `it_<name>`. `cargo nextest run` skips them; run them with
   `-P integration` (e.g. `cargo nextest run -p aidp-gateway -P integration -E 'test(/^concurrency::/)'`),
   all with `-P ci`. A new integration test goes at the root of the crate's `tests/` (a module of
   `tests/integration.rs`), never in `tests/unit/`. The `it_` prefix only marks existing
   unit-mounted tests not yet moved there.
+- No test starts an external program, real or fake (`git`, `gh`, `claude`, `node`, Unity): mock it in
+  the test code through its port (`Git`, `ProcessRunner`...). No exception to check the real tool:
+  that is done by running the application. Tests that still do are to be migrated, never copied.
 - No test reads the real skill, the real vault or a file outside the repository:
   `repository_sources_respect_every_gate` fails otherwise. Tests take templates from `aidp_testkit::fixtures`
   (§5).
-- Before declaring done, check the crates you changed: `cargo fmt --all -- --check`,
+- A sub-agent that writes code runs no cargo command: the agent that started it compiles and tests
+  once, on the merged result. Several agents building the same change saturate the machine.
+- Before declaring done, check the crates you changed and the workspace crates that list one of them
+  in their `Cargo.toml`, never the whole workspace: `cargo fmt --all -- --check`,
   `cargo clippy -p <crate> --all-targets --all-features -- -D warnings`,
   `cargo nextest run -p <crate>` and `cargo nextest run -p <crate> -P integration`. After a schema or
   emitter change, also run `cargo run -p aidp-cli -- validate --all` with `AIDP_SKILL_ROOT` pointing
