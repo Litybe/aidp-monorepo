@@ -1,6 +1,6 @@
 use super::*;
 use crate::bus::Bus;
-use crate::flows::registry::AlwaysAllow;
+use crate::models::budget_guard::AlwaysAllow;
 use crate::models::LocalLock;
 use crate::native_runs::NativeDeps;
 use crate::projects::Projects;

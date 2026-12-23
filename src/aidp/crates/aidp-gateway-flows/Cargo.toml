@@ -1,0 +1,42 @@
+[package]
+name = "aidp-gateway-flows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "aidp gateway flows: the ticket flow executor, its store and recovery, and the pull request status"
+
+[lints]
+workspace = true
+
+[features]
+ts = ["dep:ts-rs", "aidp-gateway-base/ts", "aidp-gateway-sessions/ts", "aidp-gateway-runs/ts", "aidp-flows/ts", "aidp-core/ts", "aidp-integrations/ts", "aidp-tickets/ts", "aidp-api-types/ts"]
+
+[dependencies]
+aidp-util = { path = "../aidp-util" }
+aidp-gateway-base = { path = "../aidp-gateway-base" }
+aidp-gateway-sessions = { path = "../aidp-gateway-sessions" }
+aidp-gateway-runs = { path = "../aidp-gateway-runs" }
+aidp-core = { path = "../aidp-core" }
+aidp-integrations = { path = "../aidp-integrations" }
+aidp-api-types = { path = "../aidp-api-types" }
+aidp-unity = { path = "../aidp-unity" }
+aidp-tickets = { path = "../aidp-tickets" }
+aidp-state = { path = "../aidp-state" }
+aidp-flows = { path = "../aidp-flows" }
+aidp-fsm = { path = "../aidp-fsm" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+tracing = { workspace = true }
+rusqlite.workspace = true
+sha2.workspace = true
+tiny_http = "0.12"
+ts-rs = { version = "12", optional = true }
+aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
+
+[dev-dependencies]
+aidp-agents = { path = "../aidp-agents" }
+aidp-state = { path = "../aidp-state", features = ["statement-trace"] }
+aidp-testkit.workspace = true
+tempfile.workspace = true

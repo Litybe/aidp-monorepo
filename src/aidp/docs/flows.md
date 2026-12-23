@@ -7,7 +7,7 @@ Diagrammes visuels des 11 flows : [docs/flows/index.html](../../../docs/flows/in
 Two parts:
 
 - `aidp-flows` (crate): model, validation, condition evaluator and the pure state machine `advance(def, state, event) -> (state, Vec<Effect>)`. No HTTP, no subprocess, no dependency on `aidp-core` or `aidp-integrations`.
-- `aidp-gateway/src/flows/` (executor): applies each effect, feeds the result back as an event, persists state, publishes bus events.
+- `aidp-gateway-flows/src/flows/` (executor): applies each effect, feeds the result back as an event, persists state, publishes bus events.
 
 ## Definition format
 

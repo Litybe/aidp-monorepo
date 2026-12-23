@@ -15,6 +15,7 @@ mod doctor_idle_pass;
 mod external_sessions_http;
 mod flow_pr_checks;
 mod flow_shutdown;
+mod flows_read_only;
 mod game_code_flow;
 mod gateway_shutdown;
 mod gemini_provider_launch;

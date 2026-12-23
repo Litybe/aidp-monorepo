@@ -10,12 +10,14 @@ description = "aidp gateway: the resident control plane — headless claude sess
 workspace = true
 
 [features]
-ts = ["dep:ts-rs", "aidp-gateway-base/ts", "aidp-gateway-sessions/ts", "aidp-flows/ts", "aidp-agents/ts", "aidp-core/ts", "aidp-integrations/ts", "aidp-tickets/ts", "aidp-memory/ts", "aidp-api-types/ts"]
+ts = ["dep:ts-rs", "aidp-gateway-base/ts", "aidp-gateway-sessions/ts", "aidp-gateway-runs/ts", "aidp-gateway-flows/ts", "aidp-flows/ts", "aidp-agents/ts", "aidp-core/ts", "aidp-integrations/ts", "aidp-tickets/ts", "aidp-memory/ts", "aidp-api-types/ts"]
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
 aidp-gateway-base = { path = "../aidp-gateway-base" }
 aidp-gateway-sessions = { path = "../aidp-gateway-sessions" }
+aidp-gateway-runs = { path = "../aidp-gateway-runs" }
+aidp-gateway-flows = { path = "../aidp-gateway-flows" }
 ts-rs = { version = "12", optional = true }
 tracing = { workspace = true }
 aidp-core = { path = "../aidp-core" }
@@ -27,17 +29,14 @@ aidp-tickets = { path = "../aidp-tickets" }
 aidp-memory = { path = "../aidp-memory" }
 aidp-state = { path = "../aidp-state" }
 aidp-flows = { path = "../aidp-flows" }
-aidp-fsm = { path = "../aidp-fsm" }
 serde.workspace = true
 rusqlite.workspace = true
-jsonschema.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
 serde_yaml.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 ureq.workspace = true
-thiserror.workspace = true
 tiny_http = "0.12"
 uuid = { version = "1", features = ["v4"] }
 sha2.workspace = true

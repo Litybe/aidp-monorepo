@@ -1,5 +1,5 @@
 //! The `/api/flows` handlers driven in-process against a real engine with
-//! fake sessions, plus the read-only gate of the HTTP server.
+//! fake sessions.
 
 use super::{handle, FlowReply};
 use crate::bus::Bus;
@@ -11,7 +11,6 @@ use crate::flows::registry::{
     SessionStart, SessionState,
 };
 use crate::flows::{FlowEngine, FlowEngineConfig};
-use crate::http::{serve_on, HttpConfig};
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
 use aidp_core::process_runner::ScriptedProcessRunner;
@@ -19,7 +18,6 @@ use aidp_flows::ActionOutcome;
 use aidp_testkit::TempWorkspace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,7 +44,6 @@ const STATUS_CREATED: u16 = 201;
 const STATUS_CONFLICT: u16 = 409;
 const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_BAD_REQUEST: u16 = 400;
-const STATUS_FORBIDDEN: u16 = 403;
 const WAITING_HUMAN: &str = "waiting_human";
 const DONE: &str = "done";
 
@@ -429,48 +426,6 @@ fn it_other_paths_are_not_flow_routes() {
     );
 
     assert!(reply.is_none());
-}
-
-#[test]
-fn it_read_only_mode_refuses_every_post_and_serves_gets() {
-    let workspace = TempWorkspace::new("flows_api_read_only");
-    let state_dir = workspace.path().to_path_buf();
-    std::fs::write(state_dir.join(".defaults-seeded"), "").unwrap();
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let config = HttpConfig {
-        state_dir,
-        vault_root: PathBuf::new(),
-        hook_token: "hook-secret".to_string(),
-        ui_token: "ui-secret".to_string(),
-        read_only: true,
-        allowed_origins: vec![],
-    };
-    let handle = serve_on(listener, config).unwrap();
-    let base = format!("http://127.0.0.1:{port}{FLOWS_PATH}");
-    let posts = [
-        base.clone(),
-        format!("{base}/LOC-1/pause"),
-        format!("{base}/LOC-1/resume"),
-        format!("{base}/LOC-1/abort"),
-        format!("{base}/LOC-1/manual"),
-        format!("{base}/LOC-1/steps/approve/approve"),
-        format!("{base}/LOC-1/steps/approve/verdict"),
-    ];
-
-    for url in &posts {
-        let status = ureq::post(url)
-            .send_json(json!({}))
-            .unwrap_or_else(|e| e.into_response().unwrap())
-            .status();
-        assert_eq!(status, STATUS_FORBIDDEN, "{url}");
-    }
-    let read = ureq::get(&base)
-        .call()
-        .unwrap_or_else(|e| e.into_response().unwrap())
-        .status();
-    assert_ne!(read, STATUS_FORBIDDEN);
-    handle.stop();
 }
 
 /// Manual publishing is optional and only explicit booleans opt a pipeline in.

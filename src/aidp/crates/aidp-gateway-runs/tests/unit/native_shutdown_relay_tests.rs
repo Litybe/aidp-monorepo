@@ -115,8 +115,8 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
             manager.clone(),
             projects,
             bus,
-            Arc::new(crate::flows::registry::AlwaysAllow),
-            Arc::new(crate::flows::lock::LocalLock::default()),
+            Arc::new(crate::models::budget_guard::AlwaysAllow),
+            Arc::new(crate::models::LocalLock::default()),
             &state,
             None,
         )

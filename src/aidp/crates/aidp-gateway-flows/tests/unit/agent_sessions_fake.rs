@@ -10,11 +10,16 @@ use crate::models::agent_job_listing::AgentJobListing;
 use crate::models::agent_job_result::AgentJobResult;
 use crate::models::agent_job_summary::AgentJobSummary;
 use crate::models::enums::agent_job_kind::AgentJobKind;
-use crate::native_runs::agent_job_builder::fixture::{sample_job, RUN_ID as FIXTURE_RUN_ID};
 use aidp_core::DomainError;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;
+
+/// The agent job fixture of the native run layer: `cfg(test)` does not cross crates.
+#[allow(dead_code)]
+#[path = "../../../aidp-gateway-runs/tests/unit/agent_job_fixture.rs"]
+mod agent_job_fixture;
+use agent_job_fixture::{sample_job, RUN_ID as FIXTURE_RUN_ID};
 
 pub const RUN_ID: &str = FIXTURE_RUN_ID;
 pub const CLAIM_TOKEN: &str = "claim-token";

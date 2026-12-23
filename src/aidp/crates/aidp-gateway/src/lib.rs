@@ -12,7 +12,11 @@ pub use aidp_gateway_base::{
     bus, ids, observability, path_segments, paths, purge_paths, retention, routes, shutdown, store,
     swr_cache, sync, threads, time, unity_lock,
 };
-use aidp_gateway_sessions::rag_mcp;
+pub use aidp_gateway_flows::{flows, prs};
+pub use aidp_gateway_runs::{
+    agent_job_machine, launcher, model_service, native_run_machine, native_runs,
+    native_stage_machine, pr_workspace_holder,
+};
 pub use aidp_gateway_sessions::{
     aidp_bin, attachments, builtin_providers, changes, cost_routes, diff_parser, general_settings,
     issue_cost, mcp_configurations, pixellab_usage, projects, provider_config_file, queue, routing,
@@ -21,7 +25,6 @@ pub use aidp_gateway_sessions::{
     ticket_cost, usage, workflow_progress, workspace_resolver, worktrees,
 };
 
-pub mod agent_job_machine;
 pub mod art_assets;
 pub mod attention;
 pub mod automation_command;
@@ -34,7 +37,6 @@ pub mod crypto;
 pub mod daemon_lock;
 pub mod dispatcher;
 pub mod doctor;
-pub mod flows;
 pub mod github_rate_limit;
 pub mod github_repos;
 pub mod health;
@@ -45,7 +47,6 @@ pub mod inbox;
 pub mod json_store;
 pub mod launch_defaults;
 pub mod launch_gates;
-pub mod launcher;
 pub mod legacy_archive;
 pub mod local_view;
 pub mod manual_run;
@@ -53,12 +54,8 @@ pub mod mcp_servers;
 pub mod memory_ingest;
 pub mod memory_routes;
 pub mod model_routes;
-pub mod model_service;
 pub mod model_update;
 pub mod models;
-pub mod native_run_machine;
-pub mod native_runs;
-pub mod native_stage_machine;
 pub mod net;
 pub mod owned_sessions;
 pub mod pr_actions;
@@ -71,12 +68,10 @@ pub mod pr_fix;
 pub mod pr_fix_recipe;
 pub mod pr_marks;
 pub mod pr_viewed;
-pub mod pr_workspace_holder;
 pub mod presets;
 pub mod provider_quotas;
 pub mod provider_settings;
 pub mod provider_settings_input;
-pub mod prs;
 pub mod purge_loop;
 pub mod remote_sessions;
 pub mod route_caches;
