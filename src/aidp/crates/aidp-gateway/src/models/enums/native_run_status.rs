@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// Lifecycle state of a native run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum NativeRunStatus {
     Pending,

@@ -69,10 +69,12 @@ pub fn latest_live_snapshot(state_dir: &Path, now_ms: i64) -> Option<RateLimitIn
 // ---------------------------------------------------------------------
 
 #[derive(Serialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageBucket {
     pub key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub label: Option<String>,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -84,15 +86,20 @@ pub struct UsageBucket {
     pub turns: u64,
     /// Run ids behind a `ticket` bucket (tooltip of the page), empty for the other groupings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<_>"))]
     pub runs: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "UsageResponse"))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageReport {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub to: Option<String>,
     pub group_by: String,
     pub totals: UsageBucket,

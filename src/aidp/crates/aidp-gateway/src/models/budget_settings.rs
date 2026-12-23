@@ -5,6 +5,7 @@ use serde::Serialize;
 
 /// Body of `GET /api/settings/budget`: the YAML keys of `config.yaml`, unchanged.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct BudgetSettings {
     pub budget: BudgetSection,
     pub dispatcher: DispatcherSection,

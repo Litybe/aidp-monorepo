@@ -2,6 +2,7 @@ use serde::Serialize;
 
 /// The native voice dictation of a provider's CLI, as a client reaches it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceSupport {
     /// Name of the key that toggles dictation in the CLI, such as `F5`; the client turns it into terminal bytes.

@@ -3,6 +3,8 @@ use serde::Serialize;
 
 /// The routing matrix of the settings page, thresholds always carrying their effective value.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ProviderRouting"))]
 #[serde(rename_all = "camelCase")]
 pub struct RoutingView {
     pub default: Vec<String>,

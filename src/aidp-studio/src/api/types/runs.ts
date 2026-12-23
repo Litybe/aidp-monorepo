@@ -1,55 +1,10 @@
 // Native runs (`GET /api/runs/:id`, `/files`) and the session stream.
 
-export type RunFileKind = 'md' | 'json' | 'png' | 'gif' | 'other'
-
-/** `GET /api/runs/:id/files` (C11, F1 daemon). */
-export interface RunFile {
-  path: string
-  size: number
-  kind: RunFileKind
-  stage?: string | null
-}
-
-export interface Assumption {
-  choice?: string
-  reason?: string
-  rejected?: string
-  rejected_alternative?: string
-  rejectedAlternative?: string
-  auto_answered?: boolean
-  autoAnswered?: boolean
-}
-
-/** One row of a native run: a stage, or a plan task or shard named `<stage>#<id>`. */
-export interface RunStage {
-  name: string
-  /** `pending`, `running`, `done`, `failed`, `skipped` or `cancelled`. */
-  status: string
-  reason?: string | null
-  attempts?: number
-  resumed?: boolean
-  sessionIds?: string[]
-  startedAt?: string | null
-  finishedAt?: string | null
-  costUsd?: number | null
-  signals?: unknown
-}
-
-/** `GET /api/runs/:id`: the native run (pipeline) with its stages. */
-export interface RunDetail {
-  runId?: string
-  /** Id of the pipeline template the run executes. */
-  templateId?: string
-  /** `pending`, `running`, `waiting_gate`, `paused`, `done`, `failed` or `cancelled`. */
-  status?: string
-  reason?: string | null
-  pendingGate?: string | null
-  startedAt?: string | null
-  endedAt?: string | null
-  stages?: RunStage[]
-  autonomous?: boolean
-  assumptions?: Assumption[]
-}
+export type { Assumption } from '../generated/Assumption'
+export type { RunDetail } from '../generated/RunDetail'
+export type { RunFile } from '../generated/RunFile'
+export type { RunFileKind } from '../generated/RunFileKind'
+export type { RunStage } from '../generated/RunStage'
 
 export interface AskOption {
   label: string

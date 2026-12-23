@@ -41,6 +41,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -113,6 +114,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "ts-rs",
  "walkdir",
 ]
 
@@ -125,6 +127,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "thiserror 2.0.21",
+ "ts-rs",
 ]
 
 [[package]]
@@ -143,6 +146,7 @@ dependencies = [
  "aidp-core",
  "aidp-flows",
  "aidp-fsm",
+ "aidp-gateway",
  "aidp-integrations",
  "aidp-memory",
  "aidp-provider-antigravity",
@@ -173,6 +177,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "ts-rs",
  "ureq",
  "uuid",
 ]
@@ -199,6 +204,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tiny_http",
  "tracing",
+ "ts-rs",
  "ureq",
  "url",
  "walkdir",
@@ -226,6 +232,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tiny_http",
  "tracing",
+ "ts-rs",
  "ureq",
  "walkdir",
 ]
@@ -339,6 +346,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]

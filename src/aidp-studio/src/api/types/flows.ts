@@ -1,37 +1,12 @@
 // A flow run as `GET /api/flows/:key` serves it: the serialized `FlowState` (snake_case) plus
 // `repo`, `inbox`, `sessions` and `pr`.
 
-export type FlowStatus =
-  | 'running'
-  | 'paused'
-  | 'pausing'
-  | 'waiting_human'
-  | 'waiting_external'
-  | 'done'
-  | 'failed'
-  | 'escalated'
-  | 'aborted'
-
-export type StepStatus =
-  | 'pending'
-  | 'running'
-  | 'waiting_human'
-  | 'waiting_external'
-  | 'done'
-  | 'skipped'
-  | 'failed'
-  | 'escalated'
-
-export interface StepState {
-  status: StepStatus
-  reason?: string | null
-  detail?: string | null
-  outputs?: Record<string, unknown>
-  iteration?: number
-  started_at?: string | null
-  finished_at?: string | null
-  phase?: string | null
-}
+import type { FlowStatus } from '../generated/FlowStatus'
+import type { StepState } from '../generated/StepState'
+export type { FlowStatus } from '../generated/FlowStatus'
+export type { JournalLine } from '../generated/JournalLine'
+export type { StepState } from '../generated/StepState'
+export type { StepStatus } from '../generated/StepStatus'
 
 export interface StepDef {
   id: string
@@ -81,12 +56,3 @@ export interface FlowRun {
   pr?: { number: number; url?: string | null; repository?: string | null } | null
 }
 
-/** One line of `GET /api/flows/:key/journal`. */
-export interface JournalLine {
-  step?: string | null
-  from?: string | null
-  to?: string | null
-  reason?: string | null
-  actor?: string | null
-  time?: string | null
-}

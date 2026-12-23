@@ -1,3 +1,4 @@
+import { stepState } from '../../test/steps'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { FlowRun, Ticket } from '../../api/types'
 import { mockApi, renderPage } from '../../test/harness'
@@ -14,7 +15,7 @@ function flowOf(status: FlowRun['status'], stepStatus: FlowRun['steps'][string][
     def: { id: 'dev-unity', version: 1, steps: [{ id: 'plan', phase: 'plan' }, { id: 'implement', phase: 'realisation' }] },
     status,
     current: 'implement',
-    steps: { plan: { status: 'done' }, implement: { status: stepStatus, started_at: '2026-11-06T10:05:00Z' } },
+    steps: { plan: stepState({ status: 'done' }), implement: stepState({ status: stepStatus, started_at: '2026-11-06T10:05:00Z' }) },
     repo: 'org/game',
   }
 }
@@ -117,7 +118,7 @@ describe('IssuePage unblock', () => {
   it('shows Renvoyer en test after a human rejection', async () => {
     const rejectedFlow: FlowRun = {
       ...flowOf('escalated'),
-      steps: { plan: { status: 'done' }, implement: { status: 'escalated', reason: 'rejected' } },
+      steps: { plan: stepState({ status: 'done' }), implement: stepState({ status: 'escalated', reason: 'rejected' }) },
     }
     mockApi(routesFor(rejectedFlow))
     renderIssue()

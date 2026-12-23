@@ -35,6 +35,8 @@ const COVER_STAGES: [&str; 4] = ["export", "fix", "animate", "generate"];
 
 /// One picture of a run.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ArtAssetImage"))]
 pub struct ArtImage {
     pub path: String,
     pub size: u64,
@@ -44,17 +46,23 @@ pub struct ArtImage {
 
 /// One run of the gallery.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ArtAssetRun"))]
 #[serde(rename_all = "camelCase")]
 pub struct ArtRun {
     pub run_id: String,
     pub template_id: String,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub ticket: Option<String>,
     pub started_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub ended_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub score: Option<f64>,
     /// Best picture to show on a card.
     pub cover: ArtImage,

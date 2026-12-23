@@ -15,7 +15,12 @@ const memory = (index: number, status: Memory['status'] = 'active'): Memory => (
   confidence: 0.8,
   evidence: 1,
   uses: 3,
-  scope: { route: 'code', tags: ['physics'] },
+  project: 'game',
+  supersedes: null,
+  createdAt: '2026-12-01T00:00:00Z',
+  updatedAt: '2026-12-01T00:00:00Z',
+  lastUsedAt: null,
+  scope: { route: 'code', paths: [], tags: ['physics'] },
   refs: [{ type: 'issue', id: 'GH-214' }],
 })
 

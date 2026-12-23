@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Token counters of one slice of work.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TokenTotals {
     pub input: u64,
@@ -60,6 +61,7 @@ impl From<&TokenUsage> for TokenTotals {
 
 /// One row of a breakdown: its key, its counters and how many sessions fed it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CostLine {
     pub key: String,
@@ -96,6 +98,7 @@ pub struct StageRow {
 
 /// The part of the 5-hour and 7-day windows a ticket used, as fractions of a whole window.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct WindowShare {
     pub five_hour: Option<f64>,
@@ -104,6 +107,7 @@ pub struct WindowShare {
 
 /// `GET /api/tickets/:key/cost`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TicketCost {
     pub key: String,
@@ -116,10 +120,13 @@ pub struct TicketCost {
     pub window_share: WindowShare,
     /// Dollars of the ticket's sessions: recorded `cost_usd`, else tokens priced at the model's tier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub cost_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
     pub budget: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
     pub pixellab: Option<serde_json::Value>,
 }
 

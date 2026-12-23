@@ -1,3 +1,4 @@
+import { stepState } from '../../test/steps'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { vi } from 'vitest'
 import { setSendListener } from '../../api/http'
@@ -15,7 +16,7 @@ const flow: FlowRun = {
   },
   status: 'waiting_human',
   current: 'merge_approval',
-  steps: { merge_approval: { status: 'waiting_human' } },
+  steps: { merge_approval: stepState({ status: 'waiting_human' }) },
   repo: 'game',
   pr: { number: 42, repository: 'org/game' },
   inbox: [
@@ -53,14 +54,14 @@ const escalated: FlowRun = {
   ...flow,
   status: 'escalated',
   steps: {
-    merge_review: {
+    merge_review: stepState({
       status: 'done',
       outputs: {
         findings: [{ check: 'tests', title: 'Test absent', file: 'Assets/Menu.cs', line: 12, evidence: 'aucun test ne couvre le menu' }],
         reasons: ['couverture insuffisante'],
       },
-    },
-    merge_approval: { status: 'escalated', reason: 'rejected', outputs: { report: 'menu cassé' } },
+    }),
+    merge_approval: stepState({ status: 'escalated', reason: 'rejected', outputs: { report: 'menu cassé' } }),
   },
 }
 

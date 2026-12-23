@@ -1,4 +1,11 @@
 // What the Inbox page derives from `GET /api/inbox` and `GET /api/tickets`.
+
+export type { ModelUpdateChange } from '../generated/ModelUpdateChange'
+export type { ModelUpdateCodename } from '../generated/ModelUpdateCodename'
+export type { ModelUpdatePrice } from '../generated/ModelUpdatePrice'
+export type { ModelUpdateProposal } from '../generated/ModelUpdateProposal'
+export type { ModelUpdateStatus } from '../generated/ModelUpdateStatus'
+
 import type { InboxEntry } from '../types'
 import type { Ticket } from './tickets'
 
@@ -9,41 +16,6 @@ export interface FlowDecision {
   stepId: string
   /** The inbox item id (`fingerprint`). */
   itemId: string | null
-}
-
-export interface ModelUpdatePrice {
-  input: number
-  output: number
-}
-
-export interface ModelUpdateChange {
-  old: string
-  new: string
-  provider: string
-  oldPrice?: ModelUpdatePrice | null
-  newPrice?: ModelUpdatePrice | null
-  releaseDate?: string | null
-}
-
-export interface ModelUpdateCodename {
-  id: string
-  series: string
-  provider: string
-  price?: ModelUpdatePrice | null
-  releaseDate?: string | null
-  replaceable: string[]
-}
-
-export type ModelUpdateStatus = 'pending' | 'applying' | 'applied' | 'ignored' | 'failed'
-
-export interface ModelUpdateProposal {
-  id: string
-  createdAt: string
-  updatedAt: string
-  status: ModelUpdateStatus
-  message?: string | null
-  changes: ModelUpdateChange[]
-  codenames: ModelUpdateCodename[]
 }
 
 export interface InboxGroups {

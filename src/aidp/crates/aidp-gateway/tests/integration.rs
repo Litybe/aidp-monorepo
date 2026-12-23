@@ -53,6 +53,7 @@ mod ticket_force_route;
 mod ticket_links_route;
 mod ticket_start_route;
 mod token_costs;
+mod ts_bindings;
 mod unity_http_routes;
 mod vault_disabled;
 mod wal_checkpoint;

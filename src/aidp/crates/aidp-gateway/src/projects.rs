@@ -29,6 +29,7 @@ pub struct DiscoverReport {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     pub id: String,
@@ -39,6 +40,7 @@ pub struct Project {
     /// Absolute path of the dedicated clone where `workspace: project` flows (the Unity test lane)
     /// work. Unset: they work in `path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub test_checkout: Option<String>,
 }
 

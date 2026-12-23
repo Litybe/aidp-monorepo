@@ -4,6 +4,7 @@ use crate::config::CLAUDE_PROVIDER;
 
 /// Built-in runner a configured provider id launches its agents on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderRunner {
     Claude,
