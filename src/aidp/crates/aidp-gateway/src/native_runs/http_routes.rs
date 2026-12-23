@@ -7,8 +7,8 @@ use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::enums::ApiStatus;
 use crate::models::native_error_body::NativeErrorBody;
 use crate::models::native_run_accepted::NativeRunAccepted;
-use crate::models::native_run_request::{NativeRunRequest, NativeRunStarted};
 use crate::models::native_run_start::StartNativeRun;
+use crate::models::native_run_started::NativeRunStarted;
 use crate::models::native_runs_list::NativeRunsList;
 use crate::models::{ApiError, FlowReply};
 use serde::Serialize;
@@ -57,8 +57,9 @@ fn bad_request(message: &str) -> FlowReply {
     )
 }
 
+/// The launch a body asks for. The fields only the daemon sets are dropped.
 fn parse_request(body: &Value) -> Result<StartNativeRun, FlowReply> {
-    let request: NativeRunRequest =
+    let request: StartNativeRun =
         serde_json::from_value(body.clone()).map_err(|_| bad_request(INVALID_BODY))?;
     if request.project_id.trim().is_empty() {
         return Err(bad_request(MISSING_PROJECT));
@@ -82,7 +83,12 @@ fn parse_request(body: &Value) -> Result<StartNativeRun, FlowReply> {
     {
         return Err(bad_request(RELATIVE_WORKSPACE));
     }
-    Ok(request.into())
+    Ok(StartNativeRun {
+        origin: None,
+        ticket: None,
+        agent_executor: Default::default(),
+        ..request
+    })
 }
 
 fn start(manager: &Arc<NativeRunManager>, body: &Value) -> FlowReply {

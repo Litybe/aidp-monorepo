@@ -9,7 +9,8 @@ use crate::models::constants::ticket_cost::{
     UNKNOWN_KEY,
 };
 use crate::models::ticket_cost_brief::TicketCostBrief;
-use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord, TokenUsage};
+pub use crate::models::TokenTotals;
+use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord};
 use crate::usage::{in_range, UsageBucket, UsageReport};
 use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::reprice_counters;
@@ -17,47 +18,6 @@ use aidp_core::cost::PriceTable;
 use serde::{Deserialize, Serialize};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-
-/// Token counters of one slice of work.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct TokenTotals {
-    pub input: u64,
-    pub output: u64,
-    pub cache_read: u64,
-    pub cache_create: u64,
-}
-
-impl TokenTotals {
-    /// Every counter added up.
-    pub fn total(&self) -> u64 {
-        self.input + self.output + self.cache_read + self.cache_create
-    }
-
-    /// Cache reads and cache writes together.
-    pub fn cache(&self) -> u64 {
-        self.cache_read + self.cache_create
-    }
-
-    fn add(&mut self, other: &TokenTotals) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_create += other.cache_create;
-    }
-}
-
-impl From<&TokenUsage> for TokenTotals {
-    fn from(usage: &TokenUsage) -> Self {
-        TokenTotals {
-            input: usage.input,
-            output: usage.output,
-            cache_read: usage.cache_read,
-            cache_create: usage.cache_create,
-        }
-    }
-}
 
 /// One row of a breakdown: its key, its counters and how many sessions fed it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -172,11 +132,7 @@ pub fn run_of(record: &SessionRecord) -> Option<&str> {
 
 /// The token counters of a session, zero while it has reported none.
 pub fn session_tokens(record: &SessionRecord) -> TokenTotals {
-    record
-        .usage
-        .as_ref()
-        .map(TokenTotals::from)
-        .unwrap_or_default()
+    record.usage.unwrap_or_default()
 }
 
 fn sorted_lines(lines: BTreeMap<String, CostLine>) -> Vec<CostLine> {

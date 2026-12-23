@@ -1,4 +1,4 @@
-use aidp_integrations::models::enums::diff_side::DiffSide;
+use aidp_core::models::enums::diff_side::DiffSide;
 use serde::{Deserialize, Serialize};
 
 /// Body of `POST /api/prs/review-comments`: an inline comment anchored on a diff line.

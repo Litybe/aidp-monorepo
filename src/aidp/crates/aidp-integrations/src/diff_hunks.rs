@@ -5,7 +5,7 @@ use crate::models::constants::review_post::{
     HUNK_RIGHT_SEPARATOR,
 };
 use crate::models::diff_hunk::DiffHunk;
-use crate::models::enums::diff_side::DiffSide;
+use aidp_core::models::enums::diff_side::DiffSide;
 
 fn range_start(range: &str) -> Option<u32> {
     range.split(HUNK_RANGE_SEPARATOR).next()?.parse().ok()

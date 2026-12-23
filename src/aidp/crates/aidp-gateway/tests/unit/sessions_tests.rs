@@ -1339,7 +1339,7 @@ fn seed_many(manager: &SessionManager) {
             r#ref: Some(format!("GH-{}", index % MANY_TICKETS)),
             label: None,
         };
-        record.usage = Some(TokenUsage {
+        record.usage = Some(TokenTotals {
             input: 10,
             output: index as u64 % 7,
             cache_read: 100,

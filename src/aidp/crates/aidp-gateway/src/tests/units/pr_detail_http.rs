@@ -1,5 +1,6 @@
 //! Pull-request page routes served over HTTP with `gh` replaced by a recording shim.
 
+use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway::models::enums::pr_refusal_reason::PrRefusalReason;
 use aidp_gateway::models::file_blob::FileBlob;
@@ -9,7 +10,6 @@ use aidp_gateway::models::pr_review_comment_request::PrReviewCommentRequest;
 use aidp_gateway::models::pr_review_request::PrReviewRequest;
 use aidp_gateway::models::pr_viewed_request::PrViewedRequest;
 use aidp_gateway::pr_viewed::PrViewed;
-use aidp_integrations::models::enums::diff_side::DiffSide;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use aidp_integrations::models::review_draft::ReviewDraft;
 use aidp_testkit::{EnvGuard, ProcShim, TempWorkspace};

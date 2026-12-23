@@ -1,6 +1,6 @@
 use super::choices::Choices;
+use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
-use aidp_integrations::models::enums::diff_side::DiffSide;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 
 /// `--bots`.

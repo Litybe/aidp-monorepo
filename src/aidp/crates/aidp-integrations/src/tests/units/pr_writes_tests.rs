@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::enums::diff_side::DiffSide;
+use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_core::models::process::ScriptedOutput;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_core::process_runner::{ScriptedProcessRunner, SpawnedChild};

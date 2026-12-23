@@ -124,7 +124,7 @@ const QUEUE_ROW_UNUSABLE: &str = "the queued launch has no usable replay data";
 const LAUNCH_NOT_SAVED: &str = "the session launch could not be saved";
 
 pub use crate::models::{
-    Launch, Origin, PendingQuestion, RateLimitInfo, SessionRecord, StartRequest, TokenUsage,
+    Launch, Origin, PendingQuestion, RateLimitInfo, SessionRecord, StartRequest, TokenTotals,
     WorktreeRefused,
 };
 pub use aidp_agents::RateLimitWindow;

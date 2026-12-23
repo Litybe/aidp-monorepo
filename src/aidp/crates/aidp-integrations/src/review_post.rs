@@ -10,7 +10,6 @@ use crate::models::constants::review_post::{
 };
 use crate::models::diff_hunk::DiffHunk;
 use crate::models::enums::review_event::ReviewEvent;
-use crate::models::finding_location::FindingLocation;
 use crate::models::finding_marker::FindingMarker;
 use crate::models::posted_thread::PostedThread;
 use crate::models::pr_file::PrFile;
@@ -24,6 +23,7 @@ use crate::pr_actions::{thread_reply, thread_resolve};
 use crate::pr_detail::pr_files;
 use crate::pr_writes::{review_submit, run_gh};
 use crate::IntegrationError;
+use aidp_core::models::finding_location::FindingLocation;
 use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
 use std::collections::HashSet;
