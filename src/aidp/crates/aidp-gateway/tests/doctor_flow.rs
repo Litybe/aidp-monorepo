@@ -70,12 +70,6 @@ pub(crate) struct FakeAidp {
     pub(crate) git: Option<Arc<FakeGit>>,
 }
 
-/// Which `git` the world runs on.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum GitMode {
-    Fake,
-}
-
 struct Finished {
     stdout: Vec<u8>,
 }
@@ -227,18 +221,10 @@ pub(crate) fn world_full(
     failure_reply: &'static str,
     seed: &[DoctorIncident],
 ) -> World {
-    world_on(
-        GitMode::Fake,
-        tag,
-        investigation,
-        failures,
-        failure_reply,
-        seed,
-    )
+    world_on(tag, investigation, failures, failure_reply, seed)
 }
 
 fn world_on(
-    mode: GitMode,
     tag: &str,
     investigation: Investigation,
     failures: usize,
@@ -254,7 +240,6 @@ fn world_on(
         std::fs::create_dir_all(directory).unwrap();
     }
     let origin = root.child("origin.git");
-    let _ = mode;
     let fake: Option<Arc<FakeGit>> = Some(Arc::new(FakeGit::new()));
     fake.as_ref().unwrap().seed(
         &workspace,

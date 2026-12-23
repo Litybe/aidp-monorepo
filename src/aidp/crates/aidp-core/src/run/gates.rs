@@ -9,7 +9,6 @@ use crate::id::SystemIdGen;
 use crate::models::enums::run_status::RunStatus;
 use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::run_state::{GateDecision, RunPorts};
-use crate::process_runner::OsProcessRunner;
 use crate::usage_reader::NoUsage;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -100,7 +99,7 @@ pub fn record_resume(
         git: &git,
         prices: &prices,
         usage: &NoUsage,
-        runner: &OsProcessRunner,
+        runner: &*crate::host_runner::current(),
     };
     record_resume_with(
         state,

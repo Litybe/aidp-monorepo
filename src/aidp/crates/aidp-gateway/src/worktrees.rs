@@ -1217,7 +1217,7 @@ fn remove_stale(
 
 /// Deletes `path` through `delete`, retrying a locked directory (Windows `os error 32`, a handle
 /// still open) [`REMOVE_ATTEMPTS`] times with [`REMOVE_RETRY_DELAY`] between attempts.
-fn remove_dir_with_retries(
+pub(crate) fn remove_dir_with_retries(
     path: &Path,
     sleeper: &dyn Fn(Duration),
     delete: &dyn Fn(&Path) -> std::io::Result<()>,
