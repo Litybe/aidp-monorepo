@@ -1,7 +1,7 @@
 use super::*;
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_stage_view::NativeStageView;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_testkit::TempWorkspace;
 use std::path::Path;
 
@@ -21,7 +21,7 @@ fn paused_run(run_dir: &Path, reason: &str) -> NativeRunView {
     NativeRunView {
         run_id: REPORT.to_string(),
         template_id: REPORT.to_string(),
-        status: NativeRunStatus::Paused,
+        status: RunStatus::Paused,
         reason: Some(reason.to_string()),
         workspace: run_dir.to_path_buf(),
         run_dir: run_dir.to_path_buf(),

@@ -260,7 +260,7 @@ fn a_refused_move_changes_nothing_and_journals_nothing() {
     store.settle(PLAN, &accepted_reply(), None, 1).unwrap();
     let again = store.settle(PLAN, &accepted_reply(), None, 1).unwrap_err();
     assert!(again.to_string().contains("native_stage_event_illegal"));
-    assert_eq!(store.status(), NativeRunStatus::Cancelled);
+    assert_eq!(store.status(), RunStatus::Cancelled);
     assert_eq!(store.row_status(PLAN), Some(NativeStageStatus::Done));
     assert_eq!(
         run::find(&database, RUN_ID).unwrap().unwrap().revision,
@@ -292,7 +292,7 @@ fn approving_the_stale_gate_of_a_paused_run_resumes_it_in_one_update() {
     assert_eq!(store.view().pending_gate.as_deref(), Some(PLAN));
     store.approve_and_resume(PLAN).unwrap();
     let view = store.view();
-    assert_eq!(view.status, NativeRunStatus::Running);
+    assert_eq!(view.status, RunStatus::Running);
     assert_eq!(view.pending_gate, None);
     assert!(store.is_gate_approved(PLAN));
 }

@@ -13,8 +13,8 @@ use crate::models::constants::doctor::{
     UNITY_WAIT_MULTIPLIER,
 };
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
-use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::{DoctorAction, DoctorActionResult, DoctorCategory, DoctorTrigger};
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_flows::{FlowState, StepStatus};
 
 use DoctorActionResult::{Done, Failed, Refused};
@@ -292,7 +292,7 @@ pub(super) fn retry_from_stage(target: &ActionTarget<'_>) -> DoctorActionResult 
     let Some(view) = target.runs.get(run_id) else {
         return Refused(format!("run `{run_id}` is gone"));
     };
-    if view.status != NativeRunStatus::Paused {
+    if view.status != RunStatus::Paused {
         return Refused(format!("run `{run_id}` is not paused"));
     }
     if !view.plan.iter().flatten().any(|name| *name == stage) {

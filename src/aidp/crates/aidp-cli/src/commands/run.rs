@@ -11,9 +11,9 @@ use crate::models::run_start_envelope::RunStartEnvelope;
 use crate::models::vault_location::VaultLocation;
 use crate::output::to_spaced_json;
 use crate::pipelines::resolve_pipeline_ref;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::run::{INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::ExitStatus;
-use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_util::env::AUTO_APPROVE_GATES_ENV;
@@ -265,7 +265,7 @@ fn exec_foreground(launch: StartNativeRun) -> anyhow::Result<CommandOutput> {
         status: view.status,
         reason: view.reason,
     };
-    let status = if view.status == NativeRunStatus::Done {
+    let status = if view.status == RunStatus::Done {
         ExitStatus::Success
     } else {
         ExitStatus::NegativeVerdict

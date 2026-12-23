@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use crate::native_runs::fake_provider::{Behaviour, ScriptedProvider, PROVIDER_ID};
 use aidp_agents::ProvidersConfig;
+use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
 use aidp_gateway::manual_run::start_run;
-use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::LocalLock;
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::{Project, Projects};
@@ -156,7 +156,7 @@ fn a_ticketless_run_starts_finishes_and_announces_itself() {
         .manager
         .wait_for(&run_id, SETTLE)
         .expect("the run exists");
-    assert_eq!(view.status, NativeRunStatus::Done);
+    assert_eq!(view.status, RunStatus::Done);
     assert_eq!(view.request.project_id, fixture.project.id);
     assert_eq!(view.request.template_id, TEMPLATE_ID);
     assert_eq!(view.request.inputs["topic"], json!("frogs"));

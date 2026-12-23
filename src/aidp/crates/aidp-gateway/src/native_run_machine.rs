@@ -1,24 +1,24 @@
 //! The pure native run machine: status transitions and the effects they request.
 
-use crate::models::enums::native_run_status::NativeRunStatus::{
+use crate::models::enums::{RunMachineEffect, RunMachineEvent, RunMachineReject};
+use aidp_core::models::enums::run_status::RunStatus::{
     self, Cancelled, Done, Failed, Paused, Pending, Running, WaitingGate,
 };
-use crate::models::enums::{RunMachineEffect, RunMachineEvent, RunMachineReject};
 use aidp_fsm::Machine;
 
 /// The native run machine; see [`Machine`].
 pub struct NativeRunMachine;
 
 impl Machine for NativeRunMachine {
-    type State = NativeRunStatus;
+    type State = RunStatus;
     type Event = RunMachineEvent;
     type Effect = RunMachineEffect;
     type Reject = RunMachineReject;
 
     fn advance(
-        state: NativeRunStatus,
+        state: RunStatus,
         event: RunMachineEvent,
-    ) -> Result<(NativeRunStatus, Vec<RunMachineEffect>), RunMachineReject> {
+    ) -> Result<(RunStatus, Vec<RunMachineEffect>), RunMachineReject> {
         use RunMachineEvent as E;
         let moved = |status| Ok((status, Vec::new()));
         let ended = |status| Ok((status, vec![RunMachineEffect::RecordEnded]));

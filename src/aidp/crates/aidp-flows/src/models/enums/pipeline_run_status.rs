@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 /// Final status of a pipeline run, as the executor reports it; every status but done and failed
-/// escalates the step. A text no variant names is kept in `Other`, so it round-trips verbatim.
+/// escalates the step. The other texts, whatever the vocabulary of the run, are kept verbatim in
+/// `Other`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
 pub enum PipelineRunStatus {
@@ -9,31 +10,13 @@ pub enum PipelineRunStatus {
     Failed,
     Orphaned,
     Cancelled,
-    Pending,
-    Running,
-    Paused,
-    Skipped,
-    WaitingGate,
-    InProgress,
-    AwaitingGate,
     Other(String),
 }
 
 impl PipelineRunStatus {
-    /// Every named status, in code order.
-    pub const ALL: [PipelineRunStatus; 11] = [
-        Self::Done,
-        Self::Failed,
-        Self::Orphaned,
-        Self::Cancelled,
-        Self::Pending,
-        Self::Running,
-        Self::Paused,
-        Self::Skipped,
-        Self::WaitingGate,
-        Self::InProgress,
-        Self::AwaitingGate,
-    ];
+    /// Every named status.
+    pub const ALL: [PipelineRunStatus; 4] =
+        [Self::Done, Self::Failed, Self::Orphaned, Self::Cancelled];
 
     /// The wire value, identical to the serialized form.
     pub fn as_str(&self) -> &str {
@@ -42,13 +25,6 @@ impl PipelineRunStatus {
             PipelineRunStatus::Failed => "failed",
             PipelineRunStatus::Orphaned => "orphaned",
             PipelineRunStatus::Cancelled => "cancelled",
-            PipelineRunStatus::Pending => "pending",
-            PipelineRunStatus::Running => "running",
-            PipelineRunStatus::Paused => "paused",
-            PipelineRunStatus::Skipped => "skipped",
-            PipelineRunStatus::WaitingGate => "waiting_gate",
-            PipelineRunStatus::InProgress => "in_progress",
-            PipelineRunStatus::AwaitingGate => "awaiting_gate",
             PipelineRunStatus::Other(text) => text,
         }
     }

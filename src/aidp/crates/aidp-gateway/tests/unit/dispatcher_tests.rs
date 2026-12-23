@@ -1697,11 +1697,11 @@ fn native_launch_records_the_run_id_in_the_ticket_autopilot() {
 
 #[test]
 fn only_final_native_statuses_end_a_ticket() {
-    assert!(is_live_native(NativeRunStatus::Running));
-    assert!(is_live_native(NativeRunStatus::WaitingGate));
-    assert!(!is_live_native(NativeRunStatus::Done));
+    assert!(is_live_native(RunStatus::Running));
+    assert!(is_live_native(RunStatus::WaitingGate));
+    assert!(!is_live_native(RunStatus::Done));
     assert!(matches!(
-        native_outcome(NativeRunStatus::Done),
+        native_outcome(RunStatus::Done),
         Some(lifecycle::SessionOutcome::Done)
     ));
 }
