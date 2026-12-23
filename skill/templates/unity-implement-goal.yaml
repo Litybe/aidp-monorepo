@@ -71,7 +71,14 @@ stages:
         Give them the demand, the diff, the sheets you looked at and the test results of the exact commit they read,
         never your opinion of the result. They run no test. After a fix, the same tests pass again on the new commit
         before the reviewer checks it. They look for
-        unmet criteria and real bugs in what the change touches, not for style. Fix what they find, then the same
+        unmet criteria and real bugs in what the change touches, not for style. A useful review:
+        - reads the existing code the change calls or modifies, not only the diff;
+        - for each state of an enemy or of the player the change touches, follows what happens on one hit, two quick
+          hits, a dash through, the player passing behind or leaving, and death;
+        - for each effect that starts (colour, sound, speed, freeze, timer, object), finds what ends it on every exit;
+        - tries to prove wrong each criterion said to be met, before accepting it;
+        - lists the cases no test plays.
+        Fix what they find, then the same
         reviewer checks the fixes and completes the report: two rounds at most. A defect fixed after the second round
         gets one last check, limited to that fix, and the report is updated; what is left stays open in it.
         Their report is review.md, in French. First line: `<!-- unity-review-summary round=<round>
