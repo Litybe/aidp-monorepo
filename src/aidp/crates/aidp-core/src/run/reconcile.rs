@@ -12,7 +12,6 @@ use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::run_state::RunPorts;
 use crate::pipeline;
 use crate::plan::TaskStatus;
-use crate::process_runner::OsProcessRunner;
 use crate::usage_reader::{NoUsage, UsageReader};
 
 /// Adds the plan schedules resolved by `aidp workflow emit` to `state`, keeping the task
@@ -77,7 +76,7 @@ pub fn reconcile_reading(
         git: &git,
         prices: &prices,
         usage,
-        runner: &OsProcessRunner,
+        runner: &*crate::host_runner::current(),
     };
     reconcile_with(state, result, &ports)
 }

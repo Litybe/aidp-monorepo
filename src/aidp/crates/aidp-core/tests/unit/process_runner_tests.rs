@@ -61,3 +61,12 @@ fn configured_keeps_original_spelling_for_default_settings() {
     assert_eq!(crate::program::configured("git", &p), "git");
     assert_eq!(crate::program::configured("gh", &p), "gh");
 }
+
+#[test]
+fn the_system_runner_starts_nothing_from_a_test() {
+    let spec = ProcessSpec::new("git").arg("--version");
+    let runner = crate::host_runner::current();
+    let refused = runner.output(&spec).unwrap_err().to_string();
+    assert!(refused.starts_with(LAUNCH_IN_TEST_REFUSED), "{refused}");
+    assert!(runner.spawn(&spec).is_err());
+}
