@@ -237,7 +237,13 @@ fn a_live_editor_compiles_and_a_red_compile_does_not_fail_the_sync() {
         let results = join_parts(&project, &COMPILE_RESULTS_DIR);
         for _ in 0..EDITOR_POLLS {
             if let Ok(entries) = std::fs::read_dir(&requests) {
-                if let Some(entry) = entries.flatten().next() {
+                let is_request = |entry: &std::fs::DirEntry| {
+                    entry
+                        .path()
+                        .extension()
+                        .is_some_and(|ext| ext == JSON_EXTENSION)
+                };
+                if let Some(entry) = entries.flatten().find(is_request) {
                     std::fs::create_dir_all(&results).unwrap();
                     std::fs::write(
                         results.join(entry.file_name()),
