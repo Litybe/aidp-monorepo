@@ -1,5 +1,5 @@
-use crate::models::enums::diff_side::DiffSide;
-use crate::models::finding_location::FindingLocation;
+use aidp_core::models::enums::diff_side::DiffSide;
+use aidp_core::models::finding_location::FindingLocation;
 use serde::Deserialize;
 
 /// The fields of a review finding needed to post it.

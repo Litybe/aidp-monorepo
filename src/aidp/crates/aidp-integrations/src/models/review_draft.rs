@@ -1,4 +1,4 @@
-use crate::models::enums::diff_side::DiffSide;
+use aidp_core::models::enums::diff_side::DiffSide;
 use serde::{Deserialize, Serialize};
 
 /// An inline comment queued locally until the review is submitted.

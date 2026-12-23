@@ -1,7 +1,7 @@
 //! Drafts persist across reloads and are cleared only on request.
 
 use super::*;
-use aidp_integrations::models::enums::diff_side::DiffSide;
+use aidp_core::models::enums::diff_side::DiffSide;
 
 const REPO: &str = "acme/svc";
 const NUMBER: u64 = 7;

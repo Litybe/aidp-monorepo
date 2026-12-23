@@ -301,7 +301,7 @@ impl SessionManager {
                     .update(id, |r| {
                         r.turns += 1;
                         if let Some(u) = &usage {
-                            let acc = r.usage.get_or_insert_with(TokenUsage::default);
+                            let acc = r.usage.get_or_insert_with(TokenTotals::default);
                             acc.input += u.input;
                             acc.output += u.output;
                             acc.cache_read += u.cache_read;

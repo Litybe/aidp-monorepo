@@ -468,7 +468,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             &classifiers,
         )?,
         Op::SquadRepos => squad_repos_command(ctx)?,
-        Op::SquadPrs { repo, author, bots } => squad_prs_command(ctx, repo, author, bots.into())?,
+        Op::SquadPrs { repo, author, bots } => squad_prs_command(ctx, repo, author, bots)?,
         Op::PrReviewThreads { pr, repo, all } => {
             review_threads_command(pr.as_deref(), repo.as_deref(), all)?
         }
@@ -541,9 +541,9 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
                 id: String::new(),
                 path,
                 line,
-                side: side.into(),
+                side,
                 start_line,
-                start_side: start_side.map(Into::into),
+                start_side,
                 body: read_body(&body_file)?,
             };
             review_comment_create_command(ctx, &repo, number, draft, head_sha)?
@@ -574,7 +574,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             ctx,
             &repo,
             number,
-            event.into(),
+            event,
             &body_file,
             &comments_file,
             head_sha,

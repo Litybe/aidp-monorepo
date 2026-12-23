@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::sessions::Origin;
 
-/// What it takes to start a native run.
+/// What it takes to start a native run, and the body of `POST /api/runs`, where `origin`, `ticket`
+/// and `agent_executor` are the daemon's to set.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartNativeRun {
@@ -22,7 +23,9 @@ pub struct StartNativeRun {
     pub denied_shell_commands: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub denied_mcp_tools: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
     pub project_id: String,
+    #[serde(default)]
     pub template_id: String,
     #[serde(default)]
     pub inputs: BTreeMap<String, Value>,

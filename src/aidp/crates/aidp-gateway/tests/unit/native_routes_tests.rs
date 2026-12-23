@@ -25,7 +25,7 @@ const MISSING_MCP_CONFIGURATION: &str = "missing-runtime-configuration";
 fn unavailable_mcp_configuration_is_rejected_without_creating_a_run() {
     let dir = tempfile::tempdir().unwrap();
     let manager = manager(dir.path());
-    let body = serde_json::to_value(&NativeRunRequest {
+    let body = serde_json::to_value(&StartNativeRun {
         project_id: PROJECT_ID.to_string(),
         template_id: TEMPLATE_DEV.to_string(),
         mcp_config_id: Some(MISSING_MCP_CONFIGURATION.to_string()),
@@ -41,7 +41,7 @@ fn unavailable_mcp_configuration_is_rejected_without_creating_a_run() {
 fn unsupported_mcp_definitions_are_rejected_without_creating_a_run() {
     let dir = tempfile::tempdir().unwrap();
     let manager = manager(dir.path());
-    let body = serde_json::to_value(&NativeRunRequest {
+    let body = serde_json::to_value(&StartNativeRun {
         project_id: PROJECT_ID.to_string(),
         template_id: TEMPLATE_DEV.to_string(),
         mcp_servers: Some(vec![Value::String(UNSUPPORTED_MCP_DEFINITION.to_string())]),
@@ -55,7 +55,7 @@ fn unsupported_mcp_definitions_are_rejected_without_creating_a_run() {
 
 #[test]
 fn client_request_identity_and_permission_survive_request_parsing() {
-    let body = serde_json::to_value(&NativeRunRequest {
+    let body = serde_json::to_value(&StartNativeRun {
         project_id: PROJECT_ID.to_string(),
         template_id: TEMPLATE_DEV.to_string(),
         client_request_id: Some(CLIENT_REQUEST_ID.to_string()),
@@ -80,7 +80,7 @@ fn client_request_identity_and_permission_survive_request_parsing() {
 
 #[test]
 fn blank_client_request_identity_is_rejected() {
-    let body = serde_json::to_value(&NativeRunRequest {
+    let body = serde_json::to_value(&StartNativeRun {
         project_id: PROJECT_ID.to_string(),
         template_id: TEMPLATE_DEV.to_string(),
         client_request_id: Some(String::new()),
@@ -102,10 +102,10 @@ struct WrongShapeBody {
 }
 
 fn body_of(project_id: &str, template_id: &str) -> Value {
-    serde_json::to_value(&NativeRunRequest {
+    serde_json::to_value(&StartNativeRun {
         project_id: project_id.to_string(),
         template_id: template_id.to_string(),
-        ..NativeRunRequest::default()
+        ..StartNativeRun::default()
     })
     .unwrap()
 }
@@ -197,11 +197,11 @@ fn other_paths_and_verbs_are_not_handled() {
 
 #[test]
 fn a_relative_workspace_is_a_bad_request() {
-    let body = serde_json::to_value(&NativeRunRequest {
+    let body = serde_json::to_value(&StartNativeRun {
         project_id: PROJECT_ID.to_string(),
         template_id: TEMPLATE_DEV.to_string(),
         workspace: Some(std::path::PathBuf::from(RELATIVE_WORKSPACE)),
-        ..NativeRunRequest::default()
+        ..StartNativeRun::default()
     })
     .unwrap();
     let reply = call(Method::Post, RUNS_PATH, body).unwrap();
@@ -256,6 +256,20 @@ fn a_headless_launch_survives_parsing_and_persistence() {
             .unwrap()
             .headless
     );
+}
+
+/// A client cannot pass itself off as the daemon: its origin, ticket and executor are ignored.
+#[test]
+fn a_body_cannot_set_the_fields_of_the_daemon() {
+    let mut body = body_of(PROJECT_ID, TEMPLATE_DEV);
+    body["ticket"] = "LOC-1".into();
+    body["agentExecutor"] =
+        serde_json::to_value(crate::models::enums::agent_executor::AgentExecutor::External)
+            .unwrap();
+    let request = parse_request(&body).unwrap();
+    assert_eq!(request.ticket, None);
+    assert!(request.agent_executor.is_internal());
+    assert!(request.origin.is_none());
 }
 
 fn seeded_run(

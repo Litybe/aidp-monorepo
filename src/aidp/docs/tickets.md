@@ -235,7 +235,7 @@ naming a single `<KEY>`, so it takes no `<KEY>` argument; each ticket that now m
 
 ### Flag validation
 
-`--type`, `--priority`, `--source`, `--track` and the `<STATUS>` argument of `status` are checked by clap at parse time and fail with exit 2. `--priority` still accepts `P1`..`P5` and `1`..`5` as aliases of `highest`..`lowest`. `route` takes either `<KEY> --service <repo>` or `--from-unrouted`; clap refuses both together. `start --service`, `--template` and `--track` are forwarded to the daemon and applied.
+`--type`, `--priority`, `--source`, `--track` and the `<STATUS>` argument of `status` are checked by clap at parse time and fail with exit 2. `--priority` still accepts `P1`..`P5` and `1`..`5` as aliases of `highest`..`lowest`. The command line and the HTTP API read the same spellings: any case, `in_progress` or `inprogress` for `in-progress`, `canceled` for `cancelled`. `route` takes either `<KEY> --service <repo>` or `--from-unrouted`; clap refuses both together. `start --service`, `--template` and `--track` are forwarded to the daemon and applied.
 
 ### Examples
 
