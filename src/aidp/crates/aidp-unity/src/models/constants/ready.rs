@@ -20,7 +20,6 @@ pub const BLOCKED_GIT_FAILED: &str = "git-failed";
 pub const MESSAGE_READY: &str = "unity editor ready";
 pub const MESSAGE_COMPILE_FAILED: &str = "compile gate failed or gave no result";
 pub const FLAG_PROJECT_PATH: &str = "-projectPath";
-pub const DETACHED_PROCESS_FLAGS: u32 = 0x0000_0208;
 
 pub const GIT_CHANGE_DIR: &str = "-C";
 pub const GIT_FETCH: [&str; 2] = ["fetch", "origin"];

@@ -1,3 +1,5 @@
+//! The words of the in-memory `git`.
+
 pub const GIT_PROGRAM: &str = "git";
 pub const GIT_MARKER: &str = ".git";
 pub const GITDIR_PREFIX: &str = "gitdir: ";
@@ -112,3 +114,11 @@ pub const PATCH_REMOVED: &str = "-";
 pub const PATCH_ADDED: &str = "+";
 pub const PATCH_CONTEXT: &str = " ";
 pub const WORKTREE_LINE: &str = "worktree ";
+pub const SPAWN_REFUSED: &str = "fake git: unsupported spawn";
+pub const PROGRAM_REFUSED: &str = "fake git: unsupported program, only git is answered";
+pub const FLAG_BRANCH_RESET: &str = "-B";
+pub const FLAG_FF_ONLY: &str = "--ff-only";
+pub const FLAG_IGNORE_CR: &str = "--ignore-cr-at-eol";
+pub const FLAG_UNTRACKED_NONE: &str = "-uno";
+pub const STATUS_RENAMED: char = 'R';
+pub const NOT_FAST_FORWARD: &str = "fatal: Not possible to fast-forward, aborting.";

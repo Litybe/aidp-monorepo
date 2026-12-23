@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use super::constants::*;
+use crate::models::constants::fake_git::*;
 
 pub type Files = BTreeMap<String, Vec<u8>>;
 

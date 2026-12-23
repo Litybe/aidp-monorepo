@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::fake_git::FakeGit;
 use crate::native_runs::fake_provider::{Behaviour, Call, ScriptedProvider, PROVIDER_ID};
 use aidp_agents::ProvidersConfig;
 use aidp_core::clock::SystemClock;
@@ -35,7 +34,7 @@ use aidp_gateway::models::{DoctorCandidate, DoctorIncident, LocalLock, TicketFlo
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
-use aidp_testkit::{EnvGuard, GitFixture, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, GitFixture, TempWorkspace};
 use aidp_tickets::config::DoctorConfig;
 use serde_json::{json, Value};
 use tiny_http::Method;
