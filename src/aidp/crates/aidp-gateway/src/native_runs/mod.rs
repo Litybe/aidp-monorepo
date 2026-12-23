@@ -986,3 +986,7 @@ impl NativeRunManager {
 #[cfg(test)]
 #[path = "../../tests/unit/native_runs_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/native_shutdown_relay_tests.rs"]
+mod shutdown_relay_tests;

@@ -138,5 +138,5 @@ pub fn tag_active_subagents(session: &mut Value, events: Option<Vec<Value>>) {
 }
 
 #[cfg(test)]
-#[path = "tests/units/session_activity_tests.rs"]
+#[path = "../tests/unit/session_activity_tests.rs"]
 mod tests;

@@ -1,6 +1,6 @@
 //! Every named constant this crate shares, one file per concept.
 
-pub use aidp_gateway_base::models::constants::*;
+pub use aidp_gateway_sessions::models::constants::*;
 
 pub mod automation_command;
 pub mod automation_runs;
@@ -12,13 +12,11 @@ pub mod flow_external;
 pub mod flow_inbox_context;
 pub mod flow_probes;
 pub mod gateway_stop;
-pub mod hosted_permission;
 pub mod legacy_archive;
 pub mod local_view;
 pub mod native_permissions;
 pub mod native_reject;
 pub mod native_shutdown;
-pub mod pixellab;
 pub mod plan_slots;
 pub mod plan_task_prompt;
 pub mod pr_detail_events;
@@ -28,23 +26,14 @@ pub mod pr_fix_messages;
 pub mod pr_fix_permissions;
 pub mod pr_fix_recipe;
 pub mod pr_status_keys;
-pub mod process;
 pub mod project_checkout;
 pub mod purge_loop;
-pub mod question_reply;
-pub mod rag_mcp;
 pub mod remote_sessions;
-pub mod routing;
 pub mod runtime_api;
-pub mod session_context;
-pub mod session_log;
-pub mod session_project;
-pub mod session_resume;
 pub mod slash_commands;
 pub mod slow_request;
 pub mod task_isolation;
 pub mod task_scope;
-pub mod ticket_cost;
 pub mod ticket_text;
 
 pub mod mcp_servers;
@@ -56,7 +45,6 @@ pub mod hermes_cron;
 pub mod hermes_home;
 pub mod launch_defaults;
 pub mod model_update;
-pub mod run_event;
 pub mod session_files;
 pub mod session_media;
 pub mod session_search;

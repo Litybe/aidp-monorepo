@@ -269,5 +269,5 @@ pub fn image_events(
 }
 
 #[cfg(test)]
-#[path = "tests/units/session_images_tests.rs"]
+#[path = "../tests/unit/session_images_tests.rs"]
 mod tests;
