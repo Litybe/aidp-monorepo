@@ -147,9 +147,10 @@ def git(project, *args):
 
 def checkout(project, source, ref):
     git(project, "fetch", "--quiet", source, ref)
-    git(project, "checkout", "--quiet", "--detach", "FETCH_HEAD")
+    # avant le checkout : un .meta cree par le run precedent et versionne depuis le ferait refuser
     git(project, "reset", "--hard", "--quiet")
     git(project, "clean", "-fd", "--quiet")  # pas -x : Library et paquets ignores restent
+    git(project, "checkout", "--quiet", "--detach", "FETCH_HEAD")
     return git(project, "rev-parse", "HEAD")
 
 
