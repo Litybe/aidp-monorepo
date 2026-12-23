@@ -11,6 +11,7 @@ const SPRITE_ATTRIBUTE: &str = "m_Sprite";
 const COLLIDER_ATTRIBUTES: [&str; 4] = ["m_Offset", "m_Size", "m_Enabled", "m_IsActive"];
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimSummary {
     pub path: String,
     pub guid: String,
@@ -25,6 +26,7 @@ pub struct AnimSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimFrame {
     pub time: f64,
     pub frame_index: usize,
@@ -38,6 +40,7 @@ pub struct AnimFrame {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimEvent {
     pub time: f64,
     pub function_name: String,
@@ -47,6 +50,7 @@ pub struct AnimEvent {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimFloatCurve {
     pub path: String,
     pub attribute: String,
@@ -55,6 +59,7 @@ pub struct AnimFloatCurve {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimDetail {
     pub path: String,
     pub guid: String,

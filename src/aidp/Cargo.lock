@@ -48,6 +48,7 @@ name = "aidp-api-types"
 version = "8.4.7"
 dependencies = [
  "aidp-api-types",
+ "aidp-testkit",
  "serde",
  "serde_json",
  "ts-rs",
@@ -347,6 +348,7 @@ dependencies = [
  "aidp-api-types",
  "aidp-core",
  "aidp-testkit",
+ "aidp-unity",
  "aidp-workspace-hack",
  "chrono",
  "png",
@@ -357,6 +359,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "ts-rs",
  "walkdir",
 ]
 

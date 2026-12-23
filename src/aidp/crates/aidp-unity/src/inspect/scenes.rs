@@ -26,6 +26,7 @@ static SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SortingLayer {
     pub name: String,
     pub unique_id: String,
@@ -33,6 +34,7 @@ pub struct SortingLayer {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TagManager {
     pub tags: Vec<String>,
     pub layers: Vec<String>,
@@ -41,6 +43,7 @@ pub struct TagManager {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SceneSummary {
     pub path: String,
     pub guid: String,
@@ -54,6 +57,7 @@ pub struct SceneSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LdtkLayerDef {
     pub identifier: String,
     #[serde(rename = "type")]
@@ -61,11 +65,14 @@ pub struct LdtkLayerDef {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LdtkEntityDef {
     pub identifier: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "LdtkLevel"))]
 pub struct LdtkLevelSummary {
     pub identifier: String,
     pub uid: i64,
@@ -80,6 +87,7 @@ pub struct LdtkLevelSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LdtkMap {
     pub path: String,
     pub size_bytes: u64,
@@ -93,6 +101,7 @@ pub struct LdtkMap {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScenesReport {
     pub tag_manager: TagManager,
     pub scenes: Vec<SceneSummary>,

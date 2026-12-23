@@ -8,6 +8,9 @@ description = "aidp Unity test runs (batchmode and editor bridge), NUnit results
 [lints]
 workspace = true
 
+[features]
+ts = ["dep:ts-rs"]
+
 [dependencies]
 tracing = { workspace = true }
 serde.workspace = true
@@ -18,10 +21,12 @@ serde_yaml.workspace = true
 walkdir.workspace = true
 png.workspace = true
 thiserror.workspace = true
+ts-rs = { version = "12", optional = true }
 aidp-core = { path = "../aidp-core" }
 aidp-api-types = { path = "../aidp-api-types" }
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
+aidp-unity = { path = ".", features = ["ts"] }
 tempfile.workspace = true
 aidp-testkit.workspace = true

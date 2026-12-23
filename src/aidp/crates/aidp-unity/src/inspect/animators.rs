@@ -1,3 +1,4 @@
+use super::kinds::{AnimatorIssueKind, AnimatorMode, AnimatorParamKind};
 use super::units::{
     file_id, guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of, vec3,
 };
@@ -11,6 +12,7 @@ const CONTROLLER_EXT: &str = ".controller";
 const NO_OBJECT: &str = "0";
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimatorSummary {
     pub path: String,
     pub guid: String,
@@ -25,22 +27,25 @@ pub struct AnimatorSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimatorParam {
     pub name: String,
-    pub kind: String,
+    pub kind: AnimatorParamKind,
     pub default_float: f64,
     pub default_int: i64,
     pub default_bool: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimatorCondition {
     pub parameter: String,
-    pub mode: String,
+    pub mode: AnimatorMode,
     pub threshold: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimatorTransition {
     pub file_id: String,
     pub src_state: Option<String>,
@@ -53,6 +58,7 @@ pub struct AnimatorTransition {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimatorState {
     pub file_id: String,
     pub name: String,
@@ -68,6 +74,7 @@ pub struct AnimatorState {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimatorLayer {
     pub name: String,
     pub default_state: Option<String>,
@@ -76,14 +83,16 @@ pub struct AnimatorLayer {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimatorIssue {
-    pub kind: String,
+    pub kind: AnimatorIssueKind,
     pub layer: String,
     pub state: Option<String>,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AnimatorDetail {
     pub path: String,
     pub guid: String,
@@ -91,28 +100,6 @@ pub struct AnimatorDetail {
     pub parameters: Vec<AnimatorParam>,
     pub layers: Vec<AnimatorLayer>,
     pub issues: Vec<AnimatorIssue>,
-}
-
-fn param_kind(code: i64) -> &'static str {
-    match code {
-        1 => "float",
-        3 => "int",
-        4 => "bool",
-        9 => "trigger",
-        _ => "unknown",
-    }
-}
-
-fn mode_name(code: i64) -> &'static str {
-    match code {
-        1 => "if",
-        2 => "if_not",
-        3 => "greater",
-        4 => "less",
-        6 => "equals",
-        7 => "not_equals",
-        _ => "unknown",
-    }
 }
 
 fn num(value: &Value, key: &str) -> f64 {
@@ -152,8 +139,9 @@ fn parameters(controller: &Value) -> Vec<AnimatorParam> {
                 .iter()
                 .map(|p| AnimatorParam {
                     name: p.get("m_Name").map(text_of).unwrap_or_default(),
-                    kind: param_kind(p.get("m_Type").and_then(Value::as_i64).unwrap_or(0))
-                        .to_string(),
+                    kind: AnimatorParamKind::from_code(
+                        p.get("m_Type").and_then(Value::as_i64).unwrap_or(0),
+                    ),
                     default_float: num(p, "m_DefaultFloat"),
                     default_int: p.get("m_DefaultInt").and_then(Value::as_i64).unwrap_or(0),
                     default_bool: flag_of(p, "m_DefaultBool"),
@@ -172,12 +160,11 @@ fn transition(id: &str, src: Option<&str>, body: &Value) -> AnimatorTransition {
                 .iter()
                 .map(|c| AnimatorCondition {
                     parameter: c.get("m_ConditionEvent").map(text_of).unwrap_or_default(),
-                    mode: mode_name(
+                    mode: AnimatorMode::from_code(
                         c.get("m_ConditionMode")
                             .and_then(Value::as_i64)
                             .unwrap_or(0),
-                    )
-                    .to_string(),
+                    ),
                     threshold: num(c, "m_EventTreshold"),
                 })
                 .collect()
@@ -294,9 +281,9 @@ fn find_issues(parameters: &[AnimatorParam], layers: &[AnimatorLayer]) -> Vec<An
     let known: HashSet<&str> = parameters.iter().map(|p| p.name.as_str()).collect();
     let mut issues = Vec::new();
     for layer in layers {
-        let mut add = |kind: &str, state: Option<&AnimatorState>, message: String| {
+        let mut add = |kind: AnimatorIssueKind, state: Option<&AnimatorState>, message: String| {
             issues.push(AnimatorIssue {
-                kind: kind.to_string(),
+                kind,
                 layer: layer.name.clone(),
                 state: state.map(|s| s.name.clone()),
                 message,
@@ -305,21 +292,21 @@ fn find_issues(parameters: &[AnimatorParam], layers: &[AnimatorLayer]) -> Vec<An
         for state in &layer.states {
             if state.is_orphan {
                 add(
-                    "orphan_state",
+                    AnimatorIssueKind::OrphanState,
                     Some(state),
                     "unreachable from the default state".into(),
                 );
             }
             if state.missing_motion {
                 add(
-                    "missing_motion",
+                    AnimatorIssueKind::MissingMotion,
                     Some(state),
                     "motion clip not found".into(),
                 );
             }
             if state.transitions.is_empty() && layer.states.len() > 1 {
                 add(
-                    "dead_end_state",
+                    AnimatorIssueKind::DeadEndState,
                     Some(state),
                     "no outgoing transition".into(),
                 );
@@ -331,7 +318,7 @@ fn find_issues(parameters: &[AnimatorParam], layers: &[AnimatorLayer]) -> Vec<An
                     .filter(|c| !known.contains(c.parameter.as_str()))
                 {
                     add(
-                        "unknown_param",
+                        AnimatorIssueKind::UnknownParam,
                         Some(state),
                         format!("condition on `{}`", c.parameter),
                     );
@@ -345,7 +332,7 @@ fn find_issues(parameters: &[AnimatorParam], layers: &[AnimatorLayer]) -> Vec<An
                 .filter(|c| !known.contains(c.parameter.as_str()))
             {
                 add(
-                    "unknown_param",
+                    AnimatorIssueKind::UnknownParam,
                     None,
                     format!("AnyState condition on `{}`", c.parameter),
                 );
@@ -410,7 +397,8 @@ pub fn list_animators_with_index(root: &Path, index: &ProjectIndex) -> Vec<Anima
         .filter(|a| !a.is_dir && a.path.ends_with(CONTROLLER_EXT))
         .filter_map(|asset| {
             let detail = load(root, index, &asset.path).ok()?;
-            let count = |kind: &str| detail.issues.iter().filter(|i| i.kind == kind).count();
+            let count =
+                |kind: AnimatorIssueKind| detail.issues.iter().filter(|i| i.kind == kind).count();
             Some(AnimatorSummary {
                 path: asset.path.clone(),
                 guid: asset.guid.clone(),
@@ -426,8 +414,8 @@ pub fn list_animators_with_index(root: &Path, index: &ProjectIndex) -> Vec<Anima
                             + l.states.iter().map(|s| s.transitions.len()).sum::<usize>()
                     })
                     .sum(),
-                orphan_state_count: count("orphan_state"),
-                missing_motion_count: count("missing_motion"),
+                orphan_state_count: count(AnimatorIssueKind::OrphanState),
+                missing_motion_count: count(AnimatorIssueKind::MissingMotion),
                 size_bytes: asset.size,
             })
         })

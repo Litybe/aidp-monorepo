@@ -54,6 +54,7 @@ static TIME_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// One scene of the Editor build settings.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct BuildSceneEntry {
     pub path: String,
     pub enabled: bool,
@@ -62,6 +63,7 @@ pub struct BuildSceneEntry {
 
 /// What a readable (YAML) `LastBuild.buildreport` says.
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LastBuildSummary {
     pub build_target: Option<String>,
     pub total_size_bytes: Option<u64>,
@@ -69,6 +71,7 @@ pub struct LastBuildSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CategoryWeight {
     pub category: String,
     pub count: usize,
@@ -77,6 +80,7 @@ pub struct CategoryWeight {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FolderWeight {
     pub path: String,
     pub count: usize,
@@ -85,6 +89,7 @@ pub struct FolderWeight {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct HeavyAsset {
     pub path: String,
     pub guid: String,
@@ -94,6 +99,7 @@ pub struct HeavyAsset {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct BuildReport {
     pub unity_version: Option<String>,
     pub build_scenes: Vec<BuildSceneEntry>,
@@ -109,8 +115,17 @@ pub struct BuildReport {
     pub top_assets: Vec<HeavyAsset>,
 }
 
+/// Answer of `GET /api/unity/build`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct BuildResponse {
+    pub report: BuildReport,
+    pub profiler_snapshots: Vec<ProfilerSnapshot>,
+}
+
 /// One manual or MCP profiler reading, stored in the daemon state dir.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProfilerSnapshot {
     pub timestamp: String,
     pub label: String,
