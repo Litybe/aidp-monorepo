@@ -1,6 +1,7 @@
 //! `GET /api/usage/provider-quotas`: the quota of every provider with a source, cached 60 s.
 //! A report that carries a subscription snapshot feeds the rate-limit snapshot the dispatcher routes on.
 
+use crate::models::constants::http_status::{STATUS_FORBIDDEN, STATUS_UNAUTHORIZED};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,8 +19,6 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const BASE_URL_ENV: &str = "ANTHROPIC_BASE_URL";
 const KEY_ENVS: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
 const USAGE_PATH: &str = "/v1/usage";
-const STATUS_UNAUTHORIZED: u16 = 401;
-const STATUS_FORBIDDEN: u16 = 403;
 const SUBSCRIPTION_STATUS: &str = "allowed";
 const PROVIDER_FLAG: &str = "--provider";
 const PROVIDER_FLAG_PREFIX: &str = "--provider=";

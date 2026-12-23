@@ -3,6 +3,7 @@
 //! Errors use the flat `{ "error", "code" }` shape with the codes `model_missing` and `model_stopped`.
 
 use crate::http::App;
+use crate::models::constants::http_status::{STATUS_ACCEPTED, STATUS_OK};
 use crate::models::constants::model_service::{
     CODE_BATCH_TOO_LARGE, CODE_MODEL_MISSING, CODE_MODEL_STOPPED, RELOAD_WAIT_SECS, SEGMENT_EMBED,
     SEGMENT_EMBED_PENDING, SEGMENT_MODEL, SEGMENT_START, SEGMENT_STOP,
@@ -20,8 +21,6 @@ use std::collections::HashMap;
 use tiny_http::Method;
 
 const MEMORY_SEGMENT: &str = "memory";
-const STATUS_OK: u16 = 200;
-const STATUS_ACCEPTED: u16 = 202;
 
 type Reply = (u16, Value);
 

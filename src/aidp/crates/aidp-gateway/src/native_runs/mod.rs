@@ -59,6 +59,7 @@ use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::usage_reader::NoUsage;
 use aidp_core::vault::Vault;
+use aidp_util::names::TEMPLATES_DIR;
 use exec_loop::{run_lock_key, RunExec};
 use state::{RunControl, RunStore};
 use std::collections::HashMap;
@@ -76,7 +77,6 @@ pub const EVENT_RUN_WAITING_GATE: &str = "run.waiting_gate";
 /// Bus event published when a run is done, failed or cancelled.
 pub const EVENT_RUN_ENDED: &str = "run.ended";
 
-const TEMPLATES_DIR: &str = "templates";
 const LOCAL_TEMPLATES_DIR: &str = ".aidp/pipeline/flow";
 const THREAD_PREFIX: &str = "native-run-";
 const THREAD_NAME: &str = "native-run";

@@ -3,13 +3,12 @@
 //! [`evaluate`] is pure: it judges plain facts. The IO helpers and [`probe`]
 //! gather those facts from the filesystem and the environment.
 
+pub use aidp_util::env::SKILL_ROOT_ENV;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// Program name looked up on `PATH`.
 pub const AIDP_PROGRAM_NAME: &str = "aidp";
-/// Environment variable naming the skill root that holds the Rust workspace.
-pub const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 /// Names the aidp sources, for a binary installed away from the workspace it was built in.
 pub const SOURCES_ENV: &str = "AIDP_SRC";
 

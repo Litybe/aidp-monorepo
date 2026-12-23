@@ -2,6 +2,8 @@
 //! request and returns `None` for any other path.
 
 use super::NativeRunManager;
+use crate::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
+use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::enums::ApiStatus;
 use crate::models::native_error_body::NativeErrorBody;
 use crate::models::native_run_accepted::NativeRunAccepted;
@@ -14,15 +16,12 @@ use serde_json::Value;
 use std::sync::Arc;
 use tiny_http::Method;
 
-const API_PREFIX: &str = "/api";
 const RUNS_SEGMENT: &str = "runs";
 const STAGES_SEGMENT: &str = "stages";
 const CANCEL_VERB: &str = "cancel";
 const RETRY_VERB: &str = "retry";
 const SKIP_VERB: &str = "skip";
 const APPROVE_VERB: &str = "approve";
-const STATUS_OK: u16 = 200;
-const STATUS_CREATED: u16 = 201;
 const MISSING_PROJECT: &str = "projectId is required";
 const MISSING_TEMPLATE: &str = "templateId is required";
 const INVALID_BODY: &str = "invalid run request";

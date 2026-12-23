@@ -151,7 +151,7 @@ fn catalog_routes_return_exact_not_found_conflict_and_bad_request_statuses() {
         handle(root(), &Method::Post, &templates_path, &body)
             .unwrap()
             .status,
-        HTTP_CREATED
+        STATUS_CREATED
     );
     assert_eq!(
         handle(root(), &Method::Post, &templates_path, &body)

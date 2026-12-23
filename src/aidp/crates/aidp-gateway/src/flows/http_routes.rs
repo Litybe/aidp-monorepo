@@ -4,6 +4,8 @@
 use super::{FlowEngine, FlowEngineError};
 use crate::models::constants::flow_external::AGENT_ID_PREFIX;
 use crate::models::constants::flow_manual::{BODY_PUBLISH, INVALID_PUBLISH};
+use crate::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
+pub use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::constants::ticket_flow::FIELD_COMMENT_ERROR;
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::FlowVerb;
@@ -17,8 +19,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tiny_http::Method;
 
-/// Path prefix of the gateway API.
-pub const API_PREFIX: &str = "/api";
 /// Collection segment of the flow routes.
 pub const FLOWS_SEGMENT: &str = "flows";
 /// Segment of the journal route.
@@ -65,9 +65,6 @@ const MISSING_TICKET: &str = "ticket is required";
 const MISSING_OK: &str = "ok must be a boolean";
 const MISSING_MANUAL: &str = "action or pipeline is required";
 const INVALID_WITH: &str = "with must be a JSON object";
-
-const STATUS_OK: u16 = 200;
-const STATUS_CREATED: u16 = 201;
 
 impl FlowReply {
     pub(crate) fn ok(body: Value) -> Self {

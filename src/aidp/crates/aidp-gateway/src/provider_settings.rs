@@ -1,6 +1,7 @@
 //! `/api/settings/providers`: the providers and the routing matrix of `~/.aidp/config.json`, read
 //! and replaced as one document. A write reloads the running daemon, so no restart is needed.
 
+use crate::models::constants::http_status::STATUS_OK;
 use std::net::IpAddr;
 
 use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
@@ -38,7 +39,6 @@ use crate::provider_settings_input::{
 use crate::sessions::SessionManager;
 use crate::sync::lock;
 
-const STATUS_OK: u16 = 200;
 const UNKNOWN_PROVIDER: &str = "unknown provider";
 const INVALID_PREVIEW: &str = "invalid route preview body";
 const INVALID_CONFIG: &str = "config.json holds providers or routing the daemon refuses";

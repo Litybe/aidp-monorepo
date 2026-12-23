@@ -4,6 +4,10 @@
 
 use crate::http::App;
 use crate::memory_ingest::{Enqueued, MemoryHub, ReindexJob};
+use crate::models::constants::http_status::{
+    STATUS_ACCEPTED, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_CREATED, STATUS_INTERNAL,
+    STATUS_NOT_FOUND, STATUS_OK,
+};
 use crate::models::enums::ApiStatus;
 use crate::unity_routes::resolve_project;
 use aidp_memory::agent_roles::parse_domains;
@@ -30,13 +34,6 @@ const QUERY_LEXICAL: &str = "lexical";
 const DOMAIN_SEPARATOR: char = ',';
 const FLAG_TRUE: [&str; 2] = ["1", "true"];
 const DEFAULT_BUDGET: usize = 1500;
-const STATUS_OK: u16 = 200;
-const STATUS_CREATED: u16 = 201;
-const STATUS_ACCEPTED: u16 = 202;
-const STATUS_BAD_REQUEST: u16 = 400;
-const STATUS_NOT_FOUND: u16 = 404;
-const STATUS_CONFLICT: u16 = 409;
-const STATUS_INTERNAL: u16 = 500;
 const TRIGGER_API: &str = "api";
 
 type Reply = (u16, Value);

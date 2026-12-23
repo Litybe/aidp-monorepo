@@ -243,12 +243,12 @@ fn dispatch(
             .map_err(|_| anyhow::anyhow!(INVALID_BODY))
     };
     let result = match (method, parts.as_slice()) {
-        (Method::Get, [TEMPLATES]) => reply(HTTP_OK, &catalog.templates()?),
-        (Method::Get, [TEMPLATES, id]) => reply(HTTP_OK, &catalog.template(id)?),
-        (Method::Get, [FLOWS]) => reply(HTTP_OK, &catalog.flows()?),
-        (Method::Get, [FLOWS, id]) => reply(HTTP_OK, &catalog.flow(id)?),
+        (Method::Get, [TEMPLATES]) => reply(STATUS_OK, &catalog.templates()?),
+        (Method::Get, [TEMPLATES, id]) => reply(STATUS_OK, &catalog.template(id)?),
+        (Method::Get, [FLOWS]) => reply(STATUS_OK, &catalog.flows()?),
+        (Method::Get, [FLOWS, id]) => reply(STATUS_OK, &catalog.flow(id)?),
         (Method::Post, [TEMPLATES, VALIDATE]) => {
-            reply(HTTP_OK, &validate_template(&document()?.content))
+            reply(STATUS_OK, &validate_template(&document()?.content))
         }
         (Method::Post, [TEMPLATES]) => {
             let request = document()?;
@@ -257,7 +257,7 @@ fn dispatch(
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!(ID_REQUIRED))?;
             reply(
-                HTTP_CREATED,
+                STATUS_CREATED,
                 &catalog.save_template(id, &request.content, true)?,
             )
         }
@@ -267,7 +267,7 @@ fn dispatch(
                 anyhow::ensure!(body_id == *id, ID_MISMATCH);
             }
             reply(
-                HTTP_OK,
+                STATUS_OK,
                 &catalog.save_template(id, &request.content, false)?,
             )
         }

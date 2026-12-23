@@ -2,11 +2,11 @@
 //! `aidp` binary without depending on the inherited PATH.
 
 use crate::session_error::SessionError;
+pub use aidp_util::env::AIDP_BIN_ENV;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const AIDP_BIN_ENV: &str = "AIDP_BIN";
 pub const PATH_ENV: &str = "PATH";
 
 /// Builds the `AIDP_BIN` and `PATH` pairs for a child session.

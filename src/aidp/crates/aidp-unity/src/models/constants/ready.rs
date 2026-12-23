@@ -1,5 +1,8 @@
 //! Editor readiness: heartbeat, compile bridge, git commands and the blocked reasons.
 
+pub use aidp_util::names::GIT_DIR;
+pub use aidp_util::programs::GIT_PROGRAM;
+
 pub const HEARTBEAT_FILE: [&str; 3] = [".aidp", "editor", "heartbeat.json"];
 pub const COMPILE_REQUESTS_DIR: [&str; 3] = [".aidp", "compile", "requests"];
 pub const COMPILE_RESULTS_DIR: [&str; 3] = [".aidp", "compile", "results"];
@@ -19,8 +22,6 @@ pub const MESSAGE_COMPILE_FAILED: &str = "compile gate failed or gave no result"
 pub const FLAG_PROJECT_PATH: &str = "-projectPath";
 pub const DETACHED_PROCESS_FLAGS: u32 = 0x0000_0208;
 
-pub const GIT_DIR: &str = ".git";
-pub const GIT_PROGRAM: &str = "git";
 pub const GIT_CHANGE_DIR: &str = "-C";
 pub const GIT_FETCH: [&str; 2] = ["fetch", "origin"];
 pub const GIT_REV_PARSE: [&str; 2] = ["rev-parse", "HEAD"];
