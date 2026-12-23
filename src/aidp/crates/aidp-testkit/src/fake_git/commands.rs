@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::merge;
 use super::state::{
-    key, matches_paths, scan, write_files, Context, Files, Head, Repo, State, Tree,
+    ignored, key, matches_paths, scan, write_files, Context, Files, Head, Repo, State, Tree,
 };
 use crate::models::constants::fake_git::*;
 
@@ -104,6 +104,7 @@ impl State {
         match command.as_str() {
             CMD_CONFIG | CMD_MAINTENANCE => ok(""),
             CMD_REMOTE => self.remote(&call),
+            CMD_CHECK_REF_FORMAT => check_ref_format(&call),
             other => match self.locate(&call.cwd) {
                 None => fail(EXIT_FATAL, NOT_A_REPOSITORY),
                 Some(context) => self.dispatch(other, &call, &context),
@@ -130,6 +131,14 @@ impl State {
             CMD_CHECKOUT => self.checkout(call, context),
             CMD_ADD => self.add(call, context),
             CMD_REMOVE => self.remove_from_index(call, context),
+            CMD_LS_FILES => self.ls_files(call, context),
+            CMD_LS_TREE => self.ls_tree(call, context),
+            CMD_READ_TREE => self.read_tree(call, context),
+            CMD_WRITE_TREE => self.write_tree(context),
+            CMD_COMMIT_TREE => self.commit_tree(call, context),
+            CMD_UPDATE_REF => self.update_ref(call, context),
+            CMD_FOR_EACH_REF => self.for_each_ref(call, context),
+            CMD_RESTORE => self.restore(call, context),
             CMD_COMMIT => self.commit(call, context),
             CMD_MERGE => self.merge_command(call, context),
             CMD_PUSH => self.push(call, context),
@@ -178,6 +187,26 @@ impl State {
                 ok("false\n")
             };
         }
+        if call.has(FLAG_GIT_DIR) && call.has(FLAG_COMMON_DIR) {
+            let common = context.repo.join(GIT_MARKER);
+            let git_dir = match &context.tree {
+                Some(tree) if key(tree) != key(&context.repo) => {
+                    let name = tree
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("worktree");
+                    common.join("worktrees").join(name)
+                }
+                _ => common.clone(),
+            };
+            let mut out = format!("{}\n{}\n", git_dir.display(), common.display());
+            if call.has(FLAG_TOPLEVEL) {
+                if let Some(tree) = &context.tree {
+                    out.push_str(&format!("{}\n", tree.display()));
+                }
+            }
+            return ok(out);
+        }
         if call.has(FLAG_TOPLEVEL) {
             return match &context.tree {
                 Some(path) => ok(format!("{}\n", path.display())),
@@ -206,7 +235,8 @@ impl State {
         let Some(tree) = &context.tree else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
-        let mut entries = self.status_lines(tree, &call.paths(), call.has(FLAG_UNTRACKED_ALL));
+        let all = call.has(FLAG_UNTRACKED_ALL) || call.has(FLAG_UNTRACKED_ALL_SHORT);
+        let mut entries = self.status_lines(tree, &call.paths(), all);
         if call.has(FLAG_UNTRACKED_NONE) {
             entries.retain(|entry| !entry.starts_with(STATUS_UNTRACKED));
         }
@@ -253,6 +283,10 @@ impl State {
         let resolve = |spec: &str| self.resolve(context, spec).map(|id| self.files_of(&id));
         let (left, right) = match (revisions.first(), revisions.get(1)) {
             (Some(first), Some(second)) => (resolve(first), resolve(second)),
+            (Some(first), None) if call.has(FLAG_CACHED) => {
+                let tree = context.tree.as_ref().and_then(|path| self.trees.get(path));
+                (resolve(first), tree.map(|tree| tree.index.clone()))
+            }
             (Some(first), None) => {
                 let disk = context.tree.as_ref().map(|path| {
                     let tracked = self.trees.get(path).map(|tree| tree.index.clone());
@@ -273,6 +307,19 @@ impl State {
                 bytes.map(|bytes| String::from_utf8_lossy(bytes).replace("\r\n", "\n"))
             };
             changed.retain(|path| text(left.get(path)) != text(right.get(path)));
+        }
+        if call.has(FLAG_QUIET) {
+            return if changed.is_empty() {
+                ok("")
+            } else {
+                fail(EXIT_FAILED, "")
+            };
+        }
+        if call.has(FLAG_BINARY) {
+            return ok(changed
+                .iter()
+                .map(|path| file_patch(path, left.get(path), right.get(path)))
+                .collect::<String>());
         }
         if call.has(FLAG_NAME_ONLY) {
             if call.has(FLAG_NUL) {
@@ -302,19 +349,228 @@ impl State {
         if call.has(FLAG_STAT) {
             return lines(changed.into_iter().map(|path| {
                 let (added, removed) = line_delta(left.get(&path), right.get(&path));
-                format!(" {path} | {}", added + removed)
+                format!(
+                    " {path} | {} {}{}",
+                    added + removed,
+                    "+".repeat(added),
+                    "-".repeat(removed)
+                )
             }));
         }
-        fail(
-            EXIT_FATAL,
-            format!("{UNSUPPORTED}: {}", call.args.join(" ")),
+        ok(changed
+            .iter()
+            .map(|path| file_patch(path, left.get(path), right.get(path)))
+            .collect::<String>())
+    }
+
+    /// Runs `args` against the index stored under `file` instead of the worktree's own.
+    pub fn run_with_index(&mut self, cwd: &Path, args: &[String], file: &str) -> Reply {
+        let Some(tree) = self.locate(cwd).and_then(|context| context.tree) else {
+            return fail(EXIT_FATAL, NOT_A_REPOSITORY);
+        };
+        let alternate = self.alternates.remove(file).unwrap_or_default();
+        let real = self
+            .trees
+            .get_mut(&tree)
+            .map(|found| std::mem::replace(&mut found.index, alternate));
+        let reply = self.run(cwd, args);
+        if let (Some(found), Some(real)) = (self.trees.get_mut(&tree), real) {
+            let written = std::mem::replace(&mut found.index, real);
+            self.alternates.insert(file.to_string(), written);
+        }
+        reply
+    }
+
+    fn ls_files(&self, call: &Call<'_>, context: &Context) -> Reply {
+        let Some((root, tree)) = context
+            .tree
+            .as_ref()
+            .and_then(|path| Some((path, self.trees.get(path)?)))
+        else {
+            return fail(EXIT_FATAL, NOT_A_REPOSITORY);
+        };
+        let others = call.has(FLAG_OTHERS) || call.has(FLAG_OTHERS_SHORT);
+        let cached = call.has(FLAG_CACHED) || !others;
+        let filters = call.paths();
+        let mut names = std::collections::BTreeSet::new();
+        if cached {
+            names.extend(tree.index.keys().cloned());
+        }
+        if others {
+            names.extend(
+                scan(root)
+                    .into_keys()
+                    .filter(|name| !tree.index.contains_key(name) && !ignored(root, name)),
+            );
+        }
+        let end = if call.has(FLAG_NUL) { ' ' } else { '
+' };
+        ok(names
+            .iter()
+            .filter(|name| matches_paths(name, &filters))
+            .map(|name| format!("{name}{end}"))
+            .collect::<String>())
+    }
+
+    fn ls_tree(&self, call: &Call<'_>, context: &Context) -> Reply {
+        let Some(id) = call
+            .positional()
+            .first()
+            .and_then(|spec| self.resolve(context, spec))
+        else {
+            return fail(EXIT_FATAL, UNKNOWN_REVISION);
+        };
+        let end = if call.has(FLAG_NUL) { ' ' } else { '
+' };
+        ok(self
+            .files_of(&id)
+            .keys()
+            .map(|name| format!("{name}{end}"))
+            .collect::<String>())
+    }
+
+    fn read_tree(&mut self, call: &Call<'_>, context: &Context) -> Reply {
+        let Some(id) = call
+            .positional()
+            .first()
+            .and_then(|spec| self.resolve(context, spec))
+        else {
+            return fail(EXIT_FATAL, UNKNOWN_REVISION);
+        };
+        let files = self.files_of(&id);
+        match context
+            .tree
+            .as_ref()
+            .and_then(|path| self.trees.get_mut(path))
+        {
+            Some(tree) => {
+                tree.index = files;
+                ok("")
+            }
+            None => fail(EXIT_FATAL, NOT_A_REPOSITORY),
+        }
+    }
+
+    fn write_tree(&mut self, context: &Context) -> Reply {
+        let Some(index) = context
+            .tree
+            .as_ref()
+            .and_then(|path| self.trees.get(path))
+            .map(|tree| tree.index.clone())
+        else {
+            return fail(EXIT_FATAL, NOT_A_REPOSITORY);
+        };
+        ok(format!("{}
+", self.make_commit(Vec::new(), "tree", index)))
+    }
+
+    fn commit_tree(&mut self, call: &Call<'_>, context: &Context) -> Reply {
+        let Some(tree) = call.args.get(1).and_then(|spec| self.resolve(context, spec)) else {
+            return fail(EXIT_FATAL, UNKNOWN_REVISION);
+        };
+        let parents = call
+            .after(FLAG_PARENT)
+            .and_then(|spec| self.resolve(context, spec))
+            .into_iter()
+            .collect();
+        let message = call.after(FLAG_MESSAGE).unwrap_or_default();
+        let files = self.files_of(&tree);
+        ok(format!("{}
+", self.make_commit(parents, message, files)))
+    }
+
+    fn update_ref(&mut self, call: &Call<'_>, context: &Context) -> Reply {
+        let positional = call.positional();
+        let Some(name) = positional.first().map(|name| name.to_string()) else {
+            return fail(EXIT_FATAL, UNSUPPORTED);
+        };
+        let target = positional
+            .get(1)
+            .and_then(|spec| self.resolve(context, spec));
+        let delete = call.has(FLAG_DELETE);
+        let Some(repo) = self.repos.get_mut(&context.repo) else {
+            return fail(EXIT_FATAL, NOT_A_REPOSITORY);
+        };
+        match target {
+            _ if delete => {
+                repo.refs.remove(&name);
+                ok("")
+            }
+            Some(id) => {
+                repo.refs.insert(name, id);
+                ok("")
+            }
+            None => fail(EXIT_FATAL, UNKNOWN_REVISION),
+        }
+    }
+
+    fn for_each_ref(&self, call: &Call<'_>, context: &Context) -> Reply {
+        let format = call
+            .args
+            .iter()
+            .find_map(|arg| arg.strip_prefix(FORMAT_PREFIX))
+            .unwrap_or(DEFAULT_REF_FORMAT);
+        let patterns = call.positional();
+        let Some(repo) = self.repos.get(&context.repo) else {
+            return fail(EXIT_FATAL, NOT_A_REPOSITORY);
+        };
+        lines(
+            repo.refs
+                .iter()
+                .filter(|(name, _)| {
+                    patterns.is_empty()
+                        || patterns.iter().any(|pattern| {
+                            let pattern = pattern.trim_end_matches('/');
+                            name.as_str() == pattern || name.starts_with(&format!("{pattern}/"))
+                        })
+                })
+                .map(|(name, id)| {
+                    let subject = self
+                        .commits
+                        .get(id)
+                        .and_then(|commit| commit.message.lines().next())
+                        .unwrap_or_default();
+                    let short = name
+                        .strip_prefix(HEADS_PREFIX)
+                        .or_else(|| name.strip_prefix(REMOTES_PREFIX))
+                        .unwrap_or(name);
+                    format
+                        .replace("%(refname:short)", short)
+                        .replace("%(refname)", name)
+                        .replace("%(objectname)", id)
+                        .replace("%(creatordate:iso-strict)", COMMIT_TIMESTAMP)
+                        .replace("%(contents:subject)", subject)
+                        .replace("%09", "	")
+                }),
         )
+    }
+
+    /// `restore --source=<sha> --staged --worktree -- .`: index and tracked files become the source.
+    fn restore(&mut self, call: &Call<'_>, context: &Context) -> Reply {
+        let source = call
+            .args
+            .iter()
+            .find_map(|arg| arg.strip_prefix(SOURCE_PREFIX))
+            .and_then(|spec| self.resolve(context, spec));
+        let (Some(id), Some(tree)) = (source, context.tree.clone()) else {
+            return fail(EXIT_FATAL, UNKNOWN_REVISION);
+        };
+        let files = self.files_of(&id);
+        self.checkout_files(&tree, &files);
+        ok("")
     }
 
     fn cat_file(&self, call: &Call<'_>, context: &Context) -> Reply {
         let Some(spec) = call.positional().last().copied() else {
             return fail(EXIT_FATAL, UNSUPPORTED);
         };
+        if call.has(FLAG_EXISTS) && !spec.contains(REVISION_PATH_SEPARATOR) {
+            let revision = spec.strip_suffix(COMMIT_PEEL_SUFFIX).unwrap_or(spec);
+            return match self.resolve(context, revision) {
+                Some(_) => ok(""),
+                None => fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {spec}")),
+            };
+        }
         match self.blob(context, spec) {
             None => fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {spec}")),
             Some(bytes) if call.has(FLAG_SIZE) => ok(format!("{}\n", bytes.len())),
@@ -370,6 +626,8 @@ impl State {
                     "%s",
                     self.commits[&id].message.lines().next().unwrap_or_default(),
                 )
+                .replace("%n", "
+")
                 .replace("%cI", COMMIT_TIMESTAMP)
                 .replace("%aI", COMMIT_TIMESTAMP)
                 .replace(FIELD_SEPARATOR_TOKEN, FIELD_SEPARATOR)
@@ -492,7 +750,7 @@ impl State {
             Some(SUB_ADD) => self.worktree_add(call, context),
             Some(SUB_REMOVE) => self.worktree_remove(call, context),
             Some(SUB_PRUNE) => {
-                self.trees.retain(|path, _| path.exists());
+                self.trees.retain(|path, _| path.join(GIT_MARKER).exists());
                 ok("")
             }
             _ => fail(
@@ -548,6 +806,7 @@ impl State {
                 repo.refs.insert(reference, commit.clone());
                 Head::Branch(name.clone())
             }
+            None if self.has_branch(&context.repo, start) => Head::Branch(start.to_string()),
             None => Head::Detached(commit.clone()),
         };
         let target = Path::new(path);
@@ -623,6 +882,27 @@ impl State {
 
     fn branch(&mut self, call: &Call<'_>, context: &Context) -> Reply {
         let positional = call.positional();
+        if call.has(FLAG_DELETE_FORCE) || call.has(FLAG_DELETE) {
+            let reference = format!(
+                "{HEADS_PREFIX}{}",
+                positional.first().copied().unwrap_or_default()
+            );
+            let removed = self
+                .repos
+                .get_mut(&context.repo)
+                .and_then(|repo| repo.refs.remove(&reference));
+            return match removed {
+                Some(_) => ok(""),
+                None => fail(EXIT_FAILED, format!("{UNKNOWN_REVISION} {reference}")),
+            };
+        }
+        if call.has(FLAG_SHOW_CURRENT) {
+            let head = context.tree.as_ref().and_then(|path| self.trees.get(path));
+            return lines(head.and_then(|tree| match &tree.head {
+                Head::Branch(name) => Some(name.clone()),
+                Head::Detached(_) => None,
+            }));
+        }
         if call.has(FLAG_LIST) || positional.is_empty() {
             let current = context
                 .tree
@@ -636,6 +916,7 @@ impl State {
                 repo.refs
                     .keys()
                     .filter_map(|name| name.strip_prefix(HEADS_PREFIX))
+                    .filter(|name| positional.first().is_none_or(|wanted| wanted == name))
                     .map(|name| {
                         let marker = if current.as_deref() == Some(name) {
                             "*"
@@ -662,6 +943,13 @@ impl State {
         }
         repo.refs.insert(reference, commit);
         ok("")
+    }
+
+    fn has_branch(&self, repo: &Path, name: &str) -> bool {
+        let reference = format!("{HEADS_PREFIX}{name}");
+        self.repos
+            .get(repo)
+            .is_some_and(|repo| repo.refs.contains_key(&reference))
     }
 
     fn move_head(&mut self, tree_path: &Path, commit: &str) {
@@ -807,10 +1095,11 @@ impl State {
         if filters.is_empty() {
             filters = call.positional().into_iter().map(str::to_string).collect();
         }
-        let disk = scan(&tree_path);
+        let mut disk = scan(&tree_path);
         let Some(tree) = self.trees.get_mut(&tree_path) else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
+        disk.retain(|name, _| tree.index.contains_key(name) || !ignored(&tree_path, name));
         tree.index
             .retain(|path, _| !matches_paths(path, &filters) || disk.contains_key(path));
         for (path, bytes) in disk
@@ -1029,6 +1318,53 @@ impl State {
             },
         );
     }
+}
+
+/// `check-ref-format --branch <name>`: the names git refuses, in short.
+fn check_ref_format(call: &Call<'_>) -> Reply {
+    let name = call.positional().last().copied().unwrap_or_default();
+    let refused = name.is_empty()
+        || name.starts_with(['-', '/', '.'])
+        || name.ends_with(['/', '.'])
+        || name.contains("..")
+        || name.contains("//")
+        || name.ends_with(".lock")
+        || name.contains([' ', '~', '^', ':', '?', '*', '[', '\']);
+    if refused {
+        fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {name}"))
+    } else {
+        ok(format!("{name}
+"))
+    }
+}
+
+/// One whole-file hunk of the change of `path`, in the form `apply` reads back.
+fn file_patch(path: &str, before: Option<&Vec<u8>>, after: Option<&Vec<u8>>) -> String {
+    let name = |side: Option<&Vec<u8>>, prefix: &str| match side {
+        Some(_) => format!("{prefix}{path}"),
+        None => NO_PATCH_FILE.to_string(),
+    };
+    let body = |side: Option<&Vec<u8>>, marker: &str| {
+        side.map(|bytes| {
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .map(|line| format!("{marker}{line}\n"))
+                .collect::<String>()
+        })
+        .unwrap_or_default()
+    };
+    let count = |side: Option<&Vec<u8>>| {
+        side.map_or(0, |bytes| String::from_utf8_lossy(bytes).lines().count())
+    };
+    format!(
+        "{PATCH_OLD_PREFIX}{}\n{PATCH_NEW_PREFIX}{}\n{PATCH_HUNK_PREFIX}-1,{} +1,{} @@\n{}{}",
+        name(before, DIFF_PATH_LEFT),
+        name(after, DIFF_PATH_RIGHT),
+        count(before),
+        count(after),
+        body(before, PATCH_REMOVED),
+        body(after, PATCH_ADDED),
+    )
 }
 
 fn line_delta(left: Option<&Vec<u8>>, right: Option<&Vec<u8>>) -> (usize, usize) {

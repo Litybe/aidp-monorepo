@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use crate::doctor_flow::{
-    world_full, world_on_real_git, Investigation, World, KEY, MALFORMED_REPLY,
+    world_full, Investigation, World, KEY, MALFORMED_REPLY,
 };
 use aidp_flows::FlowStatus;
 use aidp_gateway::models::enums::{DoctorAction, DoctorIncidentStatus, DoctorTrigger};
@@ -79,14 +79,6 @@ fn capped_world(tag: &str, diagnosis: Value) -> World {
     escalate(world)
 }
 
-fn capped_world_on_real_git(tag: &str, diagnosis: Value) -> World {
-    escalate(world_on_real_git(
-        tag,
-        Investigation::Diagnosis(diagnosis),
-        0,
-    ))
-}
-
 fn escalate(world: World) -> World {
     broken_branch(&world);
     world.start_def(KEY, CAPPED);
@@ -128,12 +120,6 @@ fn gh_227_the_scene_is_restored_the_test_rerun_and_the_cap_rearmed() {
     let world = capped_world("converge-gh227", restore_diagnosis());
     gh_227_restores_the_scene(&world);
     assert!(world.git.as_ref().unwrap().unsupported().is_empty());
-}
-
-#[test]
-fn gh_227_the_scene_is_restored_the_test_rerun_and_the_cap_rearmed_on_real_git() {
-    let world = capped_world_on_real_git("converge-gh227-real", restore_diagnosis());
-    gh_227_restores_the_scene(&world);
 }
 
 fn gh_227_restores_the_scene(world: &World) {

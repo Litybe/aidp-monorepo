@@ -1,29 +1,14 @@
-//! The spawn, run, fail and stop lifecycle of the remote-control servers against fake programs.
+//! The spawn, run, fail and stop lifecycle of the remote-control servers against scripted children.
 
 use super::*;
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use std::io::Cursor;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const URL: &str = "https://claude.ai/code/session_abc";
 const WAIT: Duration = Duration::from_secs(10);
-
-#[cfg(windows)]
-mod shell {
-    pub const PROGRAM: &str = "cmd";
-    pub const FLAG: &str = "/C";
-    pub const PAUSE: &str = "ping -n 31 127.0.0.1 >nul";
-    pub const FAIL: &str = "echo boom 1>&2 & exit 3";
-    pub const AND: &str = " & ";
-}
-
-#[cfg(not(windows))]
-mod shell {
-    pub const PROGRAM: &str = "sh";
-    pub const FLAG: &str = "-c";
-    pub const PAUSE: &str = "sleep 30";
-    pub const FAIL: &str = "echo boom >&2; exit 3";
-    pub const AND: &str = "; ";
-}
 
 fn project() -> Project {
     Project {
@@ -35,10 +20,110 @@ fn project() -> Project {
     }
 }
 
-struct ScriptProvider {
-    program: &'static str,
-    script: &'static str,
+struct ScriptedChild {
+    stdout: Option<Box<dyn Read + Send>>,
+    stderr: Option<Box<dyn Read + Send>>,
+    hold_open: bool,
+    killed: AtomicBool,
+    code: i32,
 }
+
+impl SpawnedChild for ScriptedChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stdout.take()
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stderr.take()
+    }
+
+    fn id(&self) -> Option<u32> {
+        None
+    }
+
+    fn wait(&mut self) -> std::io::Result<i32> {
+        while self.hold_open && !self.killed.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(self.code)
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        if self.hold_open && !self.killed.load(Ordering::SeqCst) {
+            Ok(None)
+        } else {
+            Ok(Some(self.code))
+        }
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        self.killed.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+struct ScriptedBehavior {
+    stdout: String,
+    stderr: String,
+    code: i32,
+    hold_open: bool,
+    spawn_error: Option<&'static str>,
+}
+
+impl Default for ScriptedBehavior {
+    fn default() -> Self {
+        Self {
+            stdout: String::new(),
+            stderr: String::new(),
+            code: 0,
+            hold_open: false,
+            spawn_error: None,
+        }
+    }
+}
+
+struct ScriptedRunner {
+    behavior: ScriptedBehavior,
+    calls: Mutex<Vec<(String, Vec<String>)>>,
+}
+
+impl ScriptedRunner {
+    fn new(behavior: ScriptedBehavior) -> Arc<Self> {
+        Arc::new(Self {
+            behavior,
+            calls: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn calls(&self) -> Vec<(String, Vec<String>)> {
+        lock(&self.calls).clone()
+    }
+}
+
+impl ProcessRunner for ScriptedRunner {
+    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "remote test runner only spawns",
+        ))
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        lock(&self.calls).push((spec.program.clone(), spec.args.clone()));
+        if let Some(message) = self.behavior.spawn_error {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, message));
+        }
+        Ok(Box::new(ScriptedChild {
+            stdout: Some(Box::new(Cursor::new(self.behavior.stdout.clone().into_bytes()))),
+            stderr: Some(Box::new(Cursor::new(self.behavior.stderr.clone().into_bytes()))),
+            hold_open: self.behavior.hold_open,
+            killed: AtomicBool::new(false),
+            code: self.behavior.code,
+        }))
+    }
+}
+
+struct ScriptProvider;
 
 impl AgentProvider for ScriptProvider {
     fn id(&self) -> &str {
@@ -49,9 +134,9 @@ impl AgentProvider for ScriptProvider {
         aidp_agents::Capabilities::default()
     }
 
-    fn remote_control_command(&self, _name: &str, _work_dir: &str) -> Result<Command, AgentError> {
-        let mut command = Command::new(self.program);
-        command.args([shell::FLAG, self.script]);
+    fn remote_control_command(&self, name: &str, _work_dir: &str) -> Result<Command, AgentError> {
+        let mut command = Command::new("scripted-agent");
+        command.args(["--name", name]);
         Ok(command)
     }
 
@@ -85,15 +170,11 @@ impl std::ops::Deref for Manager {
     }
 }
 
-fn manager_running(program: &'static str, script: &'static str) -> Manager {
+fn manager_with(behavior: ScriptedBehavior) -> Manager {
     Manager {
-        sessions: RemoteSessions::default(),
-        provider: Arc::new(ScriptProvider { program, script }),
+        sessions: RemoteSessions::with_runner(ScriptedRunner::new(behavior)),
+        provider: Arc::new(ScriptProvider),
     }
-}
-
-fn manager(script: &'static str) -> Manager {
-    manager_running(shell::PROGRAM, script)
 }
 
 fn wait_for(manager: &RemoteSessions, done: impl Fn(&RemoteSession) -> bool) -> RemoteSession {
@@ -109,9 +190,12 @@ fn wait_for(manager: &RemoteSessions, done: impl Fn(&RemoteSession) -> bool) -> 
 
 #[test]
 fn url_flips_starting_to_running_then_stop_removes_it() {
-    let manager = manager(Box::leak(
-        format!("echo {URL}{}{}", shell::AND, shell::PAUSE).into_boxed_str(),
-    ));
+    let manager = manager_with(ScriptedBehavior {
+        stdout: format!("{URL}
+"),
+        hold_open: true,
+        ..ScriptedBehavior::default()
+    });
     let created = manager.start(None);
     assert_eq!(created.name, "game");
     let running = wait_for(&manager, |s| s.status == RemoteSessionStatus::Running);
@@ -123,13 +207,22 @@ fn url_flips_starting_to_running_then_stop_removes_it() {
 
 #[test]
 fn clean_exit_is_exited_and_nonzero_is_failed_with_output() {
-    let exited = manager("echo hi");
+    let exited = manager_with(ScriptedBehavior {
+        stdout: "hi
+".into(),
+        ..ScriptedBehavior::default()
+    });
     exited.start(Some("custom"));
     let done = wait_for(&exited, |s| s.status == RemoteSessionStatus::Exited);
     assert_eq!(done.name, "custom");
     assert!(done.ended_at.is_some());
 
-    let failed = manager(shell::FAIL);
+    let failed = manager_with(ScriptedBehavior {
+        stderr: "boom
+".into(),
+        code: 3,
+        ..ScriptedBehavior::default()
+    });
     failed.start(None);
     let done = wait_for(&failed, |s| s.status == RemoteSessionStatus::Failed);
     assert_eq!(done.error.as_deref(), Some("boom"));
@@ -137,7 +230,10 @@ fn clean_exit_is_exited_and_nonzero_is_failed_with_output() {
 
 #[test]
 fn spawn_error_is_a_failed_session() {
-    let manager = manager_running("/nonexistent/claude", "");
+    let manager = manager_with(ScriptedBehavior {
+        spawn_error: Some("not found"),
+        ..ScriptedBehavior::default()
+    });
     let session = manager.start(None);
     assert_eq!(session.status, RemoteSessionStatus::Failed);
     assert!(session
@@ -149,7 +245,10 @@ fn spawn_error_is_a_failed_session() {
 
 #[test]
 fn list_is_newest_first() {
-    let manager = manager(shell::PAUSE);
+    let manager = manager_with(ScriptedBehavior {
+        hold_open: true,
+        ..ScriptedBehavior::default()
+    });
     let first = manager.start(None);
     let second = manager.start(None);
     let ids: Vec<String> = manager.list().into_iter().map(|s| s.id).collect();
@@ -159,19 +258,23 @@ fn list_is_newest_first() {
 
 #[test]
 fn it_production_spawns_claude_remote_control_with_the_name() {
-    let workspace = aidp_testkit::TempWorkspace::new("remote-production");
-    let shim = aidp_testkit::ProcShim::new("claude", &workspace);
-    shim.set_stdout(&format!("{URL}\n"));
     let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
+    let runner = ScriptedRunner::new(ScriptedBehavior {
+        stdout: format!("{URL}
+"),
+        ..ScriptedBehavior::default()
+    });
     let provider = crate::builtin_providers::builtin_providers(
-        crate::builtin_providers::production_runner(),
+        runner.clone(),
         &aidp_agents::ProvidersConfig::default(),
     )["claude"]
         .clone();
-    let manager = RemoteSessions::default();
+    let manager = RemoteSessions::with_runner(runner.clone());
     manager.start(&provider, &project(), Some("named"));
     let done = wait_for(&manager, |s| s.status == RemoteSessionStatus::Exited);
     assert_eq!(done.url.as_deref(), Some(URL));
     assert_eq!(done.name, "named");
-    assert_eq!(shim.argv(), ["remote-control", "--name", "named"]);
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].1, ["remote-control", "--name", "named"]);
 }

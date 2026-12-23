@@ -10,6 +10,7 @@ use aidp_agents::{
     AgentProvider, ProviderEntry, ProviderQuota, ProviderRunner, ProvidersConfig, QuotaReport,
     QuotaUsage,
 };
+use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
 
 use crate::builtin_providers::{builtin_providers, production_runner};
@@ -77,9 +78,44 @@ fn distinct_sources<'a>(
     .collect()
 }
 
+static QUOTA_RUNNER: std::sync::OnceLock<Mutex<Option<Arc<dyn ProcessRunner>>>> =
+    std::sync::OnceLock::new();
+
+/// Restores the previous quota runner override on drop.
+pub struct RunnerGuard {
+    previous: Option<Arc<dyn ProcessRunner>>,
+}
+
+impl Drop for RunnerGuard {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = QUOTA_RUNNER.get_or_init(|| Mutex::new(None)).lock() {
+            *slot = self.previous.take();
+        }
+    }
+}
+
+/// Installs `runner` for quota probes in this process until the guard drops.
+pub fn install_runner(runner: Arc<dyn ProcessRunner>) -> RunnerGuard {
+    let previous = QUOTA_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.replace(runner));
+    RunnerGuard { previous }
+}
+
+fn quota_runner() -> Arc<dyn ProcessRunner> {
+    QUOTA_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .unwrap_or_else(production_runner)
+}
+
 /// The quota entries of every configured provider that has a source, queried concurrently.
 pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
-    let all = builtin_providers(production_runner(), config);
+    let all = builtin_providers(quota_runner(), config);
     let providers: Vec<_> = distinct_sources(config, all.keys())
         .into_iter()
         .filter_map(|id| all.get_key_value(id))

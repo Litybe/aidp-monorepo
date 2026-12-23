@@ -1,8 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
-use aidp_core::process_runner::OsProcessRunner;
+use aidp_testkit::FakeGit;
 
 use crate::worktrees::{
     ensure, ensure_scratch, existing_for_branch, modified_count, release_scratch, remove,
@@ -14,29 +13,17 @@ const REPO: &str = "repo";
 const SCRATCH: &str = "idea";
 const SHA_PREFIX_LEN: usize = 12;
 
-fn git_available() -> bool {
-    Command::new("git").arg("--version").output().is_ok()
-}
-
-fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
 struct Fixture {
     _root: tempfile::TempDir,
+    git: FakeGit,
     project: PathBuf,
     vault: PathBuf,
+}
+
+impl Fixture {
+    fn fx.run_git(&self, dir: &Path, args: &[&str]) -> String {
+        self.git.run(dir, args).unwrap()
+    }
 }
 
 fn fixture() -> Fixture {
@@ -47,21 +34,11 @@ fn fixture() -> Fixture {
     for dir in [&origin, &project, &vault] {
         std::fs::create_dir_all(dir).unwrap();
     }
-    run_git(&origin, &["init", "--bare", "--initial-branch=master"]);
-    run_git(&project, &["init", "--initial-branch=master"]);
-    run_git(&project, &["config", "user.email", "t@example.com"]);
-    run_git(&project, &["config", "user.name", "t"]);
-    run_git(&project, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(project.join("a.txt"), "a").unwrap();
-    run_git(&project, &["add", "."]);
-    run_git(&project, &["commit", "-m", "init"]);
-    run_git(
-        &project,
-        &["remote", "add", "origin", origin.to_str().unwrap()],
-    );
-    run_git(&project, &["push", "origin", "master"]);
+    let git = FakeGit::new();
+    git.seed(&project, Some(&origin), "master", &[("a.txt", "a")]);
     Fixture {
         _root: root,
+        git,
         project,
         vault,
     }
@@ -71,42 +48,30 @@ fn no_sleep(_: Duration) {}
 
 #[test]
 fn it_first_launch_creates_then_relaunch_reuses() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let first = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    let first = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
     assert!(!first.reused);
     assert!(first.workspace.path.join("a.txt").is_file());
     assert_eq!(
-        run_git(&first.workspace.path, &["branch", "--show-current"]),
+        fx.run_git(&first.workspace.path, &["branch", "--show-current"]),
         "feat/LOC-1"
     );
-    let second = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    let second = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
     assert!(second.reused);
-    let found = existing_for_branch(&OsProcessRunner, &fx.project, &fx.vault, REPO, "feat/LOC-1");
+    let found = existing_for_branch(&fx.git, &fx.project, &fx.vault, REPO, "feat/LOC-1");
     assert!(found.is_some());
 }
 
 #[test]
 fn it_branch_checked_out_in_the_project_is_refused() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    run_git(&fx.project, &["checkout", "-b", "feat/LOC-1"]);
-    let error = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap_err();
+    fx.run_git(&fx.project, &["checkout", "-b", "feat/LOC-1"]);
+    let error = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap_err();
     assert_eq!(error.slug(), "branch-checked-out-elsewhere");
 }
 
 #[test]
 fn it_local_ignored_files_are_copied_but_tracked_ones_are_not() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
     std::fs::create_dir_all(fx.project.join(".claude")).unwrap();
     std::fs::write(fx.project.join(".claude/settings.local.json"), "{}").unwrap();
@@ -115,7 +80,7 @@ fn it_local_ignored_files_are_copied_but_tracked_ones_are_not() {
         ".claude/settings.local.json".to_string(),
         "a.txt".to_string(),
     ];
-    let ensured = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &copy).unwrap();
+    let ensured = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &copy).unwrap();
     assert!(ensured
         .workspace
         .path
@@ -126,18 +91,14 @@ fn it_local_ignored_files_are_copied_but_tracked_ones_are_not() {
 
 #[test]
 fn it_modified_worktree_is_salvaged_then_removed() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let ensured = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    let ensured = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
     let path = ensured.workspace.path;
     std::fs::write(path.join("a.txt"), "changed").unwrap();
     std::fs::write(path.join("new.txt"), "new").unwrap();
-    assert_eq!(modified_count(&OsProcessRunner, &path), 2);
+    assert_eq!(modified_count(&fx.git, &path), 2);
     let removed = remove(
-        &OsProcessRunner,
+        &fx.git,
         &no_sleep,
         &fx.project,
         &path,
@@ -151,21 +112,17 @@ fn it_modified_worktree_is_salvaged_then_removed() {
         reference.len(),
         WIP_REF_PREFIX.len() + KEY.len() + 1 + SHA_PREFIX_LEN
     );
-    run_git(&fx.project, &["rev-parse", "--verify", &reference]);
+    fx.run_git(&fx.project, &["rev-parse", "--verify", &reference]);
     assert!(!path.exists());
-    assert!(run_git(&fx.project, &["branch", "--list", "feat/LOC-1"]).is_empty());
+    assert!(fx.run_git(&fx.project, &["branch", "--list", "feat/LOC-1"]).is_empty());
 }
 
 #[test]
 fn it_clean_worktree_is_removed_without_a_wip_ref() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let ensured = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    let ensured = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
     let removed = remove(
-        &OsProcessRunner,
+        &fx.git,
         &no_sleep,
         &fx.project,
         &ensured.workspace.path,
@@ -174,26 +131,22 @@ fn it_clean_worktree_is_removed_without_a_wip_ref() {
     )
     .unwrap();
     assert!(removed.salvaged_ref.is_none());
-    assert!(run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX]).is_empty());
+    assert!(fx.run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX]).is_empty());
 }
 
 #[test]
 fn it_nested_isolation_worktree_works_from_a_linked_worktree() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let ensured = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    let ensured = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
     let path = ensured.workspace.path;
     let nested = path.join(".claude/worktrees/x");
     std::fs::create_dir_all(path.join(".claude/worktrees")).unwrap();
-    run_git(
+    fx.run_git(
         &path,
         &["worktree", "add", "-b", "iso-x", nested.to_str().unwrap()],
     );
     assert!(nested.join("a.txt").is_file());
-    run_git(
+    fx.run_git(
         &path,
         &["worktree", "remove", "--force", nested.to_str().unwrap()],
     );
@@ -201,83 +154,63 @@ fn it_nested_isolation_worktree_works_from_a_linked_worktree() {
 
 #[test]
 fn it_scratch_branches_from_freshly_fetched_origin_default() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
     let origin = fx._root.path().join("origin.git");
     let other = fx._root.path().join("other");
-    run_git(
-        fx._root.path(),
-        &["clone", origin.to_str().unwrap(), "other"],
-    );
-    run_git(&other, &["config", "user.email", "t@example.com"]);
-    run_git(&other, &["config", "user.name", "t"]);
-    run_git(&other, &["config", "commit.gpgsign", "false"]);
+    std::fs::create_dir_all(&other).unwrap();
+    fx.git.seed(&other, None, "master", &[("a.txt", "a")]);
+    fx.run_git(&other, &["remote", "add", "origin", origin.to_str().unwrap()]);
     std::fs::write(other.join("b.txt"), "b").unwrap();
-    run_git(&other, &["add", "."]);
-    run_git(&other, &["commit", "-m", "advance"]);
-    run_git(&other, &["push", "origin", "master"]);
-    let ensured = ensure_scratch(&OsProcessRunner, &fx.project, &fx.vault, REPO, SCRATCH).unwrap();
+    fx.run_git(&other, &["add", "."]);
+    fx.run_git(&other, &["commit", "-m", "advance"]);
+    fx.run_git(&other, &["push", "-f", "origin", "master"]);
+    let ensured = ensure_scratch(&fx.git, &fx.project, &fx.vault, REPO, SCRATCH).unwrap();
     assert!(!ensured.reused);
     assert!(ensured.workspace.path.join("b.txt").exists());
     assert_eq!(ensured.workspace.branch.as_deref(), Some("scratch/idea"));
-    let again = ensure_scratch(&OsProcessRunner, &fx.project, &fx.vault, REPO, SCRATCH).unwrap();
+    let again = ensure_scratch(&fx.git, &fx.project, &fx.vault, REPO, SCRATCH).unwrap();
     assert!(again.reused);
 }
 
 #[test]
 fn it_releasing_a_dirty_scratch_saves_a_wip_ref_then_removes_it() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let workspace = ensure_scratch(&OsProcessRunner, &fx.project, &fx.vault, REPO, SCRATCH)
+    let workspace = ensure_scratch(&fx.git, &fx.project, &fx.vault, REPO, SCRATCH)
         .unwrap()
         .workspace;
     std::fs::write(workspace.path.join("new.txt"), "new").unwrap();
     let removed =
-        release_scratch(&OsProcessRunner, &no_sleep, &fx.project, &workspace, &[]).unwrap();
+        release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap();
     let reference = removed.salvaged_ref.unwrap();
     assert!(reference.starts_with(&format!("{WIP_REF_PREFIX}scratch-{SCRATCH}-")));
-    run_git(&fx.project, &["rev-parse", "--verify", &reference]);
+    fx.run_git(&fx.project, &["rev-parse", "--verify", &reference]);
     assert!(!workspace.path.exists());
-    assert!(run_git(&fx.project, &["branch", "--list", "scratch/idea"]).is_empty());
+    assert!(fx.run_git(&fx.project, &["branch", "--list", "scratch/idea"]).is_empty());
 }
 
 #[test]
 fn it_releasing_a_clean_scratch_removes_it_directly() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let workspace = ensure_scratch(&OsProcessRunner, &fx.project, &fx.vault, REPO, SCRATCH)
+    let workspace = ensure_scratch(&fx.git, &fx.project, &fx.vault, REPO, SCRATCH)
         .unwrap()
         .workspace;
     let removed =
-        release_scratch(&OsProcessRunner, &no_sleep, &fx.project, &workspace, &[]).unwrap();
+        release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap();
     assert!(removed.salvaged_ref.is_none());
     assert!(!workspace.path.exists());
-    assert!(run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX]).is_empty());
+    assert!(fx.run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX]).is_empty());
 }
 
 #[test]
 fn it_parallel_creations_of_one_project_all_succeed() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
     let keys = ["LOC-1", "LOC-2", "LOC-3", "LOC-4"];
     let results: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = keys
             .iter()
             .map(|key| {
-                let (project, vault) = (&fx.project, &fx.vault);
-                scope.spawn(move || ensure(&OsProcessRunner, project, vault, REPO, key, &[]))
+                let (git, project, vault) = (&fx.git, &fx.project, &fx.vault);
+                scope.spawn(move || ensure(git, project, vault, REPO, key, &[]))
             })
             .collect();
         handles
@@ -307,14 +240,15 @@ fn it_lock_contention_is_recognised_from_git_stderr() {
     assert!(!is_lock_contention("fatal: not a git repository"));
 }
 
-/// Runs `git` for real except for `worktree add`, which fails `failures` times on a held lock.
-struct LockedRunner {
+/// Runs `FakeGit` except for `worktree add`, which fails `failures` times on a held lock.
+struct LockedRunner<'a> {
+    git: &'a FakeGit,
     failures: std::sync::atomic::AtomicU32,
     adds: std::sync::atomic::AtomicU32,
     stderr: &'static str,
 }
 
-impl aidp_core::process_runner::ProcessRunner for LockedRunner {
+impl aidp_core::process_runner::ProcessRunner for LockedRunner<'_> {
     fn output(
         &self,
         spec: &aidp_core::process_runner::ProcessSpec,
@@ -326,35 +260,37 @@ impl aidp_core::process_runner::ProcessRunner for LockedRunner {
             self.adds.fetch_add(1, Ordering::SeqCst);
             if self.failures.load(Ordering::SeqCst) > 0 {
                 self.failures.fetch_sub(1, Ordering::SeqCst);
-                let mut failed = OsProcessRunner
-                    .output(&aidp_core::process_runner::ProcessSpec::new("git").arg("--version"))?;
-                failed.status = failing_status();
-                failed.stdout.clear();
-                failed.stderr = self.stderr.as_bytes().to_vec();
-                return Ok(failed);
+                return Ok(std::process::Output {
+                    status: failing_status(),
+                    stdout: Vec::new(),
+                    stderr: self.stderr.as_bytes().to_vec(),
+                });
             }
         }
-        OsProcessRunner.output(spec)
+        self.git.output(spec)
     }
 
     fn spawn(
         &self,
         spec: &aidp_core::process_runner::ProcessSpec,
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
-        OsProcessRunner.spawn(spec)
+        self.git.spawn(spec)
     }
 }
 
+#[cfg(windows)]
 fn failing_status() -> std::process::ExitStatus {
-    Command::new("git")
-        .arg("no-such-subcommand-xyz")
-        .output()
-        .unwrap()
-        .status
+    std::os::windows::process::ExitStatusExt::from_raw(1)
 }
 
-fn locked_runner(failures: u32, stderr: &'static str) -> LockedRunner {
+#[cfg(unix)]
+fn failing_status() -> std::process::ExitStatus {
+    std::os::unix::process::ExitStatusExt::from_raw(1 << 8)
+}
+
+fn locked_runner(&fx.git, git: &FakeGit, failures: u32, stderr: &'static str) -> LockedRunner<'_> {
     LockedRunner {
+        git,
         failures: failures.into(),
         adds: 0.into(),
         stderr,
@@ -365,12 +301,8 @@ const INDEX_LOCKED: &str = "fatal: Unable to create '/r/.git/index.lock': File e
 
 #[test]
 fn it_worktree_add_is_retried_on_a_held_lock() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let runner = locked_runner(2, INDEX_LOCKED);
+    let runner = locked_runner(&fx.git, 2, INDEX_LOCKED);
     let ensured = crate::worktrees::ensure_with_sleeper(
         &runner,
         &no_sleep,
@@ -387,12 +319,8 @@ fn it_worktree_add_is_retried_on_a_held_lock() {
 
 #[test]
 fn it_retry_is_bounded_and_the_error_carries_git_stderr() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let runner = locked_runner(u32::MAX, INDEX_LOCKED);
+    let runner = locked_runner(&fx.git, u32::MAX, INDEX_LOCKED);
     let error = crate::worktrees::ensure_with_sleeper(
         &runner,
         &no_sleep,
@@ -413,12 +341,8 @@ fn it_retry_is_bounded_and_the_error_carries_git_stderr() {
 
 #[test]
 fn it_other_git_failures_are_not_retried() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let runner = locked_runner(u32::MAX, "fatal: something else");
+    let runner = locked_runner(&fx.git, u32::MAX, "fatal: something else");
     let error = crate::worktrees::ensure_with_sleeper(
         &runner,
         &no_sleep,
@@ -434,12 +358,13 @@ fn it_other_git_failures_are_not_retried() {
     assert_eq!(runner.adds.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-/// Runs `git` for real and records the subcommand of every call.
-struct RecordingRunner {
+/// Runs `FakeGit` and records the subcommand of every call.
+struct RecordingRunner<'a> {
+    git: &'a FakeGit,
     subcommands: std::sync::Mutex<Vec<String>>,
 }
 
-impl aidp_core::process_runner::ProcessRunner for RecordingRunner {
+impl aidp_core::process_runner::ProcessRunner for RecordingRunner<'_> {
     fn output(
         &self,
         spec: &aidp_core::process_runner::ProcessSpec,
@@ -451,19 +376,20 @@ impl aidp_core::process_runner::ProcessRunner for RecordingRunner {
             .cloned()
             .unwrap_or_default();
         self.subcommands.lock().unwrap().push(subcommand);
-        OsProcessRunner.output(spec)
+        self.git.output(spec)
     }
 
     fn spawn(
         &self,
         spec: &aidp_core::process_runner::ProcessSpec,
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
-        OsProcessRunner.spawn(spec)
+        self.git.spawn(spec)
     }
 }
 
-fn recording_runner() -> RecordingRunner {
+fn recording_runner(git: &FakeGit) -> RecordingRunner<'_> {
     RecordingRunner {
+        git,
         subcommands: Default::default(),
     }
 }
@@ -472,13 +398,9 @@ const FETCH: &str = "fetch";
 
 #[test]
 fn it_reuse_existing_spawns_no_fetch() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
-    let runner = recording_runner();
+    ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    let runner = recording_runner(&fx.git);
     let reused = crate::worktrees::reuse_existing(&runner, &fx.vault, REPO, KEY).unwrap();
     assert!(reused.reused);
     assert_eq!(runner.subcommands.lock().unwrap().as_slice(), ["rev-parse"]);
@@ -487,19 +409,15 @@ fn it_reuse_existing_spawns_no_fetch() {
 #[test]
 fn it_reuse_existing_is_none_without_worktree() {
     let fx = fixture();
-    let runner = recording_runner();
+    let runner = recording_runner(&fx.git);
     assert!(crate::worktrees::reuse_existing(&runner, &fx.vault, REPO, KEY).is_none());
     assert!(runner.subcommands.lock().unwrap().is_empty());
 }
 
 #[test]
 fn it_missing_worktree_fetches_then_adds() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let runner = recording_runner();
+    let runner = recording_runner(&fx.git);
     let ensured = ensure(&runner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
     assert!(!ensured.reused);
     let calls = runner.subcommands.lock().unwrap();
@@ -521,15 +439,11 @@ fn stale_dir_in_outer_repo(fx: &Fixture) -> PathBuf {
 
 #[test]
 fn it_stale_dir_nested_in_another_repo_never_commits_there_and_is_cleaned() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
     let path = stale_dir_in_outer_repo(&fx);
-    let head = run_git(&fx.project, &["rev-parse", "HEAD"]);
+    let head = fx.run_git(&fx.project, &["rev-parse", "HEAD"]);
     let removed = remove(
-        &OsProcessRunner,
+        &fx.git,
         &no_sleep,
         &fx.project,
         &path,
@@ -538,23 +452,19 @@ fn it_stale_dir_nested_in_another_repo_never_commits_there_and_is_cleaned() {
     )
     .unwrap();
     assert_eq!(removed.salvaged_ref, None);
-    assert_eq!(run_git(&fx.project, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fx.run_git(&fx.project, &["rev-parse", "HEAD"]), head);
     assert!(fx.project.join("dirty.txt").exists());
     assert!(!path.exists());
 }
 
 #[test]
 fn it_stale_dir_with_foreign_files_is_kept_without_any_commit() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
     let path = stale_dir_in_outer_repo(&fx);
     std::fs::write(path.join("notes.md"), "mine").unwrap();
-    let head = run_git(&fx.project, &["rev-parse", "HEAD"]);
+    let head = fx.run_git(&fx.project, &["rev-parse", "HEAD"]);
     let error = remove(
-        &OsProcessRunner,
+        &fx.git,
         &no_sleep,
         &fx.project,
         &path,
@@ -563,26 +473,22 @@ fn it_stale_dir_with_foreign_files_is_kept_without_any_commit() {
     )
     .unwrap_err();
     assert!(matches!(error, crate::worktrees::RemoveError::Stale { .. }));
-    assert_eq!(run_git(&fx.project, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fx.run_git(&fx.project, &["rev-parse", "HEAD"]), head);
     assert!(path.join("notes.md").exists());
-    assert_eq!(modified_count(&OsProcessRunner, &path), 0);
+    assert_eq!(modified_count(&fx.git, &path), 0);
 }
 
 #[test]
 fn it_dirty_worktree_wip_commit_lands_on_its_own_branch() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let path = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[])
+    let path = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[])
         .unwrap()
         .workspace
         .path;
     std::fs::write(path.join("work.txt"), "wip").unwrap();
-    let head = run_git(&fx.project, &["rev-parse", "HEAD"]);
+    let head = fx.run_git(&fx.project, &["rev-parse", "HEAD"]);
     let removed = remove(
-        &OsProcessRunner,
+        &fx.git,
         &no_sleep,
         &fx.project,
         &path,
@@ -591,9 +497,9 @@ fn it_dirty_worktree_wip_commit_lands_on_its_own_branch() {
     )
     .unwrap();
     let reference = removed.salvaged_ref.unwrap();
-    assert_eq!(run_git(&fx.project, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fx.run_git(&fx.project, &["rev-parse", "HEAD"]), head);
     assert_eq!(
-        run_git(&fx.project, &["log", "-1", "--format=%s", &reference]),
+        fx.run_git(&fx.project, &["log", "-1", "--format=%s", &reference]),
         WIP_MESSAGE
     );
     assert!(!path.exists());
@@ -601,19 +507,15 @@ fn it_dirty_worktree_wip_commit_lands_on_its_own_branch() {
 
 #[test]
 fn it_unlisted_leftover_dir_is_cleaned_and_registration_pruned() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
-    let path = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[])
+    let path = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[])
         .unwrap()
         .workspace
         .path;
     std::fs::remove_dir_all(&path).unwrap();
     std::fs::create_dir_all(path.join(".claude")).unwrap();
     remove(
-        &OsProcessRunner,
+        &fx.git,
         &no_sleep,
         &fx.project,
         &path,
@@ -622,7 +524,7 @@ fn it_unlisted_leftover_dir_is_cleaned_and_registration_pruned() {
     )
     .unwrap();
     assert!(!path.exists());
-    let list = run_git(&fx.project, &["worktree", "list", "--porcelain"]);
+    let list = fx.run_git(&fx.project, &["worktree", "list", "--porcelain"]);
     assert!(!list.contains("LOC-1"), "{list}");
 }
 

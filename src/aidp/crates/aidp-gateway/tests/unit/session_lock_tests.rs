@@ -11,7 +11,7 @@ fn lock_with_manager(workspace: &TempWorkspace) -> (SessionLock, Arc<SessionMana
     let state_dir = workspace.child(STATE_DIR);
     std::fs::create_dir_all(&state_dir).unwrap();
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
-    let manager = SessionManager::load(&state_dir, Arc::new(Bus::new()), projects);
+    let manager = SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, Arc::new(aidp_testkit::FakeGit::new()));
     (SessionLock::new(manager.clone()), manager)
 }
 

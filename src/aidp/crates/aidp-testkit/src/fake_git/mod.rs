@@ -82,6 +82,10 @@ impl FakeGit {
     /// Runs `git args` in `cwd` as a process would answer: exit status, stdout and stderr.
     pub fn exec(&self, cwd: &Path, args: &[String]) -> Output {
         let reply = self.execute(cwd, args);
+        Self::output_of(reply)
+    }
+
+    fn output_of(reply: Reply) -> Output {
         Output {
             status: status_of(reply.code),
             stdout: reply.stdout.into_bytes(),
@@ -115,7 +119,21 @@ impl ProcessRunner for FakeGit {
             return Err(self.refuse(constants::PROGRAM_REFUSED, spec));
         }
         let cwd = spec.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
-        Ok(self.exec(&cwd, &spec.args))
+        let index = spec
+            .envs
+            .iter()
+            .find(|(name, _)| name == constants::ENV_INDEX_FILE);
+        match index {
+            Some((_, file)) => {
+                let reply = self
+                    .state
+                    .lock()
+                    .unwrap()
+                    .run_with_index(&cwd, &spec.args, file);
+                Ok(Self::output_of(reply))
+            }
+            None => Ok(self.exec(&cwd, &spec.args)),
+        }
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {

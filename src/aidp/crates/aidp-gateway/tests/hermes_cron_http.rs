@@ -1,10 +1,14 @@
 //! `GET /api/hermes/cron` over an isolated Hermes store, and the session file routes of an unknown session.
 
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_gateway::hermes_cron::install_runner;
 use aidp_gateway::http::{serve_on, HttpConfig};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 const STORE: &str = r#"{"jobs":[{"id":"abc","name":"watchdog","schedule_display":"every 20m","enabled":true,"state":"scheduled","next_run_at":"2026-12-17T13:00:00+01:00","last_status":"ok"}]}"#;
 const HTTP_NOT_FOUND: u16 = 404;
@@ -70,35 +74,32 @@ const PAUSED_STORE: &str = r#"{"jobs":[{"id":"abc","name":"watchdog","schedule_d
 const HTTP_BAD_REQUEST: u16 = 400;
 const HTTP_OK: u16 = 200;
 
-#[cfg(windows)]
-const FAKE_NAME: &str = "fake-hermes.cmd";
-#[cfg(not(windows))]
-const FAKE_NAME: &str = "fake-hermes.sh";
-
-#[cfg(windows)]
-fn fake_script(log: &std::path::Path, after: &std::path::Path, jobs: &std::path::Path) -> String {
-    format!(
-        "@echo off
-echo %* > \"{}\"
-copy /Y \"{}\" \"{}\" > nul
-",
-        log.display(),
-        after.display(),
-        jobs.display()
-    )
+struct FakeCronRunner {
+    jobs_path: PathBuf,
+    calls: Mutex<Vec<Vec<String>>>,
 }
 
-#[cfg(not(windows))]
-fn fake_script(log: &std::path::Path, after: &std::path::Path, jobs: &std::path::Path) -> String {
-    format!(
-        "#!/bin/sh
-echo \"$@\" > '{}'
-cp '{}' '{}'
-",
-        log.display(),
-        after.display(),
-        jobs.display()
-    )
+impl ProcessRunner for FakeCronRunner {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        self.calls.lock().unwrap().push(spec.args.clone());
+        fs::write(&self.jobs_path, PAUSED_STORE)?;
+        #[cfg(windows)]
+        let status = std::os::windows::process::ExitStatusExt::from_raw(0);
+        #[cfg(unix)]
+        let status = std::os::unix::process::ExitStatusExt::from_raw(0);
+        Ok(std::process::Output {
+            status,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    }
+
+    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "fake cron runner does not spawn",
+        ))
+    }
 }
 
 #[test]
@@ -110,24 +111,17 @@ fn hermes_cron_put_runs_the_fake_binary_and_rereads_the_job() {
     fs::create_dir_all(&cron).unwrap();
     let jobs = cron.join("jobs.json");
     fs::write(&jobs, STORE).unwrap();
-    let after = home.child("after.json");
-    fs::write(&after, PAUSED_STORE).unwrap();
-    let log = home.child("args.log");
-    let fake = home.child(FAKE_NAME);
-    fs::write(&fake, fake_script(&log, &after, &jobs)).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let runner = Arc::new(FakeCronRunner {
+        jobs_path: jobs,
+        calls: Mutex::new(Vec::new()),
+    });
+    let _guard = install_runner(runner.clone());
     let local_text = local.to_string_lossy().to_string();
     let home_text = home.path().to_string_lossy().to_string();
-    let fake_text = fake.to_string_lossy().to_string();
     let _env = EnvGuard::with(&[
         ("LOCALAPPDATA", Some(local_text.as_str())),
         ("USERPROFILE", Some(home_text.as_str())),
         ("HOME", Some(home_text.as_str())),
-        ("AIDP_HERMES_BIN", Some(fake_text.as_str())),
     ]);
     fs::write(state.path().join(".defaults-seeded"), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -153,7 +147,10 @@ fn hermes_cron_put_runs_the_fake_binary_and_rereads_the_job() {
     assert_eq!(job["id"], "abc");
     assert_eq!(job["enabled"], false);
     assert_eq!(job["state"], "paused");
-    assert_eq!(fs::read_to_string(&log).unwrap().trim(), "cron pause abc");
+    assert_eq!(
+        runner.calls.lock().unwrap().clone(),
+        vec![vec!["cron".to_string(), "pause".to_string(), "abc".to_string()]]
+    );
     for (id, body, expected) in [
         ("--help", json!({"enabled": true}), HTTP_BAD_REQUEST),
         ("abc", json!({"enabled": "yes"}), HTTP_BAD_REQUEST),

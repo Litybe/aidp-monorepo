@@ -12,7 +12,10 @@ use aidp_gateway::models::pr_viewed_request::PrViewedRequest;
 use aidp_gateway::pr_viewed::PrViewed;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use aidp_integrations::models::review_draft::ReviewDraft;
-use aidp_testkit::{EnvGuard, ProcShim, TempWorkspace};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_integrations::gh::{install_runner, GhRunnerGuard};
+use aidp_testkit::{EnvGuard, TempWorkspace};
+use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use serde_json::Value;
 use std::net::TcpListener;
@@ -20,7 +23,6 @@ use std::path::PathBuf;
 
 const HOOK_TOKEN: &str = "hook-secret";
 const LOOPBACK_HOST: &str = "127.0.0.1";
-const GH: &str = "gh";
 const REPO: &str = "acme/widgets";
 const PR_NUMBER: u64 = 42;
 const COMMENT_ID: u64 = 777;
@@ -87,16 +89,53 @@ fn send(method: &str, url: &str, body: Option<Value>) -> (u16, Value) {
     )
 }
 
-/// A `gh` shim that answers every call with `stdout`.
-fn gh_shim(stdout: &str) -> (ProcShim, TempWorkspace) {
-    let workspace = TempWorkspace::new("gw-pr-detail-shim");
-    let shim = ProcShim::new(GH, &workspace);
-    shim.set_stdout(stdout);
-    (shim, workspace)
+struct FakeGh {
+    stdout: Mutex<String>,
+    calls: Mutex<Vec<Vec<String>>>,
+}
+
+impl FakeGh {
+    fn set_stdout(&self, stdout: &str) {
+        *self.stdout.lock().unwrap() = stdout.to_string();
+    }
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl ProcessRunner for FakeGh {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        self.calls.lock().unwrap().push(spec.args.clone());
+        #[cfg(windows)]
+        let status = std::os::windows::process::ExitStatusExt::from_raw(0);
+        #[cfg(unix)]
+        let status = std::os::unix::process::ExitStatusExt::from_raw(0);
+        Ok(std::process::Output {
+            status,
+            stdout: self.stdout.lock().unwrap().as_bytes().to_vec(),
+            stderr: Vec::new(),
+        })
+    }
+    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "fake gh does not spawn",
+        ))
+    }
+}
+
+/// A `gh` mock that answers every call with `stdout`.
+fn fake_gh(stdout: &str) -> (Arc<FakeGh>, GhRunnerGuard) {
+    let shim = Arc::new(FakeGh {
+        stdout: Mutex::new(stdout.to_string()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let guard = install_runner(shim.clone());
+    (shim, guard)
 }
 
 /// True when some recorded `gh` call is a mutating REST call.
-fn wrote_to_github(shim: &ProcShim) -> bool {
+fn wrote_to_github(shim: &FakeGh) -> bool {
     shim.calls()
         .iter()
         .flatten()
@@ -177,7 +216,7 @@ fn comment_url(port: u16, segment: &str) -> String {
 /// Approving your own pull request is a 409 carrying the `own-pr` reason and writes nothing.
 #[test]
 fn it_approving_your_own_pr_is_a_conflict_with_no_github_write() {
-    let (shim, _ws) = gh_shim(&COLLEAGUE_PR.replace(COLLEAGUE_AUTHOR, VIEWER_AUTHOR));
+    let (shim, _ws) = fake_gh(&COLLEAGUE_PR.replace(COLLEAGUE_AUTHOR, VIEWER_AUTHOR));
     let (handle, port, _) = boot_server(false);
 
     let (status, body) = send(
@@ -198,7 +237,7 @@ fn it_approving_your_own_pr_is_a_conflict_with_no_github_write() {
 /// Editing or deleting a colleague's comment is a 403 and never reaches GitHub.
 #[test]
 fn it_changing_a_colleagues_comment_is_forbidden_with_no_github_write() {
-    let (shim, _ws) = gh_shim(COLLEAGUE_PR);
+    let (shim, _ws) = fake_gh(COLLEAGUE_PR);
     let (handle, port, _) = boot_server(false);
     let edit = comment(REWRITTEN_BODY);
 
@@ -213,7 +252,7 @@ fn it_changing_a_colleagues_comment_is_forbidden_with_no_github_write() {
 /// A submit that GitHub does not accept leaves the stored drafts untouched.
 #[test]
 fn it_failed_review_submit_keeps_the_drafts() {
-    let (_shim, _ws) = gh_shim(COLLEAGUE_PR);
+    let (_shim, _ws) = fake_gh(COLLEAGUE_PR);
     let (handle, port, _) = boot_server(false);
     let drafts_url = format!("{}/prs/drafts", base(port));
     let (stored, _) = send("PUT", &drafts_url, payload(&two_drafts()));
@@ -257,7 +296,7 @@ fn it_sonar_of_a_repository_without_a_checkout_is_refused() {
 /// Every write verb of the page is refused in read-only mode, before any handler runs.
 #[test]
 fn it_read_only_mode_refuses_every_write_route() {
-    let (shim, _ws) = gh_shim(COMMENT_PAYLOAD);
+    let (shim, _ws) = fake_gh(COMMENT_PAYLOAD);
     let (handle, port, _) = boot_server(true);
     let api = base(port);
     let hi = payload(&comment(HI_BODY));
@@ -305,7 +344,7 @@ fn it_read_only_mode_refuses_every_write_route() {
 /// A write refreshes the PR status cache and publishes its bus event.
 #[test]
 fn it_comment_create_invalidates_the_status_cache_and_publishes_its_event() {
-    let (shim, _ws) = gh_shim(COMMENT_PAYLOAD);
+    let (shim, _ws) = fake_gh(COMMENT_PAYLOAD);
     let (handle, port, _) = boot_server(false);
     let created = comment(LOOKS_GOOD_BODY);
 
@@ -358,7 +397,7 @@ fn it_non_numeric_comment_id_is_a_bad_request() {
 /// Marking a file viewed over HTTP succeeds; a later blob change makes it unviewed.
 #[test]
 fn it_viewed_file_turns_unviewed_when_its_blob_changes() {
-    let (_shim, _ws) = gh_shim(FILES_PAYLOAD);
+    let (_shim, _ws) = fake_gh(FILES_PAYLOAD);
     let (handle, port, state_dir) = boot_server(false);
     let viewed = viewed_request(true);
 
@@ -386,7 +425,7 @@ fn it_viewed_file_turns_unviewed_when_its_blob_changes() {
 /// A file marked viewed then changed by a new commit comes back unviewed and listed since the review.
 #[test]
 fn it_files_route_reports_viewed_state_and_changes_since_the_review() {
-    let (shim, _ws) = gh_shim(FILES_PAYLOAD);
+    let (shim, _ws) = fake_gh(FILES_PAYLOAD);
     let (handle, port, _) = boot_server(false);
     let api = base(port);
     let files_url = format!("{api}/prs/files?repo={REPO}&number={PR_NUMBER}");

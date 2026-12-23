@@ -516,7 +516,7 @@ fn a_providers_config_the_daemon_cannot_read_refuses_auto_and_alias_launches_lou
     let projects = Arc::new(Projects::load(&state_directory));
     let project = projects.add(project_directory.to_str().unwrap());
     let manager =
-        SessionManager::try_load(&state_directory, Arc::new(Bus::new()), projects).unwrap();
+        SessionManager::try_load_with_runner(&state_directory, Arc::new(Bus::new()), projects, Arc::new(aidp_testkit::FakeGit::new())).unwrap();
     assert!(manager.providers_error().unwrap().contains("unknown_key"));
     for provider in [Some(AUTO), Some(FREE), None] {
         let mut launch = request(&project.id, AUTO);
