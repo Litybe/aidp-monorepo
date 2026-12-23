@@ -108,13 +108,6 @@ pub fn held_candidates(candidates: &[Ticket], inputs: &GateInputs<'_>) -> Vec<(S
     held
 }
 
-/// Minutes since local midnight, for the night window.
-pub fn local_minutes_now() -> u32 {
-    use chrono::Timelike;
-    let now = chrono::Local::now();
-    now.hour() * 60 + now.minute()
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/launch_gates_tests.rs"]
 mod tests;

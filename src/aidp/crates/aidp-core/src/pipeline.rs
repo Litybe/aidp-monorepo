@@ -181,11 +181,6 @@ fn check_defaults_allowed(p: &Pipeline) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn validate_path(path: &Path) -> anyhow::Result<()> {
-    let _ = load(path)?;
-    Ok(())
-}
-
 /// Compiled schema, built at most once per process (`jsonschema::JSONSchema`
 /// compilation is the expensive part of every [`load`] call).
 static COMPILED_SCHEMA: Lazy<jsonschema::JSONSchema> = Lazy::new(|| {

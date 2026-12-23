@@ -170,11 +170,6 @@ pub fn matrix_for(
     GLOBAL.matrix(store, project, model, dim, Some(&GLOBAL))
 }
 
-/// Drops every matrix of the process-wide cache that has been idle for too long.
-pub fn evict_idle() -> usize {
-    GLOBAL.evict_idle_at(Instant::now())
-}
-
 impl VectorCache {
     /// An empty cache with the given bounds.
     pub fn new(bounds: CacheBounds) -> Self {

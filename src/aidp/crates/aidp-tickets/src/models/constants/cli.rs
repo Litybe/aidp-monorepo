@@ -57,11 +57,6 @@ pub const FROM_UNROUTED_CONFLICT: &str = "--from-unrouted cannot be combined wit
 pub const SKILL_ROOT_UNSET_WARNING: &str =
     "aidp ticket plan: AIDP_SKILL_ROOT is not set; using an empty template catalog";
 
-/// Builds the error for a verb the gateway client in `aidp-cli` should have intercepted.
-pub fn verb_intercepted(verb: &str) -> String {
-    format!("`aidp ticket {verb}` is served by the gateway client in aidp-cli; reaching aidp_tickets::run means the interception in main.rs was removed")
-}
-
 /// Builds the stderr warning for an unreadable skill root.
 pub fn skill_root_unreadable_warning(root: &str) -> String {
     format!("aidp ticket plan: AIDP_SKILL_ROOT ({root}) is not a readable directory;                  using an empty template catalog")

@@ -42,8 +42,6 @@ pub const REQUEST_INPUTS_KEY: &str = "inputs";
 /// Inputs a purged run keeps: the art route, the ticket fallbacks (`feature`, `jira_key`) and the pull request references.
 pub const KEPT_INPUT_KEYS: [&str; 6] =
     ["route", "feature", "jira_key", "pr_number", "pr", "target"];
-/// Key of the stage rows of the daemon view.
-pub const VIEW_STAGES_KEY: &str = "stages";
 /// Key marking a purged run in its daemon view.
 pub const VIEW_PURGED_KEY: &str = "detailPurged";
 /// Key of the stages of a stored `RunState`.

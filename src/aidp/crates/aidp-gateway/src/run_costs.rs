@@ -24,7 +24,6 @@ const PIXELLAB_SQL: &str = "SELECT pixellab FROM runs WHERE feature = ?1 AND pix
     ORDER BY run_id DESC LIMIT ?2";
 const BALANCE_SQL: &str = "SELECT pixellab_balance FROM runs WHERE pixellab_balance IS NOT NULL \
     ORDER BY json_extract(pixellab_balance, '$.recordedAt') DESC, run_id ASC LIMIT 1";
-const BALANCES_SQL: &str = "SELECT pixellab_balance FROM runs WHERE pixellab_balance IS NOT NULL";
 
 /// Read access to the run figures of one vault's state database.
 pub struct RunCosts {
@@ -150,19 +149,6 @@ impl RunCosts {
                 .iter()
                 .filter_map(|text| serde_json::from_str::<BalanceSnapshot>(text).ok()),
         )
-    }
-
-    /// Every recorded balance, oldest data first; used by tests and diagnostics.
-    pub fn balances(&self) -> Vec<BalanceSnapshot> {
-        let texts: Vec<String> = self.query(|connection| {
-            let mut statement = connection.prepare_cached(BALANCES_SQL)?;
-            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
-        });
-        texts
-            .iter()
-            .filter_map(|text| serde_json::from_str(text).ok())
-            .collect()
     }
 }
 

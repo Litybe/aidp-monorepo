@@ -49,5 +49,3 @@ pub const FLOWS: &str = "/api/flows";
 pub const TICKET_COST_SEGMENT: &str = "cost";
 /// Segment of the all-tickets cost route, `/api/tickets/costs`.
 pub const TICKET_COSTS_SEGMENT: &str = "costs";
-/// Cost anomalies route.
-pub const COST_ANOMALIES: &str = "/api/cost/anomalies";

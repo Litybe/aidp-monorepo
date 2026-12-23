@@ -10,9 +10,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Reason recorded on a step blocked by the ceiling, and on the ticket `blocked: budget`.
-pub const BLOCKED_REASON: &str = "budget";
-
 /// The ceilings an approved "continue?" raised, per ticket key.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

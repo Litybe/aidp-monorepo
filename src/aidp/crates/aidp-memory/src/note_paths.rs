@@ -6,7 +6,6 @@ use crate::models::constants::knowledge_proposals::{
     FOLDER_SEPARATOR, NAME_COLLISION_SEPARATOR, NOTES_SUBDIR, NOTE_EXTENSION, WIKILINK_CLOSE,
     WIKILINK_OPEN,
 };
-use crate::models::constants::paths::INBOX_DIR;
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::enums::{Domain, ProposalScope};
 use std::path::{Component, Path, PathBuf};
@@ -22,11 +21,6 @@ pub fn note_rel_path(scope: ProposalScope, repo: &str, domain: Domain, slug: &st
         ProposalScope::Project => format!("{repo}{FOLDER_SEPARATOR}{NOTES_SUBDIR}"),
     };
     format!("{KNOWLEDGE_DIR}{FOLDER_SEPARATOR}{owner}{FOLDER_SEPARATOR}{domain}{FOLDER_SEPARATOR}{slug}.{NOTE_EXTENSION}")
-}
-
-/// `Knowledge/_inbox`, vault-relative.
-pub fn inbox_rel_dir() -> String {
-    format!("{KNOWLEDGE_DIR}{FOLDER_SEPARATOR}{INBOX_DIR}")
 }
 
 /// A vault-relative path under `Knowledge/`; `..`, absolute paths and other folders are refused.

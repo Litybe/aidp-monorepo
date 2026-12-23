@@ -65,14 +65,6 @@ impl StateLabel {
         format!("{prefix}{}", self.suffix())
     }
 
-    /// The state whose suffix is `suffix`, ignoring case.
-    pub fn from_suffix(suffix: &str) -> Option<StateLabel> {
-        let wanted = suffix.trim();
-        Self::ALL
-            .into_iter()
-            .find(|state| state.suffix().eq_ignore_ascii_case(wanted))
-    }
-
     /// The colour the label is created with (hex, no `#`).
     pub const fn color(self) -> &'static str {
         match self {

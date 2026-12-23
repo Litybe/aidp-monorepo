@@ -187,8 +187,6 @@ pub const PARAM_DEFECT: &str = "defect";
 pub const PARAM_DEFECT_FILE: &str = "file";
 /// Parameter of a `real_defect` diagnosis naming the acceptance criterion it breaks.
 pub const PARAM_CRITERION: &str = "criterion";
-/// Parameter of a shared failure diagnosis listing the tickets it touches.
-pub const PARAM_TICKETS: &str = "tickets";
 /// Commit title of a test-infrastructure restoration.
 pub const RESTORE_COMMIT_PREFIX: &str =
     "fix(doctor): restaure l'infrastructure de test depuis origin/main";

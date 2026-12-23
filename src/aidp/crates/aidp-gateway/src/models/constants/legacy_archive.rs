@@ -36,8 +36,6 @@ pub const NOTE_SUFFIX: &str = ".md";
 pub const DASHBOARD_NOTE: &str = "_Pipelines.md";
 /// Name of the generated flow note, in a ticket folder.
 pub const FLOW_NOTE: &str = "_flow.md";
-/// Folder name of a ticket's flow.
-pub const FLOW_FOLDER: &str = "flow";
 /// Fence of a note's frontmatter.
 pub const FRONTMATTER_FENCE: &str = "---";
 /// Frontmatter key the generator wrote first, followed by the note kind.

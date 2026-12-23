@@ -1,8 +1,6 @@
 //! Images shown inline in a session chat: inline MCP image blocks written to disk, local image
 //! paths cited in a text, and the confined route that serves them.
 
-use crate::models::constants::static_ui::CACHE_REVALIDATE;
-use crate::models::static_file::StaticFile;
 use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -220,25 +218,6 @@ pub fn guard_path(
         return Err(Refusal::Forbidden(refusal_reason));
     }
     Ok(plain)
-}
-
-/// Reads the guarded image `raw` for the route.
-pub fn read_image(raw: &str, roots: &[PathBuf]) -> Result<StaticFile, Refusal> {
-    let path = guard_image_path(raw, roots)?;
-    let meta = std::fs::metadata(&path).map_err(|_| Refusal::NotFound)?;
-    if meta.len() > MAX_IMAGE_BYTES {
-        return Err(Refusal::TooLarge);
-    }
-    let content_type = path_mime(&path.to_string_lossy()).ok_or(Refusal::NotFound)?;
-    let bytes = std::fs::read(&path).map_err(|_| Refusal::NotFound)?;
-    Ok(StaticFile {
-        bytes,
-        content_type,
-        cache_control: CACHE_REVALIDATE,
-        content_encoding: None,
-        content_disposition: None,
-        content_security_policy: None,
-    })
 }
 
 /// The roots a session may show images from: `allowed`, its images folder, and its `cwd` only
