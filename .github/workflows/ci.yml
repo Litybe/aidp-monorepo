@@ -121,6 +121,18 @@ jobs:
           git config --global user.email ci@example.invalid
       - run: cargo nextest run -P windows -p aidp-cli -p aidp-core -p aidp-gateway
 
+  # Copied blocks over the ceiling of .jscpd.json: reuse the shared piece instead of raising it.
+  duplicates:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.studio == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npx --yes jscpd@4.0.5 src
+
   studio:
     needs: changes
     if: needs.changes.outputs.studio == 'true'
