@@ -853,6 +853,13 @@ impl State {
         ok(text)
     }
 
+    /// Whether a worktree of `repo` has `name` checked out; git gives a branch to one worktree only.
+    fn branch_held(&self, repo: &Path, name: &str) -> bool {
+        self.trees.values().any(|tree| {
+            tree.repo == *repo && matches!(&tree.head, Head::Branch(held) if held == name)
+        })
+    }
+
     fn worktree_add(&mut self, call: &Call<'_>, context: &Context) -> Reply {
         let new_branch = call.after(FLAG_BRANCH_CREATE).map(str::to_string);
         let skip = usize::from(new_branch.is_some());
@@ -882,6 +889,9 @@ impl State {
                 Head::Branch(name.clone())
             }
             None if !detach && self.has_branch(&context.repo, start) => {
+                if self.branch_held(&context.repo, start) {
+                    return fail(EXIT_FATAL, format!("{BRANCH_HELD}: {start}"));
+                }
                 Head::Branch(start.to_string())
             }
             None => Head::Detached(commit.clone()),
@@ -1013,10 +1023,7 @@ impl State {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {start}"));
         };
         let forced = call.has(FLAG_FORCE_SHORT) || call.has(FLAG_FORCE);
-        let held = self.trees.values().any(|tree| {
-            tree.repo == context.repo && matches!(&tree.head, Head::Branch(held) if held == name)
-        });
-        if forced && held {
+        if forced && self.branch_held(&context.repo, name) {
             return fail(EXIT_FATAL, format!("{BRANCH_HELD}: {name}"));
         }
         let Some(repo) = self.repos.get_mut(&context.repo) else {
