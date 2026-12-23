@@ -1,12 +1,12 @@
-//! The git commands the gateway and its tests run, answered from the in-memory state.
+//! The git commands the production code and its tests run, answered from the in-memory state.
 
 use std::path::{Path, PathBuf};
 
-use super::constants::*;
 use super::merge;
 use super::state::{
     key, matches_paths, scan, write_files, Context, Files, Head, Repo, State, Tree,
 };
+use crate::models::constants::fake_git::*;
 
 pub struct Reply {
     pub code: i32,
@@ -206,14 +206,45 @@ impl State {
         let Some(tree) = &context.tree else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
-        let entries = self.status_lines(tree, &call.paths(), call.has(FLAG_UNTRACKED_ALL));
+        let mut entries = self.status_lines(tree, &call.paths(), call.has(FLAG_UNTRACKED_ALL));
+        if call.has(FLAG_UNTRACKED_NONE) {
+            entries.retain(|entry| !entry.starts_with(STATUS_UNTRACKED));
+        }
         if call.has(FLAG_NUL) {
+            self.join_renames(tree, &mut entries);
             return ok(entries
                 .iter()
                 .map(|entry| format!("{entry}\0"))
                 .collect::<String>());
         }
         lines(entries)
+    }
+
+    /// A staged deletion and a staged addition of the same bytes become one `-z` rename entry.
+    fn join_renames(&self, tree_path: &Path, entries: &mut Vec<String>) {
+        let Some(tree) = self.trees.get(tree_path) else {
+            return;
+        };
+        let committed = self
+            .head_id(tree)
+            .map(|id| self.files_of(&id))
+            .unwrap_or_default();
+        let added = format!("{STATUS_ADDED}{STATUS_CLEAN} ");
+        let deleted = format!("{STATUS_DELETED}{STATUS_CLEAN} ");
+        for position in 0..entries.len() {
+            let Some(path) = entries[position].strip_prefix(&added) else {
+                continue;
+            };
+            let source = entries.iter().enumerate().find_map(|(index, entry)| {
+                let old = entry.strip_prefix(&deleted)?;
+                (committed.get(old) == tree.index.get(path)).then(|| (index, old.to_string()))
+            });
+            if let Some((index, old)) = source {
+                entries[position] = format!("{STATUS_RENAMED}{STATUS_CLEAN} {path}\0{old}");
+                entries[index].clear();
+            }
+        }
+        entries.retain(|entry| !entry.is_empty());
     }
 
     fn diff(&self, call: &Call<'_>, context: &Context) -> Reply {
@@ -236,8 +267,20 @@ impl State {
         let (Some(left), Some(right)) = (left, right) else {
             return fail(EXIT_FATAL, UNKNOWN_REVISION);
         };
-        let changed = State::paths_changed(&left, &right, &filters);
+        let mut changed = State::paths_changed(&left, &right, &filters);
+        if call.has(FLAG_IGNORE_CR) {
+            let text = |bytes: Option<&Vec<u8>>| {
+                bytes.map(|bytes| String::from_utf8_lossy(bytes).replace("\r\n", "\n"))
+            };
+            changed.retain(|path| text(left.get(path)) != text(right.get(path)));
+        }
         if call.has(FLAG_NAME_ONLY) {
+            if call.has(FLAG_NUL) {
+                return ok(changed
+                    .iter()
+                    .map(|path| format!("{path}\0"))
+                    .collect::<String>());
+            }
             return lines(changed);
         }
         if call.has(FLAG_NAME_STATUS) {
@@ -637,8 +680,12 @@ impl State {
     }
 
     fn checkout_files(&mut self, tree_path: &Path, files: &Files) {
-        let previous = scan(tree_path);
-        write_files(tree_path, &previous, files);
+        let tracked = self
+            .trees
+            .get(tree_path)
+            .map(|tree| tree.index.clone())
+            .unwrap_or_default();
+        write_files(tree_path, &tracked, files);
         if let Some(tree) = self.trees.get_mut(tree_path) {
             tree.index = files.clone();
         }
@@ -679,13 +726,19 @@ impl State {
         let positional = call.positional();
         let paths = call.paths();
         if !paths.is_empty() {
-            let Some(spec) = positional.first().copied() else {
-                return fail(EXIT_FATAL, UNSUPPORTED);
+            let files = match positional.first().copied() {
+                Some(spec) => {
+                    let Some(commit) = self.resolve(context, spec) else {
+                        return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {spec}"));
+                    };
+                    self.files_of(&commit)
+                }
+                None => self
+                    .trees
+                    .get(&tree_path)
+                    .map(|tree| tree.index.clone())
+                    .unwrap_or_default(),
             };
-            let Some(commit) = self.resolve(context, spec) else {
-                return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {spec}"));
-            };
-            let files = self.files_of(&commit);
             if let Some(missing) = paths.iter().find(|path| {
                 !files
                     .keys()
@@ -705,14 +758,20 @@ impl State {
             }
             return ok("");
         }
-        if let Some(name) = call.after(FLAG_BRANCH_CREATE).map(str::to_string) {
+        let created = call
+            .after(FLAG_BRANCH_CREATE)
+            .or_else(|| call.after(FLAG_BRANCH_RESET));
+        if let Some(name) = created.map(str::to_string) {
             let start = positional.get(1).copied().unwrap_or(HEAD_NAME);
             let Some(commit) = self.resolve(context, start) else {
                 return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {start}"));
             };
             if let Some(repo) = self.repos.get_mut(&context.repo) {
-                repo.refs.insert(format!("{HEADS_PREFIX}{name}"), commit);
+                repo.refs
+                    .insert(format!("{HEADS_PREFIX}{name}"), commit.clone());
             }
+            let files = self.files_of(&commit);
+            self.checkout_files(&tree_path, &files);
             if let Some(tree) = self.trees.get_mut(&tree_path) {
                 tree.head = Head::Branch(name);
             }
@@ -823,6 +882,15 @@ impl State {
         };
         if self.ancestors(&ours).contains(&theirs) {
             return ok("Already up to date.\n");
+        }
+        if call.has(FLAG_FF_ONLY) {
+            if !self.ancestors(&theirs).contains(&ours) {
+                return fail(EXIT_FATAL, NOT_FAST_FORWARD);
+            }
+            let files = self.files_of(&theirs);
+            self.checkout_files(&tree_path, &files);
+            self.move_head(&tree_path, &theirs);
+            return ok("");
         }
         let base = self
             .merge_base(&ours, &theirs)

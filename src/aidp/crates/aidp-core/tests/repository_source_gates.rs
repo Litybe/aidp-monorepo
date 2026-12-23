@@ -58,7 +58,6 @@ const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
     "crates/aidp-provider-stdio/src/streams.rs",
     "crates/aidp-unity/src/batch.rs",
     "crates/aidp-unity/src/focus.rs",
-    "crates/aidp-unity/src/ready.rs",
     "crates/aidp-unity/src/status.rs",
 ];
 

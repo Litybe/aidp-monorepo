@@ -1,9 +1,7 @@
-//! An in-memory `git` for the integration tests: repositories live in memory, worktrees are real
-//! directories on disk, and no process is spawned. It serves as the `ProcessRunner` of the
-//! gateway and as its `Git` port.
+//! An in-memory `git` for the tests: repositories live in memory, worktrees are real directories
+//! on disk, and no process is spawned. It serves as a `ProcessRunner` and as a `Git` port.
 
 mod commands;
-mod constants;
 mod merge;
 mod state;
 
@@ -13,8 +11,9 @@ use std::sync::Mutex;
 
 use aidp_core::git::Git;
 use aidp_core::gitlog::Commit;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 
+use crate::models::constants::fake_git as constants;
 use commands::Reply;
 use constants::{GIT_PROGRAM, WORKTREE_LINE};
 use state::{Files, State};
@@ -29,11 +28,10 @@ fn status_of(code: i32) -> std::process::ExitStatus {
     std::os::unix::process::ExitStatusExt::from_raw(code << 8)
 }
 
-/// Every `git` command is answered from memory; any other program goes to the real runner.
+/// Every `git` command is answered from memory; any other program, and any spawn, is refused.
 #[derive(Default)]
 pub struct FakeGit {
     state: Mutex<State>,
-    commands: Mutex<Vec<Vec<String>>>,
     unsupported: Mutex<Vec<String>>,
 }
 
@@ -81,13 +79,28 @@ impl FakeGit {
         reply.stdout.into_bytes()
     }
 
-    /// The commands the fake did not know how to answer.
+    /// Runs `git args` in `cwd` as a process would answer: exit status, stdout and stderr.
+    pub fn exec(&self, cwd: &Path, args: &[String]) -> Output {
+        let reply = self.execute(cwd, args);
+        Output {
+            status: status_of(reply.code),
+            stdout: reply.stdout.into_bytes(),
+            stderr: reply.stderr.into_bytes(),
+        }
+    }
+
+    fn refuse(&self, reason: &str, spec: &ProcessSpec) -> std::io::Error {
+        let message = format!("{reason}: {} {}", spec.program, spec.args.join(" "));
+        self.unsupported.lock().unwrap().push(message.clone());
+        std::io::Error::other(message)
+    }
+
+    /// The commands the fake did not know how to answer or refused.
     pub fn unsupported(&self) -> Vec<String> {
         self.unsupported.lock().unwrap().clone()
     }
 
     fn execute(&self, cwd: &Path, args: &[String]) -> Reply {
-        self.commands.lock().unwrap().push(args.to_vec());
         let reply = self.state.lock().unwrap().run(cwd, args);
         if reply.stderr.starts_with(constants::UNSUPPORTED) {
             self.unsupported.lock().unwrap().push(reply.stderr.clone());
@@ -99,19 +112,14 @@ impl FakeGit {
 impl ProcessRunner for FakeGit {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
         if spec.program != GIT_PROGRAM {
-            return OsProcessRunner.output(spec);
+            return Err(self.refuse(constants::PROGRAM_REFUSED, spec));
         }
         let cwd = spec.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
-        let reply = self.execute(&cwd, &spec.args);
-        Ok(Output {
-            status: status_of(reply.code),
-            stdout: reply.stdout.into_bytes(),
-            stderr: reply.stderr.into_bytes(),
-        })
+        Ok(self.exec(&cwd, &spec.args))
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        OsProcessRunner.spawn(spec)
+        Err(self.refuse(constants::SPAWN_REFUSED, spec))
     }
 }
 
@@ -177,3 +185,7 @@ impl Git for FakeGit {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/fake_git_tests.rs"]
+mod tests;

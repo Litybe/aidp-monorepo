@@ -185,12 +185,27 @@ impl ProcessRunner for OsProcessRunner {
         cmd.stdin(stdio_for(spec.piped_stdin));
         cmd.stdout(stdio_for(spec.piped_stdout));
         cmd.stderr(stdio_for(spec.piped_stderr));
+        if spec.detached {
+            detach(&mut cmd);
+        }
         let child = cmd.spawn()?;
         Ok(Box::new(OsSpawnedChild {
             child,
             owned_process_group: spec.owned_process_group,
         }))
     }
+}
+
+fn detach(command: &mut Command) {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        command,
+        crate::models::constants::process_tree::DETACHED_PROCESS_FLAGS,
+    );
 }
 
 fn refuse_gh_when_offline(spec: &ProcessSpec) -> std::io::Result<()> {

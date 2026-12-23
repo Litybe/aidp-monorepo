@@ -13,7 +13,6 @@ mod doctor_converge;
 mod doctor_flow;
 mod doctor_idle_pass;
 mod external_sessions_http;
-mod fake_git;
 mod flow_pr_checks;
 mod flow_shutdown;
 mod game_code_flow;

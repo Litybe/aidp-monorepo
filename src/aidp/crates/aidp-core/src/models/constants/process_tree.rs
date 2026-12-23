@@ -7,6 +7,8 @@ pub const TASKKILL_FLAGS: [&str; 3] = ["/T", "/F", "/PID"];
 pub const POWERSHELL: &str = "powershell";
 pub const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-Command"];
 pub const HIDDEN_WINDOW: u32 = 0x0800_0000;
+/// Windows creation flags: detached process in a new process group.
+pub const DETACHED_PROCESS_FLAGS: u32 = 0x0000_0208;
 pub const TREE_UNCONFIRMED: &str = "owned process tree termination could not be confirmed";
 pub const WINDOWS_DESCENDANTS: &str = r#"& { param([int]$ownedRootPid)
 $ErrorActionPreference='Stop'

@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::constants::*;
 use super::state::Files;
+use crate::models::constants::fake_git::*;
 
 /// The merged files and the paths both sides changed differently.
 pub fn three_way(base: &Files, ours: &Files, theirs: &Files) -> (Files, Vec<String>) {

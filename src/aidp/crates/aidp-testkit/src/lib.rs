@@ -7,9 +7,11 @@
 //! - `normalize`: Normalize command output for snapshot comparison
 //! - `ProcShim`: Fake executables for intercepting process calls
 //! - `FakeClaude`: Configurable fake `claude` executable for daemon tests
+//! - `FakeGit`: In-memory `git` behind the `ProcessRunner` and `Git` ports
 
 pub mod env_guard;
 pub mod fake_claude;
+pub mod fake_git;
 pub mod fake_http;
 pub mod fake_provider;
 pub mod fake_provider_script;
@@ -26,6 +28,7 @@ pub mod temp_workspace;
 
 pub use env_guard::EnvGuard;
 pub use fake_claude::{pid_alive, spawn_retrying_busy, FakeClaude, FakeClaudeConfig};
+pub use fake_git::FakeGit;
 pub use fake_provider::FakeProvider;
 pub use generated_ts::check_generated_ts;
 pub use git_fixture::GitFixture;
