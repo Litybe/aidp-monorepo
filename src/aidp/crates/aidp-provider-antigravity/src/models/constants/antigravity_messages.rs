@@ -37,8 +37,3 @@ pub const INACTIVITY_MESSAGE: &str =
 pub const SESSION_ID_DROPPED_LOG: &str = "agy reported a conversation id that is not a valid identifier: it is ignored and the session cannot be continued";
 pub const FAILED_TURN_MESSAGE: &str = "Antigravity CLI ended without a result";
 pub const DENIED_MCP_RULE: &str = "the denied MCP tools `denied_mcp_tools` (agy cannot block them per session: the prompt asks it not to use them)";
-pub const DENIED_MCP_NOTE_PREFIX: &str = "
-
-Do not use these MCP tools: ";
-pub const ALL_TOOLS: &str = "*";
-pub const ALL_TOOLS_LABEL: &str = "(all tools)";

@@ -10,15 +10,3 @@ pub struct AntigravityTranslator {
     /// Indexes of the tool steps whose call was already reported.
     pub(crate) tools_started: Vec<u64>,
 }
-
-impl AntigravityTranslator {
-    /// True once a successful result was reported: the exit code no longer decides.
-    pub fn succeeded(&self) -> bool {
-        self.result_seen && !self.result_failed
-    }
-
-    /// True once a failed turn was reported, by the CLI or by its exit.
-    pub fn failed(&self) -> bool {
-        self.result_failed
-    }
-}

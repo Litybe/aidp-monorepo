@@ -22,3 +22,7 @@ pub const INPUT_CLOSED_MESSAGE: &str = "session input closed";
 pub const INTERRUPTED_RESULT: &str = "[interrupted by user]";
 /// How long a provider model-listing command may run before it is killed.
 pub const LIST_MODELS_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a message waits for the process of an already reported turn to exit.
+pub const FOLLOW_UP_WAIT: Duration = Duration::from_secs(2);
+/// Subtype of a failed turn.
+pub const ERROR_SUBTYPE: &str = "error";

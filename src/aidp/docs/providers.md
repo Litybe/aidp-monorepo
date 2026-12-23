@@ -11,7 +11,8 @@ executor and the legacy Workflow execution both run on Claude Code.
 `aidp-agents` is a leaf crate: it depends on no other workspace crate, and the repository gate fails
 if that changes. The Claude Code provider lives in `aidp-provider-claude` and the Gemini CLI and Antigravity CLI providers in
 `aidp-provider-gemini` and `aidp-provider-antigravity`; each implements the traits below, depends on `aidp-agents` and `aidp-core`,
-never on `aidp-gateway` nor on the other provider crate. The gateway registers them in
+never on `aidp-gateway` nor on the other provider crate. The CLIs that run one process per message (Gemini, Antigravity, Hermes in `stream-json`) share their session in
+`aidp-provider-stdio`: such a provider brings a `StdioDialect` (argv, stdin text, translator, messages) and its launch rules. The gateway registers them in
 `builtin_providers.rs`; the gate fails when any other gateway or cli source names a provider crate.
 
 ## Contract

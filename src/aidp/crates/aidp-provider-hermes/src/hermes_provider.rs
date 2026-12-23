@@ -1,8 +1,7 @@
 //! Hermes CLI provider: command-line construction and stream-json events over a [`ProcessRunner`].
 
 use std::collections::BTreeMap;
-use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use aidp_agents::{
@@ -10,9 +9,12 @@ use aidp_agents::{
     InteractiveRequest, ModelChoice, ProviderEntry,
 };
 use aidp_core::process_runner::ProcessRunner;
+use aidp_provider_stdio::launch::{is_reserved_env, launch_env};
+use aidp_provider_stdio::{start_session, SessionSetup};
 
 use crate::hermes_launch::{unenforced_restrictions, validate_launch};
 use crate::hermes_program::hermes_program;
+use crate::hermes_turns::HermesDialect;
 use crate::models::constants::hermes_launch::{
     DEFAULT_MODEL_TIER, DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, MODEL_FLAG,
     REASONING_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
@@ -20,9 +22,7 @@ use crate::models::constants::hermes_launch::{
 use crate::models::constants::hermes_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::hermes_quota::QUOTA_MARKERS;
 use crate::models::enums::HermesTransport;
-use crate::models::exit_signal::ExitSignal;
 pub use crate::models::HermesProvider;
-use crate::models::{HermesControl, HermesSession};
 
 impl HermesProvider {
     /// The catalog `hermes acp` reports (cached), `None` when Hermes cannot be probed.
@@ -78,13 +78,6 @@ impl HermesProvider {
     }
 }
 
-fn is_reserved_env(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    RESERVED_ENV_PREFIXES
-        .iter()
-        .any(|prefix| upper.starts_with(prefix))
-}
-
 impl AgentProvider for HermesProvider {
     fn id(&self) -> &str {
         &self.id
@@ -122,7 +115,7 @@ impl AgentProvider for HermesProvider {
     }
 
     fn reserved_env(&self, name: &str) -> bool {
-        is_reserved_env(name)
+        is_reserved_env(&RESERVED_ENV_PREFIXES, name)
     }
 
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError> {
@@ -242,11 +235,7 @@ impl AgentProvider for HermesProvider {
         .map(str::to_string);
         validate_launch(&spec, self.entry.unenforced_rules)?;
         let program = hermes_program(&self.program, self.entry.program.is_some())?;
-        let mut env = spec.env.clone();
-        env.retain(|name, _| !is_reserved_env(name));
-        let provider_env = self.provider_env()?;
-        let secrets = aidp_agents::redact::secret_values(&provider_env);
-        env.extend(provider_env);
+        let (env, secrets) = launch_env(&spec, self.provider_env()?, &RESERVED_ENV_PREFIXES);
         let unenforced = unenforced_restrictions(&spec);
         if !unenforced.is_empty() {
             tracing::warn!(rules = ?unenforced, "{UNENFORCED_LOG_MESSAGE}");
@@ -254,26 +243,16 @@ impl AgentProvider for HermesProvider {
         if HermesTransport::from_env() == HermesTransport::Acp {
             return self.start_acp(spec, program, env, secrets);
         }
-        let (events, receiver) = mpsc::channel();
-        let session = Arc::new(HermesSession {
+        Ok(start_session::<HermesDialect>(SessionSetup {
             runner: self.runner.clone(),
             program,
             fixed_args: self.entry.args.clone(),
             spec,
             env,
-            events,
-            state: Mutex::default(),
-            changed: Condvar::new(),
-            child: Mutex::new(None),
-            exit: ExitSignal::default(),
             secrets,
             startup_timeout: self.startup_timeout,
             inactivity_timeout: self.inactivity_timeout,
-        });
-        Ok(AgentHandle::new(
-            receiver,
-            Box::new(HermesControl { session }),
-        ))
+        }))
     }
 }
 

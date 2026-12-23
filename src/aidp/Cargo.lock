@@ -248,6 +248,7 @@ version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-core",
+ "aidp-provider-stdio",
  "aidp-testkit",
  "aidp-util",
  "aidp-workspace-hack",
@@ -284,6 +285,7 @@ version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-core",
+ "aidp-provider-stdio",
  "aidp-testkit",
  "aidp-util",
  "aidp-workspace-hack",
@@ -299,6 +301,7 @@ version = "8.4.7"
 dependencies = [
  "aidp-agents",
  "aidp-core",
+ "aidp-provider-stdio",
  "aidp-testkit",
  "aidp-util",
  "aidp-workspace-hack",
@@ -307,6 +310,19 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "aidp-provider-stdio"
+version = "8.4.7"
+dependencies = [
+ "aidp-agents",
+ "aidp-core",
+ "aidp-testkit",
+ "aidp-util",
+ "aidp-workspace-hack",
  "tempfile",
  "tracing",
 ]

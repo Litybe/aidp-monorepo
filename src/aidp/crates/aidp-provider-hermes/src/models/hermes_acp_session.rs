@@ -8,8 +8,8 @@ use std::time::Duration;
 use aidp_agents::{AgentEvent, ModelPrice, TokenUsage};
 use aidp_core::process_runner::SpawnedChild;
 
-use super::exit_signal::ExitSignal;
 use super::hermes_acp_state::HermesAcpState;
+use aidp_provider_stdio::ExitSignal;
 
 /// One Hermes session over `hermes acp`: its single process and the state its threads share.
 pub struct HermesAcpSession {
