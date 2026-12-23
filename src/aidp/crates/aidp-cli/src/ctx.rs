@@ -3,14 +3,11 @@ use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::git::{Git, GitCli};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::Format;
+pub use aidp_util::env::SKILL_ROOT_ENV;
+pub use aidp_util::names::TEMPLATES_DIR;
 use std::path::{Component, Path, PathBuf};
 
-/// Environment variable naming the skill root that holds the pipeline templates.
-pub const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
-
 const DEV_TEMPLATE_RELATIVE: &str = "templates/dev.yaml";
-/// Directory of the pipeline templates under the skill root.
-pub const TEMPLATES_DIR: &str = "templates";
 /// Directory of the JSON schemas under the skill root.
 const PROJECT_FLOW_DIR: &str = ".aidp/pipeline/flow";
 const SKILL_MANIFEST: &str = "SKILL.md";

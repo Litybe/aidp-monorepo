@@ -14,6 +14,7 @@ use crate::models::enums::StateLabel;
 use crate::state_access::{self, meta_get, meta_set};
 use crate::{safe_name, ticket_rows};
 use aidp_state::StateDb;
+use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
 use rusqlite::OptionalExtension;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -29,15 +30,6 @@ const ARCHIVE_DIR: &str = "archive";
 
 /// Sink for a mirror whose service could not be deduced. Not a real service.
 const UNROUTED_DIR: &str = "unrouted";
-
-/// Reserved because the legacy layout used it for machine state.
-const STATE_DIR: &str = ".state";
-
-/// `Pipelines/` folder of the vault, whose children are the known services.
-const PIPELINES_DIR: &str = "Pipelines";
-
-/// `Knowledge/` folder of the vault, whose children are known services too.
-const KNOWLEDGE_DIR: &str = "Knowledge";
 
 /// Service names that can never be a real service, whatever `--allow-unknown-service` says.
 const RESERVED_SERVICE_NAMES: &[&str] = &[UNROUTED_DIR, ARCHIVE_DIR, STATE_DIR];

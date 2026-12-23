@@ -12,6 +12,7 @@ workspace = true
 ts = ["dep:ts-rs"]
 
 [dependencies]
+aidp-util = { path = "../aidp-util" }
 tracing = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true

@@ -1,10 +1,9 @@
 //! Program, flags, environment, exit codes and timeouts of a `hermes` launch.
 
+pub use aidp_util::env::HERMES_BIN_ENV;
+pub use aidp_util::programs::HERMES_PROGRAM;
 use std::time::Duration;
 
-pub const HERMES_PROGRAM: &str = "hermes";
-/// Environment variable that overrides the `hermes` executable.
-pub const HERMES_BIN_ENV: &str = "AIDP_HERMES_BIN";
 pub const CHAT_COMMAND: &str = "chat";
 pub const ONESHOT_FLAG: &str = "--oneshot";
 /// With `-` the query is read from stdin: nothing is interpreted by a shell.

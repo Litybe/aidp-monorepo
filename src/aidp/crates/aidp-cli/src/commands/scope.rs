@@ -7,9 +7,9 @@ use crate::models::envelopes::OkEnvelope;
 use crate::models::scope_check_refusal::ScopeCheckRefusal;
 use crate::output::to_spaced_json;
 use aidp_core::ExitStatus;
+use aidp_util::env::RUN_ENV;
 use std::path::PathBuf;
 
-const RUN_ENV: &str = "AIDP_RUN";
 const STAGE_ENV: &str = "AIDP_STAGE";
 
 pub fn run(ctx: &Ctx, op: ScopeOp) -> anyhow::Result<CommandOutput> {

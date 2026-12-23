@@ -5,6 +5,11 @@
 //! `GET /api/unity/file?path=Assets/...`, which serves one media file confined to `Assets/`.
 
 use crate::http::App;
+use crate::models::constants::http_status::{
+    STATUS_BAD_REQUEST, STATUS_CREATED, STATUS_INTERNAL, STATUS_NOT_FOUND, STATUS_OK,
+    STATUS_TOO_LARGE,
+};
+use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::constants::static_ui::CACHE_REVALIDATE;
 use crate::models::static_file::StaticFile;
 use crate::run_files::{RunFilesReply, MAX_FILE_BYTES};
@@ -27,23 +32,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tiny_http::Method;
 
-const API_PREFIX: &str = "/api";
 const UNITY_SEGMENT: &str = "unity";
 const QUERY_PROJECT: &str = "project";
 const QUERY_PATH: &str = "path";
 const QUERY_SCRIPT: &str = "script";
 const ASSETS_DIR: &str = "Assets";
-const STATUS_OK: u16 = 200;
-const STATUS_BAD_REQUEST: u16 = 400;
-const STATUS_NOT_FOUND: u16 = 404;
-const STATUS_TOO_LARGE: u16 = 413;
-const STATUS_INTERNAL: u16 = 500;
 const QUERY_PALETTE: &str = "palette";
 const QUERY_PALETTE_FILE: &str = "palette_file";
 const QUERY_TOLERANCE: &str = "tolerance";
 const QUERY_MAX_SPRITES: &str = "max_sprites";
 const PROFILER_DIR: &str = "unity-profiler";
-const STATUS_CREATED: u16 = 201;
 const QUERY_REFRESH: &str = "refresh";
 const INDEX_TTL: Duration = Duration::from_secs(15);
 const NO_FILE: &str = "file not found";

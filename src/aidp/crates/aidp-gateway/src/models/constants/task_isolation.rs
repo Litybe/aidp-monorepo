@@ -1,6 +1,7 @@
 //! Git arguments, file names and messages used to run a plan task in an isolated worktree.
 
-pub const GIT_PROGRAM: &str = "git";
+pub use aidp_util::programs::GIT_PROGRAM;
+
 pub const ISOLATION_DIR: &str = "iso";
 pub const PATCH_EXTENSION: &str = ".patch";
 pub const STATE_PATCH_SUFFIX: &str = ".state.patch";

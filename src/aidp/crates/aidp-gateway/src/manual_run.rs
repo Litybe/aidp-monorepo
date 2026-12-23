@@ -1,6 +1,7 @@
 //! Manual launches: the extras of `POST /api/tickets/:key/start` (flow override, run identifiers)
 //! and the ticketless `POST /api/runs/start`.
 
+use crate::models::constants::http_status::STATUS_ACCEPTED;
 use crate::models::enums::ApiStatus;
 use crate::models::native_error_body::NativeErrorBody;
 use crate::models::native_run_start::StartNativeRun;
@@ -11,13 +12,13 @@ use crate::sessions::Origin;
 use aidp_core::pipeline;
 use aidp_tickets::models::track::Track;
 use aidp_tickets::store::TicketStore;
+use aidp_util::names::TEMPLATES_DIR;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tiny_http::Method;
 
-const STATUS_ACCEPTED: u16 = 202;
 const RUNS_SEGMENT: &str = "runs";
 const START_SEGMENT: &str = "start";
 const BODY_PROJECT: &str = "project";
@@ -29,7 +30,6 @@ const FLOW_KEY_FIELD: &str = "flowKey";
 const RUN_ID_FIELD: &str = "runId";
 const LAUNCHED_FIELD: &str = "launched";
 const API_ORIGIN: &str = "api";
-const TEMPLATES_DIR: &str = "templates";
 const LOCAL_TEMPLATES_DIR: &str = ".aidp/pipeline/flow";
 const FRAGMENT_KIND: &str = "fragment";
 const TEMPLATE_REQUIRED: &str = "template is required";

@@ -1,10 +1,10 @@
 use super::CommandOutput;
 use crate::args::VaultOp;
 use crate::ctx::Ctx;
+use aidp_util::names::OBSIDIAN_DIR;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_VAULT_REMEDY: &str = "no vault resolved. Pass --vault <path>, set AIDP_VAULT, or create an Obsidian vault next to your repos (a directory containing .obsidian/).";
-const OBSIDIAN_DIR: &str = ".obsidian";
 
 pub fn run(ctx: &Ctx, op: VaultOp) -> anyhow::Result<CommandOutput> {
     match op {

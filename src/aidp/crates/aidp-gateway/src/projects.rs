@@ -3,12 +3,11 @@
 use crate::ids::new_id;
 use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
 use crate::sync::lock;
+use aidp_util::names::{GIT_DIR, PROJECTS_FILE};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const PROJECTS_FILE: &str = "projects.json";
-const GIT_DIR: &str = ".git";
 const MAX_RECORDED_WORKSPACES: usize = 50;
 const GENERATED_PREFIX: char = '_';
 const BACKSLASH: char = '\\';

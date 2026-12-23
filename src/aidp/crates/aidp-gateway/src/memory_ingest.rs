@@ -34,6 +34,7 @@ use aidp_memory::{
     Indexer, KnowledgeIngestor, Memory, MemoryError, MemoryManager, MemoryStore, ProjectRef,
     Retriever, SharedEmbedder, Source,
 };
+use aidp_util::names::GIT_DIR;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -66,7 +67,6 @@ const TRIGGER_CATCH_UP: &str = "catch-up";
 /// Sources a finished run can change: its knowledge notes.
 pub const RUN_SOURCES: [Source; 1] = [Source::Knowledge];
 const ISSUE_PREFIX: &str = "GH-";
-const GIT_DIR: &str = ".git";
 const KNOWLEDGE_PREFIX: &str = "Knowledge";
 /// Sources a merge refreshes: the ones a merged change can alter.
 pub const MERGE_SOURCES: [Source; 3] = [Source::Code, Source::Doc, Source::Bible];

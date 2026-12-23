@@ -10,12 +10,12 @@ use aidp_tickets::model::Ticket;
 use aidp_tickets::models::enums::BudgetRoute;
 use aidp_tickets::night_mode::heavy_decision;
 use aidp_tickets::ticket_route::route_of_ticket;
+use aidp_util::names::TEMPLATES_DIR;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 const TEMPLATE_FIELD: &str = "template";
 
-const TEMPLATES_DIR: &str = "templates";
 const TEMPLATE_EXTENSION: &str = "yaml";
 const PIXELLAB_HELD: &str = "pixellab";
 

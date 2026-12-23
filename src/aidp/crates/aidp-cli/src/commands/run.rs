@@ -16,6 +16,7 @@ use aidp_core::ExitStatus;
 use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
+use aidp_util::env::AUTO_APPROVE_GATES_ENV;
 use std::path::{Path, PathBuf};
 
 const HTTP_NOT_FOUND_PREFIX: &str = "HTTP 404";
@@ -23,7 +24,6 @@ const HTTP_BAD_REQUEST_PREFIX: &str = "HTTP 400";
 const FOREGROUND_TIMEOUT_SECS: u64 = 7 * 24 * 3600;
 const EXECUTION_PLAN_FILE: &str = "execution-plan.json";
 const STDIN_SOURCE: &str = "-";
-const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
 const UNKNOWN_WORKFLOW_STATUS: &str = "unknown";
 const VAULT_LEAK_REMEDY: &str = "These paths belong under the configured vault, not the repo. Move them into the vault (or `git rm --cached` them if already committed) and re-run.";
 

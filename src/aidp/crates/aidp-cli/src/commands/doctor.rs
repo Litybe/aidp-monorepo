@@ -5,6 +5,7 @@ use aidp_agents::PROVIDER_VERSION_ARG;
 use aidp_core::hooks::{RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
 use aidp_core::models::enums::SkillCompat;
 use aidp_core::ExitStatus;
+use aidp_util::programs::GIT_PROGRAM;
 use std::path::{Path, PathBuf};
 
 const AIDP_NOT_ON_PATH_DETAIL: &str = "aidp is not on PATH";
@@ -18,7 +19,6 @@ const SKILL_COMPAT_TOO_OLD_FIX: &str =
     "pull the aidp repository (AIDP_SRC) and re-run /pipeline-setup-v7";
 const SKILL_COMPAT_UNREADABLE_FIX: &str =
     "write min_aidp_version as a dotted version in the frontmatter of the skill's SKILL.md";
-const GIT_PROGRAM: &str = "git";
 const GIT_LONGPATHS_ARGS: [&str; 4] = ["config", "--global", "--get", "core.longpaths"];
 const GIT_LONGPATHS_ENABLED: &str = "true";
 const GIT_LONGPATHS_OK_DETAIL: &str = "git core.longpaths is true";

@@ -2,6 +2,10 @@
 //! token URL, `GET /api/local-view/:token/*path` serves the files under that file's directory.
 
 use crate::http::App;
+use crate::models::constants::http_status::{
+    STATUS_BAD_REQUEST, STATUS_FORBIDDEN, STATUS_NOT_FOUND, STATUS_OK, STATUS_TOO_LARGE,
+    STATUS_UNSUPPORTED,
+};
 use crate::models::constants::local_view::*;
 use crate::models::constants::static_ui::{CACHE_REVALIDATE, SEGMENT_SEPARATOR};
 use crate::models::local_view_request::LocalViewRequest;
@@ -13,13 +17,6 @@ use crate::session_text_files::is_denied_name;
 use crate::static_ui::decode_segments;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;
-
-const STATUS_OK: u16 = 200;
-const STATUS_BAD_REQUEST: u16 = 400;
-const STATUS_FORBIDDEN: u16 = 403;
-const STATUS_NOT_FOUND: u16 = 404;
-const STATUS_TOO_LARGE: u16 = 413;
-const STATUS_UNSUPPORTED: u16 = 415;
 
 fn extension_of(name: &str) -> String {
     Path::new(name)

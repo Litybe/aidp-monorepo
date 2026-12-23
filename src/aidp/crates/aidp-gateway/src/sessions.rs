@@ -47,6 +47,7 @@ use aidp_core::process_runner::ProcessRunner;
 #[cfg(test)]
 use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
 use aidp_fsm::Machine;
+use aidp_util::env::{AUTO_APPROVE_GATES_ENV, SKILL_ROOT_ENV};
 use anyhow::{anyhow, bail, Context};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -86,8 +87,6 @@ const EFFORT_HIGH: &str = "high";
 const EFFORT_XHIGH: &str = "xhigh";
 const EFFORT_MAX: &str = "max";
 const MAX_CHAIN_DEPTH_ENV: &str = "AIDP_MAX_CHAIN_DEPTH";
-const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
-const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
 const AGENT_EVENT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Most text kept of the streamed message when looking for cited image paths.
 const MAX_MESSAGE_TEXT_BYTES: usize = 64 * 1024;

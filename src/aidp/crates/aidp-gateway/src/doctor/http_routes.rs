@@ -2,19 +2,17 @@
 
 use super::Doctor;
 use crate::flows::FlowEngine;
+use crate::models::constants::http_status::{STATUS_NOT_FOUND, STATUS_OK, STATUS_UNAVAILABLE};
+use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::enums::ApiStatus;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tiny_http::Method;
 
-const API_PREFIX: &str = "/api";
 const PATH_SEPARATOR: char = '/';
 const FLOWS_SEGMENT: &str = "flows";
 const DOCTOR_SEGMENT: &str = "doctor";
 const UNAVAILABLE: &str = "doctor unavailable: no flow engine";
-const STATUS_OK: u16 = 200;
-const STATUS_NOT_FOUND: u16 = 404;
-const STATUS_UNAVAILABLE: u16 = 503;
 
 fn failure(code: u16, message: String) -> (u16, Value) {
     let status = ApiStatus::from_status(code);
