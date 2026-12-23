@@ -4,9 +4,7 @@ use crate::args::TicketLoc;
 use crate::ctx::Ctx;
 use aidp_core::Format;
 use aidp_tickets::cli as tickets;
-use aidp_tickets::model::{IssueType, Priority, Source, Status};
 use aidp_tickets::store::TicketStore;
-use aidp_tickets::Track;
 use aidp_tickets::{BodySource, ListQuery, NewTicket, TicketEdit};
 use std::path::PathBuf;
 
@@ -31,7 +29,7 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
                 force,
                 service.as_deref(),
                 template.as_deref(),
-                track.map(|arg| Track::from(arg).as_str()),
+                track.map(|track| track.as_str()),
             )?;
             Ok(CommandOutput::text(serde_json::to_string_pretty(
                 &response,
@@ -91,12 +89,12 @@ fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput
             NewTicket {
                 service,
                 summary,
-                issue_type: issue_type.map(IssueType::from),
-                priority: priority.map(Priority::from),
+                issue_type,
+                priority,
                 body: BodySource::from_flags(body_file, body, stdin),
                 labels,
                 template,
-                track: track.map(Track::from),
+                track,
                 epic,
                 allow_unknown_service,
             },
@@ -110,9 +108,9 @@ fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput
         } => text_output(tickets::list(
             &store,
             ListQuery {
-                status: status.into_iter().map(Status::from).collect(),
+                status,
                 service,
-                source: source.map(Source::from),
+                source,
                 archived,
                 reason,
             },
@@ -139,10 +137,10 @@ fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput
             &store,
             &key,
             TicketEdit {
-                priority: priority.map(Priority::from),
+                priority,
                 service,
                 template,
-                track: track.map(Track::from),
+                track,
                 summary,
                 labels,
                 epic,
@@ -155,13 +153,7 @@ fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput
             status,
             reason,
             force,
-        } => json_output(tickets::status(
-            &store,
-            &key,
-            Status::from(status),
-            reason,
-            force,
-        )),
+        } => json_output(tickets::status(&store, &key, status, reason, force)),
         Op::Route {
             key,
             service,

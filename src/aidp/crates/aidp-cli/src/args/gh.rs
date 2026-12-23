@@ -1,9 +1,10 @@
 //! The `aidp gh` subcommand tree: GitHub verbs, run through the `gh` CLI.
 
 use crate::models::enums::code_review_arg::CodeReviewArg;
-use crate::models::enums::diff_side_arg::DiffSideArg;
-use crate::models::enums::review_event_arg::ReviewEventArg;
-use crate::models::BotsArg;
+use crate::models::gh_args::{BOTS, DIFF_SIDE, REVIEW_EVENT};
+use aidp_integrations::models::enums::bots_filter::BotsFilter;
+use aidp_integrations::models::enums::diff_side::DiffSide;
+use aidp_integrations::models::enums::review_event::ReviewEvent;
 use clap::Subcommand;
 use std::path::PathBuf;
 
@@ -219,8 +220,8 @@ pub enum Op {
         #[arg(long)]
         author: Option<String>,
         /// How bot-authored pull requests are treated.
-        #[arg(long, value_enum, default_value_t = BotsArg::Hide)]
-        bots: BotsArg,
+        #[arg(long, value_parser = BOTS, default_value = "hide")]
+        bots: BotsFilter,
     },
     /// Unresolved review threads on a PR, with the GraphQL node IDs a reply
     /// needs. Emits {total, unresolved, threads[]} with startLine, comments[],
@@ -325,14 +326,14 @@ pub enum Op {
         #[arg(long)]
         line: u32,
         /// Side of the diff the line belongs to.
-        #[arg(long, value_enum, default_value_t = DiffSideArg::Right)]
-        side: DiffSideArg,
+        #[arg(long, value_parser = DIFF_SIDE, default_value = "RIGHT")]
+        side: DiffSide,
         /// First line of a multi-line comment.
         #[arg(long)]
         start_line: Option<u32>,
         /// Side of the first line of a multi-line comment.
-        #[arg(long, value_enum)]
-        start_side: Option<DiffSideArg>,
+        #[arg(long, value_parser = DIFF_SIDE)]
+        start_side: Option<DiffSide>,
         /// Head commit sha; resolved from the PR when omitted.
         #[arg(long)]
         head_sha: Option<String>,
@@ -365,8 +366,8 @@ pub enum Op {
         /// Pull request number.
         number: u64,
         /// Verdict of the review.
-        #[arg(long, value_enum)]
-        event: ReviewEventArg,
+        #[arg(long, value_parser = REVIEW_EVENT)]
+        event: ReviewEvent,
         /// File holding the review summary; `-` reads standard input.
         #[arg(long)]
         body_file: String,

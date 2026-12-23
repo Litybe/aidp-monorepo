@@ -10,7 +10,6 @@ use crate::models::constants::cli::{
     SYNC_FIELD, TICKET_FIELD, TO_FIELD, UNROUTED_SERVICE,
 };
 use crate::models::constants::messages::DETAIL_PURGED_REFUSAL;
-use crate::models::enums::cli_kind::IssueTypeName;
 use crate::models::track::Track;
 use crate::note;
 use crate::plan;
@@ -402,7 +401,7 @@ fn route_from_unrouted(store: &TicketStore) -> anyhow::Result<serde_json::Value>
         let facts = routing::RouteFacts {
             key: ticket.key.clone(),
             summary: ticket.summary.clone(),
-            issuetype: Some(IssueTypeName(ticket.r#type).as_str().to_string()),
+            issuetype: Some(ticket.r#type.as_str().to_string()),
             labels: ticket.labels.clone(),
             components: ticket.components.clone(),
             epic: ticket.epic.clone(),

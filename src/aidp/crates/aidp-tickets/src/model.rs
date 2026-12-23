@@ -3,8 +3,13 @@
 //! no I/O. Parsing/rendering the note format lives in `note.rs`; ordering
 //! lives in `order.rs`; journalling a transition lives in `ledger.rs`.
 
+use crate::models::constants::cli::{
+    ISSUE_BUG, ISSUE_SPIKE, ISSUE_STORY, ISSUE_TASK, SOURCE_EXPECTED, SOURCE_GITHUB, SOURCE_LOCAL,
+    STATUS_BLOCKED, STATUS_CANCELED, STATUS_CANCELLED, STATUS_DONE, STATUS_EXPECTED,
+    STATUS_IN_PROGRESS, STATUS_IN_PROGRESS_FLAT, STATUS_IN_PROGRESS_SNAKE, STATUS_IN_REVIEW,
+    STATUS_IN_REVIEW_FLAT, STATUS_IN_REVIEW_SNAKE, STATUS_QUEUED, STATUS_TODO,
+};
 use crate::models::enums::adoption_reason::AdoptionReason;
-use crate::models::enums::cli_kind::{SourceToken, StatusToken};
 use crate::models::enums::pr_state::PrState;
 use crate::models::track::Track;
 use chrono::{DateTime, Utc};
@@ -81,9 +86,23 @@ impl Status {
 impl FromStr for Status {
     type Err = anyhow::Error;
 
-    /// Tolerant command-line spelling, see [`StatusToken`].
+    /// Case-insensitive; `in_progress`, `inprogress` and `canceled` are accepted too. The command
+    /// line and the HTTP API both read a status here.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(s.parse::<StatusToken>()?.status())
+        match s.trim().to_ascii_lowercase().as_str() {
+            STATUS_TODO => Ok(Status::Todo),
+            STATUS_QUEUED => Ok(Status::Queued),
+            STATUS_IN_PROGRESS | STATUS_IN_PROGRESS_SNAKE | STATUS_IN_PROGRESS_FLAT => {
+                Ok(Status::InProgress)
+            }
+            STATUS_IN_REVIEW | STATUS_IN_REVIEW_SNAKE | STATUS_IN_REVIEW_FLAT => {
+                Ok(Status::InReview)
+            }
+            STATUS_DONE => Ok(Status::Done),
+            STATUS_BLOCKED => Ok(Status::Blocked),
+            STATUS_CANCELLED | STATUS_CANCELED => Ok(Status::Cancelled),
+            _ => anyhow::bail!("unknown status `{s}`: expected {STATUS_EXPECTED}"),
+        }
     }
 }
 
@@ -340,9 +359,13 @@ impl Source {
 impl FromStr for Source {
     type Err = anyhow::Error;
 
-    /// Case-insensitive `github` or `local`, see [`SourceToken`].
+    /// Case-insensitive `github` or `local`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(s.parse::<SourceToken>()?.source())
+        match s.trim().to_ascii_lowercase().as_str() {
+            SOURCE_GITHUB => Ok(Source::Github),
+            SOURCE_LOCAL => Ok(Source::Local),
+            _ => anyhow::bail!("unknown source `{s}`: expected {SOURCE_EXPECTED}"),
+        }
     }
 }
 
@@ -367,15 +390,27 @@ pub enum IssueType {
     Spike,
 }
 
+impl IssueType {
+    /// The lowercase name, as routing rules match it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IssueType::Story => ISSUE_STORY,
+            IssueType::Task => ISSUE_TASK,
+            IssueType::Bug => ISSUE_BUG,
+            IssueType::Spike => ISSUE_SPIKE,
+        }
+    }
+}
+
 impl FromStr for IssueType {
     type Err = anyhow::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "story" => Ok(IssueType::Story),
-            "task" => Ok(IssueType::Task),
-            "bug" => Ok(IssueType::Bug),
-            "spike" => Ok(IssueType::Spike),
+            ISSUE_STORY => Ok(IssueType::Story),
+            ISSUE_TASK => Ok(IssueType::Task),
+            ISSUE_BUG => Ok(IssueType::Bug),
+            ISSUE_SPIKE => Ok(IssueType::Spike),
             _ => anyhow::bail!("unknown issue type `{s}`: expected story/task/bug/spike"),
         }
     }
@@ -926,3 +961,7 @@ mod tests {
 #[cfg(test)]
 #[path = "../tests/unit/model_tests.rs"]
 mod model_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/spelling_tests.rs"]
+mod spelling_tests;

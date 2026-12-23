@@ -1,9 +1,9 @@
 //! The whole clap declaration: `Cli`, `Cmd` and every CLI-owned `…Op` enum.
 
+use crate::models::agent_args::ROUTE_KIND;
 use crate::models::constants::agent_delegation::{
     DEFAULT_PERMISSION_MODE, DEFAULT_ROLE, DEFAULT_TIER, DEFAULT_TIMEOUT_SECS,
 };
-use crate::models::enums::route_kind_arg::RouteKindArg;
 use crate::models::FormatArg;
 use clap::{ArgAction, ArgGroup, Parser, Subcommand};
 use std::path::PathBuf;
@@ -872,8 +872,8 @@ pub enum AgentsOp {
         #[arg(long, default_value = DEFAULT_TIER)]
         model: String,
         /// What launches the agent.
-        #[arg(long, value_enum, default_value_t = RouteKindArg::Delegation)]
-        kind: RouteKindArg,
+        #[arg(long, value_parser = ROUTE_KIND, default_value = "delegation")]
+        kind: aidp_agents::RouteKind,
         /// Pipeline or template id of the launch.
         #[arg(long)]
         template: Option<String>,
