@@ -8,10 +8,9 @@ import { isMissing } from '../../api/http'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals } from '../../api/terminals'
 import { Icon } from '../../components/ui/Icon'
 
-const CHIP = 'inline-flex h-[26px] items-center gap-1.5 rounded-sm border border-line bg-card px-2.5 text-xs text-ink-muted hover:border-line-strong hover:text-ink'
-const CHIP_ACTIVE = 'inline-flex h-[26px] items-center gap-1.5 rounded-sm border border-accent bg-accent-soft px-2.5 text-xs text-ink'
 import { useTicker } from '../../realtime/context'
 import { openSessionInWorkspace } from '../sessions/sessionMeta'
+import { CHIP, CHIP_ACTIVE, FacetChips, FacetList, type Facet } from './Facets'
 import {
   DEFAULT_SEARCH_FILTERS,
   ROLE_LABEL,
@@ -93,9 +92,35 @@ export default function SearchPage() {
   }
 
   const hasQuery = deferredQ.trim().length > 0
-  const providers = data?.facets.providers ?? []
-  const projects = data?.facets.projects ?? []
-  const roles = data?.facets.roles ?? []
+  const narrow = (patch: (prev: SearchFilters) => Partial<SearchFilters>) => setFilters((prev) => ({ ...prev, ...patch(prev), offset: 0 }))
+  const providerFacet: Facet = {
+    title: 'Fournisseur',
+    empty: 'Aucun fournisseur',
+    capitalize: true,
+    options: (data?.facets.providers ?? []).map(({ key, label, count }) => {
+      const id = key.toLowerCase()
+      return { key, label, count, on: filters.providers.includes(id), onToggle: () => narrow((prev) => ({ providers: toggleValue(prev.providers, id) })) }
+    }),
+  }
+  const projectFacet: Facet = {
+    title: 'Projet',
+    empty: 'Aucun projet',
+    options: (data?.facets.projects ?? []).map(({ key, label, count }) => {
+      const id = key.toLowerCase()
+      return { key, label, count, on: filters.projects.includes(id), onToggle: () => narrow((prev) => ({ projects: toggleValue(prev.projects, id) })) }
+    }),
+  }
+  const periodFacet: Facet = {
+    title: 'Période',
+    options: PERIOD_OPTIONS.map(({ days, label }) => ({ key: label, label, on: filters.days === days, onToggle: () => narrow(() => ({ days })) })),
+  }
+  const roleFacet: Facet = {
+    title: 'Type',
+    options: (data?.facets.roles ?? []).map(({ key, label, count }) => {
+      const role = key as SessionSearchRole
+      return { key, label, count, on: filters.roles.includes(role), onToggle: () => narrow((prev) => ({ roles: toggleValue(prev.roles, role) })) }
+    }),
+  }
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(0,1fr)_270px]">
@@ -165,72 +190,9 @@ export default function SearchPage() {
 
         {filtersOpen ? (
           <div className="grid grid-cols-1 gap-3 border-b border-line bg-panel px-5 py-3 sm:grid-cols-2 lg:hidden" aria-label="Filtres mobiles">
-            <div>
-              <h4 className="mb-1 text-[12.5px] font-semibold text-ink">Fournisseur</h4>
-              <div className="flex flex-wrap gap-1.5">
-                {providers.length === 0 ? (
-                  <span className="text-xs text-ink-faint">Aucun fournisseur</span>
-                ) : (
-                  providers.map((facet) => {
-                    const on = filters.providers.includes(facet.key.toLowerCase())
-                    return (
-                      <Button
-                        variant="bare"
-                        key={facet.key}
-                        aria-pressed={on}
-                        onClick={() => setFilters((prev) => ({ ...prev, providers: toggleValue(prev.providers, facet.key.toLowerCase()), offset: 0 }))}
-                        className={on ? CHIP_ACTIVE : CHIP}
-                      >
-                        <span className="capitalize">{facet.label}</span> ({facet.count})
-                      </Button>
-                    )
-                  })
-                )}
-              </div>
-            </div>
-            <div>
-              <h4 className="mb-1 text-[12.5px] font-semibold text-ink">Projet</h4>
-              <div className="flex flex-wrap gap-1.5">
-                {projects.length === 0 ? (
-                  <span className="text-xs text-ink-faint">Aucun projet</span>
-                ) : (
-                  projects.map((facet) => {
-                    const on = filters.projects.includes(facet.key.toLowerCase())
-                    return (
-                      <Button
-                        variant="bare"
-                        key={facet.key}
-                        aria-pressed={on}
-                        onClick={() => setFilters((prev) => ({ ...prev, projects: toggleValue(prev.projects, facet.key.toLowerCase()), offset: 0 }))}
-                        className={on ? CHIP_ACTIVE : CHIP}
-                      >
-                        {facet.label} ({facet.count})
-                      </Button>
-                    )
-                  })
-                )}
-              </div>
-            </div>
-            <div>
-              <h4 className="mb-1 text-[12.5px] font-semibold text-ink">Type</h4>
-              <div className="flex flex-wrap gap-1.5">
-                {roles.map((facet) => {
-                  const role = facet.key as SessionSearchRole
-                  const on = filters.roles.includes(role)
-                  return (
-                    <Button
-                      variant="bare"
-                      key={facet.key}
-                      aria-pressed={on}
-                      onClick={() => setFilters((prev) => ({ ...prev, roles: toggleValue(prev.roles, role), offset: 0 }))}
-                      className={on ? CHIP_ACTIVE : CHIP}
-                    >
-                      {facet.label} ({facet.count})
-                    </Button>
-                  )
-                })}
-              </div>
-            </div>
+            {[providerFacet, projectFacet, roleFacet].map((facet) => (
+              <FacetChips key={facet.title} facet={facet} />
+            ))}
           </div>
         ) : null}
 
@@ -340,117 +302,9 @@ export default function SearchPage() {
         aria-label="Filtres de recherche"
         className="hidden flex-col gap-4 overflow-y-auto border-l border-line bg-panel p-3.5 lg:flex"
       >
-        <section>
-          <h4 className="mb-1 flex h-6 items-center border-b border-line text-[12.5px] font-semibold text-ink">Fournisseur</h4>
-          {providers.length === 0 ? (
-            <p className="py-1 text-xs text-ink-faint">Aucun fournisseur</p>
-          ) : (
-            providers.map((facet) => {
-              const on = filters.providers.includes(facet.key.toLowerCase())
-              return (
-                <Button
-                  variant="bare"
-                  key={facet.key}
-                  aria-pressed={on}
-                  onClick={() => setFilters((prev) => ({ ...prev, providers: toggleValue(prev.providers, facet.key.toLowerCase()), offset: 0 }))}
-                  className={`flex h-7 w-full items-center gap-2 rounded-sm px-1 text-left text-[13px] ${on ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
-                >
-                  <span
-                    className={`grid size-3.5 shrink-0 place-items-center rounded-xs border-[1.5px] ${
-                      on ? 'border-accent bg-accent text-on-accent' : 'border-line-strong'
-                    }`}
-                  >
-                    {on ? <Icon name="check" size={10} /> : null}
-                  </span>
-                  <span className="truncate capitalize">{facet.label}</span>
-                  <span className="ml-auto font-mono text-xs text-ink-faint">{facet.count}</span>
-                </Button>
-              )
-            })
-          )}
-        </section>
-
-        <section>
-          <h4 className="mb-1 flex h-6 items-center border-b border-line text-[12.5px] font-semibold text-ink">Projet</h4>
-          {projects.length === 0 ? (
-            <p className="py-1 text-xs text-ink-faint">Aucun projet</p>
-          ) : (
-            projects.map((facet) => {
-              const on = filters.projects.includes(facet.key.toLowerCase())
-              return (
-                <Button
-                  variant="bare"
-                  key={facet.key}
-                  aria-pressed={on}
-                  onClick={() => setFilters((prev) => ({ ...prev, projects: toggleValue(prev.projects, facet.key.toLowerCase()), offset: 0 }))}
-                  className={`flex h-7 w-full items-center gap-2 rounded-sm px-1 text-left text-[13px] ${on ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
-                >
-                  <span
-                    className={`grid size-3.5 shrink-0 place-items-center rounded-xs border-[1.5px] ${
-                      on ? 'border-accent bg-accent text-on-accent' : 'border-line-strong'
-                    }`}
-                  >
-                    {on ? <Icon name="check" size={10} /> : null}
-                  </span>
-                  <span className="truncate">{facet.label}</span>
-                  <span className="ml-auto font-mono text-xs text-ink-faint">{facet.count}</span>
-                </Button>
-              )
-            })
-          )}
-        </section>
-
-        <section>
-          <h4 className="mb-1 flex h-6 items-center border-b border-line text-[12.5px] font-semibold text-ink">Période</h4>
-          {PERIOD_OPTIONS.map((opt) => {
-            const on = filters.days === opt.days
-            return (
-              <Button
-                variant="bare"
-                key={opt.label}
-                aria-pressed={on}
-                onClick={() => setFilters((prev) => ({ ...prev, days: opt.days, offset: 0 }))}
-                className={`flex h-7 w-full items-center gap-2 rounded-sm px-1 text-left text-[13px] ${on ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
-              >
-                <span
-                  className={`grid size-3.5 shrink-0 place-items-center rounded-xs border-[1.5px] ${
-                    on ? 'border-accent bg-accent text-on-accent' : 'border-line-strong'
-                  }`}
-                >
-                  {on ? <Icon name="check" size={10} /> : null}
-                </span>
-                <span className="truncate">{opt.label}</span>
-              </Button>
-            )
-          })}
-        </section>
-
-        <section>
-          <h4 className="mb-1 flex h-6 items-center border-b border-line text-[12.5px] font-semibold text-ink">Type</h4>
-          {roles.map((facet) => {
-            const role = facet.key as SessionSearchRole
-            const on = filters.roles.includes(role)
-            return (
-              <Button
-                variant="bare"
-                key={facet.key}
-                aria-pressed={on}
-                onClick={() => setFilters((prev) => ({ ...prev, roles: toggleValue(prev.roles, role), offset: 0 }))}
-                className={`flex h-7 w-full items-center gap-2 rounded-sm px-1 text-left text-[13px] ${on ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
-              >
-                <span
-                  className={`grid size-3.5 shrink-0 place-items-center rounded-xs border-[1.5px] ${
-                    on ? 'border-accent bg-accent text-on-accent' : 'border-line-strong'
-                  }`}
-                >
-                  {on ? <Icon name="check" size={10} /> : null}
-                </span>
-                <span className="truncate">{facet.label}</span>
-                <span className="ml-auto font-mono text-xs text-ink-faint">{facet.count}</span>
-              </Button>
-            )
-          })}
-        </section>
+        {[providerFacet, projectFacet, periodFacet, roleFacet].map((facet) => (
+          <FacetList key={facet.title} facet={facet} />
+        ))}
       </aside>
     </div>
   )

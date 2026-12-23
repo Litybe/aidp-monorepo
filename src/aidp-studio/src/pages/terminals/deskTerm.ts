@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import { getToken } from '../../api/auth'
 import { tauri, type Channel } from '../../desk/native'
+import { createListeners, readStored, writeStored } from '../../lib/storage'
 
 /** Frames pushed by the Desk shell (`src-tauri/src/term`): visible lines as styled runs. */
 export interface Run {
@@ -115,16 +116,12 @@ export function term<T = void>(cmd: string, args: Record<string, unknown>): Prom
 
 const LAYOUT_KEY = 'aidp-studio.terminals.layout'
 function readLayout(): Layout {
-  try {
-    const v = localStorage.getItem(LAYOUT_KEY)
-    return v === 'two' || v === 'grid' ? v : 'one'
-  } catch {
-    return 'one'
-  }
+  const v = readStored(LAYOUT_KEY)
+  return v === 'two' || v === 'grid' ? v : 'one'
 }
 
 let state: DeskState = { tabs: [], active: null, layout: readLayout() }
-const stateSubs = new Set<() => void>()
+const stateListeners = createListeners()
 const frames = new Map<number, Frame>()
 const frameSubs = new Map<number, Set<() => void>>()
 /** Ids of closed terminals: frames still in flight for them are dropped. */
@@ -134,13 +131,10 @@ const attached = new Map<string, { id: Promise<number>; refs: number; pinned: bo
 
 function setState(next: Partial<DeskState>) {
   state = { ...state, ...next }
-  for (const l of stateSubs) l()
+  stateListeners.emit()
 }
 
-export const subscribeState = (l: () => void) => {
-  stateSubs.add(l)
-  return () => void stateSubs.delete(l)
-}
+export const subscribeState = stateListeners.subscribe
 export const getState = () => state
 export const subscribeFrame = (id: number) => (l: () => void) => {
   let set = frameSubs.get(id)
@@ -154,11 +148,7 @@ export function setActive(id: number) {
   setState({ active: id })
 }
 export function setLayout(layout: Layout) {
-  try {
-    localStorage.setItem(LAYOUT_KEY, layout)
-  } catch {
-    // Storage disabled: the layout lasts for this page only.
-  }
+  writeStored(LAYOUT_KEY, layout)
   setState({ layout })
 }
 

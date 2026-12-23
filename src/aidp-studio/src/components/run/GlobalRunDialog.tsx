@@ -10,16 +10,7 @@ import { useCatalogTemplates } from '../../pages/settings/queries'
 import { Buttons, Field, INPUT, StartError } from './fields'
 import { Modal } from './Modal'
 import type { StartReply } from './TicketRunDialog'
-
-const PROJECT_KEY = 'aidp-studio.project'
-
-function storedProject(): string {
-  try {
-    return localStorage.getItem(PROJECT_KEY) ?? ''
-  } catch {
-    return ''
-  }
-}
+import { readSelected } from '../ProjectSelector'
 
 /** The declared inputs of a template as a list, whether the daemon sends a list or a map. */
 export function inputsOf(template: CatalogTemplate | undefined): TemplateInput[] {
@@ -102,7 +93,7 @@ function Form({ templates, onClose }: { templates: CatalogTemplate[]; onClose: (
   const [values, setValues] = useState<Record<string, unknown>>({})
   const selected = templates.find((entry) => entry.id === templateId) ?? templates[0]
   const inputs = inputsOf(selected)
-  const stored = storedProject()
+  const stored = readSelected() ?? ''
   const project = projectChoice ?? (projects.some((p) => p.id === stored) ? stored : (projects[0]?.id ?? ''))
   const current = (input: TemplateInput): unknown => (input.name in values ? values[input.name] : input.default)
 

@@ -1,10 +1,8 @@
 import { Button } from '../../components/ui/Button'
 import { Select } from '../../components/ui/Fields'
-import type { FormEvent } from 'react'
 import { useState } from 'react'
 import { clearToken } from '../../api/auth'
 import { IS_ANDROID, IS_DESK } from '../../api/base'
-import { fieldErrors } from '../../api/http'
 import { PERMISSION_MODES, type GeneralSettings } from '../../api/types/general'
 import { Async } from '../../components/Async'
 import {
@@ -17,10 +15,11 @@ import {
 } from '../../lib/notifications'
 import { setTheme, useTheme } from '../../lib/theme'
 import { MODE_LABELS, type PermissionMode } from '../sessions/chatCapabilities'
-import { getKey, useGeneralDraft, type GeneralKey } from './generalDraft'
+import type { GeneralKey } from './generalDraft'
 import { ChipInput, TOUCH } from './providersParts'
-import { useGeneral, useSaveGeneral } from './queries'
-import { Field, Group, NumberField, SectionFooter, SectionShell, useReportDirty } from './settingsParts'
+import { useGeneral } from './queries'
+import { Field, Group, NumberField, SectionFooter, SectionShell } from './settingsParts'
+import { useGeneralForm } from './useGeneralForm'
 
 const KEYS: readonly GeneralKey[] = [
   'daemon.allowed_origins',
@@ -37,17 +36,7 @@ export const modeLabel = (mode: string): string => MODE_LABELS[(mode === 'bypass
 const AUTO_CLOSE = { '': 'Règle par défaut', true: 'Toujours', false: 'Jamais' } as const
 
 export function GeneralForm({ settings }: { settings: GeneralSettings }) {
-  const save = useSaveGeneral()
-  const form = useGeneralDraft(settings, KEYS)
-  useReportDirty(form.dirty)
-  const field = (key: GeneralKey) => ({
-    keyName: key,
-    env: settings.env[key],
-    restart: settings.restart.includes(key),
-    modified: form.isSet(key) && JSON.stringify(form.shown(key)) !== JSON.stringify(getKey(settings.values, key)),
-    errors: fieldErrors(save.error, key),
-  })
-  const locked = (key: GeneralKey) => settings.env[key] !== undefined
+  const { form, field, locked, submit, footer } = useGeneralForm(settings, KEYS)
   const number = (key: GeneralKey, min: number, max: number, scale = 1) => {
     const raw = form.shown(key)
     const value = typeof raw === 'number' ? Number((raw * scale).toFixed(2)) : min
@@ -66,11 +55,6 @@ export function GeneralForm({ settings }: { settings: GeneralSettings }) {
   const autoClose = form.shown('sessions.auto_close')
   const mode = String(form.shown('sessions.default_permission_mode') ?? 'default')
   const origins = (form.shown('daemon.allowed_origins') as string[] | null) ?? []
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (form.patch) save.mutate(form.patch)
-  }
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4" aria-label="Réglages généraux">
@@ -120,7 +104,7 @@ export function GeneralForm({ settings }: { settings: GeneralSettings }) {
           </Select>
         </Field>
       </Group>
-      <SectionFooter dirty={form.dirty} pending={save.isPending} error={save.error} saved={save.data} reload={save.data?.reloadRequired === true} onCancel={form.cancel} />
+      <SectionFooter {...footer} />
     </form>
   )
 }

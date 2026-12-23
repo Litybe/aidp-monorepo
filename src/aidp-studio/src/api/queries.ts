@@ -111,10 +111,6 @@ export const inboxQuery = {
   queryFn: ({ signal }: { signal: AbortSignal }) => apiGet<InboxEntry[]>('/inbox', signal),
 }
 
-export function useInboxCount() {
-  return useQuery({ ...inboxQuery, select: countInbox })
-}
-
 export function useProjects() {
   return useQuery({
     queryKey: queryKeys.projects,

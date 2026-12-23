@@ -15,6 +15,7 @@ import { ElementPreview, openLink } from './ElementPreview'
 import { SessionBrowserPane } from './SessionBrowserPane'
 import { AgentCard, AutomationsSection, ElementsSection, SubagentsSection } from './SessionOverview'
 import { SessionTerminalPane } from './SessionTerminalPane'
+import { readStored, writeStored } from '../../lib/storage'
 import { prRepoFromUrl } from '../diff/diffModel'
 import { useSubagentControls, type BackgroundRow, type SubagentRow } from './SubagentsStatusPanel'
 import { SessionCiBadge, SessionPrBadge } from './SessionStatus'
@@ -23,9 +24,9 @@ const STORAGE_KEY = 'aidp.sessionPanel'
 
 /** Open/closed state of the side panel, kept in localStorage. */
 export function useSidePanelOpen(): [boolean, () => void] {
-  const [open, setOpen] = useState(() => window.localStorage.getItem(STORAGE_KEY) !== 'closed')
+  const [open, setOpen] = useState(() => readStored(STORAGE_KEY) !== 'closed')
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, open ? 'open' : 'closed')
+    writeStored(STORAGE_KEY, open ? 'open' : 'closed')
   }, [open])
   return [open, () => setOpen((value) => !value)]
 }

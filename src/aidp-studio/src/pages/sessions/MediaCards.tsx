@@ -7,6 +7,7 @@ import { Icon } from '../../components/ui/Icon'
 import { openLocalFile, revealInExplorer } from '../../desk/native'
 import { OpenLocalFileContext } from '../issue/markdown'
 import { CARD_BODY, ChatCard, folderOf } from './ChatCard'
+import { readStored, writeStored } from '../../lib/storage'
 
 const SPEEDS = [1, 1.25, 1.5, 2] as const
 const AUDIO_POS_KEY = 'aidp:audio-pos:'
@@ -56,10 +57,10 @@ export function AudioCard({ sessionId, path }: { sessionId: string; path: string
             src={src}
             className="block w-full"
             onLoadedMetadata={(event) => {
-              const saved = Number(localStorage.getItem(AUDIO_POS_KEY + path))
+              const saved = Number(readStored(AUDIO_POS_KEY + path))
               if (saved > 0) event.currentTarget.currentTime = saved
             }}
-            onTimeUpdate={(event) => localStorage.setItem(AUDIO_POS_KEY + path, String(event.currentTarget.currentTime))}
+            onTimeUpdate={(event) => writeStored(AUDIO_POS_KEY + path, String(event.currentTarget.currentTime))}
           />
         ) : null}
         <div role="group" aria-label="Vitesse" className="grid max-w-sm grid-cols-4 overflow-hidden rounded-sm border border-line-strong">
