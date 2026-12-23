@@ -1,6 +1,5 @@
 pub mod adoption_reason;
 pub mod budget_route;
-pub mod cli_kind;
 pub mod dispatcher_launch;
 pub mod issue_state;
 pub mod launch_detail;

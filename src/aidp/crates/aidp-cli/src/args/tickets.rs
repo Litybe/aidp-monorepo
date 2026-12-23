@@ -1,10 +1,12 @@
 //! The `aidp ticket` subcommand tree.
 
-use crate::models::{IssueTypeArg, PriorityArg, SourceArg, StatusArg, TrackArg};
+use crate::models::ticket_args::{ISSUE_TYPE, PRIORITY, SOURCE, STATUS, TRACK};
+use aidp_tickets::model::{IssueType, Priority, Source, Status};
 use aidp_tickets::models::constants::cli::{
     HELP_ARCHIVE, HELP_BUDGET, HELP_DISPATCH, HELP_EDIT, HELP_IMPORT, HELP_LIST_REASON, HELP_NEW,
     HELP_PLAN, HELP_RENDER, HELP_ROUTE, HELP_ROUTE_FROM_UNROUTED, HELP_START, HELP_STATUS,
 };
+use aidp_tickets::Track;
 use clap::Subcommand;
 use std::path::PathBuf;
 
@@ -20,11 +22,11 @@ pub enum Op {
         #[arg(long)]
         summary: String,
         /// Ticket type (default: task).
-        #[arg(long = "type", value_enum, ignore_case = true)]
-        issue_type: Option<IssueTypeArg>,
+        #[arg(long = "type", value_parser = ISSUE_TYPE)]
+        issue_type: Option<IssueType>,
         /// Priority name, P1..P5, or 1..5 (default: medium).
-        #[arg(long, value_enum, ignore_case = true)]
-        priority: Option<PriorityArg>,
+        #[arg(long, value_parser = PRIORITY)]
+        priority: Option<Priority>,
         #[arg(long = "body-file")]
         body_file: Option<PathBuf>,
         #[arg(long)]
@@ -38,8 +40,8 @@ pub enum Op {
         #[arg(long)]
         template: Option<String>,
         /// Pipeline depth.
-        #[arg(long, value_enum)]
-        track: Option<TrackArg>,
+        #[arg(long, value_parser = TRACK)]
+        track: Option<Track>,
         #[arg(long)]
         epic: Option<String>,
         /// Bypass `store::check_service`'s "known service" check.
@@ -49,13 +51,13 @@ pub enum Op {
     /// List tickets in dequeue order.
     List {
         /// Comma-separated status names, e.g. `todo,blocked`.
-        #[arg(long, value_enum, ignore_case = true, value_delimiter = ',')]
-        status: Vec<StatusArg>,
+        #[arg(long, value_parser = STATUS, value_delimiter = ',')]
+        status: Vec<Status>,
         #[arg(long)]
         service: Option<String>,
         /// Ticket origin.
-        #[arg(long, value_enum)]
-        source: Option<SourceArg>,
+        #[arg(long, value_parser = SOURCE)]
+        source: Option<Source>,
         #[arg(long)]
         archived: bool,
         /// Keep only tickets whose `autopilot.blocked_reason` equals this value.
@@ -80,14 +82,14 @@ pub enum Op {
     Edit {
         #[arg(value_name = "KEY")]
         key: String,
-        #[arg(long, value_enum, ignore_case = true)]
-        priority: Option<PriorityArg>,
+        #[arg(long, value_parser = PRIORITY)]
+        priority: Option<Priority>,
         #[arg(long)]
         service: Option<String>,
         #[arg(long)]
         template: Option<String>,
-        #[arg(long, value_enum)]
-        track: Option<TrackArg>,
+        #[arg(long, value_parser = TRACK)]
+        track: Option<Track>,
         #[arg(long)]
         summary: Option<String>,
         #[arg(long)]
@@ -110,8 +112,8 @@ pub enum Op {
     Status {
         #[arg(value_name = "KEY")]
         key: String,
-        #[arg(value_name = "STATUS", value_enum)]
-        status: StatusArg,
+        #[arg(value_name = "STATUS", value_parser = STATUS)]
+        status: Status,
         #[arg(long)]
         reason: Option<String>,
         /// Required to leave `in-progress` as a human-initiated transition.
@@ -176,8 +178,8 @@ pub enum Op {
         #[arg(long)]
         template: Option<String>,
         /// Pipeline depth.
-        #[arg(long, value_enum)]
-        track: Option<TrackArg>,
+        #[arg(long, value_parser = TRACK)]
+        track: Option<Track>,
         /// Override the daemon's base URL (default: the configured
         /// gateway).
         #[arg(long)]
