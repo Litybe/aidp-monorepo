@@ -3,7 +3,6 @@
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -58,10 +57,6 @@ const README_CONTENTS: &str = "game
 ";
 const HARNESS_CONTENTS: &str = "one
 ";
-const GAME_IDENTITY_NAME: &str = "game";
-const GAME_IDENTITY_EMAIL: &str = "game@example.test";
-const HARNESS_IDENTITY_NAME: &str = "h";
-const HARNESS_IDENTITY_EMAIL: &str = "h@example.test";
 pub(crate) const PR_URL: &str = "https://github.test/Litybe/aidp/pull/7";
 
 /// The `aidp` verbs the doctor spawns: every call is recorded and answered `{}`.
@@ -71,7 +66,7 @@ pub(crate) struct FakeAidp {
     pub(crate) comments: Mutex<Vec<String>>,
     /// Every `git` and `gh` command, program first.
     pub(crate) commands: Mutex<Vec<Vec<String>>>,
-    /// Answers every `git` command from memory when set; real `git` otherwise.
+    /// Answers every `git` command from memory when set.
     pub(crate) git: Option<Arc<FakeGit>>,
 }
 

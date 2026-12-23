@@ -185,8 +185,8 @@ What makes it fast, and what must stay true:
 - On a network that intercepts TLS, `cargo install cargo-nextest` (or `cargo-hakari`) can fail with `CRYPT_E_NO_REVOCATION_CHECK`; the one-off workaround is `CARGO_HTTP_CHECK_REVOKE=false` on that command only.
 - Tests that loop over templates run them on a bounded `std::thread::scope` pool: at most 4 workers, one temp workspace each, no environment mutation inside a worker. Failures are collected and reported in a single panic that lists every failing template.
 - **Source rules live in one test**, `repository_sources_respect_every_gate`, which walks the repository once, reads files in parallel and reports every violation as `[rule] path:line`. Add a new rule there, not a new scanning test.
-- **Tests that need a git repository use `aidp_testkit::GitFixture`**: the template is built once under `target/aidp-git-fixture/` and copied per test, instead of running `git init`, `commit` and `push` in each test.
-- **The doctor tests run on the in-process fake git** (`aidp_testkit::FakeGit`); one `_on_real_git` twin per module keeps the real path covered. A new git command on the doctor path needs its fake branch.
+- **No test starts a program**, real or fake: `repository_sources_respect_every_gate` refuses it (rule `test-process`). Git answers from memory with `aidp_testkit::FakeGit`; a new git command needs its branch there. Other programs use a scripted `ProcessRunner`.
+- **Code that receives no runner uses `aidp_core::host_runner::current()`**, never `OsProcessRunner`; a test replaces it with `host_runner::install`, for the whole process.
 - **Never call `wait_for` while a run sits at a gate**: wait for the `WaitingGate` status instead.
 - No cross-test cache is shared between these tests, because nextest runs each test in its own process. `rayon` is deliberately not a dependency.
 
