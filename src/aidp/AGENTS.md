@@ -80,13 +80,24 @@ Run from `src/aidp`.
 - Logs go through `tracing` to stderr. Stdout is the machine contract (bare `run_id`, bare script
   path, JSON).
 
+## Shared pieces: use them, do not write another
+
+- Text, dates, URLs, home folder, frontmatter, env variable and folder names: `aidp-util`.
+- Run a command with a time limit: `aidp_core::bounded_process`; call `git` or `gh`: `aidp_core::tool_client`.
+- A failure with an HTTP status and an exit code: `aidp_core::DomainError`. State of a run: `RunStatus`.
+- A JSON file of the daemon: `JsonStore`. A CLI argument with a closed list of values: `Choices`.
+- A new HTTP route goes in the module of its domain, `aidp-gateway/src/http/<domain>.rs`; `http.rs` only dispatches.
+- A type the Studio reads is generated from Rust, never copied by hand:
+  `AIDP_UPDATE_TS=1 cargo test -p aidp-api-types -p aidp-unity -p aidp-gateway ts_bindings`.
+- A CLI provider that runs one process per message implements `StdioDialect` (`aidp-provider-stdio`).
+
 ## Invariants the gate checks
 
 - No `clap` in `aidp-integrations`, `aidp-gateway`, `aidp-tickets`; no `derive(Subcommand)` there.
 - `aidp-flows` depends on none of `clap`, `aidp-core`, `aidp-integrations`; the leaf `aidp-fsm` (the `Machine` trait) is allowed.
 - No `tokio` in the dependency tree (`cargo tree -i tokio` prints nothing).
-- `cargo deny check` and `cargo hakari verify` pass.
-- `aidp-agents` depends on no other workspace crate (leaf). `aidp-provider-claude`, `aidp-provider-gemini`, `aidp-provider-antigravity` and `aidp-provider-hermes` implement its traits, never depend on `aidp-gateway` nor on each other; in the gateway and the cli only `builtin_providers.rs` and the allowlist of `repository_sources_respect_every_gate` name them.
+- `cargo deny check` and `cargo hakari verify` pass. Copied blocks stay under the ceiling of `.jscpd.json`.
+- `aidp-util` depends on no other workspace crate; `aidp-agents` only on `aidp-util` and `aidp-api-types`. `aidp-provider-claude`, `aidp-provider-gemini`, `aidp-provider-antigravity` and `aidp-provider-hermes` implement its traits, never depend on `aidp-gateway` nor on each other (`aidp-provider-stdio` is a shared base); in the gateway and the cli only `builtin_providers.rs` and the allowlist of `repository_sources_respect_every_gate` name them.
 - Every crate inherits workspace lints and has `license.workspace = true`.
 
 ## Changing schemas or behavior
