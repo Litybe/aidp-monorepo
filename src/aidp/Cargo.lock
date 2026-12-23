@@ -151,12 +151,11 @@ dependencies = [
  "aidp-flows",
  "aidp-fsm",
  "aidp-gateway",
+ "aidp-gateway-base",
+ "aidp-gateway-sessions",
  "aidp-integrations",
  "aidp-memory",
- "aidp-provider-antigravity",
  "aidp-provider-claude",
- "aidp-provider-gemini",
- "aidp-provider-hermes",
  "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
@@ -179,11 +178,72 @@ dependencies = [
  "thiserror 2.0.21",
  "tiny_http",
  "tracing",
- "tracing-appender",
  "tracing-subscriber",
  "ts-rs",
  "ureq",
  "uuid",
+]
+
+[[package]]
+name = "aidp-gateway-base"
+version = "8.4.7"
+dependencies = [
+ "aidp-agents",
+ "aidp-core",
+ "aidp-integrations",
+ "aidp-state",
+ "aidp-testkit",
+ "aidp-tickets",
+ "aidp-unity",
+ "aidp-util",
+ "aidp-workspace-hack",
+ "anyhow",
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "aidp-gateway-sessions"
+version = "8.4.7"
+dependencies = [
+ "aidp-agents",
+ "aidp-api-types",
+ "aidp-core",
+ "aidp-fsm",
+ "aidp-gateway-base",
+ "aidp-provider-antigravity",
+ "aidp-provider-claude",
+ "aidp-provider-gemini",
+ "aidp-provider-hermes",
+ "aidp-state",
+ "aidp-testkit",
+ "aidp-tickets",
+ "aidp-unity",
+ "aidp-util",
+ "aidp-workspace-hack",
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tiny_http",
+ "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -416,6 +476,7 @@ name = "aidp-workspace-hack"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
+ "crossbeam-utils",
  "ctrlc",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
