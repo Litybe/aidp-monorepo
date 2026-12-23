@@ -7,30 +7,53 @@ on:
     paths:
       - 'src/aidp-android/**'
       - 'src/aidp-studio/**'
+  workflow_dispatch:
 
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    # Same switch as ci.yml (scripts/ci-local.ps1): this PC when the Actions minutes are used up.
+    runs-on: ${{ vars.CI_LOCAL == 'true' && fromJSON('["self-hosted", "aidp"]') || 'ubuntu-latest' }}
+    timeout-minutes: 60
     defaults:
       run:
+        shell: bash
         working-directory: src/aidp-android
     steps:
+      # Keeps the ignored files on this PC, `target/` first: a cold build takes much longer.
       - uses: actions/checkout@v7
+        with:
+          clean: ${{ vars.CI_LOCAL != 'true' }}
+      - run: git -C "$GITHUB_WORKSPACE" clean -ffd && rm -rf src-tauri/gen
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ vars.CI_LOCAL != 'true' && 'npm' || '' }}
           cache-dependency-path: src/aidp-studio/package-lock.json
       - uses: actions/setup-java@v6
+        if: vars.CI_LOCAL != 'true'
         with:
           distribution: temurin
           java-version: 17
       # The runner image ships the Android SDK and an NDK.
       - name: NDK
+        if: vars.CI_LOCAL != 'true'
         run: |
           test -d "$ANDROID_NDK_LATEST_HOME"
           echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      # Installed by hand, see src/aidp-android/README.md.
+      - name: Android tools of this PC
+        if: vars.CI_LOCAL == 'true'
+        run: |
+          A=D:/DevTools/android
+          NDK=$(ls "$A/sdk/ndk" | sort -V | tail -1)
+          test -n "$NDK"
+          {
+            echo "JAVA_HOME=$A/jdk17"
+            echo "ANDROID_HOME=$A/sdk"
+            echo "NDK_HOME=$A/sdk/ndk/$NDK"
+          } >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
+        if: vars.CI_LOCAL != 'true'
         with:
           targets: aarch64-linux-android
       - run: npm ci
@@ -60,7 +83,10 @@ jobs:
           grep -q 'android.speech.RecognitionService' "$M"
       # Same signing key on every run, so a new APK installs over the previous one.
       - name: Signing key
-        run: mkdir -p ~/.android && cp debug.keystore ~/.android/debug.keystore
+        run: |
+          mkdir -p "$RUNNER_TEMP/android"
+          cp debug.keystore "$RUNNER_TEMP/android/debug.keystore"
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/android" >> "$GITHUB_ENV"
       # Debug builds must allow cleartext HTTP (daemon on the LAN); fail loudly if the template ever stops doing it.
       - name: Check cleartext
         run: |

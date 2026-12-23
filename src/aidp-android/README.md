@@ -33,6 +33,10 @@ signé avec `debug.keystore` (versionné, même clé à chaque build : un nouvel
 l'ancien sans perdre l'adresse ni le jeton), HTTP en clair autorisé. Mise à jour manuelle : télécharger
 l'artefact et installer l'APK.
 
+Quand les minutes GitHub sont épuisées (`scripts/ci-local.ps1 on`), il tourne sur le PC, runner `pc-aidp`,
+avec les outils de `D:\DevTools\android` : `jdk17` (Temurin 17) et `sdk` (SDK 36, build-tools 35 et 36,
+NDK 27), plus la cible Rust `aarch64-linux-android`.
+
 ## Build local
 
 Prérequis : Node, JDK 17, Android SDK + NDK (`ANDROID_HOME`, `NDK_HOME`), Rust avec la cible `aarch64-linux-android`.
