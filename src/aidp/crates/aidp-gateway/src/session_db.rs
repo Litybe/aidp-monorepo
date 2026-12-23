@@ -128,7 +128,7 @@ pub fn save_requeued(
     event: SessionEvent,
     queued: &QueuedLaunch,
 ) -> anyhow::Result<()> {
-    let queued_at_ms = queued_at_millis(&queued.queued_at)
+    let queued_at_ms = aidp_util::time::millis_of(&queued.queued_at)
         .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     database.write(|transaction| {
         write_row(transaction, UPSERT_SESSION, record)?;
@@ -175,20 +175,13 @@ pub fn launch_request(database: &StateDb, id: &str) -> Option<serde_json::Value>
     serde_json::from_str(&text).ok()
 }
 
-/// The epoch milliseconds a `queuedAt` text names; `None` when it is not an RFC 3339 timestamp.
-pub fn queued_at_millis(text: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|instant| instant.timestamp_millis())
-}
-
 /// Upserts the queued `record` and its replay row in one write.
 pub fn save_queued(
     database: &StateDb,
     record: &SessionRecord,
     queued: &QueuedLaunch,
 ) -> anyhow::Result<()> {
-    let queued_at_ms = queued_at_millis(&queued.queued_at)
+    let queued_at_ms = aidp_util::time::millis_of(&queued.queued_at)
         .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     database.write(|transaction| {
         write_row(transaction, UPSERT_SESSION, record)?;

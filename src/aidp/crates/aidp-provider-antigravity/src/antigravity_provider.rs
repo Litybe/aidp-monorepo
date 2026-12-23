@@ -153,13 +153,13 @@ impl AgentProvider for AntigravityProvider {
         project_path: &str,
         _owned: &[OwnedSession],
     ) -> Vec<ExternalSession> {
-        aidp_core::vault::home_dir()
+        aidp_util::paths::home_dir()
             .map(|home| crate::antigravity_sessions::list(&home, project_path))
             .unwrap_or_default()
     }
 
     fn list_all_external_sessions(&self, _owned: &[OwnedSession]) -> Vec<ExternalSessionSummary> {
-        aidp_core::vault::home_dir()
+        aidp_util::paths::home_dir()
             .map(|home| crate::antigravity_sessions::list_all(&home))
             .unwrap_or_default()
     }

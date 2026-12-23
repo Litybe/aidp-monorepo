@@ -15,9 +15,6 @@ use std::path::{Path, PathBuf};
 use tiny_http::Method;
 use tracing::{info, warn};
 
-const PERCENT: u8 = b'%';
-const HEX_RADIX: u32 = 16;
-
 /// The UI directory, canonical; empty when the daemon serves no UI.
 #[derive(Debug, Default, Clone)]
 pub struct StaticUi {
@@ -115,7 +112,7 @@ pub fn is_api_path(path: &str) -> bool {
 pub fn decode_segments(path: &str) -> Option<Vec<String>> {
     let mut segments = Vec::new();
     for raw in path.split(SEGMENT_SEPARATOR) {
-        let segment = percent_decode(raw)?;
+        let segment = aidp_util::url::decode_path_strict(raw)?;
         if segment.is_empty() || segment == CURRENT_SEGMENT {
             continue;
         }
@@ -189,25 +186,6 @@ fn read_file(root: &Path, segments: &[String], accepted: &[ContentEncoding]) -> 
 fn inside(root: &Path, candidate: &Path) -> Option<PathBuf> {
     let resolved = candidate.canonicalize().ok()?;
     (resolved.starts_with(root) && resolved.is_file()).then_some(resolved)
-}
-
-/// Percent-decoding of a path segment; `+` stays literal. `None` on a bad escape or bad UTF-8.
-fn percent_decode(raw: &str) -> Option<String> {
-    let bytes = raw.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == PERCENT {
-            let high = char::from(*bytes.get(index + 1)?).to_digit(HEX_RADIX)?;
-            let low = char::from(*bytes.get(index + 2)?).to_digit(HEX_RADIX)?;
-            decoded.push(u8::try_from(high * HEX_RADIX + low).ok()?);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(decoded).ok()
 }
 
 #[cfg(test)]

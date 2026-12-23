@@ -9,7 +9,6 @@ use crate::models::enums::{Domain, Route, Source};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::retriever::Retriever;
-use crate::text::truncate_chars;
 
 /// The search words of an agent type that has no prompt: its domains, else its own name.
 pub fn role_query(agent_type: &str, domains: &[Domain]) -> String {
@@ -37,7 +36,7 @@ pub fn agent_knowledge(
 ) -> Result<String> {
     let domains = domains_for_route(agent_type, route);
     let text = match prompt.map(str::trim).filter(|prompt| !prompt.is_empty()) {
-        Some(prompt) => truncate_chars(prompt, HOOK_QUERY_MAX_CHARS).to_string(),
+        Some(prompt) => aidp_util::text::head(prompt, HOOK_QUERY_MAX_CHARS).to_string(),
         None => role_query(agent_type, &domains),
     };
     let mut query = SearchQuery::new(project, text);

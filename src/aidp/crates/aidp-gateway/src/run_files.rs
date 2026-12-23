@@ -197,7 +197,7 @@ pub fn handle(manager: &NativeRunManager, method: &Method, path: &str) -> Option
     if parts.next()? != RUNS_SEGMENT {
         return None;
     }
-    let run_id = crate::path_segments::decode(parts.next()?);
+    let run_id = aidp_util::url::decode_path(parts.next()?);
     if parts.next()? != FILES_SEGMENT {
         return None;
     }

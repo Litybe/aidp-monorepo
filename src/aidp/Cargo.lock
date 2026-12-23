@@ -36,6 +36,7 @@ name = "aidp-agents"
 version = "8.4.7"
 dependencies = [
  "aidp-api-types",
+ "aidp-util",
  "chrono",
  "serde",
  "serde_json",
@@ -69,6 +70,7 @@ dependencies = [
  "aidp-testkit",
  "aidp-tickets",
  "aidp-unity",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
  "assert_cmd",
@@ -96,6 +98,7 @@ version = "8.4.7"
 dependencies = [
  "aidp-state",
  "aidp-testkit",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
@@ -157,6 +160,7 @@ dependencies = [
  "aidp-testkit",
  "aidp-tickets",
  "aidp-unity",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
  "base64 0.22.1",
@@ -165,7 +169,6 @@ dependencies = [
  "insta",
  "jsonschema",
  "portable-pty",
- "proptest",
  "rusqlite",
  "serde",
  "serde_json",
@@ -190,6 +193,7 @@ dependencies = [
  "aidp-flows",
  "aidp-testkit",
  "aidp-tickets",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
  "base64 0.22.1",
@@ -216,6 +220,7 @@ version = "8.4.7"
 dependencies = [
  "aidp-core",
  "aidp-tickets",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
@@ -244,6 +249,7 @@ dependencies = [
  "aidp-agents",
  "aidp-core",
  "aidp-testkit",
+ "aidp-util",
  "aidp-workspace-hack",
  "chrono",
  "rusqlite",
@@ -260,6 +266,7 @@ dependencies = [
  "aidp-agents",
  "aidp-core",
  "aidp-testkit",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
@@ -292,6 +299,7 @@ dependencies = [
  "aidp-agents",
  "aidp-core",
  "aidp-testkit",
+ "aidp-util",
  "aidp-workspace-hack",
  "chrono",
  "rusqlite",
@@ -307,6 +315,7 @@ name = "aidp-state"
 version = "8.4.7"
 dependencies = [
  "aidp-state",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
  "rusqlite",
@@ -333,6 +342,7 @@ dependencies = [
  "aidp-fsm",
  "aidp-state",
  "aidp-testkit",
+ "aidp-util",
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
@@ -369,6 +379,15 @@ dependencies = [
  "tracing",
  "ts-rs",
  "walkdir",
+]
+
+[[package]]
+name = "aidp-util"
+version = "8.4.7"
+dependencies = [
+ "aidp-workspace-hack",
+ "chrono",
+ "proptest",
 ]
 
 [[package]]

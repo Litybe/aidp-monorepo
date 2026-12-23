@@ -174,7 +174,7 @@ impl SessionManager {
         });
         let since = chrono::Utc::now() - chrono::Duration::days(WINDOW_LOOKBACK_DAYS);
         let recent = self.query(&SessionQuery {
-            from: Some(since.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+            from: Some(aidp_util::time::iso_millis(since)),
             ..SessionQuery::default()
         });
         for record in recent {
@@ -276,17 +276,6 @@ pub(super) fn matches_q(rec: &SessionRecord, needle: &str) -> bool {
     .into_iter()
     .flatten()
     .any(|f| f.to_lowercase().contains(&n))
-}
-
-pub(super) fn tail(s: &str, n: usize) -> String {
-    match n
-        .checked_sub(1)
-        .and_then(|skip| s.char_indices().rev().nth(skip))
-    {
-        Some((start, _)) => s[start..].to_string(),
-        None if n == 0 => String::new(),
-        None => s.to_string(),
-    }
 }
 
 /// Render a session transcript as standalone Markdown: title, metadata, one section per event.

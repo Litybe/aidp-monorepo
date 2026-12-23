@@ -1,0 +1,17 @@
+[package]
+name = "aidp-util"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "aidp small shared functions: text, time, url and home directory; no workspace dependency"
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
+
+[dev-dependencies]
+proptest.workspace = true

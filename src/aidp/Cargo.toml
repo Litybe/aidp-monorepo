@@ -17,6 +17,7 @@ members = [
   "crates/aidp-memory",
   "crates/aidp-state",
   "crates/aidp-fsm",
+  "crates/aidp-util",
   "crates/aidp-unity",
   "crates/aidp-workspace-hack",
 ]

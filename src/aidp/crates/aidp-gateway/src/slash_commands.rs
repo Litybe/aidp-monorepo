@@ -161,11 +161,7 @@ fn read_bounded(path: &Path) -> Option<String> {
 }
 
 fn frontmatter(content: &str) -> Option<serde_yaml::Value> {
-    let body = content
-        .trim_start_matches('\u{feff}')
-        .strip_prefix(FRONTMATTER_FENCE)?;
-    let end = body.find(&format!("\n{FRONTMATTER_FENCE}"))?;
-    serde_yaml::from_str(&body[..end]).ok()
+    serde_yaml::from_str(aidp_util::text::split_frontmatter(content)?.0).ok()
 }
 
 fn disk_skills(root: &Path, merged: &mut Merged) {

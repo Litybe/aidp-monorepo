@@ -178,7 +178,7 @@ impl SessionManager {
                 if text.is_empty() {
                     return false;
                 }
-                let t400 = tail(&text, 400);
+                let t400 = aidp_util::text::tail(&text, 400).to_string();
                 if parent.is_none() {
                     if let Some(r) = lock(&self.index).get_mut(id) {
                         Arc::make_mut(r).last_text = Some(t400);
@@ -318,7 +318,7 @@ impl SessionManager {
                             r.cost_usd = priced;
                         }
                         if !result.is_empty() {
-                            r.last_text = Some(tail(&result, 400));
+                            r.last_text = Some(aidp_util::text::tail(&result, 400).to_string());
                         } else if is_error {
                             if let Some(s) = &subtype {
                                 r.last_text = Some(format!("[{s}]"));

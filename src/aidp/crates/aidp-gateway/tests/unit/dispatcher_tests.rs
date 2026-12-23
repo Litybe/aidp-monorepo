@@ -849,7 +849,7 @@ fn dispatcher_waiting_with_template(
 
     let state = DispatcherState {
         mode: "waiting".to_string(),
-        wait_until: millis_to_rfc3339(now_ms() + 5 * 60_000),
+        wait_until: iso_of_millis(now_ms() + 5 * 60_000),
         slots: SlotsState {
             used: 0,
             max: 5,

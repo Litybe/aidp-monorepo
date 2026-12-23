@@ -25,6 +25,7 @@
 //! so the decision is made **here**, deterministically, and exposed as
 //! `aidp knowledge resolve` — the agent is told the answer, it does not guess it.
 
+use aidp_util::text::split_frontmatter;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -1000,23 +1001,10 @@ type Fm = serde_yaml::Mapping;
 /// The leading `---` … `---` YAML block, or an empty mapping. Tolerant: a note
 /// whose frontmatter does not parse is treated as having none.
 fn frontmatter(text: &str) -> Fm {
-    let t = text.trim_start_matches('\u{feff}');
-    let rest = match t
-        .strip_prefix("---\n")
-        .or_else(|| t.strip_prefix("---\r\n"))
-    {
-        Some(r) => r,
-        None => return Fm::new(),
+    let Some((yaml, _)) = split_frontmatter(text) else {
+        return Fm::new();
     };
-    let end = rest
-        .find("\n---\n")
-        .or_else(|| rest.find("\n---\r\n"))
-        .or_else(|| {
-            rest.find("\n---")
-                .filter(|i| rest[i + 4..].trim().is_empty())
-        });
-    let Some(end) = end else { return Fm::new() };
-    serde_yaml::from_str::<serde_yaml::Value>(&rest[..end])
+    serde_yaml::from_str::<serde_yaml::Value>(yaml)
         .ok()
         .and_then(|v| match v {
             serde_yaml::Value::Mapping(m) => Some(m),
@@ -1094,31 +1082,12 @@ pub fn supersede_frontmatter(text: &str, by: &str, reason: Option<&str>, today: 
         wants.push(("supersede_reason", yaml_scalar_str(r)));
     }
 
-    let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = stripped.lines();
-    let opens = matches!(lines.next(), Some(l) if l.trim_end() == "---");
-    if !opens {
-        return prepend_frontmatter(&wants, stripped);
-    }
-
-    let mut fm_lines: Vec<&str> = Vec::new();
-    let mut after: Vec<&str> = Vec::new();
-    let mut closed = false;
-    for line in lines {
-        if !closed && line.trim_end() == "---" {
-            closed = true;
-            continue;
-        }
-        if closed {
-            after.push(line);
-        } else {
-            fm_lines.push(line);
-        }
-    }
-    if !closed {
-        // Opened but never terminated: too malformed to upsert safely.
-        return prepend_frontmatter(&wants, stripped);
-    }
+    // Absent, or opened but never closed: too malformed to upsert safely.
+    let Some((yaml, body)) = split_frontmatter(text) else {
+        return prepend_frontmatter(&wants, text.strip_prefix('\u{feff}').unwrap_or(text));
+    };
+    let fm_lines: Vec<&str> = yaml.lines().collect();
+    let after: Vec<&str> = body.lines().collect();
 
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut out_fm: Vec<String> = Vec::with_capacity(fm_lines.len() + wants.len());
@@ -1150,7 +1119,7 @@ pub fn supersede_frontmatter(text: &str, by: &str, reason: Option<&str>, today: 
     }
     // `.lines()` erases whether the source ended in a trailing newline; do not
     // manufacture one that was not there.
-    if !stripped.ends_with('\n') && out.ends_with('\n') {
+    if !text.ends_with('\n') && out.ends_with('\n') {
         out.pop();
     }
     out

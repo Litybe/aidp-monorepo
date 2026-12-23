@@ -819,7 +819,7 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn find_session(&self, project_path: &str, session_id: &str) -> Result<String, AgentError> {
-        let home = aidp_core::vault::home_dir()
+        let home = aidp_util::paths::home_dir()
             .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
         crate::claude_sessions::find(&home, project_path, session_id).map(|found| found.id)
     }
@@ -829,7 +829,7 @@ impl AgentProvider for ClaudeCodeProvider {
         cwd: &str,
         session_id: &str,
     ) -> Result<Vec<serde_json::Value>, AgentError> {
-        let home = aidp_core::vault::home_dir()
+        let home = aidp_util::paths::home_dir()
             .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
         crate::claude_history::history(&home, cwd, session_id)
     }
@@ -842,7 +842,7 @@ impl AgentProvider for ClaudeCodeProvider {
         if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        let scanned = aidp_core::vault::home_dir()
+        let scanned = aidp_util::paths::home_dir()
             .map(|home| crate::claude_sessions::list(&home, project_path))
             .unwrap_or_default();
         if self.alias.is_none() {
@@ -855,7 +855,7 @@ impl AgentProvider for ClaudeCodeProvider {
         if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        let scanned = aidp_core::vault::home_dir()
+        let scanned = aidp_util::paths::home_dir()
             .map(|home| crate::claude_sessions::list_all(&home))
             .unwrap_or_default();
         if self.alias.is_none() {
@@ -923,7 +923,7 @@ impl AgentProvider for ClaudeCodeProvider {
             return None;
         }
         let ready =
-            aidp_core::vault::home_dir().is_some_and(|home| crate::claude_voice::is_ready(&home));
+            aidp_util::paths::home_dir().is_some_and(|home| crate::claude_voice::is_ready(&home));
         Some(VoiceSupport {
             key: crate::claude_voice::VOICE_KEY.to_string(),
             setup_needed: !ready,
@@ -934,7 +934,7 @@ impl AgentProvider for ClaudeCodeProvider {
         if self.own_endpoint() {
             return Err(AgentError::UnsupportedControl);
         }
-        let home = aidp_core::vault::home_dir()
+        let home = aidp_util::paths::home_dir()
             .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
         crate::claude_voice::setup(&home)
     }

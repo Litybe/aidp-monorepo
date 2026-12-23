@@ -10,6 +10,7 @@ description = "aidp Hermes Agent CLI provider: argv, env, one-prompt turns, stre
 workspace = true
 
 [dependencies]
+aidp-util = { path = "../aidp-util" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-core = { path = "../aidp-core" }
 chrono.workspace = true

@@ -116,7 +116,7 @@ pub fn provider_executable(config: &ProvidersConfig, id: &str, program: &str) ->
 
 /// The built-in provider `providers.default` of `~/.aidp/config.json` names, claude when unset.
 pub fn default_provider() -> Option<Arc<dyn AgentProvider>> {
-    let config = aidp_core::vault::home_dir()
+    let config = aidp_util::paths::home_dir()
         .and_then(|home| ProvidersConfig::load(&home).ok())
         .unwrap_or_default();
     builtin_providers(production_runner(), &config).remove(config.default_id())

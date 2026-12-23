@@ -11,13 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static FORBID_DEFAULT: AtomicBool = AtomicBool::new(false);
 
-/// The user home directory: `USERPROFILE`, else `HOME`.
-pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-}
-
 /// Makes every later fallback to the default state directory an error in this process.
 pub fn forbid_default_state() {
     FORBID_DEFAULT.store(true, Ordering::SeqCst);
@@ -78,7 +71,7 @@ pub fn state_dir() -> anyhow::Result<PathBuf> {
             return Ok(PathBuf::from(dir));
         }
     }
-    let home = home_dir().ok_or_else(|| anyhow!(UNRESOLVED_STATE_DIR))?;
+    let home = aidp_util::paths::home_dir().ok_or_else(|| anyhow!(UNRESOLVED_STATE_DIR))?;
     Ok(home.join(HOME_AIDP_DIR).join(GATEWAY_DIR_NAME))
 }
 

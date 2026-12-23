@@ -1698,14 +1698,6 @@ fn a_session_import_failing_three_times_the_same_way_is_given_up_until_a_retry()
 }
 
 #[test]
-fn tail_keeps_the_last_chars_on_char_boundaries() {
-    assert_eq!(tail("héllo wörld", 5), "wörld");
-    assert_eq!(tail("abc", 5), "abc");
-    assert_eq!(tail("abc", 0), "");
-    assert_eq!(tail("abc", 3), "abc");
-}
-
-#[test]
 fn prompt_and_inputs_live_in_cold_storage_and_leave_with_the_session() {
     let database = aidp_state::StateDb::open_in_memory().unwrap();
     let mut record = sample_record();
@@ -1749,10 +1741,10 @@ fn detail_session(
     record.status = status;
     record.pinned = pinned;
     let ended = chrono::Utc::now() - chrono::Duration::days(ended_days_ago);
-    record.started_at = ended.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    record.started_at = aidp_util::time::iso_millis(ended);
     record.ended_at = status
         .is_final()
-        .then(|| ended.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        .then(|| aidp_util::time::iso_millis(ended));
     crate::session_db::save(&manager.database, &record).unwrap();
     std::fs::write(manager.events_file(id), "{}\n").unwrap();
 }

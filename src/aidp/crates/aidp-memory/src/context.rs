@@ -12,7 +12,7 @@ use crate::models::memory::Memory;
 use crate::models::search_query::SearchQuery;
 use crate::pack::{pack, render_markdown};
 use crate::retriever::Retriever;
-use crate::text::{estimate_tokens, match_expression, truncate_chars};
+use crate::text::{estimate_tokens, match_expression};
 use regex::Regex;
 use rusqlite::params;
 use std::collections::HashMap;
@@ -62,7 +62,8 @@ impl MemoryManager<'_> {
                         ..memory.clone()
                     })),
                 );
-                memory.text = truncate_chars(&memory.text, room * CHARS_PER_TOKEN).to_string();
+                memory.text =
+                    aidp_util::text::head(&memory.text, room * CHARS_PER_TOKEN).to_string();
                 cost = estimate_tokens(&memory_line(&memory));
             }
             used += cost;

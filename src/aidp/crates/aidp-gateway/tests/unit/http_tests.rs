@@ -678,26 +678,6 @@ fn hook_token_does_not_satisfy_the_ui_gate() {
 }
 
 #[test]
-fn urldecode_table_is_frozen() {
-    // Measured on the pre-LOC-25 code: the byte rewrite changes none of them.
-    assert_eq!(urldecode("%41B"), "AB");
-    assert_eq!(urldecode("%zz"), "%zz");
-    assert_eq!(urldecode("abc%"), "abc%");
-    assert_eq!(urldecode("%é"), "%é");
-    assert_eq!(urldecode("a+b"), "a b");
-    // Panicked with "end byte index 3 is not a char boundary" before the fix.
-    let _ = urldecode("%aé");
-}
-
-proptest::proptest! {
-    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
-    #[test]
-    fn urldecode_never_panics(s in "[%+0-9a-fA-F\u{e9}\u{c0}\u{6f22} \u{a0}]{0,32}") {
-        let _ = urldecode(&s);
-    }
-}
-
-#[test]
 fn bound_body_accepts_max_and_rejects_max_plus_one() {
     let max = MAX_BODY_BYTES;
     assert_eq!(bound_body(None, max), BodyBound::Accept);
