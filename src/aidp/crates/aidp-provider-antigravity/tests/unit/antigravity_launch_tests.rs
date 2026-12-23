@@ -3,10 +3,9 @@ use std::path::{Path, PathBuf};
 
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 
-use super::{
-    antigravity_args, antigravity_process_spec, antigravity_prompt, unenforced_restrictions,
-    validate_launch, with_denied_mcp_note,
-};
+use aidp_provider_stdio::launch::{process_spec, with_denied_mcp_note};
+
+use super::{antigravity_args, antigravity_prompt, unenforced_restrictions, validate_launch};
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
 const MATRIX_FIXTURE: &str = "tests/fixtures/antigravity_argv/launch_matrix.json";
@@ -210,7 +209,7 @@ fn the_process_description_is_exact_piped_and_grouped() {
         "ANTHROPIC_API_KEY".to_string(),
         "GOOGLE_GENAI_USE_GCA".to_string(),
     ];
-    let process = antigravity_process_spec(
+    let process = process_spec(
         Path::new(PROGRAM),
         Vec::new(),
         Path::new(WORK_DIR),
@@ -231,7 +230,7 @@ fn recorded(
     fixed: &[String],
     resume: Option<&str>,
 ) -> serde_json::Value {
-    let process = antigravity_process_spec(
+    let process = process_spec(
         Path::new(PROGRAM),
         antigravity_args(launch, fixed, resume),
         &launch.work_dir,

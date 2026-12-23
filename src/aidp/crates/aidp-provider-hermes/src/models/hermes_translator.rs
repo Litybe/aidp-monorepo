@@ -13,15 +13,3 @@ pub struct HermesTranslator {
     pub(crate) open_tools: Vec<(String, String)>,
     pub(crate) tool_count: u64,
 }
-
-impl HermesTranslator {
-    /// True once a successful result was reported: the exit code no longer decides.
-    pub fn succeeded(&self) -> bool {
-        self.result_seen && !self.result_failed
-    }
-
-    /// True once a failed turn was reported, by the CLI or by its exit.
-    pub fn failed(&self) -> bool {
-        self.result_failed
-    }
-}

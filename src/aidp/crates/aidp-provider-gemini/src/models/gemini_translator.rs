@@ -10,10 +10,3 @@ pub struct GeminiTranslator {
     /// The assistant wrote text or ran a tool.
     pub(crate) worked: bool,
 }
-
-impl GeminiTranslator {
-    /// True once a failed turn was reported, by the CLI or by its exit.
-    pub fn failed(&self) -> bool {
-        self.result_failed
-    }
-}

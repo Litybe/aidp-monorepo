@@ -2,13 +2,15 @@
 //! Checked against Hermes Agent 0.23.5: `init` carries no session id, the `result` carries it.
 
 use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_provider_stdio::models::constants::child_process::INTERRUPTED_RESULT;
+use aidp_provider_stdio::TurnTranslator;
 use serde_json::Value;
 
 use crate::models::constants::hermes_launch::{EXIT_ARGUMENTS, EXIT_RESUME_REFUSED};
 use crate::models::constants::hermes_messages::{
     ARGUMENTS_MESSAGE_PREFIX, DISCARD_HINT_NO_ID, DISCARD_HINT_PREFIX, DISCARD_HINT_SUFFIX,
-    EMPTY_ERROR_MESSAGE, EXIT_MESSAGE_PREFIX, FAILED_TURN_MESSAGE, INTERRUPTED_RESULT,
-    NO_EXIT_CODE_MESSAGE, RESUME_REFUSED_MESSAGE,
+    EMPTY_ERROR_MESSAGE, EXIT_MESSAGE_PREFIX, FAILED_TURN_MESSAGE, NO_EXIT_CODE_MESSAGE,
+    RESUME_REFUSED_MESSAGE,
 };
 use crate::models::constants::hermes_stream::{
     BYTE_ORDER_MARK, ERROR_SUBTYPE, INIT_SUBTYPE, INTERRUPTED_SUBTYPE, MESSAGE_SEPARATOR,
@@ -66,32 +68,6 @@ impl HermesTranslator {
         }
         self.last_reply = text.trim_end().to_string();
         vec![AgentEvent::Text { text }]
-    }
-
-    /// The events of one stdout line: a line that is not JSON becomes a log line, a message
-    /// that is not a known event is kept as it is. Text deltas wait for the next event.
-    pub fn translate(&mut self, line: &str) -> Vec<AgentEvent> {
-        let line = line.trim_start_matches(BYTE_ORDER_MARK);
-        let parsed = serde_json::from_str::<Value>(line).ok();
-        let event = parsed
-            .as_ref()
-            .and_then(|value| serde_json::from_value::<HermesEvent>(value.clone()).ok());
-        if let Some(HermesEvent::Text { text }) = &event {
-            self.pending_text.push_str(text);
-            return Vec::new();
-        }
-        let mut events = self.flush();
-        match (parsed, event) {
-            (None, _) => events.push(AgentEvent::Log {
-                line: line.to_string(),
-            }),
-            (Some(Value::String(text)), _) => events.push(AgentEvent::Log { line: text }),
-            (Some(value), None | Some(HermesEvent::Unknown)) => {
-                events.push(AgentEvent::Raw(value));
-            }
-            (Some(_), Some(event)) => events.extend(self.event(event)),
-        }
-        events
     }
 
     fn event(&mut self, event: HermesEvent) -> Vec<AgentEvent> {
@@ -211,9 +187,37 @@ impl HermesTranslator {
         ));
         events
     }
+}
+
+impl TurnTranslator for HermesTranslator {
+    /// The events of one stdout line: a line that is not JSON becomes a log line, a message
+    /// that is not a known event is kept as it is. Text deltas wait for the next event.
+    fn translate(&mut self, line: &str) -> Vec<AgentEvent> {
+        let line = line.trim_start_matches(BYTE_ORDER_MARK);
+        let parsed = serde_json::from_str::<Value>(line).ok();
+        let event = parsed
+            .as_ref()
+            .and_then(|value| serde_json::from_value::<HermesEvent>(value.clone()).ok());
+        if let Some(HermesEvent::Text { text }) = &event {
+            self.pending_text.push_str(text);
+            return Vec::new();
+        }
+        let mut events = self.flush();
+        match (parsed, event) {
+            (None, _) => events.push(AgentEvent::Log {
+                line: line.to_string(),
+            }),
+            (Some(Value::String(text)), _) => events.push(AgentEvent::Log { line: text }),
+            (Some(value), None | Some(HermesEvent::Unknown)) => {
+                events.push(AgentEvent::Raw(value));
+            }
+            (Some(_), Some(event)) => events.extend(self.event(event)),
+        }
+        events
+    }
 
     /// The events ending a turn the host cut off: pending text, then a failed turn with `message`.
-    pub fn abort(&mut self, message: &str) -> Vec<AgentEvent> {
+    fn abort(&mut self, message: &str) -> Vec<AgentEvent> {
         let mut events = self.flush();
         if !self.result_seen {
             self.result_seen = true;
@@ -224,7 +228,7 @@ impl HermesTranslator {
     }
 
     /// The events ending a turn the user interrupted: pending text, then a turn that did not fail.
-    pub fn interrupted(&mut self) -> Vec<AgentEvent> {
+    fn interrupted(&mut self) -> Vec<AgentEvent> {
         let mut events = self.flush();
         if !self.result_seen {
             self.result_seen = true;
@@ -242,12 +246,7 @@ impl HermesTranslator {
 
     /// The events closing a process that exited with `code`: pending text, then the turn end the
     /// CLI did not report. `silenced` (a cancel or an interrupt) adds none.
-    pub fn finish(
-        &mut self,
-        code: Option<i32>,
-        silenced: bool,
-        stderr_tail: &str,
-    ) -> Vec<AgentEvent> {
+    fn finish(&mut self, code: Option<i32>, silenced: bool, stderr_tail: &str) -> Vec<AgentEvent> {
         let mut events = self.flush();
         if silenced || self.result_failed || self.result_seen {
             return events;
@@ -277,6 +276,16 @@ impl HermesTranslator {
         self.result_failed = true;
         events.push(turn_ended(message, true, None, None));
         events
+    }
+
+    /// True once a failed turn was reported, by the CLI or by its exit.
+    fn failed(&self) -> bool {
+        self.result_failed
+    }
+
+    /// True once a successful result was reported: the exit code no longer decides.
+    fn succeeded(&self) -> bool {
+        self.result_seen && !self.result_failed
     }
 }
 

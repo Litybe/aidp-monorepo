@@ -1,11 +1,6 @@
 //! What a `antigravity` launch is made of: argv, prompt, process description and the rules it cannot honour.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
-use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 use aidp_agents::{AgentError, AgentSpec, UnenforcedRules};
-use aidp_core::process_runner::ProcessSpec;
 
 use serde::Serialize;
 
@@ -14,10 +9,9 @@ use crate::models::constants::antigravity_launch::{
     OUTPUT_FORMAT_FLAG, PROMPT_FROM_STDIN_FLAG, SKIP_PERMISSIONS_FLAG, STREAM_JSON, USER_EVENT,
 };
 use crate::models::constants::antigravity_messages::{
-    ALLOWED_TOOLS_RULE, ALL_TOOLS, ALL_TOOLS_LABEL, AUTONOMOUS_PROFILE_RULE, BUDGET_RULE,
-    DENIED_MCP_NOTE_PREFIX, DENIED_MCP_RULE, MCP_DROPPED_NOTICE, RULE_SEPARATOR,
-    UNENFORCED_REFUSAL_HEAD, UNENFORCED_REFUSAL_TAIL, UNSUPPORTED_DENY_RULES_MESSAGE,
-    UNSUPPORTED_MCP_MESSAGE,
+    ALLOWED_TOOLS_RULE, AUTONOMOUS_PROFILE_RULE, BUDGET_RULE, DENIED_MCP_RULE, MCP_DROPPED_NOTICE,
+    RULE_SEPARATOR, UNENFORCED_REFUSAL_HEAD, UNENFORCED_REFUSAL_TAIL,
+    UNSUPPORTED_DENY_RULES_MESSAGE, UNSUPPORTED_MCP_MESSAGE,
 };
 
 /// The restrictions of `spec` the CLI cannot honour: a launch carrying one is refused unless the entry allows it.
@@ -46,28 +40,6 @@ pub fn unenforced_restrictions(spec: &AgentSpec) -> Vec<String> {
         rules.push(DENIED_MCP_RULE.to_string());
     }
     rules
-}
-
-/// `message` followed by an instruction not to use the MCP tools `spec` denies (agy cannot enforce them); unchanged when none.
-pub fn with_denied_mcp_note(spec: &AgentSpec, message: &str) -> String {
-    if spec.denied_mcp_tools.is_empty() {
-        return message.to_string();
-    }
-    let denied: Vec<String> = spec
-        .denied_mcp_tools
-        .iter()
-        .map(|(server, tools)| {
-            if tools.is_empty() || tools.iter().any(|tool| tool == ALL_TOOLS) {
-                format!("{server} {ALL_TOOLS_LABEL}")
-            } else {
-                format!("{server} ({})", tools.join(RULE_SEPARATOR))
-            }
-        })
-        .collect();
-    format!(
-        "{message}{DENIED_MCP_NOTE_PREFIX}{}.",
-        denied.join(RULE_SEPARATOR)
-    )
 }
 
 /// Refuses what the CLI cannot honour: MCP configuration the user asked for and denied shell
@@ -142,10 +114,7 @@ struct UserEvent<'a> {
 
 /// The stdin text: one JSON `user` event line with the persona, when there is one, then the message.
 pub fn antigravity_prompt(persona: Option<&str>, message: &str) -> String {
-    let content = match persona.filter(|persona| !persona.trim().is_empty()) {
-        Some(persona) => format!("{persona}{PERSONA_SEPARATOR}{message}"),
-        None => message.to_string(),
-    };
+    let content = aidp_provider_stdio::launch::prompt(persona, message);
     let event = UserEvent {
         event: USER_EVENT,
         message: UserMessage { content: &content },
@@ -155,40 +124,6 @@ pub fn antigravity_prompt(persona: Option<&str>, message: &str) -> String {
     line
 }
 
-/// The process description handed to the runner: the resolved program, piped stdio, an owned
-/// process group (a cancel kills the CLI's children too), the working directory, the environment
-/// and the inherited variables to drop, except those the launch sets itself.
-pub fn antigravity_process_spec(
-    program: &Path,
-    args: Vec<String>,
-    work_dir: &Path,
-    env: &BTreeMap<String, String>,
-    env_remove: &[String],
-) -> ProcessSpec {
-    let mut spec = ProcessSpec::new(program.to_string_lossy()).args(args);
-    spec.cwd = Some(work_dir.to_path_buf());
-    spec.envs.clone_from(env);
-    spec.env_remove = env_remove
-        .iter()
-        .filter(|name| !env.keys().any(|set| set.eq_ignore_ascii_case(name)))
-        .cloned()
-        .collect();
-    spec.piped_stdin = true;
-    spec.piped_stdout = true;
-    spec.piped_stderr = true;
-    spec.owned_process_group = true;
-    spec.exact_program = true;
-    spec
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/antigravity_launch_tests.rs"]
 mod tests;
-
-/// The persona of a first turn; the working method comes from the runtime itself, never from aidp.
-pub fn antigravity_first_persona(spec: &AgentSpec) -> Option<String> {
-    spec.persona
-        .as_deref()
-        .filter(|persona| !persona.trim().is_empty())
-        .map(str::to_string)
-}

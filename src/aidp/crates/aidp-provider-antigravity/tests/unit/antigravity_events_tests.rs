@@ -1,4 +1,5 @@
 use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_provider_stdio::TurnTranslator;
 use serde_json::{json, Value};
 
 use crate::models::AntigravityTranslator;
