@@ -1,11 +1,162 @@
 #![allow(dead_code)]
 
-pub mod gh_shim;
+pub mod gh_mock;
 
-use aidp_testkit::TempWorkspace;
-use assert_cmd::Command;
+use aidp_testkit::{EnvGuard, TempWorkspace};
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Output};
+use std::sync::Arc;
+
+/// In-process replacement for `assert_cmd::Command` calling `aidp_cli::execute_embedded_with`.
+pub struct AidpCall {
+    args: Vec<String>,
+    cwd: Option<PathBuf>,
+    envs: BTreeMap<String, Option<String>>,
+    stdin: Option<Vec<u8>>,
+    clock: Option<Box<dyn aidp_core::clock::Clock>>,
+    git: Option<Box<dyn aidp_core::git::Git>>,
+    runner: Option<Arc<dyn aidp_core::process_runner::ProcessRunner>>,
+}
+
+impl AidpCall {
+    pub fn new() -> Self {
+        Self {
+            args: Vec::new(),
+            cwd: None,
+            envs: BTreeMap::new(),
+            stdin: None,
+            clock: None,
+            git: None,
+            runner: None,
+        }
+    }
+
+    pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
+        self.args.push(arg.as_ref().to_string_lossy().into_owned());
+        self
+    }
+
+    pub fn args<I, S>(&mut self, args: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        for arg in args {
+            self.arg(arg);
+        }
+        self
+    }
+
+    pub fn env(&mut self, key: impl AsRef<OsStr>, val: impl AsRef<OsStr>) -> &mut Self {
+        self.envs.insert(
+            key.as_ref().to_string_lossy().into_owned(),
+            Some(val.as_ref().to_string_lossy().into_owned()),
+        );
+        self
+    }
+
+    pub fn envs<I, K, V>(&mut self, vars: I) -> &mut Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<OsStr>,
+        V: AsRef<OsStr>,
+    {
+        for (k, v) in vars {
+            self.env(k, v);
+        }
+        self
+    }
+
+    pub fn env_remove(&mut self, key: impl AsRef<OsStr>) -> &mut Self {
+        self.envs
+            .insert(key.as_ref().to_string_lossy().into_owned(), None);
+        self
+    }
+
+    pub fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut Self {
+        self.cwd = Some(dir.as_ref().to_path_buf());
+        self
+    }
+
+    pub fn write_stdin(&mut self, input: impl Into<Vec<u8>>) -> &mut Self {
+        self.stdin = Some(input.into());
+        self
+    }
+
+    pub fn clock(&mut self, clock: Box<dyn aidp_core::clock::Clock>) -> &mut Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    pub fn git(&mut self, git: Box<dyn aidp_core::git::Git>) -> &mut Self {
+        self.git = Some(git);
+        self
+    }
+
+    pub fn runner(&mut self, runner: Arc<dyn aidp_core::process_runner::ProcessRunner>) -> &mut Self {
+        self.runner = Some(runner);
+        self
+    }
+
+    pub fn output(&mut self) -> std::io::Result<Output> {
+        let owned: Vec<(String, Option<String>)> = self
+            .envs
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let pairs: Vec<(&str, Option<&str>)> = owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_deref()))
+            .collect();
+        let _env = EnvGuard::with(&pairs);
+        let home = self
+            .envs
+            .get("HOME")
+            .and_then(|v| v.as_deref())
+            .map(PathBuf::from);
+        let skill_root = self
+            .envs
+            .get("AIDP_SKILL_ROOT")
+            .and_then(|v| v.as_deref())
+            .map(PathBuf::from);
+        let ports = aidp_cli::EmbeddedPorts {
+            cwd: self.cwd.clone(),
+            home,
+            skill_root,
+            clock: self.clock.take(),
+            git: self.git.take(),
+            runner: self.runner.take(),
+            stdin: self.stdin.take(),
+        };
+        let result = aidp_cli::execute_embedded_with(self.args.clone(), ports);
+        Ok(Output {
+            status: exit_status_from_code(result.exit_code),
+            stdout: result.stdout.into_bytes(),
+            stderr: result.stderr.into_bytes(),
+        })
+    }
+}
+
+impl Default for AidpCall {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(windows)]
+fn exit_status_from_code(code: i32) -> ExitStatus {
+    use std::os::windows::process::ExitStatusExt;
+    ExitStatus::from_raw(code as u32)
+}
+
+#[cfg(not(windows))]
+fn exit_status_from_code(code: i32) -> ExitStatus {
+    use std::os::unix::process::ExitStatusExt;
+    ExitStatus::from_raw((code & 0xff) << 8)
+}
 
 /// A minimal but schema-valid prices grid. An invalid grid would not panic the
 /// child (`cost::load_error()` reports it and `run reconcile` degrades usage to
@@ -72,7 +223,7 @@ pub fn bind_child_state(ws: &TempWorkspace, root: &std::path::Path) {
 /// - Use isolated HOME, USERPROFILE, AIDP_VAULT, and other directories
 /// - Block access to the developer's real machine via AIDP_GATEWAY_URL
 /// - Remove environment variables that could leak machine state
-pub fn aidp(ws: &TempWorkspace) -> Command {
+pub fn aidp(ws: &TempWorkspace) -> AidpCall {
     // Create necessary directories if they don't exist
     let home_dir = ws.child("home");
     let vault_dir = ws.child("vault");
@@ -87,8 +238,8 @@ pub fn aidp(ws: &TempWorkspace) -> Command {
 
     let _ = fs::write(&prices_file, MINIMAL_PRICES_JSON);
 
-    // Build the command
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_aidp"));
+    // Build the in-process call
+    let mut cmd = AidpCall::new();
     cmd.current_dir(ws.path());
     for name in aidp_testkit::hermetic::inherited_aidp_variables() {
         cmd.env_remove(name);
@@ -312,7 +463,7 @@ pub fn crate_dir() -> PathBuf {
 ///
 /// HOME/USERPROFILE remain pointed at the temporary workspace, ensuring that
 /// emitted workflow.js files are snapshot-portable (no absolute machine paths).
-pub fn aidp_with_fixture_skill(ws: &TempWorkspace) -> Command {
+pub fn aidp_with_fixture_skill(ws: &TempWorkspace) -> AidpCall {
     let mut cmd = aidp(ws);
     cmd.env(
         "AIDP_SKILL_ROOT",
@@ -332,7 +483,7 @@ pub struct EmittedRun {
 /// command builder `builder` for both, and return the run id plus the emitted script contents.
 /// Returns Err(String) with a human-readable message when either step fails.
 pub fn try_run_init_and_emit(
-    builder: fn(&TempWorkspace) -> Command,
+    builder: fn(&TempWorkspace) -> AidpCall,
     ws: &TempWorkspace,
     pipeline: &str,
     inputs: Option<&str>,
@@ -399,7 +550,7 @@ pub fn try_run_init_and_emit(
 /// `try_run_init_and_emit`'s two-step CLI-subprocess pattern, but for a run
 /// that already exists and whose first `emit` stopped at `awaiting_composite`.
 pub fn try_cross_boundary_and_reemit(
-    builder: fn(&TempWorkspace) -> Command,
+    builder: fn(&TempWorkspace) -> AidpCall,
     ws: &TempWorkspace,
     run_id: &str,
     composite: &str,
@@ -562,16 +713,6 @@ pub fn inputs_for_template(id: &str) -> serde_json::Value {
 pub fn wrap_for_node_check(script: &str) -> String {
     let modified = script.replacen("export const meta", "const meta", 1);
     format!("(async function(args){{\n{}\n}});\n", modified)
-}
-
-/// Checks if the `node` executable is available and working.
-///
-/// Returns `true` if `node --version` runs successfully, `false` otherwise.
-pub fn node_available() -> bool {
-    std::process::Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
 }
 
 /// The state directory the `aidp` child of `ws` resolves (its `HOME`-relative gateway dir).

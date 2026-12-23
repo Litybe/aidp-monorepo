@@ -19,7 +19,7 @@ stages:
     description: coyote jump
 ";
 
-fn isolated(ws: &aidp_testkit::TempWorkspace) -> assert_cmd::Command {
+fn isolated(ws: &aidp_testkit::TempWorkspace) -> AidpCall {
     let mut command = aidp(ws);
     command.env("AIDP_GATEWAY_DIR", ws.child("gateway"));
     command

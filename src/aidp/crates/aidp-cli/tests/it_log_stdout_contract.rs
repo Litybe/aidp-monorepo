@@ -1,6 +1,5 @@
 use crate::common;
 use aidp_testkit::TempWorkspace;
-use assert_cmd::Command;
 use common::*;
 use std::path::Path;
 

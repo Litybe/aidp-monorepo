@@ -9,7 +9,7 @@ const EXISTING_NOTE: &str = "---\ntype: note\ndomain: unity\ntags: [jump]\nagent
 const EXISTING_BODY: &str =
     "Le coyote window laisse sauter juste apres avoir quitte le bord de la plateforme.";
 
-fn isolated(ws: &aidp_testkit::TempWorkspace) -> assert_cmd::Command {
+fn isolated(ws: &aidp_testkit::TempWorkspace) -> AidpCall {
     let mut command = aidp(ws);
     command.env("AIDP_GATEWAY_DIR", ws.child("gateway"));
     command

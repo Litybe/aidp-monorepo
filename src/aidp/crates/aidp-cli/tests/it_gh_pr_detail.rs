@@ -2,7 +2,8 @@
 
 use crate::common;
 
-use aidp_testkit::{ProcShim, TempWorkspace};
+use aidp_testkit::TempWorkspace;
+use common::gh_mock::FakeGh as MockGh;
 use common::*;
 use serde_json::Value;
 use std::fs;
@@ -10,8 +11,6 @@ use std::process::Output;
 
 const GH: &str = "gh";
 const HELP_FLAG: &str = "--help";
-const RULES_FILE: &str = "gh.rules";
-const PATH_VAR: &str = "PATH";
 const REPO_SLUG: &str = "owner/name";
 const HEAD_SHA: &str = "abc123";
 const REVIEW_BODY_FILE: &str = "review-body.md";
@@ -33,60 +32,25 @@ const VERBS: [&str; 11] = [
 ];
 const FILES_PAYLOAD: &str =
     include_str!("../../aidp-integrations/src/tests/units/fixtures/pr_detail/files.json");
-const SHIM_SOURCE: &str = r#"
-fn main() {
-    let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    let joined = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
-    let rules = std::fs::read_to_string(dir.join("gh.rules")).unwrap_or_default();
-    for line in rules.lines() {
-        let mut parts = line.splitn(3, '\t');
-        let needle = parts.next().unwrap_or("");
-        let code: i32 = parts.next().unwrap_or("0").parse().unwrap_or(0);
-        let stdout_file = parts.next().unwrap_or("");
-        if !needle.is_empty() && joined.contains(needle) {
-            if !stdout_file.is_empty() {
-                print!("{}", std::fs::read_to_string(stdout_file).unwrap_or_default());
-            }
-            if code != 0 {
-                eprintln!("refused");
-            }
-            std::process::exit(code);
-        }
-    }
-}
-"#;
 
 struct FakeGh {
-    dir: std::path::PathBuf,
-    rules: Vec<String>,
+    mock: MockGh,
 }
 
 impl FakeGh {
-    fn new(ws: &TempWorkspace) -> Self {
-        let dir = ws.path().join("bin");
-        fs::create_dir_all(&dir).expect("create shim dir");
-        gh_shim::install_compiled_shim(&dir, SHIM_SOURCE);
+    fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            dir,
-            rules: Vec::new(),
+            mock: MockGh::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, exit_code: i32, stdout: &str) {
-        let stdout_path = self.dir.join(format!("out{}.txt", self.rules.len()));
-        fs::write(&stdout_path, stdout).expect("write canned stdout");
-        self.rules
-            .push(format!("{needle}\t{exit_code}\t{}", stdout_path.display()));
-        fs::write(self.dir.join(RULES_FILE), self.rules.join("\n")).expect("write rules");
+        self.mock.rule(needle, exit_code, stdout);
     }
 
     fn run(&self, ws: &TempWorkspace, args: &[&str]) -> Output {
-        let existing = std::env::var_os(PATH_VAR).unwrap_or_default();
-        let mut paths = vec![self.dir.clone()];
-        paths.extend(std::env::split_paths(&existing));
-        let joined = std::env::join_paths(paths).expect("join PATH");
         aidp(ws)
-            .env(PATH_VAR, joined)
+            .runner(self.mock.runner())
             .arg(GH)
             .args(args)
             .output()
@@ -154,12 +118,13 @@ fn pr_files_exits_five_when_gh_fails() {
 #[test]
 fn review_submit_posts_one_request_to_the_reviews_endpoint() {
     let ws = workspace();
-    let shim = ProcShim::new(GH, &ws);
+    let gh = MockGh::new();
     let body = ws.path().join(REVIEW_BODY_FILE);
     let drafts = ws.path().join(COMMENTS_FILE);
     fs::write(&body, REVIEW_BODY).expect("write body");
     fs::write(&drafts, NO_DRAFTS).expect("write drafts");
     let _ = aidp(&ws)
+        .runner(gh.runner())
         .args([
             GH,
             "review-submit",
@@ -176,19 +141,20 @@ fn review_submit_posts_one_request_to_the_reviews_endpoint() {
         .arg(&drafts)
         .output()
         .expect("run aidp gh review-submit");
-    let argv = shim.argv();
+    let argvs = gh.argvs();
     assert!(
-        argv.iter()
-            .any(|arg| arg == "repos/owner/name/pulls/7/reviews"),
-        "reviews endpoint expected: {argv:?}"
+        argvs
+            .iter()
+            .any(|argv| argv.iter().any(|arg| arg == "repos/owner/name/pulls/7/reviews")),
+        "reviews endpoint expected: {argvs:?}"
     );
     assert!(
-        argv.iter().any(|arg| arg == "POST"),
-        "POST expected: {argv:?}"
+        argvs.iter().any(|argv| argv.iter().any(|arg| arg == "POST")),
+        "POST expected: {argvs:?}"
     );
     assert!(
-        argv.iter().any(|arg| arg == "--input"),
-        "body file expected: {argv:?}"
+        argvs.iter().any(|argv| argv.iter().any(|arg| arg == "--input")),
+        "body file expected: {argvs:?}"
     );
 }
 
