@@ -16,9 +16,7 @@ pub fn run_pass(steps: &[PurgeStep], timing: &PurgeTiming, shutdown: &Shutdown) 
         while !shutdown.is_set() {
             let purged = step();
             total += purged;
-            if purged < SESSION_PURGE_BATCH
-                || !crate::runs::sleep_unless_stopped(shutdown, timing.batch_pause)
-            {
+            if purged < SESSION_PURGE_BATCH || !shutdown.sleep(timing.batch_pause) {
                 break;
             }
         }
@@ -34,14 +32,14 @@ pub fn spawn(
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let _loop = crate::threads::enter_loop(crate::threads::PURGE_DETAILS);
-        if !crate::runs::sleep_unless_stopped(&shutdown, timing.first_delay) {
+        if !shutdown.sleep(timing.first_delay) {
             return;
         }
         loop {
             crate::threads::guarded(crate::threads::PURGE_DETAILS, || {
                 run_pass(&steps, &timing, &shutdown)
             });
-            if !crate::runs::sleep_unless_stopped(&shutdown, timing.period) {
+            if !shutdown.sleep(timing.period) {
                 return;
             }
         }
