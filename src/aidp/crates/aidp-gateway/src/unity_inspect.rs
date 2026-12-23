@@ -15,8 +15,8 @@ use aidp_unity::inspect::{
     inspect_palette_with_index, inspect_prefab, inspect_scenes_with_index,
     inspect_scriptable_table_with_index, inspect_sprites_with_index, list_animators_with_index,
     list_anims, list_prefabs, list_scriptable_types_with_index, load_profiler_snapshots,
-    parse_palette_colors, patch_prefab, patch_scriptable, PaletteOptions, PrefabFieldPatch,
-    PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
+    parse_palette_colors, patch_prefab, patch_scriptable, BuildResponse, PaletteOptions,
+    PrefabFieldPatch, PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
 };
 use aidp_unity::UnityError;
 use serde::Serialize;
@@ -365,8 +365,11 @@ pub fn handle(
         })),
         "build" => json_reply(indexed().and_then(|index| {
             let report = inspect_build_with_index(root, &index)?;
-            let snapshots = load_profiler_snapshots(&profiler_file(app, &project.id));
-            Ok(json!({ "report": report, "profiler_snapshots": snapshots }))
+            let profiler_snapshots = load_profiler_snapshots(&profiler_file(app, &project.id));
+            Ok(BuildResponse {
+                report,
+                profiler_snapshots,
+            })
         })),
         "health" => json_reply(indexed().map(|index| inspect_health_with_index(root, &index))),
         "sprites" => json_reply(indexed().map(|index| inspect_sprites_with_index(&index))),

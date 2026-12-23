@@ -1,3 +1,4 @@
+use super::kinds::ScriptableColumnKind;
 use super::prefab_patch::{patch_file, PrefabFieldPatch, PrefabPatchResult};
 use super::units::{guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of};
 use super::{ProjectIndex, UnityError};
@@ -26,6 +27,7 @@ const INTERNAL_FIELDS: [&str; 9] = [
 ];
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScriptableTypeSummary {
     pub script_guid: String,
     pub script_name: String,
@@ -36,13 +38,15 @@ pub struct ScriptableTypeSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScriptableColumn {
     pub name: String,
-    pub kind: String,
+    pub kind: ScriptableColumnKind,
     pub editable: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScriptableRow {
     pub path: String,
     pub guid: String,
@@ -53,6 +57,7 @@ pub struct ScriptableRow {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScriptableTable {
     pub script_guid: String,
     pub script_name: String,
@@ -63,18 +68,18 @@ pub struct ScriptableTable {
 
 struct Loaded {
     row: ScriptableRow,
-    kinds: Vec<(String, &'static str)>,
+    kinds: Vec<(String, ScriptableColumnKind)>,
     script_guid: String,
     class_name: String,
 }
 
-fn kind_of(value: &Value) -> &'static str {
+fn kind_of(value: &Value) -> ScriptableColumnKind {
     match value {
-        Value::Bool(_) => "bool",
-        Value::Number(_) => "number",
-        Value::Mapping(_) => "ref",
-        Value::Sequence(_) => "list",
-        _ => "string",
+        Value::Bool(_) => ScriptableColumnKind::Bool,
+        Value::Number(_) => ScriptableColumnKind::Number,
+        Value::Mapping(_) => ScriptableColumnKind::Ref,
+        Value::Sequence(_) => ScriptableColumnKind::List,
+        _ => ScriptableColumnKind::String,
     }
 }
 
@@ -177,10 +182,8 @@ fn median(values: &mut [f64]) -> f64 {
 }
 
 fn detect_anomalies(rows: &mut [ScriptableRow], columns: &[ScriptableColumn]) {
-    let kind_of_column: HashMap<&str, &str> = columns
-        .iter()
-        .map(|c| (c.name.as_str(), c.kind.as_str()))
-        .collect();
+    let kind_of_column: HashMap<&str, ScriptableColumnKind> =
+        columns.iter().map(|c| (c.name.as_str(), c.kind)).collect();
     for key in ID_FIELDS {
         let mut seen: HashMap<String, usize> = HashMap::new();
         for row in rows.iter() {
@@ -193,7 +196,10 @@ fn detect_anomalies(rows: &mut [ScriptableRow], columns: &[ScriptableColumn]) {
                 Some(value) if !value.is_empty() && seen.get(value).copied().unwrap_or(0) > 1 => {
                     row.anomalies.push(format!("duplicate_id:{key}={value}"));
                 }
-                Some(value) if value.is_empty() && kind_of_column.get(key) == Some(&"string") => {
+                Some(value)
+                    if value.is_empty()
+                        && kind_of_column.get(key) == Some(&ScriptableColumnKind::String) =>
+                {
                     row.anomalies.push(format!("empty_key:{key}"));
                 }
                 _ => {}
@@ -203,7 +209,10 @@ fn detect_anomalies(rows: &mut [ScriptableRow], columns: &[ScriptableColumn]) {
     if rows.len() < MIN_ROWS_FOR_OUTLIER {
         return;
     }
-    for column in columns.iter().filter(|c| c.kind == "number") {
+    for column in columns
+        .iter()
+        .filter(|c| c.kind == ScriptableColumnKind::Number)
+    {
         let parsed: Vec<Option<f64>> = rows
             .iter()
             .map(|r| r.fields.get(&column.name)?.parse().ok())
@@ -223,13 +232,13 @@ fn detect_anomalies(rows: &mut [ScriptableRow], columns: &[ScriptableColumn]) {
 
 fn columns_of(group: &[Loaded]) -> Vec<ScriptableColumn> {
     let mut order: Vec<String> = Vec::new();
-    let mut kinds: HashMap<String, BTreeSet<&'static str>> = HashMap::new();
+    let mut kinds: HashMap<String, BTreeSet<ScriptableColumnKind>> = HashMap::new();
     for loaded in group {
         for (name, kind) in &loaded.kinds {
             if !kinds.contains_key(name) {
                 order.push(name.clone());
             }
-            kinds.entry(name.clone()).or_default().insert(kind);
+            kinds.entry(name.clone()).or_default().insert(*kind);
         }
     }
     order
@@ -237,13 +246,21 @@ fn columns_of(group: &[Loaded]) -> Vec<ScriptableColumn> {
         .map(|name| {
             let seen = &kinds[&name];
             let kind = if seen.len() == 1 {
-                seen.iter().next().copied().unwrap_or("string")
+                seen.iter()
+                    .next()
+                    .copied()
+                    .unwrap_or(ScriptableColumnKind::String)
             } else {
-                "string"
+                ScriptableColumnKind::String
             };
             ScriptableColumn {
-                editable: matches!(kind, "string" | "number" | "bool"),
-                kind: kind.to_string(),
+                editable: matches!(
+                    kind,
+                    ScriptableColumnKind::String
+                        | ScriptableColumnKind::Number
+                        | ScriptableColumnKind::Bool
+                ),
+                kind,
                 name,
             }
         })

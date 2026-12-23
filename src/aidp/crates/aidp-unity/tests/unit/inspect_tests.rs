@@ -276,12 +276,16 @@ fn inspects_hierarchy_gizmos_and_overrides() {
     assert!(mono
         .fields
         .iter()
-        .any(|f| f.name == "speed" && f.kind == "number"));
+        .any(|f| f.name == "speed" && f.kind == PrefabFieldKind::Number));
     assert!(hero
         .components
         .iter()
         .any(|c| c.file_id == "105" && c.missing_script));
-    let sprite = detail.gizmos.iter().find(|g| g.kind == "sprite").unwrap();
+    let sprite = detail
+        .gizmos
+        .iter()
+        .find(|g| g.kind == PrefabGizmoKind::Sprite)
+        .unwrap();
     let slice = sprite.sprite.as_ref().unwrap();
     assert_eq!(slice.sprite_name.as_deref(), Some("hero_0"));
     assert_eq!(
@@ -289,7 +293,11 @@ fn inspects_hierarchy_gizmos_and_overrides() {
         Some((16.0, 8.0, 16.0, 24.0))
     );
     assert_eq!(slice.pixels_per_unit, 16.0);
-    let child_box = detail.gizmos.iter().find(|g| g.kind == "box").unwrap();
+    let child_box = detail
+        .gizmos
+        .iter()
+        .find(|g| g.kind == PrefabGizmoKind::Box)
+        .unwrap();
     assert_eq!(
         (child_box.x, child_box.y, child_box.width, child_box.height),
         (2.0, 2.0, 2.0, 6.0)
@@ -474,7 +482,7 @@ fn animator_controller_reports_orphans_missing_motion_and_unknown_params() {
     assert_eq!((s.orphan_state_count, s.missing_motion_count), (1, 1));
     let detail =
         inspect_animator_with_index(dir.path(), &index, "Assets/Anim/Visual.controller").unwrap();
-    assert_eq!(detail.parameters[0].kind, "bool");
+    assert_eq!(detail.parameters[0].kind, AnimatorParamKind::Bool);
     assert!(detail.parameters[0].default_bool);
     assert_eq!(detail.parameters[1].default_float, 2.5);
     let layer = &detail.layers[0];
@@ -484,17 +492,20 @@ fn animator_controller_reports_orphans_missing_motion_and_unknown_params() {
     assert_eq!(idle.motion_path.as_deref(), Some("Assets/Anim/Run.anim"));
     assert_eq!((idle.x, idle.y), (200.0, 10.0));
     assert_eq!(idle.transitions[0].dst_state.as_deref(), Some("1103"));
-    assert_eq!(idle.transitions[0].conditions[0].mode, "if");
-    assert_eq!(idle.transitions[0].conditions[1].mode, "greater");
+    assert_eq!(idle.transitions[0].conditions[0].mode, AnimatorMode::If);
+    assert_eq!(
+        idle.transitions[0].conditions[1].mode,
+        AnimatorMode::Greater
+    );
     assert!(layer.states[2].is_orphan && layer.states[2].missing_motion);
-    let kinds: Vec<&str> = detail.issues.iter().map(|i| i.kind.as_str()).collect();
+    let kinds: Vec<AnimatorIssueKind> = detail.issues.iter().map(|i| i.kind).collect();
     for kind in [
-        "orphan_state",
-        "missing_motion",
-        "unknown_param",
-        "dead_end_state",
+        AnimatorIssueKind::OrphanState,
+        AnimatorIssueKind::MissingMotion,
+        AnimatorIssueKind::UnknownParam,
+        AnimatorIssueKind::DeadEndState,
     ] {
-        assert!(kinds.contains(&kind), "{kind}");
+        assert!(kinds.contains(&kind), "{kind:?}");
     }
     assert!(inspect_animator_with_index(dir.path(), &index, "Assets/Anim/Run.anim").is_err());
 }
@@ -560,14 +571,14 @@ fn scriptable_table_groups_rows_columns_and_anomalies() {
     assert!(!names.contains(&"m_Script") && !names.contains(&"m_Enabled"));
     let col = |n: &str| table.columns.iter().find(|c| c.name == n).unwrap();
     assert_eq!(
-        (col("reward").kind.as_str(), col("reward").editable),
-        ("number", true)
+        (col("reward").kind, col("reward").editable),
+        (ScriptableColumnKind::Number, true)
     );
     assert_eq!(
-        (col("steps").kind.as_str(), col("steps").editable),
-        ("list", false)
+        (col("steps").kind, col("steps").editable),
+        (ScriptableColumnKind::List, false)
     );
-    assert_eq!(col("icon").kind, "ref");
+    assert_eq!(col("icon").kind, ScriptableColumnKind::Ref);
     let row = |n: &str| table.rows.iter().find(|r| r.name == n).unwrap();
     assert_eq!(row("A").fields["reward"], "10");
     assert_eq!(row("A").file_id, "11400000");
@@ -772,7 +783,7 @@ fn palette_flags_partial_alpha_and_off_palette_pixels() {
         ..PaletteOptions::default()
     };
     let report = inspect_palette(dir.path(), &options).unwrap();
-    assert_eq!(report.mode, "custom");
+    assert_eq!(report.mode, PaletteMode::Custom);
     assert_eq!(report.active_palette, ["#111111", "#ffffff"]);
     assert_eq!(report.summary.sprites_scanned, 1);
     let sprite = &report.sprites[0];
@@ -803,7 +814,7 @@ fn palette_tolerance_and_extracted_mode() {
     let report = inspect_palette(dir.path(), &near).unwrap();
     assert_eq!(report.summary.total_off_palette_pixels, 0);
     let extracted = inspect_palette(dir.path(), &PaletteOptions::default()).unwrap();
-    assert_eq!(extracted.mode, "extracted");
+    assert_eq!(extracted.mode, PaletteMode::Extracted);
     assert_eq!(extracted.active_palette.len(), 3);
     assert_eq!(extracted.sprites[0].off_palette_pixels, 0);
 }
@@ -830,7 +841,7 @@ fn palette_files_are_discovered_and_loadable() {
         ..PaletteOptions::default()
     };
     let report = inspect_palette(dir.path(), &from_file).unwrap();
-    assert_eq!(report.mode, "file");
+    assert_eq!(report.mode, PaletteMode::File);
     assert_eq!(report.summary.total_off_palette_pixels, 1);
     for bad in ["../x.gpl", "Assets/hero.png", "/abs.gpl", "Assets/none.gpl"] {
         let options = PaletteOptions {
