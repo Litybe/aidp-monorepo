@@ -66,24 +66,13 @@ impl SpawnedChild for ScriptedChild {
     }
 }
 
+#[derive(Default)]
 struct ScriptedBehavior {
     stdout: String,
     stderr: String,
     code: i32,
     hold_open: bool,
     spawn_error: Option<&'static str>,
-}
-
-impl Default for ScriptedBehavior {
-    fn default() -> Self {
-        Self {
-            stdout: String::new(),
-            stderr: String::new(),
-            code: 0,
-            hold_open: false,
-            spawn_error: None,
-        }
-    }
 }
 
 struct ScriptedRunner {
