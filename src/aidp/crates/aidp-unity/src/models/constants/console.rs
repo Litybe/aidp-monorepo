@@ -4,7 +4,6 @@ pub const DEFAULT_CONSOLE_LIMIT: usize = 200;
 pub const MAX_CONSOLE_LIMIT: usize = 500;
 pub const EDITOR_LOG_TAIL_BYTES: u64 = 262_144;
 pub const MAX_STACK_LINES: usize = 24;
-pub const LEVEL_ALL: &str = "all";
 pub const LEVEL_ERROR: &str = "error";
 pub const LEVEL_WARNING: &str = "warning";
 pub const LEVEL_LOG: &str = "log";

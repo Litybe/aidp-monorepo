@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-pub const SEGMENT_LOCAL_VIEW: &str = "local-view";
 pub const URL_PREFIX: &str = "/api/local-view/";
 pub const ROOT_EXTENSIONS: &[&str] = &["html", "htm", "svg"];
 pub const HTML_EXTENSIONS: &[&str] = &["html", "htm"];

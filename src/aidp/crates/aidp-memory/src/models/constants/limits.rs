@@ -13,8 +13,6 @@ pub const MAX_PROPOSALS_PER_FILE: usize = 2;
 pub const MAX_ACTIVE_MEMORIES_PER_PROJECT: usize = 40;
 /// Default number of search results.
 pub const DEFAULT_K: usize = 20;
-/// Default `rag search` budget, in tokens.
-pub const DEFAULT_SEARCH_BUDGET: usize = 1500;
 /// Default `memory context` budget, in tokens.
 pub const DEFAULT_CONTEXT_BUDGET: usize = 2000;
 /// Share of the context budget the memories may use.

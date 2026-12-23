@@ -2,7 +2,6 @@
 
 pub mod add_outcome;
 pub mod agent_role;
-pub mod chunk;
 pub mod chunk_meta;
 pub mod constants;
 pub mod context_block;

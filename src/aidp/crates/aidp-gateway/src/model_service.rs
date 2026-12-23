@@ -157,14 +157,6 @@ impl ModelService {
         *lock(&self.coverage) = Some(source);
     }
 
-    /// Recomputes the chunk counts from the source and keeps them for the status, on the calling thread.
-    pub fn refresh_coverage(&self) {
-        let source = lock(&self.coverage).clone();
-        if let Some(read) = source {
-            store_coverage(&self.coverage_cache, read());
-        }
-    }
-
     fn refresh_coverage_in_background(&self) {
         let fresh = lock(&self.coverage_cache)
             .refreshed_at

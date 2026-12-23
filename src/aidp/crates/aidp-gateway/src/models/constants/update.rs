@@ -12,7 +12,6 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 pub const APPLY_FILE: &str = "apply.json";
 pub const LAST_ERROR_FILE: &str = "last-error.json";
 pub const TEMP_SUFFIX: &str = ".tmp";
-pub const DOWNLOAD_SUBDIR: &str = "download";
 pub const RELEASE_REPO: &str = "Litybe/aidp-monorepo";
 pub const ZIP_PATTERN: &str = "aidp-suite-*-windows-x64.zip";
 pub const GH_RELEASE: &str = "release";

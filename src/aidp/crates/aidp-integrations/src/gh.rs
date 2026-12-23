@@ -291,40 +291,6 @@ pub fn pr_resolve_checked(
     })))
 }
 
-/// The caller's own open pull requests in this repo, newest first.
-///
-/// The autopilot needs this because a pull request is only discoverable from its
-/// branch, and the branch is routinely not checked out: Claude Code runs isolated
-/// stages in throwaway worktrees, and people switch branches. Restricted to
-/// `--author @me` on purpose - chasing a colleague's red build is not this
-/// tool's business.
-pub fn pr_list_mine(repo: Option<&str>, limit: u32) -> Vec<Value> {
-    let limit_s = limit.to_string();
-    let args = [
-        "pr",
-        "list",
-        "--state",
-        "open",
-        "--author",
-        "@me",
-        "--limit",
-        &limit_s,
-        "--json",
-        "number,headRefName,isDraft,updatedAt,title,url",
-    ];
-    let Some(text) = gh_opt(&args, repo) else {
-        return Vec::new();
-    };
-    let mut arr: Vec<Value> = json_of(&text).as_array().cloned().unwrap_or_default();
-    arr.sort_by(|a, b| {
-        b.get("updatedAt")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .cmp(a.get("updatedAt").and_then(|v| v.as_str()).unwrap_or(""))
-    });
-    arr
-}
-
 // ---------------------------------------------------------------- checks ----
 
 /// Every check run on the PR, bucketed by `gh pr checks`.
@@ -371,27 +337,6 @@ pub fn pr_checks(pr: Option<&str>, repo: Option<&str>) -> anyhow::Result<Value> 
         "pending": pending,
         "all": all,
     }))
-}
-
-/// `gh pr checks` output for a check named like Sonar, if the org decorates PRs
-/// with one. Gives a gate verdict even with no Sonar token configured.
-pub fn sonar_check(checks: &Value) -> Option<Value> {
-    let all = checks.get("all")?.as_array()?;
-    all.iter()
-        .find(|c| {
-            let n = c
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_lowercase();
-            let w = c
-                .get("workflow")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_lowercase();
-            n.contains("sonar") || w.contains("sonar") || n.contains("quality gate")
-        })
-        .cloned()
 }
 
 // ----------------------------------------------------------- review threads ----

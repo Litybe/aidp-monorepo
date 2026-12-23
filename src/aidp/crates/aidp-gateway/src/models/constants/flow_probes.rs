@@ -4,7 +4,6 @@ pub const REVIEWS_QUIET_MS: i64 = 10 * 60 * 1000;
 
 pub const KEY_NAME: &str = "name";
 pub const KEY_REVIEWERS: &str = "reviewers";
-pub const KEY_LOGIN: &str = "login";
 pub const KEY_DECISION: &str = "decision";
 pub const KEY_UNRESOLVED: &str = "unresolved";
 pub const KEY_OK: &str = "ok";

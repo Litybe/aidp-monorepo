@@ -82,15 +82,8 @@ pub fn eval_loop_when_collect(
     }
 }
 
-/// Evaluate a `gate:`; unevaluable expressions fail safe and count as a gate.
-/// Discards the unparsed warning; use `eval_gate_collect` to keep it.
-pub fn eval_gate(stage: &Stage, state: &RunState, pipe: &Pipeline) -> bool {
-    let mut warnings = Vec::new();
-    eval_gate_collect(stage, state, pipe, &mut warnings)
-}
-
-/// Same as `eval_gate`, pushing a message into `warnings` when the `gate:`
-/// expression could not be parsed, instead of printing it.
+/// Whether the `gate:` of a stage holds; pushes a message into `warnings` when the expression
+/// could not be parsed.
 pub fn eval_gate_collect(
     stage: &Stage,
     state: &RunState,
