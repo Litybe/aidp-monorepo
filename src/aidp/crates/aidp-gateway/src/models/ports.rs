@@ -1,6 +1,7 @@
 use crate::bus::Bus;
-use crate::flows::lock::WorkspaceLock;
-use crate::flows::registry::{BudgetGuard, SessionPort};
+use crate::flows::registry::SessionPort;
+use crate::models::budget_guard::BudgetGuard;
+use crate::models::workspace_lock::WorkspaceLock;
 use aidp_core::clock::Clock;
 use aidp_core::id::IdGen;
 use aidp_core::process_runner::ProcessRunner;

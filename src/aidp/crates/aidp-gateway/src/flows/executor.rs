@@ -16,7 +16,7 @@ use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
 use super::FlowEngineError;
 use crate::models::action_job::ID_SEPARATOR;
 use crate::models::constants::flow_actions::{
-    ACTION_GH_MERGE, OUTPUT_CONFLICT, OUTPUT_MERGED, WITH_IGNORE_CHECKS,
+    ACTION_GH_MERGE, EVENT_FLOW_MERGED, OUTPUT_CONFLICT, OUTPUT_MERGED, WITH_IGNORE_CHECKS,
 };
 use crate::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
 use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OUTPUT_KEYS};
@@ -627,7 +627,7 @@ impl Executor {
             if outputs.get(OUTPUT_MERGED).and_then(Value::as_bool) == Some(true));
         if job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE && merged {
             self.ports.bus.emit(
-                crate::memory_ingest::EVENT_FLOW_MERGED,
+                EVENT_FLOW_MERGED,
                 serde_json::json!({ "key": job.key, "repo": job.repo }),
             );
         }

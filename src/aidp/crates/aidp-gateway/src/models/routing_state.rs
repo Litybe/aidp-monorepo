@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
-use crate::sessions::RateLimitInfo;
+use crate::models::RateLimitInfo;
 
 /// What the session manager remembers for routing: cooldown ends, the last rate-limit snapshot
 /// each provider reported, auto-routed live sessions, and ended auto-routed sessions that failed

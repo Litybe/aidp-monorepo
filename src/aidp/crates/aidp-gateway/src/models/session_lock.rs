@@ -1,4 +1,4 @@
-use crate::flows::lock::WorkspaceLock;
+use crate::models::workspace_lock::WorkspaceLock;
 use crate::sessions::SessionManager;
 use std::sync::Arc;
 

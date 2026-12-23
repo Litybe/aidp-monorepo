@@ -33,8 +33,6 @@ use crate::sessions::{Origin, SessionManager, SessionRecord, StartRequest};
 use crate::time::{now_iso, now_ms};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::process_runner::OsProcessRunner;
-use aidp_core::DomainError;
-use aidp_integrations::{ErrorKind, HasErrorKind, IntegrationError};
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::note;
@@ -688,49 +686,6 @@ fn api_err(e: impl Into<ApiError>) -> Reply {
         api_error.status.status(),
         json!({ "error": api_error.message, "code": api_error.status.code() }),
     )
-}
-
-/// Converts the first typed error of the chain to an [`ApiStatus`] through its
-/// `ErrorKind`, so a new typed error needs only a `HasErrorKind` impl.
-impl From<&anyhow::Error> for ApiError {
-    fn from(e: &anyhow::Error) -> Self {
-        let typed = |error: &(dyn std::error::Error + 'static), kind: ErrorKind| ApiError {
-            status: kind.into(),
-            message: error.to_string(),
-        };
-        for cause in e.chain() {
-            if let Some(error) = cause.downcast_ref::<DomainError>() {
-                return typed(error, error.kind());
-            }
-            if let Some(error) = cause.downcast_ref::<IntegrationError>() {
-                return typed(error, error.kind());
-            }
-            if let Some(refusal) = cause.downcast_ref::<crate::models::ApiRefusal>() {
-                return ApiError {
-                    status: refusal.status,
-                    message: refusal.message.clone(),
-                };
-            }
-        }
-        if e.chain()
-            .any(|c| c.downcast_ref::<std::io::Error>().is_some())
-        {
-            return ApiError {
-                status: ApiStatus::Io,
-                message: e.to_string(),
-            };
-        }
-        ApiError {
-            status: ApiStatus::BadRequest,
-            message: e.to_string(),
-        }
-    }
-}
-
-impl From<anyhow::Error> for ApiError {
-    fn from(e: anyhow::Error) -> Self {
-        (&e).into()
-    }
 }
 
 pub fn serve_on(listener: TcpListener, config: HttpConfig) -> anyhow::Result<ServeHandle> {

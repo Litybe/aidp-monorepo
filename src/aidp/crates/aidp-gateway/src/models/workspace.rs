@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::models::enums::WorkspaceKind;
-use crate::worktrees::normalize_path;
+use crate::paths::normalize_path;
 
 /// Where a session runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

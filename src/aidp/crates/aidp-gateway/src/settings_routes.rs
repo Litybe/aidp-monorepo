@@ -21,6 +21,7 @@ use crate::models::constants::settings::{
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
 use crate::models::setting_issue::SettingIssue;
+use crate::provider_config_file::read_text;
 use crate::settings_yaml::{apply_to_value, patch_leaves, replace_section, LeafEdit};
 use crate::sync::lock;
 use aidp_core::model_policy::{load_policy, ModelPolicy};
@@ -182,18 +183,6 @@ fn todo_file(vault: &Path, name: &str) -> PathBuf {
     aidp_tickets::state_access::state_dir(vault)
         .unwrap_or_default()
         .join(name)
-}
-
-pub(crate) fn read_text(file: &Path, fallback: &str) -> Result<String, SettingsFailure> {
-    match aidp_state::read_text_file(file) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(fallback.to_string()),
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(failure(
-            ApiStatus::Conflict,
-            format!("{} cannot be edited: {error}", file.display()),
-        )),
-        Err(error) => Err(failure(ApiStatus::Io, error)),
-    }
 }
 
 fn parse_document(file: &Path, text: &str) -> Result<serde_yaml::Value, SettingsFailure> {
