@@ -1,6 +1,7 @@
 import { Button } from './ui/Button'
 import { useRouterState } from '@tanstack/react-router'
-import { apiPost, routes, useApiAction } from '../api/actions'
+import { apiPost } from '../api/http'
+import { routes, useApiAction } from '../api/actions'
 import { useDispatcherPaused, useProjects } from '../api/queries'
 import { useIsMobile } from '../lib/media'
 import { DaemonIndicator } from './DaemonIndicator'

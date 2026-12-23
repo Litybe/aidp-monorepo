@@ -3,7 +3,7 @@ import { Button } from '../../components/ui/Button'
 import { memo, useState } from 'react'
 import { StatusDot } from '../../components/StatusDot'
 import { CARD, H2 } from '../../components/ui/classes'
-import { ApiError } from '../../api/client'
+import { ApiError } from '../../api/http'
 import { useUnityTestRun } from './queries'
 import { testRunSummary, type TestMode } from './testRun'
 

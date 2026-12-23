@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { act } from 'react'
 import { clearToken, fetchEventToken, getToken, setToken, useLoginRequired } from './auth'
-import { apiGet } from './client'
+import { apiGet } from './http'
 import { LoginPage } from '../components/LoginPage'
 
 function Gate() {

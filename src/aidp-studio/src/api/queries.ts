@@ -1,5 +1,5 @@
 import { QueryClient, useQuery } from '@tanstack/react-query'
-import { ApiError, apiGet, isUnreachable } from './client'
+import { ApiError, apiGet, isUnreachable } from './http'
 import type { ProviderQuotas } from '../lib/quotas'
 import type { DispatcherBudget, GatewayStatus, InboxEntry, Project, RateLimitSnapshot } from './types'
 

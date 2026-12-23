@@ -1,17 +1,17 @@
+import { isActiveFlow } from '../../lib/status'
 import { Button } from '../../components/ui/Button'
 import { Select, TextInput } from '../../components/ui/Fields'
 import { useState } from 'react'
 import { useTicketPr } from '../../api/f1queries'
 import { recordFlowToggle } from '../../api/flowUndo'
-import { apiPost, gateDecision, routes, stepChoices, takesVerdict, useApiAction } from '../../api/actions'
+import { apiPost } from '../../api/http'
+import { gateDecision, routes, stepChoices, takesVerdict, useApiAction } from '../../api/actions'
 import type { FlowRun, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { ticketNumber } from '../board/columns'
 import { resolveRejectPr } from './RejectMergeModal'
 import { useRecovery } from './Unblock'
 import { canAbort } from './unblockState'
-
-const ACTIVE = new Set(['running', 'pausing', 'waiting_human', 'waiting_external'])
 
 function ManualForm({ flowKey }: { flowKey: string }) {
   const [mode, setMode] = useState<'action' | 'pipeline'>('action')
@@ -92,7 +92,7 @@ export function IssueActions({ flow, ticket, pr }: { flow: FlowRun; ticket: Tick
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        {ACTIVE.has(flow.status) ? <ActionButton label="Pause du flow" icon="pause" onRun={run(routes.flowPause(flow.key), undefined, () => recordFlowToggle(flow.key, true))} /> : null}
+        {isActiveFlow(flow.status) ? <ActionButton label="Pause du flow" icon="pause" onRun={run(routes.flowPause(flow.key), undefined, () => recordFlowToggle(flow.key, true))} /> : null}
         {flow.status === 'paused' || flow.status === 'pausing' ? (
           <ActionButton label="Reprendre le flow" tone="primary" icon="play" onRun={run(routes.flowResume(flow.key), undefined, () => recordFlowToggle(flow.key, false))} />
         ) : null}

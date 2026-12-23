@@ -5,8 +5,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { IS_DESK } from '../api/base'
 import { requestOpenTab } from '../desk/tabs'
 import { useAllSessions, useRemoteSessions } from '../api/f1queries'
-import { apiSend } from '../api/send'
-import { queryKeys, useProjects } from '../api/queries'
+import { apiSend } from '../api/http'
+import { useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
 import { clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSectionFolded, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs, type SessionAppearance } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
@@ -314,7 +314,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     mutationFn: async ({ id, action }: { id: string; action: 'archive' | 'delete' }) =>
       action === 'archive' ? apiSend('PATCH', `/sessions/${encodeURIComponent(id)}`, { archived: true }) : apiSend('DELETE', `/sessions/${encodeURIComponent(id)}`),
     onSuccess: (_data, { id }) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
       if (pathname === `/sessions/${id}`) void navigate({ to: '/sessions' })
     },
   })

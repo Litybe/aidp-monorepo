@@ -82,3 +82,10 @@ export const FLOW_LABEL: Record<string, string> = {
   escalated: 'escaladé',
   aborted: 'abandonné',
 }
+
+const ACTIVE_FLOW: ReadonlySet<string> = new Set(['running', 'pausing', 'waiting_human', 'waiting_external'])
+
+/** A flow that still moves or waits for someone, so it can be paused. */
+export function isActiveFlow(status: string): boolean {
+  return ACTIVE_FLOW.has(status)
+}

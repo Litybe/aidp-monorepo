@@ -97,7 +97,7 @@ stages:
       workspace: "{{ inputs.workspace }}"
       task: >
         For this request: "{{ inputs.prompt }}", read the front in `workspace`
-        (routes, pages, components, hooks, src/api/client.ts and
+        (routes, pages, components, hooks, src/api/http.ts and
         src/api/types.ts, the global EventSource and its query invalidation
         map, vite.config.ts, the tests) and the daemon contract in
         $AIDP_SRC/docs/gateway-api.md. Name the files that would change, the
@@ -172,7 +172,7 @@ stages:
       max: 5
       merge_hint: >
         Apply the shared-file changes the tasks deferred to you
-        (src/api/types.ts, src/api/client.ts, the router and route tree, the
+        (src/api/types.ts, src/api/http.ts, the router and route tree, the
         EventSource invalidation map, package.json), run `npm install` only
         when package.json changed (npm_config_cache set as the pipeline policy
         says), then run from the repo root: `npm run typecheck`,

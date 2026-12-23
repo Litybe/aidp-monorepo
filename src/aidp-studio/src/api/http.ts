@@ -1,9 +1,36 @@
 import { authFetch } from './auth'
 import { apiBase } from './base'
-import { ApiError } from './client'
 import type { SaveFlags } from './types/budget'
 
+/**
+ * `unreachable`: no answer from the daemon (network error, or a non-JSON 5xx from the dev proxy).
+ * `http`: the daemon answered with an error. `parse`: the daemon answered something unreadable.
+ */
+export type ApiErrorKind = 'unreachable' | 'http' | 'parse'
+
+export class ApiError extends Error {
+  readonly kind: ApiErrorKind
+  readonly status: number | null
+  readonly code: string | null
+
+  constructor(kind: ApiErrorKind, message: string, status: number | null = null, code: string | null = null) {
+    super(message)
+    this.name = 'ApiError'
+    this.kind = kind
+    this.status = status
+    this.code = code
+  }
+}
+
+export function isUnreachable(error: unknown): boolean {
+  return error instanceof ApiError && error.kind === 'unreachable'
+}
+
 const JSON_TYPE = 'application/json'
+
+function isJson(response: Response): boolean {
+  return (response.headers.get('content-type') ?? '').includes(JSON_TYPE)
+}
 
 /** One validation problem the daemon reports for a field (`path` like `rules.0.match.label`). */
 export interface FieldError {
@@ -16,8 +43,8 @@ export class ApiValidationError extends ApiError {
   readonly fields: FieldError[]
   readonly general: string[]
 
-  constructor(message: string, fields: FieldError[], general: string[]) {
-    super('http', message, 400, 'validation')
+  constructor(message: string, fields: FieldError[], general: string[], code: string | null = null) {
+    super('http', message, 400, code ?? 'validation')
     this.name = 'ApiValidationError'
     this.fields = fields
     this.general = general
@@ -96,31 +123,30 @@ function errorFields(body: unknown, status: number): { message: string; code: st
   return { message: fallback, code: topCode }
 }
 
-export type SendMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-
-/** `POST`/`PUT`/`PATCH` a JSON body to `/api<path>`. A `400` with a list becomes an {@link ApiValidationError}. */
-export async function apiSend<T>(method: SendMethod, path: string, body?: unknown): Promise<T> {
+/** One request to `/api<path>`; a refusal becomes an {@link ApiError}, a `400` an {@link ApiValidationError} when sending. */
+async function request(path: string, init: RequestInit): Promise<Response> {
   let response: Response
   try {
-    response = await authFetch(`${apiBase()}${path}`, {
-      method,
-      headers: { Accept: JSON_TYPE, ...(body === undefined ? {} : { 'Content-Type': JSON_TYPE }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
-  } catch {
+    response = await authFetch(`${apiBase()}${path}`, init)
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new ApiError('unreachable', 'daemon injoignable')
   }
-  const isJson = (response.headers.get('content-type') ?? '').includes(JSON_TYPE)
-  if (!response.ok) {
-    const parsed: unknown = isJson ? await response.json().catch(() => null) : null
-    if (response.status === 400) {
-      const { fields, general, message } = parseValidationBody(parsed)
-      throw new ApiValidationError(message, fields, general)
-    }
-    const { message, code } = errorFields(parsed, response.status)
-    throw new ApiError('http', message, response.status, code)
+  if (response.ok) return response
+  const { status } = response
+  if (!isJson(response) && status >= 500) throw new ApiError('unreachable', 'daemon injoignable', status)
+  const body: unknown = isJson(response) ? await response.json().catch(() => null) : null
+  const { message, code } = errorFields(body, status)
+  if (status === 400 && init.method) {
+    const { fields, general } = parseValidationBody(body)
+    throw new ApiValidationError(message, fields, general, code)
   }
-  if (!isJson) return undefined as T
+  throw new ApiError('http', message, status, code)
+}
+
+/** `GET /api<path>`, typed. Throws an {@link ApiError}; never retries itself (TanStack Query does, bounded). */
+export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await request(path, { headers: { Accept: JSON_TYPE }, ...(signal ? { signal } : {}) })
   try {
     return (await response.json()) as T
   } catch {
@@ -128,9 +154,44 @@ export async function apiSend<T>(method: SendMethod, path: string, body?: unknow
   }
 }
 
-/** The daemon does not have this route yet (`404`): the page shows « bientôt disponible », never an error. */
+/** `GET /api<path>` as text (Markdown artefacts). */
+export async function apiGetText(path: string, signal?: AbortSignal): Promise<string> {
+  return (await request(path, signal ? { signal } : {})).text()
+}
+
+export type SendMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
+/** Called with the path of every successful send; `main.tsx` plugs the targeted cache refresh in. */
+let sendListener: ((path: string) => void) | null = null
+
+export function setSendListener(listener: ((path: string) => void) | null): void {
+  sendListener = listener
+}
+
+/** Sends an optional JSON body to `/api<path>`, then refreshes what the path names. The answer may be empty. */
+export async function apiSend<T = unknown>(method: SendMethod, path: string, body?: unknown): Promise<T> {
+  const response = await request(path, {
+    method,
+    headers: { Accept: JSON_TYPE, ...(body === undefined ? {} : { 'Content-Type': JSON_TYPE }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  sendListener?.(path)
+  const text = await response.text()
+  if (text === '') return undefined as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    if (isJson(response)) throw new ApiError('parse', 'réponse illisible', response.status)
+    return undefined as T
+  }
+}
+
+export const apiPost = <T = unknown>(path: string, body?: unknown): Promise<T> => apiSend<T>('POST', path, body)
+export const apiPut = <T = unknown>(path: string, body: unknown): Promise<T> => apiSend<T>('PUT', path, body)
+
+/** The daemon does not have this route yet (`404`, or `405` when it knows another method): the page shows « bientôt disponible », never an error. */
 export function isMissing(error: unknown): boolean {
-  return error instanceof ApiError && error.kind === 'http' && error.status === 404
+  return error instanceof ApiError && error.kind === 'http' && (error.status === 404 || error.status === 405)
 }
 
 /** Like {@link isMissing}, plus `400` (an unknown `groupBy` value the daemon does not know yet). */

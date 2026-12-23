@@ -1,7 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { apiGet } from '../../api/client'
+import { apiGet, retryOptional } from '../../api/http'
 import { f2Keys } from '../../api/f2Keys'
-import { retryOptional } from '../../api/send'
 import type { ArtAssetsPage, ArtTicket } from '../../api/types/art'
 import { asList } from '../../lib/format'
 

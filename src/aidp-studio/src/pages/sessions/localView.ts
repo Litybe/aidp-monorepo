@@ -1,4 +1,4 @@
-import { apiPost } from '../../api/actions'
+import { apiPost } from '../../api/http'
 import { apiBase } from '../../api/base'
 
 /** A local file the daemon can show in the browser tab: HTML or SVG. */

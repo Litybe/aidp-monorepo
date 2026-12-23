@@ -1,7 +1,7 @@
-import { apiGet } from '../api/client'
+import { apiGet } from '../api/http'
 import { BUILD_VERSION, reloadIfStale } from './buildVersion'
 
-vi.mock('../api/client', () => ({ apiGet: vi.fn() }))
+vi.mock('../api/http', () => ({ apiGet: vi.fn() }))
 
 describe('reloadIfStale', () => {
   const reload = vi.fn()

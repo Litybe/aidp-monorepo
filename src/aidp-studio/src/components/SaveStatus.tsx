@@ -1,4 +1,4 @@
-import { ApiValidationError } from '../api/send'
+import { ApiValidationError } from '../api/http'
 import type { SaveFlags } from '../api/types/budget'
 
 /**

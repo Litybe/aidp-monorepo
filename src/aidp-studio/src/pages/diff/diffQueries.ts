@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiGet } from '../../api/client'
-import { apiSend } from '../../api/send'
+import { apiGet, apiSend } from '../../api/http'
 import type { StructuredDiff } from '../../api/generated/StructuredDiff'
 import type { DiffScope, PrDetailSummary } from './diffModel'
 

@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { isNotFound } from '../../api/actions'
+import { isMissing } from '../../api/http'
 import { useFlow, useTicket, useTicketCost, useTicketPr } from '../../api/f1queries'
 import type { FlowRun, Ticket } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
@@ -9,7 +9,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
-import { FLOW_LABEL, flowIconStatus } from '../../lib/status'
+import { isActiveFlow, FLOW_LABEL, flowIconStatus } from '../../lib/status'
 import { safeUrl } from '../../lib/safeUrl'
 import { COLUMN_TONE, COLUMNS, columnOf, routeOf, ticketNumber } from '../board/columns'
 import { ComplexitySelect } from '../board/ComplexitySelect'
@@ -33,8 +33,6 @@ import { Duration } from './StepList'
 import { isLive } from '../sessions/sessionState'
 import { GateCard, Timeline } from './Timeline'
 import { UnblockBlock, useRecovery } from './Unblock'
-
-const ACTIVE_FLOW = new Set(['running', 'pausing', 'waiting_human', 'waiting_external'])
 
 export type IssueTabId = 'resume' | 'deroule' | 'activite' | 'artefacts' | 'preuves' | 'hypotheses' | 'journal' | 'couts'
 
@@ -66,7 +64,7 @@ function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | un
   const pr = useTicketPr(ticket.key, true).data
   const total = costLabel(useTicketCost(ticket.key).data)
   const flowPr = flow?.pr ?? null
-  const flowActive = flow ? ACTIVE_FLOW.has(flow.status) : false
+  const flowActive = flow ? isActiveFlow(flow.status) : false
   const prNumber = pr?.number ?? flowPr?.number
   const prUrl = safeUrl(pr?.url ?? flowPr?.url)
   const ticketUrl = safeUrl(ticket.url)
@@ -261,7 +259,7 @@ export default function IssuePage() {
 
   if (ticket.isPending) return <p className="text-ink-faint">Chargement…</p>
   if (ticket.isError) {
-    return isNotFound(ticket.error) ? (
+    return isMissing(ticket.error) ? (
       <div className="mx-auto mt-10 max-w-md">
         <EmptyState icon="alert" title={`Issue ${key} introuvable.`} />
       </div>
@@ -269,7 +267,7 @@ export default function IssuePage() {
       <p className="text-err">Issue illisible : {ticket.error.message}</p>
     )
   }
-  const flowError = flow.isError ? (isNotFound(flow.error) ? 'Pas de flow actif pour cette issue.' : `Flow illisible : ${flow.error.message}`) : null
+  const flowError = flow.isError ? (isMissing(flow.error) ? 'Pas de flow actif pour cette issue.' : `Flow illisible : ${flow.error.message}`) : null
   return (
     <section className="w-full space-y-4">
       <IssueView key={ticket.data.ticket.key} ticket={ticket.data.ticket} body={ticket.data.body} flow={flow.data} flowError={flowError} />

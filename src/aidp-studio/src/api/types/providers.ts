@@ -36,6 +36,8 @@ export interface ProviderView {
   unenforcedRules: string
   onSubscription: boolean
   found: boolean
+  /** Offered when starting a session or a terminal. */
+  sessionPickable: boolean
   version: string | null
   cooldownUntil: string | null
   unavailableReason: string | null

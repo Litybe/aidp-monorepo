@@ -1,3 +1,4 @@
+import { Kpi } from './Kpi'
 import { Button } from '../../components/ui/Button'
 import { Select, TextArea } from '../../components/ui/Fields'
 import { useState } from 'react'
@@ -14,16 +15,6 @@ import type { PaletteParams } from './queries'
 type Filter = 'all' | 'alpha' | 'off'
 const COMMAND = 'aidp unity palette --project .'
 const TOP_USED = 16
-
-function Kpi({ label, value, detail, tone = '' }: { label: string; value: string | number; detail?: string | undefined; tone?: string }) {
-  return (
-    <div className={CARD}>
-      <p className="text-xs text-ink-muted">{label}</p>
-      <p className={`text-xl font-semibold ${tone}`}>{value}</p>
-      {detail ? <p className="text-[11px] text-ink-muted">{detail}</p> : null}
-    </div>
-  )
-}
 
 function Swatch({ hex, title }: { hex: string; title?: string }) {
   return <span className="inline-block h-4 w-4 rounded-sm border border-line-strong" style={{ backgroundColor: hex }} title={title ?? hex} aria-label={hex} />
