@@ -1,5 +1,5 @@
 use crate::models::enums::PermissionMode;
-use crate::sessions::SessionRecord;
+use crate::models::SessionRecord;
 
 /// How waiting for one stage session ended.
 pub struct AwaitedSession {

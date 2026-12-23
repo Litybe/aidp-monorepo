@@ -32,12 +32,12 @@ pub(crate) mod agent_sessions_fake;
 #[path = "../../tests/unit/lane_slot_tests.rs"]
 mod lane_slot_tests;
 
-use crate::inbox::InboxEntry;
 use crate::models::constants::flow_facts::{VIEW_PR, VIEW_SESSIONS};
 use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
 use crate::models::constants::ticket_flow::{FLOW_ROUTE_MISSING, REPLY_CODE_KEY, REPLY_ERROR_KEY};
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::{FlowEngineError, InboxAction, InboxKind};
+use crate::models::inbox_entry::InboxEntry;
 pub use crate::models::FlowEngineConfig;
 use crate::models::{ExternalJob, ExternalReply, ExternalResult, FlowReply, TicketFlowRequest};
 use crate::routes::FLOWS;
@@ -55,8 +55,7 @@ use std::sync::{Arc, Mutex};
 use store::{is_active, FlowStore, IndexEntry, JournalLine};
 use tiny_http::Method;
 
-/// Flow started when the request names none.
-pub const DEFAULT_FLOW: &str = "perso-delivery";
+pub use crate::models::constants::ticket_flow::DEFAULT_FLOW;
 /// Folder of the skill root holding the flow definitions.
 pub const FLOW_TEMPLATES_DIR: &str = "templates/flows";
 /// Longest a writing action waits for its workspace before the step retries later.

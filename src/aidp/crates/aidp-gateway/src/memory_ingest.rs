@@ -43,8 +43,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// Published by the flow executor after a successful `gh.merge`: `{ key, repo }`.
-pub const EVENT_FLOW_MERGED: &str = "flow.merged";
+pub use crate::models::constants::flow_actions::EVENT_FLOW_MERGED;
 /// A proposal reached the store (ingestion of a run, or `POST /api/memory`).
 pub const EVENT_MEMORY_PROPOSED: &str = "memory.proposed";
 /// A memory changed status or content.

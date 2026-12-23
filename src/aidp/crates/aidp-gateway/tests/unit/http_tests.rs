@@ -2,6 +2,7 @@ use super::sessions::sanitize_auto_approve_gates;
 use super::tickets::*;
 use super::*;
 use aidp_core::DomainError;
+use aidp_integrations::IntegrationError;
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::Track;
 

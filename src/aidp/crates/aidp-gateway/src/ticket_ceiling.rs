@@ -3,6 +3,7 @@
 //! pipeline step; an approved "continue?" calls `raise`, which lifts the ceilings of that ticket only.
 
 use crate::cost_routes::route_of_key_in;
+pub use crate::models::ceiling_hit::CeilingHit;
 use crate::run_costs::RunCosts;
 use crate::sessions::SessionRecord;
 use crate::ticket_cost::{session_tokens, ticket_of};
@@ -13,15 +14,6 @@ use std::path::Path;
 
 const WHAT_TOKENS: &str = "tokens";
 const WHAT_GENERATIONS: &str = "générations Pixellab";
-
-/// A ceiling a ticket reached, with the question to put to the human.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CeilingHit {
-    pub what: &'static str,
-    pub used: u64,
-    pub limit: u64,
-    pub prompt: String,
-}
 
 struct TicketUse {
     route: Option<BudgetRoute>,

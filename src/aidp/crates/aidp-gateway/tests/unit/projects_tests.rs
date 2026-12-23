@@ -187,7 +187,7 @@ fn a_corrupt_projects_file_is_never_overwritten_and_is_reported() {
     projects.add(&checkout.to_string_lossy());
     assert!(!projects.remove("anything"));
     assert_eq!(std::fs::read(&file).unwrap(), CORRUPT_DOCUMENT.as_bytes());
-    let files: Vec<String> = crate::store::unreadable_documents(dir)
+    let files: Vec<String> = crate::projects::document_error(dir)
         .into_iter()
         .map(|document| document.file)
         .collect();

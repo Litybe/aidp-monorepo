@@ -4,7 +4,7 @@
 use super::{FlowEngine, FlowEngineError};
 use crate::models::constants::flow_external::AGENT_ID_PREFIX;
 use crate::models::constants::flow_manual::{BODY_PUBLISH, INVALID_PUBLISH};
-use crate::models::constants::http_status::{STATUS_CREATED, STATUS_OK};
+use crate::models::constants::http_status::STATUS_CREATED;
 pub use crate::models::constants::static_ui::API_PREFIX;
 use crate::models::constants::ticket_flow::FIELD_COMMENT_ERROR;
 use crate::models::enums::ApiStatus;
@@ -65,15 +65,6 @@ const MISSING_TICKET: &str = "ticket is required";
 const MISSING_OK: &str = "ok must be a boolean";
 const MISSING_MANUAL: &str = "action or pipeline is required";
 const INVALID_WITH: &str = "with must be a JSON object";
-
-impl FlowReply {
-    pub(crate) fn ok(body: Value) -> Self {
-        FlowReply {
-            status: STATUS_OK,
-            body,
-        }
-    }
-}
 
 /// Maps a failure to its reply. A start conflict carries the run already
 /// holding the ticket under `existing`.

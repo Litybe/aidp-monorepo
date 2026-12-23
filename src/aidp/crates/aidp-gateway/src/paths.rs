@@ -1,4 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+const BACKSLASH: char = '\\';
+const SLASH_STR: &str = "/";
+const SLASH: char = '/';
 
 /// Where the daemon persists everything; resolved by `aidp_state` so CLI and daemon agree.
 pub fn state_dir() -> anyhow::Result<PathBuf> {
@@ -57,6 +61,19 @@ pub(crate) fn configured_skill_generation(root: &std::path::Path) -> String {
         .filter(|generation| GENERATIONS.contains(generation))
         .unwrap_or(crate::models::constants::engine::ENGINE_V7_ALIAS)
         .to_string()
+}
+
+/// Canonical form when the path exists, separators unified, lowercased on Windows.
+pub fn normalize_path(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let unified =
+        aidp_state::plain_path_str(&resolved.to_string_lossy()).replace(BACKSLASH, SLASH_STR);
+    let trimmed = unified.trim_end_matches(SLASH).to_string();
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed
+    }
 }
 
 #[cfg(test)]
