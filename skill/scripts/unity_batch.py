@@ -199,7 +199,7 @@ def main():
         return 2
     log = os.path.abspath(a.log or os.path.join(project, "..", os.path.basename(project) + ".unity-batch.log"))
 
-    cmd = [a.editor, "-batchmode", "-nographics", "-quit", "-projectPath", project, "-executeMethod", a.method, "-logFile", log]
+    cmd = [a.editor, "-batchmode", "--burst-disable-compilation", "-nographics", "-quit", "-projectPath", project, "-executeMethod", a.method, "-logFile", log]
     for item in a.arg:
         name, _, value = item.partition("=")
         cmd += ["-" + name, value]
