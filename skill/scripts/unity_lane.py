@@ -168,7 +168,8 @@ def unity_pass(editor, project, out, mode, filt, deadline):
     if os.path.isfile(xml):
         os.remove(xml)
     # PlayMode garde le rendu : avec -nographics les Animator ne jouent pas et les tests de scene ne finissent pas
-    cmd = [editor, "-batchmode"] + ([] if mode == "PlayMode" else ["-nographics"]) + ["-projectPath", project, "-logFile", log]
+    # le serveur du compilateur Burst occupe 1 Go et les tests s'en passent
+    cmd = [editor, "-batchmode", "--burst-disable-compilation"] + ([] if mode == "PlayMode" else ["-nographics"]) + ["-projectPath", project, "-logFile", log]
     if mode:
         cmd += ["-runTests", "-testPlatform", mode, "-testResults", xml]
         if filt:
