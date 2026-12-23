@@ -3,7 +3,7 @@
 #[path = "../../../tests/common/mod.rs"]
 mod common;
 
-use aidp_testkit::ProcShim;
+use common::gh_mock::FakeGh;
 use common::*;
 
 const GH: &str = "gh";
@@ -53,18 +53,19 @@ fn closed_fixture_carries_the_closed_state() {
 #[test]
 fn pr_status_never_calls_compare_through_the_gh_shim() {
     let ws = workspace();
-    let shim = ProcShim::new(GH, &ws);
+    let gh = FakeGh::new();
     let _ = aidp(&ws)
+        .runner(gh.runner())
         .args([GH, VERB, PR_NUMBER, REPO_FLAG, REPO_SLUG])
         .output()
         .expect("run aidp gh pr-status");
-    let argv = shim.argv();
+    let argvs = gh.argvs();
     assert!(
-        argv.iter().any(|arg| arg == GRAPHQL_ARG),
-        "gh should have been asked for graphql: {argv:?}"
+        argvs.iter().any(|args| args.iter().any(|arg| arg == GRAPHQL_ARG)),
+        "gh should have been asked for graphql: {argvs:?}"
     );
     assert!(
-        !argv.iter().any(|arg| arg.contains(COMPARE_SEGMENT)),
-        "no compare call expected: {argv:?}"
+        !argvs.iter().any(|args| args.iter().any(|arg| arg.contains(COMPARE_SEGMENT))),
+        "no compare call expected: {argvs:?}"
     );
 }

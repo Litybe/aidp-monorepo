@@ -16,6 +16,8 @@ use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
 use crate::models::hook_reply::HookReply;
 use aidp_agents::CompletionRequest;
+use aidp_core::models::process::ProcessSpec;
+use aidp_core::process_runner::ProcessRunner;
 use aidp_core::Format;
 use aidp_memory::agent_knowledge::agent_knowledge;
 use aidp_memory::context::route_in_text;
@@ -31,9 +33,8 @@ use aidp_memory::MemoryManager;
 use aidp_unity::models::constants::bridge::TEMP_EXTENSION;
 use anyhow::Context;
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// True once `elapsed` has reached `deadline`: a locked database must never hold a session.
@@ -78,8 +79,7 @@ pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
 }
 
 fn handle(ctx: &Ctx, event: MemoryHookEvent) -> anyhow::Result<Option<(&'static str, String)>> {
-    let mut raw = String::new();
-    std::io::stdin().read_to_string(&mut raw)?;
+    let raw = crate::read_stdin_to_string()?;
     let payload: HookPayload = serde_json::from_str(&raw)?;
     let project = ProjectArg {
         project: Some(payload.cwd.clone()),
@@ -174,7 +174,7 @@ fn record_session(
         prune_stale_cursors(parent);
     }
     write_whole(&cursor_path, &serde_json::to_vec(&cursor)?)?;
-    launch_distill_if_due(payload, journal, &target, trigger)
+    launch_distill_if_due(ctx.runner.as_ref(), payload, journal, &target, trigger)
 }
 
 /// Deletes the transcript cursors untouched for [`TRANSCRIPT_CURSOR_MAX_AGE`]; errors are ignored.
@@ -207,6 +207,7 @@ fn memory_dir() -> anyhow::Result<PathBuf> {
 }
 
 fn launch_distill_if_due(
+    runner: &dyn ProcessRunner,
     payload: &HookPayload,
     journal: &SessionJournal,
     note: &Path,
@@ -223,21 +224,17 @@ fn launch_distill_if_due(
     }
     ledger.insert(journal.session_id.clone(), journal.prompt_count);
     write_whole(&ledger_path, &serde_json::to_vec(&ledger)?)?;
-    let mut command = detached_distill_command(&journal.session_id, note, &payload.cwd)?;
-    command
-        .env(ENV_DISTILLING, ENV_DISTILLING_VALUE)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    command.spawn().context("extraction not started")?;
+    let mut spec = detached_distill_spec(&journal.session_id, note, &payload.cwd)?;
+    spec.envs
+        .insert(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string());
+    spec.detached = true;
+    runner.spawn(&spec).context("extraction not started")?;
     Ok(())
 }
 
 /// A plain child would keep the pipes of the hook open on Windows, so `Start-Process` launches it.
 #[cfg(windows)]
-fn detached_distill_command(session: &str, note: &Path, cwd: &str) -> anyhow::Result<Command> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+fn detached_distill_spec(session: &str, note: &Path, cwd: &str) -> anyhow::Result<ProcessSpec> {
     let quoted = |text: &str| text.replace('\'', "''");
     let arguments = format!(
         "memory distill --session \"{session}\" --journal \"{}\" --project \"{cwd}\"",
@@ -248,21 +245,23 @@ fn detached_distill_command(session: &str, note: &Path, cwd: &str) -> anyhow::Re
         quoted(&std::env::current_exe()?.to_string_lossy()),
         quoted(&arguments)
     );
-    let mut command = Command::new(aidp_core::settings::current().programs.powershell());
-    command
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW);
-    Ok(command)
+    Ok(ProcessSpec::new(aidp_core::settings::current().programs.powershell())
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script]))
 }
 
 #[cfg(not(windows))]
-fn detached_distill_command(session: &str, note: &Path, cwd: &str) -> anyhow::Result<Command> {
-    let mut command = Command::new(std::env::current_exe()?);
-    command
-        .args(["memory", "distill", "--session", session, "--journal"])
-        .arg(note)
-        .args(["--project", cwd]);
-    Ok(command)
+fn detached_distill_spec(session: &str, note: &Path, cwd: &str) -> anyhow::Result<ProcessSpec> {
+    Ok(ProcessSpec::new(std::env::current_exe()?.to_string_lossy())
+        .args([
+            "memory",
+            "distill",
+            "--session",
+            session,
+            "--journal",
+            &note.to_string_lossy(),
+            "--project",
+            cwd,
+        ]))
 }
 
 /// Extracts the durable memories of a journal; the outcome is appended to the extraction log.
