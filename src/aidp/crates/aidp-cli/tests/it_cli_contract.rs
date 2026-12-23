@@ -34,14 +34,10 @@ fn usage_code() -> Option<i32> {
     Some(ExitStatus::Usage.code() as i32)
 }
 
-fn init_git_repo(root: &Path) {
-    let status = std::process::Command::new("git")
-        .arg("init")
-        .arg("-q")
-        .arg(root)
-        .status()
-        .expect("git init should run");
-    assert!(status.success(), "git init should succeed");
+fn init_git_repo(root: &Path) -> aidp_testkit::FakeGit {
+    let git = aidp_testkit::FakeGit::new();
+    git.seed(root, "", "main", &[]);
+    git
 }
 
 fn initialized_run(ws: &TempWorkspace) -> InitializedRun {
@@ -49,9 +45,11 @@ fn initialized_run(ws: &TempWorkspace) -> InitializedRun {
     fs::create_dir_all(vault.join(".obsidian")).expect("create vault marker");
     let workspace_root = ws.child("repo");
     fs::create_dir_all(&workspace_root).expect("create workspace root");
-    init_git_repo(&workspace_root);
+    let git = init_git_repo(&workspace_root);
 
     let output = aidp_with_fixture_skill(ws)
+        .git(Box::new(git.clone()))
+        .runner(std::sync::Arc::new(git))
         .args(["run", "init", "--pipeline", "dev", "--target", "LOC-39"])
         .arg("--vault")
         .arg(&vault)

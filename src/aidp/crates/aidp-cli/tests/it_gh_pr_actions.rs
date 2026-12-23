@@ -2,16 +2,13 @@
 
 use crate::common;
 use aidp_testkit::TempWorkspace;
-use common::gh_shim::{install_gh_shim, CALLS_FILE, RULES_FILE};
+use common::gh_mock::FakeGh as MockGh;
 use common::*;
 use serde::Serialize;
 use serde_json::Value;
-use std::fs;
-use std::path::Path;
 use std::process::Output;
 
 const GH: &str = "gh";
-const PATH_VAR: &str = "PATH";
 const REPO_FLAG: &str = "--repo";
 const REPO_SLUG: &str = "owner/name";
 const MERGED_PAYLOAD: &str =
@@ -57,42 +54,27 @@ const EXPECTED_HEAD_FLAG: &str = "--expected-head-sha";
 const REFUSED_EXIT: i32 = 1;
 
 struct FakeGh {
-    dir: std::path::PathBuf,
-    rules: Vec<String>,
+    mock: MockGh,
 }
 
 impl FakeGh {
-    fn new(ws: &TempWorkspace) -> Self {
-        let dir = install_gh_shim(ws.path(), "");
+    fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            dir,
-            rules: Vec::new(),
+            mock: MockGh::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, exit_code: i32, stdout: &str) {
-        let stdout_path = self.dir.join(format!("out{}.txt", self.rules.len()));
-        fs::write(&stdout_path, stdout).expect("write canned stdout");
-        self.rules
-            .push(format!("{needle}\t{exit_code}\t{}", stdout_path.display()));
-        fs::write(self.dir.join(RULES_FILE), self.rules.join("\n")).expect("write rules");
+        self.mock.rule(needle, exit_code, stdout);
     }
 
     fn calls(&self) -> Vec<String> {
-        fs::read_to_string(self.dir.join(CALLS_FILE))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
+        self.mock.calls()
     }
 
     fn run(&self, ws: &TempWorkspace, args: &[&str]) -> Output {
-        let existing = std::env::var_os(PATH_VAR).unwrap_or_default();
-        let mut paths = vec![self.dir.clone()];
-        paths.extend(std::env::split_paths(&existing));
-        let joined = std::env::join_paths(paths).expect("join PATH");
         aidp(ws)
-            .env(PATH_VAR, joined)
+            .runner(self.mock.runner())
             .arg(GH)
             .args(args)
             .output()
@@ -143,10 +125,6 @@ fn merge_args() -> [&'static str; 6] {
         REPO_FLAG,
         REPO_SLUG,
     ]
-}
-
-fn is_file(path: &Path) -> bool {
-    path.is_file()
 }
 
 /// A refused thread is reported, the others still run, and the exit is 6.
@@ -221,7 +199,7 @@ fn pr_ready_on_a_ready_pr_reports_no_change() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(stdout_json(&output)[CHANGED_KEY], false);
     assert!(!gh.calls().iter().any(|call| call.contains("pr ready")));
-    assert!(is_file(&gh.dir.join(CALLS_FILE)));
+    assert!(!gh.calls().is_empty());
 }
 
 /// No decision and an unreadable rules endpoint: the approval item passes with its reason.

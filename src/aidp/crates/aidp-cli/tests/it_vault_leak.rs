@@ -24,43 +24,43 @@ use common::*;
 use serde_json::json;
 use std::fs;
 
-/// True when a `git` binary is on PATH and runs successfully.
+/// Always true when using in-memory `FakeGit`.
 fn git_available() -> bool {
-    std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
+    true
 }
 
-/// Runs `git <args>` in `dir`, panicking on failure. Only called after `git_available()`.
-fn git(dir: &std::path::Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .status()
-        .expect("git must be on PATH for this test");
-    assert!(status.success(), "git {:?} failed in {:?}", args, dir);
+/// Runs `git <args>` against an in-memory `FakeGit` rooted at `dir`.
+fn git_in(fake: &aidp_testkit::FakeGit, dir: &std::path::Path, args: &[&str]) {
+    fake.run(dir, args)
+        .unwrap_or_else(|err| panic!("fake git {:?} failed in {:?}: {err}", args, dir));
 }
 
-/// Initializes `ws` as a git repo with one seed commit, so `aidp run init`
-/// (run afterwards) captures a real `base_sha` to diff against.
-fn git_init_with_seed_commit(ws: &aidp_testkit::TempWorkspace) {
-    git(ws.path(), &["init", "-q"]);
-    git(ws.path(), &["config", "user.email", "test@example.com"]);
-    git(ws.path(), &["config", "user.name", "aidp tests"]);
+/// Initializes `ws` as a fake git repo with one seed commit.
+fn git_init_with_seed_commit(ws: &aidp_testkit::TempWorkspace) -> aidp_testkit::FakeGit {
+    let fake = aidp_testkit::FakeGit::new();
     fs::write(ws.child("seed.txt"), "seed").expect("Failed to write seed file");
-    git(ws.path(), &["add", "."]);
-    git(ws.path(), &["commit", "-q", "-m", "chore: seed"]);
+    git_in(&fake, ws.path(), &["init", "-q"]);
+    git_in(&fake, ws.path(), &["config", "user.email", "test@example.com"]);
+    git_in(&fake, ws.path(), &["config", "user.name", "aidp tests"]);
+    git_in(&fake, ws.path(), &["add", "."]);
+    git_in(&fake, ws.path(), &["commit", "-q", "-m", "chore: seed"]);
+    fake
 }
 
 /// Seeds a run from `fixture_name` (under `tests/fixtures/`) and returns its run_id.
-fn seeded_run_from(ws: &aidp_testkit::TempWorkspace, fixture_name: &str) -> String {
+fn seeded_run_from(
+    ws: &aidp_testkit::TempWorkspace,
+    fixture_name: &str,
+    fake_git: &aidp_testkit::FakeGit,
+) -> String {
     let fixture_path = ws.child(fixture_name);
     let fixture_src = crate_dir().join(format!("tests/fixtures/{fixture_name}"));
     fs::copy(&fixture_src, &fixture_path).expect("Failed to copy fixture");
 
     let mut cmd = aidp(ws);
-    cmd.arg("run")
+    cmd.git(Box::new(fake_git.clone()))
+        .runner(std::sync::Arc::new(fake_git.clone()))
+        .arg("run")
         .arg("init")
         .arg("--pipeline")
         .arg(&fixture_path)
@@ -83,9 +83,16 @@ fn seeded_run_from(ws: &aidp_testkit::TempWorkspace, fixture_name: &str) -> Stri
 /// applies. The overall workflow `status` here is irrelevant to `scope
 /// verify` — it always recomputes its report from git, independent of
 /// whatever `reconcile` last stored.
-fn mark_stage_success(ws: &aidp_testkit::TempWorkspace, run_id: &str, stage_name: &str) {
+fn mark_stage_success(
+    ws: &aidp_testkit::TempWorkspace,
+    run_id: &str,
+    stage_name: &str,
+    fake_git: &aidp_testkit::FakeGit,
+) {
     let mut cmd = aidp(ws);
-    cmd.arg("run")
+    cmd.git(Box::new(fake_git.clone()))
+        .runner(std::sync::Arc::new(fake_git.clone()))
+        .arg("run")
         .arg("reconcile")
         .arg("--run")
         .arg(run_id)
@@ -108,9 +115,15 @@ fn mark_stage_success(ws: &aidp_testkit::TempWorkspace, run_id: &str, stage_name
     );
 }
 
-fn run_scope_verify(ws: &aidp_testkit::TempWorkspace, run_id: &str) -> std::process::Output {
+fn run_scope_verify(
+    ws: &aidp_testkit::TempWorkspace,
+    run_id: &str,
+    fake_git: &aidp_testkit::FakeGit,
+) -> std::process::Output {
     let mut cmd = aidp(ws);
-    cmd.arg("scope")
+    cmd.git(Box::new(fake_git.clone()))
+        .runner(std::sync::Arc::new(fake_git.clone()))
+        .arg("scope")
         .arg("verify")
         .arg("--run")
         .arg(run_id)
@@ -129,9 +142,9 @@ fn scope_verify_with_vault_leaks_only_exits_4_with_stderr() {
         return;
     }
     let ws = workspace();
-    git_init_with_seed_commit(&ws);
-    let run_id = seeded_run_from(&ws, "vault-leak-repo-wide.yaml");
-    mark_stage_success(&ws, &run_id, "implement");
+    let fake_git = git_init_with_seed_commit(&ws);
+    let run_id = seeded_run_from(&ws, "vault-leak-repo-wide.yaml", &fake_git);
+    mark_stage_success(&ws, &run_id, "implement", &fake_git);
 
     let leak_path = ws.child("Pipelines/ai-dev-pipeline-v7/loc-46/file.md");
     fs::create_dir_all(leak_path.parent().unwrap()).unwrap();
@@ -139,9 +152,9 @@ fn scope_verify_with_vault_leaks_only_exits_4_with_stderr() {
     // run init already seeded `.git/info/exclude` with `Pipelines/` (LOC-46's
     // own belt-and-braces mechanism) — force-add to simulate a leak that got
     // through anyway.
-    git(ws.path(), &["add", "-f", "Pipelines"]);
+    git_in(&fake_git, ws.path(), &["add", "-f", "Pipelines"]);
 
-    let output = run_scope_verify(&ws, &run_id);
+    let output = run_scope_verify(&ws, &run_id, &fake_git);
     assert_eq!(
         output.status.code(),
         Some(4),
@@ -174,11 +187,11 @@ fn scope_verify_with_scope_violations_only_exits_6() {
         return;
     }
     let ws = workspace();
-    git_init_with_seed_commit(&ws);
+    let fake_git = git_init_with_seed_commit(&ws);
     // t05-minimal's "only" stage has no `scope:` — defaults to
     // `stage_dir_only`, so anything outside its stage dir is a violation.
-    let run_id = seeded_run_from(&ws, "t05-minimal.yaml");
-    mark_stage_success(&ws, &run_id, "only");
+    let run_id = seeded_run_from(&ws, "t05-minimal.yaml", &fake_git);
+    mark_stage_success(&ws, &run_id, "only", &fake_git);
 
     let out_of_scope = ws.child("src/OutOfScope.rs");
     fs::create_dir_all(out_of_scope.parent().unwrap()).unwrap();
@@ -201,9 +214,9 @@ fn scope_verify_with_both_exits_4_leak_wins() {
         return;
     }
     let ws = workspace();
-    git_init_with_seed_commit(&ws);
-    let run_id = seeded_run_from(&ws, "t05-minimal.yaml");
-    mark_stage_success(&ws, &run_id, "only");
+    let fake_git = git_init_with_seed_commit(&ws);
+    let run_id = seeded_run_from(&ws, "t05-minimal.yaml", &fake_git);
+    mark_stage_success(&ws, &run_id, "only", &fake_git);
 
     let out_of_scope = ws.child("src/OutOfScope.rs");
     fs::create_dir_all(out_of_scope.parent().unwrap()).unwrap();
@@ -212,9 +225,9 @@ fn scope_verify_with_both_exits_4_leak_wins() {
     let leak_path = ws.child("Pipelines/ai-dev-pipeline-v7/loc-46/file.md");
     fs::create_dir_all(leak_path.parent().unwrap()).unwrap();
     fs::write(&leak_path, "leak").unwrap();
-    git(ws.path(), &["add", "-f", "Pipelines"]);
+    git_in(&fake_git, ws.path(), &["add", "-f", "Pipelines"]);
 
-    let output = run_scope_verify(&ws, &run_id);
+    let output = run_scope_verify(&ws, &run_id, &fake_git);
     assert_eq!(
         output.status.code(),
         Some(4),
@@ -250,18 +263,18 @@ fn run_reconcile_with_vault_leak_file_exits_4() {
     }
 
     let ws = workspace();
-    git_init_with_seed_commit(&ws);
+    let fake_git = git_init_with_seed_commit(&ws);
 
     // Seed a run with a vault configured (AIDP_VAULT is set by `aidp()` for
     // every command in this suite).
-    let run_id = seeded_run_from(&ws, "t05-minimal.yaml");
+    let run_id = seeded_run_from(&ws, "t05-minimal.yaml", &fake_git);
 
     // Write a vault-shaped file to the repo tree AFTER base_sha, and
     // force-add it past the exclude rule `run init` just seeded.
     let vault_leak_path = ws.child("Pipelines/ai-dev-pipeline-v7/loc-46/file.md");
     fs::create_dir_all(vault_leak_path.parent().unwrap()).expect("Failed to create directory");
     fs::write(&vault_leak_path, "leak").expect("Failed to write leak file");
-    git(ws.path(), &["add", "-f", "Pipelines"]);
+    git_in(&fake_git, ws.path(), &["add", "-f", "Pipelines"]);
 
     // Run reconcile
     let result_file = ws.child("result.json");
@@ -272,7 +285,9 @@ fn run_reconcile_with_vault_leak_file_exits_4() {
     .expect("Failed to write result.json");
 
     let mut cmd = aidp(&ws);
-    cmd.arg("run")
+    cmd.git(Box::new(fake_git.clone()))
+        .runner(std::sync::Arc::new(fake_git))
+        .arg("run")
         .arg("reconcile")
         .arg("--run")
         .arg(&run_id)

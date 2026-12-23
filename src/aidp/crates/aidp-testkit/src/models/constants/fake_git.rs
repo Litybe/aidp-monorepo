@@ -122,3 +122,23 @@ pub const FLAG_IGNORE_CR: &str = "--ignore-cr-at-eol";
 pub const FLAG_UNTRACKED_NONE: &str = "-uno";
 pub const STATUS_RENAMED: char = 'R';
 pub const NOT_FAST_FORWARD: &str = "fatal: Not possible to fast-forward, aborting.";
+pub const CMD_SWITCH: &str = "switch";
+pub const CMD_LS_REMOTE: &str = "ls-remote";
+pub const CMD_LS_FILES: &str = "ls-files";
+pub const CMD_UPDATE_INDEX: &str = "update-index";
+pub const FLAG_SWITCH_CREATE: &str = "-c";
+pub const FLAG_DETACH: &str = "--detach";
+pub const FLAG_VERBOSE: &str = "-v";
+pub const FLAG_SKIP_WORKTREE: &str = "--skip-worktree";
+pub const FLAG_UNTRACKED_ALL_SHORT: &str = "-uall";
+pub const FLAG_SHORT: &str = "--short";
+pub const FLAG_SHOW_CURRENT: &str = "--show-current";
+pub const EXCLUDE_PREFIX: char = '^';
+pub const CONFIG_USER_EMAIL: &str = "user.email";
+pub const AUTHOR_EMAIL: &str = "t@example.com";
+pub const AUTHOR_NAME: &str = "t";
+pub const BRANCH_HELD: &str = "fatal: branch is already used by another worktree";
+pub const OVERWRITTEN: &str =
+    "error: The following untracked working tree files would be overwritten by checkout:";
+pub const LOCAL_CHANGES: &str =
+    "error: Your local changes to the following files would be overwritten by checkout";

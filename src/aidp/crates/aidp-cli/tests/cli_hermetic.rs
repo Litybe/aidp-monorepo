@@ -49,15 +49,20 @@ fn no_write_into_fake_home() {
     // Run root --help
     let mut cmd = common::aidp(&ws);
     cmd.arg("--help");
-    let assert = cmd.assert().success();
-    let _output = assert.get_output();
+    let output = cmd.output().expect("root --help should run");
+    assert!(output.status.success(), "root --help failed: {output:?}");
 
     // Run each subcommand with --help
     for subcommand in common::SUBCOMMANDS {
         let mut cmd = common::aidp(&ws);
         cmd.arg(subcommand).arg("--help");
-        let assert = cmd.assert().success();
-        let _output = assert.get_output();
+        let output = cmd
+            .output()
+            .unwrap_or_else(|e| panic!("{subcommand} --help should run: {e}"));
+        assert!(
+            output.status.success(),
+            "{subcommand} --help failed: {output:?}"
+        );
     }
 
     // Assert no writes to fake home/.aidp/config.json

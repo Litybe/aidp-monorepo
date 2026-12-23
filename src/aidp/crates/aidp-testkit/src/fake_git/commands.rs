@@ -14,7 +14,7 @@ pub struct Reply {
     pub stderr: String,
 }
 
-fn ok(stdout: impl Into<String>) -> Reply {
+pub(super) fn ok(stdout: impl Into<String>) -> Reply {
     Reply {
         code: EXIT_OK,
         stdout: stdout.into(),
@@ -22,7 +22,7 @@ fn ok(stdout: impl Into<String>) -> Reply {
     }
 }
 
-fn fail(code: i32, message: impl Into<String>) -> Reply {
+pub(super) fn fail(code: i32, message: impl Into<String>) -> Reply {
     Reply {
         code,
         stdout: String::new(),
@@ -30,7 +30,7 @@ fn fail(code: i32, message: impl Into<String>) -> Reply {
     }
 }
 
-fn lines(items: impl IntoIterator<Item = String>) -> Reply {
+pub(super) fn lines(items: impl IntoIterator<Item = String>) -> Reply {
     let text: Vec<String> = items.into_iter().collect();
     ok(if text.is_empty() {
         String::new()
@@ -39,17 +39,17 @@ fn lines(items: impl IntoIterator<Item = String>) -> Reply {
     })
 }
 
-struct Call<'a> {
-    cwd: PathBuf,
-    args: Vec<&'a str>,
+pub(super) struct Call<'a> {
+    pub(super) cwd: PathBuf,
+    pub(super) args: Vec<&'a str>,
 }
 
 impl Call<'_> {
-    fn has(&self, flag: &str) -> bool {
+    pub(super) fn has(&self, flag: &str) -> bool {
         self.args.contains(&flag)
     }
 
-    fn positional(&self) -> Vec<&str> {
+    pub(super) fn positional(&self) -> Vec<&str> {
         let end = self
             .args
             .iter()
@@ -62,7 +62,7 @@ impl Call<'_> {
             .collect()
     }
 
-    fn paths(&self) -> Vec<String> {
+    pub(super) fn paths(&self) -> Vec<String> {
         match self
             .args
             .iter()
@@ -76,7 +76,7 @@ impl Call<'_> {
         }
     }
 
-    fn after(&self, flag: &str) -> Option<&str> {
+    pub(super) fn after(&self, flag: &str) -> Option<&str> {
         let index = self.args.iter().position(|arg| *arg == flag)?;
         self.args.get(index + 1).copied()
     }
@@ -102,6 +102,9 @@ impl State {
             args: rest.iter().map(String::as_str).collect(),
         };
         match command.as_str() {
+            CMD_CONFIG if call.args.last() == Some(&CONFIG_USER_EMAIL) => {
+                ok(format!("{AUTHOR_EMAIL}\n"))
+            }
             CMD_CONFIG | CMD_MAINTENANCE => ok(""),
             CMD_REMOTE => self.remote(&call),
             other => match self.locate(&call.cwd) {
@@ -135,6 +138,10 @@ impl State {
             CMD_PUSH => self.push(call, context),
             CMD_APPLY => self.apply(call, context),
             CMD_SHOW => self.show(call, context),
+            CMD_SWITCH => self.switch(call, context),
+            CMD_LS_REMOTE => self.ls_remote(call, context),
+            CMD_LS_FILES => self.ls_files(call, context),
+            CMD_UPDATE_INDEX => self.update_index(call, context),
             _ => fail(
                 EXIT_FATAL,
                 format!("{UNSUPPORTED}: {}", call.args.join(" ")),
@@ -206,7 +213,8 @@ impl State {
         let Some(tree) = &context.tree else {
             return fail(EXIT_FATAL, NOT_A_REPOSITORY);
         };
-        let mut entries = self.status_lines(tree, &call.paths(), call.has(FLAG_UNTRACKED_ALL));
+        let all = call.has(FLAG_UNTRACKED_ALL) || call.has(FLAG_UNTRACKED_ALL_SHORT);
+        let mut entries = self.status_lines(tree, &call.paths(), all);
         if call.has(FLAG_UNTRACKED_NONE) {
             entries.retain(|entry| !entry.starts_with(STATUS_UNTRACKED));
         }
@@ -262,6 +270,12 @@ impl State {
                 });
                 (resolve(first), disk)
             }
+            _ if call.has(FLAG_QUIET) => {
+                let Some(path) = &context.tree else {
+                    return fail(EXIT_FATAL, NOT_A_REPOSITORY);
+                };
+                (Some(self.trees[path].index.clone()), Some(scan(path)))
+            }
             _ => return fail(EXIT_FATAL, UNSUPPORTED),
         };
         let (Some(left), Some(right)) = (left, right) else {
@@ -273,6 +287,14 @@ impl State {
                 bytes.map(|bytes| String::from_utf8_lossy(bytes).replace("\r\n", "\n"))
             };
             changed.retain(|path| text(left.get(path)) != text(right.get(path)));
+        }
+        if call.has(FLAG_QUIET) {
+            let differs = changed.iter().any(|path| right.contains_key(path));
+            return if differs {
+                fail(EXIT_FAILED, "")
+            } else {
+                ok("")
+            };
         }
         if call.has(FLAG_NAME_ONLY) {
             if call.has(FLAG_NUL) {
@@ -338,12 +360,23 @@ impl State {
         let spec = call
             .positional()
             .into_iter()
-            .find(|arg| !arg.is_empty())
+            .find(|arg| !arg.is_empty() && !arg.starts_with(EXCLUDE_PREFIX))
             .map(str::to_string)
             .unwrap_or_else(|| HEAD_NAME.to_string());
         let Some(mut ids) = self.range(&spec, context, call.has(FLAG_FIRST_PARENT)) else {
             return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {spec}"));
         };
+        for excluded in call
+            .positional()
+            .into_iter()
+            .filter_map(|arg| arg.strip_prefix(EXCLUDE_PREFIX))
+        {
+            let Some(base) = self.resolve(context, excluded) else {
+                return fail(EXIT_FATAL, format!("{UNKNOWN_REVISION} {excluded}"));
+            };
+            let seen = self.ancestors(&base);
+            ids.retain(|id| !seen.contains(id));
+        }
         let filters = call.paths();
         if !filters.is_empty() {
             ids.retain(|id| {
@@ -371,6 +404,10 @@ impl State {
                     self.commits[&id].message.lines().next().unwrap_or_default(),
                 )
                 .replace("%cI", COMMIT_TIMESTAMP)
+                .replace("%ae", AUTHOR_EMAIL)
+                .replace("%ce", AUTHOR_EMAIL)
+                .replace("%cn", AUTHOR_NAME)
+                .replace("%x09", "\t")
                 .replace("%aI", COMMIT_TIMESTAMP)
                 .replace(FIELD_SEPARATOR_TOKEN, FIELD_SEPARATOR)
         }))
@@ -548,6 +585,12 @@ impl State {
                 repo.refs.insert(reference, commit.clone());
                 Head::Branch(name.clone())
             }
+            None if self.repos[&context.repo]
+                .refs
+                .contains_key(&format!("{HEADS_PREFIX}{start}")) =>
+            {
+                Head::Branch(start.to_string())
+            }
             None => Head::Detached(commit.clone()),
         };
         let target = Path::new(path);
@@ -616,6 +659,7 @@ impl State {
                     .map(|branch| (remote, branch))
             });
         match target {
+            Some((remote, branch)) if call.has(FLAG_SHORT) => ok(format!("{remote}/{branch}\n")),
             Some((remote, branch)) => ok(format!("{REMOTES_PREFIX}{remote}/{branch}\n")),
             None => fail(EXIT_FAILED, ""),
         }
@@ -623,6 +667,13 @@ impl State {
 
     fn branch(&mut self, call: &Call<'_>, context: &Context) -> Reply {
         let positional = call.positional();
+        if call.has(FLAG_SHOW_CURRENT) {
+            let head = context.tree.as_ref().map(|path| &self.trees[path].head);
+            return match head {
+                Some(Head::Branch(name)) => ok(format!("{name}\n")),
+                _ => ok(""),
+            };
+        }
         if call.has(FLAG_LIST) || positional.is_empty() {
             let current = context
                 .tree
@@ -636,6 +687,7 @@ impl State {
                 repo.refs
                     .keys()
                     .filter_map(|name| name.strip_prefix(HEADS_PREFIX))
+                    .filter(|name| positional.first().is_none_or(|wanted| wanted == name))
                     .map(|name| {
                         let marker = if current.as_deref() == Some(name) {
                             "*"

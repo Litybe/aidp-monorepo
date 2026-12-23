@@ -3,6 +3,7 @@
 
 mod commands;
 mod merge;
+mod porcelain;
 mod state;
 
 use std::path::{Path, PathBuf};
@@ -57,6 +58,11 @@ impl FakeGit {
             .lock()
             .unwrap()
             .seed(workspace, origin, branch, &files);
+    }
+
+    /// Clones the seeded repository at `source` into `target`.
+    pub fn clone_repo(&self, source: &Path, target: &Path) {
+        self.state.lock().unwrap().clone_repo(source, target);
     }
 
     /// Runs `git args` in `cwd`; the trimmed stdout, or the failure.
