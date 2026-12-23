@@ -335,21 +335,21 @@ pub fn handle(
     let idle = || is_idle(app.sessions.running_count(), app.sessions.queue_depth());
     let status = |code: u16| (code, json!(app.updater.status(idle())));
     match (method, segments.as_slice()) {
-        (Method::Get, [SEGMENT_UPDATE]) => Some(status(HTTP_OK)),
+        (Method::Get, [SEGMENT_UPDATE]) => Some(status(STATUS_OK)),
         (Method::Post, [SEGMENT_UPDATE, action @ (SEGMENT_DOWNLOAD | SEGMENT_APPLY)]) => {
             if !crate::http::shutdown_peer_allowed(peer) {
-                return Some(error_reply(HTTP_FORBIDDEN, NOT_LOOPBACK_MESSAGE));
+                return Some(error_reply(STATUS_FORBIDDEN, NOT_LOOPBACK_MESSAGE));
             }
             if *action == SEGMENT_DOWNLOAD {
                 app.updater.spawn_refresh_if_stale(true);
-                return Some(status(HTTP_ACCEPTED));
+                return Some(status(STATUS_ACCEPTED));
             }
             let Ok(request) = serde_json::from_value::<UpdateApplyRequest>(body.clone()) else {
-                return Some(error_reply(HTTP_BAD_REQUEST, BAD_BODY_MESSAGE));
+                return Some(error_reply(STATUS_BAD_REQUEST, BAD_BODY_MESSAGE));
             };
             Some(match app.updater.request_apply(request.when) {
-                Ok(()) => status(HTTP_OK),
-                Err(error) => error_reply(HTTP_CONFLICT, error),
+                Ok(()) => status(STATUS_OK),
+                Err(error) => error_reply(STATUS_CONFLICT, error),
             })
         }
         _ => None,

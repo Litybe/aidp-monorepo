@@ -1,6 +1,8 @@
 //! One git worktree per ticket at `<root>/<repo>/<KEY>/.worktree` ([`worktrees_root`]), on `feat/<KEY>`.
 //! Every git call goes through [`ProcessRunner`] so tests can script it.
 
+use aidp_util::names::AIDP_DIR;
+use aidp_util::programs::GIT_PROGRAM;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -36,7 +38,6 @@ pub const REMOVE_RETRY_DELAY: Duration = Duration::from_secs(3);
 
 const AIDP_JSON_FILES: &str = ".aidp/*.json";
 const KEY_FIELD: &str = "key";
-const GIT_PROGRAM: &str = "git";
 const GIT_DIR_FLAG: &str = "-C";
 const WORKTREE_LIST_FIELD: &str = "worktree ";
 const HEAD_FIELD: &str = "HEAD ";
@@ -109,7 +110,6 @@ const FLAG_BRANCH: &str = "--branch";
 const FLAG_IS_INSIDE_WORK_TREE: &str = "--is-inside-work-tree";
 const FLAG_REFNAME_SHORT: &str = "--format=%(refname:short)";
 const BRANCH_WORKTREES_DIR: &str = "worktrees";
-const AIDP_DIR: &str = ".aidp";
 
 /// One entry of `git worktree list --porcelain`.
 #[derive(Debug, Clone, PartialEq, Eq)]

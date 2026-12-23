@@ -4,6 +4,7 @@ use crate::cli_api::TextView;
 use crate::flows::http_routes::{
     FlowVerb, BODY_FLOW, BODY_OK, BODY_REPORT, BODY_SETTINGS, BODY_TICKET, STEPS_SEGMENT,
 };
+use crate::models::constants::http_status::STATUS_UNAUTHORIZED;
 use crate::models::enums::PrReference;
 use crate::models::gateway_http_error::GatewayHttpError;
 use crate::models::gateway_unreachable::GatewayUnreachable;
@@ -15,7 +16,6 @@ use crate::routes::{
 use anyhow::anyhow;
 use serde_json::{json, Value};
 
-const UNAUTHORIZED_STATUS: u16 = 401;
 const ENGINE_PIPELINE: &str = "v7";
 const FIELD_ENGINE: &str = "engine";
 const ENGINE_PROMPT: &str = "prompt";
@@ -75,12 +75,12 @@ fn call(req: ureq::Request, body: Option<Value>) -> anyhow::Result<Value> {
     };
     match resp {
         Ok(r) => parse(r),
-        Err(ureq::Error::Status(UNAUTHORIZED_STATUS, r)) => {
+        Err(ureq::Error::Status(STATUS_UNAUTHORIZED, r)) => {
             let v = parse(r).unwrap_or_else(|_| json!({}));
             Err(GatewayHttpError {
-                status: UNAUTHORIZED_STATUS,
+                status: STATUS_UNAUTHORIZED,
                 message: format!(
-                    "HTTP {UNAUTHORIZED_STATUS}: {} — set AIDP_UI_TOKEN to the daemon's token (off-loopback callers must present it)",
+                    "HTTP {STATUS_UNAUTHORIZED}: {} — set AIDP_UI_TOKEN to the daemon's token (off-loopback callers must present it)",
                     v["error"].as_str().unwrap_or("unauthorized")
                 ),
             }

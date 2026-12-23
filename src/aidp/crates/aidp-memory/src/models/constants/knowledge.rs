@@ -1,8 +1,7 @@
 use crate::models::agent_role::AgentRole;
 use crate::models::enums::{Domain, Route};
+pub use aidp_util::names::KNOWLEDGE_DIR;
 
-/// Folder of the knowledge notes under the vault.
-pub const KNOWLEDGE_DIR: &str = "Knowledge";
 /// Glossary file under `<vault>/Knowledge`.
 pub const GLOSSARY_FILE: &str = "_glossary.md";
 /// Frontmatter `type` of the glossary.

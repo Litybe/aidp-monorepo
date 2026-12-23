@@ -1,9 +1,9 @@
 //! How a process other than the daemon reaches the single embedding model.
 
+pub use aidp_util::env::ENV_UI_TOKEN;
+
 /// Environment variable holding the daemon base URL.
 pub const ENV_GATEWAY_URL: &str = "AIDP_GATEWAY_URL";
-/// Environment variable holding the daemon UI token.
-pub const ENV_UI_TOKEN: &str = "AIDP_UI_TOKEN";
 /// Daemon address when the environment names none.
 pub const DEFAULT_GATEWAY_URL: &str = "http://127.0.0.1:3001";
 /// Route of the model status.

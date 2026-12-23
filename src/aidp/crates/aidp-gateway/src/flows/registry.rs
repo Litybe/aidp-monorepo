@@ -30,6 +30,7 @@ use crate::sessions::{Launch, Origin, OriginKind, SessionManager, StartRequest};
 use aidp_core::bounded_process::finish_within;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_flows::{ActionOutcome, Catalog, PipelineRunStatus, FAILURE_REASON_OUTPUT};
+use aidp_util::names::PR_FILE;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -66,7 +67,6 @@ const NATIVE_OUTPUT_FILES: &[(&str, &str)] = &[
 ];
 const OUTPUT_FINDINGS: &str = "findings";
 const OUTPUT_VERIFY: &str = "verify";
-const PR_FILE: &str = "pr.json";
 const PR_BODY_FILE: &str = "pr-body.md";
 const FINDINGS_FILE: &str = "findings.json";
 const VERIFY_FILE: &str = "verify.json";

@@ -1,5 +1,7 @@
 //! Keys, env variables, bounds and messages of `/api/settings/general`.
 
+pub use aidp_util::env::ENV_ALLOWED_ORIGINS;
+
 /// Second path segment of the route, after `settings`.
 pub const SEGMENT_GENERAL: &str = "general";
 pub const SECTION_DAEMON: &str = "daemon";
@@ -15,7 +17,6 @@ pub const KEY_MAX_PARALLEL: &str = "sessions.max_parallel";
 pub const KEY_PERMISSION_MODE: &str = "sessions.default_permission_mode";
 
 pub const ENV_VAULT: &str = "AIDP_VAULT";
-pub const ENV_ALLOWED_ORIGINS: &str = "AIDP_ALLOWED_ORIGINS";
 pub const ENV_MAX_CHAIN_DEPTH: &str = "AIDP_MAX_CHAIN_DEPTH";
 pub const ENV_MAX_UTILIZATION: &str = "AIDP_MAX_UTILIZATION";
 

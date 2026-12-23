@@ -1,5 +1,7 @@
 //! Keys and separators used to read skills-loading signals from reply envelopes.
 
+pub use aidp_util::env::SKILL_ROOT_ENV;
+
 /// Envelope key holding the reply's signals object.
 pub const SIGNALS_KEY: &str = "signals";
 /// Signal key listing the declared skills a reply did not load.
@@ -14,7 +16,6 @@ pub const SKILL_DROPPED_WARNING_PREFIX: &str = "skill dropped, no knowledge grap
 pub const SKILL_DROPPED_WARNING_SEPARATOR: &str = ": ";
 /// Text between the skill name and the stage name in the drop warning.
 pub const SKILL_DROPPED_WARNING_STAGE_TEXT: &str = " removed from stage ";
-pub const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 pub const CLAUDE_DIRECTORY: &str = ".claude";
 pub const SKILLS_DIRECTORY: &str = "skills";
 pub const INSTALLED_SKILL_DIRECTORY_PREFIX: &str = "ai-dev-pipeline-";

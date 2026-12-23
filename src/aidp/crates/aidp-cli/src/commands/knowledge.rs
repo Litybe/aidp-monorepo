@@ -3,9 +3,9 @@ use crate::args::{KnowledgeLoc, KnowledgeOp};
 use crate::ctx::Ctx;
 use aidp_core::knowledge;
 use aidp_core::ExitStatus;
+use aidp_util::env::RUN_ENV;
 use std::path::PathBuf;
 
-const RUN_ENV: &str = "AIDP_RUN";
 const LEGACY_KNOWLEDGE_DIR: &str = ".aidp/knowledge";
 const DATE_FORMAT: &str = "%Y-%m-%d";
 const NO_VAULT_RESOLVED: &str = "no vault resolved; pass --vault <path> or set AIDP_VAULT";

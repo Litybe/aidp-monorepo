@@ -1,6 +1,7 @@
 //! File names, config keys and defaults of the per-repository flow configuration.
 
-pub const AIDP_DIR: &str = ".aidp";
+pub use aidp_util::names::AIDP_DIR;
+
 pub const FLOW_CONFIG_FILE: &str = "flow.json";
 pub const USER_FLOW_KEY: &str = "flow";
 pub const DEFAULT_WORKTREE_CAP: u32 = 3;

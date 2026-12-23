@@ -2,18 +2,9 @@
 //! Precedence: `--vault`, `AIDP_VAULT` (`off` disables), `~/.aidp/config.json`, then auto-detection; none means legacy layout.
 
 pub use crate::models::vault::{Vault, VaultSource};
+use aidp_util::names::{GIT_DIR, OBSIDIAN_DIR};
+pub use aidp_util::names::{KNOWLEDGE_DIR, PIPELINES_DIR, STATE_DIR};
 use std::path::{Path, PathBuf};
-
-/// Top-level folder inside the vault that holds every pipeline run.
-pub const PIPELINES_DIR: &str = "Pipelines";
-
-/// Top-level folder holding the durable per-project knowledge base, a sibling of `Pipelines/`.
-/// Two layers, see [`crate::knowledge`]: transverse notes and one note per feature under `Features/`.
-pub const KNOWLEDGE_DIR: &str = "Knowledge";
-
-/// Folder inside `<vault>/Pipelines/<repo>/` holding per-repo machine state (in-flight marker, CI ledger).
-/// Dot-prefixed so Obsidian and every vault scanner skip it. See [`repo_state_dir`].
-pub const STATE_DIR: &str = ".state";
 
 /// Name of the "run underway in this repo" marker inside [`STATE_DIR`].
 /// Shared because the CLI writes it and the integrations crate reads it.
@@ -45,8 +36,6 @@ pub const WORKTREE_ROOT_ENV_VAR: &str = "AIDP_WORKTREE_ROOT";
 pub const CONFIG_WORKTREE_ROOT_KEY: &str = "worktree_root";
 /// [`WORKTREE_ROOT_ENV_VAR`] value that forces `<vault>/Pipelines` and skips the config file (test runs).
 pub const WORKTREE_ROOT_VAULT_VALUE: &str = "vault";
-const OBSIDIAN_DIR: &str = ".obsidian";
-const GIT_DIR: &str = ".git";
 const GIT_CONFIG_FILE: &str = "config";
 const HEAD_BRANCH_PREFIX: &str = "ref: refs/heads/";
 const GIT_INFO_DIR: &str = "info";

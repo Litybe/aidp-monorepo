@@ -8,6 +8,11 @@ use crate::models::attention_list_response::AttentionListResponse;
 use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::attention_read_response::AttentionReadResponse;
 use crate::models::comment_state_request::CommentStateRequest;
+use crate::models::constants::http_status::{
+    STATUS_ACCEPTED, STATUS_BAD_GATEWAY, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_FORBIDDEN,
+    STATUS_GATEWAY_TIMEOUT, STATUS_INTERNAL, STATUS_LOCKED, STATUS_NOT_FOUND, STATUS_NO_CONTENT,
+    STATUS_OK, STATUS_TOO_LARGE, STATUS_UNAUTHORIZED, STATUS_UNAVAILABLE, STATUS_UNSUPPORTED,
+};
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
 use crate::models::constants::session_checkpoints as ckpt;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
@@ -44,6 +49,7 @@ use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
 use aidp_tickets::note;
 use aidp_tickets::store::{ListFilter, TicketStore};
 use aidp_tickets::{TicketError, Track};
+use aidp_util::env::{ENV_ALLOWED_ORIGINS, ENV_UI_TOKEN};
 use aidp_util::url::decode_query;
 use anyhow::anyhow;
 use serde::Serialize;
@@ -63,7 +69,6 @@ use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 use tracing::{error, info, info_span, warn};
 
-const HTTP_OK: u16 = 200;
 /// Body field of `PUT /api/projects/:id`: the test checkout (`null` or blank clears it).
 const KEY_PROVIDER: &str = "provider";
 const BODY_TEST_CHECKOUT: &str = "testCheckout";
@@ -77,20 +82,6 @@ const BODY_ROOTS: &str = "roots";
 const WORKTREE_CAP_REASON: &str = "worktree_cap";
 const TICKET_NOT_FOUND_MESSAGE: &str = "no such ticket";
 const UNKNOWN_PROJECT_MESSAGE: &str = "no project registered for the ticket";
-const HTTP_NO_CONTENT: u16 = 204;
-const HTTP_BAD_REQUEST: u16 = 400;
-const HTTP_INTERNAL_ERROR: u16 = 500;
-const HTTP_ACCEPTED: u16 = 202;
-const HTTP_UNAUTHORIZED: u16 = 401;
-const HTTP_FORBIDDEN: u16 = 403;
-const HTTP_NOT_FOUND: u16 = 404;
-const HTTP_CONFLICT: u16 = 409;
-const HTTP_PAYLOAD_TOO_LARGE: u16 = 413;
-const HTTP_UNSUPPORTED_MEDIA_TYPE: u16 = 415;
-const HTTP_LOCKED: u16 = 423;
-const HTTP_SERVICE_UNAVAILABLE: u16 = 503;
-const HTTP_BAD_GATEWAY: u16 = 502;
-const HTTP_GATEWAY_TIMEOUT: u16 = 504;
 const DEFAULT_BODY_CAPACITY: usize = 8192;
 const HEADER_CONTENT_TYPE: &str = "Content-Type";
 const HEADER_CACHE_CONTROL: &str = "Cache-Control";
@@ -137,12 +128,10 @@ const ORIGIN_UI: &str = "ui";
 const ENGINE_PROMPT: &str = "prompt";
 const DEFAULT_USAGE_GROUP: &str = "day";
 const ENV_HOOK_TOKEN: &str = "AIDP_HOOK_TOKEN";
-const ENV_UI_TOKEN: &str = "AIDP_UI_TOKEN";
 const ENV_READ_ONLY: &str = "AIDP_READ_ONLY";
 const ENV_MAX_BODY_BYTES: &str = "AIDP_MAX_BODY_BYTES";
 /// Minimum `AIDP_UI_TOKEN` length to listen off-loopback.
 const MIN_LAN_TOKEN_LEN: usize = 32;
-const ENV_ALLOWED_ORIGINS: &str = "AIDP_ALLOWED_ORIGINS";
 const QUERY_ES: &str = "es";
 const QUERY_SINCE: &str = "since";
 const QUERY_LIMIT: &str = "limit";
@@ -308,14 +297,17 @@ fn launched_reply(launched: crate::models::launched_run::LaunchedRun) -> Reply {
     use crate::models::launched_run::LaunchedRun;
     use crate::models::native_launch_accepted::NativeLaunchAccepted;
     match launched {
-        LaunchedRun::Session(launch) => Reply::Json(HTTP_OK, launch.to_json()),
+        LaunchedRun::Session(launch) => Reply::Json(STATUS_OK, launch.to_json()),
         LaunchedRun::Native { run_id } => {
             let accepted = NativeLaunchAccepted {
                 ok: true,
                 run_id,
                 mode: Engine::Native,
             };
-            Reply::Json(HTTP_OK, serde_json::to_value(accepted).unwrap_or_default())
+            Reply::Json(
+                STATUS_OK,
+                serde_json::to_value(accepted).unwrap_or_default(),
+            )
         }
     }
 }
@@ -685,7 +677,7 @@ fn err(code: u16, msg: impl ToString) -> Reply {
 }
 
 fn ok() -> Reply {
-    Reply::Json(HTTP_OK, json!({ "ok": true }))
+    Reply::Json(STATUS_OK, json!({ "ok": true }))
 }
 
 /// Answers a pause change with the effective state, or a 500 carrying the error message.
@@ -693,12 +685,12 @@ fn dispatcher_pause_reply(result: anyhow::Result<bool>) -> Reply {
     match result {
         Ok(paused) => match serde_json::to_value(crate::models::DispatcherPauseResponse { paused })
         {
-            Ok(value) => Reply::Json(HTTP_OK, value),
-            Err(error) => err(HTTP_INTERNAL_ERROR, error),
+            Ok(value) => Reply::Json(STATUS_OK, value),
+            Err(error) => err(STATUS_INTERNAL, error),
         },
         Err(error) => match error.downcast_ref::<crate::models::ApiRefusal>() {
             Some(refusal) => err(refusal.status.status(), &refusal.message),
-            None => err(HTTP_INTERNAL_ERROR, error),
+            None => err(STATUS_INTERNAL, error),
         },
     }
 }
@@ -706,7 +698,7 @@ fn dispatcher_pause_reply(result: anyhow::Result<bool>) -> Reply {
 /// Maps a PR route result onto its HTTP reply, keeping the machine-read `reason` of a 404.
 fn pr_reply(result: Result<Value, crate::prs::PrRouteError>) -> Reply {
     match result {
-        Ok(value) => Reply::Json(HTTP_OK, value),
+        Ok(value) => Reply::Json(STATUS_OK, value),
         Err(error) => Reply::Json(error.status(), error.body()),
     }
 }
@@ -729,7 +721,7 @@ fn pr_detail_call_in<T>(
 ) -> Reply {
     let input = match input {
         Ok(input) => input,
-        Err(message) => return err(HTTP_BAD_REQUEST, message),
+        Err(message) => return err(STATUS_BAD_REQUEST, message),
     };
     let runner = aidp_core::process_runner::OsProcessRunner;
     let ctx = PrDetailContext {
@@ -770,7 +762,7 @@ fn pr_action<R: serde::de::DeserializeOwned>(
 ) -> Reply {
     let request: R = match serde_json::from_value(body) {
         Ok(request) => request,
-        Err(error) => return err(HTTP_BAD_REQUEST, format!("invalid body: {error}")),
+        Err(error) => return err(STATUS_BAD_REQUEST, format!("invalid body: {error}")),
     };
     let ctx = crate::pr_actions::PrActionContext {
         cache: &app.pr_status,
@@ -881,7 +873,7 @@ fn listed_external_sessions(
 
 fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path, state_dir: &Path) -> Reply {
     match listed_external_sessions(sessions, vault, state_dir) {
-        Ok(listed) => Reply::Json(HTTP_OK, tag_provider(listed)),
+        Ok(listed) => Reply::Json(STATUS_OK, tag_provider(listed)),
         Err(error) => api_err(error),
     }
 }
@@ -894,7 +886,7 @@ fn list_claude_sessions(
     state_dir: &Path,
 ) -> Reply {
     if crate::session_visibility::hidden_session_cwd(project_path, vault) {
-        return Reply::Json(HTTP_OK, json!([]));
+        return Reply::Json(STATUS_OK, json!([]));
     }
     if aidp_util::paths::home_dir().is_none() {
         return api_err(ApiError {
@@ -919,7 +911,7 @@ fn list_claude_sessions(
         |session| session.id.as_str(),
         &crate::owned_sessions::owner_pairs(&rows),
     );
-    Reply::Json(HTTP_OK, tag_provider(listed))
+    Reply::Json(STATUS_OK, tag_provider(listed))
 }
 
 /// Each provider's own registry rows, in the order of `providers`.
@@ -1935,7 +1927,7 @@ fn loopback_host_trusted(host_header: &str, allowed: &[String]) -> bool {
 
 fn too_large(max: usize) -> Reply {
     err(
-        HTTP_PAYLOAD_TOO_LARGE,
+        STATUS_TOO_LARGE,
         format!("request body too large: limit is {max} bytes"),
     )
 }
@@ -1962,12 +1954,13 @@ fn read_body(req: &mut Request, method: &Method, max: usize) -> Result<(Value, V
         return Ok((json!({}), buf));
     }
     let Ok(text) = std::str::from_utf8(&buf) else {
-        return Err(err(HTTP_BAD_REQUEST, INVALID_JSON_MESSAGE));
+        return Err(err(STATUS_BAD_REQUEST, INVALID_JSON_MESSAGE));
     };
     if text.trim().is_empty() {
         return Ok((json!({}), buf));
     }
-    let v = serde_json::from_str(text).map_err(|_| err(HTTP_BAD_REQUEST, INVALID_JSON_MESSAGE))?;
+    let v =
+        serde_json::from_str(text).map_err(|_| err(STATUS_BAD_REQUEST, INVALID_JSON_MESSAGE))?;
     Ok((v, buf))
 }
 
@@ -2105,15 +2098,15 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
     let reply = match decision {
         Gate::ForbiddenOrigin => {
             drain_body(&mut req);
-            err(HTTP_FORBIDDEN, FORBIDDEN_ORIGIN_MESSAGE)
+            err(STATUS_FORBIDDEN, FORBIDDEN_ORIGIN_MESSAGE)
         }
         Gate::Unauthorized => {
             drain_body(&mut req);
-            err(HTTP_UNAUTHORIZED, UNAUTHORIZED_MESSAGE)
+            err(STATUS_UNAUTHORIZED, UNAUTHORIZED_MESSAGE)
         }
         Gate::ReadOnly => {
             drain_body(&mut req);
-            err(HTTP_FORBIDDEN, READ_ONLY_MESSAGE)
+            err(STATUS_FORBIDDEN, READ_ONLY_MESSAGE)
         }
         Gate::Allow if is_shutdown_route(&method, &segs_for_gate) => {
             drain_body(&mut req);
@@ -2121,7 +2114,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
                 stop_after_reply = true;
                 let already_stopping = app.stopping.load(Ordering::SeqCst);
                 Reply::Json(
-                    crate::models::constants::gateway_stop::HTTP_ACCEPTED,
+                    crate::models::constants::gateway_stop::STATUS_ACCEPTED,
                     serde_json::to_value(
                         crate::models::gateway_stop_accepted::GatewayStopAccepted {
                             stopping: true,
@@ -2132,7 +2125,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
                 )
             } else {
                 err(
-                    HTTP_FORBIDDEN,
+                    STATUS_FORBIDDEN,
                     crate::models::constants::gateway_stop::NOT_LOOPBACK_MESSAGE,
                 )
             }
@@ -2198,7 +2191,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
             let _ = req.respond(r);
         }
         Reply::Asset(asset) => {
-            let mut r = Response::from_data(asset.bytes).with_status_code(StatusCode(HTTP_OK));
+            let mut r = Response::from_data(asset.bytes).with_status_code(StatusCode(STATUS_OK));
             r.add_header(hdr(HEADER_CONTENT_TYPE, &asset.content_type));
             r.add_header(hdr(HEADER_CACHE_CONTROL, CACHE_PRIVATE_DAY));
             r.add_header(hdr(HEADER_CONTENT_SECURITY_POLICY, CSP_SANDBOX));
@@ -2219,16 +2212,16 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
             };
             let (status, bytes, content_range) = match span {
                 Some(RangeSpan::Satisfiable(start, end)) => (
-                    HTTP_PARTIAL_CONTENT,
+                    STATUS_PARTIAL_CONTENT,
                     file.bytes[start as usize..=end as usize].to_vec(),
                     Some(format!("{ACCEPT_RANGES_BYTES} {start}-{end}/{total}")),
                 ),
                 Some(RangeSpan::Unsatisfiable) => (
-                    HTTP_RANGE_NOT_SATISFIABLE,
+                    STATUS_RANGE_NOT_SATISFIABLE,
                     Vec::new(),
                     Some(format!("{RANGE_UNSATISFIED_PREFIX}{total}")),
                 ),
-                None => (HTTP_OK, file.bytes, None),
+                None => (STATUS_OK, file.bytes, None),
             };
             let mut r = Response::from_data(bytes).with_status_code(StatusCode(status));
             r.add_header(hdr(HEADER_ACCEPT_RANGES, ACCEPT_RANGES_BYTES));
@@ -2271,7 +2264,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
                 hdr(HEADER_CACHE_CONTROL, CACHE_NO_CACHE),
             ];
             headers.extend(cors);
-            let r = Response::new(StatusCode(HTTP_OK), headers, reader, None, None);
+            let r = Response::new(StatusCode(STATUS_OK), headers, reader, None, None);
             let _ = req.respond(r);
         }
     }
@@ -2289,7 +2282,7 @@ fn is_shutdown_route(method: &Method, segs: &[&str]) -> bool {
 fn reply_status(reply: &Reply) -> u16 {
     match reply {
         Reply::Json(code, _) | Reply::Empty(code) | Reply::Text(code, _, _) => *code,
-        Reply::Stream(_) | Reply::Asset(_) | Reply::Static(_) => HTTP_OK,
+        Reply::Stream(_) | Reply::Asset(_) | Reply::Static(_) => STATUS_OK,
     }
 }
 
@@ -2351,11 +2344,11 @@ fn session_file_roots(app: &App, id: &str, cwd: &str, with_uploads: bool) -> Vec
 fn refusal_reply(refusal: crate::session_images::Refusal) -> Reply {
     use crate::session_images::Refusal;
     match refusal {
-        Refusal::BadRequest(message) => err(HTTP_BAD_REQUEST, message),
-        Refusal::Forbidden(message) => err(HTTP_FORBIDDEN, message),
-        Refusal::NotFound => err(HTTP_NOT_FOUND, "file not found"),
-        Refusal::TooLarge => err(HTTP_PAYLOAD_TOO_LARGE, "file too large"),
-        Refusal::Unsupported(message) => err(HTTP_UNSUPPORTED_MEDIA_TYPE, message),
+        Refusal::BadRequest(message) => err(STATUS_BAD_REQUEST, message),
+        Refusal::Forbidden(message) => err(STATUS_FORBIDDEN, message),
+        Refusal::NotFound => err(STATUS_NOT_FOUND, "file not found"),
+        Refusal::TooLarge => err(STATUS_TOO_LARGE, "file too large"),
+        Refusal::Unsupported(message) => err(STATUS_UNSUPPORTED, message),
     }
 }
 
@@ -2685,10 +2678,10 @@ fn wait_until_stopped(app: &Arc<App>, id: &str) -> bool {
 
 fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
     let Some(parent) = app.sessions.get(id) else {
-        return err(HTTP_NOT_FOUND, SESSION_NOT_FOUND);
+        return err(STATUS_NOT_FOUND, SESSION_NOT_FOUND);
     };
     match app.sessions.start(resume_request(parent, body)) {
-        Ok(l) => Reply::Json(HTTP_OK, l.to_json()),
+        Ok(l) => Reply::Json(STATUS_OK, l.to_json()),
         Err(e) => api_err(e),
     }
 }
@@ -3417,7 +3410,7 @@ fn manual_start_ticket(
 
     if !force && report["mode"] == json!(MODE_PAUSED) {
         return Ok(StartOutcome::Refused {
-            status: HTTP_LOCKED,
+            status: STATUS_LOCKED,
             message: DISPATCHER_PAUSED_MESSAGE.to_string(),
         });
     }
@@ -3437,7 +3430,7 @@ fn manual_start_ticket(
             return Ok(StartOutcome::Ok(report));
         }
         return Ok(StartOutcome::Refused {
-            status: HTTP_CONFLICT,
+            status: STATUS_CONFLICT,
             message: format!("start refused: {reason}"),
         });
     }
@@ -3459,7 +3452,7 @@ fn mcp_servers_reply(
                 project.id,
                 mcp::SOURCE_PROJECT,
             ),
-            None => return err(HTTP_NOT_FOUND, mcp::UNKNOWN_PROJECT),
+            None => return err(STATUS_NOT_FOUND, mcp::UNKNOWN_PROJECT),
         },
         None => match std::env::current_dir() {
             Ok(root) => (
@@ -3474,7 +3467,7 @@ fn mcp_servers_reply(
         Ok(reply) => reply,
         Err(error) => {
             match error.downcast_ref::<crate::models::mcp_server_invalid::McpServerInvalid>() {
-                Some(invalid) => err(HTTP_BAD_REQUEST, invalid.0),
+                Some(invalid) => err(STATUS_BAD_REQUEST, invalid.0),
                 None => api_err(error),
             }
         }
@@ -3499,11 +3492,11 @@ fn route(
     let qs = |k: &str| q.get(k).cloned().filter(|v| !v.is_empty());
     let qn = |k: &str, d: usize| q.get(k).and_then(|v| v.parse::<usize>().ok()).unwrap_or(d);
     if *m == Method::Options {
-        return Ok(Reply::Empty(HTTP_NO_CONTENT));
+        return Ok(Reply::Empty(STATUS_NO_CONTENT));
     }
     match app.static_ui.lookup(m, path, creds.accept_encoding) {
         StaticLookup::File(file) => return Ok(Reply::Static(file)),
-        StaticLookup::NotFound => return Ok(err(HTTP_NOT_FOUND, ROUTE_NOT_FOUND)),
+        StaticLookup::NotFound => return Ok(err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND)),
         StaticLookup::NotUi => {}
     }
 
@@ -3518,7 +3511,7 @@ fn route(
     }
     if segs.first() == Some(&FLOWS_SEGMENT) {
         let Some(engine) = app.flows.as_ref() else {
-            return Ok(err(HTTP_SERVICE_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
+            return Ok(err(STATUS_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
         };
         if let Some(reply) = crate::flows::http_routes::handle(engine, m, path, &q, &body) {
             return Ok(Reply::Json(reply.status, reply.body));
@@ -3600,10 +3593,10 @@ fn route(
             >(body);
             match request {
                 Ok(request) => match app.sessions.mcp_configurations().upsert(request.id.clone(), request.configuration) {
-                    Ok(()) => Reply::Json(HTTP_OK, serde_json::to_value(crate::models::mcp_configuration_registered::McpConfigurationRegistered { id: request.id })?),
-                    Err(_) => err(HTTP_BAD_REQUEST, crate::models::constants::mcp_configuration::INVALID_CONFIGURATION),
+                    Ok(()) => Reply::Json(STATUS_OK, serde_json::to_value(crate::models::mcp_configuration_registered::McpConfigurationRegistered { id: request.id })?),
+                    Err(_) => err(STATUS_BAD_REQUEST, crate::models::constants::mcp_configuration::INVALID_CONFIGURATION),
                 },
-                Err(_) => err(HTTP_BAD_REQUEST, crate::models::constants::mcp_configuration::INVALID_REQUEST),
+                Err(_) => err(STATUS_BAD_REQUEST, crate::models::constants::mcp_configuration::INVALID_REQUEST),
             }
         }
         (
@@ -3618,7 +3611,7 @@ fn route(
                     source,
                     app.sessions.mcp_configurations(),
                 )?;
-                Ok(Reply::Json(HTTP_OK, serde_json::to_value(servers)?))
+                Ok(Reply::Json(STATUS_OK, serde_json::to_value(servers)?))
             },
         ),
         (
@@ -3629,7 +3622,7 @@ fn route(
                 crate::models::mcp_server_upsert_request::McpServerUpsertRequest,
             >(body) else {
                 return Ok(err(
-                    HTTP_BAD_REQUEST,
+                    STATUS_BAD_REQUEST,
                     crate::models::constants::mcp_configuration::INVALID_REQUEST,
                 ));
             };
@@ -3645,7 +3638,7 @@ fn route(
                     ) {
                         tracing::warn!(%error, "cannot sync MCP registry");
                     }
-                    Ok(Reply::Json(HTTP_OK, serde_json::to_value(summary)?))
+                    Ok(Reply::Json(STATUS_OK, serde_json::to_value(summary)?))
                 },
             )
         }
@@ -3658,7 +3651,7 @@ fn route(
             |root, scope, _| {
                 if !crate::mcp_servers::delete_server(root, name)? {
                     return Ok(err(
-                        HTTP_NOT_FOUND,
+                        STATUS_NOT_FOUND,
                         crate::models::constants::mcp_servers::UNKNOWN_SERVER,
                     ));
                 }
@@ -3672,28 +3665,28 @@ fn route(
                 Ok(ok())
             },
         ),
-        (Method::Get, ["gateway", "status"]) => Reply::Json(HTTP_OK, status_json(app)),
+        (Method::Get, ["gateway", "status"]) => Reply::Json(STATUS_OK, status_json(app)),
 
-        (Method::Get, ["health"]) => Reply::Json(HTTP_OK, liveness_payload(app)),
-        (Method::Get, ["diagnostics"]) => Reply::Json(HTTP_OK, diagnostics_payload(app)),
+        (Method::Get, ["health"]) => Reply::Json(STATUS_OK, liveness_payload(app)),
+        (Method::Get, ["diagnostics"]) => Reply::Json(STATUS_OK, diagnostics_payload(app)),
         (Method::Post, ["health", "cleanup"]) => {
             let ids = app.sessions.purge_orphaned();
             let sweep = app.dispatcher.sweep_worktrees();
-            Reply::Json(HTTP_OK, crate::health::cleanup_json(&ids, &sweep))
+            Reply::Json(STATUS_OK, crate::health::cleanup_json(&ids, &sweep))
         }
 
         (Method::Post, ["events", "token"]) => match mint_sse_token(app) {
             Some(token) => Reply::Json(
-                HTTP_OK,
+                STATUS_OK,
                 json!({ "token": token, "expiresIn": SSE_TOKEN_TTL.as_secs() }),
             ),
-            None => err(HTTP_SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS_MESSAGE),
+            None => err(STATUS_UNAVAILABLE, TOO_MANY_REQUESTS_MESSAGE),
         },
         (Method::Get, ["events"]) => {
             Reply::Stream(Box::new(event_stream(app, qn(QUERY_SINCE, 0) as u64)))
         }
         (Method::Get, ["events", "recent"]) => {
-            Reply::Json(HTTP_OK, json!(app.bus.recent(qn(QUERY_LIMIT, 100), 0)))
+            Reply::Json(STATUS_OK, json!(app.bus.recent(qn(QUERY_LIMIT, 100), 0)))
         }
 
         (Method::Get, ["inbox"]) => {
@@ -3726,18 +3719,18 @@ fn route(
                 entries.extend(asked);
             }
             entries.truncate(qn(QUERY_LIMIT, 50));
-            Reply::Json(HTTP_OK, json!(entries))
+            Reply::Json(STATUS_OK, json!(entries))
         }
         (
             Method::Get,
             [crate::models::constants::model_update::INBOX_SEGMENT, crate::models::constants::model_update::MODEL_UPDATE_SEGMENT],
         ) => match crate::model_update::load_proposal(&app.state_dir) {
-            Ok(Some(proposal)) => Reply::Json(HTTP_OK, serde_json::to_value(proposal)?),
+            Ok(Some(proposal)) => Reply::Json(STATUS_OK, serde_json::to_value(proposal)?),
             Ok(None) => err(
-                HTTP_NOT_FOUND,
+                STATUS_NOT_FOUND,
                 crate::models::constants::model_update::NOT_FOUND_MESSAGE,
             ),
-            Err(error) => err(HTTP_INTERNAL_ERROR, error),
+            Err(error) => err(STATUS_INTERNAL, error),
         },
         (
             Method::Post,
@@ -3747,7 +3740,7 @@ fn route(
             use crate::models::enums::model_update_error::ModelUpdateError;
             use crate::models::model_update_decide_request::ModelUpdateDecideRequest;
             let Ok(request) = serde_json::from_value::<ModelUpdateDecideRequest>(body) else {
-                return Ok(err(HTTP_BAD_REQUEST, INVALID_BODY_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, INVALID_BODY_MESSAGE));
             };
             match crate::model_update::decide(
                 &app.state_dir,
@@ -3755,19 +3748,17 @@ fn route(
                 &request.map,
                 Arc::clone(&app.model_update_in_flight),
             ) {
-                Ok(proposal) => Reply::Json(HTTP_ACCEPTED, serde_json::to_value(proposal)?),
-                Err(ModelUpdateError::NotFound) => err(HTTP_NOT_FOUND, NOT_FOUND_MESSAGE),
+                Ok(proposal) => Reply::Json(STATUS_ACCEPTED, serde_json::to_value(proposal)?),
+                Err(ModelUpdateError::NotFound) => err(STATUS_NOT_FOUND, NOT_FOUND_MESSAGE),
                 Err(ModelUpdateError::AlreadyRunning) => {
-                    err(HTTP_CONFLICT, ALREADY_RUNNING_MESSAGE)
+                    err(STATUS_CONFLICT, ALREADY_RUNNING_MESSAGE)
                 }
                 Err(ModelUpdateError::AlreadyDecided) => {
-                    err(HTTP_CONFLICT, ALREADY_DECIDED_MESSAGE)
+                    err(STATUS_CONFLICT, ALREADY_DECIDED_MESSAGE)
                 }
-                Err(ModelUpdateError::InvalidMap) => err(HTTP_BAD_REQUEST, INVALID_MAP_MESSAGE),
-                Err(ModelUpdateError::Unavailable(message)) => {
-                    err(HTTP_SERVICE_UNAVAILABLE, message)
-                }
-                Err(ModelUpdateError::Io(message)) => err(HTTP_INTERNAL_ERROR, message),
+                Err(ModelUpdateError::InvalidMap) => err(STATUS_BAD_REQUEST, INVALID_MAP_MESSAGE),
+                Err(ModelUpdateError::Unavailable(message)) => err(STATUS_UNAVAILABLE, message),
+                Err(ModelUpdateError::Io(message)) => err(STATUS_INTERNAL, message),
             }
         }
 
@@ -3790,7 +3781,7 @@ fn route(
                 .unwrap_or(DEFAULT_PERMISSION_MODE)
                 .to_string();
             Reply::Json(
-                HTTP_OK,
+                STATUS_OK,
                 json!(crate::launch_defaults::resolve(
                     &view, provider, models, &mode
                 )),
@@ -3838,7 +3829,7 @@ fn route(
                         .unwrap_or_default()
                 },
             );
-            Reply::Json(HTTP_OK, json!(response))
+            Reply::Json(STATUS_OK, json!(response))
         }
         (Method::Get, ["sessions", "unified"]) => {
             let want = Some(qn(QUERY_LIMIT, DEFAULT_LIMIT))
@@ -3868,7 +3859,7 @@ fn route(
                     crate::session_activity::tag_active_subagents(session, events);
                 }
             }
-            Reply::Json(HTTP_OK, body)
+            Reply::Json(STATUS_OK, body)
         }
         (Method::Get, ["sessions"]) => {
             let want = Some(qn(QUERY_LIMIT, 200)).filter(|n| *n > 0).unwrap_or(200);
@@ -3894,7 +3885,7 @@ fn route(
                     );
                 }
             }
-            Reply::Json(HTTP_OK, body)
+            Reply::Json(STATUS_OK, body)
         }
         (Method::Post, ["sessions"]) => {
             let mut r =
@@ -3910,7 +3901,7 @@ fn route(
         }
         (Method::Get, ["sessions", "commands"]) => match qs("cwd") {
             None => err(
-                HTTP_BAD_REQUEST,
+                STATUS_BAD_REQUEST,
                 crate::models::constants::slash_commands::CWD_REQUIRED,
             ),
             Some(cwd) => {
@@ -3932,7 +3923,7 @@ fn route(
                 };
                 let items = crate::slash_commands::collect(&[], &sources);
                 Reply::Json(
-                    HTTP_OK,
+                    STATUS_OK,
                     serde_json::to_value(crate::models::slash_command_list::SlashCommandList {
                         items,
                     })?,
@@ -3940,18 +3931,18 @@ fn route(
             }
         },
         (Method::Get, ["sessions", id]) => match app.sessions.get(id) {
-            Some(s) => Reply::Json(HTTP_OK, json!(s)),
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(s) => Reply::Json(STATUS_OK, json!(s)),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         },
         (Method::Get, ["sessions", id, "events"]) => {
             if app.sessions.get(id).is_none() {
-                err(HTTP_NOT_FOUND, SESSION_NOT_FOUND)
+                err(STATUS_NOT_FOUND, SESSION_NOT_FOUND)
             } else {
-                Reply::Json(HTTP_OK, json!(app.sessions.events(id)))
+                Reply::Json(STATUS_OK, json!(app.sessions.events(id)))
             }
         }
         (Method::Get, ["sessions", id, "commands"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let registered_servers = app
                     .sessions
@@ -3975,7 +3966,7 @@ fn route(
                     rec.provider.as_deref(),
                 );
                 Reply::Json(
-                    HTTP_OK,
+                    STATUS_OK,
                     serde_json::to_value(crate::models::slash_command_list::SlashCommandList {
                         items,
                     })?,
@@ -3984,16 +3975,16 @@ fn route(
         },
         (Method::Get, ["sessions", id, "stream"]) => {
             if app.sessions.get(id).is_none() {
-                err(HTTP_NOT_FOUND, SESSION_NOT_FOUND)
+                err(STATUS_NOT_FOUND, SESSION_NOT_FOUND)
             } else {
                 Reply::Stream(Box::new(session_stream(app, id)))
             }
         }
         (Method::Post, ["sessions", id, "resume"]) => resume(app, id, &body),
         (Method::Post, ["sessions", id, "mode"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) if rec.is_automatic() && rec.status.is_live() => {
-                err(HTTP_CONFLICT, ckpt::RELAUNCH_BREAKS_RUN)
+                err(STATUS_CONFLICT, ckpt::RELAUNCH_BREAKS_RUN)
             }
             Some(rec) => {
                 let req: crate::models::set_mode_request::SetModeRequest =
@@ -4003,7 +3994,7 @@ fn route(
                     "build" => aidp_agents::PermissionMode::AcceptEdits,
                     other => match aidp_agents::PermissionMode::parse(other) {
                         Some(mode) => mode,
-                        None => return Ok(err(HTTP_BAD_REQUEST, ckpt::MODE_EXPECTED)),
+                        None => return Ok(err(STATUS_BAD_REQUEST, ckpt::MODE_EXPECTED)),
                     },
                 };
                 let runner = crate::provider_settings::current_view(app)
@@ -4016,12 +4007,12 @@ fn route(
                 if target == aidp_agents::PermissionMode::Plan
                     && !crate::launch_defaults::supports_plan(runner)
                 {
-                    return Ok(err(HTTP_CONFLICT, ckpt::MODE_PLAN_UNAVAILABLE));
+                    return Ok(err(STATUS_CONFLICT, ckpt::MODE_PLAN_UNAVAILABLE));
                 }
                 let custom_prompt = req.prompt.filter(|p| !p.trim().is_empty());
                 if rec.permission_mode == target.as_wire_str() && custom_prompt.is_none() {
                     return Ok(Reply::Json(
-                        HTTP_OK,
+                        STATUS_OK,
                         serde_json::to_value(aidp_api_types::SetModeResponse {
                             session_id: id.to_string(),
                             permission_mode: rec.permission_mode,
@@ -4031,14 +4022,14 @@ fn route(
                     ));
                 }
                 if rec.session_id_for_resume().is_none() {
-                    return Ok(err(HTTP_CONFLICT, ckpt::MODE_NO_RESUME_ID));
+                    return Ok(err(STATUS_CONFLICT, ckpt::MODE_NO_RESUME_ID));
                 }
                 if rec.status.is_live() {
                     if let Err(error) = app.sessions.cancel(id) {
                         return Ok(api_err(error));
                     }
                     if !wait_until_stopped(app, id) {
-                        return Ok(err(HTTP_CONFLICT, ckpt::MODE_STOP_TIMEOUT));
+                        return Ok(err(STATUS_CONFLICT, ckpt::MODE_STOP_TIMEOUT));
                     }
                 }
                 let prompt = custom_prompt.unwrap_or_else(|| {
@@ -4072,7 +4063,7 @@ fn route(
                 };
                 match app.sessions.start(start_req) {
                     Ok(launched) => Reply::Json(
-                        HTTP_OK,
+                        STATUS_OK,
                         serde_json::to_value(aidp_api_types::SetModeResponse {
                             session_id: launched.id().to_string(),
                             permission_mode: target.as_wire_str().to_string(),
@@ -4092,9 +4083,9 @@ fn route(
             }
         },
         (Method::Post, ["sessions", id, "model"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) if rec.is_automatic() && rec.status.is_live() => {
-                err(HTTP_CONFLICT, ckpt::RELAUNCH_BREAKS_RUN)
+                err(STATUS_CONFLICT, ckpt::RELAUNCH_BREAKS_RUN)
             }
             Some(rec) => {
                 let pick = |name: &str| {
@@ -4106,7 +4097,7 @@ fn route(
                 };
                 let (model, effort) = (pick("model"), pick("effort"));
                 if model.is_none() && effort.is_none() {
-                    return Ok(err(HTTP_BAD_REQUEST, "model or effort required"));
+                    return Ok(err(STATUS_BAD_REQUEST, "model or effort required"));
                 }
                 if let Err(error) = app.sessions.set_model(id, model, effort) {
                     return Ok(api_err(error));
@@ -4119,7 +4110,7 @@ fn route(
                         return Ok(api_err(error));
                     }
                     if !wait_until_stopped(app, id) {
-                        return Ok(err(HTTP_CONFLICT, ckpt::MODE_STOP_TIMEOUT));
+                        return Ok(err(STATUS_CONFLICT, ckpt::MODE_STOP_TIMEOUT));
                     }
                     let start_req = StartRequest {
                         project_id: rec.project_id.clone(),
@@ -4150,7 +4141,7 @@ fn route(
                     switched = true;
                 }
                 Reply::Json(
-                    HTTP_OK,
+                    STATUS_OK,
                     json!({ "sessionId": new_id, "model": rec.model, "effort": rec.effort, "restarted": switched }),
                 )
             }
@@ -4159,25 +4150,25 @@ fn route(
             let name = body["filename"].as_str().unwrap_or_default();
             let data = body["dataBase64"].as_str().unwrap_or_default();
             if name.trim().is_empty() || data.is_empty() {
-                return Ok(err(HTTP_BAD_REQUEST, "filename and dataBase64 required"));
+                return Ok(err(STATUS_BAD_REQUEST, "filename and dataBase64 required"));
             }
             match app.sessions.save_upload(id, name, data) {
-                Ok(path) => Reply::Json(HTTP_OK, json!({ "path": path.to_string_lossy() })),
-                Err(error) => err(HTTP_BAD_REQUEST, error.to_string()),
+                Ok(path) => Reply::Json(STATUS_OK, json!({ "path": path.to_string_lossy() })),
+                Err(error) => err(STATUS_BAD_REQUEST, error.to_string()),
             }
         }
         (Method::Get, ["sessions", id, "subagent-transcript"]) => {
             if app.sessions.get(id).is_none() {
-                err(HTTP_NOT_FOUND, SESSION_NOT_FOUND)
+                err(STATUS_NOT_FOUND, SESSION_NOT_FOUND)
             } else {
                 match crate::builtin_providers::hermes_transcript(&qs("path").unwrap_or_default()) {
-                    Some(text) => Reply::Json(HTTP_OK, json!({ "text": text })),
-                    None => err(HTTP_NOT_FOUND, "transcript not found"),
+                    Some(text) => Reply::Json(STATUS_OK, json!({ "text": text })),
+                    None => err(STATUS_NOT_FOUND, "transcript not found"),
                 }
             }
         }
         (Method::Post, ["sessions", id, "fork"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let req: crate::models::fork_session_request::ForkSessionRequest =
                     serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
@@ -4186,13 +4177,13 @@ fn route(
                     .provider_capabilities(rec.provider.as_deref())
                     .is_some_and(|c| c.fork);
                 if !supports_fork {
-                    return Ok(err(HTTP_CONFLICT, ckpt::FORK_UNAVAILABLE));
+                    return Ok(err(STATUS_CONFLICT, ckpt::FORK_UNAVAILABLE));
                 }
                 if rec.session_id_for_resume().is_none() {
-                    return Ok(err(HTTP_CONFLICT, ckpt::FORK_NO_RESUME_ID));
+                    return Ok(err(STATUS_CONFLICT, ckpt::FORK_NO_RESUME_ID));
                 }
                 if rec.status.is_live() || live_sharing_cwd(app, id, &rec.cwd) {
-                    return Ok(err(HTTP_CONFLICT, ckpt::BLOCKED_FORK_LIVE_SOURCE));
+                    return Ok(err(STATUS_CONFLICT, ckpt::BLOCKED_FORK_LIVE_SOURCE));
                 }
                 let prompt = req
                     .prompt
@@ -4227,7 +4218,7 @@ fn route(
                 };
                 match app.sessions.start(start_req) {
                     Ok(launched) => Reply::Json(
-                        HTTP_OK,
+                        STATUS_OK,
                         serde_json::to_value(aidp_api_types::ForkSessionResponse {
                             id: launched.id().to_string(),
                             status: launched.status().to_string(),
@@ -4241,7 +4232,7 @@ fn route(
             }
         },
         (Method::Get, ["sessions", id, "checkpoints"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
                 let (is_worktree, root) = crate::changes::worktree_info(cwd);
@@ -4264,7 +4255,7 @@ fn route(
                 let provider_supports_conversation_rewind = can_fork;
                 let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
                 Reply::Json(
-                    HTTP_OK,
+                    STATUS_OK,
                     serde_json::to_value(aidp_api_types::SessionCheckpointsResponse {
                         can_rewind: guard.is_ok(),
                         blocked_reason: guard.err().map(str::to_string),
@@ -4277,7 +4268,7 @@ fn route(
             }
         },
         (Method::Post, ["sessions", id, "rewind"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let req: crate::models::rewind_request::RewindRequest =
                     serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
@@ -4288,14 +4279,14 @@ fn route(
                     is_worktree,
                     rec.status.is_live(),
                 ) {
-                    return Ok(err(HTTP_CONFLICT, reason));
+                    return Ok(err(STATUS_CONFLICT, reason));
                 }
                 if live_sharing_cwd(app, id, &rec.cwd) {
-                    return Ok(err(HTTP_CONFLICT, ckpt::BLOCKED_SHARED_CWD));
+                    return Ok(err(STATUS_CONFLICT, ckpt::BLOCKED_SHARED_CWD));
                 }
                 let checkpoints = crate::session_checkpoints::list_checkpoints(cwd, id);
                 let Some(ckpt_found) = checkpoints.into_iter().find(|c| c.turn == req.turn) else {
-                    return Ok(err(HTTP_NOT_FOUND, ckpt::CHECKPOINT_NOT_FOUND));
+                    return Ok(err(STATUS_NOT_FOUND, ckpt::CHECKPOINT_NOT_FOUND));
                 };
                 if let Err(error) = crate::session_checkpoints::create_checkpoint(
                     cwd,
@@ -4361,7 +4352,7 @@ fn route(
                     }
                 };
                 Reply::Json(
-                    HTTP_OK,
+                    STATUS_OK,
                     serde_json::to_value(aidp_api_types::RewindResponse {
                         ok: true,
                         turn: req.turn,
@@ -4374,22 +4365,22 @@ fn route(
             }
         },
         (Method::Patch, ["sessions", id]) => match app.sessions.patch(id, &body) {
-            Some(s) => Reply::Json(HTTP_OK, json!(s)),
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(s) => Reply::Json(STATUS_OK, json!(s)),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         },
         (Method::Get, ["sessions", id, "export.md"]) => match app.sessions.export_markdown(id) {
-            Some(md) => Reply::Text(HTTP_OK, md, CONTENT_TYPE_MARKDOWN),
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(md) => Reply::Text(STATUS_OK, md, CONTENT_TYPE_MARKDOWN),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         },
         (Method::Get, ["sessions", id, "changes"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
                 if let Some(f) = qs(QUERY_FILE) {
                     let base = rec.start_sha.as_deref().unwrap_or("");
                     match crate::changes::file_diff(cwd, base, &f) {
-                        Some(diff) => Reply::Text(HTTP_OK, diff, CONTENT_TYPE_TEXT),
-                        None => err(HTTP_NOT_FOUND, NO_DIFF_MESSAGE),
+                        Some(diff) => Reply::Text(STATUS_OK, diff, CONTENT_TYPE_TEXT),
+                        None => err(STATUS_NOT_FOUND, NO_DIFF_MESSAGE),
                     }
                 } else {
                     let want_pr = match qs(QUERY_PR) {
@@ -4403,30 +4394,30 @@ fn route(
                         rec.start_sha.as_deref(),
                         want_pr,
                     );
-                    Reply::Json(HTTP_OK, body)
+                    Reply::Json(STATUS_OK, body)
                 }
             }
         },
         (Method::Get, ["sessions", id, "diff"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
                 let scope =
                     qs(crate::models::constants::session_git_ops::QUERY_SCOPE).unwrap_or_default();
                 let diff = crate::changes::build_scoped_diff(cwd, rec.start_sha.as_deref(), &scope);
-                Reply::Json(HTTP_OK, serde_json::to_value(diff)?)
+                Reply::Json(STATUS_OK, serde_json::to_value(diff)?)
             }
         },
         (Method::Post, ["sessions", id, "git", op @ ("stage" | "unstage" | "revert")]) => match app
             .sessions
             .get(id)
         {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 match serde_json::from_value::<crate::models::git_path_request::GitPathRequest>(
                     body,
                 ) {
-                    Err(error) => err(HTTP_BAD_REQUEST, format!("invalid body: {error}")),
+                    Err(error) => err(STATUS_BAD_REQUEST, format!("invalid body: {error}")),
                     Ok(request) => {
                         let cwd = std::path::Path::new(&rec.cwd);
                         let done = match *op {
@@ -4436,42 +4427,42 @@ fn route(
                         };
                         match done {
                             Ok(()) => ok(),
-                            Err(message) => err(HTTP_BAD_REQUEST, message),
+                            Err(message) => err(STATUS_BAD_REQUEST, message),
                         }
                     }
                 }
             }
         },
         (Method::Post, ["sessions", id, "git", "commit"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 match serde_json::from_value::<crate::models::git_commit_request::GitCommitRequest>(
                     body,
                 ) {
-                    Err(error) => err(HTTP_BAD_REQUEST, format!("invalid body: {error}")),
+                    Err(error) => err(STATUS_BAD_REQUEST, format!("invalid body: {error}")),
                     Ok(request) => match crate::session_git_ops::commit_staged(
                         std::path::Path::new(&rec.cwd),
                         &request.message,
                     ) {
                         Ok(summary) => Reply::Json(
-                            HTTP_OK,
+                            STATUS_OK,
                             serde_json::to_value(
                                 crate::models::git_commit_response::GitCommitResponse { summary },
                             )?,
                         ),
-                        Err(message) => err(HTTP_BAD_REQUEST, message),
+                        Err(message) => err(STATUS_BAD_REQUEST, message),
                     },
                 }
             }
         },
         (Method::Get, ["sessions", id, "activity"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) if !rec.status.is_live() => Reply::Json(
-                HTTP_OK,
+                STATUS_OK,
                 serde_json::to_value(aidp_api_types::SessionActivity::default())?,
             ),
             Some(_) => Reply::Json(
-                HTTP_OK,
+                STATUS_OK,
                 serde_json::to_value(crate::session_activity::activity_from_events(
                     &app.sessions.events(id),
                 ))?,
@@ -4490,7 +4481,7 @@ fn route(
                     .ok_or(SESSION_NOT_FOUND)
             };
             match root {
-                Err(message) => err(HTTP_NOT_FOUND, message),
+                Err(message) => err(STATUS_NOT_FOUND, message),
                 Ok(root) => {
                     let limit = qn(
                         crate::models::constants::session_files::QUERY_LIMIT,
@@ -4502,12 +4493,12 @@ fn route(
                         filter.as_deref(),
                         limit,
                     );
-                    Reply::Json(HTTP_OK, serde_json::to_value(list)?)
+                    Reply::Json(STATUS_OK, serde_json::to_value(list)?)
                 }
             }
         }
         (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let download = qs(crate::models::constants::session_media::QUERY_DOWNLOAD)
                     .is_some_and(|flag| {
@@ -4526,18 +4517,18 @@ fn route(
             }
         },
         (Method::Get, ["sessions", id, "files", "text"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let roots = session_file_roots(app, id, &rec.cwd, true);
                 match crate::session_text_files::read_text(&qs("path").unwrap_or_default(), &roots)
                 {
-                    Ok(text) => Reply::Text(HTTP_OK, text, CONTENT_TYPE_TEXT),
+                    Ok(text) => Reply::Text(STATUS_OK, text, CONTENT_TYPE_TEXT),
                     Err(refusal) => refusal_reply(refusal),
                 }
             }
         },
         (Method::Get, ["sessions", id, "elements"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let attachments =
                     crate::session_elements::attachments_in(&app.sessions.uploads_dir(id));
@@ -4546,52 +4537,50 @@ fn route(
                     &rec.cwd,
                     attachments,
                 );
-                Reply::Json(HTTP_OK, serde_json::to_value(elements)?)
+                Reply::Json(STATUS_OK, serde_json::to_value(elements)?)
             }
         },
         (Method::Get, ["hermes", "cron"]) => Reply::Json(
-            HTTP_OK,
+            STATUS_OK,
             serde_json::to_value(crate::hermes_cron::list_jobs())?,
         ),
         (Method::Put, ["hermes", "cron", id]) => {
             use crate::models::constants::hermes_cron::*;
             use crate::models::enums::hermes_cron_error::HermesCronError;
             match body.get(ENABLED_BODY_KEY).and_then(Value::as_bool) {
-                None => err(HTTP_BAD_REQUEST, ENABLED_REQUIRED_MESSAGE),
+                None => err(STATUS_BAD_REQUEST, ENABLED_REQUIRED_MESSAGE),
                 Some(enabled) => match crate::hermes_cron::set_enabled(id, enabled) {
-                    Ok(job) => Reply::Json(HTTP_OK, serde_json::to_value(job)?),
-                    Err(HermesCronError::InvalidId) => err(HTTP_BAD_REQUEST, INVALID_ID_MESSAGE),
-                    Err(HermesCronError::NotFound) => err(HTTP_NOT_FOUND, JOB_NOT_FOUND_MESSAGE),
-                    Err(HermesCronError::Unavailable(message)) => {
-                        err(HTTP_SERVICE_UNAVAILABLE, message)
-                    }
-                    Err(HermesCronError::TimedOut) => err(HTTP_GATEWAY_TIMEOUT, TIMEOUT_MESSAGE),
-                    Err(HermesCronError::Failed(message)) => err(HTTP_BAD_GATEWAY, message),
+                    Ok(job) => Reply::Json(STATUS_OK, serde_json::to_value(job)?),
+                    Err(HermesCronError::InvalidId) => err(STATUS_BAD_REQUEST, INVALID_ID_MESSAGE),
+                    Err(HermesCronError::NotFound) => err(STATUS_NOT_FOUND, JOB_NOT_FOUND_MESSAGE),
+                    Err(HermesCronError::Unavailable(message)) => err(STATUS_UNAVAILABLE, message),
+                    Err(HermesCronError::TimedOut) => err(STATUS_GATEWAY_TIMEOUT, TIMEOUT_MESSAGE),
+                    Err(HermesCronError::Failed(message)) => err(STATUS_BAD_GATEWAY, message),
                 },
             }
         }
         (Method::Get, ["sessions", id, "pr"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
                 let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
                 let Some(branch) = crate::changes::current_branch(cwd)
                     .filter(|branch| !crate::prs::is_detached_head(branch))
                 else {
-                    return Ok(Reply::Json(HTTP_OK, Value::Null));
+                    return Ok(Reply::Json(STATUS_OK, Value::Null));
                 };
                 match crate::prs::handle_branch_pr_cached(&app.pr_status, cwd, &branch, refresh) {
                     Ok(Some(status)) => Reply::Json(
-                        HTTP_OK,
+                        STATUS_OK,
                         serde_json::to_value(crate::prs::session_pr_from_status(&branch, &status))?,
                     ),
-                    Ok(None) => Reply::Json(HTTP_OK, Value::Null),
+                    Ok(None) => Reply::Json(STATUS_OK, Value::Null),
                     Err(error) => Reply::Json(error.status(), error.body()),
                 }
             }
         },
         (Method::Get, ["sessions", id, "git"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
                 let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
                 let git = crate::prs::session_git(
@@ -4599,19 +4588,19 @@ fn route(
                     std::path::Path::new(&rec.cwd),
                     refresh,
                 );
-                Reply::Json(HTTP_OK, serde_json::to_value(git)?)
+                Reply::Json(STATUS_OK, serde_json::to_value(git)?)
             }
         },
         (Method::Get, ["ui-prefs"]) => {
             match aidp_state::StateDb::shared(&aidp_state::db_path(&app.state_dir))
                 .and_then(|database| aidp_state::ui_prefs::all(&database))
             {
-                Ok(prefs) => Reply::Json(HTTP_OK, json!(prefs)),
-                Err(error) => err(HTTP_INTERNAL_ERROR, format!("{error:#}")),
+                Ok(prefs) => Reply::Json(STATUS_OK, json!(prefs)),
+                Err(error) => err(STATUS_INTERNAL, format!("{error:#}")),
             }
         }
         (Method::Patch, ["ui-prefs"]) => match body.as_object() {
-            None => err(HTTP_BAD_REQUEST, "ui-prefs body must be a JSON object"),
+            None => err(STATUS_BAD_REQUEST, "ui-prefs body must be a JSON object"),
             Some(changes) => {
                 match aidp_state::StateDb::shared(&aidp_state::db_path(&app.state_dir)).and_then(
                     |database| {
@@ -4619,8 +4608,8 @@ fn route(
                         aidp_state::ui_prefs::all(&database)
                     },
                 ) {
-                    Ok(prefs) => Reply::Json(HTTP_OK, json!(prefs)),
-                    Err(error) => err(HTTP_INTERNAL_ERROR, format!("{error:#}")),
+                    Ok(prefs) => Reply::Json(STATUS_OK, json!(prefs)),
+                    Err(error) => err(STATUS_INTERNAL, format!("{error:#}")),
                 }
             }
         },
@@ -4628,29 +4617,29 @@ fn route(
             if app.sessions.delete(id) {
                 ok()
             } else {
-                err(HTTP_NOT_FOUND, SESSION_NOT_FOUND)
+                err(STATUS_NOT_FOUND, SESSION_NOT_FOUND)
             }
         }
         (Method::Get, ["sessions", id, "run"]) => match app.sessions.get(id) {
-            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => match crate::runs::for_session_with_run_id(
                 &rec.id,
                 &rec.cwd,
                 &rec.started_at,
                 rec.workflow_run_id.as_deref(),
             ) {
-                Some(payload) => Reply::Json(HTTP_OK, payload),
-                None => err(HTTP_NOT_FOUND, NO_RUN_LINKED_MESSAGE),
+                Some(payload) => Reply::Json(STATUS_OK, payload),
+                None => err(STATUS_NOT_FOUND, NO_RUN_LINKED_MESSAGE),
             },
         },
 
-        (Method::Get, ["automations"]) => Reply::Json(HTTP_OK, json!(app.automations.list())),
+        (Method::Get, ["automations"]) => Reply::Json(STATUS_OK, json!(app.automations.list())),
         (Method::Post, ["automations"]) => match app.automations.upsert(body) {
-            Ok(a) => Reply::Json(HTTP_OK, json!(a)),
+            Ok(a) => Reply::Json(STATUS_OK, json!(a)),
             Err(e) => api_err(e),
         },
         (Method::Put, ["automations", id]) => match app.automations.get(id) {
-            None => err(HTTP_NOT_FOUND, AUTOMATION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
             Some(cur) => {
                 let mut merged = serde_json::to_value(&cur)?;
                 if let (Some(m), Some(b)) = (merged.as_object_mut(), body.as_object()) {
@@ -4660,7 +4649,7 @@ fn route(
                 }
                 merged["id"] = json!(cur.id);
                 match app.automations.upsert(merged) {
-                    Ok(a) => Reply::Json(HTTP_OK, json!(a)),
+                    Ok(a) => Reply::Json(STATUS_OK, json!(a)),
                     Err(e) => api_err(e),
                 }
             }
@@ -4669,32 +4658,32 @@ fn route(
             if app.automations.delete(id) {
                 ok()
             } else {
-                err(HTTP_NOT_FOUND, AUTOMATION_NOT_FOUND)
+                err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND)
             }
         }
         (Method::Post, ["automations", id, "run"]) => match app.automations.get(id) {
-            None => err(HTTP_NOT_FOUND, AUTOMATION_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, AUTOMATION_NOT_FOUND),
             Some(_) => {
                 match app
                     .automations
                     .run_automation(id, ORIGIN_UI, json!({ "payload": body }))
                 {
-                    Ok(r) => Reply::Json(HTTP_OK, json!(r)),
+                    Ok(r) => Reply::Json(STATUS_OK, json!(r)),
                     Err(e) => api_err(e),
                 }
             }
         },
         (Method::Post, ["automations", id, "test"]) => {
             match app.automations.test_automation(id, body) {
-                Ok(v) => Reply::Json(HTTP_OK, v),
-                Err(e) => err(HTTP_NOT_FOUND, e),
+                Ok(v) => Reply::Json(STATUS_OK, v),
+                Err(e) => err(STATUS_NOT_FOUND, e),
             }
         }
         (Method::Get, ["automations", id, "runs"]) => {
-            Reply::Json(HTTP_OK, json!(app.automations.list_runs(Some(id), 50)))
+            Reply::Json(STATUS_OK, json!(app.automations.list_runs(Some(id), 50)))
         }
         (Method::Get, ["automation-runs"]) => Reply::Json(
-            HTTP_OK,
+            STATUS_OK,
             json!(app.automations.list_runs(None, qn(QUERY_LIMIT, 50))),
         ),
 
@@ -4712,7 +4701,7 @@ fn route(
                 ct_eq(creds.hub_sig, &expected)
             };
             if !authed {
-                return Ok(err(HTTP_UNAUTHORIZED, UNAUTHORIZED_MESSAGE));
+                return Ok(err(STATUS_UNAUTHORIZED, UNAUTHORIZED_MESSAGE));
             }
             if let Some(engine) = app.flows.as_ref() {
                 crate::flows::recovery::wake_from_webhook(engine, &body);
@@ -4731,21 +4720,21 @@ fn route(
             }
             match app.automations.handle_webhook(id, body) {
                 Ok(r) => Reply::Json(
-                    HTTP_OK,
+                    STATUS_OK,
                     json!({ "ok": true, "runId": r.id, "sessionId": r.session_id, "status": r.status }),
                 ),
                 Err(e) => api_err(e),
             }
         }
 
-        (Method::Get, ["projects"]) => Reply::Json(HTTP_OK, json!(app.projects.list())),
+        (Method::Get, ["projects"]) => Reply::Json(STATUS_OK, json!(app.projects.list())),
         (Method::Post, ["projects"]) => {
             let path = body["path"]
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow!(PATH_REQUIRED_MESSAGE))?;
-            Reply::Json(HTTP_OK, json!(app.projects.add(path)))
+            Reply::Json(STATUS_OK, json!(app.projects.add(path)))
         }
         (Method::Post, ["projects", DISCOVER_SEGMENT]) => {
             let requested: Vec<PathBuf> = body[BODY_ROOTS]
@@ -4765,7 +4754,7 @@ fn route(
             };
             let vault =
                 (!app.vault_root.as_os_str().is_empty()).then_some(app.vault_root.as_path());
-            Reply::Json(HTTP_OK, json!(app.projects.discover(&roots, vault)))
+            Reply::Json(STATUS_OK, json!(app.projects.discover(&roots, vault)))
         }
         (Method::Post, ["projects", "clone"]) => {
             let request: crate::models::clone_request::CloneRequest = serde_json::from_value(body)
@@ -4775,7 +4764,7 @@ fn route(
             let repo = request.repo.trim();
             let name = match crate::github_repos::validate_repo(repo) {
                 Ok(name) => name,
-                Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
+                Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
             };
             let config = crate::provider_config_file::config_file()
                 .and_then(|file| crate::provider_config_file::load_document(&file).ok())
@@ -4783,22 +4772,22 @@ fn route(
             let roots = crate::github_repos::clone_roots(&config, app.projects.parent_roots());
             let plan = match crate::github_repos::plan_clone(&roots, name) {
                 Ok(plan) => plan,
-                Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
+                Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
             };
             if !plan.already_cloned {
                 crate::github_repos::clone_repo(repo, &plan.dest)?;
             }
             Reply::Json(
-                HTTP_OK,
+                STATUS_OK,
                 json!(app.projects.add(&plan.dest.to_string_lossy())),
             )
         }
         (Method::Get, ["github", "repos"]) => Reply::Json(
-            HTTP_OK,
+            STATUS_OK,
             json!(crate::github_repos::list_repos(&app.projects.list())?),
         ),
         (Method::Get, ["remote-sessions"]) => {
-            Reply::Json(HTTP_OK, json!(app.remote_sessions.list()))
+            Reply::Json(STATUS_OK, json!(app.remote_sessions.list()))
         }
         (Method::Post, ["remote-sessions"]) => {
             let request: crate::models::remote_session_request::RemoteSessionRequest =
@@ -4808,7 +4797,7 @@ fn route(
                 app.sessions.default_provider(),
             ) {
                 (Some(project), Ok(provider)) => Reply::Json(
-                    HTTP_OK,
+                    STATUS_OK,
                     json!(app
                         .remote_sessions
                         .start(&provider, &project, request.name.as_deref())),
@@ -4817,7 +4806,7 @@ fn route(
                     status: ApiStatus::Config,
                     message: error.to_string(),
                 }),
-                (None, _) => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
+                (None, _) => err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND),
             }
         }
         (Method::Delete, ["remote-sessions", id]) => {
@@ -4825,7 +4814,7 @@ fn route(
                 ok()
             } else {
                 err(
-                    HTTP_NOT_FOUND,
+                    STATUS_NOT_FOUND,
                     crate::models::constants::remote_sessions::REMOTE_SESSION_NOT_FOUND,
                 )
             }
@@ -4840,15 +4829,15 @@ fn route(
                 .iter()
                 .find(|provider| provider.id() == *id)
             {
-                Some(provider) => Reply::Json(HTTP_OK, json!({ "models": provider.models() })),
+                Some(provider) => Reply::Json(STATUS_OK, json!({ "models": provider.models() })),
                 None => err(
-                    HTTP_NOT_FOUND,
+                    STATUS_NOT_FOUND,
                     crate::models::constants::provider_models::PROVIDER_NOT_FOUND,
                 ),
             }
         }
         (Method::Get, ["terminals"]) => {
-            Reply::Json(HTTP_OK, json!({ "items": app.terminals.list() }))
+            Reply::Json(STATUS_OK, json!({ "items": app.terminals.list() }))
         }
         (Method::Post, ["terminals"]) => {
             let mut req: crate::terminals::StartTerminalRequest = serde_json::from_value(body)?;
@@ -4866,11 +4855,11 @@ fn route(
                     tracing::warn!(%error, "terminal session ownership not recorded");
                 }
             }
-            Reply::Json(HTTP_OK, json!(info))
+            Reply::Json(STATUS_OK, json!(info))
         }
         (Method::Get, ["terminals", id, "stream"]) => {
             if app.terminals.get(id).is_none() {
-                err(HTTP_NOT_FOUND, "terminal not found")
+                err(STATUS_NOT_FOUND, "terminal not found")
             } else {
                 Reply::Stream(Box::new(terminal_stream(app, id)))
             }
@@ -4885,7 +4874,7 @@ fn route(
             };
             match app.terminals.write_input(id, &bytes) {
                 Ok(()) => ok(),
-                Err(msg) => err(HTTP_NOT_FOUND, msg),
+                Err(msg) => err(STATUS_NOT_FOUND, msg),
             }
         }
         (Method::Post, ["terminals", id, "resize"]) => {
@@ -4893,20 +4882,20 @@ fn route(
             let rows = body["rows"].as_u64().unwrap_or(30) as u16;
             match app.terminals.resize(id, cols, rows) {
                 Ok(()) => ok(),
-                Err(msg) => err(HTTP_NOT_FOUND, msg),
+                Err(msg) => err(STATUS_NOT_FOUND, msg),
             }
         }
         (Method::Delete, ["terminals", id]) => {
             if app.terminals.close(id) {
                 ok()
             } else {
-                err(HTTP_NOT_FOUND, "terminal not found")
+                err(STATUS_NOT_FOUND, "terminal not found")
             }
         }
         (Method::Post, ["projects", "import"]) => {
             let list: Vec<Project> =
                 serde_json::from_value(body["projects"].clone()).unwrap_or_default();
-            Reply::Json(HTTP_OK, json!({ "imported": app.projects.import(list) }))
+            Reply::Json(STATUS_OK, json!({ "imported": app.projects.import(list) }))
         }
         (
             Method::Get,
@@ -4914,10 +4903,10 @@ fn route(
         ) => list_all_claude_sessions(&app.sessions, &app.vault_root, &app.state_dir),
         (Method::Get, ["provider-sessions", provider, id, "history"]) => {
             let Some(cwd) = qs("cwd").filter(|cwd| Path::new(cwd).is_absolute()) else {
-                return Ok(err(HTTP_BAD_REQUEST, "cwd must be an absolute path"));
+                return Ok(err(STATUS_BAD_REQUEST, "cwd must be an absolute path"));
             };
             if !cwd_in_registered_project(&app.projects.list(), &cwd) {
-                return Ok(err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND));
+                return Ok(err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND));
             }
             let found = app
                 .sessions
@@ -4925,17 +4914,17 @@ fn route(
                 .into_iter()
                 .find(|candidate| candidate.id() == *provider);
             match found.map(|found| found.session_history(&cwd, id)) {
-                None => err(HTTP_NOT_FOUND, "provider not found"),
-                Some(Ok(events)) => Reply::Json(HTTP_OK, json!({ "events": events })),
+                None => err(STATUS_NOT_FOUND, "provider not found"),
+                Some(Ok(events)) => Reply::Json(STATUS_OK, json!({ "events": events })),
                 Some(Err(aidp_agents::AgentError::NotFound(message))) => {
-                    err(HTTP_NOT_FOUND, message)
+                    err(STATUS_NOT_FOUND, message)
                 }
                 Some(Err(e)) => api_err(anyhow::Error::from(e)),
             }
         }
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
-            Some(p) => Reply::Json(HTTP_OK, json!(p)),
-            None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
+            Some(p) => Reply::Json(STATUS_OK, json!(p)),
+            None => err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND),
         },
         (
             Method::Get,
@@ -4948,53 +4937,53 @@ fn route(
                 &app.vault_root,
                 &app.state_dir,
             ),
-            None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
+            None => err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND),
         },
         (Method::Put | Method::Patch, ["projects", id]) => {
             let new_path = body.get(BODY_PATH);
             if new_path.is_some_and(|value| !value.is_string()) {
-                return Ok(err(HTTP_BAD_REQUEST, PATH_NOT_STRING));
+                return Ok(err(STATUS_BAD_REQUEST, PATH_NOT_STRING));
             }
             let checkout = body.get(BODY_TEST_CHECKOUT);
             if checkout.is_some_and(|value| !value.is_null() && !value.is_string()) {
-                return Ok(err(HTTP_BAD_REQUEST, TEST_CHECKOUT_NOT_STRING));
+                return Ok(err(STATUS_BAD_REQUEST, TEST_CHECKOUT_NOT_STRING));
             }
             let mut updated = app.projects.get(id);
             if let Some(path) = new_path.and_then(Value::as_str) {
                 match app.projects.set_path(id, path) {
                     Ok(project) => updated = project,
-                    Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
+                    Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
                 }
             }
             if let Some(value) = checkout {
                 match app.projects.set_test_checkout(id, value.as_str()) {
                     Ok(project) => updated = project,
-                    Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
+                    Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
                 }
             }
             match updated {
-                Some(project) => Reply::Json(HTTP_OK, json!(project)),
-                None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
+                Some(project) => Reply::Json(STATUS_OK, json!(project)),
+                None => err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND),
             }
         }
         (Method::Delete, ["projects", id]) => {
             if app.projects.remove(id) {
                 ok()
             } else {
-                err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND)
+                err(STATUS_NOT_FOUND, PROJECT_NOT_FOUND)
             }
         }
 
-        (Method::Get, ["presets"]) => Reply::Json(HTTP_OK, json!(app.presets.list())),
+        (Method::Get, ["presets"]) => Reply::Json(STATUS_OK, json!(app.presets.list())),
         (Method::Post, ["presets"]) => match app.presets.upsert(body) {
-            Ok(p) => Reply::Json(HTTP_OK, json!(p)),
+            Ok(p) => Reply::Json(STATUS_OK, json!(p)),
             Err(e) => api_err(e),
         },
         (Method::Delete, ["presets", id]) => {
             if app.presets.remove(id) {
                 ok()
             } else {
-                err(HTTP_NOT_FOUND, PRESET_NOT_FOUND)
+                err(STATUS_NOT_FOUND, PRESET_NOT_FOUND)
             }
         }
         (Method::Post, ["presets", id, "start"]) => match app.presets.start(&app.launcher, id) {
@@ -5019,16 +5008,16 @@ fn route(
                     &group_by,
                     &app.vault_root,
                 );
-                return Ok(Reply::Json(HTTP_OK, json!(report)));
+                return Ok(Reply::Json(STATUS_OK, json!(report)));
             }
             match crate::usage::aggregate(&all, from.as_deref(), to.as_deref(), &group_by) {
-                Ok(r) => Reply::Json(HTTP_OK, json!(r)),
+                Ok(r) => Reply::Json(STATUS_OK, json!(r)),
                 Err(e) => api_err(e),
             }
         }
         (Method::Get, ["pixellab", "balance"]) => {
             let reply = crate::pixellab_usage::balance_report(&app.vault_root);
-            Reply::Json(HTTP_OK, reply)
+            Reply::Json(STATUS_OK, reply)
         }
         (Method::Get, ["cost", "anomalies"]) => {
             let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
@@ -5039,7 +5028,7 @@ fn route(
                 ..Default::default()
             });
             let report = crate::cost_routes::anomaly_report(&all, from.as_deref(), to.as_deref());
-            Reply::Json(HTTP_OK, json!(report))
+            Reply::Json(STATUS_OK, json!(report))
         }
         (Method::Get, ["tickets", crate::routes::TICKET_COSTS_SEGMENT]) => {
             let keys: Option<Vec<String>> = qs(QUERY_KEYS).map(|raw| {
@@ -5056,7 +5045,7 @@ fn route(
             });
             let report =
                 crate::cost_routes::ticket_costs_report(&all, &app.vault_root, keys.as_deref());
-            Reply::Json(HTTP_OK, json!(report))
+            Reply::Json(STATUS_OK, json!(report))
         }
         (Method::Get, ["tickets", key, crate::routes::TICKET_COST_SEGMENT]) => {
             let all = app.sessions.ticket_window_records(key);
@@ -5067,8 +5056,8 @@ fn route(
                 &app.vault_root,
                 rate_limit.as_ref(),
             ) {
-                Some(report) => Reply::Json(HTTP_OK, json!(report)),
-                None => err(HTTP_NOT_FOUND, TICKET_COST_NOT_FOUND),
+                Some(report) => Reply::Json(STATUS_OK, json!(report)),
+                None => err(STATUS_NOT_FOUND, TICKET_COST_NOT_FOUND),
             }
         }
         (
@@ -5080,7 +5069,7 @@ fn route(
                 ..Default::default()
             });
             Reply::Json(
-                HTTP_OK,
+                STATUS_OK,
                 json!(crate::issue_cost::issue_cost_report(
                     &app.vault_root,
                     key,
@@ -5092,19 +5081,19 @@ fn route(
             let config = match aidp_util::paths::home_dir() {
                 Some(home) => match aidp_agents::ProvidersConfig::load(&home) {
                     Ok(config) => config,
-                    Err(error) => return Ok(err(HTTP_INTERNAL_ERROR, error)),
+                    Err(error) => return Ok(err(STATUS_INTERNAL, error)),
                 },
                 None => Default::default(),
             };
             let providers = crate::provider_quotas::provider_quotas(&config);
             let subscriptions = crate::subscription_quotas::subscription_quotas(&providers);
             Reply::Json(
-                HTTP_OK,
+                STATUS_OK,
                 json!({ "providers": providers, "subscriptions": subscriptions }),
             )
         }
         (Method::Get, ["usage", "rate-limit"]) => Reply::Json(
-            HTTP_OK,
+            STATUS_OK,
             json!(app.sessions.rate_limit_history(qn(QUERY_LIMIT, 200))),
         ),
 
@@ -5147,7 +5136,7 @@ fn route(
             let mut views = json!(views);
             crate::ticket_links::attach_list(&store, &tickets, &mut views);
             crate::ticket_flow_summary::attach_list(app.flows.as_ref(), &mut views);
-            Reply::Json(HTTP_OK, views)
+            Reply::Json(STATUS_OK, views)
         }
         (Method::Post, ["tickets", "sync"]) => {
             let store = ticket_store_or_503!(app);
@@ -5158,12 +5147,12 @@ fn route(
                 dry_run: qs("dry_run").is_some_and(|v| v == "1" || v == "true"),
             };
             match crate::ticket_sync::handle(&store, &request) {
-                Ok(report) => Reply::Json(HTTP_OK, report),
+                Ok(report) => Reply::Json(STATUS_OK, report),
                 Err(e)
                     if e.downcast_ref::<crate::ticket_sync::SyncRefused>()
                         .is_some() =>
                 {
-                    err(HTTP_BAD_REQUEST, e)
+                    err(STATUS_BAD_REQUEST, e)
                 }
                 Err(e) => api_err(e),
             }
@@ -5171,20 +5160,20 @@ fn route(
         (Method::Post, ["tickets"]) => {
             let store = ticket_store_or_503!(app);
             match create_local_ticket(&store, &body) {
-                Ok(v) => Reply::Json(HTTP_OK, v),
+                Ok(v) => Reply::Json(STATUS_OK, v),
                 Err(e) => api_err(e),
             }
         }
         (Method::Get, ["worktrees"]) => {
             let _store = ticket_store_or_503!(app);
-            Reply::Json(HTTP_OK, cached_worktrees(app, qs(QUERY_PROJECT))?)
+            Reply::Json(STATUS_OK, cached_worktrees(app, qs(QUERY_PROJECT))?)
         }
         (Method::Get, ["git", "branches"]) => {
             let Some(path) = qs(QUERY_PATH) else {
-                return Ok(err(HTTP_BAD_REQUEST, PATH_REQUIRED_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, PATH_REQUIRED_MESSAGE));
             };
             let listing = crate::worktrees::list_branches(&OsProcessRunner, Path::new(&path));
-            Reply::Json(HTTP_OK, serde_json::to_value(&listing)?)
+            Reply::Json(STATUS_OK, serde_json::to_value(&listing)?)
         }
         (Method::Post, ["worktrees", "create"]) => {
             app.route_caches.worktrees.clear();
@@ -5203,8 +5192,8 @@ fn route(
                         &request,
                         provider.workspace_dir().as_deref(),
                     ) {
-                        Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
-                        Err(message) => err(HTTP_BAD_REQUEST, message),
+                        Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
+                        Err(message) => err(STATUS_BAD_REQUEST, message),
                     },
                 }
             }
@@ -5213,7 +5202,7 @@ fn route(
             app.route_caches.worktrees.clear();
             let store = ticket_store_or_503!(app);
             match worktree_key(body).and_then(|key| ensure_worktree(app, &store, &key)) {
-                Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
+                Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
                 Err(error) => api_err(error),
             }
         }
@@ -5221,7 +5210,7 @@ fn route(
             app.route_caches.worktrees.clear();
             let store = ticket_store_or_503!(app);
             match worktree_key(body).and_then(|key| remove_ticket_worktree(app, &store, &key)) {
-                Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
+                Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
                 Err(error) => api_err(error),
             }
         }
@@ -5229,12 +5218,12 @@ fn route(
             app.route_caches.worktrees.clear();
             let _store = ticket_store_or_503!(app);
             let sweep = app.dispatcher.sweep_worktrees();
-            Reply::Json(HTTP_OK, serde_json::to_value(&sweep)?)
+            Reply::Json(STATUS_OK, serde_json::to_value(&sweep)?)
         }
         (Method::Get, ["prs", "status"]) => {
             let number = qs(QUERY_NUMBER).and_then(|raw| raw.parse::<u64>().ok());
             let (Some(repo), Some(number)) = (qs(QUERY_REPO), number) else {
-                return Ok(err(HTTP_BAD_REQUEST, PR_PARAMS_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, PR_PARAMS_MESSAGE));
             };
             let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
             pr_reply(crate::prs::handle_status(
@@ -5247,7 +5236,7 @@ fn route(
         (Method::Get, ["prs"]) => {
             let query = match SquadPrsQuery::from_lookup(qs) {
                 Ok(query) => query,
-                Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
+                Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
             };
             if app.squad_prs.is_stale() {
                 spawn_inbox_refresh(app);
@@ -5261,18 +5250,18 @@ fn route(
         }
         (Method::Get, ["github", "asset"]) => {
             let Some(raw) = qs(QUERY_URL) else {
-                return Ok(err(HTTP_BAD_REQUEST, ASSET_URL_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, ASSET_URL_MESSAGE));
             };
             let url = match aidp_integrations::github_asset::allowed_asset_url(&raw) {
                 Ok(url) => url,
-                Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
+                Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
             };
             let url = if aidp_integrations::github_asset::is_attachment(&url) {
                 let repo = match aidp_integrations::github_asset::checked_repo(
                     qs(QUERY_REPO).as_deref(),
                 ) {
                     Ok(repo) => repo.to_string(),
-                    Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
+                    Err(message) => return Ok(err(STATUS_BAD_REQUEST, message)),
                 };
                 match aidp_integrations::github_asset::signed_attachment_url(
                     &url,
@@ -5298,7 +5287,7 @@ fn route(
         (Method::Get, ["github", "rate-limit"]) => {
             let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
             match app.github_rate_limit.get(refresh) {
-                Ok(limits) => Reply::Json(HTTP_OK, serde_json::to_value(limits)?),
+                Ok(limits) => Reply::Json(STATUS_OK, serde_json::to_value(limits)?),
                 Err(message) => err(ApiStatus::Upstream.status(), message),
             }
         }
@@ -5313,30 +5302,30 @@ fn route(
             let unread = qs(QUERY_UNREAD).as_deref() == Some(QUERY_UNREAD_ON);
             let items = app.pr_attention.list(unread);
             Reply::Json(
-                HTTP_OK,
+                STATUS_OK,
                 serde_json::to_value(AttentionListResponse { items })?,
             )
         }
         (Method::Post, ["prs", "attention", "read"]) => {
             let request: AttentionReadRequest = match serde_json::from_value(body) {
                 Ok(request) => request,
-                Err(error) => return Ok(err(HTTP_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
             };
             let has_fingerprints = request.fingerprints.as_ref().is_some_and(|f| !f.is_empty());
             if request.all != Some(true) && !has_fingerprints {
-                return Ok(err(HTTP_BAD_REQUEST, ATTENTION_READ_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, ATTENTION_READ_MESSAGE));
             }
             let response = AttentionReadResponse {
                 count: app.pr_attention.mark_read(&request),
             };
             let payload = serde_json::to_value(response)?;
             app.bus.emit(ATTENTION_READ_EVENT, payload.clone());
-            Reply::Json(HTTP_OK, payload)
+            Reply::Json(STATUS_OK, payload)
         }
         (Method::Post, ["prs", "marks"]) => {
             let request: PrMarkRequest = match serde_json::from_value(body) {
                 Ok(request) => request,
-                Err(error) => return Ok(err(HTTP_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
             };
             pr_reply(crate::squad_prs::handle_mark(
                 &app.squad_prs,
@@ -5348,17 +5337,17 @@ fn route(
         (Method::Get, ["prs", "comments", "state"]) => {
             let number = qs(QUERY_NUMBER).and_then(|raw| raw.parse::<u64>().ok());
             let (Some(repo), Some(number)) = (qs(QUERY_REPO), number) else {
-                return Ok(err(HTTP_BAD_REQUEST, PR_PARAMS_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, PR_PARAMS_MESSAGE));
             };
             match app.pr_comment_state.read(&repo, number) {
-                Ok(state) => Reply::Json(HTTP_OK, serde_json::to_value(state)?),
-                Err(error) => err(HTTP_BAD_REQUEST, error),
+                Ok(state) => Reply::Json(STATUS_OK, serde_json::to_value(state)?),
+                Err(error) => err(STATUS_BAD_REQUEST, error),
             }
         }
         (Method::Post, ["prs", "comments", "state"]) => {
             let request: CommentStateRequest = match serde_json::from_value(body) {
                 Ok(request) => request,
-                Err(error) => return Ok(err(HTTP_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
             };
             match app.pr_comment_state.set_point(
                 &request.repo,
@@ -5366,8 +5355,8 @@ fn route(
                 &request.point_id,
                 request.state,
             ) {
-                Ok(state) => Reply::Json(HTTP_OK, serde_json::to_value(state)?),
-                Err(error) => err(HTTP_BAD_REQUEST, error),
+                Ok(state) => Reply::Json(STATUS_OK, serde_json::to_value(state)?),
+                Err(error) => err(STATUS_BAD_REQUEST, error),
             }
         }
         (Method::Post, ["prs", "fix"]) => {
@@ -5375,7 +5364,7 @@ fn route(
                 match serde_json::from_value(body) {
                     Ok(request) => request,
                     Err(error) => {
-                        return Ok(err(HTTP_BAD_REQUEST, format!("invalid body: {error}")))
+                        return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}")))
                     }
                 };
             pr_reply(crate::pr_fix::handle_fix(app, request))
@@ -5447,11 +5436,11 @@ fn route(
             let store = ticket_store_or_503!(app);
             let ticket = match store.get(key) {
                 Ok((ticket, _body, _extra)) => ticket,
-                Err(e) => return Ok(err(HTTP_NOT_FOUND, e)),
+                Err(e) => return Ok(err(STATUS_NOT_FOUND, e)),
             };
             let Some(project) = app.projects.get(&ticket.service) else {
                 return Ok(err(
-                    HTTP_NOT_FOUND,
+                    STATUS_NOT_FOUND,
                     format!("{NO_PROJECT_MESSAGE_PREFIX}{}", ticket.service),
                 ));
             };
@@ -5469,9 +5458,9 @@ fn route(
             let store = ticket_store_or_503!(app);
             match store.get(key) {
                 Ok((ticket, _body, _extra)) => {
-                    Reply::Json(HTTP_OK, json!(ticket_worktree(app, &store, &ticket)))
+                    Reply::Json(STATUS_OK, json!(ticket_worktree(app, &store, &ticket)))
                 }
-                Err(e) => err(HTTP_NOT_FOUND, e),
+                Err(e) => err(STATUS_NOT_FOUND, e),
             }
         }
         (Method::Post, ["tickets", key, "terminal"]) => {
@@ -5479,23 +5468,23 @@ fn route(
             let store = ticket_store_or_503!(app);
             match store.get(key) {
                 Ok((ticket, _body, _extra)) => match ticket_terminal(app, &store, &ticket) {
-                    Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
+                    Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
                     Err(error) => api_err(error),
                 },
-                Err(e) => err(HTTP_NOT_FOUND, e),
+                Err(e) => err(STATUS_NOT_FOUND, e),
             }
         }
         (Method::Post, ["tickets", key, crate::routes::TICKET_FLOW_SEGMENT]) => {
             let Some(engine) = app.flows.as_ref() else {
-                return Ok(err(HTTP_SERVICE_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
+                return Ok(err(STATUS_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
             };
             let store = ticket_store_or_503!(app);
             let ticket = match store.get(key) {
                 Ok((ticket, _body, _extra)) => serde_json::to_value(&ticket)?,
-                Err(e) => return Ok(err(HTTP_NOT_FOUND, e)),
+                Err(e) => return Ok(err(STATUS_NOT_FOUND, e)),
             };
             if store.detail_purged(key) {
-                return Ok(err(HTTP_CONFLICT, DETAIL_PURGED_REFUSAL));
+                return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
             }
             let request = serde_json::from_value::<TicketFlowRequest>(body).unwrap_or_default();
             let reply = crate::flows::start_ticket_flow(engine, ticket, request);
@@ -5503,7 +5492,7 @@ fn route(
         }
         (Method::Get, ["tickets", key, crate::routes::TICKET_FLOW_SEGMENT]) => {
             let Some(engine) = app.flows.as_ref() else {
-                return Ok(err(HTTP_SERVICE_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
+                return Ok(err(STATUS_UNAVAILABLE, FLOWS_UNAVAILABLE_MESSAGE));
             };
             let reply = crate::flows::read_ticket_flow(engine, key);
             Reply::Json(reply.status, reply.body)
@@ -5518,22 +5507,22 @@ fn route(
                         ticket[DETAIL_PURGED_FIELD] = Value::Bool(true);
                     }
                     crate::ticket_flow_summary::attach_one(app.flows.as_ref(), &mut ticket);
-                    Reply::Json(HTTP_OK, json!({ "ticket": ticket, "body": ticket_body }))
+                    Reply::Json(STATUS_OK, json!({ "ticket": ticket, "body": ticket_body }))
                 }
-                Err(e) => err(HTTP_NOT_FOUND, e),
+                Err(e) => err(STATUS_NOT_FOUND, e),
             }
         }
         (Method::Put, ["tickets", key, crate::routes::TICKET_LINKS_SEGMENT]) => {
             let store = ticket_store_or_503!(app);
             let request = match serde_json::from_value(body) {
                 Ok(request) => request,
-                Err(e) => return Ok(err(HTTP_BAD_REQUEST, e)),
+                Err(e) => return Ok(err(STATUS_BAD_REQUEST, e)),
             };
             match crate::ticket_links::put(&store, key, request) {
-                Ok(view) => Reply::Json(HTTP_OK, view),
+                Ok(view) => Reply::Json(STATUS_OK, view),
                 Err(e) => match e.downcast_ref::<aidp_tickets::models::enums::LinksError>() {
-                    Some(aidp_tickets::models::enums::LinksError::Cycle) => err(HTTP_CONFLICT, e),
-                    Some(_) => err(HTTP_BAD_REQUEST, e),
+                    Some(aidp_tickets::models::enums::LinksError::Cycle) => err(STATUS_CONFLICT, e),
+                    Some(_) => err(STATUS_BAD_REQUEST, e),
                     None => api_err(&e),
                 },
             }
@@ -5541,7 +5530,7 @@ fn route(
         (Method::Post, ["tickets", key, "start"]) => {
             let store = ticket_store_or_503!(app);
             if store.detail_purged(key) {
-                return Ok(err(HTTP_CONFLICT, DETAIL_PURGED_REFUSAL));
+                return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
             }
             let force = body["force"].as_bool().unwrap_or(false);
             let overrides = match StartOverrides::from_body(&body)
@@ -5559,10 +5548,10 @@ fn route(
             match manual_start_ticket(app, &store, key, force, &overrides) {
                 Ok(StartOutcome::Ok(mut v)) => {
                     crate::manual_run::attach_launch(&store, key, &mut v);
-                    Reply::Json(HTTP_OK, v)
+                    Reply::Json(STATUS_OK, v)
                 }
                 Ok(StartOutcome::Refused { status, message }) => err(status, message),
-                Err(e) => err(HTTP_CONFLICT, e),
+                Err(e) => err(STATUS_CONFLICT, e),
             }
         }
         (Method::Post, ["tickets", key, "adopt"]) => {
@@ -5571,10 +5560,10 @@ fn route(
                 .ok()
                 .and_then(|request| request.pr.gh_reference())
             else {
-                return Ok(err(HTTP_BAD_REQUEST, PR_REQUIRED_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, PR_REQUIRED_MESSAGE));
             };
             match app.dispatcher.adopt_ticket(&store, key, &reference) {
-                Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(response)?),
+                Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(response)?),
                 Err(e) => api_err(&e),
             }
         }
@@ -5592,18 +5581,18 @@ fn route(
                 Some(reason),
                 true,
             ) {
-                Ok(v) => Reply::Json(HTTP_OK, v),
-                Err(e) => err(HTTP_CONFLICT, e),
+                Ok(v) => Reply::Json(STATUS_OK, v),
+                Err(e) => err(STATUS_CONFLICT, e),
             }
         }
         (Method::Post, ["tickets", key, "route"]) => {
             let store = ticket_store_or_503!(app);
             let Some(service) = body["service"].as_str() else {
-                return Ok(err(HTTP_BAD_REQUEST, SERVICE_REQUIRED_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, SERVICE_REQUIRED_MESSAGE));
             };
             let template = body["template"].as_str();
             match route_ticket_http(&store, key, service, template) {
-                Ok(v) => Reply::Json(HTTP_OK, v),
+                Ok(v) => Reply::Json(STATUS_OK, v),
                 Err(e) => api_err(e),
             }
         }
@@ -5614,21 +5603,21 @@ fn route(
                 !aidp_tickets::models::constants::complexity::COMPLEXITY_SIZES.contains(&size)
             }) {
                 return Ok(err(
-                    HTTP_BAD_REQUEST,
+                    STATUS_BAD_REQUEST,
                     "complexity must be small, medium or large",
                 ));
             }
             match store.update_with(key, |ticket, _, _| {
                 aidp_tickets::complexity::set(ticket, size)
             }) {
-                Ok((ticket, ())) => Reply::Json(HTTP_OK, json!(ticket)),
+                Ok((ticket, ())) => Reply::Json(STATUS_OK, json!(ticket)),
                 Err(e) => api_err(e),
             }
         }
         (Method::Post, ["tickets", key, "status"]) => {
             let store = ticket_store_or_503!(app);
             let Some(status_str) = body["status"].as_str() else {
-                return Ok(err(HTTP_BAD_REQUEST, STATUS_REQUIRED_MESSAGE));
+                return Ok(err(STATUS_BAD_REQUEST, STATUS_REQUIRED_MESSAGE));
             };
             let to = match parse_ticket_status(status_str) {
                 Ok(s) => s,
@@ -5641,7 +5630,7 @@ fn route(
                     Some(phase) => Some(phase),
                     None => {
                         return Ok(err(
-                            HTTP_BAD_REQUEST,
+                            STATUS_BAD_REQUEST,
                             "phase must be dev, to-test or testing",
                         ))
                     }
@@ -5664,8 +5653,8 @@ fn route(
                 }
                 Ok(v)
             }) {
-                Ok(v) => Reply::Json(HTTP_OK, v),
-                Err(e) => err(HTTP_CONFLICT, e),
+                Ok(v) => Reply::Json(STATUS_OK, v),
+                Err(e) => err(STATUS_CONFLICT, e),
             }
         }
 
@@ -5673,7 +5662,7 @@ fn route(
             let store = ticket_store_or_503!(app);
             let request: crate::models::TicketForceRequest = match serde_json::from_value(body) {
                 Ok(request) => request,
-                Err(error) => return Ok(err(HTTP_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
             };
             match crate::ticket_force::force_ticket(
                 &store,
@@ -5682,21 +5671,21 @@ fn route(
                 key,
                 &request,
             ) {
-                Ok(reply) => Reply::Json(HTTP_OK, serde_json::to_value(reply)?),
+                Ok(reply) => Reply::Json(STATUS_OK, serde_json::to_value(reply)?),
                 Err(e) => api_err(e),
             }
         }
 
-        (Method::Get, ["dispatcher"]) => Reply::Json(HTTP_OK, app.dispatcher.state_json()),
-        (Method::Get, ["dispatcher", "plan"]) => Reply::Json(HTTP_OK, app.dispatcher.plan_only()),
+        (Method::Get, ["dispatcher"]) => Reply::Json(STATUS_OK, app.dispatcher.state_json()),
+        (Method::Get, ["dispatcher", "plan"]) => Reply::Json(STATUS_OK, app.dispatcher.plan_only()),
         (Method::Get, ["dispatcher", "budget"]) => {
-            Reply::Json(HTTP_OK, app.dispatcher.budget_json())
+            Reply::Json(STATUS_OK, app.dispatcher.budget_json())
         }
         (Method::Post, ["dispatcher", "pause"]) => {
             let request: crate::models::DispatcherPauseRequest = match serde_json::from_value(body)
             {
                 Ok(request) => request,
-                Err(error) => return Ok(err(HTTP_BAD_REQUEST, format!("invalid body: {error}"))),
+                Err(error) => return Ok(err(STATUS_BAD_REQUEST, format!("invalid body: {error}"))),
             };
             let actor = request
                 .actor
@@ -5711,24 +5700,24 @@ fn route(
             ))
         }
         (Method::Post, ["dispatcher", "tick"]) => {
-            Reply::Json(HTTP_OK, app.dispatcher.tick_local(ORIGIN_API))
+            Reply::Json(STATUS_OK, app.dispatcher.tick_local(ORIGIN_API))
         }
 
         (Method::Get, ["queue"]) => Reply::Json(
-            HTTP_OK,
+            STATUS_OK,
             json!(app.sessions.queue_list(qs(QUERY_PROJECT_ID).as_deref())),
         ),
         (Method::Post, ["queue", id, "promote"]) => match app.sessions.queue_promote(id) {
-            Some(v) => Reply::Json(HTTP_OK, v),
-            None => err(HTTP_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
+            Some(v) => Reply::Json(STATUS_OK, v),
+            None => err(STATUS_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
         },
         (Method::Post, ["queue", id, "cancel"]) => match app.sessions.queue_cancel(id) {
             Ok(Some(_)) => ok(),
-            Ok(None) => err(HTTP_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
-            Err(error) => err(HTTP_INTERNAL_ERROR, format!("{error:#}")),
+            Ok(None) => err(STATUS_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
+            Err(error) => err(STATUS_INTERNAL, format!("{error:#}")),
         },
 
-        _ => err(HTTP_NOT_FOUND, ROUTE_NOT_FOUND),
+        _ => err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND),
     })
 }
 

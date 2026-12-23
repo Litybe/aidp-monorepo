@@ -1,8 +1,8 @@
 //! Program, flags, environment, exit codes and timeouts of an `agy` launch.
 
+pub use aidp_agents::config::ANTIGRAVITY_PROGRAM;
 use std::time::Duration;
 
-pub const ANTIGRAVITY_PROGRAM: &str = "agy";
 /// Environment variable that overrides the `agy` executable.
 pub const ANTIGRAVITY_BIN_ENV: &str = "AIDP_ANTIGRAVITY_BIN";
 pub const INPUT_FORMAT_FLAG: &str = "--input-format";

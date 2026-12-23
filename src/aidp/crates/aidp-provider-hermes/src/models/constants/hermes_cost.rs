@@ -1,4 +1,5 @@
-pub const HERMES_HOME_ENV: &str = "HERMES_HOME";
+pub use aidp_util::env::HERMES_HOME_ENV;
+
 pub const LOCAL_APP_DATA_ENV: &str = "LOCALAPPDATA";
 pub const HOME_ENV: &str = "HOME";
 pub const USER_PROFILE_ENV: &str = "USERPROFILE";
