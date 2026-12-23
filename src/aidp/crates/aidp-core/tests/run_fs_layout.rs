@@ -3,6 +3,7 @@ use aidp_core::run::*;
 
 use crate::common;
 use common::*;
+use crate::common::ports::init;
 
 #[test]
 fn runs_are_grouped_under_the_ticket() {

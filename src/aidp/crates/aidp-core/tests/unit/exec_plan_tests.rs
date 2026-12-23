@@ -4,7 +4,7 @@ use crate::models::enums::AgentRole;
 use crate::models::pipeline::KnowledgeLayer;
 use crate::models::port::PlanSource;
 use crate::pipeline;
-use crate::run::{self, RunState};
+use crate::run::RunState;
 use crate::skills;
 use crate::workflow_emit;
 
@@ -32,7 +32,7 @@ fn init_template(id: &str, overrides: &[(&str, &str)]) -> Compiled {
             base.insert((*key).to_string(), (*value).into());
         }
     }
-    let state = run::init(&path, workspace.path(), inputs, None).unwrap();
+    let state = crate::fake_ports::init(&path, workspace.path(), inputs, None).unwrap();
     let pipe = pipeline::load(&state.pipeline_path).unwrap();
     Compiled {
         _workspace: workspace,

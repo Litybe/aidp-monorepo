@@ -14,6 +14,7 @@ use crate::models::enums::Stack;
 use crate::models::run_state::RunPorts;
 use crate::pipeline;
 use crate::pipeline::Stage;
+use crate::process_runner::OsProcessRunner;
 use crate::stack;
 use crate::usage_reader::NoUsage;
 use std::collections::BTreeMap;
@@ -126,6 +127,7 @@ pub fn init(
         git: &git,
         prices: &prices,
         usage: &NoUsage,
+        runner: &OsProcessRunner,
     };
     init_with(pipeline_path, workspace_root, inputs, vault, &ports)
 }
@@ -269,8 +271,13 @@ pub fn init_with_mode(
 
     if let Some(kg_settings) = pipe.settings.knowledge_graph.as_ref() {
         if kg_settings.should_run() {
-            let kg =
-                crate::kg::ensure(kg_settings, workspace_root, vault.map(|v| v.root.as_path()));
+            let kg = crate::kg::ensure_with(
+                kg_settings,
+                workspace_root,
+                vault.map(|v| v.root.as_path()),
+                ports.clock,
+                ports.runner,
+            );
             if let Some(reason) = kg.containment_refusal() {
                 anyhow::bail!("knowledge graph refused: {reason}");
             }

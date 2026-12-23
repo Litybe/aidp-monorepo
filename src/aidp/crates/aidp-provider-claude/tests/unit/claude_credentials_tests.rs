@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use aidp_agents::{AgentProvider, ProviderEntry};
 use aidp_core::models::process::ProcessSpec;
-use aidp_core::process_runner::{
-    OsProcessRunner, ProcessRunner, ScriptedProcessRunner, SpawnedChild,
-};
+use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild};
 use aidp_testkit::EnvGuard;
 
 use super::{default_removals, is_reserved, overrides_endpoint, removals};
@@ -28,7 +26,7 @@ fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn alias(entry: ProviderEntry) -> ClaudeCodeProvider {
-    ClaudeCodeProvider::new(Arc::new(OsProcessRunner)).with_alias(ALIAS_ID, &entry)
+    ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new())).with_alias(ALIAS_ID, &entry)
 }
 
 /// The built-in and an alias without an endpoint lose the inherited API keys, nothing else.
@@ -100,7 +98,7 @@ fn alias_identity_and_own_endpoint_behaviour() {
     assert!(provider.login_probe_command().is_none());
     let models_only = alias(ProviderEntry::default());
     assert!(models_only.login_probe_command().is_some());
-    let builtin = ClaudeCodeProvider::new(Arc::new(OsProcessRunner));
+    let builtin = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
     assert_eq!(builtin.id(), "claude");
     assert!(builtin.login_probe_command().is_some());
 }
@@ -167,7 +165,7 @@ fn reserved_names_are_the_account_and_endpoint_variables() {
         "claude_code_entrypoint",
     ] {
         assert!(is_reserved(name), "{name}");
-        assert!(ClaudeCodeProvider::new(Arc::new(OsProcessRunner)).reserved_env(name));
+        assert!(ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new())).reserved_env(name));
     }
     for name in [
         "AIDP_RUN",
@@ -298,7 +296,7 @@ fn an_alias_program_is_pinned_against_the_global_override() {
         unpinned.executable().unwrap(),
         std::env::current_exe().unwrap()
     );
-    let builtin = ClaudeCodeProvider::new(Arc::new(OsProcessRunner))
+    let builtin = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()))
         .with_entry(Some(WRAPPER_PROGRAM.to_string()), Vec::new());
     assert_eq!(
         builtin.executable().unwrap(),
