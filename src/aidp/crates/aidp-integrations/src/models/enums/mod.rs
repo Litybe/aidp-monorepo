@@ -3,8 +3,6 @@
 pub mod addressed;
 pub mod bots_filter;
 pub mod comment_kind;
-pub mod flow_approval_state;
-pub mod flow_gate_state;
 pub mod lane;
 pub mod last_by;
 pub mod my_review_state;

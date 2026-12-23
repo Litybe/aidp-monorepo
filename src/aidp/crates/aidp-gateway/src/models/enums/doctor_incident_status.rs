@@ -41,9 +41,4 @@ impl DoctorIncidentStatus {
             Self::Capped => "capped",
         }
     }
-
-    /// True once nothing more happens to the incident.
-    pub const fn is_closed(self) -> bool {
-        !matches!(self, Self::Detected | Self::Investigating)
-    }
 }

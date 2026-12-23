@@ -39,10 +39,13 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #   Pure helpers live in aidp-core: text::levenshtein, cost::anomaly,
                         #   cost::repricing, and the typed hooks merge. The local gate forbids clap in
                         #   those libraries (§3).
-                        #   aidp-agents — leaf crate, no aidp-core dependency: the `AgentProvider` trait,
+                        #   aidp-util — text, time, url, paths and shared names; no workspace dependency
+                        #   aidp-agents — depends only on aidp-util and aidp-api-types: the `AgentProvider` trait,
                         #   `AgentSpec`/`AgentHandle`, events and capabilities (docs/providers.md)
                         #   aidp-provider-claude — the Claude Code provider: argv, stdin lines, control,
                         #   stream normalizer, launch rules; depends on aidp-agents and aidp-core
+                        #   aidp-provider-stdio — the session shared by the CLIs that run one process per
+                        #   message (Gemini, Antigravity, Hermes in stream-json): a `StdioDialect` each
                         #   Crates: (aidp-cli, aidp-core, aidp-integrations,
                         #   aidp-workspace-hack — feature unification, managed by cargo hakari (§4),
                         #   aidp-gateway — resident control plane: sessions, automations, HTTP+SSE,

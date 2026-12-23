@@ -58,15 +58,6 @@ pub const TREE_EXCLUDE: &[&str] = &[
     "MemoryCaptures",
     "Recordings",
 ];
-pub const STRIP_NEVER: &[&str] = &[
-    "Artifacts",
-    "ArtifactDB",
-    "ArtifactDB-lock",
-    "SourceAssetDB",
-    "SourceAssetDB-lock",
-    "ScriptAssemblies",
-    "PackageCache",
-];
 pub const FOREIGN_BUILD_STATE_MARKERS: &[&str] = &[
     "Temp/UnityLockfile",
     "Library/EditorInstance.json",

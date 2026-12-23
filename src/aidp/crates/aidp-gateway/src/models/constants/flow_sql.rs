@@ -32,7 +32,6 @@ pub const INPUTS_DIR: &str = "inputs";
 /// Extension of a report.
 pub const REPORT_EXTENSION: &str = "md";
 
-pub const FLOW_COLUMNS: &str = "key, repo, service, flow, status, current_step, updated_at";
 pub const UPSERT_FLOW: &str = "INSERT INTO flows (key, repo, service, flow, status, current_step, is_active, updated_at, state) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
 ON CONFLICT(key) DO UPDATE SET repo = excluded.repo, service = excluded.service, flow = excluded.flow, status = excluded.status, current_step = excluded.current_step, is_active = excluded.is_active, updated_at = excluded.updated_at, state = excluded.state, detail_purged = CASE WHEN excluded.is_active = 1 THEN 0 ELSE flows.detail_purged END \

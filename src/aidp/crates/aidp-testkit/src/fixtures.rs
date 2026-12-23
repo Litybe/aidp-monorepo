@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 const FIXTURES_FROM_CRATE: &str = "../../fixtures";
 const SKILL_DIR: &str = "skill";
 const TEMPLATES_DIR: &str = "templates";
-const FLOWS_DIR: &str = "flows";
 const RECIPES_DIR: &str = "recipes";
-const HOOKS_DIR: &str = "hooks";
 const MOCKS_DIR: &str = "mocks";
 const TEMPLATE_INPUTS_FILE: &str = "template-inputs.json";
 const TEMPLATE_EXTENSION: &str = "yaml";
@@ -36,19 +34,9 @@ pub fn template(id: &str) -> PathBuf {
     templates_dir().join(format!("{id}.{TEMPLATE_EXTENSION}"))
 }
 
-/// `templates/flows/` of the frozen skill.
-pub fn flows_dir() -> PathBuf {
-    templates_dir().join(FLOWS_DIR)
-}
-
 /// `templates/recipes/<name>` of the frozen skill.
 pub fn recipe(name: &str) -> PathBuf {
     templates_dir().join(RECIPES_DIR).join(name)
-}
-
-/// `hooks/<name>` of the frozen skill.
-pub fn hook_example(name: &str) -> PathBuf {
-    skill_root().join(HOOKS_DIR).join(name)
 }
 
 /// Data directory of the mock Jira, GitHub and Sonar servers.

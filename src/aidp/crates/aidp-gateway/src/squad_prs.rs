@@ -46,7 +46,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 
-pub const SQUAD_TTL_MS: i64 = aidp_core::models::constants::settings_caches::DEFAULT_SQUAD_TTL_MS;
 /// Storage instant of an invalidated entry: older than any TTL, newer than no request.
 const INVALIDATED_AT: i64 = i64::MIN;
 pub const INBOX_CHANGED_EVENT: &str = "pr.inbox_changed";
