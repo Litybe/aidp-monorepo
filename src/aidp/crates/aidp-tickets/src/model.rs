@@ -173,7 +173,7 @@ pub fn guard_with_reason(
             .map(|s| s.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        return Err(crate::ticket_error::TicketError::Conflict(
+        return Err(aidp_core::DomainError::Conflict(
             crate::models::constants::messages::illegal_transition(
                 &from.to_string(),
                 &to.to_string(),
@@ -183,7 +183,7 @@ pub fn guard_with_reason(
         .into());
     }
     if actor == Actor::Human && from == Status::InProgress && !force {
-        return Err(crate::ticket_error::TicketError::Conflict(
+        return Err(aidp_core::DomainError::Conflict(
             crate::models::constants::messages::force_required(
                 &from.to_string(),
                 &to.to_string(),
@@ -741,10 +741,8 @@ mod tests {
         assert!(msg.contains("force"), "message should mention force: {msg}");
         assert!(msg.contains("in-progress"));
         assert!(
-            refused
-                .downcast_ref::<crate::ticket_error::TicketError>()
-                .is_some(),
-            "the --force refusal must downcast to TicketError, got: {refused:?}"
+            refused.downcast_ref::<aidp_core::DomainError>().is_some(),
+            "the --force refusal must downcast to DomainError, got: {refused:?}"
         );
 
         assert!(guard(Status::InProgress, Status::Done, Actor::Human, true).is_ok());

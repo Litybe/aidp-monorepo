@@ -112,7 +112,7 @@ impl PrFixGithub for FakeGithub {
             _ => self
                 .script
                 .end_document
-                .ok_or_else(|| IntegrationError::Upstream(READ_FAILURE.to_string()))?,
+                .ok_or_else(|| IntegrationError::upstream(READ_FAILURE.to_string()))?,
         };
         Ok(serde_json::from_str(text).unwrap())
     }

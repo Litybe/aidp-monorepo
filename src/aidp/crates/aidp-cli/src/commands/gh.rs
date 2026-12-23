@@ -202,7 +202,7 @@ fn head_sha_of(given: Option<String>, repo: &str, number: u64) -> anyhow::Result
                 .and_then(Value::as_str)
                 .map(str::to_string)
         })
-        .ok_or_else(|| IntegrationError::NotFound(NO_HEAD_SHA.to_string()).into())
+        .ok_or_else(|| IntegrationError::not_found(NO_HEAD_SHA.to_string()).into())
 }
 
 fn deleted(id: u64) -> anyhow::Result<CommandOutput> {

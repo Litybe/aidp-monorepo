@@ -6,6 +6,7 @@
 use crate::pr_writes::{run_gh, send, strings};
 use crate::IntegrationError;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::DomainError;
 use aidp_tickets::models::created_issue::{CreatedIssue, SubIssue};
 use aidp_tickets::models::enums::issue_state::IssueState;
 use aidp_tickets::models::github_issue::{GithubIssue, IssueDependency};
@@ -83,7 +84,7 @@ impl GhIssuePort {
     fn get_optional(&self, path: &str) -> anyhow::Result<Option<Value>> {
         match self.gh(strings(&["api", path])) {
             Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
-            Err(IntegrationError::Upstream(message))
+            Err(IntegrationError::Domain(DomainError::Upstream(message)))
                 if NOT_FOUND_MARKERS
                     .iter()
                     .any(|marker| message.contains(marker)) =>
@@ -256,7 +257,7 @@ impl GithubPort for GhIssuePort {
             match send(self.runner.as_ref(), "DELETE", path, None::<&()>) {
                 Ok(_) => {}
                 // A label already gone is the state we wanted.
-                Err(IntegrationError::Upstream(message))
+                Err(IntegrationError::Domain(DomainError::Upstream(message)))
                     if NOT_FOUND_MARKERS
                         .iter()
                         .any(|marker| message.contains(marker)) => {}

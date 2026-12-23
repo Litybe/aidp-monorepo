@@ -511,7 +511,7 @@ pub trait SessionPort: Send + Sync {
 }
 
 fn not_an_agent_run(run_id: &str) -> anyhow::Error {
-    crate::session_error::SessionError::NotFound(format!("no run `{run_id}`")).into()
+    aidp_core::DomainError::NotFound(format!("no run `{run_id}`")).into()
 }
 
 /// Sessions read to total the cost of a ticket.

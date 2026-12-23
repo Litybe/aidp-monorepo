@@ -32,7 +32,7 @@ use std::path::Path;
 type ThreadReader<'a> = &'a dyn Fn() -> Result<Value, IntegrationError>;
 
 fn upstream(error: impl ToString) -> IntegrationError {
-    IntegrationError::Upstream(error.to_string())
+    IntegrationError::upstream(error.to_string())
 }
 
 fn read_api(runner: &dyn ProcessRunner, path: String) -> Result<Value, IntegrationError> {
@@ -43,7 +43,7 @@ fn read_api(runner: &dyn ProcessRunner, path: String) -> Result<Value, Integrati
 fn load_findings(path: &Path) -> Result<Vec<ReviewFinding>, IntegrationError> {
     let text = std::fs::read_to_string(path)?;
     let file: ReviewFindingsFile = serde_json::from_str(&text)
-        .map_err(|_| IntegrationError::Conflict(INVALID_FINDINGS.to_string()))?;
+        .map_err(|_| IntegrationError::conflict(INVALID_FINDINGS.to_string()))?;
     Ok(file.findings)
 }
 
@@ -126,7 +126,7 @@ fn head_sha(
     pull.pointer(HEAD_SHA_POINTER)
         .and_then(Value::as_str)
         .map(str::to_string)
-        .ok_or_else(|| IntegrationError::NotFound(NO_HEAD_SHA.to_string()))
+        .ok_or_else(|| IntegrationError::not_found(NO_HEAD_SHA.to_string()))
 }
 
 /// Hunks of the file at `path`; a path that was renamed in the PR resolves to its new name.

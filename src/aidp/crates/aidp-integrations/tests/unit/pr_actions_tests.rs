@@ -1,4 +1,5 @@
 use super::*;
+use aidp_core::DomainError;
 use serde_json::json;
 use std::ffi::OsString;
 use std::fs;
@@ -257,7 +258,10 @@ fn ready_on_a_merged_pr_is_refused() {
         answer(NEEDLE_READY, ""),
     ]);
     let error = pr_ready(PR_NUMBER, Some(REPO), false).unwrap_err();
-    assert!(matches!(error, IntegrationError::Conflict(_)));
+    assert!(matches!(
+        error,
+        IntegrationError::Domain(DomainError::Conflict(_))
+    ));
     assert!(!fake.called(NEEDLE_READY));
 }
 
@@ -271,7 +275,7 @@ fn merge_is_refused_with_the_gate_reason_when_the_gate_is_closed() {
         answer(NEEDLE_DELETE, ""),
     ));
     let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
-    let IntegrationError::Conflict(reason) = error else {
+    let IntegrationError::Domain(DomainError::Conflict(reason)) = error else {
         panic!("expected a conflict");
     };
     assert!(!reason.is_empty());
@@ -526,7 +530,10 @@ fn a_gate_closed_by_a_conflict_and_red_checks_stays_a_plain_conflict() {
         answer(NEEDLE_DELETE, ""),
     ));
     let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
-    assert!(matches!(error, IntegrationError::Conflict(_)), "{error:?}");
+    assert!(
+        matches!(error, IntegrationError::Domain(DomainError::Conflict(_))),
+        "{error:?}"
+    );
     assert!(!fake.called(NEEDLE_MERGE));
 }
 
@@ -558,7 +565,10 @@ fn reporting_merge_keeps_other_refusals_as_errors() {
     ));
     let error =
         pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
-    assert!(matches!(error, IntegrationError::Conflict(_)), "{error:?}");
+    assert!(
+        matches!(error, IntegrationError::Domain(DomainError::Conflict(_))),
+        "{error:?}"
+    );
 }
 
 #[test]

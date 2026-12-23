@@ -8,6 +8,7 @@ use crate::models::thread_result::ThreadResult;
 use crate::models::update_outcome::UpdateOutcome;
 use crate::pr::{pr_status, Gate, GateItemId, Mergeable, PrState};
 use crate::IntegrationError;
+use aidp_core::DomainError;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -33,11 +34,11 @@ const UNRESOLVE_MUTATION: &str =
     "mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{id}}}";
 
 fn upstream(error: anyhow::Error) -> IntegrationError {
-    IntegrationError::Upstream(error.to_string())
+    IntegrationError::upstream(error.to_string())
 }
 
 fn slug_of(repo: Option<&str>) -> Result<String, IntegrationError> {
-    repo_slug(repo).ok_or_else(|| IntegrationError::NotFound(NO_REPOSITORY.to_string()))
+    repo_slug(repo).ok_or_else(|| IntegrationError::not_found(NO_REPOSITORY.to_string()))
 }
 
 fn view_fields(
@@ -46,7 +47,7 @@ fn view_fields(
     repo: Option<&str>,
 ) -> Result<PrViewFields, IntegrationError> {
     let text = gh(&["pr", "view", number, "--json", fields], repo).map_err(upstream)?;
-    serde_json::from_str(&text).map_err(|error| IntegrationError::Upstream(error.to_string()))
+    serde_json::from_str(&text).map_err(|error| IntegrationError::upstream(error.to_string()))
 }
 
 /// Marks the PR ready, or back to draft with `undo`. No mutation when it
@@ -55,7 +56,7 @@ pub fn pr_ready(pr: u64, repo: Option<&str>, undo: bool) -> Result<ReadyOutcome,
     let number = pr.to_string();
     let view = view_fields(&number, PR_VIEW_FIELDS, repo)?;
     if view.state != PrState::Open {
-        return Err(IntegrationError::Conflict(PR_NOT_OPEN.to_string()));
+        return Err(IntegrationError::conflict(PR_NOT_OPEN.to_string()));
     }
     let draft = view.is_draft;
     if draft == undo {
@@ -117,7 +118,7 @@ pub fn pr_update_branch(pr: u64, repo: Option<&str>) -> Result<UpdateOutcome, In
 fn squash_allowed(slug: &str) -> Result<bool, IntegrationError> {
     let text = gh(&["api", &format!("repos/{slug}")], None).map_err(upstream)?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|error| IntegrationError::Upstream(error.to_string()))?;
+        .map_err(|error| IntegrationError::upstream(error.to_string()))?;
     Ok(value
         .get(ALLOW_SQUASH_KEY)
         .and_then(Value::as_bool)
@@ -176,7 +177,7 @@ pub(crate) fn wait_for_rebased_head(
             } else {
                 REBASE_NOT_APPLIED
             };
-            return Err(IntegrationError::Conflict(reason.to_string()));
+            return Err(IntegrationError::conflict(reason.to_string()));
         }
         std::thread::sleep(poll.interval);
     }
@@ -197,7 +198,7 @@ fn closed_by_conflict_only(gate: &Gate) -> bool {
 /// An update of the branch that even the merge of the base could not apply is a base conflict.
 fn update_failure(error: IntegrationError) -> IntegrationError {
     match error {
-        IntegrationError::Upstream(message)
+        IntegrationError::Domain(DomainError::Upstream(message))
             if message.to_lowercase().contains(REBASE_CONFLICT_MARKER) =>
         {
             IntegrationError::BaseConflict(message)
@@ -249,11 +250,11 @@ pub fn pr_merge_polling(
         if closed_by_conflict_only(&status.gate) {
             return Err(IntegrationError::BaseConflict(reason));
         }
-        return Err(IntegrationError::Conflict(reason));
+        return Err(IntegrationError::conflict(reason));
     }
     let slug = slug_of(repo)?;
     if !squash_allowed(&slug)? {
-        return Err(IntegrationError::Conflict(SQUASH_DISABLED.to_string()));
+        return Err(IntegrationError::conflict(SQUASH_DISABLED.to_string()));
     }
     let number = pr.to_string();
     let mut rebased = false;
@@ -293,9 +294,9 @@ pub fn pr_merge_polling(
     if let Err(error) = merge {
         let message = error.to_string();
         if message.to_lowercase().contains(HEAD_MISMATCH_MARKER) {
-            return Err(IntegrationError::Conflict(BRANCH_MOVED.to_string()));
+            return Err(IntegrationError::conflict(BRANCH_MOVED.to_string()));
         }
-        return Err(IntegrationError::Upstream(message));
+        return Err(IntegrationError::upstream(message));
     }
     let mut outcome = MergeOutcome {
         merged: true,

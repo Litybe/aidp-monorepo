@@ -229,7 +229,7 @@ impl Executor {
 
     pub(super) fn require_running(&self) -> anyhow::Result<()> {
         if self.stopping.load(Ordering::SeqCst) {
-            return Err(crate::session_error::SessionError::ShuttingDown.into());
+            return Err(aidp_core::DomainError::ShuttingDown.into());
         }
         Ok(())
     }

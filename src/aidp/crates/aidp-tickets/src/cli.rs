@@ -15,8 +15,8 @@ use crate::note;
 use crate::plan;
 use crate::routing;
 use crate::store::{ListFilter, TicketStore};
-use crate::ticket_error::TicketError;
 pub use aidp_core::render_value;
+use aidp_core::DomainError;
 pub use aidp_core::Format;
 pub use aidp_core::Format as Fmt;
 use chrono::Utc;
@@ -236,7 +236,7 @@ pub fn show(store: &TicketStore, key: &str, fmt: Format) -> anyhow::Result<Strin
     let (ticket, body, extra) = store.get(key)?;
     let purged = store.detail_purged(key);
     if purged && matches!(fmt, Format::Text) {
-        return Err(TicketError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
+        return Err(DomainError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
     }
     let mut ticket_json = serde_json::to_value(&ticket)?;
     if purged {
@@ -257,7 +257,7 @@ pub fn show(store: &TicketStore, key: &str, fmt: Format) -> anyhow::Result<Strin
 pub fn render(store: &TicketStore, key: &str) -> anyhow::Result<String> {
     let (_ticket, body, _extra) = store.get(key)?;
     if store.detail_purged(key) {
-        return Err(TicketError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
+        return Err(DomainError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
     }
     Ok(body)
 }

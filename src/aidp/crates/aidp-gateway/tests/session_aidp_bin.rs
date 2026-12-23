@@ -11,12 +11,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, ScriptedProcessRunner, SpawnedChild};
+use aidp_core::DomainError;
 use aidp_gateway::aidp_bin::{AIDP_BIN_ENV, PATH_ENV};
 use aidp_gateway::bus::Bus;
 use aidp_gateway::http::{serve_on, HttpConfig};
 use aidp_gateway::models::enums::SessionStatus;
 use aidp_gateway::projects::Projects;
-use aidp_gateway::session_error::SessionError;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
@@ -271,9 +271,9 @@ fn start_refuses_the_launch_when_the_user_defined_binary_does_not_exist() {
 
     let session_error = error
         .chain()
-        .find_map(|cause| cause.downcast_ref::<SessionError>())
-        .expect("the error must downcast to SessionError");
-    assert!(matches!(session_error, SessionError::Config(_)));
+        .find_map(|cause| cause.downcast_ref::<DomainError>())
+        .expect("the error must downcast to DomainError");
+    assert!(matches!(session_error, DomainError::Config(_)));
     assert!(
         session_error.to_string().contains(&missing_value),
         "message must name the path: {session_error}"
