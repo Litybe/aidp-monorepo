@@ -1,0 +1,8 @@
+{
+  "format": ["rust", "typescript", "tsx"],
+  "minTokens": 70,
+  "minLines": 8,
+  "threshold": 0.6,
+  "ignore": ["**/target/**", "**/node_modules/**", "**/tests/**", "**/*.test.*", "**/src/test/**", "**/generated/**", "**/dist/**"],
+  "reporters": ["console", "threshold"]
+}
