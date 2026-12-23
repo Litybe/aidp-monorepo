@@ -1,11 +1,6 @@
 //! What a `gemini` launch is made of: argv, prompt, process description and the rules it cannot honour.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
-use aidp_agents::models::constants::child_process::PERSONA_SEPARATOR;
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
-use aidp_core::process_runner::ProcessSpec;
 
 use crate::models::constants::gemini_launch::{
     APPROVAL_MODE_FLAG, DIRECTORY_SEPARATOR, INCLUDE_DIRECTORIES_FLAG, MODEL_FLAG,
@@ -106,48 +101,6 @@ pub fn gemini_args(spec: &AgentSpec, fixed_args: &[String], resume: Option<&str>
         ]);
     }
     args
-}
-
-/// The persona of a first turn; the working method comes from the runtime itself, never from aidp.
-pub fn gemini_first_persona(spec: &AgentSpec) -> Option<String> {
-    spec.persona
-        .as_deref()
-        .filter(|persona| !persona.trim().is_empty())
-        .map(str::to_string)
-}
-
-/// The stdin text: the persona, when there is one, then the message.
-pub fn gemini_prompt(persona: Option<&str>, message: &str) -> String {
-    match persona.filter(|persona| !persona.trim().is_empty()) {
-        Some(persona) => format!("{persona}{PERSONA_SEPARATOR}{message}"),
-        None => message.to_string(),
-    }
-}
-
-/// The process description handed to the runner: the resolved program, piped stdio, an owned
-/// process group (a cancel kills the CLI's children too), the working directory, the environment
-/// and the inherited variables to drop, except those the launch sets itself.
-pub fn gemini_process_spec(
-    program: &Path,
-    args: Vec<String>,
-    work_dir: &Path,
-    env: &BTreeMap<String, String>,
-    env_remove: &[String],
-) -> ProcessSpec {
-    let mut spec = ProcessSpec::new(program.to_string_lossy()).args(args);
-    spec.cwd = Some(work_dir.to_path_buf());
-    spec.envs.clone_from(env);
-    spec.env_remove = env_remove
-        .iter()
-        .filter(|name| !env.keys().any(|set| set.eq_ignore_ascii_case(name)))
-        .cloned()
-        .collect();
-    spec.piped_stdin = true;
-    spec.piped_stdout = true;
-    spec.piped_stderr = true;
-    spec.owned_process_group = true;
-    spec.exact_program = true;
-    spec
 }
 
 #[cfg(test)]

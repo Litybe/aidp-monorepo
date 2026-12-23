@@ -3,10 +3,9 @@ use std::path::{Path, PathBuf};
 
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 
-use super::{
-    hermes_args, hermes_process_spec, hermes_prompt, split_provider_model, unenforced_restrictions,
-    validate_launch, with_denied_mcp_note,
-};
+use aidp_provider_stdio::launch::{process_spec, prompt, with_denied_mcp_note};
+
+use super::{hermes_args, split_provider_model, unenforced_restrictions, validate_launch};
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
 const MATRIX_FIXTURE: &str = "tests/fixtures/hermes_argv/launch_matrix.json";
@@ -127,10 +126,10 @@ fn the_host_added_mcp_server_is_dropped_with_a_notice() {
 /// The stdin is the message, with the persona in front when there is one.
 #[test]
 fn the_prompt_is_the_message_with_the_persona_in_front() {
-    assert_eq!(hermes_prompt(None, PROMPT), PROMPT);
-    assert_eq!(hermes_prompt(Some("  "), PROMPT), PROMPT);
+    assert_eq!(prompt(None, PROMPT), PROMPT);
+    assert_eq!(prompt(Some("  "), PROMPT), PROMPT);
     assert_eq!(
-        hermes_prompt(Some(PERSONA), PROMPT),
+        prompt(Some(PERSONA), PROMPT),
         format!("{PERSONA}\n\n{PROMPT}")
     );
 }
@@ -185,7 +184,7 @@ Do not use these MCP tools: unity-mcp (all tools)."
 fn the_process_description_is_exact_piped_and_grouped() {
     let env = BTreeMap::from([("HERMES_HOME".to_string(), "true".to_string())]);
     let removed = ["ANTHROPIC_API_KEY".to_string(), "HERMES_HOME".to_string()];
-    let process = hermes_process_spec(
+    let process = process_spec(
         Path::new(PROGRAM),
         Vec::new(),
         Path::new(WORK_DIR),
@@ -206,7 +205,7 @@ fn recorded(
     fixed: &[String],
     resume: Option<&str>,
 ) -> serde_json::Value {
-    let process = hermes_process_spec(
+    let process = process_spec(
         Path::new(PROGRAM),
         hermes_args(launch, fixed, resume),
         &launch.work_dir,
@@ -285,12 +284,12 @@ fn the_working_method_is_never_injected() {
         persona: Some(PERSONA.to_string()),
         ..AgentSpec::default()
     };
-    let first = crate::hermes_launch::hermes_first_persona(&spec).unwrap_or_default();
+    let first = aidp_provider_stdio::launch::first_persona(&spec).unwrap_or_default();
     assert!(!first.contains(METHOD_TITLE));
     assert_eq!(first, PERSONA);
     spec.resume_session_id = Some("local-abc".to_string());
     assert_eq!(
-        crate::hermes_launch::hermes_first_persona(&spec).as_deref(),
+        aidp_provider_stdio::launch::first_persona(&spec).as_deref(),
         Some(PERSONA)
     );
 }

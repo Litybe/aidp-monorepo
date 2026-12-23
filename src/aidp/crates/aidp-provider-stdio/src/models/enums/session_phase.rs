@@ -1,6 +1,6 @@
-/// Where a Antigravity session is between its one-prompt processes.
+/// Where a session is between its one-prompt processes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum AntigravityPhase {
+pub enum SessionPhase {
     /// Started, no process yet: the first prompt has not arrived.
     #[default]
     Waiting,

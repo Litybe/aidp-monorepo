@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use aidp_agents::child_process::run_listing;
-use aidp_agents::models::constants::child_process::LIST_MODELS_TIMEOUT;
 use aidp_agents::{ModelChoice, ProviderEntry};
+use aidp_provider_stdio::models::constants::child_process::LIST_MODELS_TIMEOUT;
+use aidp_provider_stdio::streams::run_listing;
 
 use crate::models::constants::gemini_catalog::{
     BUILT_IN_MODELS, LABEL_CLOSE, LABEL_OPEN, LIST_MODELS_FLAG,

@@ -1,7 +1,8 @@
 //! Translation of Gemini CLI stream-json events into the neutral events of `aidp-agents`.
 
-use aidp_agents::models::constants::child_process::INTERRUPTED_RESULT;
 use aidp_agents::{AgentEvent, TokenUsage};
+use aidp_provider_stdio::models::constants::child_process::INTERRUPTED_RESULT;
+use aidp_provider_stdio::TurnTranslator;
 use serde_json::Value;
 
 use crate::models::constants::gemini_launch::{EXIT_AUTHENTICATION, EXIT_UNTRUSTED_WORKSPACE};
@@ -63,32 +64,6 @@ impl GeminiTranslator {
         let text = std::mem::take(&mut self.pending_text);
         self.last_reply.clone_from(&text);
         vec![AgentEvent::Text { text }]
-    }
-
-    /// The events of one stdout line: a line that is not JSON becomes a log line, a message
-    /// that is not a known event is kept as it is. Assistant chunks wait for the next event.
-    pub fn translate(&mut self, line: &str) -> Vec<AgentEvent> {
-        let parsed = serde_json::from_str::<Value>(line).ok();
-        let event = parsed
-            .as_ref()
-            .and_then(|value| serde_json::from_value::<GeminiEvent>(value.clone()).ok());
-        if let Some(GeminiEvent::Message { role, content }) = &event {
-            if *role == GeminiRole::Assistant {
-                self.worked = true;
-                self.pending_text.push_str(content);
-            }
-            return Vec::new();
-        }
-        let mut events = self.flush();
-        match (parsed, event) {
-            (None, _) => events.push(AgentEvent::Log {
-                line: line.to_string(),
-            }),
-            (Some(Value::String(text)), _) => events.push(AgentEvent::Log { line: text }),
-            (Some(value), None | Some(GeminiEvent::Unknown)) => events.push(AgentEvent::Raw(value)),
-            (Some(_), Some(event)) => events.extend(self.event(event)),
-        }
-        events
     }
 
     fn event(&mut self, event: GeminiEvent) -> Vec<AgentEvent> {
@@ -163,9 +138,37 @@ impl GeminiTranslator {
             }
         }
     }
+}
+
+impl TurnTranslator for GeminiTranslator {
+    /// The events of one stdout line: a line that is not JSON becomes a log line, a message
+    /// that is not a known event is kept as it is. Assistant chunks wait for the next event.
+    fn translate(&mut self, line: &str) -> Vec<AgentEvent> {
+        let parsed = serde_json::from_str::<Value>(line).ok();
+        let event = parsed
+            .as_ref()
+            .and_then(|value| serde_json::from_value::<GeminiEvent>(value.clone()).ok());
+        if let Some(GeminiEvent::Message { role, content }) = &event {
+            if *role == GeminiRole::Assistant {
+                self.worked = true;
+                self.pending_text.push_str(content);
+            }
+            return Vec::new();
+        }
+        let mut events = self.flush();
+        match (parsed, event) {
+            (None, _) => events.push(AgentEvent::Log {
+                line: line.to_string(),
+            }),
+            (Some(Value::String(text)), _) => events.push(AgentEvent::Log { line: text }),
+            (Some(value), None | Some(GeminiEvent::Unknown)) => events.push(AgentEvent::Raw(value)),
+            (Some(_), Some(event)) => events.extend(self.event(event)),
+        }
+        events
+    }
 
     /// The events ending a turn the host cut off: pending text, then a failed turn with `message`.
-    pub fn abort(&mut self, message: &str) -> Vec<AgentEvent> {
+    fn abort(&mut self, message: &str) -> Vec<AgentEvent> {
         let mut events = self.flush();
         if !self.result_seen {
             self.result_seen = true;
@@ -176,7 +179,7 @@ impl GeminiTranslator {
     }
 
     /// The events ending a turn the user interrupted: pending text, then a turn that did not fail.
-    pub fn interrupted(&mut self) -> Vec<AgentEvent> {
+    fn interrupted(&mut self) -> Vec<AgentEvent> {
         let mut events = self.flush();
         if !self.result_seen {
             self.result_seen = true;
@@ -194,12 +197,7 @@ impl GeminiTranslator {
 
     /// The events closing a process that exited with `code`: pending text, then the turn end the
     /// CLI did not report. `silenced` (a cancel or an interrupt) adds none.
-    pub fn finish(
-        &mut self,
-        code: Option<i32>,
-        silenced: bool,
-        stderr_tail: &str,
-    ) -> Vec<AgentEvent> {
+    fn finish(&mut self, code: Option<i32>, silenced: bool, stderr_tail: &str) -> Vec<AgentEvent> {
         let mut events = self.flush();
         if silenced || self.result_failed {
             return events;
@@ -231,6 +229,11 @@ impl GeminiTranslator {
         self.result_failed = true;
         events.push(turn_ended(message, true, None, None));
         events
+    }
+
+    /// True once a failed turn was reported, by the CLI or by its exit.
+    fn failed(&self) -> bool {
+        self.result_failed
     }
 }
 

@@ -15,16 +15,18 @@ use aidp_agents::{
     ExitReason, PermissionMode, TokenUsage,
 };
 use aidp_core::sync::lock;
+use aidp_provider_stdio::launch::{first_persona, process_spec, prompt, with_denied_mcp_note};
+use aidp_provider_stdio::models::constants::child_process::{
+    EXIT_GRACE, INPUT_CLOSED_MESSAGE, INTERRUPTED_RESULT, NO_STDOUT_MESSAGE, PUMP_POLL,
+};
+use aidp_provider_stdio::streams::{collect_stderr_lines, read_lines};
+use aidp_provider_stdio::ExitSignal;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::hermes_acp_events::{
     model_of, resolve_model, review_events, strip_provider, turn_ended,
 };
-use crate::hermes_launch::{
-    hermes_first_persona, hermes_process_spec, hermes_prompt, with_denied_mcp_note,
-};
-use crate::hermes_turns::{collect_stderr_lines, read_lines};
 use crate::models::constants::hermes_acp::{
     ACP_COMMAND, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL, CLIENT_NAME,
     CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, KEY_CONFIG_OPTIONS,
@@ -33,18 +35,16 @@ use crate::models::constants::hermes_acp::{
     MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, YOLO_ENV, YOLO_ENV_VALUE,
 };
 use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
-use crate::models::constants::hermes_launch::{CLOSE_GRACE, EXIT_GRACE, HERMES_EFFORTS, PUMP_POLL};
+use crate::models::constants::hermes_launch::{CLOSE_GRACE, HERMES_EFFORTS};
 use crate::models::constants::hermes_messages::{
     ACP_EXITED_MESSAGE, ACP_MODEL_MISMATCH_HEAD, ACP_MODEL_MISMATCH_MIDDLE,
     ACP_MODEL_MISMATCH_TAIL, ACP_MODEL_REPLACED_HEAD, ACP_MODEL_REPLACED_MIDDLE,
     ACP_NO_SESSION_MESSAGE, ACP_REQUEST_FAILED_PREFIX, ACP_UNKNOWN_QUESTION_MESSAGE,
-    EXIT_MESSAGE_PREFIX, IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE, INPUT_CLOSED_MESSAGE,
-    INTERRUPTED_RESULT, NO_EXIT_CODE_MESSAGE, NO_STDOUT_MESSAGE, STARTUP_SILENCE_MESSAGE,
-    TURN_RUNNING_MESSAGE,
+    EXIT_MESSAGE_PREFIX, IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE, NO_EXIT_CODE_MESSAGE,
+    STARTUP_SILENCE_MESSAGE, STDERR_LOG_MESSAGE, TURN_RUNNING_MESSAGE,
 };
 use crate::models::constants::hermes_stream::{ERROR_SUBTYPE, INTERRUPTED_SUBTYPE};
 use crate::models::enums::{AcpAgentRequest, AcpPromptBlock};
-use crate::models::exit_signal::ExitSignal;
 use crate::models::{
     AcpCancelParams, AcpClientCapabilities, AcpClientInfo, AcpConfigParams,
     AcpElicitationCapabilities, AcpErrorResponse, AcpFormElicitationCapabilities,
@@ -94,7 +94,7 @@ impl HermesProvider {
         if !ask_permissions {
             env.insert(YOLO_ENV.to_string(), YOLO_ENV_VALUE.to_string());
         }
-        let process = hermes_process_spec(
+        let process = process_spec(
             &program,
             vec![ACP_COMMAND.to_string()],
             &spec.work_dir,
@@ -107,7 +107,7 @@ impl HermesProvider {
         let review_secrets = secrets.clone();
         let mut review_count = 0u32;
         let stderr = child.take_stderr().map(|stderr| {
-            collect_stderr_lines(stderr, secrets.clone(), move |line| {
+            collect_stderr_lines(stderr, secrets.clone(), STDERR_LOG_MESSAGE, move |line| {
                 review_count += 1;
                 let id = format!("{REVIEW_ID_PREFIX}{review_count}");
                 for event in review_events(line, &id) {
@@ -857,14 +857,14 @@ impl AgentControl for HermesAcpControl {
             let persona = if state.prompted {
                 None
             } else {
-                hermes_first_persona(&session.spec)
+                first_persona(&session.spec)
             };
             state.last_frame = Instant::now();
             if state.ready && !images.is_empty() && !state.image_prompts {
                 return Err(AgentError::Config(IMAGES_UNSUPPORTED_MESSAGE.to_string()));
             }
             let mut prompt = vec![AcpPromptBlock::Text {
-                text: hermes_prompt(
+                text: prompt(
                     persona.as_deref(),
                     &with_denied_mcp_note(&session.spec, text),
                 ),
