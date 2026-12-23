@@ -1,12 +1,11 @@
 //! Where the updater reads releases from: GitHub through the authenticated `gh` CLI.
 
 use crate::models::constants::update::*;
-use anyhow::{anyhow, bail, ensure, Context};
-use std::io::Read;
+use aidp_core::bounded_process::run_bounded;
+use anyhow::{anyhow, ensure, Context};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 /// Source of releases; the daemon uses [`GhReleaseSource`], tests a fake.
 pub trait ReleaseSource: Send + Sync {
@@ -18,45 +17,16 @@ pub trait ReleaseSource: Send + Sync {
 
 pub struct GhReleaseSource;
 
-fn drain<R: Read + Send + 'static>(stream: Option<R>) -> JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut stream) = stream {
-            let _ = stream.read_to_end(&mut bytes);
-        }
-        bytes
-    })
-}
-
-/// Runs `command` for at most `limit`; past it the process is killed and reaped.
+/// Runs `command` for at most `limit` and returns its trimmed stdout.
 fn run(command: &mut Command, limit: Duration) -> anyhow::Result<String> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("spawn failed")?;
-    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if started.elapsed() >= limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("{TIMEOUT_MESSAGE}: {} s", limit.as_secs());
-        }
-        std::thread::sleep(Duration::from_millis(WAIT_POLL_MS));
-    };
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
+    let output = run_bounded(command, limit).context("spawn failed")?;
     ensure!(
-        status.success(),
-        "{}",
-        String::from_utf8_lossy(&stderr).trim()
+        !output.timed_out(),
+        "{TIMEOUT_MESSAGE}: {} s",
+        limit.as_secs()
     );
-    Ok(String::from_utf8_lossy(&stdout).trim().to_string())
+    ensure!(output.success(), "{}", output.stderr_text().trim());
+    Ok(output.stdout_text().trim().to_string())
 }
 
 fn tar_program() -> PathBuf {

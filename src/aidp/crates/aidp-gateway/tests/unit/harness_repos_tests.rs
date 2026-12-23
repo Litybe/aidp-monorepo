@@ -1,5 +1,6 @@
 use super::*;
 use aidp_testkit::TempWorkspace;
+use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")

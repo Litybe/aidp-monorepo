@@ -1,14 +1,13 @@
 //! The account limits of a Hermes provider: `hermes usage --provider <p> --json` run once and parsed.
 
-use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::Command;
 
 use aidp_agents::{
     parse_reset_time, QuotaGroup, QuotaReport, QuotaSubscription, QuotaWindow, RateLimitWindow,
     UsageLevel,
 };
+use aidp_core::bounded_process::run_bounded;
 use serde_json::Value;
 
 use crate::models::constants::hermes_usage::{
@@ -96,36 +95,15 @@ pub fn read_usage(
     if let Some(provider) = provider {
         command.args([PROVIDER_FLAG, provider]);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(crate::models::constants::hermes_usage::CREATE_NO_WINDOW);
-    }
-    let spawned = command
+    command
         .arg(JSON_FLAG)
-        .envs(env.iter().map(|(name, value)| (name, value)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(error) => return Some(QuotaReport::failed(format!("hermes usage: {error}"))),
-    };
-    let mut stdout = child.stdout.take()?;
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        let _ = sender.send(text);
-    });
-    let Ok(text) = receiver.recv_timeout(USAGE_TIMEOUT) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Some(QuotaReport::failed(TIMEOUT_MESSAGE));
-    };
-    let succeeded = child.wait().is_ok_and(|status| status.success());
-    succeeded.then(|| parse_usage(&text)).flatten()
+        .envs(env.iter().map(|(name, value)| (name, value)));
+    match run_bounded(&mut command, USAGE_TIMEOUT) {
+        Err(error) => Some(QuotaReport::failed(format!("hermes usage: {error}"))),
+        Ok(output) if output.timed_out() => Some(QuotaReport::failed(TIMEOUT_MESSAGE)),
+        Ok(output) if output.success() => parse_usage(&output.stdout_text()),
+        Ok(_) => None,
+    }
 }
 
 fn first_line(text: &str) -> String {

@@ -1,9 +1,9 @@
 //! Finds the pull request a ticket already has and classifies it for adoption.
 
-use crate::models::constants::process::GH_PROGRAM;
 use crate::models::enums::PrClassification;
 use crate::models::{GhPrView, PrCandidate};
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
+use aidp_core::process_runner::OsProcessRunner;
+use aidp_core::tool_client::ToolClient;
 use aidp_integrations::gh::{in_dir, repo_slug};
 use aidp_integrations::pr::PrState as GhState;
 use aidp_tickets::model::Pr;
@@ -113,11 +113,10 @@ pub fn view_args(reference: &str) -> Option<Vec<String>> {
 }
 
 fn run_gh(cwd: &Path, args: Vec<String>) -> Option<Vec<u8>> {
-    let spec = ProcessSpec::new(GH_PROGRAM)
-        .args(args)
-        .cwd(cwd.to_path_buf());
-    let output = OsProcessRunner.output(&spec).ok()?;
-    output.status.success().then_some(output.stdout)
+    ToolClient::gh(&OsProcessRunner)
+        .within(cwd)
+        .bytes(&args)
+        .ok()
 }
 
 /// Resolves a pull request by url or number in the project at `cwd`.

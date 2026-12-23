@@ -1,4 +1,3 @@
-pub const GIT_PROGRAM: &str = "git";
 pub const ORIGIN_REMOTE: &str = "origin";
 pub const ORIGIN_HEAD_REF: &str = "origin/HEAD";
 pub const ORIGIN_DEFAULT_REF: &str = "origin/master";

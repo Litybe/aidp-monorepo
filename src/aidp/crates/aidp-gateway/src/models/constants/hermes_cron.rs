@@ -19,7 +19,6 @@ pub const RESUME_ARG: &str = "resume";
 pub const ENABLED_BODY_KEY: &str = "enabled";
 pub const MAX_ID_LEN: usize = 128;
 pub const COMMAND_TIMEOUT_MS: u64 = 15_000;
-pub const POLL_INTERVAL_MS: u64 = 25;
 pub const ID_EXTRA_CHARS: &str = "-_.";
 pub const NO_HERMES_MESSAGE: &str = "hermes executable not found";
 pub const TIMEOUT_MESSAGE: &str = "hermes cron command timed out";

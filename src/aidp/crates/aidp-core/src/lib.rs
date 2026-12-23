@@ -7,6 +7,7 @@
 //! through `aidp-cli` sub-commands.
 
 pub mod aidp_binary;
+pub mod bounded_process;
 pub mod clock;
 pub mod compose;
 pub mod config;
@@ -47,6 +48,7 @@ pub mod stack;
 pub mod sync;
 pub mod text;
 pub mod tokens;
+pub mod tool_client;
 pub mod toolset;
 pub mod usage_reader;
 pub mod vault;

@@ -6,9 +6,10 @@ use crate::models::constants::doctor::{
     CLONE_REMOTE, ENV_SOURCE_ROOT, GITHUB_HOST, HARNESS_REPOS, HARNESS_REPO_AIDP,
     HARNESS_REPO_SKILL,
 };
+use aidp_core::process_runner::OsProcessRunner;
+use aidp_core::tool_client::{ToolClient, ToolError};
 use aidp_tickets::config::DoctorConfig;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 /// The allowed repository `name` is, with the spelling of the allowlist (the built-in ones, then
@@ -43,20 +44,16 @@ fn verified(repo: &str, clone: &Path) -> Result<PathBuf, String> {
     if !clone.join(".git").exists() {
         return Err(format!("{} is not a git repository", clone.display()));
     }
-    let output = Command::new(aidp_core::program::configured_now(
-        aidp_core::models::constants::settings_programs::PROGRAM_GIT,
-    ))
-    .args(["remote", "get-url", CLONE_REMOTE])
-    .current_dir(clone)
-    .output()
-    .map_err(|error| format!("git cannot run in {}: {error}", clone.display()))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{} has no `{CLONE_REMOTE}` remote",
-            clone.display()
-        ));
-    }
-    let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let url = ToolClient::git(&OsProcessRunner, clone)
+        .text(&["remote", "get-url", CLONE_REMOTE])
+        .map_err(|error| match error {
+            ToolError::NotStarted { source, .. } => {
+                format!("git cannot run in {}: {source}", clone.display())
+            }
+            ToolError::Failed { .. } => {
+                format!("{} has no `{CLONE_REMOTE}` remote", clone.display())
+            }
+        })?;
     match remote_repo(&url) {
         Some(found) if found.eq_ignore_ascii_case(repo) => Ok(clone.to_path_buf()),
         _ => Err(format!(

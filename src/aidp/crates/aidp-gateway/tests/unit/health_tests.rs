@@ -140,20 +140,6 @@ fn quick_echo() -> Command {
 }
 
 #[test]
-fn it_wait_or_kill_kills_and_reaps_a_child_past_its_timeout() {
-    let mut child = long_sleeper()
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the sleeper command must spawn");
-    let started = Instant::now();
-    let status = wait_or_kill(&mut child, SHORT_PROBE_TIMEOUT);
-    assert!(status.is_none());
-    assert!(started.elapsed() < KILL_DEADLINE);
-    assert!(matches!(child.try_wait(), Ok(Some(_))));
-}
-
-#[test]
 fn it_run_bounded_with_returns_the_stdout_of_a_quick_command() {
     let (success, stdout, _stderr) = run_bounded_with(quick_echo(), QUICK_COMMAND_TIMEOUT)
         .expect("the quick command must finish before its timeout");

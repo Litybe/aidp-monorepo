@@ -62,15 +62,8 @@ pub trait ProcessRunner: SharedPort {
 
 fn build_command(spec: &ProcessSpec) -> Command {
     let mut cmd = Command::new(crate::program::configured_now(&spec.program));
-    #[cfg(windows)]
     if spec.owned_process_group {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(crate::models::constants::process_tree::HIDDEN_WINDOW);
-    }
-    #[cfg(unix)]
-    if spec.owned_process_group {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+        own_process_group(&mut cmd);
     }
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {
@@ -83,6 +76,35 @@ fn build_command(spec: &ProcessSpec) -> Command {
         cmd.env_remove(name);
     }
     cmd
+}
+
+/// Without a console window; a child that captures its output has nothing to show in one.
+fn hide_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(crate::models::constants::process_tree::HIDDEN_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
+fn own_process_group(command: &mut Command) {
+    hide_window(command);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+}
+
+/// Starts `command` as is, without a window, so that `kill_tree` stops its descendants too.
+pub fn spawn_owned(command: &mut Command) -> std::io::Result<Box<dyn SpawnedChild>> {
+    own_process_group(command);
+    Ok(Box::new(OsSpawnedChild {
+        child: command.spawn()?,
+        owned_process_group: true,
+    }))
 }
 
 struct OsSpawnedChild {
@@ -152,7 +174,9 @@ pub struct OsProcessRunner;
 impl ProcessRunner for OsProcessRunner {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
         refuse_gh_when_offline(spec)?;
-        build_command(spec).output()
+        let mut command = build_command(spec);
+        hide_window(&mut command);
+        command.output()
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
