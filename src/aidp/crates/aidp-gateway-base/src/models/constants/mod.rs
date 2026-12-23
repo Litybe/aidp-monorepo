@@ -1,0 +1,34 @@
+//! The named constants more than one layer of the gateway shares, one file per concept.
+
+pub mod agent_jobs;
+pub mod aidp;
+pub mod doctor;
+pub mod engine;
+pub mod flow_actions;
+pub mod flow_execution;
+pub mod flow_facts;
+pub mod flow_inputs;
+pub mod flow_shutdown;
+pub mod flow_sql;
+pub mod launch_policy;
+pub mod pr_fix;
+pub mod pr_workspace_holder;
+pub mod session_events;
+pub mod session_git_ops;
+pub mod session_profile;
+pub mod session_reject;
+pub mod session_sql;
+pub mod skill_paths;
+pub mod static_ui;
+pub mod ticket_flow;
+pub mod general_settings;
+pub mod git_lock;
+pub mod mcp_configuration;
+pub mod model_service;
+pub mod provider_settings;
+pub mod http_status;
+pub mod session_checkpoints;
+pub mod session_elements;
+pub mod settings;
+pub mod swr_cache;
+pub mod ticket_force;
