@@ -34,9 +34,9 @@ pub(crate) struct CommandInvocation<'a> {
     pub(crate) context: &'a str,
 }
 
-/// The context as the child's environment value; `None` when it is too long for an environment.
 pub use aidp_core::host_runner::install as install_runner;
 
+/// The context as the child's environment value; `None` when it is too long for an environment.
 pub(crate) fn context_env_value(context: &str) -> Option<&str> {
     (context.chars().count() <= MAX_CONTEXT_ENV_CHARS).then_some(context)
 }

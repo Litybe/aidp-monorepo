@@ -59,7 +59,7 @@ pub fn with_runner<R>(runner: Arc<dyn ProcessRunner>, work: impl FnOnce() -> R) 
 pub use aidp_core::host_runner::{install as install_runner, RunnerGuard as GhRunnerGuard};
 
 /// The runner of the active [`with_runner`] on this thread, else the installed one.
-fn injected_runner() -> Option<Arc<dyn ProcessRunner>> {
+pub fn injected_runner() -> Option<Arc<dyn ProcessRunner>> {
     TEST_RUNNER
         .with(|cell| cell.borrow().clone())
         .or_else(aidp_core::host_runner::installed)
@@ -123,16 +123,15 @@ fn run_process(program: String, args: Vec<String>) -> std::io::Result<std::proce
         piped_stderr: true,
         ..ProcessSpec::default()
     };
-    let not_found = if spec.program == GH_PROGRAM {
+    let Some(runner) = injected_runner() else {
+        return OsProcessRunner.output(&spec);
+    };
+    let not_found = if aidp_core::offline::is_gh_program(&spec.program) {
         GH_NOT_FOUND
     } else {
         GIT_NOT_FOUND
     };
-    match injected_runner() {
-        Some(runner) => runner.output(&spec),
-        None => OsProcessRunner.output(&spec),
-    }
-    .map_err(|error| match error.kind() {
+    runner.output(&spec).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => std::io::Error::new(error.kind(), not_found),
         _ => error,
     })

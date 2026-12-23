@@ -45,6 +45,8 @@ pub struct State {
     pub next: u64,
     /// Files marked `skip-worktree`, as absolute paths.
     pub skipped: BTreeSet<PathBuf>,
+    /// The `branch.<name>.merge` values added, per repository and key.
+    pub merge_heads: BTreeMap<(PathBuf, String), Vec<String>>,
 }
 
 pub struct Context {

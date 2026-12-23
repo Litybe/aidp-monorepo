@@ -280,3 +280,19 @@ fn restore_fast_forwards_the_base_branch_to_the_remote() {
         "a2\n"
     );
 }
+
+/// Several merge heads make `git pull --ff-only` fail, so the sync merges `origin/<ref>` itself.
+#[test]
+fn restore_fast_forwards_despite_several_merge_heads() {
+    let fixture = fixture();
+    let remote_head = fixture.push_elsewhere(CODE, "a2\n", MAIN);
+    for head in ["refs/heads/main", "refs/heads/feat/x"] {
+        fixture.run(
+            &fixture.work,
+            &["config", "--add", "branch.main.merge", head],
+        );
+    }
+    let report = sync(&fixture, UnitySyncMode::Restore, None);
+    assert!(report.passed, "{:?}", report.error);
+    assert_eq!(report.head_sha, Some(remote_head));
+}

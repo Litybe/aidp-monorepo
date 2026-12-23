@@ -403,28 +403,49 @@ struct RecordingProbeRunner {
 impl aidp_core::process_runner::ProcessRunner for RecordingProbeRunner {
     fn output(
         &self,
-        spec: &aidp_core::process_runner::ProcessSpec,
+        _spec: &aidp_core::process_runner::ProcessSpec,
     ) -> std::io::Result<std::process::Output> {
-        self.calls.lock().unwrap().push(spec.args.clone());
-        #[cfg(windows)]
-        let status = std::os::windows::process::ExitStatusExt::from_raw(0);
-        #[cfg(unix)]
-        let status = std::os::unix::process::ExitStatusExt::from_raw(0);
-        Ok(std::process::Output {
-            status,
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        })
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "probe runner only spawns",
+        ))
     }
 
     fn spawn(
         &self,
-        _spec: &aidp_core::process_runner::ProcessSpec,
+        spec: &aidp_core::process_runner::ProcessSpec,
     ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "probe runner does not spawn",
-        ))
+        self.calls.lock().unwrap().push(spec.args.clone());
+        Ok(Box::new(ExitedProbe))
+    }
+}
+
+/// A probe that already exited with success and printed nothing.
+struct ExitedProbe;
+
+impl aidp_core::process_runner::SpawnedChild for ExitedProbe {
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        None
+    }
+
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        None
+    }
+
+    fn id(&self) -> Option<u32> {
+        None
+    }
+
+    fn wait(&mut self) -> std::io::Result<i32> {
+        Ok(0)
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(Some(0))
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -438,6 +459,7 @@ fn it_login_state_runs_the_claude_auth_status_probe() {
     let runner = Arc::new(RecordingProbeRunner {
         calls: Default::default(),
     });
+    let _installed = aidp_core::host_runner::install(runner.clone());
     let bus = Arc::new(crate::bus::Bus::new());
     let projects = Arc::new(crate::projects::Projects::load(state_dir));
     let sessions = SessionManager::load_with_runner(state_dir, bus, projects, runner.clone());

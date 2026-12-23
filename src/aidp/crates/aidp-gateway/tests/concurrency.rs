@@ -3,12 +3,13 @@
 //! a stalled SSE subscriber stays bounded, shutdown is clean, and requests
 //! beyond the in-flight ceiling get `503`.
 
+use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_gateway::bus::{Bus, SUBSCRIBER_CAPACITY};
 use aidp_gateway::http::{
     serve_on, HttpConfig, ServeHandle, SSE_OVERFLOW_EVENT, TOO_MANY_REQUESTS_MESSAGE,
     TOO_MANY_STREAMS_MESSAGE,
 };
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{EnvGuard, HeldAgentRunner, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -34,10 +35,18 @@ const LOOPBACK: &str = "127.0.0.1";
 
 /// Engine that sends the raw prompt to `claude`.
 const ENGINE_PROMPT: &str = "prompt";
+/// Session status after `POST /api/sessions/:id/cancel`.
+const STATUS_CANCELLED: &str = "cancelled";
+/// Session status of a live session found by a daemon shutdown.
+const STATUS_ORPHANED: &str = "orphaned";
 /// Status of the sessions seeded before boot.
 const STATUS_DONE: &str = "done";
 /// Short prompt of an ordinary session start.
 const SHORT_PROMPT: &str = "hello";
+/// Character repeated to build the large prompt.
+const LARGE_PROMPT_FILLER: char = 'x';
+/// Size of the prompt written to the first session's stdin.
+const LARGE_PROMPT_BYTES: usize = 1024 * 1024;
 
 /// Comment frame an SSE stream sends first.
 const SSE_CONNECTED_MARKER: &str = ": connected";
@@ -58,6 +67,15 @@ const SSE_READ_TIMEOUT: Duration = Duration::from_secs(60);
 const RAW_READ_TIMEOUT: Duration = Duration::from_millis(500);
 /// Interval between two polls of a condition.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Deadline for the daemon to reach a child of the fake runner.
+const CHILD_DEADLINE: Duration = Duration::from_secs(10);
+/// Deadline for a killed child to be seen or a status to settle.
+const SETTLE_DEADLINE: Duration = Duration::from_secs(10);
+/// Deadline for the listener port to be bindable again after `stop()`.
+const REBIND_DEADLINE: Duration = Duration::from_secs(1);
+/// Upper bound on a responsive call (start, cancel, `stop()`).
+/// The guarded bugs block 30 s and up, so 10 s tolerates a loaded machine.
+const RESPONSIVE_BOUND: Duration = Duration::from_secs(10);
 /// Deadline for an SSE stream to send its connect frame.
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 
@@ -105,6 +123,7 @@ const OK: u16 = 200;
 struct Daemon {
     handle: Option<ServeHandle>,
     port: u16,
+    state_dir: PathBuf,
 }
 
 impl Daemon {
@@ -149,6 +168,7 @@ fn boot_daemon(tag: &str, seed: impl FnOnce(&Path)) -> Daemon {
     Daemon {
         handle: Some(handle),
         port,
+        state_dir,
     }
 }
 
@@ -161,6 +181,10 @@ fn status_and_body(result: Result<ureq::Response, ureq::Error>) -> (u16, Value) 
     let response = result.unwrap_or_else(|e| e.into_response().expect("transport error"));
     let status = response.status();
     (status, response.into_json().unwrap_or(Value::Null))
+}
+
+fn post_json(daemon: &Daemon, path: &str, body: Value) -> (u16, Value) {
+    status_and_body(agent().post(&daemon.url(path)).send_json(body))
 }
 
 fn get_json(daemon: &Daemon, path: &str) -> (u16, Value) {
@@ -176,6 +200,167 @@ fn wait_until(deadline: Duration, what: &str, mut condition: impl FnMut() -> boo
     }
 }
 
+/// A fake agent runner installed for the whole daemon, and the home it reads its config from.
+/// Fields drop in order: the runner is removed before the environment is restored.
+struct Agents {
+    runner: Arc<HeldAgentRunner>,
+    _installed: RunnerGuard,
+    _env: EnvGuard,
+}
+
+fn install_agents() -> Agents {
+    let home = leaked_workspace("gw-conc-home").path().to_path_buf();
+    let home = home.to_str().expect("utf-8 home");
+    let env = EnvGuard::with(&[
+        (MAX_INFLIGHT_ENV, None),
+        ("HOME", Some(home)),
+        ("USERPROFILE", Some(home)),
+    ]);
+    let runner = Arc::new(HeldAgentRunner::default());
+    Agents {
+        _installed: install(runner.clone()),
+        runner,
+        _env: env,
+    }
+}
+
+/// Register a fresh project directory named `name`; returns its id.
+fn register_project(daemon: &Daemon, name: &str) -> String {
+    let dir = daemon.state_dir.join(name);
+    fs::create_dir_all(&dir).expect("create project dir");
+    let (status, body) = post_json(
+        daemon,
+        "/api/projects",
+        json!({ "path": dir.to_string_lossy() }),
+    );
+    assert_eq!(status, OK, "project registration failed: {body}");
+    body["id"].as_str().expect("project id").to_string()
+}
+
+fn start_request(project_id: &str, prompt: &str) -> Value {
+    json!({ "projectId": project_id, "engine": ENGINE_PROMPT, "prompt": prompt })
+}
+
+/// Start a session and assert it answered `200` with an id; returns the id.
+fn start_session(daemon: &Daemon, project_id: &str, prompt: &str) -> String {
+    let (status, body) = post_json(daemon, "/api/sessions", start_request(project_id, prompt));
+    session_id_of(status, &body)
+}
+
+fn session_id_of(status: u16, body: &Value) -> String {
+    assert_eq!(status, OK, "session start failed: {body}");
+    body["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no session id in {body}"))
+        .to_string()
+}
+
+fn cancel_session(daemon: &Daemon, id: &str) -> u16 {
+    post_json(daemon, &format!("/api/sessions/{id}/cancel"), json!({})).0
+}
+
+fn session_status(daemon: &Daemon, id: &str) -> Option<String> {
+    let (status, body) = get_json(daemon, &format!("/api/sessions/{id}"));
+    (status == OK)
+        .then(|| body["status"].as_str().map(str::to_string))
+        .flatten()
+}
+
+/// Wait until the daemon spawned `count` agents, all of them alive.
+fn wait_for_agents(agents: &Agents, count: usize) {
+    wait_until(CHILD_DEADLINE, "agents spawned", || {
+        agents.runner.launches().len() >= count
+    });
+    assert_eq!(agents.runner.alive(), count);
+}
+
+fn wait_until_dead(agents: &Agents) {
+    wait_until(SETTLE_DEADLINE, "every agent killed", || {
+        agents.runner.alive() == 0
+    });
+}
+
+#[test]
+fn scenario_2_admission_not_held_across_stdin_write() {
+    let agents = install_agents();
+    let daemon = boot_daemon("gw-conc-admit", |_| {});
+    let project_a = register_project(&daemon, "project-a");
+    let project_b = register_project(&daemon, "project-b");
+
+    let large_prompt: String =
+        std::iter::repeat_n(LARGE_PROMPT_FILLER, LARGE_PROMPT_BYTES).collect();
+    let url_a = daemon.url("/api/sessions");
+    let body_a = start_request(&project_a, &large_prompt);
+    agents.runner.stall_next_stdin();
+    let start_a = thread::spawn(move || status_and_body(agent().post(&url_a).send_json(body_a)));
+    wait_until(CHILD_DEADLINE, "first prompt write stalled", || {
+        agents.runner.stalled_writes() > 0
+    });
+
+    let started = Instant::now();
+    let (status_b, body_b) = post_json(
+        &daemon,
+        "/api/sessions",
+        start_request(&project_b, SHORT_PROMPT),
+    );
+    let elapsed_b = started.elapsed();
+    let id_b = session_id_of(status_b, &body_b);
+    assert!(
+        elapsed_b < RESPONSIVE_BOUND,
+        "second start took {elapsed_b:?} while the first prompt was being written"
+    );
+
+    agents.runner.release_stdin();
+    let (status_a, body_a) = start_a.join().expect("first start thread panicked");
+    let id_a = session_id_of(status_a, &body_a);
+
+    for id in [&id_a, &id_b] {
+        assert_eq!(cancel_session(&daemon, id), OK, "cancel {id}");
+    }
+}
+
+#[test]
+fn scenario_3_cancel_is_responsive() {
+    let agents = install_agents();
+    let daemon = boot_daemon("gw-conc-cancel", |_| {});
+    let project = register_project(&daemon, "project");
+    let id = start_session(&daemon, &project, SHORT_PROMPT);
+    wait_for_agents(&agents, 1);
+
+    assert_cancel_is_responsive(&daemon, &agents, &id);
+}
+
+/// Cancel `id` within the responsive bound, then check its status and its agent.
+fn assert_cancel_is_responsive(daemon: &Daemon, agents: &Agents, id: &str) {
+    let started = Instant::now();
+    let status = cancel_session(daemon, id);
+    let elapsed = started.elapsed();
+    assert_eq!(status, OK, "cancel answered {status}");
+    assert!(elapsed < RESPONSIVE_BOUND, "cancel took {elapsed:?}");
+    wait_until(SETTLE_DEADLINE, "session status cancelled", || {
+        session_status(daemon, id).as_deref() == Some(STATUS_CANCELLED)
+    });
+    wait_until_dead(agents);
+}
+
+/// An agent that closes its stdout while alive: the daemon's stdout reader is already waiting
+/// for the process exit when cancel arrives.
+#[test]
+fn scenario_3_cancel_is_responsive_with_closed_stdout() {
+    let agents = install_agents();
+    agents.runner.close_stdout_early();
+    let daemon = boot_daemon("gw-conc-cancel-closed", |_| {});
+    let project = register_project(&daemon, "project");
+    let id = start_session(&daemon, &project, SHORT_PROMPT);
+    wait_for_agents(&agents, 1);
+    wait_until(CHILD_DEADLINE, "daemon waiting for the agent exit", || {
+        agents.runner.exit_polls() > 0
+    });
+
+    assert_cancel_is_responsive(&daemon, &agents, &id);
+}
+
+/// Seed one finished session record per flood worker; returns their ids.
 fn seed_sessions(state_dir: &Path) -> Vec<String> {
     let sessions_dir = state_dir.join(SESSIONS_DIR);
     fs::create_dir_all(&sessions_dir).expect("create sessions dir");
@@ -397,6 +582,44 @@ fn scenario_5_bus_subscriber_queue_is_bounded() {
     assert_eq!(bus.dropped_events(), (BUS_EMITS - queued) as u64);
 }
 
+fn session_file_status(state_dir: &Path, id: &str) -> Option<String> {
+    let database = aidp_state::StateDb::open_in(state_dir).ok()?;
+    aidp_gateway::session_db::get(&database, id).map(|record| record.status.as_str().to_string())
+}
+
+#[test]
+fn scenario_6_clean_shutdown() {
+    let agents = install_agents();
+    let mut daemon = boot_daemon("gw-conc-stop", |_| {});
+    let ids: Vec<String> = ["project-a", "project-b"]
+        .iter()
+        .map(|name| {
+            let project = register_project(&daemon, name);
+            start_session(&daemon, &project, SHORT_PROMPT)
+        })
+        .collect();
+    wait_for_agents(&agents, ids.len());
+
+    let port = daemon.port;
+    let started = Instant::now();
+    daemon.stop();
+    let elapsed = started.elapsed();
+    assert!(elapsed < RESPONSIVE_BOUND, "stop() took {elapsed:?}");
+
+    wait_until(REBIND_DEADLINE, "listener port rebindable", || {
+        TcpListener::bind((LOOPBACK, port)).is_ok()
+    });
+    wait_until_dead(&agents);
+    for id in &ids {
+        assert_eq!(
+            session_file_status(&daemon.state_dir, id).as_deref(),
+            Some(STATUS_ORPHANED),
+            "session {id} not orphaned on disk"
+        );
+    }
+}
+
+/// Opens a request whose announced body never arrives: it holds one request slot.
 fn open_stalled_request(port: u16) -> TcpStream {
     let mut stream = TcpStream::connect((LOOPBACK, port)).expect("connect stalled request");
     write!(

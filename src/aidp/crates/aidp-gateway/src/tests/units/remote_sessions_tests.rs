@@ -77,7 +77,7 @@ struct ScriptedBehavior {
 
 struct ScriptedRunner {
     behavior: ScriptedBehavior,
-    calls: Mutex<Vec<(String, Vec<String>)>>,
+    calls: Mutex<Vec<ProcessSpec>>,
 }
 
 impl ScriptedRunner {
@@ -88,7 +88,7 @@ impl ScriptedRunner {
         })
     }
 
-    fn calls(&self) -> Vec<(String, Vec<String>)> {
+    fn calls(&self) -> Vec<ProcessSpec> {
         lock(&self.calls).clone()
     }
 }
@@ -102,7 +102,7 @@ impl ProcessRunner for ScriptedRunner {
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        lock(&self.calls).push((spec.program.clone(), spec.args.clone()));
+        lock(&self.calls).push(spec.clone());
         if let Some(message) = self.behavior.spawn_error {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, message));
         }
@@ -133,7 +133,10 @@ impl AgentProvider for ScriptProvider {
 
     fn remote_control_command(&self, name: &str, _work_dir: &str) -> Result<Command, AgentError> {
         let mut command = Command::new("scripted-agent");
-        command.args(["--name", name]);
+        command
+            .args(["--name", name])
+            .env("AIDP_KEPT", "kept")
+            .env_remove("AIDP_DROPPED");
         Ok(command)
     }
 
@@ -245,6 +248,17 @@ fn spawn_error_is_a_failed_session() {
 }
 
 #[test]
+fn the_server_gets_the_environment_of_the_provider_and_not_the_input_of_the_daemon() {
+    let runner = ScriptedRunner::new(ScriptedBehavior::default());
+    let provider: Arc<dyn AgentProvider> = Arc::new(ScriptProvider);
+    RemoteSessions::with_runner(runner.clone()).start(&provider, &project(), None);
+    let spec = runner.calls().remove(0);
+    assert_eq!(spec.envs.get("AIDP_KEPT").map(String::as_str), Some("kept"));
+    assert_eq!(spec.env_remove, ["AIDP_DROPPED"]);
+    assert!(spec.piped_stdin, "an inherited input would be the daemon's");
+}
+
+#[test]
 fn list_is_newest_first() {
     let manager = manager_with(ScriptedBehavior {
         hold_open: true,
@@ -279,5 +293,5 @@ fn it_production_spawns_claude_remote_control_with_the_name() {
     assert_eq!(done.name, "named");
     let calls = runner.calls();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].1, ["remote-control", "--name", "named"]);
+    assert_eq!(calls[0].args, ["remote-control", "--name", "named"]);
 }

@@ -152,3 +152,20 @@ fn is_ancestor_follows_the_direction_of_history() {
     assert!(ancestor("old", "main").is_ok());
     assert!(ancestor("main", "old").is_err());
 }
+
+#[test]
+fn pull_refuses_to_fast_forward_a_branch_with_several_merge_heads() {
+    let workspace = tempfile::tempdir().unwrap();
+    let dir = workspace.path();
+    let fake = FakeGit::new();
+    fake.seed(dir, None, "main", &[("a.txt", "a")]);
+    for head in ["refs/heads/main", "refs/heads/feat/x"] {
+        fake.run(dir, &["config", "--add", "branch.main.merge", head])
+            .unwrap();
+    }
+    let refused = fake.run(dir, &["pull", "--ff-only"]).unwrap_err();
+    assert!(
+        refused.to_string().contains(constants::SEVERAL_MERGE_HEADS),
+        "{refused}"
+    );
+}

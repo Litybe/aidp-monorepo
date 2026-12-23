@@ -12,7 +12,7 @@ use aidp_agents::{
 };
 use serde_json::Value;
 
-use crate::builtin_providers::builtin_providers;
+use crate::builtin_providers::{builtin_providers, production_runner};
 
 const CACHE_TTL: Duration = Duration::from_secs(60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -79,7 +79,7 @@ fn distinct_sources<'a>(
 
 /// The quota entries of every configured provider that has a source, queried concurrently.
 pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
-    let all = builtin_providers(aidp_core::host_runner::current(), config);
+    let all = builtin_providers(production_runner(), config);
     let providers: Vec<_> = distinct_sources(config, all.keys())
         .into_iter()
         .filter_map(|id| all.get_key_value(id))

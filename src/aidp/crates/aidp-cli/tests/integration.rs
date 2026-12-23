@@ -42,6 +42,7 @@ mod it_plan_two_pass;
 mod it_project_stack;
 mod it_run_exec;
 mod it_scope_exit_codes;
+mod it_skill_root;
 mod it_skill_rules;
 mod it_stage_knowledge;
 mod it_state_import;

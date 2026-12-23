@@ -66,7 +66,11 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
 fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
     let vault = ticket_vault_root_for(ctx, loc)?;
     let warning = check_vault_directory(&vault, &op)?;
-    let mut output = run_on_vault(ctx, &vault, op)?;
+    let mut output = run_on_vault(ctx, &vault, op).inspect_err(|_| {
+        if let Some(warning) = &warning {
+            eprintln!("{warning}");
+        }
+    })?;
     output.diagnostics.splice(0..0, warning);
     Ok(output)
 }
