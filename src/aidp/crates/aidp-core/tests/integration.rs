@@ -1,6 +1,5 @@
 //! Integration tests, linked into one binary: one test binary per file cost
 //! a full link of the crate's dependency graph each.
-mod bounded_process;
 mod common;
 mod cost_price_table;
 mod dev_flow_template;

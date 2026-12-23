@@ -113,6 +113,10 @@ impl std::str::FromStr for Format {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/support/fake_ports.rs"]
+pub(crate) mod fake_ports;
+
+#[cfg(test)]
 #[path = "../tests/unit/format_tests.rs"]
 mod format_tests;
 

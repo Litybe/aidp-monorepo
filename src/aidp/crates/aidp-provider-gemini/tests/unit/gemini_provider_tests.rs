@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use aidp_agents::{
@@ -15,12 +16,14 @@ const SOURCE_KEY: &str = "GEMINI_TEST_SOURCE";
 const SOURCE_VALUE: &str = "from-the-daemon";
 
 fn provider_of(entry: &ProviderEntry) -> GeminiProvider {
-    GeminiProvider::new(
+    let provider = GeminiProvider::new(
         Arc::new(ScriptedProcessRunner::new()),
         PROVIDER_ID,
         PROVIDER_ID,
         entry,
-    )
+    );
+    provider.listing_started.store(true, Ordering::SeqCst);
+    provider
 }
 
 fn provider() -> GeminiProvider {

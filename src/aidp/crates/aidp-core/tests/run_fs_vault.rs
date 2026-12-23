@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 mod common;
 use common::*;
+use common::ports::{init, reconcile};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 

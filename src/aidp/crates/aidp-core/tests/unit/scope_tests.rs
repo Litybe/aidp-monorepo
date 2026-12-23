@@ -1,4 +1,6 @@
 use super::*;
+use crate::fake_ports::FakeRunner;
+use crate::git::GitRunner;
 
 use std::path::PathBuf;
 
@@ -142,23 +144,17 @@ fn classify_with_no_rules_flags_every_path_honestly() {
     assert!(violations[0].reason.contains("no scope rules"));
 }
 
-fn run_git(dir: &Path, args: &[&str]) {
-    let st = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .status()
-        .expect("git must be on PATH for this test");
-    assert!(st.success(), "git {args:?} failed in {}", dir.display());
-}
+const MAIN_BRANCH: &str = "main";
+const SEED_FILE: &str = "README.md";
+const SEED_CONTENT: &str = "hello\n";
 
-fn init_git_repo(dir: &Path) {
+fn init_git_repo(dir: &Path) -> FakeRunner {
     std::fs::create_dir_all(dir).unwrap();
-    run_git(dir, &["init", "-q"]);
-    run_git(dir, &["config", "user.email", "test@example.com"]);
-    run_git(dir, &["config", "user.name", "aidp tests"]);
-    std::fs::write(dir.join("README.md"), "hello\n").unwrap();
-    run_git(dir, &["add", "."]);
-    run_git(dir, &["commit", "-q", "-m", "chore: initial commit"]);
+    let runner = FakeRunner::default();
+    runner
+        .0
+        .seed(dir, None, MAIN_BRANCH, &[(SEED_FILE, SEED_CONTENT)]);
+    runner
 }
 
 fn write_pipeline(dir: &Path, yaml: &str) -> PathBuf {
@@ -196,15 +192,16 @@ fn base_run_state(
 fn it_a_repo_wide_stage_makes_the_union_universal_and_says_so() {
     let dir = std::env::temp_dir().join(format!("aidp-scope-repowide-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    init_git_repo(&dir);
-    let base = crate::gitlog::head(&dir).expect("HEAD must resolve");
+    let runner = init_git_repo(&dir);
+    let git = GitRunner(&runner);
+    let base = git.head(&dir).expect("HEAD must resolve");
     let pipeline_path = write_pipeline(
         &dir,
         "version: 5\nid: repo-wide-test\nstages:\n  - { name: code, agent: executor, scope: { mode: repo_wide } }\n",
     );
     let state = base_run_state("r-repowide", dir.clone(), pipeline_path, Some(base), "code");
 
-    let report = verify_run_report(&state).expect("verify_run_report must succeed");
+    let report = verify_run_report_with(&state, &git).expect("verify_run_report must succeed");
     assert!(
         report.union_universal,
         "repo_wide stage must set union_universal"
@@ -227,8 +224,9 @@ fn it_a_repo_wide_stage_makes_the_union_universal_and_says_so() {
 fn it_a_worktree_isolated_stage_with_no_surviving_tree_is_named_uninspected() {
     let dir = std::env::temp_dir().join(format!("aidp-scope-worktree-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    init_git_repo(&dir);
-    let base = crate::gitlog::head(&dir).expect("HEAD must resolve");
+    let runner = init_git_repo(&dir);
+    let git = GitRunner(&runner);
+    let base = git.head(&dir).expect("HEAD must resolve");
     let dev_angular = aidp_testkit::fixtures::template("dev-angular");
     assert!(
         dev_angular.is_file(),
@@ -243,7 +241,7 @@ fn it_a_worktree_isolated_stage_with_no_surviving_tree_is_named_uninspected() {
         "implement",
     );
 
-    let report = verify_run_report(&state).expect("verify_run_report must succeed");
+    let report = verify_run_report_with(&state, &git).expect("verify_run_report must succeed");
     assert_eq!(
         report.uninspected_stages,
         vec!["implement".to_string()],
@@ -257,8 +255,9 @@ fn it_a_worktree_isolated_stage_with_no_surviving_tree_is_named_uninspected() {
 fn it_verify_run_is_a_pure_projection_of_verify_run_report_violations() {
     let dir = std::env::temp_dir().join(format!("aidp-scope-projection-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    init_git_repo(&dir);
-    let base = crate::gitlog::head(&dir).expect("HEAD must resolve");
+    let runner = init_git_repo(&dir);
+    let git = GitRunner(&runner);
+    let base = git.head(&dir).expect("HEAD must resolve");
     let pipeline_path = write_pipeline(
         &dir,
         "version: 5\nid: projection-test\nstages:\n  - { name: code, agent: executor, scope: { mode: tests } }\n",
@@ -266,8 +265,8 @@ fn it_verify_run_is_a_pure_projection_of_verify_run_report_violations() {
     std::fs::write(dir.join("src_violation.rs"), "fn x() {}").unwrap();
     let state = base_run_state("r-proj", dir.clone(), pipeline_path, Some(base), "code");
 
-    let via_run = verify_run(&state).expect("verify_run must succeed");
-    let via_report = verify_run_report(&state).expect("verify_run_report must succeed");
+    let via_run = verify_run_with(&state, &git).expect("verify_run must succeed");
+    let via_report = verify_run_report_with(&state, &git).expect("verify_run_report must succeed");
     assert_eq!(via_run.len(), via_report.violations.len());
     assert!(
         via_run.iter().any(|v| v.path.ends_with("src_violation.rs")),

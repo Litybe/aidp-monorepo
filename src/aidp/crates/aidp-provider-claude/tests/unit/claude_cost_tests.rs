@@ -1,3 +1,4 @@
+use aidp_core::process_runner::ScriptedProcessRunner;
 use super::*;
 use crate::claude_provider::ClaudeCodeProvider;
 use aidp_agents::AgentProvider;
@@ -19,14 +20,14 @@ const ENDPOINT_ENV: &str =
 
 fn alias(entry_json: &str) -> ClaudeCodeProvider {
     let entry: ProviderEntry = serde_json::from_str(entry_json).unwrap();
-    ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner))
+    ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()))
         .with_alias("free", &entry)
 }
 
 /// The real Anthropic endpoint trusts the cost the CLI reported.
 #[test]
 fn the_real_endpoint_trusts_the_reported_cost() {
-    let plain = ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner));
+    let plain = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
     assert_eq!(
         plain.cost_usd(Some(MODEL), &USAGE, Some(REPORTED)),
         Some(REPORTED)

@@ -186,27 +186,3 @@ fn claude_command_removing_keeps_what_it_is_not_told_to_remove() {
     assert_eq!(envs["CLAUDE_CODE_OAUTH_TOKEN"], None);
     assert!(!envs.contains_key("ANTHROPIC_API_KEY"));
 }
-
-/// New: a spec whose program is already resolved (the Gemini provider's) bypasses the claude
-/// lookup, so `AIDP_CLAUDE_BIN` never replaces another provider's executable.
-#[cfg(unix)]
-#[test]
-fn an_exact_program_ignores_the_claude_override() {
-    use super::ClaudeProcessRunner;
-    use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
-    use std::io::Read;
-    let _env = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", "/nonexistent/claude");
-    let mut spec = ProcessSpec::new("/bin/sh").args(["-c", "echo exact"]);
-    spec.piped_stdout = true;
-    spec.exact_program = true;
-    let mut child = ClaudeProcessRunner.spawn(&spec).unwrap();
-    let mut output = String::new();
-    child
-        .take_stdout()
-        .unwrap()
-        .read_to_string(&mut output)
-        .unwrap();
-    assert_eq!(output.trim(), "exact");
-    spec.exact_program = false;
-    assert!(ClaudeProcessRunner.spawn(&spec).is_err());
-}

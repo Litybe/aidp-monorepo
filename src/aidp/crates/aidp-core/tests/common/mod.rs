@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod ports;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use tempfile::TempDir;

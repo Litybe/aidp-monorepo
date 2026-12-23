@@ -362,8 +362,9 @@ impl State {
         if call.has(FLAG_REVERSE) {
             ids.reverse();
         }
-        lines(ids.into_iter().map(|id| {
-            format
+        let name_only = call.has(FLAG_NAME_ONLY);
+        lines(ids.into_iter().flat_map(|id| {
+            let header = format
                 .replace("%H", &id)
                 .replace("%h", &id[..ABBREVIATION_LENGTH])
                 .replace(
@@ -372,7 +373,18 @@ impl State {
                 )
                 .replace("%cI", COMMIT_TIMESTAMP)
                 .replace("%aI", COMMIT_TIMESTAMP)
-                .replace(FIELD_SEPARATOR_TOKEN, FIELD_SEPARATOR)
+                .replace(FIELD_SEPARATOR_TOKEN, FIELD_SEPARATOR);
+            let mut entry = vec![header];
+            if name_only {
+                let commit = &self.commits[&id];
+                let before = commit
+                    .parents
+                    .first()
+                    .map(|parent| self.files_of(parent))
+                    .unwrap_or_default();
+                entry.extend(State::paths_changed(&before, &commit.files, &[]));
+            }
+            entry
         }))
     }
 

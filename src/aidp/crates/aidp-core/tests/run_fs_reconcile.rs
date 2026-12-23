@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::common;
 use common::*;
+use crate::common::ports::reconcile;
 
 #[test]
 fn reconcile_without_jsonl_records_source_budget() {

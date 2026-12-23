@@ -1,8 +1,26 @@
 use aidp_core::run::*;
 use std::path::PathBuf;
 
+use aidp_core::git::{Git, GitRunner};
+use aidp_testkit::FakeGit;
+
 use crate::common;
+use common::ports::reconcile_in;
 use common::scratch_dir;
+
+const MAIN_BRANCH: &str = "main";
+const SEED_FILE: &str = "seed.txt";
+const SEED_CONTENT: &str = "seed";
+
+/// A repository of one commit at `run_dir`, with that commit's id.
+fn seeded_repository(run_dir: &std::path::Path) -> (FakeGit, String) {
+    let git = FakeGit::new();
+    git.seed(run_dir, None, MAIN_BRANCH, &[(SEED_FILE, SEED_CONTENT)]);
+    let head = GitRunner(&git)
+        .head(run_dir)
+        .expect("HEAD must resolve on a seeded repository");
+    (git, head)
+}
 
 #[test]
 fn reconcile_folds_workflow_result() {
@@ -13,21 +31,7 @@ fn reconcile_folds_workflow_result() {
     };
     let run_dir = scratch_dir();
     std::fs::create_dir_all(&run_dir).unwrap();
-    let git = |args: &[&str]| {
-        assert!(std::process::Command::new("git")
-            .args(args)
-            .current_dir(&run_dir)
-            .status()
-            .expect("git must be on PATH for this test")
-            .success());
-    };
-    git(&["init", "-q"]);
-    git(&["config", "user.email", "test@example.com"]);
-    git(&["config", "user.name", "aidp tests"]);
-    std::fs::write(run_dir.join("seed.txt"), "seed").unwrap();
-    git(&["add", "."]);
-    git(&["commit", "-q", "-m", "chore: seed"]);
-    let base_sha = aidp_core::gitlog::head(&run_dir).expect("HEAD must resolve on a fresh repo");
+    let (git, base_sha) = seeded_repository(&run_dir);
 
     let mut st = RunState {
         run_id: "r".into(),
@@ -52,7 +56,7 @@ fn reconcile_folds_workflow_result() {
         }
     });
     aidp_core::run::save(&st).unwrap();
-    reconcile(&mut st, &result).unwrap();
+    reconcile_in(&git, &mut st, &result).unwrap();
     let code = st.stages.iter().find(|s| s.name == "code").unwrap();
     assert_eq!(code.status, StageStatus::Success);
     assert_eq!(code.tokens_used, Some(4200));
@@ -109,7 +113,7 @@ fn reconcile_folds_workflow_result() {
     );
 
     aidp_core::run::save(&st).unwrap();
-    reconcile(&mut st, &result).unwrap();
+    reconcile_in(&git, &mut st, &result).unwrap();
     assert_eq!(
         st.stages
             .iter()
@@ -124,21 +128,7 @@ fn reconcile_folds_workflow_result() {
 fn reconcile_skips_git_anchoring_and_scope_verify_on_a_paused_result() {
     let run_dir = scratch_dir();
     std::fs::create_dir_all(&run_dir).unwrap();
-    let git = |args: &[&str]| {
-        assert!(std::process::Command::new("git")
-            .args(args)
-            .current_dir(&run_dir)
-            .status()
-            .expect("git must be on PATH for this test")
-            .success());
-    };
-    git(&["init", "-q"]);
-    git(&["config", "user.email", "test@example.com"]);
-    git(&["config", "user.name", "aidp tests"]);
-    std::fs::write(run_dir.join("seed.txt"), "seed").unwrap();
-    git(&["add", "."]);
-    git(&["commit", "-q", "-m", "chore: seed"]);
-    let base_sha = aidp_core::gitlog::head(&run_dir).expect("HEAD must resolve on a fresh repo");
+    let (git, base_sha) = seeded_repository(&run_dir);
 
     let pipeline_path = run_dir.join("pipe.yaml");
     std::fs::write(
@@ -175,7 +165,7 @@ fn reconcile_skips_git_anchoring_and_scope_verify_on_a_paused_result() {
         "results": { "code": { "status": "completed" } }
     });
     aidp_core::run::save(&st).unwrap();
-    reconcile(&mut st, &paused).unwrap();
+    reconcile_in(&git, &mut st, &paused).unwrap();
     assert_eq!(
         st.head_sha_end.as_deref(),
         Some(sentinel_head.as_str()),
@@ -194,7 +184,7 @@ fn reconcile_skips_git_anchoring_and_scope_verify_on_a_paused_result() {
         "results": { "code": { "status": "completed" } }
     });
     aidp_core::run::save(&st).unwrap();
-    reconcile(&mut st, &done).unwrap();
+    reconcile_in(&git, &mut st, &done).unwrap();
     assert_eq!(
         st.head_sha_end.as_deref(),
         Some(base_sha.as_str()),

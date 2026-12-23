@@ -1,9 +1,10 @@
+use aidp_core::process_runner::ScriptedProcessRunner;
 use super::*;
 
 /// The layout names the Claude Code home files the neutral crates used to hardcode.
 #[test]
 fn the_layout_names_the_claude_home_files() {
-    let provider = ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner));
+    let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
     let layout = provider.layout();
     assert_eq!(layout.agents_dir.as_deref(), Some(".claude/agents"));
     assert_eq!(layout.commands_dir.as_deref(), Some(".claude/commands"));
