@@ -1,7 +1,7 @@
 //! Program, flags, environment, exit codes and timeouts of a `hermes` launch.
 
+pub use aidp_agents::config::HERMES_PROGRAM;
 pub use aidp_util::env::HERMES_BIN_ENV;
-pub use aidp_util::programs::HERMES_PROGRAM;
 use std::time::Duration;
 
 pub const CHAT_COMMAND: &str = "chat";
