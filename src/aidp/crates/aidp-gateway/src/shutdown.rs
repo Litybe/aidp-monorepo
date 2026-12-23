@@ -1,4 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const SLEEP_SLICE: Duration = Duration::from_millis(200);
 
 /// Cooperative stop signal shared by the daemon's detached loops.
 /// Cloned as `Arc<Shutdown>`; every long-lived loop checks `is_set()` at
@@ -16,6 +19,20 @@ impl Shutdown {
     }
     pub fn is_set(&self) -> bool {
         self.0.load(Ordering::SeqCst)
+    }
+
+    /// Sleeps for `total`, checking the flag every [`SLEEP_SLICE`]; false when it was interrupted.
+    pub fn sleep(&self, total: Duration) -> bool {
+        let mut remaining = total;
+        while !remaining.is_zero() {
+            if self.is_set() {
+                return false;
+            }
+            let slice = remaining.min(SLEEP_SLICE);
+            std::thread::sleep(slice);
+            remaining -= slice;
+        }
+        true
     }
 }
 

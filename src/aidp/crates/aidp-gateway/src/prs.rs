@@ -2,7 +2,6 @@
 //! `aidp_integrations::pr`, invalidated by webhooks, plus the two route handlers.
 
 use crate::bus::Bus;
-use crate::models::constants::process::GH_PROGRAM;
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::ApiStatus;
 use crate::models::ApiError;
@@ -11,8 +10,9 @@ use crate::sync::lock;
 use aidp_api_types::{SessionCi, SessionGit, SessionPr, SessionPrChecks};
 use aidp_core::clock::Clock;
 use aidp_core::models::enums::HasErrorKind;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
+use aidp_core::process_runner::OsProcessRunner;
 use aidp_core::settings::current;
+use aidp_core::tool_client::ToolClient;
 use aidp_integrations::gh::{in_dir, pr_resolve_checked, repo_slug};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::pr::{fetch_branch_rules, pr_status_with_rules, BranchRules};
@@ -545,26 +545,20 @@ pub fn ci_from_runs(runs: &Value, sha: &str) -> SessionCi {
 }
 
 fn gh_runs(dir: &Path, branch: &str) -> Value {
-    let spec = ProcessSpec::new(GH_PROGRAM)
-        .args(
-            [
-                "run",
-                "list",
-                "--branch",
-                branch,
-                "--limit",
-                GH_RUN_LIMIT,
-                "--json",
-                GH_RUN_FIELDS,
-            ]
-            .map(str::to_string),
-        )
-        .cwd(dir.to_path_buf());
-    OsProcessRunner
-        .output(&spec)
+    ToolClient::gh(&OsProcessRunner)
+        .within(dir)
+        .bytes(&[
+            "run",
+            "list",
+            "--branch",
+            branch,
+            "--limit",
+            GH_RUN_LIMIT,
+            "--json",
+            GH_RUN_FIELDS,
+        ])
         .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| serde_json::from_slice(&output.stdout).ok())
+        .and_then(|reply| serde_json::from_slice(&reply).ok())
         .unwrap_or(Value::Null)
 }
 

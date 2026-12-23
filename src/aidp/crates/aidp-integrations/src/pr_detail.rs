@@ -2,7 +2,6 @@
 
 use crate::gh::derive_review_thread;
 use crate::models::comment_point::CommentPoint;
-use crate::models::constants::process::GH_PROGRAM;
 use crate::models::enums::diff_side::DiffSide;
 use crate::models::pr_commit::PrCommit;
 use crate::models::pr_detail::PrDetail;
@@ -15,8 +14,8 @@ use crate::models::review_thread::ReviewThread;
 use crate::points::split_points;
 use crate::pr::{pr_status, PrStatus, ReviewState};
 use crate::pr_comments::{is_bot, parse_comments};
+use crate::pr_writes::run_gh;
 use crate::IntegrationError;
-use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -102,15 +101,6 @@ mod wire {
 
 fn upstream(error: impl ToString) -> IntegrationError {
     IntegrationError::Upstream(error.to_string())
-}
-
-fn run_gh(runner: &dyn ProcessRunner, args: Vec<String>) -> Result<String, IntegrationError> {
-    let spec = ProcessSpec::new(GH_PROGRAM).args(args);
-    let output = runner.output(&spec)?;
-    if !output.status.success() {
-        return Err(upstream(String::from_utf8_lossy(&output.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {

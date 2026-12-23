@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use aidp_core::process_runner::spawn_owned;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -138,16 +139,16 @@ pub fn probe_acp(
     timeout: Duration,
 ) -> Option<AcpCatalog> {
     let input = requests()?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .arg(ACP_COMMAND)
         .envs(env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdin = child.stdin.take()?;
-    let stdout = child.stdout.take()?;
+        .stderr(Stdio::null());
+    let mut child = spawn_owned(&mut command).ok()?;
+    let mut stdin = child.take_stdin()?;
+    let stdout = child.take_stdout()?;
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -172,7 +173,7 @@ pub fn probe_acp(
         }
     }
     drop(stdin);
-    let _ = child.kill();
+    let _ = child.kill_tree();
     let _ = child.wait();
     catalog
 }

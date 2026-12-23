@@ -46,7 +46,6 @@ pub const TAR_LIST_FLAG: &str = "-tf";
 pub const CHECK_TIMEOUT_SECS: u64 = 60;
 pub const DOWNLOAD_TIMEOUT_SECS: u64 = 900;
 pub const TAR_TIMEOUT_SECS: u64 = 300;
-pub const WAIT_POLL_MS: u64 = 100;
 pub const TIMEOUT_MESSAGE: &str = "command timed out";
 pub const UNSAFE_ENTRY_MESSAGE: &str = "archive entry escapes the package";
 pub const UNLISTED_FILE_MESSAGE: &str = "file absent from the manifest";
