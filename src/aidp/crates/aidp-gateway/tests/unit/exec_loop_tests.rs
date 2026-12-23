@@ -1,6 +1,7 @@
 use super::*;
 use crate::models::native_run_start::StartNativeRun;
-use aidp_core::process_runner::{OsProcessRunner, ProcessSpec};
+use aidp_core::process_runner::ProcessSpec;
+use aidp_testkit::FakeGit;
 use aidp_core::run::{RunState, StageState, StageUsage};
 use serde_json::json;
 
@@ -647,29 +648,10 @@ fn a_git_failure_while_applying_back_fails_the_task() {
     assert_eq!(outcome.reason, Some(NativeReason::TaskFailed));
 }
 
-fn git_in(dir: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
-        .current_dir(dir)
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
-
 fn verified_peer_write(isolated: bool) -> (TaskOutcome, bool) {
     let dir = aidp_testkit::bound_tempdir();
-    git_in(dir.path(), &["init", "-q"]);
-    std::fs::write(dir.path().join("seed.txt"), "seed").unwrap();
-    git_in(dir.path(), &["add", "-A"]);
-    git_in(dir.path(), &["commit", "-q", "-m", "seed"]);
+    let git = FakeGit::new();
+    git.seed(dir.path(), None, "main", &[("seed.txt", "seed")]);
     let tasks = vec![owning(TASK_A, "src/a.rs"), owning(TASK_B, "src/b.rs")];
     let schedule = Schedule {
         tasks: tasks.clone(),
@@ -687,12 +669,12 @@ fn verified_peer_write(isolated: bool) -> (TaskOutcome, bool) {
         Ok(TaskOutcome::succeeded(None, Vec::new()))
     };
     drive_tasks(&slots, &tasks, &never_cancelled, false, &worker);
-    let baseline = scope_guard::capture_task_baseline(dir.path(), &OsProcessRunner, None);
+    let baseline = scope_guard::capture_task_baseline(dir.path(), &git, None);
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/b.rs"), "peer file").unwrap();
     let mut outcome = TaskOutcome::succeeded(None, Vec::new());
     verify_task_scope(
-        &OsProcessRunner,
+        &git,
         dir.path(),
         &tasks[0],
         &schedule,

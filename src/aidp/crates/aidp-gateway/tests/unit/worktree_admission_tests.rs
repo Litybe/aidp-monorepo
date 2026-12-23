@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
+use std::process::Output;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,7 +12,8 @@ use crate::sessions::{
     Launch, Origin, OriginKind, SessionManager, StartRequest, WorktreeRefused,
     EVENT_WORKTREE_CREATED,
 };
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::FakeGit;
 
 const KEY: &str = "LOC-62";
 const TAKEN_KEY: &str = "LOC-63";
@@ -63,6 +64,7 @@ impl SpawnedChild for HeldChild {
 
 #[derive(Default)]
 struct HeldSessionRunner {
+    git: FakeGit,
     spawned: Mutex<Vec<(PathBuf, Release)>>,
 }
 
@@ -86,7 +88,7 @@ impl HeldSessionRunner {
 
 impl ProcessRunner for HeldSessionRunner {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
-        OsProcessRunner.output(spec)
+        self.git.output(spec)
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
@@ -97,24 +99,6 @@ impl ProcessRunner for HeldSessionRunner {
         ));
         Ok(Box::new(HeldChild { released }))
     }
-}
-
-fn git_available() -> bool {
-    Command::new("git").arg("--version").output().is_ok()
-}
-
-fn run_git(dir: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 struct Fixture {
@@ -140,19 +124,10 @@ fn fixture_with_vault(vault_enabled: bool) -> Fixture {
     for dir in [&origin, &project_dir, &vault, &state_dir] {
         std::fs::create_dir_all(dir).unwrap();
     }
-    run_git(&origin, &["init", "--bare", "--initial-branch=master"]);
-    run_git(&project_dir, &["init", "--initial-branch=master"]);
-    run_git(&project_dir, &["config", "user.email", "t@example.com"]);
-    run_git(&project_dir, &["config", "user.name", "t"]);
-    run_git(&project_dir, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(project_dir.join("a.txt"), "a").unwrap();
-    run_git(&project_dir, &["add", "."]);
-    run_git(&project_dir, &["commit", "-m", "init"]);
-    run_git(
-        &project_dir,
-        &["remote", "add", "origin", origin.to_str().unwrap()],
-    );
-    run_git(&project_dir, &["push", "origin", "master"]);
+    let runner = Arc::new(HeldSessionRunner::default());
+    runner
+        .git
+        .seed(&project_dir, Some(&origin), "master", &[("a.txt", "a")]);
 
     let vault_setting = if vault_enabled {
         vault.to_str().unwrap()
@@ -163,7 +138,6 @@ fn fixture_with_vault(vault_enabled: bool) -> Fixture {
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(&state_dir));
     let project = projects.add(project_dir.to_str().unwrap());
-    let runner = Arc::new(HeldSessionRunner::default());
     let manager =
         SessionManager::load_with_runner(&state_dir, bus.clone(), projects, runner.clone());
     Fixture {
@@ -203,10 +177,6 @@ fn wait_until(what: &str, condition: impl Fn() -> bool) {
 
 #[test]
 fn it_checkout_and_worktree_sessions_run_concurrently() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
     let checkout = fx.manager.start(request(&fx, ORIGIN_UI, None)).unwrap();
     let worktree = fx
@@ -234,10 +204,6 @@ fn it_checkout_and_worktree_sessions_run_concurrently() {
 
 #[test]
 fn it_ui_launch_never_uses_a_worktree() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
     let launch = fx
         .manager
@@ -256,10 +222,6 @@ fn it_ui_launch_never_uses_a_worktree() {
 
 #[test]
 fn it_second_session_on_one_worktree_queues_then_drains() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
     let first = fx
         .manager
@@ -284,13 +246,9 @@ fn it_second_session_on_one_worktree_queues_then_drains() {
 
 #[test]
 fn it_branch_checked_out_elsewhere_refuses_without_creating_a_session() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture();
     let elsewhere = fx.project_dir.parent().unwrap().join("elsewhere");
-    run_git(
+    fx.runner.git.run(
         &fx.project_dir,
         &[
             "worktree",
@@ -299,7 +257,7 @@ fn it_branch_checked_out_elsewhere_refuses_without_creating_a_session() {
             &format!("feat/{TAKEN_KEY}"),
             elsewhere.to_str().unwrap(),
         ],
-    );
+    ).unwrap();
 
     let error = match fx.manager.start(request(&fx, ORIGIN_API, Some(TAKEN_KEY))) {
         Ok(_) => panic!("the launch must be refused"),
@@ -316,10 +274,6 @@ fn it_branch_checked_out_elsewhere_refuses_without_creating_a_session() {
 
 #[test]
 fn it_missing_vault_runs_in_the_project_with_a_warning() {
-    if !git_available() {
-        println!("SKIP: git not found on PATH");
-        return;
-    }
     let fx = fixture_with_vault(false);
     let launch = fx
         .manager

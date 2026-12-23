@@ -6,7 +6,7 @@ use crate::models::constants::session_checkpoints::{
 };
 use crate::models::temp_index::TempIndex;
 use aidp_api_types::SessionCheckpoint;
-use aidp_core::process_runner::OsProcessRunner;
+use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::tool_client::ToolClient;
 use anyhow::{anyhow, bail, Context};
 use std::collections::HashSet;
@@ -111,10 +111,20 @@ fn compact_label(label: &str) -> String {
 }
 
 fn run_git(cwd: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> anyhow::Result<String> {
-    let git = extra_env.iter().fold(
-        ToolClient::git(&OsProcessRunner, cwd),
-        |git, (name, value)| git.env(name, value),
-    );
+    run_git_on(&OsProcessRunner, cwd, args, extra_env)
+}
+
+fn run_git_on(
+    runner: &dyn ProcessRunner,
+    cwd: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> anyhow::Result<String> {
+    let git = extra_env
+        .iter()
+        .fold(ToolClient::git(runner, cwd), |git, (name, value)| {
+            git.env(name, value)
+        });
     Ok(git.raw(args)?.trim_end().to_string())
 }
 
@@ -126,10 +136,21 @@ pub fn create_checkpoint(
     turn: u32,
     label: &str,
 ) -> anyhow::Result<SessionCheckpoint> {
+    create_checkpoint_on(&OsProcessRunner, cwd, session_id, turn, label)
+}
+
+/// [`create_checkpoint`] running git through `runner`.
+pub fn create_checkpoint_on(
+    runner: &dyn ProcessRunner,
+    cwd: &Path,
+    session_id: &str,
+    turn: u32,
+    label: &str,
+) -> anyhow::Result<SessionCheckpoint> {
     if !cwd.is_dir() {
         bail!("workspace directory does not exist");
     }
-    let head_sha = run_git(cwd, &["rev-parse", "--verify", "HEAD"], &[]).ok();
+    let head_sha = run_git_on(runner, cwd, &["rev-parse", "--verify", "HEAD"], &[]).ok();
     let idx_path = std::env::temp_dir().join(format!(
         "aidp-ckpt-{}-{turn}-{}.idx",
         sanitize_session_id(session_id),
@@ -139,10 +160,10 @@ pub fn create_checkpoint(
     let idx_str = idx_path.to_string_lossy().to_string();
     let idx_env = [(ENV_GIT_INDEX_FILE, idx_str.as_str())];
     if let Some(head) = head_sha.as_deref() {
-        run_git(cwd, &["read-tree", head], &idx_env)?;
+        run_git_on(runner, cwd, &["read-tree", head], &idx_env)?;
     }
-    run_git(cwd, &["add", "-A"], &idx_env)?;
-    let tree_sha = run_git(cwd, &["write-tree"], &idx_env)?;
+    run_git_on(runner, cwd, &["add", "-A"], &idx_env)?;
+    let tree_sha = run_git_on(runner, cwd, &["write-tree"], &idx_env)?;
     let clean_label = compact_label(label);
     let msg = format!("aidp checkpoint {turn}: {clean_label}");
     let mut commit_args = vec!["commit-tree", tree_sha.as_str()];
@@ -158,9 +179,10 @@ pub fn create_checkpoint(
         (ENV_GIT_COMMITTER_NAME, CHECKPOINT_AUTHOR),
         (ENV_GIT_COMMITTER_EMAIL, CHECKPOINT_EMAIL),
     ];
-    let commit_sha = run_git(cwd, &commit_args, &commit_env)?;
+    let commit_sha = run_git_on(runner, cwd, &commit_args, &commit_env)?;
     let ref_name = checkpoint_ref(session_id, turn);
-    run_git(
+    run_git_on(
+        runner,
         cwd,
         &["update-ref", ref_name.as_str(), commit_sha.as_str()],
         &[],
@@ -177,11 +199,21 @@ pub fn create_checkpoint(
 
 /// Lists every checkpoint ref stored for `session_id` in `cwd`, sorted by turn ascending.
 pub fn list_checkpoints(cwd: &Path, session_id: &str) -> Vec<SessionCheckpoint> {
+    list_checkpoints_on(&OsProcessRunner, cwd, session_id)
+}
+
+/// [`list_checkpoints`] executing git through `runner`.
+pub fn list_checkpoints_on(
+    runner: &dyn ProcessRunner,
+    cwd: &Path,
+    session_id: &str,
+) -> Vec<SessionCheckpoint> {
     if !cwd.is_dir() {
         return Vec::new();
     }
     let prefix = checkpoint_ref_prefix(session_id);
-    let Ok(raw) = run_git(
+    let Ok(raw) = run_git_on(
+        runner,
         cwd,
         &[
             "for-each-ref",
@@ -206,10 +238,20 @@ pub fn is_valid_sha(sha: &str) -> bool {
 /// from that tree are deleted (gitignored files are left alone), then every path is restored.
 /// The caller takes a safety checkpoint of the current state first.
 pub fn restore_worktree(cwd: &Path, sha: &str) -> anyhow::Result<()> {
+    restore_worktree_on(&OsProcessRunner, cwd, sha)
+}
+
+/// [`restore_worktree`] executing git through `runner`.
+pub fn restore_worktree_on(
+    runner: &dyn ProcessRunner,
+    cwd: &Path,
+    sha: &str,
+) -> anyhow::Result<()> {
     if !is_valid_sha(sha) {
         return Err(anyhow!("invalid checkpoint sha"));
     }
-    let wanted: HashSet<String> = run_git(
+    let wanted: HashSet<String> = run_git_on(
+        runner,
         cwd,
         &["ls-tree", "-r", "-z", "--name-only", sha, GIT_SEPARATOR],
         &[],
@@ -218,7 +260,8 @@ pub fn restore_worktree(cwd: &Path, sha: &str) -> anyhow::Result<()> {
     .filter(|path| !path.is_empty())
     .map(str::to_string)
     .collect();
-    let present = run_git(
+    let present = run_git_on(
+        runner,
         cwd,
         &[
             "ls-files",
@@ -239,7 +282,8 @@ pub fn restore_worktree(cwd: &Path, sha: &str) -> anyhow::Result<()> {
             Err(error) => return Err(anyhow!("cannot remove {path}: {error}")),
         }
     }
-    run_git(
+    run_git_on(
+        runner,
         cwd,
         &[
             "restore",

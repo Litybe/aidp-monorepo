@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use aidp_agents::{ProviderEntry, ProvidersConfig};
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_gateway::automations::AutomationEngine;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::dispatcher::Dispatcher;
@@ -31,7 +31,7 @@ use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
 use aidp_gateway::worktrees::worktree_path;
 use aidp_provider_claude::claude_provider::CLAUDE_PROVIDER_ID;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use aidp_tickets::lifecycle::{self, PrState};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
@@ -103,46 +103,9 @@ struct Stack {
     _env: EnvGuard,
 }
 
-/// Runs git in `directory` and fails the test when it fails.
-fn run_git(directory: &Path, arguments: &[&str]) {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(directory)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {arguments:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 /// The canonical form of an existing directory, so two spellings of one path compare equal.
 fn same_dir(path: &Path) -> PathBuf {
     aidp_state::plain_path(&std::fs::canonicalize(path).expect("the directory exists"))
-}
-
-/// A committed git workspace holding one file, with a bare `origin` it was fetched from:
-/// a ticket worktree branches off `origin/<default>`.
-fn init_workspace(directory: &Path, origin: &Path) {
-    std::fs::create_dir_all(directory).unwrap();
-    std::fs::write(directory.join(README), ORIGINAL_README).unwrap();
-    run_git(directory, &["init", "-q"]);
-    run_git(directory, &["config", "user.email", "native@example.test"]);
-    run_git(directory, &["config", "user.name", "native"]);
-    run_git(directory, &["config", "core.autocrlf", "false"]);
-    run_git(directory, &["add", "."]);
-    run_git(directory, &["commit", "-q", "-m", "initial"]);
-    let origin_arg = origin.to_string_lossy().to_string();
-    run_git(
-        directory,
-        &[GIT_CLONE, GIT_QUIET, GIT_BARE, CURRENT_DIR, &origin_arg],
-    );
-    run_git(
-        directory,
-        &[GIT_REMOTE, GIT_ADD, ORIGIN_REMOTE, &origin_arg],
-    );
-    run_git(directory, &[GIT_FETCH, GIT_QUIET, ORIGIN_REMOTE]);
 }
 
 /// A stub `claude` that stays alive without doing anything.
@@ -194,7 +157,8 @@ fn build_stack(tag: &str) -> Stack {
         TEMPLATE_SOURCE,
     )
     .unwrap();
-    init_workspace(&workspace, &root.child(ORIGIN_DIR));
+    let git = Arc::new(FakeGit::new());
+    git.seed(&workspace, Some(&root.child(ORIGIN_DIR)), "main", &[(README, ORIGINAL_README)]);
     let claude = stub_claude(&bin_dir);
     // The claude provider also looks `claude` up on PATH: the stub must win over a missing or real one.
     let path = std::env::join_paths(
@@ -215,7 +179,7 @@ fn build_stack(tag: &str) -> Stack {
     let project = projects.add(workspace.to_str().unwrap());
     let bus = Arc::new(Bus::new());
     let provider = McpRecordingProvider::new(ScriptedProvider::new(None, |_| Behaviour::ok()));
-    let runner: Arc<dyn ProcessRunner> = Arc::new(OsProcessRunner);
+    let runner: Arc<dyn ProcessRunner> = git;
     let config = ProvidersConfig {
         default: Some(PROVIDER_ID.to_string()),
         entries: BTreeMap::from([(PROVIDER_ID.to_string(), ProviderEntry::default())]),

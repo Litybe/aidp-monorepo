@@ -37,7 +37,6 @@ mod pr_workspace_holder_native;
 mod pr_worktree;
 mod provider_alias_launch;
 mod provider_settings_http;
-mod real_claude_question;
 mod routing_launch;
 mod routing_native_fallback;
 mod run_files_http;

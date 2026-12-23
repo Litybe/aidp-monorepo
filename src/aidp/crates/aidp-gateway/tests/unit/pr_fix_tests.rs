@@ -703,10 +703,11 @@ fn the_session_host_refuses_a_head_branch_the_provider_may_not_push() {
     let workspace = aidp_testkit::TempWorkspace::new("pr-fix-branch");
     let home = workspace.path().to_str().unwrap();
     let _env = aidp_testkit::EnvGuard::with(&[("USERPROFILE", Some(home)), ("HOME", Some(home))]);
-    let sessions = crate::sessions::SessionManager::load(
+    let sessions = crate::sessions::SessionManager::load_with_runner(
         workspace.path(),
         Arc::new(crate::bus::Bus::new()),
         Arc::new(crate::projects::Projects::load(workspace.path())),
+        Arc::new(aidp_testkit::FakeGit::new()),
     );
     assert!(sessions.validate_push_branch(TICKET_BRANCH).is_ok());
     let error = sessions.validate_push_branch("--force").unwrap_err();

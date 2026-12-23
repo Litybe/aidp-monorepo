@@ -64,16 +64,16 @@ fn pr_create_passes_body_file_not_body_arg() {
     );
 }
 
-/// Without the fix `gh_command` ignores `programs.gh` and targets the `gh` found on `PATH`.
+/// `programs.gh` wins over the `gh` found on `PATH`.
 #[test]
-fn gh_command_targets_the_configured_program() {
+fn gh_resolves_to_the_configured_program() {
     let workspace = TempWorkspace::new("ghcfg");
     let fake = workspace.path().join("my-gh");
     std::fs::write(&fake, "").unwrap();
     let mut settings = aidp_core::models::system_settings::SystemSettings::default();
     settings.programs.gh = fake.to_string_lossy().to_string();
     aidp_core::settings::install(settings);
-    let command = gh_command().unwrap();
+    let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND).unwrap();
     aidp_core::settings::install(Default::default());
-    assert_eq!(command.get_program(), fake.as_os_str());
+    assert_eq!(program, fake.to_string_lossy());
 }

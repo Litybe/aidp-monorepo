@@ -335,9 +335,13 @@ impl SessionManager {
         self.bus.emit(EVENT_STARTED, Self::summary(&rec));
 
         if resuming.is_none() {
-            if let Err(error) =
-                crate::session_checkpoints::create_checkpoint(&workspace.path, &id, 1, &prompt)
-            {
+            if let Err(error) = crate::session_checkpoints::create_checkpoint_on(
+                self.runner.as_ref(),
+                &workspace.path,
+                &id,
+                1,
+                &prompt,
+            ) {
                 warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot create initial checkpoint");
             }
             self.send_initial_prompt(&id, &live, &prompt, &images);

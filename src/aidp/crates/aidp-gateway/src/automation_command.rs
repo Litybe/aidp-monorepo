@@ -8,6 +8,7 @@ use crate::models::constants::automation_command::{
 use aidp_core::bounded_process::finish_within;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// What a command ended with, and the tail of its combined output.
@@ -35,6 +36,39 @@ pub(crate) struct CommandInvocation<'a> {
 }
 
 /// The context as the child's environment value; `None` when it is too long for an environment.
+static COMMAND_RUNNER: OnceLock<Mutex<Option<Arc<dyn ProcessRunner>>>> = OnceLock::new();
+
+/// Restores the previous automation command runner override on drop.
+pub struct RunnerGuard {
+    previous: Option<Arc<dyn ProcessRunner>>,
+}
+
+impl Drop for RunnerGuard {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = COMMAND_RUNNER.get_or_init(|| Mutex::new(None)).lock() {
+            *slot = self.previous.take();
+        }
+    }
+}
+
+/// Installs `runner` for automation command actions in this process until the guard drops.
+pub fn install_runner(runner: Arc<dyn ProcessRunner>) -> RunnerGuard {
+    let previous = COMMAND_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.replace(runner));
+    RunnerGuard { previous }
+}
+
+fn installed_runner() -> Option<Arc<dyn ProcessRunner>> {
+    COMMAND_RUNNER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+}
+
 pub(crate) fn context_env_value(context: &str) -> Option<&str> {
     (context.chars().count() <= MAX_CONTEXT_ENV_CHARS).then_some(context)
 }
@@ -62,9 +96,11 @@ pub(crate) fn run_command(invocation: &CommandInvocation) -> CommandResult {
         owned_process_group: true,
         ..ProcessSpec::default()
     };
-    let finished = OsProcessRunner
-        .spawn(&spec)
-        .and_then(|mut child| finish_within(&mut *child, invocation.timeout));
+    let spawned = match installed_runner() {
+        Some(runner) => runner.spawn(&spec),
+        None => OsProcessRunner.spawn(&spec),
+    };
+    let finished = spawned.and_then(|mut child| finish_within(&mut *child, invocation.timeout));
     let output = match finished {
         Ok(output) => output,
         Err(error) => {
