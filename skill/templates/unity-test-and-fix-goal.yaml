@@ -2,8 +2,8 @@ version: 5
 id: unity-test-and-fix-goal
 description: >
   Goal-first variant of `unity-test-and-fix-lite-sonnet`: same inputs, same outputs read by the flow (`passed`,
-  `pushed`, `fixable`, `verdict`, `criteria`), same limits. The flow runs it after `unity.ready` and again while it
-  pushes. Never merges, never marks the PR ready.
+  `pushed`, `fixable`, `verdict`, `criteria`), same limits. It needs no open Unity Editor.
+  The flow runs it in a worktree and again while it pushes. Never merges, never marks the PR ready.
 inputs:
   issue:
     required: false
@@ -47,9 +47,9 @@ stages:
     skills: [unity-csharp-dev]
     scope: { mode: repo_wide }
     policy:
-      - "The Unity Editor stays open on this checkout: never close it, change branch or run batchmode on it."
-      - "Local tests: `aidp unity test --mode editor --platform <EditMode|PlayMode> --project <projectRoot> --known-failures .github/unity-known-failures.txt --out <ci_dir>/local`; `aidp flow unity-focus` first for PlayMode."
-      - "Prefabs, scenes and .meta files are generated, never written by hand: `python D:/AIDP/skill/scripts/unity_batch.py --project <worktree> --method Game.Cli.Editor.CliCommands.<CreatePrefab|EditScene|BuildScene|Reimport>` on a throwaway worktree, never on projectRoot."
+      - "The user's Unity Editor and the main project stay untouched: no Unity run, no branch change there, no computer use."
+      - "Local tests: `python D:/AIDP/skill/scripts/unity_lane.py verify --lane <dev|bug> --source <checkout> --tests <EditMode|PlayMode> --filter \"<names joined by ;>\"`. It runs Unity without a window, in its own project, on committed files only. Exit 2 is an infrastructure fault: retry once."
+      - "Prefabs, scenes and .meta files are generated, never written by hand: `python D:/AIDP/skill/scripts/unity_batch.py --project <worktree> --method Game.Cli.Editor.CliCommands.<CreatePrefab|EditScene|BuildScene|Reimport>`."
       - "A test is never weakened, skipped or deleted, and the expected value of a criterion never changes."
       - "Play goes through the scenario files, never through computer use. A scenario places its own objects and never depends on or changes a Level_* scene."
       - "GitHub writes: one PR comment and the push on the PR branch. No force push, no other PR, no merge."
@@ -64,13 +64,16 @@ stages:
         Say whether the PR of the issue works in the game, and leave it green when a correction can do it. The PR is
         `pr`, else the one linked to `issue`, else the open PR of the current branch.
 
+        The checkout may be behind: first bring it to the PR head (`git fetch`, then a fast-forward merge; when it cannot
+        fast-forward, reply `blocked: branch-diverged`).
+
         SUCCESS
         - The CI results are explained: `<ci_dir>/unity-tests-EditMode.json`, `<ci_dir>/unity-tests-PlayMode.json`
           and `gh pr checks <pr>`, waited for 45 minutes at most (then `blocked: checks-pending`). When
           `ci_head_sha` is not the PR head, say it and rely on the local run.
         - Each criterion `CA-n` has a proof that passes on the head you leave: a test, or a scenario
-          `Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json` for what is seen in play (format and bridge:
-          templates/recipes/unity-verify.md). A result the CI already gives on this head is not played again.
+          `Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json` for what is seen in play (format:
+          templates/recipes/unity-verify.md §3). A result the CI already gives on this head is not played again.
         - Every failure has a cause you checked: `product`, `asset`, `fixture`, `env` or `spec`. It is `major` when a
           criterion fails, the code does not compile, an exception is thrown or something that worked is broken; else
           `minor`. A scenario that fails, then passes when replayed once, is `flaky`, not a failure.
@@ -80,7 +83,7 @@ stages:
           fixed. This is not a second code review: what is green stays as it is.
 
         BLOCKED
-        `blocked: unity-editor` when the editor or its bridge does not answer; `blocked: feel-check` when a criterion
+        `blocked: unity-lane` when `unity_lane.py` exits 2 twice; `blocked: feel-check` when a criterion
         is tagged `needs-feel-check`, once all the rest is done; `blocked` with the reason when the PR is missing or
         closed, or the checkout is not on its head.
 

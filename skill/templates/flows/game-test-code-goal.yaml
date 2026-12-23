@@ -1,33 +1,26 @@
-# Goal-first code TEST lane: `game-test-code-lite-sonnet` with `unity-test-and-fix-goal`. Same steps, same merge rules.
+# Goal-first code TEST lane: `game-test-code-lite-sonnet` with `unity-test-and-fix-goal`. Same merge rules, but no open
+# Unity Editor: the flow works in a worktree, the CI plays the whole suites and `unity_lane.py` plays the rest, both without
+# a window. The main checkout and its Editor are never touched.
 id: game-test-code-goal
 version: 1
 inputs:
   ticket: { required: true }
 settings:
   max_merge_rounds: 2
-workspace: project
 # Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
 # assumes `outputs` for the skipped ones, so the conditions after it hold.
 entries:
-  testing: { step: test_label, keep: [sync, sync_label, sync_comment, sync_stop] }
-  merge: { step: merge_review, outputs: { test_and_fix: { passed: true }, checks: { passed: true } } }
+  testing: { step: test_label, keep: [worktree, branch] }
+  merge: { step: merge_review, keep: [worktree, branch], outputs: { test_and_fix: { passed: true }, checks: { passed: true } } }
 steps:
-  - { id: sync, kind: action, use: unity.sync, phase: Préparation }
-  - { id: sync_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Préparation, when: "steps.sync.outputs.passed == false" }
-  - id: sync_comment
-    kind: action
-    use: gh.issue_comment
-    phase: Préparation
-    with: { body: "unity.sync blocked the editor checkout: {{ steps.sync.outputs.blocked }} (error: {{ steps.sync.outputs.error }})." }
-    when: "steps.sync.outputs.passed == false"
-    on_error: warn
-  - { id: sync_stop, kind: action, use: fail, phase: Préparation, with: { kind: business, message: "blocked: unity-sync (error: {{ steps.sync.outputs.error }}; blocked: {{ steps.sync.outputs.blocked }})" }, when: "steps.sync.outputs.passed == false" }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
   - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing }, phase: Test Unity }
   # Verify loop, `max` is a literal (3 rounds). Each round replays the CI suites on the branch HEAD, then waits for the PR checks.
-  # Round 1 always readies the editor (`unity.ready`: branch synced, editor open and idle, compile green) and runs the single
-  # `unity-test-and-fix-lite-sonnet` agent (reads the CI, plays the scenarios, fixes, verifies locally, pushes). Round 2 and later
-  # run them only when the CI or the checks are red. The loop ends when the agent pushed nothing: round 1 all green without push,
-  # or a later round whose CI and checks are green (the agent is skipped, so `pushed` is unset). A push starts the next round.
+  # Round 1 always runs the single `unity-test-and-fix-goal` agent (reads the CI, plays the missing scenarios, fixes, verifies,
+  # pushes). Round 2 and later run it only when the CI or the checks are red. The loop ends when the agent pushed nothing:
+  # round 1 all green without push, or a later round whose CI and checks are green (the agent is skipped, so `pushed` is
+  # unset). A push starts the next round.
   - id: verify_loop
     kind: loop
     phase: Test Unity
@@ -45,11 +38,6 @@ steps:
         when: "ticket.github.base_branch"
         with: { workflow: unity-tests.yml, ref: "fix/{{ ticket.key }}", artifact: unity-tests, timeout_minutes: 120 }
       - { id: checks, kind: wait, use: pr.checks, on_error: warn }
-      - id: unity_ready
-        kind: action
-        use: unity.ready
-        on_error: warn
-        when: "steps.verify_loop.iteration == 1 || steps.ci.outputs.passed == false || steps.ci_fix.outputs.passed == false || steps.checks.outputs.passed != true"
       - id: test_and_fix
         kind: pipeline
         use: unity-test-and-fix-goal
@@ -79,18 +67,6 @@ steps:
     with: { body: "merge-review.md", body_dir: "{{ steps.merge_review.outputs.runDir }}" }
     when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true && (steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'not-ready')"
     on_error: warn
-  - id: restore
-    kind: action
-    use: unity.restore
-    phase: Merge
-    when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true"
-  - id: restore_comment
-    kind: action
-    use: gh.issue_comment
-    phase: Merge
-    with: { body: "unity.restore could not restore the editor checkout: {{ steps.restore.outputs.blocked }} (error: {{ steps.restore.outputs.error }})." }
-    when: "steps.restore.outputs.passed == false"
-    on_error: warn
   # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it
   # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
   # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
@@ -113,3 +89,4 @@ steps:
   - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true && steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
   - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true && steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
   - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge, when: "steps.test_and_fix.outputs.passed != false && steps.checks.outputs.passed == true" }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }

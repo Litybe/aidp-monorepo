@@ -53,6 +53,9 @@ stages:
           <checkout> --tests EditMode` exits 0, or its only failures are listed in
           W:/aidp-cache/unity-baseline/PixelHood/latest.json. It tests committed files only. Exit 2 is an
           infrastructure fault: retry once, then reply `blocked: unity-lane`.
+        - Before the review, on the commit to review, these PlayMode tests pass too: those of the issue, and the
+          tests common to all enemies or to the player for what the change touches (every enemy when shared code
+          changes). The whole PlayMode suite is left to the test stage.
         - When `track` is bug: a test that failed on the old code for the reported reason now passes. If the bug
           cannot be reproduced, reply `blocked: no-repro`.
 
@@ -65,7 +68,9 @@ stages:
 
         REVIEW
         Someone who did not write the code reviews the change and writes the report; you never write or edit it.
-        Give them the demand, the diff and the sheets you looked at, never your opinion of the result. They look for
+        Give them the demand, the diff, the sheets you looked at and the test results of the exact commit they read,
+        never your opinion of the result. They run no test. After a fix, the same tests pass again on the new commit
+        before the reviewer checks it. They look for
         unmet criteria and real bugs in what the change touches, not for style. Fix what they find, then the same
         reviewer checks the fixes and completes the report: two rounds at most. A defect fixed after the second round
         gets one last check, limited to that fix, and the report is updated; what is left stays open in it.
