@@ -1,0 +1,213 @@
+//! Worktrees and branches.
+
+use super::*;
+use crate::models::worktree_key_request::WorktreeKeyRequest;
+use crate::models::worktree_remove_response::WorktreeRemoveResponse;
+
+pub(super) const QUERY_PATH: &str = "path";
+
+pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
+    let ApiRequest {
+        app,
+        method,
+        segs,
+        q,
+        body,
+        ..
+    } = request;
+    let qs = |key: &str| text_param(q, key);
+    Ok(match (method.clone(), segs) {
+        (Method::Get, ["worktrees"]) => {
+            let _store = ticket_store_or_503!(app);
+            Reply::Json(STATUS_OK, cached_worktrees(app, qs(QUERY_PROJECT))?)
+        }
+        (Method::Get, ["git", "branches"]) => {
+            let Some(path) = qs(QUERY_PATH) else {
+                return Ok(err(STATUS_BAD_REQUEST, PATH_REQUIRED_MESSAGE));
+            };
+            let listing = crate::worktrees::list_branches(&OsProcessRunner, Path::new(&path));
+            Reply::Json(STATUS_OK, serde_json::to_value(&listing)?)
+        }
+        (Method::Post, ["worktrees", "create"]) => {
+            app.route_caches.worktrees.clear();
+            let request: crate::models::worktree_create_request::WorktreeCreateRequest =
+                serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+            if let Some(pr) = request.pr.clone() {
+                pr_reply(crate::pr_fix::create_pr_worktree(app, &request, &pr))
+            } else {
+                match app.sessions.default_provider() {
+                    Err(error) => api_err(ApiError {
+                        status: ApiStatus::Config,
+                        message: error.to_string(),
+                    }),
+                    Ok(provider) => match crate::worktrees::create_branch_worktree(
+                        &OsProcessRunner,
+                        &request,
+                        provider.workspace_dir().as_deref(),
+                    ) {
+                        Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
+                        Err(message) => err(STATUS_BAD_REQUEST, message),
+                    },
+                }
+            }
+        }
+        (Method::Post, ["worktrees", "ensure"]) => {
+            app.route_caches.worktrees.clear();
+            let store = ticket_store_or_503!(app);
+            match worktree_key(body).and_then(|key| ensure_worktree(app, &store, &key)) {
+                Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
+                Err(error) => api_err(error),
+            }
+        }
+        (Method::Post, ["worktrees", "remove"]) => {
+            app.route_caches.worktrees.clear();
+            let store = ticket_store_or_503!(app);
+            match worktree_key(body).and_then(|key| remove_ticket_worktree(app, &store, &key)) {
+                Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
+                Err(error) => api_err(error),
+            }
+        }
+        (Method::Post, ["worktrees", "prune"]) => {
+            app.route_caches.worktrees.clear();
+            let _store = ticket_store_or_503!(app);
+            let sweep = app.dispatcher.sweep_worktrees();
+            Reply::Json(STATUS_OK, serde_json::to_value(&sweep)?)
+        }
+        _ => err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND),
+    })
+}
+
+/// One row of `GET /api/worktrees`.
+#[derive(Serialize, Clone)]
+pub(super) struct WorktreeRow {
+    key: String,
+    project: String,
+    path: String,
+    branch: Option<String>,
+    exists: bool,
+    modified: usize,
+    prunable: bool,
+}
+
+/// `GET /api/worktrees`: the worktrees under `<vault>/Pipelines`, optionally of one project.
+/// `prunable` is true when the owning ticket is done, cancelled or unknown.
+pub(super) fn list_worktrees(
+    projects: &[Project],
+    store: &TicketStore,
+    project_filter: Option<&str>,
+) -> Vec<WorktreeRow> {
+    let runner = OsProcessRunner;
+    let mut listed = Vec::new();
+    for project in projects {
+        if project_filter.is_some_and(|wanted| wanted != project.id) {
+            continue;
+        }
+        for entry in crate::worktrees::list(&runner, Path::new(&project.path), store.vault_root()) {
+            if let Some(key) = crate::worktrees::worktree_owner(&entry.path) {
+                listed.push((project, key, entry));
+            }
+        }
+    }
+    let held_keys: Vec<String> = listed.iter().map(|(_, key, _)| key.clone()).collect();
+    let statuses = store.statuses_of(&held_keys);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = listed
+            .into_iter()
+            .map(|(project, key, entry)| {
+                let (runner, statuses) = (&runner, &statuses);
+                scope.spawn(move || {
+                    let prunable = matches!(
+                        statuses.get(&key),
+                        None | Some(Status::Done) | Some(Status::Cancelled)
+                    );
+                    let exists = entry.path.exists();
+                    let modified = if exists {
+                        crate::worktrees::modified_count(runner, &entry.path)
+                    } else {
+                        0
+                    };
+                    WorktreeRow {
+                        key,
+                        project: project.id.clone(),
+                        path: entry.path.display().to_string(),
+                        branch: entry.branch,
+                        exists,
+                        modified,
+                        prunable,
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .filter_map(|worker| worker.join().ok())
+            .collect()
+    })
+}
+
+/// `list_worktrees` answered from the stale-while-revalidate cache of the app.
+pub(super) fn cached_worktrees(app: &App, project_filter: Option<String>) -> anyhow::Result<Value> {
+    let projects = app.projects.list();
+    let vault = app.vault_root.clone();
+    let slot = project_filter.clone().unwrap_or_default();
+    app.route_caches.worktrees.get(slot, move || {
+        let store = TicketStore::open(&vault)?;
+        Ok(json!(list_worktrees(
+            &projects,
+            &store,
+            project_filter.as_deref()
+        )))
+    })
+}
+
+pub(super) fn remove_error(error: crate::worktrees::RemoveError) -> ApiError {
+    let status = match error {
+        crate::worktrees::RemoveError::InvalidKey(_) => ApiStatus::BadRequest,
+        crate::worktrees::RemoveError::Git(_) => ApiStatus::Upstream,
+        crate::worktrees::RemoveError::Locked { .. }
+        | crate::worktrees::RemoveError::Stale { .. } => ApiStatus::Conflict,
+    };
+    ApiError {
+        status,
+        message: error.to_string(),
+    }
+}
+
+/// `POST /api/worktrees/remove`: commits unsaved work on the branch, then deletes the worktree.
+pub(super) fn remove_ticket_worktree(
+    app: &App,
+    store: &TicketStore,
+    key: &str,
+) -> Result<WorktreeRemoveResponse, ApiError> {
+    let (project, repo) = ticket_project(app, store, key)?;
+    let path = crate::worktrees::worktree_path(store.vault_root(), &repo, key);
+    if !path.exists() {
+        return Ok(WorktreeRemoveResponse {
+            removed: false,
+            salvaged_ref: None,
+        });
+    }
+    let removed = crate::worktrees::remove(
+        &OsProcessRunner,
+        &thread::sleep,
+        Path::new(&project.path),
+        &path,
+        key,
+        &app.sessions.workspace_dirs(),
+    )
+    .map_err(remove_error)?;
+    Ok(WorktreeRemoveResponse {
+        removed: true,
+        salvaged_ref: removed.salvaged_ref,
+    })
+}
+
+/// Reads the ticket key of a worktree route body.
+pub(super) fn worktree_key(body: Value) -> Result<String, ApiError> {
+    serde_json::from_value::<WorktreeKeyRequest>(body)
+        .map(|request| request.key)
+        .map_err(|error| ApiError {
+            status: ApiStatus::BadRequest,
+            message: error.to_string(),
+        })
+}

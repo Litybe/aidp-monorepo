@@ -113,8 +113,8 @@ through and never recreate a cold row. Nothing un-archives it and nothing restor
 | Reader | Where | On a purged ticket |
 |---|---|---|
 | `TicketStore::get` | `aidp-tickets/src/store.rs` | returns the row, empty body and extra keys |
-| `GET /api/tickets/:key` | `aidp-gateway/src/http.rs` 4119 | `{ticket: {..., detailPurged: true}, body: ""}` |
-| `POST /api/tickets/:key/start`, `POST /api/tickets/:key/flow` | http.rs 4100, 4130 | `409` before anything starts (a flow would build its inputs from an empty body) |
+| `GET /api/tickets/:key` | `aidp-gateway/src/http/tickets.rs` | `{ticket: {..., detailPurged: true}, body: ""}` |
+| `POST /api/tickets/:key/start`, `POST /api/tickets/:key/flow` | `http/tickets.rs` | `409` before anything starts (a flow would build its inputs from an empty body) |
 | `aidp ticket show` | `aidp-tickets/src/cli.rs` 237 | JSON with the marker; the text form (frontmatter and body, a rewritable note) is refused with `Conflict` |
 | `aidp ticket render` | cli.rs 258 | refused with `Conflict`: an empty body must never be piped to `gh issue edit` or a file |
 | `aidp ticket edit --body`, bug rearm keys | cli.rs `edit`, `bug_ticket.rs` 406 | refused by the write guard in `ticket_rows::write` |
