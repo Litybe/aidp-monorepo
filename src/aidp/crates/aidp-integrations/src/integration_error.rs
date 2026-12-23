@@ -1,54 +1,60 @@
-//! Typed error kinds shared across the Jira, Confluence, GitHub and CI
-//! integrations. Callers that need to branch on the failure kind recover it
-//! from the `anyhow::Error` chain with `downcast_ref::<IntegrationError>()`;
-//! every function here keeps returning `anyhow::Result` so its `?` call
-//! sites are unchanged.
+//! Failures of the GitHub integration: the shared [`DomainError`], plus the two cases only this crate
+//! has. Callers recover them with `downcast_ref::<IntegrationError>()`.
 
+use aidp_core::models::enums::{ErrorKind, HasErrorKind};
 use aidp_core::tool_client::ToolError;
+use aidp_core::DomainError;
 
-/// A failure kind an integration caller can recover and branch on.
 #[derive(Debug, thiserror::Error)]
 pub enum IntegrationError {
-    #[error("{0} not found")]
-    NotFound(String),
-    #[error("{0}")]
-    Conflict(String),
+    #[error(transparent)]
+    Domain(#[from] DomainError),
     /// The pull request conflicts with its base: only a merge of the base resolves it.
     #[error("{0}")]
     BaseConflict(String),
-    #[error("{0}")]
-    Unauthorized(String),
     #[error("environment variable {var} is not set: {remedy}")]
-    Config {
+    MissingVariable {
         var: &'static str,
         remedy: &'static str,
     },
-    #[error("{0}")]
-    Upstream(String),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
+}
+
+impl IntegrationError {
+    /// `what` does not exist; the message says so.
+    pub fn not_found(what: impl std::fmt::Display) -> Self {
+        DomainError::NotFound(format!("{what} not found")).into()
+    }
+
+    pub fn conflict(message: impl Into<String>) -> Self {
+        DomainError::Conflict(message.into()).into()
+    }
+
+    pub fn upstream(message: impl Into<String>) -> Self {
+        DomainError::Upstream(message.into()).into()
+    }
+}
+
+impl From<std::io::Error> for IntegrationError {
+    fn from(error: std::io::Error) -> Self {
+        DomainError::Io(error).into()
+    }
 }
 
 impl From<ToolError> for IntegrationError {
     fn from(error: ToolError) -> Self {
         match error {
-            ToolError::NotStarted { source, .. } => IntegrationError::Io(source),
-            ToolError::Failed { stderr, .. } => IntegrationError::Upstream(stderr),
+            ToolError::NotStarted { source, .. } => source.into(),
+            ToolError::Failed { stderr, .. } => IntegrationError::upstream(stderr),
         }
     }
 }
 
-impl aidp_core::models::enums::HasErrorKind for IntegrationError {
-    fn kind(&self) -> aidp_core::models::enums::ErrorKind {
+impl HasErrorKind for IntegrationError {
+    fn kind(&self) -> ErrorKind {
         match self {
-            IntegrationError::NotFound(_) => aidp_core::models::enums::ErrorKind::NotFound,
-            IntegrationError::Conflict(_) | IntegrationError::BaseConflict(_) => {
-                aidp_core::models::enums::ErrorKind::Conflict
-            }
-            IntegrationError::Unauthorized(_) => aidp_core::models::enums::ErrorKind::Unauthorized,
-            IntegrationError::Config { .. } => aidp_core::models::enums::ErrorKind::Config,
-            IntegrationError::Upstream(_) => aidp_core::models::enums::ErrorKind::Upstream,
-            IntegrationError::Io(_) => aidp_core::models::enums::ErrorKind::Io,
+            IntegrationError::Domain(error) => error.kind(),
+            IntegrationError::BaseConflict(_) => ErrorKind::Conflict,
+            IntegrationError::MissingVariable { .. } => ErrorKind::Config,
         }
     }
 }

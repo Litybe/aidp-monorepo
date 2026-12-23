@@ -120,7 +120,7 @@ fn finish<T: Serialize>(
         ticket: ticket.map(|found| found.key.clone()),
     };
     let value = serde_json::to_value(body)
-        .map_err(|error| route_error(IntegrationError::Upstream(error.to_string())))?;
+        .map_err(|error| route_error(IntegrationError::upstream(error.to_string())))?;
     ctx.bus.emit(event, value.clone());
     Ok(value)
 }

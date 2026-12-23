@@ -100,7 +100,7 @@ mod wire {
 }
 
 fn upstream(error: impl ToString) -> IntegrationError {
-    IntegrationError::Upstream(error.to_string())
+    IntegrationError::upstream(error.to_string())
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
@@ -124,7 +124,7 @@ fn nodes_of<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 
 fn split_slug(repo: &str) -> Result<(&str, &str), IntegrationError> {
     repo.split_once('/')
-        .ok_or_else(|| IntegrationError::NotFound(BAD_SLUG.to_string()))
+        .ok_or_else(|| IntegrationError::not_found(BAD_SLUG.to_string()))
 }
 
 fn graphql_page(
@@ -184,7 +184,7 @@ fn fetch_detail_data(
 ) -> Result<Value, IntegrationError> {
     let mut data = graphql_page(runner, repo, number, None)?;
     if data.pointer(PR_POINTER).is_none_or(Value::is_null) {
-        return Err(IntegrationError::NotFound(format!("{NO_PR} #{number}")));
+        return Err(IntegrationError::not_found(format!("{NO_PR} #{number}")));
     }
     let mut comments = comment_nodes(&data);
     let mut cursor = next_cursor(&data);
@@ -422,7 +422,7 @@ pub fn pr_file_diff(
         format!("repos/{repo}/pulls/{number}"),
     ];
     slice_file_diff(&run_gh(runner, args)?, path)
-        .ok_or_else(|| IntegrationError::NotFound(FILE_NOT_IN_DIFF.to_string()))
+        .ok_or_else(|| IntegrationError::not_found(FILE_NOT_IN_DIFF.to_string()))
 }
 
 fn hunk_starts(line: &str) -> Option<(u64, u64)> {

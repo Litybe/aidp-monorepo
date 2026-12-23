@@ -208,9 +208,9 @@ impl Presets {
 
     /// Starts a preset through the launcher: native unless its engine names the legacy path.
     pub fn start(&self, launcher: &RunLauncher, id: &str) -> anyhow::Result<LaunchedRun> {
-        let preset = self.get(id).ok_or_else(|| {
-            crate::session_error::SessionError::NotFound(NOT_FOUND_MESSAGE.to_string())
-        })?;
+        let preset = self
+            .get(id)
+            .ok_or_else(|| aidp_core::DomainError::NotFound(NOT_FOUND_MESSAGE.to_string()))?;
         launcher.launch(Self::start_request(&preset), preset.autonomous)
     }
 }

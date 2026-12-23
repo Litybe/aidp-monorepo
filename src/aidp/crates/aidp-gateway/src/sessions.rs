@@ -246,10 +246,6 @@ pub use session_query::render_markdown;
 mod session_agent_events;
 use session_agent_events::{agent_answers, session_error};
 
-/// Error message `start()` refuses a new launch with once `shutdown()` has
-/// begun; `http.rs` maps it to `503`.
-pub const SHUTTING_DOWN_ERROR: &str = "gateway is shutting down";
-
 /// The state database of `state_dir`; an error naming the file when it cannot be opened.
 fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::StateDb>> {
     let file = aidp_state::db_path(state_dir);

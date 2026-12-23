@@ -1,14 +1,14 @@
 //! The control side of the session manager: reply, interrupt, cancel, delete and shutdown.
 
 use super::*;
-use crate::session_error::SessionError;
+use aidp_core::DomainError;
 
 impl SessionManager {
     pub(super) fn live_of(&self, id: &str) -> anyhow::Result<Arc<Live>> {
         lock(&self.live)
             .get(id)
             .cloned()
-            .ok_or_else(|| SessionError::Conflict("session not running".to_string()).into())
+            .ok_or_else(|| DomainError::Conflict("session not running".to_string()).into())
     }
 
     /// The live agent, cloned out of its mutex so a blocking call never holds the lock `cancel` needs.
@@ -243,9 +243,9 @@ impl SessionManager {
         let record = self
             .snapshot(id)
             .filter(|record| record.is_automatic() && record.auto_close)
-            .ok_or_else(|| SessionError::Conflict(NOT_AUTOMATIC.to_string()))?;
+            .ok_or_else(|| DomainError::Conflict(NOT_AUTOMATIC.to_string()))?;
         if record.session_id_for_resume().is_none() {
-            return Err(SessionError::Conflict(STILL_STARTING.to_string()).into());
+            return Err(DomainError::Conflict(STILL_STARTING.to_string()).into());
         }
         self.update(id, |record| record.auto_close = false);
         if record.status != SessionStatus::WaitingUser {
@@ -275,7 +275,7 @@ impl SessionManager {
         let live = self.live_of(id)?;
         self.snapshot(id)
             .filter(|record| record.is_automatic() && !record.auto_close)
-            .ok_or_else(|| SessionError::Conflict(NOT_TAKEN_OVER.to_string()))?;
+            .ok_or_else(|| DomainError::Conflict(NOT_TAKEN_OVER.to_string()))?;
         let status = self.update(id, |record| {
             record.auto_close = true;
             record.status

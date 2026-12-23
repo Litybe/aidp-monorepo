@@ -1,4 +1,5 @@
 use super::*;
+use aidp_core::DomainError;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
@@ -21,10 +22,10 @@ fn joined(entries: &[PathBuf]) -> OsString {
     std::env::join_paths(entries).unwrap()
 }
 
-fn config_message(result: Result<Vec<(String, String)>, SessionError>) -> String {
+fn config_message(result: Result<Vec<(String, String)>, DomainError>) -> String {
     match result {
-        Err(SessionError::Config(message)) => message,
-        other => panic!("expected SessionError::Config, got {other:?}"),
+        Err(DomainError::Config(message)) => message,
+        other => panic!("expected DomainError::Config, got {other:?}"),
     }
 }
 

@@ -647,7 +647,10 @@ fn start_refuses_a_new_launch_once_shutdown_has_begun() {
         panic!("start must refuse a launch once shutdown has begun");
     };
 
-    assert_eq!(err.to_string(), SHUTTING_DOWN_ERROR);
+    assert_eq!(
+        err.to_string(),
+        aidp_core::domain_error::SHUTTING_DOWN_ERROR
+    );
     assert_eq!(manager.queue_depth(), 0, "no launch may be queued either");
     assert!(lock(&manager.index).is_empty(), "no session may start");
 }
@@ -2679,8 +2682,8 @@ fn controlling_a_session_that_is_not_running_is_a_conflict() {
         let error = refusal.unwrap_err();
         assert!(
             matches!(
-                error.downcast_ref::<crate::session_error::SessionError>(),
-                Some(crate::session_error::SessionError::Conflict(_))
+                error.downcast_ref::<aidp_core::DomainError>(),
+                Some(aidp_core::DomainError::Conflict(_))
             ),
             "{error:#}"
         );

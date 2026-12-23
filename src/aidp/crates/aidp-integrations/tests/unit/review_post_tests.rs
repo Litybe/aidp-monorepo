@@ -3,6 +3,7 @@ use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_core::models::process::ScriptedOutput;
 use aidp_core::process_runner::ProcessSpec;
 use aidp_core::process_runner::{ScriptedProcessRunner, SpawnedChild};
+use aidp_core::DomainError;
 use std::cell::{Cell, RefCell};
 use std::process::Output;
 use std::sync::Mutex;
@@ -185,7 +186,10 @@ fn review_post_rejects_invalid_findings_file() {
     let read = reads(vec![NO_THREADS]);
     let error =
         review_post_with(&runner, &read, REPO, NUMBER, file.path(), PASS, RUN_ID).unwrap_err();
-    assert!(matches!(error, IntegrationError::Conflict(_)));
+    assert!(matches!(
+        error,
+        IntegrationError::Domain(DomainError::Conflict(_))
+    ));
 }
 
 #[test]
@@ -249,7 +253,7 @@ fn review_post_thread_reopen_replies_then_unresolves() {
 #[test]
 fn review_post_thread_reopen_skips_unresolve_when_reply_fails() {
     let order: RefCell<Vec<&str>> = RefCell::new(Vec::new());
-    let reply = |_: &str, _: &str| Err(IntegrationError::Upstream("boom".into()));
+    let reply = |_: &str, _: &str| Err(IntegrationError::upstream("boom"));
     let resolve = |_: &[String], _: bool| {
         order.borrow_mut().push("resolve");
         Vec::new()

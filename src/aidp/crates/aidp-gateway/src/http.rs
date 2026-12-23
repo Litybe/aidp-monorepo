@@ -34,13 +34,13 @@ use crate::paths::{skill_root, state_dir};
 use crate::pr_detail_routes as prd;
 use crate::presets::Presets;
 use crate::projects::{Project, Projects};
-use crate::session_error::SessionError;
 use crate::sessions::{Origin, SessionManager, SessionRecord, StartRequest};
 use crate::time::{now_iso, now_ms};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::process_runner::OsProcessRunner;
+use aidp_core::DomainError;
 use aidp_integrations::models::enums::comment_kind::CommentKind;
-use aidp_integrations::{HasErrorKind, IntegrationError};
+use aidp_integrations::{ErrorKind, HasErrorKind, IntegrationError};
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::models::constants::cli::DETAIL_PURGED_FIELD;
@@ -48,7 +48,7 @@ use aidp_tickets::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
 use aidp_tickets::note;
 use aidp_tickets::store::{ListFilter, TicketStore};
-use aidp_tickets::{TicketError, Track};
+use aidp_tickets::Track;
 use aidp_util::env::{ENV_ALLOWED_ORIGINS, ENV_UI_TOKEN};
 use aidp_util::url::decode_query;
 use anyhow::anyhow;
@@ -942,33 +942,23 @@ fn api_err(e: impl Into<ApiError>) -> Reply {
 /// `ErrorKind`, so a new typed error needs only a `HasErrorKind` impl.
 impl From<&anyhow::Error> for ApiError {
     fn from(e: &anyhow::Error) -> Self {
-        if let Some(session_err) = e.chain().find_map(|c| c.downcast_ref::<SessionError>()) {
-            return ApiError {
-                status: session_err.kind().into(),
-                message: session_err.to_string(),
-            };
-        }
-        if let Some(refusal) = e
-            .chain()
-            .find_map(|c| c.downcast_ref::<crate::models::ApiRefusal>())
-        {
-            return ApiError {
-                status: refusal.status,
-                message: refusal.message.clone(),
-            };
-        }
-        if let Some(ticket_err) = e.chain().find_map(|c| c.downcast_ref::<TicketError>()) {
-            return ApiError {
-                status: ticket_err.kind().into(),
-                message: ticket_err.to_string(),
-            };
-        }
-        if let Some(integration_err) = e.chain().find_map(|c| c.downcast_ref::<IntegrationError>())
-        {
-            return ApiError {
-                status: integration_err.kind().into(),
-                message: integration_err.to_string(),
-            };
+        let typed = |error: &(dyn std::error::Error + 'static), kind: ErrorKind| ApiError {
+            status: kind.into(),
+            message: error.to_string(),
+        };
+        for cause in e.chain() {
+            if let Some(error) = cause.downcast_ref::<DomainError>() {
+                return typed(error, error.kind());
+            }
+            if let Some(error) = cause.downcast_ref::<IntegrationError>() {
+                return typed(error, error.kind());
+            }
+            if let Some(refusal) = cause.downcast_ref::<crate::models::ApiRefusal>() {
+                return ApiError {
+                    status: refusal.status,
+                    message: refusal.message.clone(),
+                };
+            }
         }
         if e.chain()
             .any(|c| c.downcast_ref::<std::io::Error>().is_some())

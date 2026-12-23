@@ -27,10 +27,10 @@ use crate::models::enums::agent_outcome::AgentOutcome;
 use crate::models::enums::agent_verdict::AgentVerdict;
 use crate::models::enums::{AgentJobEffect, AgentJobEvent, AgentJobPhase, AgentJobReject};
 use crate::models::AgentJobMachineState;
-use crate::session_error::SessionError;
 use crate::store::write_text;
 use crate::sync::lock;
 use aidp_core::models::enums::agent_role::AgentRole;
+use aidp_core::DomainError;
 use aidp_fsm::Machine;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -536,7 +536,7 @@ impl AgentBoard {
             return Ok(duplicate);
         }
         let outcome = AgentOutcome::parse(&result.outcome).ok_or_else(|| {
-            SessionError::Config(format!("{REASON_UNKNOWN_OUTCOME} `{}`", result.outcome))
+            DomainError::Config(format!("{REASON_UNKNOWN_OUTCOME} `{}`", result.outcome))
         })?;
         let retry_after = result
             .agent

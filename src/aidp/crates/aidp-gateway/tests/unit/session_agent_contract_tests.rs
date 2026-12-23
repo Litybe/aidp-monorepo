@@ -452,8 +452,8 @@ fn an_unknown_project_wins_over_an_unknown_provider() {
         .err()
         .expect("the launch is refused");
     assert!(matches!(
-        error.downcast_ref::<crate::session_error::SessionError>(),
-        Some(crate::session_error::SessionError::NotFound(_))
+        error.downcast_ref::<aidp_core::DomainError>(),
+        Some(aidp_core::DomainError::NotFound(_))
     ));
 }
 

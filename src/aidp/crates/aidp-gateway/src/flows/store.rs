@@ -140,7 +140,7 @@ impl FlowStore {
 
     fn require_writable(&self) -> anyhow::Result<()> {
         if self.frozen.load(Ordering::SeqCst) {
-            return Err(crate::session_error::SessionError::ShuttingDown.into());
+            return Err(aidp_core::DomainError::ShuttingDown.into());
         }
         Ok(())
     }

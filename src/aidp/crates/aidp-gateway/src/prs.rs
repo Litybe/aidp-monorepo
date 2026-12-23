@@ -13,6 +13,7 @@ use aidp_core::models::enums::HasErrorKind;
 use aidp_core::process_runner::OsProcessRunner;
 use aidp_core::settings::current;
 use aidp_core::tool_client::ToolClient;
+use aidp_core::DomainError;
 use aidp_integrations::gh::{in_dir, pr_resolve_checked, repo_slug};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::pr::{fetch_branch_rules, pr_status_with_rules, BranchRules};
@@ -290,7 +291,7 @@ pub fn handle_status(
             cache.rules(rules_repo, base, || fetch_branch_rules(rules_repo, base))
         };
         let status = pr_status_with_rules(repo, number, &rules)?;
-        serde_json::to_value(status).map_err(|error| IntegrationError::Upstream(error.to_string()))
+        serde_json::to_value(status).map_err(|error| IntegrationError::upstream(error.to_string()))
     })?;
     Ok(value)
 }
@@ -313,7 +314,7 @@ fn resolve_branch_pr(project_dir: &Path, branch: &str) -> Result<Option<u64>, Pr
     let resolved = in_dir(project_dir, || pr_resolve_checked(Some(branch), None));
     match resolved {
         Ok(found) => Ok(found.and_then(|pr| pr.get(KEY_NUMBER).and_then(Value::as_u64))),
-        Err(IntegrationError::NotFound(_)) => Ok(None),
+        Err(IntegrationError::Domain(DomainError::NotFound(_))) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }

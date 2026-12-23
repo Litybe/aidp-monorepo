@@ -98,7 +98,6 @@ pub mod session_checkpoints;
 pub mod session_context;
 pub mod session_db;
 pub mod session_elements;
-pub mod session_error;
 pub mod session_files;
 pub mod session_git_ops;
 pub mod session_images;
