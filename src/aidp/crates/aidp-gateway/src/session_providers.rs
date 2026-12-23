@@ -231,7 +231,7 @@ impl SessionManager {
 
 /// The user's providers config, or the default one and the reason when the file is unreadable.
 pub(super) fn load_providers_config() -> (ProvidersConfig, Option<String>) {
-    let Some(home) = aidp_core::vault::home_dir() else {
+    let Some(home) = aidp_util::paths::home_dir() else {
         return (ProvidersConfig::default(), None);
     };
     match ProvidersConfig::load(&home) {

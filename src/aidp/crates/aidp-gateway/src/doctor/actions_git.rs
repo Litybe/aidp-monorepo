@@ -3,7 +3,6 @@
 
 use crate::doctor::actions::{checkout_for, run_in, ActionTarget};
 use crate::doctor::converge::{self, Git};
-use crate::doctor::detect::millis_of;
 use crate::doctor::preconditions;
 use crate::flows::facts;
 use crate::models::constants::doctor::{
@@ -13,6 +12,7 @@ use crate::models::constants::doctor::{
 };
 use crate::models::enums::DoctorActionResult;
 use crate::worktrees::worktree_path;
+use aidp_util::time::millis_of;
 use std::path::{Path, PathBuf};
 
 use DoctorActionResult::{Done, Failed, Refused};

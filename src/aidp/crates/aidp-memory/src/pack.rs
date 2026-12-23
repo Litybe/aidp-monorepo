@@ -3,7 +3,7 @@
 use crate::models::enums::Source;
 use crate::models::hit::Hit;
 use crate::models::packed::Packed;
-use crate::text::{estimate_tokens, truncate_chars};
+use crate::text::estimate_tokens;
 
 const FENCE: &str = "```";
 const LONG_FENCE: &str = "````";
@@ -51,7 +51,7 @@ pub fn pack(hits: Vec<Hit>, budget_tokens: usize) -> Packed {
                 hit.citation().chars().count() + hit.title.chars().count() + HEADER_OVERHEAD_CHARS,
             );
             let mut cut = hit.clone();
-            cut.text = format!("{}{ELLIPSIS}", truncate_chars(&hit.text, room));
+            cut.text = format!("{}{ELLIPSIS}", aidp_util::text::head(&hit.text, room));
             packed.used_tokens += estimate_tokens(&render_hit(&cut));
             packed.hits.push(cut);
         } else {

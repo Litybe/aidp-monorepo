@@ -131,9 +131,7 @@ pub struct TicketCost {
 }
 
 fn started_ms(record: &SessionRecord) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(&record.started_at)
-        .ok()
-        .map(|moment| moment.timestamp_millis())
+    aidp_util::time::millis_of(&record.started_at)
 }
 
 /// The ticket a session belongs to. A stage session of a pipeline run (`origin.kind == "run"`)

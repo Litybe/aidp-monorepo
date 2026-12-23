@@ -170,7 +170,7 @@ impl FlowEngine {
         let Some(cutoff) = crate::retention::detail_cutoff() else {
             return 0;
         };
-        let cutoff = cutoff.to_rfc3339();
+        let cutoff = aidp_util::time::iso_millis(cutoff.to_utc());
         match self
             .executor
             .store

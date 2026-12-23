@@ -17,14 +17,6 @@ use crate::models::constants::hermes_stream::{
 use crate::models::enums::HermesEvent;
 use crate::models::{HermesResult, HermesTokens, HermesTranslator};
 
-/// The last `count` characters of `text`, for a failure message.
-pub fn tail_chars(text: &str, count: usize) -> String {
-    let characters: Vec<char> = text.chars().collect();
-    characters[characters.len().saturating_sub(count)..]
-        .iter()
-        .collect()
-}
-
 fn usage_of(tokens: &HermesTokens) -> TokenUsage {
     TokenUsage {
         input: tokens.input,

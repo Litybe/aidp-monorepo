@@ -1,4 +1,4 @@
-use super::{decode, split};
+use super::split;
 
 const ENCODED_STEP: &str = "ci%40dev%2Fci_watch";
 const STEP: &str = "ci@dev/ci_watch";
@@ -11,15 +11,15 @@ const ACCENTED_DECODED: &str = "déploiement";
 
 #[test]
 fn decodes_the_reserved_characters_of_a_step_or_task_id() {
-    assert_eq!(decode(ENCODED_STEP), STEP);
-    assert_eq!(decode(ENCODED_TASK), TASK);
-    assert_eq!(decode(ACCENTED), ACCENTED_DECODED);
+    assert_eq!(aidp_util::url::decode_path(ENCODED_STEP), STEP);
+    assert_eq!(aidp_util::url::decode_path(ENCODED_TASK), TASK);
+    assert_eq!(aidp_util::url::decode_path(ACCENTED), ACCENTED_DECODED);
 }
 
 #[test]
 fn leaves_plain_and_malformed_segments_as_written() {
-    assert_eq!(decode(PLAIN), PLAIN);
-    assert_eq!(decode(MALFORMED), MALFORMED);
+    assert_eq!(aidp_util::url::decode_path(PLAIN), PLAIN);
+    assert_eq!(aidp_util::url::decode_path(MALFORMED), MALFORMED);
 }
 
 #[test]

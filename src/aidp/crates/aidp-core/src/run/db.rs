@@ -15,6 +15,7 @@ use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
 use crate::models::run_split::RunSplit;
 use crate::models::run_summary::RunSummary;
 use aidp_state::StateDb;
+use aidp_util::time::millis_of;
 use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,12 +40,6 @@ pub fn database_for(
 
 fn now_ms() -> i64 {
     SystemClock.now_ms()
-}
-
-fn millis_of(rfc3339: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .ok()
-        .map(|moment| moment.timestamp_millis())
 }
 
 fn path_text(path: &Path) -> String {

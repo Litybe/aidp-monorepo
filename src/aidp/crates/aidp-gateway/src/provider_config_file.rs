@@ -22,7 +22,7 @@ type Failure = ProviderSettingsFailure;
 
 /// The config file of the user, `None` when there is no home directory.
 pub fn config_file() -> Option<PathBuf> {
-    aidp_core::vault::home_dir().map(|home| ProvidersConfig::config_path(&home))
+    aidp_util::paths::home_dir().map(|home| ProvidersConfig::config_path(&home))
 }
 
 /// [`config_file`], or the failure of a write that has nowhere to go.

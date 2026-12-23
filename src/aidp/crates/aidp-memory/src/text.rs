@@ -257,14 +257,6 @@ pub fn short_hash(text: &str) -> String {
         .collect()
 }
 
-/// Longest prefix of a text that fits a character count, cut on a character boundary.
-pub fn truncate_chars(text: &str, limit: usize) -> &str {
-    match text.char_indices().nth(limit) {
-        Some((index, _)) => &text[..index],
-        None => text,
-    }
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/text_tests.rs"]
 mod tests;

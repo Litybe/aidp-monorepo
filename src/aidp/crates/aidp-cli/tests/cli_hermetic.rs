@@ -108,8 +108,8 @@ fn home_dir_prefers_userprofile_over_home() {
         ("USERPROFILE", Some(&profile_path)),
     ]);
 
-    // Call aidp_core::vault::home_dir() and verify it returns the USERPROFILE path.
-    let resolved = aidp_core::vault::home_dir().expect("home_dir should resolve");
+    // Call aidp_util::paths::home_dir() and verify it returns the USERPROFILE path.
+    let resolved = aidp_util::paths::home_dir().expect("home_dir should resolve");
     let expected = std::path::PathBuf::from(&profile_path);
     assert_eq!(
         resolved,

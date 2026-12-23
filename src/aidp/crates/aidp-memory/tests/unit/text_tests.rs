@@ -52,12 +52,6 @@ fn jaccard_measures_overlap() {
 }
 
 #[test]
-fn truncate_respects_char_boundaries() {
-    assert_eq!(truncate_chars("éàü", 2), "éà");
-    assert_eq!(truncate_chars("ab", 5), "ab");
-}
-
-#[test]
 fn a_long_query_keeps_its_first_line_identifiers_and_frequent_words() {
     let filler: Vec<String> = (0..40).map(|n| format!("mot{n}x")).collect();
     let query = format!(

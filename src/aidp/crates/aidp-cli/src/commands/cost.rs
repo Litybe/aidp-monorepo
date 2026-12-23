@@ -61,7 +61,7 @@ fn recost_sessions(
     );
     let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive_with(&state_dir, force)?;
     let database = aidp_state::StateDb::shared(&file)?;
-    let config = aidp_core::vault::home_dir()
+    let config = aidp_util::paths::home_dir()
         .map(|home| aidp_agents::ProvidersConfig::load(&home))
         .transpose()?
         .unwrap_or_default();

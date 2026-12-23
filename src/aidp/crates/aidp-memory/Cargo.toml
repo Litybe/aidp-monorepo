@@ -13,6 +13,7 @@ workspace = true
 ts = ["dep:ts-rs"]
 
 [dependencies]
+aidp-util = { path = "../aidp-util" }
 ts-rs = { version = "12", optional = true }
 aidp-core = { path = "../aidp-core" }
 aidp-tickets = { path = "../aidp-tickets" }

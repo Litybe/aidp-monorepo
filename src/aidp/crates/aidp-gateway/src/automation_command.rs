@@ -82,14 +82,6 @@ pub(crate) fn context_env_value(context: &str) -> Option<&str> {
     (context.chars().count() <= MAX_CONTEXT_ENV_CHARS).then_some(context)
 }
 
-/// The last [`OUTPUT_TAIL_CHARS`] characters of `text`.
-fn tail(text: &str) -> String {
-    let count = text.chars().count();
-    text.chars()
-        .skip(count.saturating_sub(OUTPUT_TAIL_CHARS))
-        .collect()
-}
-
 pub(crate) fn run_command(invocation: &CommandInvocation) -> CommandResult {
     let mut envs = invocation.env.cloned().unwrap_or_default();
     envs.insert(
@@ -146,7 +138,11 @@ pub(crate) fn run_command(invocation: &CommandInvocation) -> CommandResult {
     combined.extend(stderr.collect(drain_deadline));
     CommandResult {
         exit,
-        output_tail: tail(String::from_utf8_lossy(&combined).trim()),
+        output_tail: aidp_util::text::tail(
+            String::from_utf8_lossy(&combined).trim(),
+            OUTPUT_TAIL_CHARS,
+        )
+        .to_string(),
     }
 }
 
