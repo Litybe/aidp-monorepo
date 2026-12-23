@@ -1,0 +1,14 @@
+# Goal-first code DEV lane: like `game-full-lite-sonnet`, without the review pipeline. `unity-implement-goal` plays its
+# scenarios, has the change reviewed by someone who did not write it and publishes that review on the PR. The Unity test
+# is the separate flow `game-test-code-goal`, whose merge review refuses a PR that carries no such review.
+id: game-full-goal
+version: 1
+inputs:
+  ticket: { required: true }
+steps:
+  - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
+  - { id: implement, kind: pipeline, use: unity-implement-goal, phase: Réalisation, pushes: true }
+  - { id: to_test, kind: action, use: ticket.to_test, phase: Passage en test }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }
