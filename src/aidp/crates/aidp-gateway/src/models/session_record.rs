@@ -1,4 +1,4 @@
-use super::{AgentTask, ContextUsage, Origin, PendingQuestion, TokenUsage, Workspace};
+use super::{AgentTask, ContextUsage, Origin, PendingQuestion, TokenTotals, Workspace};
 use crate::models::constants::engine::ENGINE_PROMPT;
 use crate::models::enums::{OriginKind, SessionKind, SessionStatus};
 use serde::{Deserialize, Serialize};
@@ -76,7 +76,7 @@ pub struct SessionRecord {
     pub auto_close: bool,
     /// Cumulative tokens — what actually counts against a Max subscription.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usage: Option<TokenUsage>,
+    pub usage: Option<TokenTotals>,
     /// User-editable label shown in the viewer sidebar (Lot 1a).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,

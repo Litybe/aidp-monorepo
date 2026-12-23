@@ -2,7 +2,6 @@
 
 use crate::gh::derive_review_thread;
 use crate::models::comment_point::CommentPoint;
-use crate::models::enums::diff_side::DiffSide;
 use crate::models::pr_commit::PrCommit;
 use crate::models::pr_detail::PrDetail;
 use crate::models::pr_file::PrFile;
@@ -16,6 +15,7 @@ use crate::pr::{pr_status, PrStatus, ReviewState};
 use crate::pr_comments::{is_bot, parse_comments};
 use crate::pr_writes::run_gh;
 use crate::IntegrationError;
+use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
 use std::collections::HashSet;

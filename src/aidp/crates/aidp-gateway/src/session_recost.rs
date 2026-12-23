@@ -71,7 +71,7 @@ pub fn recost_sessions(
 mod tests {
     use super::*;
     use crate::builtin_providers::builtin_providers;
-    use crate::models::TokenUsage;
+    use crate::models::TokenTotals;
     use aidp_agents::ProvidersConfig;
     use aidp_core::process_runner::ScriptedProcessRunner;
 
@@ -85,10 +85,10 @@ mod tests {
         record.provider = provider.map(str::to_string);
         record.model = Some("local-model".to_string());
         record.cost_usd = Some(CLI_COST);
-        record.usage = Some(TokenUsage {
+        record.usage = Some(TokenTotals {
             input: 1000,
             output: 1000,
-            ..TokenUsage::default()
+            ..TokenTotals::default()
         });
         record
     }

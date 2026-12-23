@@ -769,7 +769,7 @@ fn apply_issue(
 }
 
 fn issue_type_name(issue_type: IssueType) -> &'static str {
-    crate::models::enums::cli_kind::IssueTypeName(issue_type).as_str()
+    issue_type.as_str()
 }
 
 /// Settles the mirrors of `repo` that the open listing no longer holds.

@@ -104,7 +104,7 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
             let request = route_request(
                 &role,
                 &model,
-                kind.into_kind(),
+                kind,
                 template.as_deref(),
                 stage.as_deref(),
                 &text,

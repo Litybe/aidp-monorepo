@@ -242,7 +242,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sessions::{Origin, TokenUsage};
+    use crate::sessions::{Origin, TokenTotals};
     use aidp_testkit::TempWorkspace;
 
     fn temp_dir(tag: &str) -> TempWorkspace {
@@ -258,7 +258,7 @@ mod tests {
         started_at: &'a str,
         turns: u32,
         cost_usd: Option<f64>,
-        usage: Option<TokenUsage>,
+        usage: Option<TokenTotals>,
     }
 
     impl<'a> Default for MkSession<'a> {
@@ -332,8 +332,8 @@ mod tests {
         }
     }
 
-    fn mk_usage(input: u64, output: u64, cache_read: u64, cache_create: u64) -> TokenUsage {
-        TokenUsage {
+    fn mk_usage(input: u64, output: u64, cache_read: u64, cache_create: u64) -> TokenTotals {
+        TokenTotals {
             input,
             output,
             cache_read,

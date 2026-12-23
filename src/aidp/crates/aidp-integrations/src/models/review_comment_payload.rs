@@ -1,4 +1,4 @@
-use crate::models::enums::diff_side::DiffSide;
+use aidp_core::models::enums::diff_side::DiffSide;
 use serde::Serialize;
 
 /// Inline comment as GitHub expects it, inside a review or on its own.

@@ -14,7 +14,6 @@ pub mod enums;
 pub mod file_addition;
 pub mod file_changes;
 pub mod file_deletion;
-pub mod finding_location;
 pub mod finding_marker;
 pub mod flow_branch_report;
 pub mod flow_caps_config;

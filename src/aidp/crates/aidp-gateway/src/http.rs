@@ -192,20 +192,6 @@ const EVENT_TICKET_STATUS: &str = "ticket.status";
 const DEFAULT_RESUME_PROMPT: &str = "Continue the pipeline from where it stopped.";
 const REASON_SKIPPED: &str = "skipped";
 const MODE_PAUSED: &str = "paused";
-const TICKET_TODO: &str = "todo";
-const TICKET_QUEUED: &str = "queued";
-const TICKET_IN_PROGRESS: &str = "in-progress";
-const TICKET_IN_PROGRESS_SNAKE: &str = "in_progress";
-const TICKET_IN_PROGRESS_FLAT: &str = "inprogress";
-const TICKET_IN_REVIEW: &str = "in-review";
-const TICKET_IN_REVIEW_SNAKE: &str = "in_review";
-const TICKET_IN_REVIEW_FLAT: &str = "inreview";
-const TICKET_DONE: &str = "done";
-const TICKET_BLOCKED: &str = "blocked";
-const TICKET_CANCELLED: &str = "cancelled";
-const TICKET_CANCELED_US: &str = "canceled";
-const SOURCE_GITHUB: &str = "github";
-const SOURCE_LOCAL: &str = "local";
 const READ_ONLY_TRUE_VALUES: &[&str] = &["1", "true", "yes", "on"];
 
 pub struct App {
@@ -2730,32 +2716,6 @@ fn resume_request(parent: SessionRecord, body: &Value) -> StartRequest {
     }
 }
 
-/// Parses a ticket status in kebab-case with separator variants, matching what
-/// `aidp ticket list --status` accepts.
-fn parse_ticket_status(s: &str) -> anyhow::Result<Status> {
-    match s.trim().to_ascii_lowercase().as_str() {
-        TICKET_TODO => Ok(Status::Todo),
-        TICKET_QUEUED => Ok(Status::Queued),
-        TICKET_IN_PROGRESS | TICKET_IN_PROGRESS_SNAKE | TICKET_IN_PROGRESS_FLAT => Ok(Status::InProgress),
-        TICKET_IN_REVIEW | TICKET_IN_REVIEW_SNAKE | TICKET_IN_REVIEW_FLAT => Ok(Status::InReview),
-        TICKET_DONE => Ok(Status::Done),
-        TICKET_BLOCKED => Ok(Status::Blocked),
-        TICKET_CANCELLED | TICKET_CANCELED_US => Ok(Status::Cancelled),
-        _ => anyhow::bail!(
-            "unknown status `{s}`: expected todo/queued/in-progress/in-review/done/blocked/cancelled"
-        ),
-    }
-}
-
-/// Mirrors `aidp-tickets::cli`'s own private `parse_source`.
-fn parse_ticket_source(s: &str) -> anyhow::Result<Source> {
-    match s.trim().to_ascii_lowercase().as_str() {
-        SOURCE_GITHUB => Ok(Source::Github),
-        SOURCE_LOCAL => Ok(Source::Local),
-        _ => anyhow::bail!("unknown source `{s}`: expected github/local"),
-    }
-}
-
 /// Opens the ticket store for a route handler, once a vault root is in hand.
 /// See [`ticket_store_or_503`] for the `503` answered when there is none.
 fn open_ticket_store(vault_root: &str) -> anyhow::Result<TicketStore> {
@@ -5102,12 +5062,12 @@ fn route(
             let status = match qs(QUERY_STATUS) {
                 Some(s) => s
                     .split(',')
-                    .map(|x| parse_ticket_status(x.trim()))
+                    .map(str::parse::<Status>)
                     .collect::<anyhow::Result<Vec<_>>>()?,
                 None => Vec::new(),
             };
             let source = match qs(QUERY_SOURCE) {
-                Some(s) => Some(parse_ticket_source(&s)?),
+                Some(s) => Some(s.parse::<Source>()?),
                 None => None,
             };
             let filter = ListFilter {
@@ -5619,7 +5579,7 @@ fn route(
             let Some(status_str) = body["status"].as_str() else {
                 return Ok(err(STATUS_BAD_REQUEST, STATUS_REQUIRED_MESSAGE));
             };
-            let to = match parse_ticket_status(status_str) {
+            let to = match status_str.parse::<Status>() {
                 Ok(s) => s,
                 Err(e) => return Ok(api_err(e)),
             };
