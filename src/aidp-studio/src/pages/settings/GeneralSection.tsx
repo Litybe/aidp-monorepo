@@ -20,6 +20,7 @@ import { ChipInput, TOUCH } from './providersParts'
 import { useGeneral } from './queries'
 import { Field, Group, NumberField, SectionFooter, SectionShell } from './settingsParts'
 import { useGeneralForm } from './useGeneralForm'
+import { Marker } from '../../components/ui/Marker'
 
 const KEYS: readonly GeneralKey[] = [
   'daemon.allowed_origins',
@@ -175,10 +176,11 @@ export function GeneralSection() {
               key={mode}
               aria-pressed={theme === mode}
               onClick={() => setTheme(mode)}
-              className={`h-7 px-3 text-[13px] font-medium transition-colors first:border-r first:border-line-strong ${
-                theme === mode ? 'bg-raised font-semibold text-ink' : 'text-ink-muted hover:text-ink'
+              className={`relative isolate h-7 px-3 text-[13px] font-medium transition-colors first:border-r first:border-line-strong ${
+                theme === mode ? 'font-semibold text-ink' : 'text-ink-muted hover:text-ink'
               }`}
             >
+              {theme === mode ? <Marker group="theme" className="absolute inset-0 -z-10 bg-raised" /> : null}
               {mode === 'dark' ? 'Sombre' : 'Clair'}
             </Button>
           ))}

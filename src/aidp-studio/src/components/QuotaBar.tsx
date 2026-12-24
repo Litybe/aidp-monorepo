@@ -25,8 +25,8 @@ export function QuotaBar({ provider, percent, level, label, valueText, compact =
       className={`relative block overflow-hidden rounded-full bg-raised ring-1 ring-line/60 ${compact ? 'inline-block h-1.5 w-9 align-middle' : 'h-2 w-full'}`}
     >
       <span
-        className={`block h-full rounded-full transition-[width] duration-500 ${level === 'danger' ? 'animate-pulse' : ''}`}
-        style={{ width: `${value}%`, background: `linear-gradient(90deg, ${fill}, color-mix(in srgb, ${fill} 75%, white))` }}
+        className="anim-fill block h-full rounded-full transition-transform duration-500"
+        style={{ transform: `translateX(${value - 100}%)`, background: `linear-gradient(90deg, ${fill}, color-mix(in srgb, ${fill} 75%, white))` }}
       />
     </span>
   )

@@ -1,7 +1,8 @@
 import { Button } from './ui/Button'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { copyOrTell } from '../lib/clipboard'
 import { contextActionsFor, type ContextAction } from '../lib/contextActions'
+import { leavePop } from '../lib/motion'
 import { showToast } from '../lib/toast'
 import { canRedo, canUndo, redoLast, undoLast } from '../lib/undo'
 
@@ -102,6 +103,10 @@ export function ContextMenu() {
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [clicked, setClicked] = useState<number | null>(null)
   const ref = useRef<HTMLDivElement>(null)
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    ref.current = el
+    return leavePop(el)
+  }, [])
   useEffect(() => {
     const onMenu = (event: MouseEvent) => {
       if (event.defaultPrevented || window.matchMedia('(pointer: coarse)').matches) return
@@ -134,16 +139,16 @@ export function ContextMenu() {
   useLayoutEffect(() => {
     const el = ref.current
     if (!menu || !el) return
-    const { width, height } = el.getBoundingClientRect()
+    const { offsetWidth: width, offsetHeight: height } = el
     el.style.left = `${Math.max(4, Math.min(menu.x, window.innerWidth - width - 4))}px`
     el.style.top = `${Math.max(4, Math.min(menu.y, window.innerHeight - height - 4))}px`
   }, [menu])
   if (!menu) return null
   return (
     <div
-      ref={ref}
+      ref={attach}
       role="menu"
-      className="fixed z-50 w-52 rounded-card border border-line-strong bg-card py-1 text-xs text-ink shadow-[var(--shadow-popover)]"
+      className="anim-pop fixed z-50 w-52 origin-top-left rounded-card border border-line-strong bg-card py-1 text-xs text-ink shadow-[var(--shadow-popover)]"
       style={{ left: menu.x, top: menu.y }}
       onMouseDown={(event) => event.preventDefault()}
     >

@@ -4,9 +4,9 @@
  * Performance rules (the front runs beside the Unity editor and games: RAM, CPU and GPU at the
  * strict minimum). Every lot (F1, F2) follows them; README.md « Performance » is the reference.
  *
- * 1. Rendering / GPU: no infinite animation; no backdrop-filter, filter, blur, animated shadow or
- *    gradient, will-change, canvas or WebGL. Gauges are static divs or SVG. Short transitions on
- *    interaction only; prefers-reduced-motion honoured. System font, no webfont, no heavy image.
+ * 1. Rendering / GPU: motion is one-shot, under 0.4 s, `transform` and `opacity` only (lib/motion.ts,
+ *    `anim-*` in index.css); loops only while an agent works or waits; no backdrop-filter, filter, blur,
+ *    animated shadow or gradient, will-change, canvas or WebGL. prefers-reduced-motion honoured.
  * 2. Idle CPU ≈ 0: no polling, data refreshes through SSE only. SSE invalidations are batched
  *    (~300 ms window, deduplicated by key). One global countdown timer, 1 Hz at most, stopped
  *    while the tab is hidden; a hidden tab renders nothing and replays its invalidations on return.

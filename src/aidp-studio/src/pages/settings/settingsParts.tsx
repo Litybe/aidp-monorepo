@@ -36,7 +36,7 @@ export function SectionShell({ title, description, children }: { title: string; 
 /** A titled group of fields inside a section. */
 export function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <fieldset className={`${CARD} flex min-w-0 flex-col gap-4`}>
+    <fieldset className={`${CARD} relative flex min-w-0 flex-col gap-4`}>
       <legend className="sr-only">{title}</legend>
       <div>
         <h3 className="text-sm font-semibold text-ink">{title}</h3>

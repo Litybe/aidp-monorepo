@@ -1,8 +1,9 @@
 import { Button } from '../../components/ui/Button'
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useApiAction } from '../../api/actions'
 import { FeedbackLine } from '../../components/ActionControls'
 import { Icon } from '../../components/ui/Icon'
+import { Marker } from '../../components/ui/Marker'
 import type { DiffScope, FileTreeNode } from './diffModel'
 import { commitSession, revertSessionFile, stageSessionFile, unstageSessionFile } from './diffQueries'
 
@@ -12,13 +13,15 @@ const SCOPES: readonly { id: DiffScope; label: string }[] = [
   { id: 'last', label: 'Dernier tour' },
 ]
 
-const SEGMENT = 'inline-flex h-6 items-center rounded-[2px] px-2 text-xs'
+const SEGMENT = 'relative isolate inline-flex h-6 items-center rounded-[2px] px-2 text-xs'
 
 export function SegmentedChoice<T extends string>({ label, options, value, onChange }: { label: string; options: readonly { id: T; label: string }[]; value: T; onChange: (id: T) => void }) {
+  const group = useId()
   return (
     <div className="inline-flex rounded-sm border border-line bg-canvas p-0.5" role="group" aria-label={label}>
       {options.map((option) => (
-        <Button variant="bare" key={option.id} aria-pressed={value === option.id} onClick={() => onChange(option.id)} className={`${SEGMENT} ${value === option.id ? 'bg-raised text-ink' : 'text-ink-muted hover:text-ink'}`}>
+        <Button variant="bare" key={option.id} aria-pressed={value === option.id} onClick={() => onChange(option.id)} className={`${SEGMENT} ${value === option.id ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}>
+          {value === option.id ? <Marker group={group} className="absolute inset-0 -z-10 rounded-[2px] bg-raised" /> : null}
           {option.label}
         </Button>
       ))}

@@ -2,6 +2,7 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { isMissing, isUnsupported } from '../api/http'
 import { ComingSoon } from './ComingSoon'
+import { Skeleton } from './ui/Skeleton'
 
 interface AsyncProps<T> {
   query: UseQueryResult<T, unknown>
@@ -30,6 +31,6 @@ export function Async<T>({ query, what, soft400 = false, children }: AsyncProps<
       </p>
     )
   }
-  if (query.data === undefined) return <p className="text-xs text-ink-faint">{what} : chargement…</p>
+  if (query.data === undefined) return <Skeleton label={`${what} : chargement…`} />
   return <>{children(query.data)}</>
 }

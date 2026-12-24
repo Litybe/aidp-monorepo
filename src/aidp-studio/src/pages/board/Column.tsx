@@ -114,6 +114,7 @@ export const Column = memo(function Column({ id, label, tickets, queue, selected
   }
   return (
     <section
+      data-flip-group={id}
       className={`flex min-h-0 w-[256px] flex-1 shrink-0 snap-start flex-col border-r border-line bg-panel ${ring}`}
       aria-label={label}
       {...drop}
