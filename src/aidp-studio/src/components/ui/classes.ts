@@ -13,8 +13,8 @@ export const INPUT =
   'rounded-sm border border-line-strong bg-card px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-faint hover:border-ink-faint focus:border-accent'
 export const SELECT = `${INPUT} cursor-pointer pr-8`
 
-/** A control that gives way under the press. */
-export const PRESS = 'transition-[color,background-color,border-color,scale,translate] duration-120 active:translate-y-px active:scale-96'
+/** A control that gives way under the press; the `after` keeps its edges clickable while it is smaller. */
+export const PRESS = 'transition-[color,background-color,border-color,scale,translate] duration-120 active:translate-y-px active:scale-96 active:after:absolute active:after:-inset-2 active:after:content-[""]'
 
 const BUTTON_BASE =
   `inline-flex h-7 items-center justify-center gap-1.5 rounded-sm border px-3 text-[13px] font-medium whitespace-nowrap ${PRESS} disabled:pointer-events-none disabled:opacity-40 disabled:text-ink-faint pointer-coarse:min-h-11 pointer-coarse:min-w-11`
