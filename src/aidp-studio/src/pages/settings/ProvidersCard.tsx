@@ -34,6 +34,7 @@ import { ChainEditor, ChipInput, ChipSelect, Errors, FIELD, SELECT_FIELD, TOUCH 
 import { useCatalogTemplates, useClearCooldown, useModels, useSaveProviders } from './queries'
 import { SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 import { RoutePreviewPanel } from './RoutePreviewPanel'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 const SECRET_NOTE = 'Les clés se saisissent uniquement depuis le PC du daemon'
 const EXEC_NOTE = 'Le programme, les arguments, les variables et les fournisseurs se modifient uniquement depuis le PC du daemon'
@@ -462,7 +463,7 @@ export function ProvidersProvider({ children }: { children: ReactNode }) {
       </p>
     )
   }
-  if (query.data === undefined) return <p className="text-xs text-ink-faint">Fournisseurs : chargement…</p>
+  if (query.data === undefined) return <Skeleton label="Fournisseurs : chargement…" />
   return <ProvidersLoaded settings={query.data}>{children}</ProvidersLoaded>
 }
 

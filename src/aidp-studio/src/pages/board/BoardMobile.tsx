@@ -35,6 +35,7 @@ import { listTickets, type Sort } from './views'
 import { ticketIconStatus } from './ticketStatus'
 import { CardActions, ElapsedLabel } from './TicketCard'
 import { KindFilter, Toolbar, useStoredKind } from './Toolbar'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 const NO_QUEUE: never[] = []
 const ROW_ESTIMATE_PX = 52
@@ -293,7 +294,7 @@ export default function BoardMobile() {
           setKind(saved.filters.kind)
         }}
       />
-      {tickets.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
+      {tickets.isPending ? <Skeleton /> : null}
       {tickets.isError ? <p className="text-err">Tickets illisibles : {tickets.error.message}</p> : null}
       {data && view === 'list' ? (
         <ListView

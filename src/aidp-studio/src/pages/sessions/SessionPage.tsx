@@ -1,7 +1,7 @@
 import { Button } from '../../components/ui/Button'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { apiPost } from '../../api/http'
 import { routes, useApiAction } from '../../api/actions'
 import { f1Keys, useSession, useSessionActivity, useSessionChanges, useSessionCheckpoints, useSessionGit } from '../../api/f1queries'
@@ -10,10 +10,13 @@ import type { SessionCheckpoint } from '../../api/generated/SessionCheckpoint'
 import type { SetModeResponse } from '../../api/generated/SetModeResponse'
 import type { SessionInfo, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
+import { CopyButton } from '../../components/CopyButton'
 import { IN_APP_BROWSER_SCOPE, isApk, setInAppBrowser } from '../../desk/native'
 import { BUTTON, BUTTON_ICON } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
+import { Skeleton } from '../../components/ui/Skeleton'
+import { animate } from '../../lib/motion'
 import { isLocalPath, Markdown, OpenLocalFileContext, RunCommandContext, SessionBrowserContext, SessionIdContext, type SessionBrowser } from '../issue/markdown'
 import { localViewUrl } from './localView'
 import { SessionCwdContext } from './UnityChatCard'
@@ -28,7 +31,6 @@ import { canReply, isCancellable, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
 import { isReadOnlyTool } from './toolView'
 import { setHideCodeDiffs, setHideToolProgress, useUiPrefs } from '../../api/uiPrefs'
-import { copyOrTell } from '../../lib/clipboard'
 import { useIsMobile, useIsWidePanel } from '../../lib/media'
 import { SessionMobileHeader } from './SessionMobileHeader'
 import { SessionSidePanel, SidePanelToggle, useSidePanelOpen, type PanelTab } from './SessionSidePanel'
@@ -47,6 +49,7 @@ import { PermissionPrompt } from './PermissionPrompt'
 import { permissionOf } from './permission'
 import { RewindModal } from './RewindModal'
 import { SessionComposer } from './SessionComposer'
+import { WorkIndicator } from './WorkIndicator'
 
 /** First message of a chat that takes up an ended workflow session: without it the agent would go on with its step. */
 const TAKE_UP_PROMPT = "L'utilisateur reprend cette session à la main. Ne relance aucun travail : résume en quelques lignes où tu en es et ce qui bloque, puis attends sa consigne."
@@ -156,6 +159,30 @@ function extractProposedPlan(lines: readonly StreamLine[], isPlanMode: boolean):
 
 /** How far from the bottom the list still follows new messages. */
 const FOLLOW_SLACK_PX = 80
+
+/** After this long on screen, what arrives is live: the history is in. */
+const HISTORY_MS = 1500
+
+/** The list of blocks. A block of the agent that arrives live settles in; the text being written stays still. */
+function Feed({ tail, children }: { tail: Block | undefined; children: ReactNode }) {
+  const list = useRef<HTMLOListElement>(null)
+  const since = useRef(0)
+  const line = tail && firstLine(tail)
+  const id = line?.id
+  const own = line?.kind === 'user'
+  useEffect(() => {
+    since.current = performance.now()
+  }, [])
+  useLayoutEffect(() => {
+    const row = list.current?.lastElementChild
+    if (row && !own && since.current > 0 && performance.now() - since.current > HISTORY_MS) animate(row, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], 180)
+  }, [id, own])
+  return (
+    <ol ref={list} className="@container/chat flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
+      {children}
+    </ol>
+  )
+}
 
 /** A reusable live conversation view (used both on `/sessions/$id` and in the multi-pane `/sessions` workspace). */
 export function SessionConversation({
@@ -303,7 +330,7 @@ export function SessionConversation({
     if (element && following.current) element.scrollTop = element.scrollHeight
   }, [stream.lines, pending])
   if (info.isError) return <EmptyState icon="alert" title="Session introuvable." hint={info.error.message} />
-  if (session === undefined) return <p className="text-ink-faint">Chargement…</p>
+  if (session === undefined) return <Skeleton />
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
   const plan = stream.lines.findLast((line) => line.todos)?.todos ?? (session.tasks?.length ? session.tasks.map((t) => ({ content: t.subject, status: t.status })) : undefined)
@@ -435,7 +462,7 @@ export function SessionConversation({
               </Button>
             </div>
           ) : null}
-          <ol className="@container/chat flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
+          <Feed key={id} tail={blocks.at(-1)}>
             {(() => {
               let userTurn = 0
               return blocks.map((block, index) => {
@@ -461,14 +488,7 @@ export function SessionConversation({
                         >
                           <Icon name="branch" size={14} />
                         </Button>
-                        <Button
-                          variant="icon"
-                          title="Copier"
-                          aria-label="Copier"
-                          onClick={() => copyOrTell(block.type === 'line' ? block.line.text : '')}
-                        >
-                          <Icon name="copy" size={14} />
-                        </Button>
+                        <CopyButton text={block.type === 'line' ? block.line.text : ''} />
                         {checkpoint ? (
                           <Button
                             variant="icon"
@@ -485,14 +505,10 @@ export function SessionConversation({
                 )
               })
             })()}
-          </ol>
+          </Feed>
           {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}
           {busy ? (
-            <p className="mt-4 flex items-center gap-2 text-[13px] leading-5 text-ink-faint" role="status">
-              <span aria-hidden="true" className="size-3 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" />
-              {agent} travaille…
-              <span aria-hidden="true" className="inline-block h-3.5 w-[7px] animate-[s-blink_1.1s_steps(1)_infinite] bg-accent" />
-            </p>
+            <WorkIndicator agent={agent} />
           ) : null}
         </div>
       </div>
@@ -617,7 +633,7 @@ function TerminalPage({ id }: { id: string }) {
   const terminals = useDaemonTerminals()
   const terminal = terminals.data?.find((t) => t.id === id)
   if (!terminal) {
-    if (terminals.isPending) return <p className="text-ink-faint">Chargement…</p>
+    if (terminals.isPending) return <Skeleton />
     return (
       <div className="space-y-3">
         <EmptyState icon="sparkles" title="Terminal introuvable ou arrêté." hint={terminals.isError ? terminals.error.message : id} />

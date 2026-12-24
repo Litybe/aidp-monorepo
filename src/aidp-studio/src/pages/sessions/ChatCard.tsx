@@ -1,7 +1,9 @@
 import { Button } from '../../components/ui/Button'
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { useCopy } from '../../lib/clipboard'
 import { Icon, type IconName } from '../../components/ui/Icon'
+import { PRESS } from '../../components/ui/classes'
+import { sentElapsed } from '../../lib/motion'
 import { renderInline } from '../issue/markdown'
 
 /** What a card shows: its tile takes the family's colour (the code highlighting colours, so no new token). */
@@ -17,7 +19,7 @@ export const CARD_TILE: Record<CardFamily, string> = {
 }
 
 const ACTION_BASE =
-  'inline-flex min-h-9 items-center justify-center gap-1 rounded-sm border px-3 text-[13px] leading-4 whitespace-nowrap transition-colors duration-120 disabled:cursor-default disabled:opacity-40 @md/card:min-h-7 @md/card:px-2 @md/card:text-xs pointer-coarse:min-h-11!'
+  `inline-flex min-h-9 items-center justify-center gap-1 rounded-sm border px-3 text-[13px] leading-4 whitespace-nowrap ${PRESS} disabled:cursor-default disabled:opacity-40 @md/card:min-h-7 @md/card:px-2 @md/card:text-xs pointer-coarse:min-h-11!`
 
 /** A text action of a card: the actions share the width under the title in a narrow card, and sit on the title line in a wide one. */
 export const CARD_ACTION = `${ACTION_BASE} border-line-strong text-ink-soft hover:bg-raised hover:text-ink aria-pressed:border-accent/45 aria-pressed:bg-accent-soft aria-pressed:font-medium aria-pressed:text-accent`
@@ -25,7 +27,7 @@ export const CARD_ACTION = `${ACTION_BASE} border-line-strong text-ink-soft hove
 export const CARD_ACTION_PRIMARY = `${ACTION_BASE} border-accent/45 bg-accent-soft font-medium text-accent hover:bg-accent/20`
 /** An icon action (copy, download): always on the title line, on the right. */
 export const CARD_TOOL =
-  'inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-muted transition-colors duration-120 hover:bg-raised hover:text-ink pointer-coarse:size-11'
+  `inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-muted ${PRESS} hover:bg-raised hover:text-ink pointer-coarse:size-11`
 /** What a card shows once opened, under its title line. */
 export const CARD_BODY = 'border-t border-line'
 
@@ -117,13 +119,14 @@ export function ChatErrorLine({ text }: { text: string }) {
         <p className="m-0 text-[13px] leading-5 break-words whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{message}</p>
       </div>
       <Button variant="icon" className="size-8" aria-label={copied ? 'Erreur copiée' : "Copier l'erreur"} title="Copier l'erreur" onClick={() => copy(message)}>
-        <Icon name={copied ? 'check' : 'copy'} size={16} />
+        <Icon name={copied ? 'check' : 'copy'} size={16} className={copied ? 'anim-draw' : ''} />
       </Button>
     </li>
   )
 }
 
-/** The user's message: a compact bubble on the right. */
+/** The user's message: a compact bubble on the right; it rises from the composer when it was just sent. */
 export function UserBubble({ text }: { text: string }) {
-  return <li className="ml-auto max-w-[80%] max-h-96 overflow-auto rounded-md border border-line bg-raised px-3 py-2 leading-[22px] break-words whitespace-pre-wrap text-ink">{renderInline(text)}</li>
+  const [elapsed] = useState(sentElapsed)
+  return <li style={elapsed === null ? undefined : { animationDelay: `${-elapsed}ms` }} className={`${elapsed === null ? '' : 'anim-send'} ml-auto max-w-[80%] max-h-96 overflow-auto rounded-md border border-line bg-raised px-3 py-2 leading-[22px] break-words whitespace-pre-wrap text-ink`}>{renderInline(text)}</li>
 }

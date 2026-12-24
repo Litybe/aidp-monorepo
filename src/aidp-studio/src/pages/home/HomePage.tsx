@@ -25,6 +25,7 @@ import { useGateDecision } from '../inbox/useGateDecision'
 import { ticketLabel, useUnityStatus } from '../unity/queries'
 import { summarize } from './summary'
 import { QuotaBar, quotaTextClass } from '../../components/QuotaBar'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 const NO_TICKETS: never[] = []
 const NO_ENTRIES: never[] = []
@@ -283,7 +284,7 @@ export default function HomePage() {
               count={summary.active.length}
               right={activeCostTotal > 0 ? <>Coût actif <span className="font-mono text-ink-muted">{formatUsd(activeCostTotal)}</span></> : undefined}
             />
-            {tickets.isPending ? <p className="py-2 text-xs text-ink-faint">Chargement…</p> : null}
+            {tickets.isPending ? <Skeleton /> : null}
             {tickets.isSuccess && summary.active.length === 0 ? (
               <EmptyState compact icon="play" title="Aucun flow actif.">
                 <Link to="/board" className={`${BUTTON} mt-1`}>
@@ -312,7 +313,7 @@ export default function HomePage() {
                 </Link>
               }
             />
-            {inbox.isPending ? <p className="py-2 text-xs text-ink-faint">Chargement…</p> : null}
+            {inbox.isPending ? <Skeleton /> : null}
             {inbox.isSuccess && inboxCount === 0 ? <EmptyState compact title="Rien n'attend de décision." /> : null}
             {validationRows.length > 0 ? <ul className="divide-y divide-line/60">{validationRows}</ul> : null}
           </section>

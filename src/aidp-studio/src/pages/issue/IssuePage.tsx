@@ -33,6 +33,7 @@ import { Duration } from './StepList'
 import { isLive } from '../sessions/sessionState'
 import { GateCard, Timeline } from './Timeline'
 import { UnblockBlock, useRecovery } from './Unblock'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 export type IssueTabId = 'resume' | 'deroule' | 'activite' | 'artefacts' | 'preuves' | 'hypotheses' | 'journal' | 'couts'
 
@@ -257,7 +258,7 @@ export default function IssuePage() {
   const ticket = useTicket(key)
   const flow = useFlow(key)
 
-  if (ticket.isPending) return <p className="text-ink-faint">Chargement…</p>
+  if (ticket.isPending) return <Skeleton />
   if (ticket.isError) {
     return isMissing(ticket.error) ? (
       <div className="mx-auto mt-10 max-w-md">

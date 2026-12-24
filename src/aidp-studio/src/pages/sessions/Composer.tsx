@@ -13,6 +13,7 @@ import { isImageFile, normalizeUrl, readDataUrl, refusalOf, type Attached, type 
 import { CHAT_INSERT_EVENT } from './InlinePreview'
 import { insertMention, mentionTokenAt } from './mentionFiles'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
+import { animate, markSent } from '../../lib/motion'
 
 /** A mouse and keyboard: Enter sends. On a touch screen it adds a line and the button sends. */
 const sendsOnEnter = (): boolean => window.matchMedia?.('(pointer: fine)')?.matches === true
@@ -95,6 +96,7 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
   const [text, setText] = useState(() => readComposerDraft(draftKey) ?? '')
   useEffect(() => clearComposerDraft(draftKey), [draftKey])
   const box = useRef<HTMLTextAreaElement>(null)
+  const arrow = useRef<HTMLSpanElement>(null)
   const [cursor, setCursor] = useState(0)
   const [active, setActive] = useState(0)
   const [closedAt, setClosedAt] = useState<number | null>(null)
@@ -145,6 +147,8 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
   const send = () => {
     if (disabled || sendDisabled || empty) return
     const sent: ComposerMessage = { text: text.trim(), files, links }
+    markSent()
+    if (arrow.current) animate(arrow.current, [{ transform: 'none' }, { transform: 'translateY(-26px)', offset: 0.5, easing: 'steps(1, end)' }, { transform: 'translateY(26px)', offset: 0.501 }, { transform: 'none' }], 320)
     setText('')
     setFiles([])
     setLinks([])
@@ -367,10 +371,10 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
                 aria-label="Envoyer"
                 title="Envoyer"
                 variant="primary"
-                className="size-9 shrink-0 rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11"
+                className="size-9 shrink-0 overflow-hidden rounded-full px-0 max-md:size-10 max-md:rounded-full! pointer-coarse:size-11"
                 disabled={disabled || sendDisabled || empty}
               >
-                <Icon name="arrowUp" size={16} />
+                <span ref={arrow}><Icon name="arrowUp" size={16} /></span>
               </Button>
             )}
             </div>

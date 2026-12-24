@@ -2,6 +2,7 @@ import { Popover as PopoverPrimitive } from '@base-ui/react/popover'
 import { cn } from 'cn'
 import { useState, type ReactNode } from 'react'
 import { useIsMobile } from '../../lib/media'
+import { leavePop } from '../../lib/motion'
 import { BottomSheet } from '../BottomSheet'
 import { POPUP } from './classes'
 import { Icon, type IconName } from './Icon'
@@ -58,7 +59,7 @@ function Panel({ role = 'dialog', label, side = 'bottom', align = 'end', anchor,
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner side={side} align={align} anchor={anchor} sideOffset={4} collisionPadding={8} className="z-50">
-        <PopoverPrimitive.Popup role={role} aria-label={label} className={cn(POPUP, 'max-w-[calc(100vw-1rem)]', className)}>
+        <PopoverPrimitive.Popup ref={leavePop} role={role} aria-label={label} className={cn(POPUP, 'max-w-[calc(100vw-1rem)]', className)}>
           {children}
         </PopoverPrimitive.Popup>
       </PopoverPrimitive.Positioner>

@@ -9,7 +9,7 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLoginRequired } from './api/auth'
 import { IS_DESK } from './api/base'
 import { syncUiPrefs } from './api/uiPrefs'
@@ -26,7 +26,8 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { BUTTON } from './components/ui/classes'
 import { EmptyState } from './components/ui/EmptyState'
 import { UnreachablePage } from './components/UnreachablePage'
-import { useIsMobile } from './lib/media'
+import { MOBILE_QUERY, useIsMobile } from './lib/media'
+import { animate, conversationSlide, hideSplash, reducedMotion } from './lib/motion'
 import { ContextMenu } from './components/ContextMenu'
 import { useGlobalShortcuts } from './lib/shortcuts'
 import { redoLast, undoLast } from './lib/undo'
@@ -50,6 +51,14 @@ function Layout() {
   const [runDialog, setRunDialog] = useState(false)
   const fullScreen = mobile && /^\/sessions\/[^/]+/.test(pathname)
   const edgeToEdge = pathname === '/' || pathname === '/board' || pathname === '/diff' || pathname === '/search'
+  const main = useRef<HTMLElement>(null)
+  const shownPath = useRef(pathname)
+  useLayoutEffect(() => {
+    const slides = mobile && conversationSlide(shownPath.current, pathname) !== null
+    if (main.current && shownPath.current !== pathname && !slides) animate(main.current, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 180)
+    shownPath.current = pathname
+  }, [pathname, mobile])
+  useEffect(hideSplash, [])
   useEffect(prefetchMainPagesWhenIdle, [])
   // Here, not in the Sidebar: the phone layout has none, yet its model picker reads the favourites.
   useEffect(() => {
@@ -76,7 +85,7 @@ function Layout() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {fullScreen ? null : <UpdateBanner />}
         {fullScreen ? null : <TopBar />}
-        <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : edgeToEdge ? 'flex flex-col overflow-auto p-3 md:p-0' : 'overflow-auto p-3 md:p-6'}`}>
+        <main ref={main} className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : edgeToEdge ? 'flex flex-col overflow-auto p-3 md:p-0' : 'overflow-auto p-3 md:p-6'}`}>
           {unreachable ? <UnreachablePage /> : <Outlet />}
         </main>
         {mobile ? null : <ProviderUsageBar />}
@@ -146,7 +155,17 @@ const pages = [
 const routeTree = rootRoute.addChildren([...pages])
 
 export function createAppRouter() {
-  return createRouter({ routeTree, defaultPreload: false })
+  return createRouter({
+    routeTree,
+    defaultPreload: false,
+    // Keyframes of `push` and `pop`: index.css. A browser without view transitions just shows the page.
+    defaultViewTransition: {
+      types: ({ fromLocation, toLocation }) => {
+        const slide = window.matchMedia?.(MOBILE_QUERY).matches && !reducedMotion() ? conversationSlide(fromLocation?.pathname, toLocation.pathname) : null
+        return slide ? [slide] : false
+      },
+    },
+  })
 }
 
 declare module '@tanstack/react-router' {
