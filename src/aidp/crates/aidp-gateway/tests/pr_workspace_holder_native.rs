@@ -3,13 +3,12 @@
 use crate::native_runs::fake_provider;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aidp_agents::ProvidersConfig;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
 use aidp_gateway::models::constants::pr_workspace_holder::{INPUT_PR, INPUT_TARGET};
@@ -20,7 +19,7 @@ use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::pr_workspace_holder;
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use fake_provider::{Behaviour, Call, ScriptedProvider, PROVIDER_ID};
 use serde_json::Value;
 
@@ -50,26 +49,6 @@ struct Harness {
     _env: EnvGuard,
 }
 
-fn run_git(directory: &Path, arguments: &[&str]) {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(directory)
-        .output()
-        .expect("git runs");
-    assert!(output.status.success(), "git {arguments:?} failed");
-}
-
-fn init_workspace(directory: &Path) {
-    std::fs::create_dir_all(directory).unwrap();
-    std::fs::write(directory.join(README), README_CONTENT).unwrap();
-    run_git(directory, &["init", "-q"]);
-    run_git(directory, &["config", "user.email", "native@example.test"]);
-    run_git(directory, &["config", "user.name", "native"]);
-    run_git(directory, &["config", "core.autocrlf", "false"]);
-    run_git(directory, &["add", "."]);
-    run_git(directory, &["commit", "-q", "-m", "initial"]);
-}
-
 fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + SETTLE;
     while !condition() {
@@ -88,7 +67,9 @@ impl Harness {
         for directory in [&vault, &home, &state_dir] {
             std::fs::create_dir_all(directory).unwrap();
         }
-        init_workspace(&workspace);
+        std::fs::create_dir_all(&workspace).unwrap();
+        let git = Arc::new(FakeGit::new());
+        git.seed(&workspace, None, "main", &[(README, README_CONTENT)]);
         let env = EnvGuard::with(&[
             (VAULT_ENV, Some(vault.to_str().unwrap())),
             (HOME_ENV, Some(home.to_str().unwrap())),
@@ -97,7 +78,7 @@ impl Harness {
         let projects = Arc::new(Projects::load(&state_dir));
         let project_id = projects.add(workspace.to_str().unwrap()).id;
         let bus = Arc::new(Bus::new());
-        let runner: Arc<dyn ProcessRunner> = Arc::new(ScriptedProcessRunner::new());
+        let runner: Arc<dyn ProcessRunner> = git;
         let provider = ScriptedProvider::new(None, decide);
         let sessions =
             SessionManager::load_with_runner(&state_dir, bus.clone(), projects.clone(), runner)

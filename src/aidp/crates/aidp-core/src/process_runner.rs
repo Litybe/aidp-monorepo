@@ -7,10 +7,12 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::Mutex;
 use std::thread;
 
-use crate::models::constants::process::SCRIPTED_RUNNER_POISONED;
+use crate::models::constants::process::{LAUNCH_IN_TEST_REFUSED, SCRIPTED_RUNNER_POISONED};
 use crate::models::constants::process_tree::CHILD_EXIT_POLL_INTERVAL;
 use crate::models::port::SharedPort;
 use crate::sync::lock;
+use aidp_state::models::constants::paths::CARGO_MANIFEST_DIR_ENV;
+use aidp_state::paths::is_cargo_test_binary;
 
 pub use crate::models::process::{ProcessSpec, ScriptedOutput};
 
@@ -100,6 +102,7 @@ fn own_process_group(command: &mut Command) {
 
 /// Starts `command` as is, without a window, so that `kill_tree` stops its descendants too.
 pub fn spawn_owned(command: &mut Command) -> std::io::Result<Box<dyn SpawnedChild>> {
+    refuse_in_tests(command.get_program())?;
     own_process_group(command);
     Ok(Box::new(OsSpawnedChild {
         child: command.spawn()?,
@@ -174,6 +177,7 @@ pub struct OsProcessRunner;
 impl ProcessRunner for OsProcessRunner {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
         refuse_gh_when_offline(spec)?;
+        refuse_in_tests(spec.program.as_ref())?;
         let mut command = build_command(spec);
         hide_window(&mut command);
         command.output()
@@ -181,10 +185,14 @@ impl ProcessRunner for OsProcessRunner {
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         refuse_gh_when_offline(spec)?;
+        refuse_in_tests(spec.program.as_ref())?;
         let mut cmd = build_command(spec);
         cmd.stdin(stdio_for(spec.piped_stdin));
         cmd.stdout(stdio_for(spec.piped_stdout));
         cmd.stderr(stdio_for(spec.piped_stderr));
+        if spec.detached {
+            detach(&mut cmd, spec.owned_process_group);
+        }
         let child = cmd.spawn()?;
         Ok(Box::new(OsSpawnedChild {
             child,
@@ -193,7 +201,37 @@ impl ProcessRunner for OsProcessRunner {
     }
 }
 
-fn refuse_gh_when_offline(spec: &ProcessSpec) -> std::io::Result<()> {
+/// `hidden` keeps the windowless console of an owned group: PowerShell needs one.
+fn detach(command: &mut Command, hidden: bool) {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    if !hidden {
+        std::os::windows::process::CommandExt::creation_flags(
+            command,
+            crate::models::constants::process_tree::DETACHED_PROCESS_FLAGS,
+        );
+    }
+    #[cfg(not(windows))]
+    let _ = hidden;
+}
+
+/// Refuses to start a program from a cargo test binary: a test mocks the port instead.
+pub fn refuse_in_tests(program: &std::ffi::OsStr) -> std::io::Result<()> {
+    let run_by_cargo = std::env::var_os(CARGO_MANIFEST_DIR_ENV).is_some();
+    let in_test = std::env::current_exe().is_ok_and(|exe| is_cargo_test_binary(&exe, run_by_cargo));
+    if in_test {
+        return Err(std::io::Error::other(format!(
+            "{LAUNCH_IN_TEST_REFUSED}: {}",
+            program.to_string_lossy()
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn refuse_gh_when_offline(spec: &ProcessSpec) -> std::io::Result<()> {
     let reaches_network = crate::offline::is_gh_program(&spec.program)
         || crate::offline::is_network_git(&spec.program, &spec.args);
     if reaches_network && crate::offline::is_offline() {

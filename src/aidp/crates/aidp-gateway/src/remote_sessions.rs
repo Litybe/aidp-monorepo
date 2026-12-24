@@ -9,25 +9,45 @@ use crate::projects::Project;
 use crate::sync::lock;
 use crate::time::now_iso;
 use aidp_agents::{AgentError, AgentProvider};
-use aidp_core::process_runner::{kill_tree, wait_for_exit};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
-use std::process::{Child, Stdio};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 struct Entry {
     session: RemoteSession,
-    child: Option<Arc<Mutex<Child>>>,
+    child: Option<Arc<Mutex<Box<dyn SpawnedChild>>>>,
     tail: VecDeque<String>,
     stopped: bool,
 }
 
 type Entries = Arc<Mutex<Vec<Entry>>>;
 
-#[derive(Default)]
 pub struct RemoteSessions {
     entries: Entries,
+    runner: Arc<dyn ProcessRunner>,
+}
+
+impl Default for RemoteSessions {
+    fn default() -> Self {
+        Self {
+            entries: Entries::default(),
+            runner: aidp_core::host_runner::current(),
+        }
+    }
+}
+
+impl RemoteSessions {
+    /// Uses `runner` to spawn remote-control servers (tests inject a scripted runner).
+    #[cfg(test)]
+    pub(crate) fn with_runner(runner: Arc<dyn ProcessRunner>) -> Self {
+        Self {
+            entries: Entries::default(),
+            runner,
+        }
+    }
 }
 
 fn with_entry<R>(entries: &Entries, id: &str, apply: impl FnOnce(&mut Entry) -> R) -> Option<R> {
@@ -104,12 +124,30 @@ impl RemoteSessions {
                 AgentError::Spawn(message) => anyhow::anyhow!(message),
                 other => anyhow::anyhow!(other),
             })
-            .and_then(|mut command| {
-                command
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
+            .and_then(|command| {
+                let mut spec = ProcessSpec::new(command.get_program().to_string_lossy()).args(
+                    command
+                        .get_args()
+                        .map(|arg| arg.to_string_lossy().into_owned()),
+                );
+                if let Some(dir) = command.get_current_dir() {
+                    spec.cwd = Some(PathBuf::from(dir));
+                }
+                for (name, value) in command.get_envs() {
+                    let name = name.to_string_lossy().into_owned();
+                    match value {
+                        Some(value) => {
+                            spec.envs.insert(name, value.to_string_lossy().into_owned());
+                        }
+                        None => spec.env_remove.push(name),
+                    }
+                }
+                spec.piped_stdin = true;
+                spec.piped_stdout = true;
+                spec.piped_stderr = true;
+                spec.owned_process_group = true;
+                self.runner
+                    .spawn(&spec)
                     .map_err(|error| anyhow::anyhow!("{SPAWN_ERROR_PREFIX}: {error}"))
             });
         let mut child = match spawned {
@@ -127,8 +165,10 @@ impl RemoteSessions {
                 return session;
             }
         };
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        // The server reads an empty input, never the daemon's own.
+        drop(child.take_stdin());
+        let stdout = child.take_stdout();
+        let stderr = child.take_stderr();
         let child = Arc::new(Mutex::new(child));
         lock(&self.entries).push(Entry {
             session: session.clone(),
@@ -156,7 +196,13 @@ impl RemoteSessions {
         let entries = Arc::clone(&self.entries);
         let id = session.id.clone();
         thread::spawn(move || {
-            let code = wait_for_exit(&child);
+            let code = loop {
+                match lock(&child).try_wait() {
+                    Ok(Some(code)) => break Some(code),
+                    Ok(None) => thread::sleep(std::time::Duration::from_millis(15)),
+                    Err(_) => break None,
+                }
+            };
             for reader in readers {
                 let _ = reader.join();
             }
@@ -202,7 +248,10 @@ impl RemoteSessions {
 
 fn kill_entry(entry: &Entry) {
     if let Some(child) = &entry.child {
-        kill_tree(&mut lock(child));
+        let mut child = lock(child);
+        if child.kill_tree().is_err() {
+            let _ = child.kill();
+        }
     }
 }
 

@@ -1,14 +1,13 @@
 //! `POST /api/runs/start`: a pipeline run with no ticket, driven by a scripted provider.
 
-use std::path::Path;
-use std::process::Command;
+use aidp_testkit::FakeGit;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::native_runs::fake_provider::{Behaviour, ScriptedProvider, PROVIDER_ID};
 use aidp_agents::ProvidersConfig;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
 use aidp_gateway::manual_run::start_run;
@@ -61,15 +60,6 @@ struct Fixture {
     _env: EnvGuard,
 }
 
-fn git(directory: &Path, arguments: &[&str]) {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(directory)
-        .output()
-        .expect("git runs");
-    assert!(output.status.success(), "git {arguments:?} failed");
-}
-
 fn fixture(tag: &str) -> Fixture {
     let root = TempWorkspace::new(tag);
     let vault = root.child("vault");
@@ -88,13 +78,8 @@ fn fixture(tag: &str) -> Fixture {
     }
     std::fs::write(skill.join("templates").join("manual-demo.yaml"), TEMPLATE).unwrap();
     std::fs::write(skill.join("templates").join("manual-brick.yaml"), FRAGMENT).unwrap();
-    std::fs::write(workspace.join("README.md"), "demo\n").unwrap();
-    git(&workspace, &["init", "-q"]);
-    git(&workspace, &["config", "user.email", "manual@example.test"]);
-    git(&workspace, &["config", "user.name", "manual"]);
-    git(&workspace, &["config", "core.autocrlf", "false"]);
-    git(&workspace, &["add", "."]);
-    git(&workspace, &["commit", "-q", "-m", "initial"]);
+    let git = Arc::new(FakeGit::new());
+    git.seed(&workspace, None, "main", &[("README.md", "demo\n")]);
     let env = EnvGuard::with(&[
         (VAULT_ENV, Some(vault.to_str().unwrap())),
         (HOME_ENV, Some(home.to_str().unwrap())),
@@ -104,7 +89,7 @@ fn fixture(tag: &str) -> Fixture {
     let project = projects.add(workspace.to_str().unwrap());
     let bus = Arc::new(Bus::new());
     let provider = ScriptedProvider::new(None, |_| Behaviour::ok());
-    let runner: Arc<dyn ProcessRunner> = Arc::new(ScriptedProcessRunner::new());
+    let runner: Arc<dyn ProcessRunner> = git;
     let sessions =
         SessionManager::load_with_runner(&state_dir, bus.clone(), projects.clone(), runner)
             .with_provider(PROVIDER_ID, provider)

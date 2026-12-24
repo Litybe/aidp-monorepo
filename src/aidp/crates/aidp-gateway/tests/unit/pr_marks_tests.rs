@@ -13,7 +13,7 @@ fn a_corrupt_marks_file_is_never_overwritten_and_is_reported() {
     let marks = PrMarks::new(dir);
     assert!(marks.update(MARK_KEY, |_| {}).is_err());
     assert_eq!(std::fs::read(&file).unwrap(), CORRUPT_DOCUMENT.as_bytes());
-    let files: Vec<String> = crate::store::unreadable_documents(dir)
+    let files: Vec<String> = crate::unreadable_documents::unreadable_documents(dir)
         .into_iter()
         .map(|document| document.file)
         .collect();

@@ -12,6 +12,6 @@ pub(super) fn unity_restore(
     let mut request = UnitySyncRequest::new(ctx.workspace(), UnitySyncMode::Restore);
     request.base_branch = base;
     request.refresh_timeout_seconds = refresh_timeout;
-    let report = sync_project(&request)?;
+    let report = sync_project(&*ctx.runner, &request)?;
     Ok(CommandOutput::text(serde_json::to_string(&report)?))
 }

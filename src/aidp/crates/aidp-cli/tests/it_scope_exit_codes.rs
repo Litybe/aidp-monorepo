@@ -14,12 +14,18 @@ use std::fs;
 
 /// Helper to seed a run using the t05-minimal.yaml fixture and return the run_id.
 fn seeded_run(ws: &aidp_testkit::TempWorkspace) -> String {
+    seeded_run_with(ws, &aidp_testkit::FakeGit::new())
+}
+
+/// [`seeded_run`] reading its base commit from `fake_git`.
+fn seeded_run_with(ws: &aidp_testkit::TempWorkspace, fake_git: &aidp_testkit::FakeGit) -> String {
     let fixture_path = ws.child("t05-minimal.yaml");
     let fixture_src = crate_dir().join("tests/fixtures/t05-minimal.yaml");
     fs::copy(&fixture_src, &fixture_path).expect("Failed to copy fixture");
 
     let mut cmd = aidp(ws);
-    cmd.arg("run")
+    cmd.git(Box::new(fake_git.clone()))
+        .arg("run")
         .arg("init")
         .arg("--pipeline")
         .arg(&fixture_path)
@@ -71,22 +77,10 @@ fn patch_run_state(run_dir: &std::path::Path, patch: impl FnOnce(&mut serde_json
         .expect("store the patched state");
 }
 
-/// True when a `git` binary is on PATH and runs successfully.
-fn git_available() -> bool {
-    std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
-/// Runs `git <args>` in `dir`, panicking on failure. Only called after `git_available()`.
-fn git(dir: &std::path::Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .status()
-        .expect("git must be on PATH for this test");
-    assert!(status.success(), "git {:?} failed in {:?}", args, dir);
+/// Runs `git <args>` against an in-memory `FakeGit` rooted at `dir`.
+fn git_in(fake: &aidp_testkit::FakeGit, dir: &std::path::Path, args: &[&str]) {
+    fake.run(dir, args)
+        .unwrap_or_else(|err| panic!("fake git {:?} failed in {:?}: {err}", args, dir));
 }
 
 /// Data-driven test cases covering the 7 reachable exit code sites.
@@ -712,24 +706,14 @@ fn doctor_relational_exit_code() {
 /// Scenario 16: scope verify detects out-of-scope modifications when base_sha is present.
 #[test]
 fn scope_verify_with_base_sha_detects_violations() {
-    // Guarded by git availability, per the ticket's instructions.
-    if !git_available() {
-        eprintln!("skipping scope_verify_with_base_sha_detects_violations: git not on PATH");
-        return;
-    }
-
     let ws = workspace();
 
     // Make the workspace root a git repo BEFORE `run init`, so `base_sha`
-    // (crate::gitlog::head(workspace_root), captured at init time) is Some(...).
-    git(ws.path(), &["init", "-q"]);
-    git(ws.path(), &["config", "user.email", "test@example.com"]);
-    git(ws.path(), &["config", "user.name", "aidp tests"]);
-    fs::write(ws.child("seed.txt"), "seed").expect("Failed to write seed file");
-    git(ws.path(), &["add", "."]);
-    git(ws.path(), &["commit", "-q", "-m", "chore: seed"]);
+    // (via Ctx's git port once wired from aidp-core) is Some(...).
+    let fake_git = aidp_testkit::FakeGit::new();
+    fake_git.seed(ws.path(), None, "main", &[("seed.txt", "seed")]);
 
-    let run_id = seeded_run(&ws);
+    let run_id = seeded_run_with(&ws, &fake_git);
     let run_dir = run_dir_of(&ws, &run_id);
 
     // The "only" stage must be `success` for `scope verify` to check it - a
@@ -742,14 +726,17 @@ fn scope_verify_with_base_sha_detects_violations() {
     // Commit a file OUTSIDE the "only" stage's `stage_dir` (default scope
     // `stage_dir_only`) after `base_sha` - this is the violation.
     fs::write(ws.child("OutOfScope.rs"), "// not in scope").expect("Failed to write file");
-    git(ws.path(), &["add", "OutOfScope.rs"]);
-    git(
+    git_in(&fake_git, ws.path(), &["add", "OutOfScope.rs"]);
+    git_in(
+        &fake_git,
         ws.path(),
         &["commit", "-q", "-m", "feat: out of scope change"],
     );
 
     let mut cmd = aidp(&ws);
-    cmd.arg("scope")
+    cmd.git(Box::new(fake_git.clone()))
+        .runner(std::sync::Arc::new(fake_git))
+        .arg("scope")
         .arg("verify")
         .arg("--run")
         .arg(&run_id)

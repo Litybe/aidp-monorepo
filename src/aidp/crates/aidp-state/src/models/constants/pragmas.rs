@@ -6,6 +6,8 @@ pub const JOURNAL_MODE_WAL: &str = "WAL";
 pub const PRAGMA_SYNCHRONOUS: &str = "synchronous";
 /// Sync level safe under WAL, without an fsync per commit.
 pub const SYNCHRONOUS_NORMAL: &str = "NORMAL";
+/// Sync level of a throwaway test database: no fsync at all.
+pub const SYNCHRONOUS_OFF: &str = "OFF";
 /// Pragma enforcing foreign keys.
 pub const PRAGMA_FOREIGN_KEYS: &str = "foreign_keys";
 /// Pragma capping the page cache.

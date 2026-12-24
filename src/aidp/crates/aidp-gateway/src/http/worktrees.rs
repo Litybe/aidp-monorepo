@@ -25,7 +25,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let Some(path) = qs(QUERY_PATH) else {
                 return Ok(err(STATUS_BAD_REQUEST, PATH_REQUIRED_MESSAGE));
             };
-            let listing = crate::worktrees::list_branches(&OsProcessRunner, Path::new(&path));
+            let listing = crate::worktrees::list_branches(
+                &*aidp_core::host_runner::current(),
+                Path::new(&path),
+            );
             Reply::Json(STATUS_OK, serde_json::to_value(&listing)?)
         }
         (Method::Post, ["worktrees", "create"]) => {
@@ -41,7 +44,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                         message: error.to_string(),
                     }),
                     Ok(provider) => match crate::worktrees::create_branch_worktree(
-                        &OsProcessRunner,
+                        &*aidp_core::host_runner::current(),
                         &request,
                         provider.workspace_dir().as_deref(),
                     ) {
@@ -96,13 +99,14 @@ pub(super) fn list_worktrees(
     store: &TicketStore,
     project_filter: Option<&str>,
 ) -> Vec<WorktreeRow> {
-    let runner = OsProcessRunner;
+    let runner = aidp_core::host_runner::current();
+    let runner = &*runner;
     let mut listed = Vec::new();
     for project in projects {
         if project_filter.is_some_and(|wanted| wanted != project.id) {
             continue;
         }
-        for entry in crate::worktrees::list(&runner, Path::new(&project.path), store.vault_root()) {
+        for entry in crate::worktrees::list(runner, Path::new(&project.path), store.vault_root()) {
             if let Some(key) = crate::worktrees::worktree_owner(&entry.path) {
                 listed.push((project, key, entry));
             }
@@ -114,7 +118,7 @@ pub(super) fn list_worktrees(
         let workers: Vec<_> = listed
             .into_iter()
             .map(|(project, key, entry)| {
-                let (runner, statuses) = (&runner, &statuses);
+                let (runner, statuses) = (runner, &statuses);
                 scope.spawn(move || {
                     let prunable = matches!(
                         statuses.get(&key),
@@ -188,7 +192,7 @@ pub(super) fn remove_ticket_worktree(
         });
     }
     let removed = crate::worktrees::remove(
-        &OsProcessRunner,
+        &*aidp_core::host_runner::current(),
         &thread::sleep,
         Path::new(&project.path),
         &path,

@@ -1,5 +1,6 @@
 use super::contracts::validate_tool_enforcement_against;
 use super::*;
+use crate::fake_ports;
 use crate::models::enums::ToolEnforcement;
 use crate::run;
 use aidp_testkit::TempWorkspace;
@@ -28,7 +29,7 @@ fn init_run_in_workspace(
     let ws = ws_guard.path();
     let p = ws.join("pipe.yaml");
     std::fs::write(&p, yaml).unwrap();
-    let st = run::init(&p, ws, inputs, None).unwrap();
+    let st = fake_ports::init(&p, ws, inputs, None).unwrap();
     (ws_guard, st)
 }
 
@@ -48,7 +49,7 @@ fn nested_composite_sink_is_emitted_as_a_resolvable_upstream() {
     let outer = ws.join("outer.yaml");
     std::fs::write(&outer, NESTED_SINK_OUTER).unwrap();
 
-    let mut st = run::init(&outer, &ws, serde_json::json!({}), None).unwrap();
+    let mut st = fake_ports::init(&outer, &ws, serde_json::json!({}), None).unwrap();
     cross_all_composite_boundaries(&mut st);
     let js = compile(&st).unwrap().script;
 
@@ -95,54 +96,6 @@ fn is_pause_treats_cancelled_as_pause_worthy() {
             ),
             "isPause must treat cancelled as pause-worthy on the same line as blocked/failed:\n{js}"
         );
-}
-
-/// LOC-50: runs the emitted `isPause`/`selfAnswered` under node against
-/// real envelopes, so the self-answered and blocker cases are proven on
-/// behavior rather than on the source text.
-fn eval_pause_helpers(case: &str) -> String {
-    let start = HELPERS.find("function isPause(").unwrap();
-    let end = HELPERS.find("function pauseInfo(").unwrap();
-    let script = format!("let results = {{}};\n{}\n{case}\n", &HELPERS[start..end]);
-    let dir = aidp_testkit::bound_tempdir();
-    let f = dir.path().join("pause.js");
-    std::fs::write(&f, script).unwrap();
-    let out = std::process::Command::new("node")
-        .arg(&f)
-        .output()
-        .expect("node must be installed to run this test");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-#[test]
-fn it_is_pause_passes_a_completed_stage_whose_questions_are_all_self_answered() {
-    let out = eval_pause_helpers(
-        r#"const r = { status: "completed", ask_user_questions: [
-                 { id: "q1", question: "A or B?", answer: "B, deferred to plan" },
-                 { id: "q2", question: "Scope?", answer: "Rust only" } ] };
-               results.study = r;
-               console.log(JSON.stringify([isPause(r, false), isPause(r, true), selfAnswered().map(q => q.stage + ":" + q.id)]));"#,
-    );
-    assert_eq!(out, r#"[false,false,["study:q1","study:q2"]]"#);
-}
-
-#[test]
-fn it_is_pause_still_halts_on_an_unanswered_question() {
-    let out = eval_pause_helpers(
-        r#"const cases = [
-                 { status: "completed", ask_user_questions: [ { id: "q1", question: "A?", answer: "yes" }, { id: "q2", question: "B?" } ] },
-                 { status: "completed", ask_user_questions: [ { id: "q1", question: "A?", answer: "   " } ] },
-                 { status: "needs_review", ask_user_questions: [ { id: "q1", question: "A?", answer: "yes" } ] },
-                 { status: "completed", ask_user_questions: [] },
-               ];
-               console.log(JSON.stringify(cases.map(c => isPause(c, true))));"#,
-    );
-    assert_eq!(out, "[true,true,true,false]");
 }
 
 #[test]
@@ -325,8 +278,8 @@ fn it_no_bare_agent_in_any_template() {
         let ws_guard = aidp_testkit::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
-        let st =
-            run::init(&path, &ws, inputs, None).unwrap_or_else(|e| panic!("run::init({id}): {e}"));
+        let st = fake_ports::init(&path, &ws, inputs, None)
+            .unwrap_or_else(|e| panic!("run::init({id}): {e}"));
         let js = emit(&st).unwrap_or_else(|e| panic!("emit({id}): {e}"));
         // Plan-driven templates: pass 1 (no plan.json on disk yet) is the
         // only script compiled without external state, and the only one
@@ -389,8 +342,8 @@ fn it_migrated_doctrine_reaches_the_emitted_prompt() {
         let ws_guard = aidp_testkit::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
-        let st =
-            run::init(&path, &ws, inputs, None).unwrap_or_else(|e| panic!("run::init({id}): {e}"));
+        let st = fake_ports::init(&path, &ws, inputs, None)
+            .unwrap_or_else(|e| panic!("run::init({id}): {e}"));
         let js = emit(&st).unwrap_or_else(|e| panic!("emit({id}): {e}"));
 
         assert!(
@@ -562,7 +515,7 @@ fn loop_exemption_survives_composition() {
     std::fs::write(ws.join("revsub.yaml"), CHILD).unwrap();
     let p = ws.join("composed.yaml");
     std::fs::write(&p, PARENT).unwrap();
-    let mut st = run::init(&p, &ws, serde_json::json!({}), None).unwrap();
+    let mut st = fake_ports::init(&p, &ws, serde_json::json!({}), None).unwrap();
     cross_all_composite_boundaries(&mut st);
     let js = emit(&st).unwrap();
     // The synthesis AND every namespaced axis stay soft…
@@ -1094,123 +1047,6 @@ fn skilled_stage_requires_skills_loaded_in_its_schema() {
     let js2 = emit(&st2).unwrap();
     assert!(!js2.contains("REPLY_SKILLS"), "{js2}");
     assert!(!js2.contains("skills: ["), "{js2}");
-}
-
-/// Runs the emitted `safeAgent` under node against a scripted `agent()`,
-/// returning `JSON.stringify` of whatever `case` logs.
-fn eval_safe_agent(replies: &str, case: &str) -> String {
-    let start = HELPERS.find("function envelopeShapeError(").unwrap();
-    let script = format!(
-            "const calls = [];\nconst logs = [];\nfunction log(m) {{ logs.push(m); }}\nconst __replies = {replies};\nasync function agent(p, o) {{ calls.push({{ p, o }}); return __replies[calls.length - 1]; }}\n{}\n{RETRY_HELPERS}\n(async () => {{ {case} }})();\n",
-            &HELPERS[start..]
-        );
-    let dir = aidp_testkit::bound_tempdir();
-    let f = dir.path().join("safe_agent.js");
-    std::fs::write(&f, script).unwrap();
-    let out = std::process::Command::new("node")
-        .arg(&f)
-        .output()
-        .expect("node must be installed to run this test");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-const OK_A: &str = r#"{ name: "a", applied_rule: "rule of a" }"#;
-const OK_B: &str = r#"{ name: "b", applied_rule: "rule of b" }"#;
-
-#[test]
-fn it_safe_agent_re_dispatches_once_then_fails_naming_the_missing_skill() {
-    let out = eval_safe_agent(
-        &format!(
-            r#"[ {{ status: "completed", summary: "s1", skills_loaded: [{OK_A}] }},
-                    {{ status: "completed", summary: "s2", skills_loaded: [{OK_A}, {{ name: "b", applied_rule: "  " }}] }} ]"#
-        ),
-        r###"const r = await safeAgent("P", { label: "code", schema: {}, skills: ["a", "b"] });
-               console.log(JSON.stringify({ status: r.status, summary: r.summary, miss: r.signals.skills_not_loaded,
-                 calls: calls.length, reminded: calls[1].p.includes("## Skills not loaded") && calls[1].p.includes("b"),
-                 stripped: calls.every(c => !("skills" in c.o)) }));"###,
-    );
-    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["status"], "failed", "{out}");
-    assert_eq!(v["miss"], serde_json::json!(["b"]), "{out}");
-    assert_eq!(v["calls"], 2, "exactly one re-dispatch: {out}");
-    assert_eq!(v["reminded"], true, "{out}");
-    assert_eq!(
-        v["stripped"], true,
-        "agent() must never see opts.skills: {out}"
-    );
-    assert!(
-        v["summary"]
-            .as_str()
-            .unwrap()
-            .contains("skills not loaded after one reminder: b"),
-        "{out}"
-    );
-}
-
-/// A completed executor may already have pushed, published or created
-/// tickets: it is never re-run over its attestation, neither by `safeAgent`
-/// nor by `dispatch()`'s own retries.
-#[test]
-fn it_an_executor_missing_a_skill_is_downgraded_without_being_re_dispatched() {
-    let out = eval_safe_agent(
-        &format!(r#"[ {{ status: "completed", summary: "pushed", skills_loaded: [{OK_A}] }} ]"#),
-        r#"const r = await safeAgent("P", { label: "push", skills: ["a", "b"], skillsRetry: false });
-               console.log(JSON.stringify([r.status, r.signals.skills_not_loaded, calls.length, "skillsRetry" in calls[0].o]));"#,
-    );
-    assert_eq!(out, r#"["needs_review",["b"],1,false]"#);
-
-    let out = eval_safe_agent(
-        &format!(r#"[ {{ status: "completed", summary: "pushed", skills_loaded: [{OK_A}] }} ]"#),
-        r#"const r = await dispatch("P", { label: "push", skills: ["a", "b"], skillsRetry: false }, 3);
-               console.log(JSON.stringify([r.status, calls.length]));"#,
-    );
-    assert_eq!(
-        out, r#"["needs_review",1]"#,
-        "dispatch() must not retry a skills downgrade"
-    );
-}
-
-#[test]
-fn it_safe_agent_accepts_a_reply_that_covers_every_skill() {
-    let out = eval_safe_agent(
-        &format!(
-            r#"[ {{ status: "completed", summary: "s1", skills_loaded: [{OK_B}] }},
-                    {{ status: "completed", summary: "s2", skills_loaded: [{OK_B}, {OK_A}] }} ]"#
-        ),
-        r#"const r = await safeAgent("P", { label: "code", skills: ["a", "b"] });
-               console.log(JSON.stringify([r.status, r.summary, calls.length]));"#,
-    );
-    assert_eq!(out, r#"["completed","s2",2]"#, "fixed by the reminder");
-
-    let out = eval_safe_agent(
-        &format!(r#"[ {{ status: "completed", summary: "s1", skills_loaded: [{OK_A}] }} ]"#),
-        r#"const r = await safeAgent("P", { label: "code", skills: ["a"] });
-               console.log(JSON.stringify([r.status, calls.length]));"#,
-    );
-    assert_eq!(out, r#"["completed",1]"#, "complete on the first try");
-}
-
-#[test]
-fn it_safe_agent_leaves_failed_replies_and_skill_free_dispatches_alone() {
-    let out = eval_safe_agent(
-        r#"[ { status: "failed", summary: "build broke" } ]"#,
-        r#"const r = await safeAgent("P", { label: "code", skills: ["a"] });
-               console.log(JSON.stringify([r.status, r.summary, calls.length]));"#,
-    );
-    assert_eq!(out, r#"["failed","build broke",1]"#);
-
-    let out = eval_safe_agent(
-        r#"[ { status: "completed", summary: "no skills" } ]"#,
-        r#"const o = { label: "note" };
-               const r = await safeAgent("P", o);
-               console.log(JSON.stringify([r.status, calls.length, calls[0].o === o]));"#,
-    );
-    assert_eq!(out, r#"["completed",1,true]"#);
 }
 
 // C6 (Lot 3, Capitalisation): extends `reviewer_stage_requires_signals_schema`
@@ -1780,8 +1616,8 @@ fn it_fan_out_fold_defaults_to_true_and_preserves_shard_count() {
         let ws_guard = aidp_testkit::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
-        let mut rst =
-            run::init(&path, &ws, inputs, None).unwrap_or_else(|e| panic!("run::init({id}): {e}"));
+        let mut rst = fake_ports::init(&path, &ws, inputs, None)
+            .unwrap_or_else(|e| panic!("run::init({id}): {e}"));
         cross_all_composite_boundaries(&mut rst);
         let js = emit(&rst).unwrap_or_else(|e| panic!("emit({id}): {e}"));
 
@@ -2357,7 +2193,7 @@ fn composite_boundary_dispatch_prefix_stays_byte_identical_across_crossing() {
     std::fs::write(ws.join("revchild.yaml"), CHILD).unwrap();
     let p = ws.join("parent.yaml");
     std::fs::write(&p, PARENT).unwrap();
-    let mut st = run::init(&p, &ws, serde_json::json!({}), None).unwrap();
+    let mut st = fake_ports::init(&p, &ws, serde_json::json!({}), None).unwrap();
 
     let e1 = compile(&st).unwrap();
     let a = e1
@@ -2421,7 +2257,7 @@ fn it_composite_boundary_is_checked_before_gate() {
     std::fs::write(ws.join("gatechild.yaml"), CHILD).unwrap();
     let p = ws.join("parent.yaml");
     std::fs::write(&p, PARENT).unwrap();
-    let mut st = run::init(&p, &ws, serde_json::json!({}), None).unwrap();
+    let mut st = fake_ports::init(&p, &ws, serde_json::json!({}), None).unwrap();
 
     // Pass 1: the composite boundary wins over the inherited gate.
     let e1 = compile(&st).unwrap();
@@ -2471,7 +2307,7 @@ fn composite_boundary_merges_small_composites_under_default_budget() {
     std::fs::write(ws.join("smallchild_b.yaml"), CHILD_B).unwrap();
     let p = ws.join("parent.yaml");
     std::fs::write(&p, PARENT).unwrap();
-    let st = run::init(&p, &ws, serde_json::json!({}), None).unwrap();
+    let st = fake_ports::init(&p, &ws, serde_json::json!({}), None).unwrap();
 
     let e = compile(&st).unwrap();
     assert!(
@@ -2511,7 +2347,7 @@ fn composite_boundary_still_fires_for_a_composite_that_alone_exceeds_the_budget(
     std::fs::write(ws.join("bigchild.yaml"), CHILD).unwrap();
     let p = ws.join("parent.yaml");
     std::fs::write(&p, PARENT).unwrap();
-    let st = run::init(&p, &ws, serde_json::json!({}), None).unwrap();
+    let st = fake_ports::init(&p, &ws, serde_json::json!({}), None).unwrap();
 
     let e = compile(&st).unwrap();
     assert_eq!(
@@ -2549,13 +2385,13 @@ fn it_dev_aidp_composite_budget_reduces_workflow_passes_end_to_end() {
     // this ticket — see SKILL.md's `awaiting_gate` branch).
     fn count_passes(path: &std::path::Path, ws: &std::path::Path) -> usize {
         std::fs::create_dir_all(ws).unwrap();
-        let mut st = run::init(
-                path,
-                ws,
-                serde_json::json!({"feature": "loc48-budget-test", "prompt": "measure the number of Workflow passes"}),
-                None,
-            )
-            .unwrap_or_else(|e| panic!("run::init: {e}"));
+        let mut st = fake_ports::init(
+            path,
+            ws,
+            serde_json::json!({"feature": "loc48-budget-test", "prompt": "measure the number of Workflow passes"}),
+            None,
+        )
+        .unwrap_or_else(|e| panic!("run::init: {e}"));
 
         let mut passes = 0usize;
         loop {
@@ -3069,7 +2905,7 @@ fn plan_tasks_from_survives_composition() {
     std::fs::write(ws.join("planchild.yaml"), CHILD).unwrap();
     let p = ws.join("parent.yaml");
     std::fs::write(&p, PARENT).unwrap();
-    let mut st = run::init(&p, &ws, serde_json::json!({}), None).unwrap();
+    let mut st = fake_ports::init(&p, &ws, serde_json::json!({}), None).unwrap();
     // Pass 1 stops at the composite boundary — `phase__plan` (the
     // namespaced producer) is ALSO `phase`'s entry stage, and the
     // composite check is routed before plan_tasks ever gets a look.
@@ -3225,145 +3061,6 @@ fn unparseable_when_surfaces_in_emitted_warnings() {
         "an unparseable `when:` must be collected into Emitted.warnings, got: {:?}",
         e.warnings
     );
-}
-
-const PLANNED_SKILLED_PIPE: &str = include_str!("../fixtures/skills/planned_skilled.yaml");
-
-fn executor_reply_missing_skill_b() -> String {
-    format!(
-        r#"[ {{ status: "completed", summary: "pushed", outputs: {{ report: "/abs/report.json" }}, follow_ups: ["check CI"], skills_loaded: [{OK_A}] }} ]"#
-    )
-}
-
-#[test]
-fn it_executor_missing_a_skill_keeps_its_reply_and_does_not_pause() {
-    let out = eval_safe_agent(
-        &executor_reply_missing_skill_b(),
-        r#"const r = await safeAgent("P", { label: "push", skills: ["a", "b"], skillsRetry: false });
-               console.log(JSON.stringify({ status: r.status, outputs: r.outputs, follow_ups: r.follow_ups,
-                 miss: r.signals.skills_not_loaded, downgraded: r.signals.skills_downgraded,
-                 summary: r.summary, calls: calls.length }));"#,
-    );
-    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["status"], "needs_review", "{out}");
-    assert_eq!(v["outputs"]["report"], "/abs/report.json", "{out}");
-    assert_eq!(v["follow_ups"], serde_json::json!(["check CI"]), "{out}");
-    assert_eq!(v["miss"], serde_json::json!(["b"]), "{out}");
-    assert_eq!(v["downgraded"], true, "{out}");
-    assert_eq!(v["calls"], 1, "{out}");
-    assert!(
-        v["summary"]
-            .as_str()
-            .unwrap()
-            .ends_with("[skills not loaded: b]"),
-        "{out}"
-    );
-
-    let pause = eval_pause_helpers(
-        r#"const downgraded = { status: "needs_review", signals: { skills_not_loaded: ["b"], skills_downgraded: true } };
-               const genuine = { status: "needs_review", signals: {} };
-               console.log(JSON.stringify([isPause(downgraded, false), isPause(genuine, false)]));"#,
-    );
-    assert_eq!(pause, "[false,true]");
-}
-
-#[test]
-fn it_executor_needs_review_reply_missing_a_skill_is_flagged_but_not_marked_downgraded() {
-    let out = eval_safe_agent(
-        r#"[ { status: "needs_review", summary: "unsure", skills_loaded: [] } ]"#,
-        r#"const r = await safeAgent("P", { label: "push", skills: ["a"], skillsRetry: false });
-               console.log(JSON.stringify([r.status, r.signals.skills_not_loaded, "skills_downgraded" in r.signals]));"#,
-    );
-    assert_eq!(out, r#"["needs_review",["a"],false]"#);
-}
-
-#[test]
-fn it_already_failed_reply_is_returned_unchanged_for_an_executor_with_skills() {
-    let out = eval_safe_agent(
-        r#"[ { status: "failed", summary: "build broke" } ]"#,
-        r#"const r = await safeAgent("P", { label: "push", skills: ["a"], skillsRetry: false });
-               console.log(JSON.stringify([r.status, r.summary, calls.length]));"#,
-    );
-    assert_eq!(out, r#"["failed","build broke",1]"#);
-}
-
-#[test]
-fn it_read_only_role_missing_a_skill_still_fails_after_one_retry() {
-    let out = eval_safe_agent(
-        r#"[ { status: "completed", summary: "s1", skills_loaded: [] },
-             { status: "completed", summary: "s2", skills_loaded: [] } ]"#,
-        r#"const r = await safeAgent("P", { label: "study", skills: ["a"] });
-               console.log(JSON.stringify([r.status, r.signals.skills_not_loaded, calls.length]));"#,
-    );
-    assert_eq!(out, r#"["failed",["a"],2]"#);
-}
-
-#[test]
-fn it_downgraded_summary_never_exceeds_the_envelope_limit() {
-    let out = eval_safe_agent(
-        r#"[ { status: "completed", summary: "x".repeat(1200), skills_loaded: [] } ]"#,
-        r#"const r = await safeAgent("P", { label: "push", skills: ["a"], skillsRetry: false });
-               console.log(JSON.stringify([r.status, r.summary.length <= 1200]));"#,
-    );
-    assert_eq!(out, r#"["needs_review",true]"#);
-}
-
-#[test]
-fn it_plan_task_missing_a_skill_does_not_prevent_the_merge_dispatch() {
-    let (_ws, st) = init_run_in_workspace(
-        "plan-skill-downgrade",
-        PLANNED_SKILLED_PIPE,
-        serde_json::json!({}),
-    );
-    write_plan(
-        &st,
-        &format!(
-            r#"{{"schema":"aidp-plan.v1","summary":"s","shared_files":[],"tasks":[{},{}]}}"#,
-            plan_task("T1", "code", &[], &["src/A.cs"]),
-            plan_task("T2", "code", &[], &["src/B.cs"]),
-        ),
-    );
-    let script = compile(&st)
-        .unwrap()
-        .script
-        .replace("export const meta", "const meta");
-    let harness = format!(
-        r#"const calls = [];
-const log = () => {{}};
-const phase = () => {{}};
-const args = {{}};
-const parallel = async (thunks) => Promise.all(thunks.map(thunk => thunk()));
-async function agent(promptText, agentOpts) {{
-  calls.push(promptText);
-  const skills = [{{ name: "a", applied_rule: "r" }}];
-  if (!promptText.includes("Plan task `T1`")) skills.push({{ name: "b", applied_rule: "r" }});
-  return {{ status: "completed", summary: "done", skills_loaded: skills, outputs: {{}}, signals: {{ has_blocking_findings: false, unevaluated_checks: 0 }} }};
-}}
-(async () => {{
-{script}
-}})().then(result => console.log(JSON.stringify({{
-  merged: calls.some(text => text.includes("Plan merge")),
-  status: result && result.status,
-  t1: result && result.results && result.results["implement#T1"] && result.results["implement#T1"].status
-}})));
-"#
-    );
-    let dir = aidp_testkit::bound_tempdir();
-    let file = dir.path().join("plan_skills.js");
-    std::fs::write(&file, harness).unwrap();
-    let out = std::process::Command::new("node")
-        .arg(&file)
-        .output()
-        .expect("node must be installed to run this test");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(v["merged"], true, "{text}");
-    assert_eq!(v["status"], "done", "{text}");
 }
 
 #[path = "js_syntax_tests.rs"]

@@ -2,15 +2,13 @@
 
 use crate::common;
 use aidp_testkit::TempWorkspace;
-use common::gh_shim::{install_gh_shim, CALLS_FILE, RULES_FILE};
+use common::gh_mock::FakeGh as MockGh;
 use common::*;
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Output;
 
 const GH: &str = "gh";
-const PATH_VAR: &str = "PATH";
 const NEEDLE_DISPATCH: &str = "workflow run ";
 const NEEDLE_LIST: &str = "run list";
 const NEEDLE_VIEW: &str = "run view 4242";
@@ -32,24 +30,18 @@ const SUCCESS_LISTING: &str = r#"[{"databaseId":4242,"workflowName":"w","status"
 const ACTIVE_LISTING: &str = r#"[{"databaseId":4242,"workflowName":"w","status":"in_progress","conclusion":"","headSha":"0123456789abcdef0123456789abcdef01234567","url":"https://github.com/o/r/actions/runs/4242","createdAt":"2026-01-01T00:00:00Z"}]"#;
 
 struct FakeGh {
-    dir: PathBuf,
-    rules: Vec<String>,
+    mock: MockGh,
 }
 
 impl FakeGh {
-    fn new(ws: &TempWorkspace) -> Self {
+    fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            dir: install_gh_shim(ws.path(), ""),
-            rules: Vec::new(),
+            mock: MockGh::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, stdout: &str) {
-        let stdout_path = self.dir.join(format!("out{}.txt", self.rules.len()));
-        fs::write(&stdout_path, stdout).expect("write canned stdout");
-        self.rules
-            .push(format!("{needle}\t0\t{}", stdout_path.display()));
-        fs::write(self.dir.join(RULES_FILE), self.rules.join("\n")).expect("write rules");
+        self.mock.rule(needle, 0, stdout);
     }
 
     fn script_run(&mut self, status: &str, conclusion: &str) {
@@ -65,19 +57,12 @@ impl FakeGh {
     }
 
     fn calls(&self) -> Vec<String> {
-        fs::read_to_string(self.dir.join(CALLS_FILE))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
+        self.mock.calls()
     }
 
     fn run(&self, ws: &TempWorkspace, extra: &[&str]) -> Output {
-        let existing = std::env::var_os(PATH_VAR).unwrap_or_default();
-        let mut paths = vec![self.dir.clone()];
-        paths.extend(std::env::split_paths(&existing));
         aidp(ws)
-            .env(PATH_VAR, std::env::join_paths(paths).expect("join PATH"))
+            .runner(self.mock.runner())
             .args([
                 GH,
                 "workflow-run",

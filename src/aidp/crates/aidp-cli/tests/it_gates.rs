@@ -692,7 +692,10 @@ fn test_run_start_approve_gate_unknown_and_env_fallback() {
             .env("AIDP_AUTO_APPROVE_GATES", "synthesize");
 
         let output = cmd.output().expect("run start should execute");
-        assert!(output.status.success(), "run start should succeed");
+        assert!(
+            output.status.success(),
+            "run start should succeed: {output:?}"
+        );
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         let env: serde_json::Value =

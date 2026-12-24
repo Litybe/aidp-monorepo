@@ -12,6 +12,7 @@ use aidp_core::plan::{self, Plan};
 use aidp_core::run::{init_with, record_resume_with, RunPorts};
 use aidp_core::usage_reader::NoUsage;
 use aidp_core::workflow_emit::{compile_with_source, PlanSource};
+use aidp_testkit::FakeGit;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -85,6 +86,7 @@ fn compile_script(id: &str, inputs: Value) -> anyhow::Result<String> {
         git: &git,
         prices: &prices,
         usage: &NoUsage,
+        runner: &FakeGit::new(),
     };
     let mut state = init_with(
         &aidp_testkit::fixtures::template(id),

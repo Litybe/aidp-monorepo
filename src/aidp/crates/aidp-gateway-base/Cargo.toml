@@ -1,0 +1,38 @@
+[package]
+name = "aidp-gateway-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "aidp gateway base: what the layers of the gateway share (bus, paths, file store, caches, resident loops, models)"
+
+[lints]
+workspace = true
+
+[features]
+ts = ["dep:ts-rs", "aidp-core/ts"]
+
+[dependencies]
+aidp-util = { path = "../aidp-util" }
+aidp-core = { path = "../aidp-core" }
+aidp-integrations = { path = "../aidp-integrations" }
+aidp-agents = { path = "../aidp-agents" }
+aidp-tickets = { path = "../aidp-tickets" }
+aidp-state = { path = "../aidp-state" }
+aidp-unity = { path = "../aidp-unity" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tracing-appender = { workspace = true }
+ts-rs = { version = "12", optional = true }
+uuid = { version = "1", features = ["v4"] }
+aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
+
+[dev-dependencies]
+aidp-testkit.workspace = true
+tempfile.workspace = true
+rusqlite.workspace = true
+serde_yaml.workspace = true

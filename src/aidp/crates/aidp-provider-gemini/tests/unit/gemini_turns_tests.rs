@@ -204,6 +204,7 @@ fn session_timed(
     if let Some((startup, inactivity)) = timeouts {
         provider = provider.with_timeouts(startup, inactivity);
     }
+    provider.listing_started.store(true, Ordering::SeqCst);
     let mut handle = provider.start(spec).unwrap();
     let events = handle.take_events();
     Session {

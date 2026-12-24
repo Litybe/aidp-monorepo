@@ -14,17 +14,20 @@ pub struct RunningAgent {
     control: Arc<dyn AgentControl>,
 }
 
+/// Cancels the guarded agent and returns the code the interrupted process exits with.
+fn interrupt() -> i32 {
+    if let Some(control) = lock(&ACTIVE).take() {
+        let _ = control.cancel();
+    }
+    INTERRUPTED_EXIT_CODE
+}
+
 impl RunningAgent {
     /// Guards `control` and routes the process interrupt signals to it.
     pub fn new(control: Arc<dyn AgentControl>) -> Self {
         *lock(&ACTIVE) = Some(control.clone());
         HANDLER.call_once(|| {
-            let _ = ctrlc::set_handler(|| {
-                if let Some(control) = lock(&ACTIVE).take() {
-                    let _ = control.cancel();
-                }
-                std::process::exit(INTERRUPTED_EXIT_CODE);
-            });
+            let _ = ctrlc::set_handler(|| std::process::exit(interrupt()));
         });
         Self { control }
     }
@@ -36,3 +39,7 @@ impl Drop for RunningAgent {
         let _ = self.control.cancel();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/running_agent_tests.rs"]
+mod tests;

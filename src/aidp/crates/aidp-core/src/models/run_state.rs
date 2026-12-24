@@ -4,6 +4,7 @@ use crate::clock::Clock;
 use crate::cost::PriceTable;
 use crate::git::Git;
 use crate::id::IdGen;
+use crate::process_runner::ProcessRunner;
 use crate::usage_reader::UsageReader;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -17,6 +18,7 @@ pub struct RunPorts<'a> {
     pub git: &'a dyn Git,
     pub prices: &'a PriceTable,
     pub usage: &'a dyn UsageReader,
+    pub runner: &'a dyn ProcessRunner,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]

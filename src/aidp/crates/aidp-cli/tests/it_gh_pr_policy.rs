@@ -2,17 +2,14 @@
 
 use crate::common;
 use aidp_testkit::TempWorkspace;
-use common::gh_shim::{install_gh_shim, CALLS_FILE, RULES_FILE};
+use common::gh_mock::FakeGh as MockGh;
 use common::*;
 use serde::Serialize;
 use serde_json::Value;
-use std::fs;
-use std::path::PathBuf;
 use std::process::Output;
 
 const GH: &str = "gh";
 const VERB: &str = "pr-policy";
-const PATH_VAR: &str = "PATH";
 const REPO_FLAG: &str = "--repo";
 const REPO_SLUG: &str = "owner/name";
 const PR_NUMBER: &str = "123";
@@ -85,15 +82,13 @@ struct GraphqlEnvelope {
 }
 
 struct FakeGh {
-    dir: PathBuf,
-    rules: Vec<String>,
+    mock: MockGh,
 }
 
 impl FakeGh {
-    fn new(ws: &TempWorkspace) -> Self {
+    fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            dir: install_gh_shim(ws.path(), ""),
-            rules: Vec::new(),
+            mock: MockGh::new(),
         }
     }
 
@@ -106,32 +101,16 @@ impl FakeGh {
     }
 
     fn scripted(&mut self, needle: &str, exit_code: i32, stdout: &str, stderr: &str) {
-        let stdout_path = self.dir.join(format!("out{}.txt", self.rules.len()));
-        let stderr_path = self.dir.join(format!("err{}.txt", self.rules.len()));
-        fs::write(&stdout_path, stdout).expect("write canned stdout");
-        fs::write(&stderr_path, stderr).expect("write canned stderr");
-        self.rules.push(format!(
-            "{needle}\t{exit_code}\t{}\t{}",
-            stdout_path.display(),
-            stderr_path.display()
-        ));
-        fs::write(self.dir.join(RULES_FILE), self.rules.join("\n")).expect("write rules");
+        self.mock.scripted(needle, exit_code, stdout, stderr);
     }
 
     fn calls(&self) -> Vec<String> {
-        fs::read_to_string(self.dir.join(CALLS_FILE))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
+        self.mock.calls()
     }
 
     fn run(&self, ws: &TempWorkspace, extra: &[&str]) -> Output {
-        let existing = std::env::var_os(PATH_VAR).unwrap_or_default();
-        let mut paths = vec![self.dir.clone()];
-        paths.extend(std::env::split_paths(&existing));
         aidp(ws)
-            .env(PATH_VAR, std::env::join_paths(paths).expect("join PATH"))
+            .runner(self.mock.runner())
             .args([GH, VERB, PR_NUMBER, REPO_FLAG, REPO_SLUG])
             .args(extra)
             .output()

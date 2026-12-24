@@ -4,7 +4,6 @@ use crate::models::constants::session_git_ops::{
     ADD_ARGS, COMMIT_ARGS, ERR_GIT_FAILED, ERR_MESSAGE_EMPTY, ERR_PATH_ABSOLUTE, ERR_PATH_EMPTY,
     ERR_PATH_FLAG, ERR_PATH_NUL, ERR_PATH_TRAVERSAL, REVERT_ARGS, UNSTAGE_ARGS,
 };
-use aidp_core::process_runner::OsProcessRunner;
 use aidp_core::tool_client::{ToolClient, ToolError};
 use std::path::Path;
 
@@ -30,7 +29,7 @@ pub fn validate_rel_path(path: &str) -> Result<&str, &'static str> {
 }
 
 fn run(cwd: &Path, args: &[&str], tail: &str) -> Result<String, String> {
-    ToolClient::git(&OsProcessRunner, cwd)
+    ToolClient::git(&*aidp_core::host_runner::current(), cwd)
         .text(&[args, &[tail]].concat())
         .map_err(|error| match error {
             ToolError::NotStarted { source, .. } => format!("{ERR_GIT_FAILED}: {source}"),

@@ -42,6 +42,7 @@ fn run_file(script: &Path, workspace: &Path) -> std::io::Result<String> {
         .fold(workspace.to_path_buf(), |path: PathBuf, part| {
             path.join(part)
         });
+    aidp_core::process_runner::refuse_in_tests(PROGRAM_POWERSHELL_EXE.as_ref())?;
     let output =
         std::process::Command::new(aidp_core::program::configured_now(PROGRAM_POWERSHELL_EXE))
             .args(POWERSHELL_ARGS)

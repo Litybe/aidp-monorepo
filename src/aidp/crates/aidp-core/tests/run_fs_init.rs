@@ -6,6 +6,7 @@ use aidp_core::pipeline::Pipeline;
 use aidp_core::run::*;
 
 use crate::common;
+use crate::common::ports::init;
 use common::*;
 
 #[test]

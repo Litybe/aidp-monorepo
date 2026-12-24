@@ -28,10 +28,56 @@ use args::gateway::Op as GatewayOp;
 use args::{Cli, Cmd, TicketLoc};
 use commands::CommandOutput;
 use ctx::{Ctx, GlobalFlags};
+use std::cell::RefCell;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Stack of the command thread; the clap tree and the dispatch frames outgrow the 1 MiB Windows default in debug builds.
 const COMMAND_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+thread_local! {
+    static STDIN_OVERRIDE: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+}
+
+struct StdinRestore {
+    previous: Option<Vec<u8>>,
+}
+
+impl Drop for StdinRestore {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        STDIN_OVERRIDE.with(|cell| *cell.borrow_mut() = previous);
+    }
+}
+
+/// Optional ports and standard input injected into [`execute_embedded_with`].
+#[derive(Default)]
+pub struct EmbeddedPorts {
+    pub cwd: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+    pub skill_root: Option<PathBuf>,
+    pub clock: Option<Box<dyn aidp_core::clock::Clock>>,
+    pub git: Option<Box<dyn aidp_core::git::Git>>,
+    pub runner: Option<Arc<dyn aidp_core::process_runner::ProcessRunner>>,
+    pub stdin: Option<Vec<u8>>,
+    /// Adds the logs of the command to its stderr, as the binary does.
+    pub capture_logs: bool,
+}
+
+/// Reads standard input from the injected override when present, else from the real process stdin.
+pub(crate) fn read_stdin_to_string() -> std::io::Result<String> {
+    let injected = STDIN_OVERRIDE.with(|cell| cell.borrow_mut().take());
+    match injected {
+        Some(bytes) => String::from_utf8(bytes)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error)),
+        None => {
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text)?;
+            Ok(text)
+        }
+    }
+}
 
 /// Runs the traditional process entry point, including logging and stream emission.
 pub fn run_binary() -> std::process::ExitCode {
@@ -45,17 +91,25 @@ pub fn run_binary() -> std::process::ExitCode {
 
 /// Executes arguments excluding argv[0], without global logging initialization or stream emission.
 pub fn execute_embedded(arguments: Vec<String>) -> EmbeddedCommandResult {
+    execute_embedded_with(arguments, EmbeddedPorts::default())
+}
+
+/// Executes arguments excluding argv[0] with injected context ports and optional stdin.
+pub fn execute_embedded_with(
+    arguments: Vec<String>,
+    ports: EmbeddedPorts,
+) -> EmbeddedCommandResult {
     std::thread::Builder::new()
         .stack_size(COMMAND_STACK_BYTES)
-        .spawn(move || run_embedded(arguments))
+        .spawn(move || run_embedded_with(arguments, ports))
         .ok()
         .and_then(|handle| handle.join().ok())
         .unwrap_or_else(|| command_error(ExitStatus::Internal, THREAD_FAILURE))
 }
 
-fn run_embedded(arguments: Vec<String>) -> EmbeddedCommandResult {
+fn run_embedded_with(arguments: Vec<String>, ports: EmbeddedPorts) -> EmbeddedCommandResult {
     let arguments = std::iter::once(PROGRAM.to_string()).chain(arguments);
-    let (cli, _) = match parse_cli_from(arguments) {
+    let (cli, name) = match parse_cli_from(arguments) {
         Ok(parsed) => parsed,
         Err(error) => {
             let is_stderr = error.use_stderr();
@@ -88,10 +142,52 @@ fn run_embedded(arguments: Vec<String>) -> EmbeddedCommandResult {
     ) {
         return command_error(ExitStatus::PolicyRefusal, SERVER_REFUSAL);
     }
-    match Ctx::new(globals).and_then(|context| execute(&context, command)) {
+    let logs = ports.capture_logs.then(logging::LogBuffer::default);
+    let _log_guard = logs.as_ref().map(|logs| {
+        let guard = logging::capture_logs(globals.verbose, logs);
+        tracing::info!(target: LOG_TARGET, command = name.as_str(), "{}", COMMAND_STARTED);
+        guard
+    });
+    let previous_stdin = STDIN_OVERRIDE.with(|cell| cell.replace(ports.stdin));
+    let _stdin_restore = StdinRestore {
+        previous: previous_stdin,
+    };
+    let injected = ports.runner.clone();
+    let context = Ctx::new(globals).map(|mut ctx| {
+        if let Some(cwd) = ports.cwd {
+            ctx.cwd = cwd;
+        }
+        if let Some(home) = ports.home {
+            ctx.home = Some(home);
+        }
+        if let Some(skill_root) = ports.skill_root {
+            ctx.explicit_skill_root = Some(skill_root.clone());
+            ctx.skill_root = Some(skill_root);
+        }
+        if let Some(clock) = ports.clock {
+            ctx.clock = clock;
+        }
+        if let Some(git) = ports.git {
+            ctx.git = git;
+        }
+        if let Some(runner) = ports.runner {
+            ctx.runner = runner;
+        }
+        ctx
+    });
+    let work = || context.and_then(|ctx| execute(&ctx, command));
+    let outcome = match injected {
+        Some(runner) => aidp_integrations::gh::with_runner(runner, work),
+        None => work(),
+    };
+    let mut result = match outcome {
         Ok(output) => finish_embedded(output),
         Err(error) => command_error(exit::classify(&error), &format!("{error:?}")),
+    };
+    if let Some(logs) = logs {
+        result.stderr.insert_str(0, &logs.text());
     }
+    result
 }
 
 fn finish_embedded(output: CommandOutput) -> EmbeddedCommandResult {

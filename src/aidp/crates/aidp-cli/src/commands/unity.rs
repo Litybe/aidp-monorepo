@@ -52,7 +52,7 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             request.editor = editor;
             request.open_if_closed = !no_open;
             request.timeout_seconds = timeout;
-            let report = ensure_ready(&request)?;
+            let report = ensure_ready(&*ctx.runner, &request)?;
             Ok(verdict(serde_json::to_string(&report)?, report.ok))
         }
         UnityOp::Health { project } => json(&inspect_health(&ctx.absolute(&project))?),
@@ -189,7 +189,7 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             request.target_ref = Some(target_ref);
             request.base_branch = base;
             request.refresh_timeout_seconds = refresh_timeout;
-            let report = sync_project(&request)?;
+            let report = sync_project(&*ctx.runner, &request)?;
             Ok(verdict(serde_json::to_string(&report)?, report.passed))
         }
         UnityOp::Restore {
@@ -200,7 +200,7 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             let mut request = UnitySyncRequest::new(ctx.absolute(&project), UnitySyncMode::Restore);
             request.base_branch = base;
             request.refresh_timeout_seconds = refresh_timeout;
-            let report = sync_project(&request)?;
+            let report = sync_project(&*ctx.runner, &request)?;
             Ok(verdict(serde_json::to_string(&report)?, report.passed))
         }
         UnityOp::Cow { op } => run_cow(ctx, op),

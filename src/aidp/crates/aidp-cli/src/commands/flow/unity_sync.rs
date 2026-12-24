@@ -19,6 +19,6 @@ pub(super) fn unity_sync(
     request.target_ref = Some(target);
     request.base_branch = base;
     request.refresh_timeout_seconds = refresh_timeout;
-    let report = sync_project(&request)?;
+    let report = sync_project(&*ctx.runner, &request)?;
     Ok(CommandOutput::text(serde_json::to_string(&report)?))
 }

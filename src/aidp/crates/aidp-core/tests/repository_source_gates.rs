@@ -8,6 +8,7 @@
 //! - ureq: outbound HTTP never goes through a ureq free function
 //! - provider isolation: the gateway reaches the Claude provider crate only from an allowlist
 //! - agents leaf: `aidp-agents` depends on no other workspace crate but the leaves `aidp-api-types` and `aidp-util`
+//! - test process: no test starts a program, real or fake; it mocks the port instead
 //! - http routes: `http.rs` gains no route, a new one goes in the module of its domain
 
 use regex::Regex;
@@ -38,19 +39,16 @@ const RULE_PROVIDER_LITERALS: &str = "provider-literals";
 const RULE_AGENTS_LEAF: &str = "agents-leaf";
 const RULE_HTTP_ROUTES: &str = "http-routes";
 const RULE_PROCESS_LAUNCH: &str = "process-launch";
+const RULE_TEST_PROCESS: &str = "test-process";
 
 const PROCESS_LAUNCH_CALL: &str = "Command::new(";
 /// Sources that build a process themselves; the others go through `bounded_process`, `tool_client` or
 /// `process_runner`. This list only shrinks.
 const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
-    "crates/aidp-cli/src/commands/memory_hook.rs",
-    "crates/aidp-cli/src/commands/shared.rs",
     "crates/aidp-core/src/process_runner.rs",
     "crates/aidp-gateway/src/health.rs",
     "crates/aidp-gateway/src/hermes_cron.rs",
-    "crates/aidp-gateway/src/model_update.rs",
     "crates/aidp-gateway/src/update_source.rs",
-    "crates/aidp-integrations/src/gh.rs",
     "crates/aidp-provider-antigravity/src/antigravity_usage.rs",
     "crates/aidp-provider-claude/src/claude_runner.rs",
     "crates/aidp-provider-hermes/src/hermes_catalog.rs",
@@ -58,8 +56,25 @@ const PROCESS_LAUNCH_ALLOWLIST: &[&str] = &[
     "crates/aidp-provider-stdio/src/streams.rs",
     "crates/aidp-unity/src/batch.rs",
     "crates/aidp-unity/src/focus.rs",
-    "crates/aidp-unity/src/ready.rs",
     "crates/aidp-unity/src/status.rs",
+];
+
+/// What a test would start a program with: the process API, the runners of the real system and the
+/// built executables.
+const TEST_PROCESS_FRAGMENTS: &[&str] = &[
+    "Command::new(",
+    "OsProcessRunner",
+    "GitCli",
+    "CARGO_BIN_EXE_",
+    "cargo_bin",
+];
+/// Tests that name a fragment and start nothing: this file, the refusal of the system runner when
+/// offline, the command a provider hands over, and a `clap` parser.
+const TEST_PROCESS_ALLOWLIST: &[&str] = &[
+    "crates/aidp-core/tests/repository_source_gates.rs",
+    "crates/aidp-core/tests/unit/offline_tests.rs",
+    "crates/aidp-gateway/src/tests/units/remote_sessions_tests.rs",
+    "crates/aidp-cli/tests/unit/choices_tests.rs",
 ];
 
 const HTTP_ROUTER: &str = "crates/aidp-gateway/src/http.rs";
@@ -73,7 +88,14 @@ const AGENTS_LEAF_ALLOWED: &[&str] = &["aidp-api-types", "aidp-util"];
 /// Sources that read the Studio checkout on purpose: the generated TypeScript bindings test.
 const BOUNDARY_ALLOWLIST: &[&str] = &["crates/aidp-api-types/tests/unit/ts_bindings_tests.rs"];
 
-const PROVIDER_FENCED_DIRS: &[&str] = &["crates/aidp-gateway/src", "crates/aidp-cli/src"];
+const PROVIDER_FENCED_DIRS: &[&str] = &[
+    "crates/aidp-gateway/src",
+    "crates/aidp-gateway-base/src",
+    "crates/aidp-gateway-sessions/src",
+    "crates/aidp-gateway-runs/src",
+    "crates/aidp-gateway-flows/src",
+    "crates/aidp-cli/src",
+];
 const PROVIDER_CRATES: &[&str] = &[
     "aidp_provider_claude",
     "aidp_provider_gemini",
@@ -107,7 +129,8 @@ const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
     "crates/aidp-flows/src/models/constants/ai_reviewer.rs",
 ];
 /// The only source allowed to name a provider crate: the registry that launches them.
-const PROVIDER_CRATE_ALLOWLIST: &[&str] = &["crates/aidp-gateway/src/builtin_providers.rs"];
+const PROVIDER_CRATE_ALLOWLIST: &[&str] =
+    &["crates/aidp-gateway-sessions/src/builtin_providers.rs"];
 
 /// Top-level entries of the skill and of the e2e suite: they are never read from here.
 const FOREIGN_ENTRIES: &[&str] = &[
@@ -137,7 +160,7 @@ const FORBIDDEN_PANIC_NET_FRAGMENTS: &[&str] = &[
 const TEST_HARNESS_CRATE_DIR: &str = "aidp-testkit";
 /// The single production file allowed to catch a panic: the gateway's resident-loop
 /// supervisor, which counts and logs every panic instead of hiding it.
-const RESIDENT_LOOP_SUPERVISOR: &str = "aidp-gateway/src/threads.rs";
+const RESIDENT_LOOP_SUPERVISOR: &str = "aidp-gateway-base/src/threads.rs";
 
 /// Marker line after which a file's own test module begins.
 const TEST_MODULE_MARKER: &str = "#[cfg(test)]";
@@ -582,6 +605,56 @@ fn process_launch_rule(sources: &[SourceFile], allowed: &[&str]) -> Vec<String> 
         .collect()
 }
 
+/// The part of `content` from the file's own test module on.
+fn test_slice(content: &str) -> &str {
+    &content[production_slice(content).len()..]
+}
+
+/// No test, nor the test toolkit, starts a program: neither a real one nor a fake one.
+fn test_process_rule(sources: &[SourceFile]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|source| under(source, CRATES_DIR))
+        .filter(|source| {
+            !TEST_PROCESS_ALLOWLIST
+                .iter()
+                .any(|allowed| source.relative == Path::new(allowed))
+        })
+        .flat_map(|source| {
+            let in_toolkit = under(source, "crates/aidp-testkit");
+            let tested = if is_production_source(source) && !in_toolkit {
+                test_slice(&source.content)
+            } else {
+                source.content.as_str()
+            };
+            let first_line = source.content[..source.content.len() - tested.len()]
+                .matches('\n')
+                .count()
+                + 1;
+            tested
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| !line.trim_start().starts_with("//"))
+                .filter(|(_, line)| {
+                    TEST_PROCESS_FRAGMENTS
+                        .iter()
+                        .any(|fragment| line.contains(fragment))
+                })
+                .map(move |(index, _)| {
+                    violation_line(
+                        RULE_TEST_PROCESS,
+                        format!(
+                            "{}:{}: mock the port instead of starting a program",
+                            source.relative.display(),
+                            first_line + index
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 #[test]
 fn repository_sources_respect_every_gate() {
     let root = workspace_root();
@@ -603,6 +676,7 @@ fn repository_sources_respect_every_gate() {
     ));
     violations.extend(http_routes_rule(&sources, HTTP_ROUTER_ROUTES));
     violations.extend(process_launch_rule(&sources, PROCESS_LAUNCH_ALLOWLIST));
+    violations.extend(test_process_rule(&sources));
     assert!(
         violations.is_empty(),
         "repository source gates failed:\n{}",
@@ -636,7 +710,7 @@ fn panic_net_rule_reports_a_forbidden_fragment_and_keeps_exemptions() {
     let integration = fake("crates/x/tests/a.rs", forbidden);
     let unit = fake("crates/x/src/tests/units/a.rs", forbidden);
     let harness = fake("crates/aidp-testkit/src/lib.rs", forbidden);
-    let supervisor = fake("crates/aidp-gateway/src/threads.rs", forbidden);
+    let supervisor = fake("crates/aidp-gateway-base/src/threads.rs", forbidden);
     let found = panic_net_rule(&[production, integration, unit, harness, supervisor]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
@@ -718,6 +792,10 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
     );
     let session_layer = fake("crates/aidp-gateway/src/sessions.rs", &import);
     let gemini_session_layer = fake("crates/aidp-gateway/src/launcher.rs", &gemini_import);
+    let base_layer = fake("crates/aidp-gateway-base/src/bus.rs", &import);
+    let moved_session_layer = fake("crates/aidp-gateway-sessions/src/sessions.rs", &import);
+    let moved_run_layer = fake("crates/aidp-gateway-runs/src/launcher.rs", &import);
+    let moved_flow_layer = fake("crates/aidp-gateway-flows/src/prs.rs", &import);
     let cli_command = fake("crates/aidp-cli/src/commands/memory_hook.rs", &import);
     let gemini_cli_command = fake("crates/aidp-cli/src/commands/agents.rs", &gemini_import);
     let integration_test = fake("crates/aidp-gateway/tests/mcp_providers.rs", &import);
@@ -725,6 +803,10 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
         registry,
         session_layer,
         gemini_session_layer,
+        base_layer,
+        moved_session_layer,
+        moved_run_layer,
+        moved_flow_layer,
         cli_command,
         gemini_cli_command,
         integration_test,
@@ -734,6 +816,10 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
         vec![
             "[provider-isolation] crates/aidp-gateway/src/sessions.rs".to_string(),
             "[provider-isolation] crates/aidp-gateway/src/launcher.rs".to_string(),
+            "[provider-isolation] crates/aidp-gateway-base/src/bus.rs".to_string(),
+            "[provider-isolation] crates/aidp-gateway-sessions/src/sessions.rs".to_string(),
+            "[provider-isolation] crates/aidp-gateway-runs/src/launcher.rs".to_string(),
+            "[provider-isolation] crates/aidp-gateway-flows/src/prs.rs".to_string(),
             "[provider-isolation] crates/aidp-cli/src/commands/memory_hook.rs".to_string(),
             "[provider-isolation] crates/aidp-cli/src/commands/agents.rs".to_string()
         ]
@@ -787,6 +873,26 @@ fn process_launch_rule_reports_a_new_launcher_and_a_stale_exception() {
     assert!(process_launch_rule(&sources, &[known]).is_empty());
     assert_eq!(process_launch_rule(&sources, &[]).len(), 1);
     assert_eq!(process_launch_rule(&sources[1..], &[known]).len(), 1);
+}
+
+#[test]
+fn test_process_rule_reports_a_launch_in_tests_only() {
+    let launch = "fn a() {}\nfn b() { Command::new(PROGRAM); }\n";
+    let sources = [
+        fake("crates/x/tests/a.rs", launch),
+        fake("crates/x/src/tests/units/b.rs", launch),
+        fake("crates/aidp-testkit/src/c.rs", launch),
+        fake(
+            "crates/x/src/d.rs",
+            &format!("{TEST_MODULE_MARKER}\n{launch}"),
+        ),
+        fake("crates/x/src/e.rs", launch),
+        fake("crates/x/tests/f.rs", "/// `Command::new(PROGRAM)`\n"),
+    ];
+    let found = test_process_rule(&sources);
+    assert_eq!(found.len(), 4, "{found:?}");
+    assert!(found[0].contains(":2:"), "{found:?}");
+    assert!(found[3].contains(":3:"), "{found:?}");
 }
 
 #[test]

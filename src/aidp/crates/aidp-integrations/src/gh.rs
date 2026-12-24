@@ -16,12 +16,14 @@ use crate::models::raw_thread_comment::RawThreadComment;
 use crate::models::raw_thread_node::RawThreadNode;
 use crate::models::review_thread::ReviewThread;
 use crate::models::thread_comment::ThreadComment;
+use aidp_core::models::process::ProcessSpec;
+use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::Arc;
 use tempfile::NamedTempFile;
 
 const VIEWER_LOGIN_POINTER: &str = "/data/viewer/login";
@@ -31,6 +33,44 @@ thread_local! {
     /// Directory every `git`/`gh` command built in this module runs in, while
     /// an `in_dir` call is active on this thread. `None` means the process cwd.
     static WORKING_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    /// Optional process runner override scoped to the calling thread.
+    static TEST_RUNNER: RefCell<Option<Arc<dyn ProcessRunner>>> = const { RefCell::new(None) };
+}
+
+struct RunnerRestore {
+    previous: Option<Arc<dyn ProcessRunner>>,
+}
+
+impl Drop for RunnerRestore {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        TEST_RUNNER.with(|cell| *cell.borrow_mut() = previous);
+    }
+}
+
+/// Runs `work` with every `git`/`gh` invocation in this module routed through `runner`.
+/// Scoped to the calling thread; the previous runner is restored afterwards, even on panic.
+pub fn with_runner<R>(runner: Arc<dyn ProcessRunner>, work: impl FnOnce() -> R) -> R {
+    let previous = TEST_RUNNER.with(|cell| cell.replace(Some(runner)));
+    let _restore = RunnerRestore { previous };
+    work()
+}
+
+pub use aidp_core::host_runner::{install as install_runner, RunnerGuard as GhRunnerGuard};
+
+/// The runner of the active [`with_runner`] on this thread, else the installed one.
+pub fn injected_runner() -> Option<Arc<dyn ProcessRunner>> {
+    TEST_RUNNER
+        .with(|cell| cell.borrow().clone())
+        .or_else(aidp_core::host_runner::installed)
+}
+
+/// Refuses GitHub when offline; an installed runner never reaches it.
+fn ensure_reachable() -> anyhow::Result<()> {
+    if aidp_core::host_runner::installed().is_none() {
+        aidp_core::offline::ensure_online()?;
+    }
+    Ok(())
 }
 
 /// Puts the previous working-directory override back when dropped, so
@@ -55,15 +95,6 @@ pub fn in_dir<R>(dir: &Path, work: impl FnOnce() -> R) -> R {
     work()
 }
 
-/// Points `command` at the directory set by the active `in_dir`, if any.
-fn apply_working_dir(command: &mut Command) {
-    WORKING_DIR.with(|cell| {
-        if let Some(dir) = cell.borrow().as_ref() {
-            command.current_dir(dir);
-        }
-    });
-}
-
 /// The `programs.*` setting for `logical`, used as is when absolute, else resolved on `PATH`.
 fn resolve_configured(logical: &str) -> Option<PathBuf> {
     let configured = aidp_core::program::configured_now(logical);
@@ -73,35 +104,50 @@ fn resolve_configured(logical: &str) -> Option<PathBuf> {
     crate::resolve_program(&configured)
 }
 
-/// A `Command` for `gh`, resolved via [`crate::resolve_program`] and scoped to
-/// the active [`in_dir`] override. Every `gh` spawn in this module goes
-/// through this, so none of them can fall back to a shell.
-fn gh_command() -> anyhow::Result<Command> {
-    aidp_core::offline::ensure_online()?;
-    let program = resolve_configured(GH_PROGRAM).ok_or_else(|| anyhow::anyhow!(GH_NOT_FOUND))?;
-    let mut command = Command::new(program);
-    apply_working_dir(&mut command);
-    Ok(command)
+fn resolve_program_for_run(logical: &str, not_found: &str) -> anyhow::Result<String> {
+    if injected_runner().is_some() {
+        return Ok(aidp_core::program::configured_now(logical));
+    }
+    resolve_configured(logical)
+        .map(|path| path.to_string_lossy().into_owned())
+        .ok_or_else(|| anyhow::anyhow!("{not_found}"))
 }
 
-/// A `Command` for `git`, resolved via [`crate::resolve_program`] and scoped
-/// to the active [`in_dir`] override.
-fn git_command() -> anyhow::Result<Command> {
-    let program = resolve_configured(GIT_PROGRAM).ok_or_else(|| anyhow::anyhow!(GIT_NOT_FOUND))?;
-    let mut command = Command::new(program);
-    apply_working_dir(&mut command);
-    Ok(command)
+fn run_process(program: String, args: Vec<String>) -> std::io::Result<std::process::Output> {
+    let cwd = WORKING_DIR.with(|cell| cell.borrow().clone());
+    let spec = ProcessSpec {
+        program,
+        args,
+        cwd,
+        piped_stdout: true,
+        piped_stderr: true,
+        ..ProcessSpec::default()
+    };
+    let Some(runner) = injected_runner() else {
+        return OsProcessRunner.output(&spec);
+    };
+    let not_found = if aidp_core::offline::is_gh_program(&spec.program) {
+        GH_NOT_FOUND
+    } else {
+        GIT_NOT_FOUND
+    };
+    runner.output(&spec).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => std::io::Error::new(error.kind(), not_found),
+        _ => error,
+    })
 }
 
 // ----------------------------------------------------------------- shell ----
 
 pub(crate) fn gh(args: &[&str], repo: Option<&str>) -> anyhow::Result<String> {
-    let mut c = gh_command()?;
-    c.args(args);
+    ensure_reachable()?;
+    let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
+    let mut full_args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     if let Some(r) = repo {
-        c.args(["--repo", r]);
+        full_args.push("--repo".to_string());
+        full_args.push(r.to_string());
     }
-    let out = c.output().map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?;
+    let out = run_process(program, full_args).map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?;
     if !out.status.success() {
         anyhow::bail!(
             "gh {}: {}",
@@ -177,22 +223,30 @@ fn pr_create_on(
     };
 
     let result = (|| -> anyhow::Result<String> {
-        let mut c = gh_command()?;
-        c.args(["pr", "create", "--title", title]);
+        ensure_reachable()?;
+        let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
+        let mut args = vec![
+            "pr".to_string(),
+            "create".to_string(),
+            "--title".to_string(),
+            title.to_string(),
+        ];
         if let Some(p) = &tmp_path {
-            c.arg("--body-file");
-            c.arg(p.as_os_str());
+            args.push("--body-file".to_string());
+            args.push(p.to_string_lossy().into_owned());
         }
         if let Some(b) = base {
-            c.args(["--base", b]);
+            args.push("--base".to_string());
+            args.push(b.to_string());
         }
         if let Some(branch) = head {
-            c.args([flow::HEAD_FLAG, branch]);
+            args.push(flow::HEAD_FLAG.to_string());
+            args.push(branch.to_string());
         }
         if draft {
-            c.arg("--draft");
+            args.push("--draft".to_string());
         }
-        let out = c.output().map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?;
+        let out = run_process(program, args).map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?;
         if !out.status.success() {
             anyhow::bail!("gh pr create: {}", String::from_utf8_lossy(&out.stderr));
         }
@@ -221,11 +275,16 @@ pub fn repo_slug(repo: Option<&str>) -> Option<String> {
 }
 
 pub fn current_branch() -> Option<String> {
-    let mut command = git_command().ok()?;
-    let out = command
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-        .ok()?;
+    let program = resolve_program_for_run(GIT_PROGRAM, GIT_NOT_FOUND).ok()?;
+    let out = run_process(
+        program,
+        vec![
+            "rev-parse".to_string(),
+            "--abbrev-ref".to_string(),
+            "HEAD".to_string(),
+        ],
+    )
+    .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -495,8 +554,9 @@ fn thread_comment(raw: RawThreadComment, viewer: &str) -> ThreadComment {
 
 /// Runs `gh` with `args` and returns its stdout, failing with `label` and stderr.
 pub(crate) fn gh_stdout(label: &str, args: &[&str]) -> anyhow::Result<String> {
-    let mut command = gh_command()?;
-    let out = command.args(args).output()?;
+    ensure_reachable()?;
+    let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
+    let out = run_process(program, args.iter().map(|s| (*s).to_string()).collect())?;
     if !out.status.success() {
         anyhow::bail!("{label}: {}", String::from_utf8_lossy(&out.stderr));
     }
