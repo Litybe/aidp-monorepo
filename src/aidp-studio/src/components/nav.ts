@@ -54,7 +54,7 @@ export const SIDEBAR_PRIMARY_ITEMS = NAV_ITEMS.filter((item) => item.to === '/' 
 export const SIDEBAR_MORE_ITEMS = NAV_ITEMS.filter((item) => !SIDEBAR_PRIMARY_ITEMS.includes(item))
 
 /** The three routes + « Plus… » of the phone tab bar (4 entries); the rest sits behind « Plus… ». */
-export const TAB_ITEMS = NAV_ITEMS.filter((item) => ['/', '/sessions', '/inbox'].includes(item.to))
+export const TAB_ITEMS = NAV_ITEMS.filter((item) => ['/', '/board', '/sessions'].includes(item.to))
 export const MORE_ITEMS = NAV_ITEMS.filter((item) => !TAB_ITEMS.includes(item))
 
 /** Title of the page at `pathname`, for the top bar and the document title. */

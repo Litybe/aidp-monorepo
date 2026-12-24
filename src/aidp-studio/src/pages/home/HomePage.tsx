@@ -3,8 +3,8 @@ import { memo, useMemo } from 'react'
 import { apiPost } from '../../api/http'
 import { routes, useApiAction } from '../../api/actions'
 import { useInbox, useTicketCostMap, useTickets, type TicketCosts } from '../../api/f1queries'
-import { useDispatcherBudget, useDispatcherPaused, useLastRateLimit, useSubscriptionQuotas } from '../../api/queries'
-import type { DispatcherBudget, FlowDecision, InboxEntry, Ticket } from '../../api/types'
+import { useDispatcherPaused } from '../../api/queries'
+import type { FlowDecision, InboxEntry, Ticket } from '../../api/types'
 import type { UnityStatus } from '../../api/types/unity'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { Async } from '../../components/Async'
@@ -14,9 +14,7 @@ import { BUTTON, TOUCH_LINK } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { formatDateTime, formatUsd } from '../../lib/format'
-import { computeGauge, gaugeInputs, gaugeLevel, resetLabel, RESET_PASSED, type GaugeInput, type GaugeLevel } from '../../lib/gauge'
-import { resetIn } from '../../lib/quotas'
-import { useTicker } from '../../realtime/context'
+import { useQuotaWindows } from '../../lib/useQuotaWindows'
 import { blockedReason, displayTitle, ticketNumber } from '../board/columns'
 import { costLabel, ElapsedLabel } from '../board/TicketCard'
 import { groupInbox, inboxTotal } from '../inbox/groups'
@@ -24,13 +22,12 @@ import { keyOf, QuestionItem } from '../inbox/items'
 import { useGateDecision } from '../inbox/useGateDecision'
 import { ticketLabel, useUnityStatus } from '../unity/queries'
 import { summarize } from './summary'
-import { QuotaBar, quotaTextClass } from '../../components/QuotaBar'
+import { QuotaMeter } from '../../components/QuotaMeter'
 import { Skeleton } from '../../components/ui/Skeleton'
 
 const NO_TICKETS: never[] = []
 const NO_ENTRIES: never[] = []
 const ALL_COSTS = (costs: TicketCosts) => costs
-const selectBudget = (budget: DispatcherBudget) => budget
 /** Inbox rows shown on the home page before « Voir l'inbox ». */
 export const HOME_INBOX_MAX = 5
 const QUEUE_MAX = 8
@@ -125,37 +122,8 @@ function OtherRow({ entry }: { entry: InboxEntry }) {
   )
 }
 
-function QuotaMeter({ provider, label, percent, level, sub }: { provider: string; label: string; percent: number | null; level: GaugeLevel; sub: string }) {
-  return (
-    <div className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 py-1.5">
-      <span className="text-[12.5px] text-ink">{label}</span>
-      <span className={`text-right font-mono text-xs tabular-nums ${quotaTextClass(level)}`}>
-        {percent === null ? '—' : `${percent} % utilisé`}
-        {level === 'danger' ? ' · attention' : ''}
-      </span>
-      <span className="col-span-2">
-        <QuotaBar provider={provider} percent={percent} level={level} label={label} />
-      </span>
-      <span className="col-span-2 text-[11.5px] text-ink-faint">{sub}</span>
-    </div>
-  )
-}
-
-function ClaudeQuotaRow({ label, utilization, resetsAtMs, level }: { label: string } & GaugeInput) {
-  const reset = useTicker((nowMs) => resetLabel(resetsAtMs, nowMs))
-  const model = computeGauge({ utilization, resetsAtMs, level }, reset === RESET_PASSED)
-  return <QuotaMeter provider="claude" label={label} percent={model.percent} level={model.level} sub={reset} />
-}
-
 const QuotasSection = memo(function QuotasSection() {
-  const budget = useDispatcherBudget(selectBudget)
-  const needsHistory = budget.isSuccess && budget.data.live === null
-  const history = useLastRateLimit(needsHistory)
-  const inputs = gaugeInputs(budget.data, needsHistory ? history.data : null)
-  const quotas = useSubscriptionQuotas()
-  const nowMs = useTicker((now) => Math.floor(now / 60_000) * 60_000)
-  const others = (quotas.data ?? []).filter((q) => q.subscription !== 'claude')
-
+  const windows = useQuotaWindows()
   return (
     <section aria-label="Quotas" className="flex flex-col gap-1">
       <SectionHeader
@@ -166,25 +134,9 @@ const QuotasSection = memo(function QuotasSection() {
           </Link>
         }
       />
-      <ClaudeQuotaRow label="Claude · 5 h" {...inputs.fiveHour} />
-      <ClaudeQuotaRow label="Claude · 7 j" {...inputs.sevenDay} />
-      {others.map((quota) => {
-        const name = quota.subscription === 'antigravity' ? 'Antigravity' : quota.subscription
-        const rows = [
-          { suffix: '5 h', win: quota.fiveHour },
-          { suffix: '7 j', win: quota.weekly },
-        ].filter((r): r is { suffix: string; win: NonNullable<typeof quota.fiveHour> } => r.win !== null)
-        return rows.map(({ suffix, win }) => (
-          <QuotaMeter
-            key={`${quota.subscription}-${suffix}`}
-            provider={quota.subscription}
-            label={`${name} · ${suffix}`}
-            percent={win.usedPercent}
-            level={gaugeLevel(win.level)}
-            sub={resetIn(win.resetsAt, nowMs)}
-          />
-        ))
-      })}
+      {windows.map((window) => (
+        <QuotaMeter key={window.label} {...window} />
+      ))}
     </section>
   )
 })

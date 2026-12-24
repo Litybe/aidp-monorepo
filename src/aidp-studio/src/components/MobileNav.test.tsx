@@ -47,11 +47,14 @@ describe('navigation by width', () => {
     simulateWidth(true)
     await renderApp()
     const nav = screen.getByRole('navigation', { name: 'Navigation' })
-    for (const name of ['Accueil', 'Sessions', 'Inbox', 'Plus…']) {
+    for (const name of ['Accueil', 'Board', 'Sessions', 'Plus…']) {
       expect(nav).toHaveTextContent(name)
     }
     expect(nav).not.toHaveTextContent('Réglages')
     expect(nav).not.toHaveTextContent('Budget')
+    expect(nav).not.toHaveTextContent('Inbox')
+    fireEvent.click(screen.getByRole('button', { name: 'Plus…' }))
+    expect(screen.getByRole('link', { name: 'Inbox' })).toBeInTheDocument()
   })
 
   it('keeps the side navigation on a desktop', async () => {
