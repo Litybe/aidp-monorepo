@@ -35,6 +35,7 @@ pub mod client;
 pub mod cron;
 pub mod crypto;
 pub mod daemon_lock;
+pub mod dictation;
 pub mod dispatcher;
 pub mod doctor;
 pub mod github_rate_limit;
