@@ -39,7 +39,7 @@ const ERRORS: Record<string, string> = {
   'no-speech': 'Aucune voix détectée.',
 }
 
-/** Dictation through Gemini when the daemon holds a key, else the browser recognizer (fr-FR); Android keeps its native one. Final text goes to `onFinal`, never sent. `supported` is false without the API or a secure context. */
+/** Dictation through Gemini when the daemon holds a key, else through the phone's or the browser's recognizer (fr-FR). Final text goes to `onFinal`, never sent. `supported` is false without the API or a secure context. */
 export function useDictation(onFinal: (text: string) => void) {
   const supported = native() !== null || ctor() !== null
   const [recording, setRecording] = useState(false)
@@ -105,32 +105,35 @@ export function useDictation(onFinal: (text: string) => void) {
       setError(`Dictée : ${e instanceof Error ? e.message : String(e)}`)
     }
   }, [])
-  const toggle = useCallback(() => {
+  const startNative = useCallback((bridge: NativeSpeech) => {
+    const w = window as unknown as SpeechWindow
+    w.__aidpSpeech = (event) => {
+      if (event.type === 'partial') setInterim(event.text)
+      else if (event.type === 'final') {
+        const text = event.text.trim()
+        if (text) callback.current(text)
+        setInterim('')
+      } else if (event.type === 'error') setError(ERRORS[String(event.code)] ?? `Dictée : ${event.message}`)
+      else {
+        delete w.__aidpSpeech
+        nativeOn.current = false
+        setRecording(false)
+        setInterim('')
+      }
+    }
+    nativeOn.current = true
+    setError(null)
+    setRecording(true)
+    bridge.start('fr-FR')
+  }, [])
+  const startFallback = useCallback(() => {
     const bridge = native()
-    if (bridge) {
-      if (nativeOn.current) {
-        bridge.stop()
-        return
-      }
-      const w = window as unknown as SpeechWindow
-      w.__aidpSpeech = (event) => {
-        if (event.type === 'partial') setInterim(event.text)
-        else if (event.type === 'final') {
-          const text = event.text.trim()
-          if (text) callback.current(text)
-          setInterim('')
-        } else if (event.type === 'error') setError(ERRORS[String(event.code)] ?? `Dictée : ${event.message}`)
-        else {
-          delete w.__aidpSpeech
-          nativeOn.current = false
-          setRecording(false)
-          setInterim('')
-        }
-      }
-      nativeOn.current = true
-      setError(null)
-      setRecording(true)
-      bridge.start('fr-FR')
+    if (bridge) startNative(bridge)
+    else startBrowser()
+  }, [startBrowser, startNative])
+  const toggle = useCallback(() => {
+    if (nativeOn.current) {
+      native()?.stop()
       return
     }
     if (recognition.current) {
@@ -143,7 +146,7 @@ export function useDictation(onFinal: (text: string) => void) {
     }
     setError(null)
     if (!navigator.mediaDevices) {
-      startBrowser()
+      startFallback()
       return
     }
     setInterim('Connexion…')
@@ -158,8 +161,8 @@ export function useDictation(onFinal: (text: string) => void) {
       onUnavailable: (reason) => {
         live.current = null
         setInterim('')
-        startBrowser()
-        if (reason) setError(`Gemini indisponible (${reason}) : dictée du navigateur.`)
+        startFallback()
+        if (reason) setError(`Gemini indisponible (${reason}) : dictée de secours.`)
       },
       onEnd: () => {
         live.current = null
@@ -167,7 +170,7 @@ export function useDictation(onFinal: (text: string) => void) {
         setInterim('')
       },
     })
-  }, [startBrowser])
+  }, [startFallback])
   return { supported, recording, interim, error, toggle }
 }
 
