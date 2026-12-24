@@ -185,8 +185,10 @@ pub fn state_dir_path(vault_root: &Path) -> anyhow::Result<(PathBuf, bool)> {
             Some((database, dir))
         })
         .collect();
-    if let [(_, dir)] = bound.as_slice() {
-        return Ok((dir.clone(), true));
+    if let Some((_, dir)) = bound.first() {
+        if bound.iter().all(|(_, other)| other == dir) {
+            return Ok((dir.clone(), true));
+        }
     }
     let vault = aidp_state::vault_binding::normalize(vault_root);
     let owner = bound

@@ -1,6 +1,7 @@
 //! Daemon status, events, inbox, preferences, MCP servers and Hermes jobs.
 
 use super::*;
+use crate::models::constants::dictation::{DICTATION_SEGMENT, NOT_CONFIGURED, SESSION_SEGMENT};
 
 pub(super) const QUERY_SINCE: &str = "since";
 /// `stream` value of an overflow event raised by `GET /api/events`.
@@ -101,6 +102,25 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok(ok())
             },
         ),
+        (Method::Post, [DICTATION_SEGMENT, SESSION_SEGMENT]) => {
+            let Some(home) = aidp_util::paths::home_dir() else {
+                return Ok(err(STATUS_NOT_FOUND, NOT_CONFIGURED));
+            };
+            let projects: Vec<String> = app
+                .projects
+                .list()
+                .into_iter()
+                .map(|project| project.name)
+                .collect();
+            match crate::dictation::open_session(
+                &home.join(aidp_util::names::AIDP_DIR),
+                &projects,
+                &crate::dictation::mint_token,
+            ) {
+                Ok(session) => Reply::Json(STATUS_OK, serde_json::to_value(session)?),
+                Err((status, message)) => err(status.status(), message),
+            }
+        }
         (Method::Get, ["gateway", "status"]) => Reply::Json(STATUS_OK, status_json(app)),
 
         (Method::Get, ["health"]) => Reply::Json(STATUS_OK, liveness_payload(app)),
@@ -312,7 +332,7 @@ pub(super) fn diagnostics_payload(app: &App) -> Value {
     if config_error.is_some() {
         v["ok"] = json!(false);
     }
-    let documents = crate::store::unreadable_documents(&app.state_dir);
+    let documents = crate::unreadable_documents::unreadable_documents(&app.state_dir);
     if !documents.is_empty() {
         v["ok"] = json!(false);
     }

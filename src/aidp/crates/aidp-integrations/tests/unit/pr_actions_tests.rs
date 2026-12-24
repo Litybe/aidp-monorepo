@@ -1,11 +1,10 @@
 use super::*;
+use crate::gh::{install_runner, GhRunnerGuard};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::DomainError;
 use serde_json::json;
-use std::ffi::OsString;
-use std::fs;
-use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
-use tempfile::TempDir;
+use std::process::{ExitStatus, Output};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const VIEW_DRAFT: &str = include_str!("../../src/tests/units/fixtures/pr_actions_view.json");
 const REPO_ALLOWS_SQUASH: &str =
@@ -15,9 +14,6 @@ const GRAPHQL_OPEN: &str =
     include_str!("../../src/tests/units/fixtures/pr/graphql_open_pending.json");
 const RULES_NONE: &str = include_str!("../../src/tests/units/fixtures/pr/rules_none.json");
 
-const FAKE_DIR_VAR: &str = "FAKE_GH_DIR";
-const PATH_VAR: &str = "PATH";
-const CALLS_LOG: &str = "calls.log";
 const REPO: &str = "o/r";
 const PR_NUMBER: u64 = 123;
 const HEAD_SHA: &str = "abc123";
@@ -42,41 +38,13 @@ const REBASE_FLAG: &str = "--rebase";
 const UPDATE_CONFLICT_ERROR: &str =
     "GraphQL: merge conflict between base and head (updatePullRequestBranch)";
 
-#[cfg(windows)]
-const SCRIPT_NAME: &str = "gh.cmd";
-#[cfg(not(windows))]
-const SCRIPT_NAME: &str = "gh";
+const NO_RULE_STDERR: &str = "no rule matches";
+const NO_RULE_CODE: i32 = 99;
+const NO_SPAWN: &str = "the gh fake only answers `output`";
 
-#[cfg(windows)]
-const SCRIPT: &str = "@echo off\r\n\
-echo %* >>\"%FAKE_GH_DIR%\\calls.log\"\r\n\
-echo %* >\"%FAKE_GH_DIR%\\last.args\"\r\n\
-for %%R in (\"%FAKE_GH_DIR%\\rule_*.match\") do findstr /L /G:\"%%~fR\" \"%FAKE_GH_DIR%\\last.args\" >nul && set \"HIT=%%~dpnR\" && goto :found\r\n\
-echo no rule matches 1>&2\r\n\
-exit /b 99\r\n\
-:found\r\n\
-if exist \"%HIT%.out\" type \"%HIT%.out\"\r\n\
-if exist \"%HIT%.err\" type \"%HIT%.err\" 1>&2\r\n\
-set /p CODE=<\"%HIT%.code\"\r\n\
-exit /b %CODE%\r\n";
+static RUNNER_LOCK: Mutex<()> = Mutex::new(());
 
-#[cfg(not(windows))]
-const SCRIPT: &str = "#!/bin/sh\n\
-echo \"$*\" >> \"$FAKE_GH_DIR/calls.log\"\n\
-echo \"$*\" > \"$FAKE_GH_DIR/last.args\"\n\
-for match in \"$FAKE_GH_DIR\"/rule_*.match; do\n\
-  if grep -qF -f \"$match\" \"$FAKE_GH_DIR/last.args\"; then\n\
-    base=\"${match%.match}\"\n\
-    [ -f \"$base.out\" ] && cat \"$base.out\"\n\
-    [ -f \"$base.err\" ] && cat \"$base.err\" >&2\n\
-    exit \"$(cat \"$base.code\")\"\n\
-  fi\n\
-done\n\
-echo \"no rule matches\" >&2\n\
-exit 99\n";
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
-
+#[derive(Clone)]
 struct Rule {
     needle: &'static str,
     stdout: String,
@@ -102,70 +70,71 @@ fn failure(needle: &'static str, stderr: &'static str) -> Rule {
     }
 }
 
-/// A `gh` shim first on PATH that logs argv and replays the first matching rule.
+#[cfg(windows)]
+fn exit_status(code: i32) -> ExitStatus {
+    std::os::windows::process::ExitStatusExt::from_raw(code as u32)
+}
+
+#[cfg(unix)]
+fn exit_status(code: i32) -> ExitStatus {
+    std::os::unix::process::ExitStatusExt::from_raw(code << 8)
+}
+
+/// Logs each argv and replays the first rule whose needle it contains.
+struct GhScript {
+    rules: Vec<Rule>,
+    calls: Mutex<Vec<String>>,
+}
+
+impl ProcessRunner for GhScript {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
+        let line = spec.args.join(" ");
+        let rule = self.rules.iter().find(|rule| line.contains(rule.needle));
+        self.calls.lock().unwrap().push(line);
+        let (code, stdout, stderr) = rule.map_or((NO_RULE_CODE, "", NO_RULE_STDERR), |rule| {
+            (rule.code, rule.stdout.as_str(), rule.stderr)
+        });
+        Ok(Output {
+            status: exit_status(code),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        })
+    }
+
+    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::Error::other(NO_SPAWN))
+    }
+}
+
+/// An in-memory `gh`, installed for the lifetime of the value.
 struct FakeGh {
-    dir: TempDir,
-    previous_path: OsString,
-    _guard: MutexGuard<'static, ()>,
+    script: Arc<GhScript>,
+    _runner: GhRunnerGuard,
+    _lock: MutexGuard<'static, ()>,
 }
 
 impl FakeGh {
     fn install(rules: &[Rule]) -> Self {
-        let guard = ENV_LOCK
+        let lock = RUNNER_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = tempfile::tempdir().unwrap();
-        for (index, rule) in rules.iter().enumerate() {
-            write_rule(dir.path(), index + 1, rule);
-        }
-        write_script(dir.path());
-        let previous_path = std::env::var_os(PATH_VAR).unwrap_or_default();
-        let mut entries = vec![dir.path().to_path_buf()];
-        entries.extend(std::env::split_paths(&previous_path));
-        std::env::set_var(PATH_VAR, std::env::join_paths(entries).unwrap());
-        std::env::set_var(FAKE_DIR_VAR, dir.path());
+        let script = Arc::new(GhScript {
+            rules: rules.to_vec(),
+            calls: Mutex::default(),
+        });
         FakeGh {
-            dir,
-            previous_path,
-            _guard: guard,
+            _runner: install_runner(script.clone()),
+            script,
+            _lock: lock,
         }
     }
 
     fn calls(&self) -> Vec<String> {
-        fs::read_to_string(self.dir.path().join(CALLS_LOG))
-            .unwrap_or_default()
-            .lines()
-            .map(|line| line.trim().to_string())
-            .collect()
+        self.script.calls.lock().unwrap().clone()
     }
 
     fn called(&self, needle: &str) -> bool {
         self.calls().iter().any(|line| line.contains(needle))
-    }
-}
-
-impl Drop for FakeGh {
-    fn drop(&mut self) {
-        std::env::set_var(PATH_VAR, &self.previous_path);
-        std::env::remove_var(FAKE_DIR_VAR);
-    }
-}
-
-fn write_rule(dir: &Path, index: usize, rule: &Rule) {
-    let base = dir.join(format!("rule_{index:02}"));
-    fs::write(base.with_extension("match"), rule.needle).unwrap();
-    fs::write(base.with_extension("out"), &rule.stdout).unwrap();
-    fs::write(base.with_extension("err"), rule.stderr).unwrap();
-    fs::write(base.with_extension("code"), rule.code.to_string()).unwrap();
-}
-
-fn write_script(dir: &Path) {
-    let path = dir.join(SCRIPT_NAME);
-    fs::write(&path, SCRIPT).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 }
 

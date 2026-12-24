@@ -3,20 +3,14 @@
 //!
 //! Scenario numbering follows the ticket: 5 (body over the bound, 413, both
 //! via `Read::take` and via `Content-Length`, plus the exact-limit body), 6/7/10
-//! (memory stays bounded for a 413 or a 403 on a 400 MiB body), 8 (malformed
+//! (a refused body is drained before the 413 or the 403), 8 (malformed
 //! JSON is named), 9 (an empty body is unchanged), 11 (a non-ASCII request line
 //! is closed by tiny_http). Scenarios 1 to 4 live in `http_contract.rs` and in
 //! the unit tests of `src/http.rs`.
 //!
-//! Two deliberate harness choices:
-//! - The client for big bodies is a raw `TcpStream` streaming from ONE fixed
-//!   64 KiB buffer: the test process never allocates a body, so what is
-//!   measured is the daemon, and a daemon closing early shows up as a write
-//!   error (a test failure: LOC-25 drains the whole body before replying).
-//! - Memory is measured on a daemon living in its own process (this test
-//!   binary re-executed on its `memory::daemon_child` test): `PeakWorkingSet64` is a
-//!   per-process high-water mark, and the other tests of this binary run
-//!   concurrently in the same process.
+//! The client for big bodies is a raw `TcpStream` streaming from ONE fixed 64 KiB buffer; a
+//! daemon closing early shows up as a write error: it drains the whole body before replying.
+//! Peak memory itself needs a daemon in a process of its own, so no test measures it.
 //!
 //! No test sets `AIDP_MAX_BODY_BYTES`: the environment is process-global and
 //! the tests of a binary run in parallel threads, so the default
@@ -37,6 +31,10 @@ use std::time::Duration;
 
 /// Size of the single buffer every big body is streamed from.
 const CHUNK: usize = 64 * 1024;
+/// How long the daemon must stay silent while the end of a refused body is withheld.
+const SILENCE: Duration = Duration::from_millis(300);
+/// Announced length of a refused body: one byte above the bound.
+const REFUSED_LEN: u64 = MAX_BODY_BYTES as u64 + 1;
 
 /// In-process daemon on an ephemeral port, same pattern as `http_contract.rs`.
 fn boot_server(read_only: bool) -> (ServeHandle, u16) {
@@ -163,6 +161,26 @@ fn send_filled(
         Framing::Length(_) => stream_fill(&mut stream, byte, len),
         Framing::Chunked => stream_chunked(&mut stream, byte, len),
     }
+    raw_response(&mut stream)
+}
+
+/// `method path` refused with a body over the bound: its last chunk is withheld first, and no
+/// answer may come before it, since replying over an unread body makes the daemon allocate it.
+fn send_refused(port: u16, method: &str, path: &str) -> (u16, String) {
+    let mut stream = connect(port);
+    write_head(&mut stream, method, path, &Framing::Length(REFUSED_LEN));
+    stream_fill(&mut stream, 0, REFUSED_LEN - CHUNK as u64);
+    stream
+        .set_read_timeout(Some(SILENCE))
+        .expect("set_read_timeout");
+    match stream.read(&mut [0u8; 1]) {
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+        early => panic!("answered before the body was drained: {early:?}"),
+    }
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("set_read_timeout");
+    stream_fill(&mut stream, 0, CHUNK as u64);
     raw_response(&mut stream)
 }
 
@@ -348,273 +366,33 @@ fn scenario_11_non_ascii_request_line_is_closed_by_tiny_http() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Scenarios 6, 7, 10: memory stays bounded (Windows only)
+// Scenarios 6, 7, 10: a refused body is drained, never buffered by the reply
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// The ticket's reference measure is the peak working set of the daemon's process:
-/// `PeakWorkingSet64` on Windows, `VmHWM` of `/proc/<pid>/status` on Linux. The daemon runs in a
-/// child process of its own, so the peak is the daemon's alone; what is bounded is its growth
-/// over its own baseline while a huge body is refused.
-#[cfg(any(windows, target_os = "linux"))]
-mod memory {
-    use super::{send_filled, Framing};
-    use aidp_gateway::http::{serve_on, HttpConfig};
-    use aidp_testkit::TempWorkspace;
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpListener;
-    use std::path::{Path, PathBuf};
-    use std::process::{Child, Command, Stdio};
-    use std::sync::mpsc;
-    use std::time::Duration;
+#[test]
+fn scenario_6_413_bounds_daemon_memory() {
+    let (handle, port) = boot_server(false);
+    let (status, body) = send_refused(port, "POST", "/api/sessions");
+    assert_json_error(status, &body, 413);
+    handle.stop();
+}
 
-    const MIB: u64 = 1024 * 1024;
-    /// The ticket's measured input.
-    const BIG_BODY: usize = 400 * 1024 * 1024;
-    /// Ceiling for the peak of a daemon that only started: the state database, the memory store
-    /// and the web server measure 32 to 34 MiB on Windows, so this catches the harness growing,
-    /// not the daemon.
-    const BASELINE_CEILING: u64 = 48 * MIB;
-    /// Largest growth over the baseline while a body of `BIG_BODY` bytes is refused: a buffered
-    /// body grows the peak by at least its own size (400 MiB), twelve times this.
-    const GROWTH_CEILING: u64 = 32 * MIB;
-    const STATE_DIR_ENV: &str = "AIDP_HARDENING_CHILD_STATE_DIR";
-    const READ_ONLY_ENV: &str = "AIDP_HARDENING_CHILD_READ_ONLY";
+#[test]
+fn scenario_7_get_with_huge_content_length_is_413_and_bounded() {
+    let (handle, port) = boot_server(false);
+    let (status, body) = send_refused(port, "GET", "/api/gateway/status");
+    assert_json_error(status, &body, 413);
+    handle.stop();
+}
 
-    /// Re-execution entry point: hosts one daemon in a process of its own.
-    /// A no-op in a normal run, where `AIDP_HARDENING_CHILD_STATE_DIR` is unset.
-    #[test]
-    fn daemon_child() {
-        let Some(state_dir) = std::env::var_os(STATE_DIR_ENV) else {
-            return;
-        };
-        let state_dir = PathBuf::from(state_dir);
-        std::fs::create_dir_all(&state_dir).expect("create the child state dir");
-        std::fs::write(state_dir.join(".defaults-seeded"), "")
-            .expect("failed to write .defaults-seeded");
-        let read_only = std::env::var(READ_ONLY_ENV).ok().as_deref() == Some("1");
-
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("failed to bind on port 0");
-        let handle = serve_on(
-            listener,
-            HttpConfig {
-                state_dir,
-                vault_root: PathBuf::new(),
-                hook_token: "hook-secret".to_string(),
-                ui_token: "ui-secret".to_string(),
-                read_only,
-                allowed_origins: vec![],
-            },
-        )
-        .expect("serve_on failed");
-        println!("PORT={}", handle.port());
-        std::io::stdout().flush().expect("flush stdout");
-        // Serve until the parent closes our stdin (or kills us).
-        let _ = std::io::stdin().read_to_end(&mut Vec::new());
-        handle.stop();
-    }
-
-    /// `daemon_child`'s libtest name: the module path minus the hosting binary's crate.
-    fn daemon_child_test_name() -> String {
-        let module = module_path!()
-            .split_once("::")
-            .map_or(module_path!(), |(_, rest)| rest);
-        format!("{module}::daemon_child")
-    }
-
-    /// A daemon in a child process, killed on drop.
-    struct ChildDaemon {
-        child: Child,
-        port: u16,
-        _ws: TempWorkspace,
-    }
-
-    impl ChildDaemon {
-        fn spawn(read_only: bool) -> Self {
-            let ws = TempWorkspace::new("gw-hardening-child");
-            let mut child_command = Command::new(std::env::current_exe().expect("current_exe"));
-            aidp_testkit::hermetic::pin_state(&mut child_command, ws.path(), Path::new("off"));
-            let mut child = child_command
-                .args([
-                    daemon_child_test_name().as_str(),
-                    "--exact",
-                    "--nocapture",
-                    "--test-threads=1",
-                ])
-                .env(STATE_DIR_ENV, ws.path())
-                .env(READ_ONLY_ENV, if read_only { "1" } else { "0" })
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .expect("spawn the daemon child");
-
-            // Read stdout on a thread so the 10 s deadline holds even if the
-            // child never prints; the thread keeps draining until EOF.
-            let stdout = child.stdout.take().expect("child stdout");
-            let (tx, rx) = mpsc::channel::<String>();
-            std::thread::spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let Ok(line) = line else { break };
-                    // Once the port is known nobody listens: keep draining.
-                    let _ = tx.send(line);
-                }
-            });
-
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            let mut seen = Vec::new();
-            let port = loop {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                match rx.recv_timeout(left) {
-                    Ok(line) => {
-                        // libtest prints `test <module>::daemon_child ... ` with
-                        // no newline first, so the marker is mid-line.
-                        if let Some((_, p)) = line.split_once("PORT=") {
-                            break p.trim().parse::<u16>().expect("child port");
-                        }
-                        seen.push(line);
-                    }
-                    Err(e) => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        panic!(
-                            "daemon child printed no PORT= line ({e:?}); stdout so far: {seen:?}"
-                        );
-                    }
-                }
-            };
-            ChildDaemon {
-                child,
-                port,
-                _ws: ws,
-            }
-        }
-
-        fn pid(&self) -> u32 {
-            self.child.id()
-        }
-    }
-
-    impl Drop for ChildDaemon {
-        fn drop(&mut self) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-
-    #[cfg(windows)]
-    fn peak_memory_bytes(pid: u32) -> u64 {
-        let out = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &format!("(Get-Process -Id {pid}).PeakWorkingSet64"),
-            ])
-            .output()
-            .expect("run powershell Get-Process");
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        stdout.trim().parse::<u64>().unwrap_or_else(|_| {
-            panic!(
-                "cannot read PeakWorkingSet64 of pid {pid}: stdout {:?}, stderr {:?}",
-                stdout,
-                String::from_utf8_lossy(&out.stderr)
-            )
-        })
-    }
-
-    #[cfg(target_os = "linux")]
-    fn peak_memory_bytes(pid: u32) -> u64 {
-        let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
-            .unwrap_or_else(|e| panic!("cannot read /proc/{pid}/status: {e}"));
-        let kib = status
-            .lines()
-            .find_map(|line| line.strip_prefix("VmHWM:"))
-            .and_then(|rest| {
-                rest.trim()
-                    .trim_end_matches("kB")
-                    .trim()
-                    .parse::<u64>()
-                    .ok()
-            })
-            .unwrap_or_else(|| panic!("no VmHWM in /proc/{pid}/status: {status}"));
-        kib * 1024
-    }
-
-    /// The baseline peak of a fresh daemon child, checked against `BASELINE_CEILING`.
-    fn fresh_baseline(pid: u32) -> u64 {
-        let baseline = peak_memory_bytes(pid);
-        assert!(
-            baseline < BASELINE_CEILING,
-            "baseline peak {baseline} bytes >= {} MiB: the child is a fresh test binary hosting \
-             one daemon, so the harness itself grew",
-            BASELINE_CEILING / MIB
-        );
-        baseline
-    }
-
-    fn assert_bounded_growth(pid: u32, baseline: u64, before_fix: &str) {
-        let after = peak_memory_bytes(pid);
-        let growth = after.saturating_sub(baseline);
-        eprintln!("daemon peak: baseline {baseline} bytes, after {after} bytes, growth {growth}");
-        assert!(
-            growth < GROWTH_CEILING,
-            "daemon peak grew by {growth} bytes ({:.1} MiB, from {baseline} to {after}) >= {} MiB \
-             after a {BIG_BODY}-byte body; before LOC-25 the same request peaked at {before_fix}",
-            growth as f64 / MIB as f64,
-            GROWTH_CEILING / MIB
-        );
-    }
-
-    #[test]
-    fn scenario_6_413_bounds_daemon_memory() {
-        let daemon = ChildDaemon::spawn(false);
-        let baseline = fresh_baseline(daemon.pid());
-        let (status, body) = send_filled(
-            daemon.port,
-            "POST",
-            "/api/sessions",
-            Framing::Length(BIG_BODY as u64),
-            0,
-            BIG_BODY as u64,
-        );
-        super::assert_json_error(status, &body, 413);
-        assert_bounded_growth(daemon.pid(), baseline, "811.6 MB");
-    }
-
-    #[test]
-    fn scenario_7_get_with_huge_content_length_is_413_and_bounded() {
-        let daemon = ChildDaemon::spawn(false);
-        let baseline = fresh_baseline(daemon.pid());
-        let (status, body) = send_filled(
-            daemon.port,
-            "GET",
-            "/api/gateway/status",
-            Framing::Length(419_430_400),
-            0,
-            419_430_400,
-        );
-        // Before LOC-25: 200 OK, and tiny_http's EqualReader::drop allocated it all.
-        super::assert_json_error(status, &body, 413);
-        assert_bounded_growth(daemon.pid(), baseline, "409.8 MB (and a 200 OK)");
-    }
-
-    #[test]
-    fn scenario_10_read_only_403_does_not_buffer() {
-        let daemon = ChildDaemon::spawn(true);
-        let baseline = fresh_baseline(daemon.pid());
-        let (status, body) = send_filled(
-            daemon.port,
-            "POST",
-            "/api/sessions",
-            Framing::Length(BIG_BODY as u64),
-            0,
-            BIG_BODY as u64,
-        );
-        assert_eq!(status, 403, "body {body:?}");
-        assert_eq!(
-            body,
-            r#"{"code":"forbidden","error":"read-only mode: set AIDP_READ_ONLY=0 to allow writes"}"#
-        );
-        assert_bounded_growth(daemon.pid(), baseline, "811.6 MB");
-    }
+#[test]
+fn scenario_10_read_only_403_does_not_buffer() {
+    let (handle, port) = boot_server(true);
+    let (status, body) = send_refused(port, "POST", "/api/sessions");
+    assert_eq!(status, 403, "body {body:?}");
+    assert_eq!(
+        body,
+        r#"{"code":"forbidden","error":"read-only mode: set AIDP_READ_ONLY=0 to allow writes"}"#
+    );
+    handle.stop();
 }

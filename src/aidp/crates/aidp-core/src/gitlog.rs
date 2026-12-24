@@ -138,11 +138,11 @@ pub fn changed(workspace: &Path, base: &str) -> Vec<String> {
 }
 
 /// The body of [`changed`], parameterized over the `git` capture function
-/// so [`crate::git::GitCli`] owns the spawn and this module the parsing.
+/// so [`crate::git::GitRunner`] owns the spawn and this module the parsing.
 pub(crate) fn changed_with(
     workspace: &Path,
     base: &str,
-    capture: fn(&Path, &[&str]) -> Option<String>,
+    capture: impl Fn(&Path, &[&str]) -> Option<String>,
 ) -> Vec<String> {
     let mut set = BTreeSet::new();
 
@@ -317,8 +317,12 @@ mod tests {
     }
 
     use super::*;
+    use crate::fake_ports::FakeRunner;
+    use crate::git::{Git, GitRunner};
     use aidp_testkit::TempWorkspace;
-    use std::process::Command;
+
+    const MAIN_BRANCH: &str = "main";
+    const SEED_FILE: &str = "a.txt";
 
     fn fixture_raw() -> String {
         let path = concat!(
@@ -328,21 +332,16 @@ mod tests {
         std::fs::read_to_string(path).expect("gitlog fixture must exist")
     }
 
-    fn tmp_repo(label: &str) -> TempWorkspace {
+    fn tmp_repo(label: &str, files: &[(&str, &str)]) -> (TempWorkspace, FakeRunner) {
         let ws = TempWorkspace::new(label);
-        let dir = ws.path();
-        let run = |args: &[&str]| {
-            let st = Command::new("git")
-                .args(args)
-                .current_dir(dir)
-                .status()
-                .expect("git must be on PATH for this test");
-            assert!(st.success(), "git {:?} failed", args);
-        };
-        run(&["init", "-q"]);
-        run(&["config", "user.email", "test@example.com"]);
-        run(&["config", "user.name", "aidp tests"]);
-        ws
+        let runner = FakeRunner::default();
+        runner.0.seed(ws.path(), None, MAIN_BRANCH, files);
+        (ws, runner)
+    }
+
+    fn commit_all(runner: &FakeRunner, dir: &std::path::Path, message: &str) {
+        runner.0.run(dir, &["add"]).unwrap();
+        runner.0.run(dir, &["commit", "-m", message]).unwrap();
     }
 
     // --- pure: parse_log -----------------------------------------------
@@ -451,132 +450,72 @@ mod tests {
         );
     }
 
-    // --- impure: against a real (throwaway) repository ------------------
+    // --- through the port, over the in-memory git ------------------------
 
     #[test]
-    fn it_head_and_branch_and_log_round_trip_on_a_real_repo() {
-        let ws = tmp_repo("roundtrip");
+    fn it_head_and_branch_and_log_round_trip_on_a_repo() {
+        let (ws, runner) = tmp_repo("roundtrip", &[]);
+        let git = GitRunner(&runner);
         let dir = ws.path();
-        std::fs::write(dir.join("a.txt"), "hello").unwrap();
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        Command::new("git")
-            .args(["commit", "-q", "-m", "feat: first commit"])
-            .current_dir(dir)
-            .status()
-            .unwrap();
+        std::fs::write(dir.join(SEED_FILE), "hello").unwrap();
+        commit_all(&runner, dir, "feat: first commit");
 
-        let sha = head(dir).expect("HEAD must resolve on a repo with a commit");
+        let sha = git
+            .head(dir)
+            .expect("HEAD must resolve on a repo with a commit");
         assert_eq!(sha.len(), 40);
 
-        let b = branch(dir).expect("branch must resolve");
+        let b = git.branch(dir).expect("branch must resolve");
         assert!(!b.is_empty());
 
-        let commits = log(dir, 10, None).expect("log must succeed on a real repo");
-        assert_eq!(commits.len(), 1);
+        let commits = git.log(dir, 10, None).expect("log must succeed on a repo");
+        assert_eq!(commits.len(), 2, "the seeded commit and ours");
         assert_eq!(commits[0].sha, sha);
         assert_eq!(commits[0].subject, "feat: first commit");
-        assert!(commits[0].files.contains("a.txt"));
-
-        let _ = std::fs::remove_dir_all(dir);
+        assert!(commits[0].files.contains(SEED_FILE));
     }
 
     #[test]
     fn head_is_none_outside_a_repository() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("aidp-gitlog-norepo-{nanos}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(head(&dir).is_none());
-        assert!(changed(&dir, "HEAD").is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
+        let ws = TempWorkspace::new("norepo");
+        let runner = FakeRunner::default();
+        let git = GitRunner(&runner);
+        assert!(git.head(ws.path()).is_none());
+        assert!(git.changed(ws.path(), "HEAD").is_empty());
     }
 
     #[test]
     fn it_changed_combines_committed_diff_and_working_tree_status() {
-        let ws = tmp_repo("changed");
+        let (ws, runner) = tmp_repo("changed", &[("base.txt", "base")]);
+        let git = GitRunner(&runner);
         let dir = ws.path();
-        std::fs::write(dir.join("base.txt"), "base").unwrap();
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        Command::new("git")
-            .args(["commit", "-q", "-m", "feat: base"])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        let base = head(dir).unwrap();
+        let base = git.head(dir).unwrap();
 
         // A committed follow-up change...
         std::fs::write(dir.join("committed.txt"), "x").unwrap();
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        Command::new("git")
-            .args(["commit", "-q", "-m", "feat: committed change"])
-            .current_dir(dir)
-            .status()
-            .unwrap();
+        commit_all(&runner, dir, "feat: committed change");
 
         // ...plus an uncommitted one sitting in the working tree.
         std::fs::write(dir.join("dirty.txt"), "y").unwrap();
 
-        let changed_files = changed(dir, &base);
+        let changed_files = git.changed(dir, &base);
         assert!(changed_files.contains(&"committed.txt".to_string()));
         assert!(changed_files.contains(&"dirty.txt".to_string()));
-
-        let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Regression test for a real bug found while merging this lot: when the
-    /// alphabetically-first path in `git status --porcelain`'s output is a
-    /// TRACKED file with an unstaged-only modification, its status line
-    /// starts with a literal space (`" M AGENTS.md"`), and that space is also
-    /// the very first byte of the whole captured stdout. `run_git` used to
-    /// call the blanket `.trim()`, which ate that leading space, shifting
-    /// `changed`'s `&line[3..]` slice one character INTO the filename and
-    /// producing a corrupted extra entry (`"AGENTS.md"` -> `"GENTS.md"`)
-    /// alongside the correct one, rather than replacing it — silent
-    /// corruption, not a loud failure. An untracked (`??`) or staged (`M `)
-    /// first entry never triggers it, which is why the pre-existing test
-    /// above (whose first status line is `"?? dirty.txt"`) did not catch it.
+    /// Regression: an unstaged-only first status line starts with a space (`" M aaa.txt"`); a
+    /// blanket `.trim()` of the capture ate it and produced a truncated second entry.
     #[test]
     fn it_changed_does_not_corrupt_the_alphabetically_first_status_line() {
-        let ws = tmp_repo("no-corrupt");
+        let (ws, runner) = tmp_repo("no-corrupt", &[("aaa.txt", "one"), ("zzz.txt", "two")]);
+        let git = GitRunner(&runner);
         let dir = ws.path();
-        // "aaa.txt" sorts before "zzz.txt", so it is the FIRST line `git
-        // status --porcelain` prints — the one a blanket `.trim()` would eat
-        // the leading status space off of.
-        std::fs::write(dir.join("aaa.txt"), "one").unwrap();
-        std::fs::write(dir.join("zzz.txt"), "two").unwrap();
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        Command::new("git")
-            .args(["commit", "-q", "-m", "feat: base"])
-            .current_dir(dir)
-            .status()
-            .unwrap();
-        let base = head(dir).unwrap();
+        let base = git.head(dir).unwrap();
 
-        // Both tracked files modified, unstaged only: both status lines are
-        // `" M <path>"`, the first one starting with the vulnerable leading
-        // space.
         std::fs::write(dir.join("aaa.txt"), "one-changed").unwrap();
         std::fs::write(dir.join("zzz.txt"), "two-changed").unwrap();
 
-        let changed_files = changed(dir, &base);
+        let changed_files = git.changed(dir, &base);
         assert!(
             changed_files.contains(&"aaa.txt".to_string()),
             "the alphabetically-first changed file must survive whole: {changed_files:?}"
@@ -588,7 +527,5 @@ mod tests {
              truncated entry means the leading status column leaked into the \
              filename: {changed_files:?}"
         );
-
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

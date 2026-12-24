@@ -49,7 +49,8 @@ class MainActivity : TauriActivity() {
   // of the Desk child webview, so sites that refuse iframes (X-Frame-Options) still show in the app.
   private var overlay: WebView? = null
 
-  // Native dictation for the studio front: window.AidpSpeech.start(lang) / stop(), events back through
+  // Fallback dictation for the studio front, when Gemini cannot be used:
+  // window.AidpSpeech.start(lang) / stop(), events back through
   // window.__aidpSpeech({type: partial|final|error|end, ...}). The webview has no Web Speech API.
   override fun onWebViewCreate(webView: WebView) {
     web = webView

@@ -1,6 +1,6 @@
 import { Button } from '../../components/ui/Button'
 import { Select, TextInput } from '../../components/ui/Fields'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { apiPost } from '../../api/http'
 import { routes } from '../../api/actions'
@@ -9,6 +9,7 @@ import { showToast } from '../../lib/toast'
 import { dropMove } from './dropMove'
 import { useQueue, useTickets } from '../../api/f1queries'
 import type { ColumnId, Ticket, TicketRoute } from '../../api/types'
+import { Flip } from '../../components/ui/Flip'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useIsMobile } from '../../lib/media'
@@ -18,6 +19,7 @@ import { Column } from './Column'
 import { TicketPanel } from './TicketPanel'
 import { KindFilter, Toolbar, useStoredKind } from './Toolbar'
 import { listTickets, type Sort } from './views'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 /** The phone view is its own chunk: the desktop never loads it. */
 const BoardMobile = lazy(() => import('./BoardMobile'))
@@ -36,6 +38,7 @@ function BoardDesktop() {
   const [runDialog, setRunDialog] = useState(false)
   const filters = useMemo(() => ({ ...other, kind }), [other, kind])
   const data = tickets.data
+  const columns = useRef<HTMLDivElement>(null)
   const options = useMemo(() => filterOptions(data ?? []), [data])
   const board = useMemo(() => buildBoard(data ?? [], filters), [data, filters])
   const counts = useMemo(() => kindCounts(data ?? [], filters), [data, filters])
@@ -121,12 +124,13 @@ function BoardDesktop() {
           <Toolbar showDispatcher={false} />
         </div>
       </div>
-      {tickets.isPending ? <p className="px-3 py-2 text-ink-faint">Chargement…</p> : null}
+      {tickets.isPending ? <Skeleton className="px-3" /> : null}
       {tickets.isError ? <p className="px-3 py-2 text-err">Tickets illisibles : {tickets.error.message}</p> : null}
       {data ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {view === 'kanban' ? (
-            <div className="flex min-w-0 flex-1 snap-x overflow-x-auto" role="group" aria-label="Colonnes du board">
+            <div ref={columns} className="flex min-w-0 flex-1 snap-x overflow-x-auto" role="group" aria-label="Colonnes du board">
+              <Flip root={columns} watch={data} />
               {COLUMNS.map((column) => (
                 <Column
                   key={column.id}

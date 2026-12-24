@@ -308,7 +308,7 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
                 continue;
             }
             for worktree in &extra_worktrees {
-                let paths = crate::gitlog::changed(worktree, &base_sha);
+                let paths = git.changed(worktree, &base_sha);
                 violations.extend(classify(&paths, &[(stage.name.clone(), rules.clone())]));
             }
             continue;
@@ -316,12 +316,12 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
         own_tree_rules.push((stage.name.clone(), rules));
     }
 
-    let own_paths = crate::gitlog::changed(&state.workspace_root, &base_sha);
+    let own_paths = git.changed(&state.workspace_root, &base_sha);
     violations.extend(classify(&own_paths, &own_tree_rules));
 
     let mut all_paths = own_paths;
     for worktree in &extra_worktrees {
-        all_paths.extend(crate::gitlog::changed(worktree, &base_sha));
+        all_paths.extend(git.changed(worktree, &base_sha));
     }
     let vault_leaks = crate::vault_leak::detect(&all_paths, state.vault_root.is_some());
 
@@ -335,7 +335,12 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
 
 /// Projection of [`verify_run_report`] onto `RunState.scope_violations`.
 pub fn verify_run(state: &RunState) -> anyhow::Result<Vec<Violation>> {
-    Ok(verify_run_report(state)?.violations)
+    verify_run_with(state, &GitCli)
+}
+
+/// [`verify_run`] through an injected [`Git`] port.
+pub fn verify_run_with(state: &RunState, git: &dyn Git) -> anyhow::Result<Vec<Violation>> {
+    Ok(verify_run_report_with(state, git)?.violations)
 }
 
 #[cfg(test)]

@@ -14,6 +14,7 @@ use aidp_gateway::art_assets::ArtImage;
 use aidp_gateway::art_assets::ArtRun;
 use aidp_gateway::models::budget_section::BudgetSection;
 use aidp_gateway::models::budget_settings::BudgetSettings;
+use aidp_gateway::models::dictation_session::DictationSession;
 use aidp_gateway::models::dispatcher_section::DispatcherSection;
 use aidp_gateway::models::doctor_action_outcome::DoctorActionOutcome;
 use aidp_gateway::models::doctor_candidate::DoctorCandidate;
@@ -76,6 +77,7 @@ fn ts_bindings_of_the_daemon_are_up_to_date() {
     check::<BudgetSection>();
     check::<BudgetSettings>();
     check::<CostLine>();
+    check::<DictationSession>();
     check::<DispatcherSection>();
     check::<DoctorAction>();
     check::<DoctorActionOutcome>();

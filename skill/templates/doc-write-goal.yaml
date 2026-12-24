@@ -1,0 +1,77 @@
+version: 5
+id: doc-write-goal
+description: >
+  Goal-first variant of `doc-write-lite-sonnet`: same inputs, same limits, same outputs read by the flow (`pr`,
+  `branch`, `summary`), plus `verdict` (clean|fixed|blocked) and `pushed`. It states what to deliver and how success is
+  judged. The change is reviewed against the canon by someone who did not write it before the hand back, so no review
+  pipeline follows. No Unity. Never merges, never marks the PR ready.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number describing the documentation change; the PR will close it (`Closes #n`)." }
+  prompt: { required: false, kind: string, default: "", description: "What to write or change. Empty: taken from the issue body." }
+  feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: doc
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: executor
+    model: medium
+    provider: hermes-claude
+    effort: medium
+    scope: { mode: repo_wide }
+    policy:
+      - "Edit documentation only (.claude/BIBLE/, Docs/, ROADMAP). No code, scene, asset or LDtk change. No Unity."
+      - "Read the BIBLE by index (00_INDEX, then only the files of the task). 01_canon wins, then the owner document; a contradiction is noted in 99_revue_critique/ and the PR body, never erased."
+      - "Keep identifier conventions and state markers; never rename an identifier. A canon-changing proposal stays marked [proposition hors canon]. Open decisions go to the « Questions ouvertes » section."
+      - "Commit only the documentation files, on the working branch (never the base branch). Open the PR as a DRAFT, never merge, never mark it ready."
+      - "Never force-push, never weaken a criterion to make it pass."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      prompt: "{{ inputs.prompt }}"
+      task: |
+        GOAL
+        Deliver the documentation change asked (`prompt`, else `gh issue view <issue> --comments`) as a draft PR that is
+        right and contradicts nothing in the canon.
+
+        SUCCESS
+        - Each criterion `CA-n` is met, and you can name the file and lines that prove it.
+        - No figure or name differs from 01_canon or the owner document; every cited identifier exists in its owner
+          document. The reading rules are in .claude/BIBLE/00_INDEX/ (conventions, markers, 04_regle_de_conflit, tasks).
+        - Each edited document keeps its sub-file layout and its « Questions ouvertes » section; no dead link or path.
+        - In-game text follows the voice rules of 12_guide_ecriture_textes.
+
+        REVIEW
+        Someone who did not produce the work reviews it and writes the report; you never write or edit it.
+        Give them the demand, the diff, the canon files you relied on and your checks of the exact commit they read, never your opinion of the result.
+        They check canon, identifiers and state markers, figures and names, structure and links, and each criterion
+        (file, line). A contradiction only the director can settle becomes a decision in « Questions ouvertes », not an edit.
+        They try to prove wrong each criterion said to be met before accepting it, and list what could not be checked.
+        Blocking: a canon contradiction, a wrong figure or identifier, a missing criterion, a dead link. Everything else is minor: listed, not fixed.
+        You fix the blocking findings, the same checks pass again on the new commit, then the same reviewer checks the
+        fixes and completes the report: two rounds at most. What is left stays open in it.
+        Their report is review.md, in French. First line: `<!-- doc-review verdict=<clean|fixed|blocked> -->`. Then each
+        criterion with its status and proof, each finding with where it is and whether it is fixed or open. Publish it
+        unchanged as one PR comment. `clean`: nothing blocking was found. `fixed`: every blocking finding is closed,
+        checked by the reviewer and pushed. `blocked`: one stays open, or no such reviewer is available (then publish
+        nothing and say it in the PR).
+
+        YOUR CALL
+        Whatever the request leaves open is yours to decide, a better solution than the one it suggests included. Say what
+        you chose and why in the PR.
+
+        PULL REQUEST
+        Keep the current branch when it is not the base branch, else `doc/<issue>-<slug>` from the base. Commit
+        `docs(bible): ...` or `docs: ...` (French), push, open or update the DRAFT PR (title `docs: <subject>`, body in
+        French: changes per file, canon facts used, contradictions, open questions, checks, choices, what is left open,
+        `Closes #<issue>`).
+
+        HAND BACK
+        - write.json {files_changed, contradictions, open_questions, checks}
+        - result.json {"pr": <number>, "branch": "<branch>", "summary": "<one or two sentences>", "verdict":
+          "clean|fixed|blocked", "pushed": <bool>}
+        - review.md, as the reviewer wrote it (absent when there was no reviewer)
+        Mirror pr, branch, summary and verdict as signals. Blocked: reason in signals.blocked_reason.
+    outputs: [write.json, result.json]

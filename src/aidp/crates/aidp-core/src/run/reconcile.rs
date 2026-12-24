@@ -76,6 +76,7 @@ pub fn reconcile_reading(
         git: &git,
         prices: &prices,
         usage,
+        runner: &*crate::host_runner::current(),
     };
     reconcile_with(state, result, &ports)
 }
@@ -137,7 +138,7 @@ pub fn reconcile_with(
             .map(|p| p.settings.verify_scope)
             .unwrap_or(true);
         if verify_scope {
-            if let Ok(violations) = crate::scope::verify_run(state) {
+            if let Ok(violations) = crate::scope::verify_run_with(state, ports.git) {
                 state.scope_violations = violations;
             }
         }

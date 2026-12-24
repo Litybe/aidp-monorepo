@@ -425,7 +425,7 @@ pub(super) fn ticket_worktree(app: &App, store: &TicketStore, ticket: &Ticket) -
     let path = crate::worktrees::worktree_path(store.vault_root(), &repo, &ticket.key);
     let exists = path.exists();
     let modified = if exists {
-        crate::worktrees::modified_count(&OsProcessRunner, &path)
+        crate::worktrees::modified_count(&*aidp_core::host_runner::current(), &path)
     } else {
         0
     };
@@ -447,8 +447,12 @@ pub(super) fn ticket_terminal(
     let (_, repo) = ticket_project(app, store, &ticket.key)?;
     info!(key = %ticket.key, elapsed_ms = started.elapsed().as_millis() as u64, "terminal: project resolved");
     let step = Instant::now();
-    let reused =
-        crate::worktrees::reuse_existing(&OsProcessRunner, store.vault_root(), &repo, &ticket.key);
+    let reused = crate::worktrees::reuse_existing(
+        &*aidp_core::host_runner::current(),
+        store.vault_root(),
+        &repo,
+        &ticket.key,
+    );
     info!(key = %ticket.key, found = reused.is_some(), elapsed_ms = step.elapsed().as_millis() as u64, "terminal: reuse check");
     if let Some(ensured) = reused {
         return Ok(TicketTerminalResponse {

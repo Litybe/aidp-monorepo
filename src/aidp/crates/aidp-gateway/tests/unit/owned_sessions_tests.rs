@@ -56,7 +56,7 @@ fn a_request_with_its_own_program_is_not_resolved() {
 fn a_new_alias_session_gets_its_id_from_the_provider_and_is_recorded_under_the_alias() {
     use aidp_provider_claude::claude_provider::ClaudeCodeProvider;
     let alias: Arc<dyn AgentProvider> = Arc::new(
-        ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner))
+        ClaudeCodeProvider::new(Arc::new(aidp_testkit::FakeGit::new()))
             .with_alias("free", &aidp_agents::ProviderEntry::default()),
     );
     let mut request = StartTerminalRequest {

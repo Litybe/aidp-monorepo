@@ -861,7 +861,9 @@ session-pickable, else the configured default provider. Reply:
 entry with `defaultEffort` set to the effort picked first (`null`: none). `permissionModes` are the modes the runner
 accepts, without `bypass` unless it has nothing else; `permissionMode` is the preselected one (the
 `sessions.default_permission_mode` setting, `bypassPermissions` read as `bypass`, when offered). `permissionNote`
-explains a runner that cannot ask for a manual validation. `tiers` are the global tiers, narrowed to the ones the
+explains a runner that cannot ask for a manual validation. `refresh=1` first reads the models again from their source
+(for Hermes it deletes `provider_models_cache.json`, as `hermes model --refresh` does); when that fails the reply is an
+error and the known list stays. `tiers` are the global tiers, narrowed to the ones the
 provider maps. Read-only. A new session is then `POST /api/sessions` with `projectId`, `prompt`, `origin`,
 `autoClose`, `permissionMode`, and `provider`, `model` / `effort` when chosen; no front sends a Hermes profile.
 
@@ -900,6 +902,11 @@ in-memory window), then follows live, ending with
 `{"type": "done", "status": ..., "exitCode": ...}` once the session finishes. `404` on an unknown id.
 
 ### `POST /api/sessions/:id/reply`
+
+A free message may be sent while the agent works. Hermes takes a text into its running turn, after the tool calls in
+progress (sub-agents included). What an agent cannot take during its turn (Gemini, Antigravity, an image for Hermes) is
+held and sent when the turn ends, several messages as one; that `turn_end` event carries `"continues": true`. If the
+session ends first, an `error` event says that the message was not sent.
 
 Body is `{"text": "...", "attachments"?: [{"mediaType": "image/png", "dataBase64": "..."}]}` for a free message, or `{"answers": {"<question text>": {"answer": "...", "note?": "..."}}}` to resolve a pending `AskUserQuestion`. `409` if the session isn't running, isn't found, or the body has neither `text` nor `answers`.
 
@@ -1857,7 +1864,7 @@ entry saved without a workspace key waits on its project id.
 
 **Routes.**
 
-- `POST /api/worktrees/create` accepts `{path, branch, base?, pr?: {repo, number}}` and returns `{path, branch}`. Without `pr`, it creates or reuses the branch worktree under `<repo>/.aidp/worktrees/<branch>`. With `pr` (`repo` as `owner/name`, PR `number`), it reuses the ticket worktree when one exists for a ticket branch, otherwise fetches `origin` and creates or refreshes the PR worktree on `branch` (attaching a clean detached HEAD and fast-forwarding when clean; leaving local edits untouched). Returns `409` with the holding path when the branch is checked out in another worktree.
+- `POST /api/worktrees/create` accepts `{path, branch, base?, pr?: {repo, number}}` and returns `{path, branch}`. Without `pr`, it creates or reuses the branch worktree under `<repo>/.aidp/worktrees/<branch>`. An existing `branch`, local or on `origin`, is taken as it is; a new one starts from `base`, else from the default branch of `origin` fetched at that moment (the local one when `origin` does not answer). With `pr` (`repo` as `owner/name`, PR `number`), it reuses the ticket worktree when one exists for a ticket branch, otherwise fetches `origin` and creates or refreshes the PR worktree on `branch` (attaching a clean detached HEAD and fast-forwarding when clean; leaving local edits untouched). Returns `409` with the holding path when the branch is checked out in another worktree.
 - `GET /api/worktrees[?project=<id>]` returns rows `{key, project, path, branch, exists, modified,
   prunable}`. `modified` counts changed or untracked, non-ignored paths. `prunable` is true when
   the owning ticket is `done`, `cancelled` or unknown.
@@ -2650,6 +2657,12 @@ Shows a local HTML or SVG file in the browser tab of a session page, which sends
 |---|---|---|
 | `POST /api/local-view` | `{path}` | `200 {url}`, `url` is `/api/local-view/:token/:name`. Normal authentication. `path` is absolute, free of `..`, under a project, the vault or its worktrees root, and ends in `.html`, `.htm` or `.svg`. `400` relative path, `403` `..`, outside the roots, other extension or denied name (`.env*`, keys, `.git`...), `404` missing file, `503` more than 256 live tokens. The token is random, bound to the file's directory, and expires after 1 hour without use |
 | `GET /api/local-view/:token/*path` | | `200` the file under that directory, no authentication header: the token is the credential. `Content-Security-Policy: sandbox allow-scripts allow-popups` (opaque origin: no call to the API, no Tauri IPC) and `X-Content-Type-Options: nosniff`; `Content-Type` from the UI MIME table. An `.html` or `.htm` file gets a script before `</body>` that posts `{type: "aidp-local-view-height", h}` to `parent`. `403` denied name on any segment, `404` unknown token, missing file, `..`, or a path leaving the directory (symbolic links included), `413` above 20 MiB |
+
+## Dictation
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /api/dictation/session` | | `200 {token, vocabulary}`: a single-use Gemini Live token and up to 1000 terms to recognize (`~/.aidp/dictation-vocabulary.txt`, one per line, then project names, then built-in terms). The front streams its microphone straight to Google with it. `404` no key in `~/.aidp/gemini-key.txt` (the front then uses the browser recognizer), `502` Google refused or is unreachable. The key is never returned. |
 
 ## Bus events
 

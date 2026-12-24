@@ -23,6 +23,7 @@ pub mod git;
 pub mod gitlog;
 pub mod guard;
 pub mod hooks;
+pub mod host_runner;
 pub mod id;
 pub mod kg;
 pub mod knowledge;
@@ -111,6 +112,10 @@ impl std::str::FromStr for Format {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/support/fake_ports.rs"]
+pub(crate) mod fake_ports;
 
 #[cfg(test)]
 #[path = "../tests/unit/format_tests.rs"]

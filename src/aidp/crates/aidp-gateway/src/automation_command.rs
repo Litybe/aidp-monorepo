@@ -6,7 +6,7 @@ use crate::models::constants::automation_command::{
     OUTPUT_TAIL_CHARS,
 };
 use aidp_core::bounded_process::finish_within;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
+use aidp_core::process_runner::ProcessSpec;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -33,6 +33,8 @@ pub(crate) struct CommandInvocation<'a> {
     pub(crate) run_id: &'a str,
     pub(crate) context: &'a str,
 }
+
+pub use aidp_core::host_runner::install as install_runner;
 
 /// The context as the child's environment value; `None` when it is too long for an environment.
 pub(crate) fn context_env_value(context: &str) -> Option<&str> {
@@ -62,9 +64,8 @@ pub(crate) fn run_command(invocation: &CommandInvocation) -> CommandResult {
         owned_process_group: true,
         ..ProcessSpec::default()
     };
-    let finished = OsProcessRunner
-        .spawn(&spec)
-        .and_then(|mut child| finish_within(&mut *child, invocation.timeout));
+    let spawned = aidp_core::host_runner::current().spawn(&spec);
+    let finished = spawned.and_then(|mut child| finish_within(&mut *child, invocation.timeout));
     let output = match finished {
         Ok(output) => output,
         Err(error) => {

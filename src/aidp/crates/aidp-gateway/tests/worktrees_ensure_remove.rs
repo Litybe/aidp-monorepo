@@ -1,5 +1,6 @@
-//! `POST /api/worktrees/ensure` and `/remove` over a real git repository.
+//! `POST /api/worktrees/ensure` and `/remove` over an in-memory git.
 
+use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway::models::ticket_terminal_response::TicketTerminalResponse;
 use aidp_gateway::models::worktree_ensure_response::WorktreeEnsureResponse;
@@ -7,13 +8,13 @@ use aidp_gateway::models::worktree_key_request::WorktreeKeyRequest;
 use aidp_gateway::models::worktree_remove_response::WorktreeRemoveResponse;
 use aidp_gateway::projects::Projects;
 use aidp_gateway::worktrees::WIP_REF_PREFIX;
-use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::store::TicketStore;
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::Arc;
 
 const API_BASE: &str = "/api";
 const WORKTREES_PREFIX: &str = "/worktrees";
@@ -28,7 +29,6 @@ const SECOND_KEY: &str = "LOC-2";
 const MISSING_KEY: &str = "LOC-9";
 const HOOK_TOKEN: &str = "hook-secret";
 const UI_TOKEN: &str = "ui-secret";
-const GIT_PROGRAM: &str = "git";
 const AIDP_DIR: &str = ".aidp";
 const FLOW_CONFIG_FILE: &str = "flow.json";
 const CAP_ONE_CONFIG: &str = r#"{"caps":{"worktrees":1}}"#;
@@ -40,29 +40,12 @@ const STATUS_NOT_FOUND: u16 = 404;
 const BASE_REF: &str = "refs/remotes/origin/master";
 const SHA_LEN: usize = 40;
 
-/// Runs git in `dir`, failing the test on a non-zero exit.
-fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new(GIT_PROGRAM)
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?} failed");
-}
-
-/// A repository with one commit on `master`, an `origin/master` ref and a git identity.
-fn seed_project(root: &Path) -> PathBuf {
+/// A repository with one commit on `master` and an `origin/master` ref.
+fn seed_project(git: &FakeGit, root: &Path) -> PathBuf {
     let project = root.join(PROJECT_DIR);
-    fs::create_dir_all(&project).unwrap();
-    git(&project, &["init", "-b", "master"]);
-    git(&project, &["config", "user.name", "tester"]);
-    git(&project, &["config", "user.email", "tester@example.com"]);
-    git(&project, &["config", "commit.gpgsign", "false"]);
-    fs::write(project.join(README_FILE), "seed").unwrap();
-    git(&project, &["add", "-A"]);
-    git(&project, &["commit", "-m", "seed"]);
-    git(&project, &["update-ref", BASE_REF, "HEAD"]);
+    git.seed(&project, None, "master", &[(README_FILE, "seed")]);
+    git.run(&project, &["update-ref", BASE_REF, "HEAD"])
+        .unwrap();
     project
 }
 
@@ -101,6 +84,8 @@ struct Fixture {
     _state: TempWorkspace,
     _repos: TempWorkspace,
     _env: EnvGuard,
+    _runner: RunnerGuard,
+    git: FakeGit,
     _home: Option<TempWorkspace>,
     project: PathBuf,
     handle: Option<ServeHandle>,
@@ -125,7 +110,9 @@ impl Fixture {
             ("HOME", Some(home_text)),
             ("USERPROFILE", Some(home_text)),
         ]);
-        let project = seed_project(repos.path());
+        let git = FakeGit::new();
+        let runner = install(Arc::new(git.clone()));
+        let project = seed_project(&git, repos.path());
         if let Some(config) = cap_config {
             let config_dir = project.join(AIDP_DIR);
             fs::create_dir_all(&config_dir).unwrap();
@@ -158,6 +145,8 @@ impl Fixture {
             _state: state,
             _repos: repos,
             _env: env,
+            _runner: runner,
+            git,
             _home: None,
             project,
             handle: Some(handle),
@@ -283,7 +272,10 @@ fn remove_saves_work_in_progress_then_deletes() {
     let reference = response.salvaged_ref.expect("salvaged ref");
     assert!(reference.starts_with(WIP_REF_PREFIX));
     assert!(!path.exists());
-    git(&fixture.project, &["show-ref", "--verify", &reference]);
+    fixture
+        .git
+        .run(&fixture.project, &["show-ref", "--verify", &reference])
+        .unwrap();
 }
 
 /// Removing a ticket with no worktree reports nothing removed.
@@ -318,11 +310,14 @@ fn terminal_route_ensures_the_worktree() {
     assert!(PathBuf::from(response.path).join(README_FILE).exists());
 }
 
-/// Branch listing and branch worktree creation over a real repository.
+/// Branch listing and branch worktree creation over an in-memory repository.
 #[test]
 fn branches_and_branch_worktree_create() {
     let fixture = Fixture::start(None);
-    git(&fixture.project, &["branch", "zeta"]);
+    fixture
+        .git
+        .run(&fixture.project, &["branch", "zeta"])
+        .unwrap();
     let origin = format!("http://127.0.0.1:{}{API_BASE}", fixture.port);
     let project = fixture.project.to_str().unwrap();
 

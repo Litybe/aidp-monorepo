@@ -1,0 +1,106 @@
+version: 5
+id: unity-test-and-fix-goal
+description: >
+  Goal-first variant of `unity-test-and-fix-lite-sonnet`: same inputs, same outputs read by the flow (`passed`,
+  `pushed`, `fixable`, `verdict`, `criteria`), same limits. It needs no open Unity Editor.
+  The flow runs it in a worktree and again while it pushes. Never merges, never marks the PR ready.
+inputs:
+  issue:
+    required: false
+    kind: string
+    default: ''
+    description: GitHub issue number; its linked PR is tested and fixed.
+  pr:
+    required: false
+    kind: string
+    default: ''
+    description: 'PR number. Empty: the PR linked to `issue`, else the open PR of the current branch.'
+  feature:
+    required: false
+    kind: string
+    description: Feature or ticket label; names the vault run folder.
+  ci_dir:
+    required: true
+    kind: string
+    description: Folder of the downloaded `unity-tests` artifact (unity-tests-EditMode.json, unity-tests-PlayMode.json) of the CI run dispatched just before this stage.
+  ci_head_sha:
+    required: true
+    kind: string
+    description: Commit the CI run tested (`head_sha` of the run).
+  ci_url:
+    required: false
+    kind: string
+    default: ''
+    description: URL of the CI run, quoted in the report.
+settings:
+  knowledge:
+    enabled: true
+    route: code
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: executor
+    agent: unity-playtester
+    model: medium
+    provider: hermes-claude
+    effort: medium
+    skills: [unity-csharp-dev]
+    scope: { mode: repo_wide }
+    policy:
+      - "The user's Unity Editor and the main project stay untouched: no Unity run, no branch change there, no computer use."
+      - "Local tests: `python D:/AIDP/skill/scripts/unity_lane.py verify --lane <dev|bug> --source <checkout> --tests <EditMode|PlayMode> --filter \"<names joined by ;>\"`. It runs Unity without a window, in its own project, on committed files only. Exit 2 is an infrastructure fault: retry once."
+      - "Prefabs, scenes and .meta files are generated, never written by hand: `python D:/AIDP/skill/scripts/unity_batch.py --project <worktree> --method Game.Cli.Editor.CliCommands.<CreatePrefab|EditScene|BuildScene|Reimport>`."
+      - "A test is never weakened, skipped or deleted, and the expected value of a criterion never changes."
+      - "Play goes through the scenario files, never through computer use. A scenario places its own objects and never depends on or changes a Level_* scene."
+      - "GitHub writes: one PR comment and the push on the PR branch. No force push, no other PR, no merge."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      pr: "{{ inputs.pr }}"
+      ci_dir: "{{ inputs.ci_dir }}"
+      ci_head_sha: "{{ inputs.ci_head_sha }}"
+      ci_url: "{{ inputs.ci_url }}"
+      task: |
+        GOAL
+        Say whether the PR of the issue works in the game, and leave it green when a correction can do it. The PR is
+        `pr`, else the one linked to `issue`, else the open PR of the current branch.
+
+        The checkout may be behind: first bring it to the PR head (`git fetch`, then a fast-forward merge; when it cannot
+        fast-forward, reply `blocked: branch-diverged`).
+
+        SUCCESS
+        - The CI results are explained: `<ci_dir>/unity-tests-EditMode.json`, `<ci_dir>/unity-tests-PlayMode.json`
+          and `gh pr checks <pr>`, waited for 45 minutes at most (then `blocked: checks-pending`). When
+          `ci_head_sha` is not the PR head, say it and rely on the local run.
+        - Each criterion `CA-n` has a proof that passes on the head you leave: a test, or a scenario
+          `Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json` for what is seen in play (format:
+          templates/recipes/unity-verify.md §3). A result the CI already gives on this head is not played again.
+        - Every failure has a cause you checked: `product`, `asset`, `fixture`, `env` or `spec`. It is `major` when a
+          criterion fails, the code does not compile, an exception is thrown or something that worked is broken; else
+          `minor`. A scenario that fails, then passes when replayed once, is `flaky`, not a failure.
+        - Each major failure of cause product, asset or fixture is corrected at its cause with the smallest change,
+          and its test passes afterwards. After three attempts it is reported.
+        - A failure listed in `.github/unity-known-failures.txt`, an `env` or a `spec` failure is reported, not
+          fixed. This is not a second code review: what is green stays as it is.
+
+        BLOCKED
+        `blocked: unity-lane` when `unity_lane.py` exits 2 twice; `blocked: feel-check` when a criterion
+        is tagged `needs-feel-check`, once all the rest is done; `blocked` with the reason when the PR is missing or
+        closed, or the checkout is not on its head.
+
+        PR COMMENT
+        One comment, in French, starting with `<!-- unity-test round=<round> -->` then « ## Test Unity — tour <round> :
+        passed | failed » (round = 1 + the earlier comments with that marker): the CI result with `ci_url`, each
+        criterion with its proof and result, what you corrected (`file:line`), what stays open and why, the failures
+        already on main, the flaky ones.
+
+        HAND BACK
+        - test-report.md: the comment, plus expected, actual and evidence for each failure
+        - result.json {"passed": <bool>, "pushed": <bool>, "fixable": <bool>, "verdict":
+          "passed|fixed|failed|blocked", "round": <n>, "report": "test-report.md", "failed": <major failures left>,
+          "failed_ids": [], "known_on_main": [], "minor": [], "flaky": [], "feel_check": [], "comment_url": "<url>",
+          "criteria": [{"id": "CA-n", "status": "pass|fail|deferred", "proof": "<test or scenario, and where it ran>"}]}
+        - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
+        `passed`: no major failure left and checks green, or corrected by your push and green locally. `pushed`: a
+        commit reached the PR branch. `fixable`: a major failure left has cause product, asset or fixture. Mirror
+        passed, pushed, fixable and verdict as signals.
+    outputs: [test-report.md, result.json, knowledge-proposals.json]

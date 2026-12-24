@@ -1,98 +1,75 @@
-//! Every `gh`/`git` spawn in `gh.rs` resolves its program through
-//! `resolve_program`, proven with a `PATH` shim that records its own argv.
+//! Every `gh`/`git` invocation in `gh.rs` routes through the injected `ProcessRunner`.
 
-use aidp_testkit::{EnvGuard, TempWorkspace};
-use std::io::Read;
-use std::path::Path;
+use aidp_core::models::process::{ProcessSpec, ScriptedOutput};
+use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild};
+use std::sync::{Arc, Mutex};
 
 const PR_TITLE: &str = "t";
 const PR_BODY: &str = "b";
 const PR_NUMBER: &str = "1";
 
-#[cfg(windows)]
-const SHIM_FILE_NAME: &str = "gh.cmd";
-#[cfg(not(windows))]
-const SHIM_FILE_NAME: &str = "gh";
-
-#[cfg(windows)]
-fn shim_script(marker_path: &Path) -> String {
-    format!(
-        "@echo off\r\necho %* >>\"{}\"\r\nexit /b 0\r\n",
-        marker_path.display()
-    )
+#[derive(Default)]
+struct RecordingRunner {
+    calls: Mutex<Vec<Vec<String>>>,
 }
 
-#[cfg(not(windows))]
-fn shim_script(marker_path: &Path) -> String {
-    format!(
-        "#!/bin/sh\necho \"$*\" >> \"{}\"\nexit 0\n",
-        marker_path.display()
-    )
-}
-
-fn install_shim(bin_dir: &Path, marker_path: &Path) {
-    let script_path = bin_dir.join(SHIM_FILE_NAME);
-    std::fs::write(&script_path, shim_script(marker_path)).expect("write gh shim");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script_path)
-            .expect("shim metadata")
-            .permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script_path, perms).expect("make shim executable");
+impl RecordingRunner {
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.calls.lock().expect("recording runner lock").clone()
     }
 }
 
-fn read_marker_lines(marker_path: &Path) -> Vec<String> {
-    let mut contents = String::new();
-    if let Ok(mut file) = std::fs::File::open(marker_path) {
-        file.read_to_string(&mut contents)
-            .expect("read marker file");
+impl ProcessRunner for RecordingRunner {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        self.calls
+            .lock()
+            .expect("recording runner lock")
+            .push(spec.args.clone());
+        ScriptedProcessRunner::new()
+            .with_output(ScriptedOutput {
+                status_code: 0,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+            .output(spec)
     }
-    contents
-        .lines()
-        .map(|line| line.trim().to_string())
-        .filter(|line| !line.is_empty())
-        .collect()
+
+    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::Error::other("spawn is not scripted"))
+    }
 }
 
 #[test]
 fn gh_verbs_spawn_through_resolve_program() {
-    let workspace = TempWorkspace::new("gh-resolve-program");
-    let bin_dir = workspace.child("bin");
-    std::fs::create_dir_all(&bin_dir).expect("create bin dir");
-    let marker_path = workspace.child("marker.txt");
-    install_shim(&bin_dir, &marker_path);
+    let runner = Arc::new(RecordingRunner::default());
+    let port: Arc<dyn ProcessRunner> = Arc::clone(&runner) as Arc<dyn ProcessRunner>;
 
-    let _path_guard = EnvGuard::set("PATH", &bin_dir.display().to_string());
+    aidp_integrations::gh::with_runner(port, || {
+        aidp_integrations::gh::pr_create(PR_TITLE, PR_BODY, None)
+            .expect("pr_create through the runner must succeed");
+        aidp_integrations::gh::pr_view(PR_NUMBER).expect("pr_view through the runner must succeed");
+        aidp_integrations::gh::pr_diff(PR_NUMBER).expect("pr_diff through the runner must succeed");
+    });
 
-    aidp_integrations::gh::pr_create(PR_TITLE, PR_BODY, None)
-        .expect("pr_create through the shim must succeed");
-
-    aidp_integrations::gh::pr_view(PR_NUMBER).expect("pr_view through the shim must succeed");
-
-    aidp_integrations::gh::pr_diff(PR_NUMBER).expect("pr_diff through the shim must succeed");
-
-    let lines = read_marker_lines(&marker_path);
+    let calls = runner.calls();
     assert_eq!(
-        lines.len(),
+        calls.len(),
         3,
-        "expected exactly 3 recorded invocations, got {lines:?}"
+        "expected exactly 3 recorded invocations, got {calls:?}"
     );
     assert!(
-        lines[0].starts_with("pr create"),
-        "unexpected: {}",
-        lines[0]
+        calls[0].starts_with(&["pr".to_string(), "create".to_string()]),
+        "unexpected: {:?}",
+        calls[0]
     );
     assert!(
-        lines[1].starts_with("pr view 1"),
-        "unexpected: {}",
-        lines[1]
+        calls[1].starts_with(&["pr".to_string(), "view".to_string(), "1".to_string()]),
+        "unexpected: {:?}",
+        calls[1]
     );
     assert!(
-        lines[2].starts_with("pr diff 1"),
-        "unexpected: {}",
-        lines[2]
+        calls[2].starts_with(&["pr".to_string(), "diff".to_string(), "1".to_string()]),
+        "unexpected: {:?}",
+        calls[2]
     );
 }

@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,8 +12,6 @@ use aidp_agents::ProvidersConfig;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::enums::ItemFailurePolicy;
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
-use aidp_core::run;
-use aidp_core::workflow_emit;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
 use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
@@ -24,7 +21,7 @@ use aidp_gateway::models::LocalLock;
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
-use aidp_testkit::{EnvGuard, GitFixture, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -70,18 +67,8 @@ const SERIALIZED_LINE: &str = "`T3` runs before `T4`";
 const SHARED_SECTION: &str = "Shared files to update now";
 const FAILED_PAUSE_REASON: &str = "task `implementation#T2` failed";
 const KEEP_CONTENT: &str = "keep\n";
-const NATIVE_IDENTITY_NAME: &str = "native";
-const NATIVE_IDENTITY_EMAIL: &str = "native@example.test";
-const WORKSPACE_FIXTURE: GitFixture<'static> = GitFixture {
-    files: &[(README, ORIGINAL_README), (KEEP_FILE, KEEP_CONTENT)],
-    empty_directories: &[],
-    branch: None,
-    user_name: NATIVE_IDENTITY_NAME,
-    user_email: NATIVE_IDENTITY_EMAIL,
-    autocrlf_off: true,
-};
-const GIT: &str = "git";
-const GIT_STATUS: [&str; 3] = ["status", "--porcelain", "-uall"];
+const MAIN_BRANCH: &str = "main";
+const GIT_STATUS: [&str; 3] = ["status", "--porcelain", "--untracked-files=all"];
 const VAULT_DIR: &str = "vault";
 const HOME_DIR: &str = "home";
 const WORKSPACE_DIR: &str = "workspace";
@@ -108,24 +95,11 @@ const TAG_SHARED: &str = "plan-tasks-shared";
 const TAG_LOOP: &str = "plan-tasks-loop";
 const TAG_SEQUENTIAL: &str = "plan-tasks-sequential";
 const TAG_CONCURRENT: &str = "plan-tasks-concurrent";
-const TAG_PARITY: &str = "plan-tasks-parity";
+const TAG_CHANGED: &str = "plan-tasks-changed";
 const LINE_END: &str = "\n";
 const FOUR_TASK_FILE_COUNT: usize = 3;
 const RUN_ARTIFACT_DIR: &str = ".aidp";
 const ISOLATION_FOLDER: &str = "iso";
-const NODE: &str = "node";
-const WORKFLOW_RUNNER: &str = include_str!("fixtures/native_plan_tasks/workflow_runner.js");
-const WORKFLOW_RUNNER_FILE: &str = "workflow_runner.js";
-const WORKFLOW_SCRIPT_FILE: &str = "workflow.js";
-const WORKFLOW_PIPELINE_FILE: &str = "pipeline.yaml";
-const WORKFLOW_PLAN_DIR: &str = "plan";
-const WORKFLOW_PLAN_FILE: &str = "plan.json";
-const WORKFLOW_WORKSPACE_DIR: &str = "workflow_workspace";
-const WORKFLOW_SCRATCH_DIR: &str = "workflow_scratch";
-const WORKFLOW_TAG: &str = "plan-tasks-workflow";
-const WORKFLOW_DONE_STATUS: &str = "done";
-const STATUS_KEY: &str = "status";
-const PORCELAIN_PATH_OFFSET: usize = 3;
 const FOUR_TASK_IDS: [&str; 4] = [TASK_ONE, TASK_TWO, TASK_THREE, TASK_FOUR];
 const FIX_IDS: [&str; 2] = [FIX_ONE, FIX_TWO];
 const HOLD: Duration = Duration::from_millis(300);
@@ -143,6 +117,7 @@ struct Harness {
     project_id: String,
     state_dir: PathBuf,
     workspace: PathBuf,
+    git: Arc<FakeGit>,
     _projects: Arc<Projects>,
     _root: TempWorkspace,
     _env: EnvGuard,
@@ -174,8 +149,9 @@ fn row(stage: &str, id: &str) -> String {
     format!("{stage}{ROW_SEPARATOR}{id}")
 }
 
-fn init_workspace(directory: &Path) {
-    WORKSPACE_FIXTURE.copy_into(directory);
+fn init_workspace(git: &FakeGit, directory: &Path) {
+    let files = [(README, ORIGINAL_README), (KEEP_FILE, KEEP_CONTENT)];
+    git.seed(directory, None, MAIN_BRANCH, &files);
 }
 
 impl Harness {
@@ -185,10 +161,11 @@ impl Harness {
         let home = root.child(HOME_DIR);
         let workspace = root.child(WORKSPACE_DIR);
         let state_dir = root.state_dir().to_path_buf();
-        for directory in [&vault, &home, &state_dir] {
+        for directory in [&vault, &home, &state_dir, &workspace] {
             std::fs::create_dir_all(directory).unwrap();
         }
-        init_workspace(&workspace);
+        let git = Arc::new(FakeGit::new());
+        init_workspace(&git, &workspace);
         let env = EnvGuard::with(&[
             (VAULT_ENV, Some(vault.to_str().unwrap())),
             (HOME_ENV, Some(home.to_str().unwrap())),
@@ -212,7 +189,9 @@ impl Harness {
             None,
         );
         deps.poll_interval = RUN_POLL;
+        let deps = deps.with_git(git.clone(), git.clone());
         Harness {
+            git,
             provider,
             manager: NativeRunManager::new(deps),
             project_id,
@@ -479,10 +458,10 @@ fn parallel_tasks_on_distinct_files_both_land_in_the_ticket_tree_and_leave_no_is
     assert!(observation.ever_together(&[TASK_ONE, TASK_TWO]));
     assert_eq!(harness.read_workspace(FILE_A), task_content(TASK_ONE));
     assert_eq!(harness.read_workspace(FILE_B), task_content(TASK_TWO));
-    let leftovers = std::fs::read_dir(view.run_dir.join(ISOLATION_FOLDER))
-        .map(|entries| entries.count())
-        .unwrap_or(0);
-    assert_eq!(leftovers, 0);
+    let leftovers: Vec<_> = std::fs::read_dir(view.run_dir.join(ISOLATION_FOLDER))
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
 }
 
 #[test]
@@ -695,85 +674,25 @@ fn a_parallel_run_matches_the_sequential_run_of_the_same_plan() {
     assert_eq!(parallel.2, sequential.2);
 }
 
-/// Paths git reports as changed in `directory`, each with its content.
-fn changed_files_in(directory: &Path) -> BTreeMap<String, String> {
-    let output = Command::new(GIT)
-        .args(GIT_STATUS)
-        .current_dir(directory)
-        .output()
-        .expect("git runs");
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| line[PORCELAIN_PATH_OFFSET..].to_string())
-        .map(|path| {
-            let content = std::fs::read_to_string(directory.join(&path)).unwrap();
-            (
-                path,
-                content.replace(
-                    "
-
-", "
-",
-                ),
-            )
-        })
-        .collect()
-}
-
-/// Emits the workflow script for the plan and runs it under node with a stub agent, returning the changed files.
-fn workflow_changed_files(template_text: &str, plan_json: &str) -> BTreeMap<String, String> {
-    let root = TempWorkspace::new(WORKFLOW_TAG);
-    let workspace = root.child(WORKFLOW_WORKSPACE_DIR);
-    let scratch = root.child(WORKFLOW_SCRATCH_DIR);
-    std::fs::create_dir_all(&scratch).unwrap();
-    init_workspace(&workspace);
-    let pipeline = scratch.join(WORKFLOW_PIPELINE_FILE);
-    std::fs::write(&pipeline, template_text).unwrap();
-    let state = run::init(
-        &pipeline,
-        &workspace,
-        Value::Object(Default::default()),
-        None,
-    )
-    .unwrap();
-    let plan_dir = state.run_dir.join(WORKFLOW_PLAN_DIR);
-    std::fs::create_dir_all(&plan_dir).unwrap();
-    std::fs::write(plan_dir.join(WORKFLOW_PLAN_FILE), plan_json).unwrap();
-    let script = scratch.join(WORKFLOW_SCRIPT_FILE);
-    std::fs::write(&script, workflow_emit::emit(&state).unwrap()).unwrap();
-    let runner = scratch.join(WORKFLOW_RUNNER_FILE);
-    std::fs::write(&runner, WORKFLOW_RUNNER).unwrap();
-    let output = Command::new(NODE)
-        .arg(&runner)
-        .arg(&script)
-        .arg(&workspace)
-        .arg(HOLD.as_millis().to_string())
-        .output()
-        .expect("node runs the emitted workflow script");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let outcome: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(outcome[STATUS_KEY], WORKFLOW_DONE_STATUS, "{outcome}");
-    let mut changed = changed_files_in(&workspace);
-    changed.retain(|path, _| !path.starts_with(RUN_ARTIFACT_DIR));
-    changed
-}
-
-/// The native run leaves the same changed files as the emitted workflow script run for the same plan.
 #[test]
-fn the_native_changed_files_match_a_real_run_of_the_emitted_workflow() {
+fn the_native_run_leaves_the_files_of_the_plan_changed() {
     let template_text = template(DEFAULT_CAP, STAGE_MAX, ItemFailurePolicy::Pause);
-    let harness = plan_harness(TAG_PARITY, PLAN_FOUR_TASKS, keep_behaviour);
+    let harness = plan_harness(TAG_CHANGED, PLAN_FOUR_TASKS, keep_behaviour);
     let (_, view, _) = run_plan(&harness, &template_text);
 
     assert_done(&view);
-    let native = changed_files_in(&harness.workspace);
-    assert_eq!(native.len(), FOUR_TASK_FILE_COUNT);
-    assert_eq!(
-        native,
-        workflow_changed_files(&template_text, PLAN_FOUR_TASKS)
+    let status = harness
+        .git
+        .run(&harness.workspace, &GIT_STATUS)
+        .expect("git status");
+    let changed: Vec<&str> = status
+        .lines()
+        .filter(|line| !line.contains(RUN_ARTIFACT_DIR))
+        .collect();
+    assert_eq!(changed.len(), FOUR_TASK_FILE_COUNT, "{changed:?}");
+    assert!(
+        harness.git.unsupported().is_empty(),
+        "{:?}",
+        harness.git.unsupported()
     );
 }

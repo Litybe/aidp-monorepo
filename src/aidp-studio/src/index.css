@@ -97,6 +97,10 @@
   --shiki-token-punctuation: var(--color-ink-muted);
   --shiki-token-link: var(--color-accent);
 
+  /* Loops advance in steps: a smooth one redraws at the screen's rate (up to 400 Hz) for as long as an agent works. */
+  --animate-spin: spin 1s steps(12) infinite;
+  --animate-pulse: pulse 2s steps(8) infinite;
+
   --radius-card: 0.375rem;
   --radius-sm: 0.25rem;
   --radius-xs: 0.125rem;
@@ -131,6 +135,7 @@
 
 :root {
   --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --ease-move: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 :root[data-theme='light'] {
@@ -280,4 +285,261 @@ body {
   50% {
     opacity: 0;
   }
+}
+
+/* « The agent is working » (WorkIndicator): the only loops, stepped. */
+@keyframes s-hop {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes s-pixel {
+  0% {
+    opacity: 1;
+  }
+  34%,
+  100% {
+    opacity: 0.25;
+  }
+}
+@keyframes s-bar {
+  0% {
+    transform: scaleY(0.35);
+  }
+  33% {
+    transform: scaleY(1);
+  }
+  66% {
+    transform: scaleY(0.6);
+  }
+}
+@keyframes s-orbit {
+  25% {
+    transform: translate(8px, 0);
+  }
+  50% {
+    transform: translate(8px, 8px);
+  }
+  75% {
+    transform: translate(0, 8px);
+  }
+}
+
+/*
+ * One-shot entrances (exits and moves: lib/motion.ts). `transform` and `opacity` only, so no layout runs.
+ */
+@keyframes m-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes m-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+@keyframes m-dialog {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
+@keyframes m-sheet {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes m-drawer {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes m-toast {
+  from {
+    transform: translateX(calc(100% + 1.25rem));
+  }
+}
+@keyframes m-countdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+@keyframes m-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+@keyframes m-send {
+  from {
+    opacity: 0;
+    transform: translateY(36px) scale(0.94);
+  }
+}
+@keyframes m-tab {
+  from {
+    opacity: 0;
+    transform: scaleX(0.4);
+  }
+}
+@keyframes m-hop {
+  40% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes m-dot {
+  from {
+    transform: scale(0);
+  }
+  60% {
+    transform: scale(1.5);
+  }
+}
+@keyframes m-bump {
+  40% {
+    transform: scale(1.25);
+  }
+}
+@keyframes m-digit {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes m-ping {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(3);
+  }
+}
+@keyframes m-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes m-fill {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@layer utilities {
+  .anim-fade { animation: m-fade 160ms ease-out; }
+  .anim-pop { animation: m-pop 140ms var(--ease-move); }
+  .anim-dialog { animation: m-dialog 200ms var(--ease-move); }
+  .anim-sheet { animation: m-sheet 240ms var(--ease-move); }
+  .anim-drawer { animation: m-drawer 220ms var(--ease-move); }
+  .anim-toast { animation: m-toast 240ms var(--ease-move); }
+  .anim-countdown { transform-origin: left; animation: m-countdown linear forwards; }
+  .anim-send { transform-origin: bottom right; animation: m-send 240ms var(--ease-move) backwards; }
+  .anim-tab { transform-origin: left; animation: m-tab 180ms var(--ease-move); }
+  .anim-hop { animation: m-hop 240ms ease-out; }
+  .anim-dot { animation: m-dot 220ms var(--ease-move); }
+  .anim-bump { animation: m-bump 260ms var(--ease-move); }
+  .anim-digit { animation: m-digit 200ms var(--ease-move); }
+  .anim-ping { animation: m-ping 600ms var(--ease-move) forwards; }
+  .anim-fill { animation: m-fill 500ms var(--ease-move); }
+  .anim-late { animation: m-fade 120ms ease-out 150ms backwards; }
+  .anim-draw path { stroke-dasharray: 1; animation: m-draw 240ms var(--ease-move); }
+  /* The first six rows arrive one after the other. */
+  .anim-cascade > :nth-child(-n + 6) { animation: m-drop 160ms var(--ease-move) backwards; }
+  .anim-cascade > :nth-child(2) { animation-delay: 28ms; }
+  .anim-cascade > :nth-child(3) { animation-delay: 56ms; }
+  .anim-cascade > :nth-child(4) { animation-delay: 84ms; }
+  .anim-cascade > :nth-child(5) { animation-delay: 112ms; }
+  .anim-cascade > :nth-child(6) { animation-delay: 140ms; }
+}
+
+/* A still copy leaving the screen, or moving between two columns (lib/motion.ts). */
+.anim-copy {
+  position: fixed !important;
+  z-index: 60 !important;
+  margin: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  pointer-events: none !important;
+}
+.anim-copy,
+.anim-copy * {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* View transitions: the theme circle (lib/motion.ts) and, on a phone, opening and leaving a conversation (router.tsx). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+@keyframes v-aside-out {
+  to {
+    transform: translateX(-25%);
+    opacity: 0.4;
+  }
+}
+@keyframes v-aside-in {
+  from {
+    transform: translateX(-25%);
+    opacity: 0.4;
+  }
+}
+@keyframes v-right-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes v-right-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+html:active-view-transition-type(push)::view-transition-old(root) {
+  animation: v-aside-out 240ms var(--ease-move) both;
+}
+html:active-view-transition-type(push)::view-transition-new(root) {
+  animation: v-right-in 240ms var(--ease-move) both;
+}
+html:active-view-transition-type(pop)::view-transition-old(root) {
+  z-index: 1;
+  animation: v-right-out 200ms ease-in both;
+}
+html:active-view-transition-type(pop)::view-transition-new(root) {
+  animation: v-aside-in 220ms var(--ease-move) both;
+}
+
+@keyframes v-gone {
+  to {
+    visibility: hidden;
+  }
+}
+/* Start screen (index.html), taken away by the first render: the robot draws itself line by line. After 8 s it goes by itself, so it never hides an error. */
+#splash {
+  animation: v-gone 1ms 8s forwards;
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  pointer-events: none;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font: 500 40px/1 var(--font-pixel);
+}
+@media (prefers-reduced-motion: reduce) {
+  #splash {
+    display: none;
+  }
+}
+#splash g {
+  animation: m-fade 1ms backwards;
+}
+#splash b {
+  font-weight: 500;
+  animation: m-fade 160ms ease-out 460ms backwards;
 }

@@ -130,7 +130,12 @@ fn test_dispatcher(skill_root: PathBuf) -> (Dispatcher, TempWorkspace, TempWorks
     let _skill_ws = TempWorkspace::new("dispatcher-test-skill");
 
     let projects = Arc::new(Projects::load(state_dir));
-    let sessions = SessionManager::load(state_dir, bus.clone(), projects.clone());
+    let sessions = SessionManager::load_with_runner(
+        state_dir,
+        bus.clone(),
+        projects.clone(),
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
     let dispatcher = Dispatcher {
         vault_root: PathBuf::new(),
         sessions,
@@ -424,7 +429,12 @@ fn dispatcher_with_snapshot(
 
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(state_dir));
-    let sessions = SessionManager::load(state_dir, bus.clone(), projects.clone());
+    let sessions = SessionManager::load_with_runner(
+        state_dir,
+        bus.clone(),
+        projects.clone(),
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
 
     let d = Dispatcher {
         vault_root: vault_root.to_path_buf(),
@@ -845,7 +855,12 @@ fn dispatcher_waiting_with_template(
 
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(state_dir));
-    let sessions = SessionManager::load(state_dir, bus.clone(), projects.clone());
+    let sessions = SessionManager::load_with_runner(
+        state_dir,
+        bus.clone(),
+        projects.clone(),
+        Arc::new(aidp_testkit::HeldAgentRunner::default()),
+    );
 
     let state = DispatcherState {
         mode: "waiting".to_string(),
@@ -1848,12 +1863,17 @@ fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
             .delay(QUEUE_TEST_HOLD)
             .exit_code(0),
     ));
-    d.sessions = SessionManager::load(state_ws.path(), d.bus.clone(), d.projects.clone())
-        .with_provider(QUEUE_TEST_PROVIDER, provider)
-        .with_providers_config(aidp_agents::ProvidersConfig {
-            default: Some(QUEUE_TEST_PROVIDER.to_string()),
-            ..aidp_agents::ProvidersConfig::default()
-        });
+    d.sessions = SessionManager::load_with_runner(
+        state_ws.path(),
+        d.bus.clone(),
+        d.projects.clone(),
+        Arc::new(aidp_testkit::FakeGit::new()),
+    )
+    .with_provider(QUEUE_TEST_PROVIDER, provider)
+    .with_providers_config(aidp_agents::ProvidersConfig {
+        default: Some(QUEUE_TEST_PROVIDER.to_string()),
+        ..aidp_agents::ProvidersConfig::default()
+    });
     aidp_tickets::testing::write_config(vault_ws.path(), QUEUE_PAUSED_CEILING_ONE);
     d.tick("install the ceiling");
     let launch = |name: &str| {

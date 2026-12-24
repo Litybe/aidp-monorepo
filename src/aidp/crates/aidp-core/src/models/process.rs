@@ -20,6 +20,8 @@ pub struct ProcessSpec {
     pub exact_program: bool,
     /// The entry names this program itself: a runner's override variable does not replace it.
     pub pinned_program: bool,
+    /// Spawned to outlive this process: no stdio, and no console unless `owned_process_group` hides one.
+    pub detached: bool,
 }
 
 impl ProcessSpec {

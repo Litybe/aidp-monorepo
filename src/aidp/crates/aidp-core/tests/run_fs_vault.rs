@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 mod common;
+use common::ports::{init, reconcile};
 use common::*;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());

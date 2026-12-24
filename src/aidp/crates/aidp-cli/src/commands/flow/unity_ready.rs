@@ -26,6 +26,6 @@ pub(super) fn unity_ready(
     let mut request = UnityReadyRequest::new(workspace);
     request.branch = Some(checkout::ticket_branch(ctx, key)?);
     request.timeout_seconds = timeout_seconds;
-    let report = ensure_ready(&request)?;
+    let report = ensure_ready(&*ctx.runner, &request)?;
     Ok(CommandOutput::text(serde_json::to_string(&report)?))
 }

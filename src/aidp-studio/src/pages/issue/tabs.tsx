@@ -9,6 +9,7 @@ import type { RunFile } from '../../api/types'
 import { Soon } from '../../components/ActionControls'
 import { formatBytes } from '../../lib/format'
 import { Markdown } from './markdown'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 const NO_RETRY = { retry: false } as const
 
@@ -77,7 +78,7 @@ export const ArtifactsTab = memo(function ArtifactsTab({ runIds }: { runIds: rea
   if (runIds.length === 0) return <p className="text-sm text-ink-faint">Aucun run lié pour l'instant.</p>
   if (missing) return <Soon what="Artefacts" />
   const docs = files.filter((file) => file.kind === 'md')
-  if (pending && docs.length === 0) return <p className="text-sm text-ink-faint">Chargement…</p>
+  if (pending && docs.length === 0) return <Skeleton />
   if (docs.length === 0) return <p className="text-sm text-ink-faint">Aucun artefact Markdown.</p>
   return (
     <ul className="space-y-2">
@@ -138,7 +139,7 @@ export const JOURNAL_MAX = 300
 
 export const JournalTab = memo(function JournalTab({ flowKey }: { flowKey: string }) {
   const journal = useJournal(flowKey, true)
-  if (journal.isPending) return <p className="text-sm text-ink-faint">Chargement…</p>
+  if (journal.isPending) return <Skeleton />
   if (journal.isError) return isMissing(journal.error) ? <Soon what="Journal" /> : <p className="text-sm text-err">{journal.error.message}</p>
   const lines = journal.data.slice(-JOURNAL_MAX)
   if (lines.length === 0) return <p className="text-sm text-ink-faint">Journal vide.</p>

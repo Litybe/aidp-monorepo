@@ -14,6 +14,7 @@ import { formatDateTime } from '../../lib/format'
 import { buildSessionList, isWorkflowSession, ofKind, sessionTitle, type Bucket, type SessionItem } from './sessionList'
 import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
 import { RenameSessionButton, SessionTitleInput, useRenameSession } from './SessionTitleEditor'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 type Filter = 'active' | 'input' | 'done' | 'archived'
 const FILTERS: { key: Filter; label: string; buckets: Bucket[]; empty: string }[] = [
@@ -143,7 +144,7 @@ export function MobileSessionList() {
         ) : null}
       </div>
       {sessions.isError ? <p className="text-err">Sessions illisibles : {sessions.error.message}</p> : null}
-      {sessions.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
+      {sessions.isPending ? <Skeleton /> : null}
       {!sessions.isPending && shown.length === 0 ? <EmptyState icon="sparkles" title={current.empty} hint={filter === 'active' ? 'Démarrez-en une avec le bouton +.' : undefined} /> : null}
       {shown.length > 0 ? (
         <ul className="space-y-2">

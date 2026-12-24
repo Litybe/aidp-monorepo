@@ -19,11 +19,11 @@ Contrainte machine : **rien ne s'installe sur C:** (disque de jeu). Toolchains, 
 | Brique | Où | Intérêt pour le jeu |
 |---|---|---|
 | Compilateur de pipelines YAML → plan d'exécution typé | `aidp-core` (`compose`, `pipeline`, `exec_plan`, `workflow_emit`, `prompt`) | Socle de tous les pipelines Unity, art, map |
-| Exécution **native** par le daemon (une session `claude -p` par stage, reply validée `agent-reply.v4`, réparation 1×, autonomie sans question) | `aidp-gateway/src/native_runs` | Les pipelines tournent sans session Claude Desktop ouverte |
-| Moteur de **flows** (machine à états pure, reprise après redémarrage, `action` / `pipeline` / `wait` / `human` / `loop`) | `aidp-flows` + `aidp-gateway/src/flows` | Remplace l'orchestration « à la main » de `/issue-queue` |
+| Exécution **native** par le daemon (une session `claude -p` par stage, reply validée `agent-reply.v4`, réparation 1×, autonomie sans question) | `aidp-gateway-runs/src/native_runs` | Les pipelines tournent sans session Claude Desktop ouverte |
+| Moteur de **flows** (machine à états pure, reprise après redémarrage, `action` / `pipeline` / `wait` / `human` / `loop`) | `aidp-flows` + `aidp-gateway-flows/src/flows` | Remplace l'orchestration « à la main » de `/issue-queue` |
 | **Dispatcher** de tickets avec slots, file d'attente, priorités, bloqueurs `waiting-on:` | `aidp-gateway/src/dispatcher.rs`, `aidp-tickets` | Choisit la prochaine issue à jouer |
 | **Budget tokens** : fenêtres 5 h / 7 j, seuils, réserve par run apprise par template, verdict `allow` / `wait` | `aidp-tickets/src/budget.rs`, `GET /api/dispatcher/budget` | Base de la gestion de consommation |
-| **Usage** agrégé par jour / projet / template / origine, journal des rate limits | `aidp-gateway/src/usage.rs`, `GET /api/usage`, `/api/usage/rate-limit` | Tableaux de bord du front |
+| **Usage** agrégé par jour / projet / template / origine, journal des rate limits | `aidp-gateway-sessions/src/usage.rs`, `GET /api/usage`, `/api/usage/rate-limit` | Tableaux de bord du front |
 | Ledger de coût par stage, détection d'anomalies, re-pricing | `aidp-core/src/cost`, `aidp cost` | Coût par issue |
 | Sessions, flux SSE, réponses, interruptions, worktrees, santé, bus d'événements | API gateway (`docs/gateway-api.md`) | Tout ce dont le front a besoin |
 | Lecture de PR (détail, fils, commentaires, marques) | `aidp-gateway/src/pr_*.rs` | Écran « PR » du front |
@@ -129,7 +129,7 @@ Migration : un script unique relabellise l'existant (`aidp:done` + PR ouverte �
 | G4 | **Bloqueurs GitHub** : « Dépend de #n » / « Blocked by #n » dans le corps et les dépendances natives GitHub (`gh api .../issues/<n>/dependencies/blocked_by`) alimentent `waiting-on:GH-<n>`. | `aidp-tickets/src/blockers.rs` |
 | G5 | **Ordre de dequeue** : milestone (la plus proche d'abord), puis label `prio:high|low`, puis numéro. La priorité manuelle du front passe devant. | `aidp-tickets/src/order.rs` |
 | G6 | **Triage** : une issue sans `CA-n` passe `aidp:triage` ; bouton « Affiner » dans le front qui lance un pipeline `issue-refine` (skill `github-issue-ticket`) qui réécrit le corps puis remet `aidp:ready`. | template `issue-refine.yaml` |
-| G7 | **Actions de flow GitHub** : `gh.issue_label`, `gh.issue_comment` (rapport de chaque étape sur l'issue), `gh.merge` existant, fermeture via `Closes #n`. | `aidp-gateway/src/flows/actions/` |
+| G7 | **Actions de flow GitHub** : `gh.issue_label`, `gh.issue_comment` (rapport de chaque étape sur l'issue), `gh.merge` existant, fermeture via `Closes #n`. | `aidp-gateway-flows/src/flows/actions/` |
 
 Exemple de `routing.yaml` :
 

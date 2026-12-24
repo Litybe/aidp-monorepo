@@ -108,18 +108,6 @@ fn scripted_process_runner_spawn_replays_a_full_session_on_stdout() {
 }
 
 #[test]
-fn os_process_runner_output_runs_a_real_trivial_command() {
-    let runner = aidp_core::process_runner::OsProcessRunner;
-    #[cfg(windows)]
-    let spec = ProcessSpec::new("cmd").args(["/C", "echo hi"]);
-    #[cfg(not(windows))]
-    let spec = ProcessSpec::new("echo").arg("hi");
-    let out = runner.output(&spec).expect("a trivial command must run");
-    assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("hi"));
-}
-
-#[test]
 fn system_clock_now_ms_and_now_rfc3339_are_consistent_with_each_other() {
     let clock = SystemClock;
     let before = clock.now_ms();

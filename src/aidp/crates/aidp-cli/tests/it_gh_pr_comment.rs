@@ -1,16 +1,14 @@
 //! `aidp gh pr-comment` posts a conversation comment through a scripted fake `gh`.
 
 use crate::common;
-use common::gh_shim::{install_gh_shim, BODIES_FILE};
+use common::gh_mock::FakeGh;
 use common::*;
 use serde_json::Value;
-use std::fs;
 
 const GH: &str = "gh";
 const PR_COMMENT: &str = "pr-comment";
 const BODY_FILE_FLAG: &str = "--body-file";
 const STDIN_MARKER: &str = "-";
-const PATH_VAR: &str = "PATH";
 const REPO_SLUG: &str = "owner/name";
 const PR_NUMBER: &str = "7";
 const COMMENT_BODY: &str = "correction applied after the test pass";
@@ -22,14 +20,9 @@ const REPLY_JSON: &str =
 #[test]
 fn pr_comment_posts_the_stdin_body_and_emits_id_and_url() {
     let ws = workspace();
-    let dir = install_gh_shim(ws.path(), REPLY_JSON);
-
-    let existing = std::env::var_os(PATH_VAR).unwrap_or_default();
-    let mut paths = vec![dir.clone()];
-    paths.extend(std::env::split_paths(&existing));
-    let joined = std::env::join_paths(paths).expect("join PATH");
+    let gh = FakeGh::new().with_default_stdout(REPLY_JSON);
     let output = aidp(&ws)
-        .env(PATH_VAR, joined)
+        .runner(gh.runner())
         .args([
             GH,
             PR_COMMENT,
@@ -46,6 +39,6 @@ fn pr_comment_posts_the_stdin_body_and_emits_id_and_url() {
     let reply: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
     assert_eq!(reply["id"], 99);
     assert_eq!(reply["url"], COMMENT_URL);
-    let bodies = fs::read_to_string(dir.join(BODIES_FILE)).expect("gh received a body");
+    let bodies = gh.inputs().join("\n");
     assert!(bodies.contains(COMMENT_BODY), "bodies: {bodies}");
 }

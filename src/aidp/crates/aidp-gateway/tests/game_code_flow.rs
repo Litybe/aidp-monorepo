@@ -27,7 +27,7 @@ use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
 use aidp_integrations::mock::{serve_on, MockHandle};
-use aidp_testkit::{EnvGuard, GitFixture, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use serde_json::{json, Value};
 
 const DEV_FLOW: &str = include_str!("fixtures/game_flows/game-code.yaml");
@@ -41,16 +41,6 @@ const MAIN_BRANCH: &str = "main";
 const README_FILE: &str = "README.md";
 const README_CONTENTS: &str = "game
 ";
-const GAME_IDENTITY_NAME: &str = "game";
-const GAME_IDENTITY_EMAIL: &str = "game@example.test";
-const GAME_FIXTURE: GitFixture<'static> = GitFixture {
-    files: &[(README_FILE, README_CONTENTS)],
-    empty_directories: &[],
-    branch: Some(MAIN_BRANCH),
-    user_name: GAME_IDENTITY_NAME,
-    user_email: GAME_IDENTITY_EMAIL,
-    autocrlf_off: true,
-};
 /// The pull request the dev lane opened: the test lane has no `pr.json` of its own and reads it live.
 struct DevPr;
 
@@ -88,6 +78,7 @@ struct FakeAidp {
     merge_stalls: AtomicBool,
     issues: BTreeMap<String, u64>,
     /// Every verb in call order: `worktree:<key>`, `branch:<key>`, `worktree-remove:<key>`, `checkout:<key>`, `restore:<key>`, `label:<aidp:x>`, `comment:<key>`, `pr-ready:<n>`, `pr-merge:<n>:<sha>`.
+    git: Arc<FakeGit>,
     verbs: Mutex<Vec<String>>,
     /// The `aidp:*` labels the issue showed after each label call.
     snapshots: Mutex<Vec<Vec<String>>>,
@@ -207,7 +198,7 @@ impl FakeAidp {
                 self.verbs.lock().unwrap().push(format!("worktree:{key}"));
                 let repo = aidp_core::vault::repo_segment(&self.project);
                 match aidp_gateway::worktrees::ensure(
-                    &aidp_core::process_runner::OsProcessRunner,
+                    self.git.as_ref(),
                     &self.project,
                     &self.vault,
                     &repo,
@@ -302,8 +293,8 @@ fn flag_value<'a>(args: &[&'a str], flag: &str) -> Option<&'a str> {
 }
 
 impl ProcessRunner for FakeAidp {
-    fn output(&self, _: &ProcessSpec) -> std::io::Result<std::process::Output> {
-        Err(std::io::Error::other("unexpected output call"))
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        self.git.output(spec)
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
@@ -381,6 +372,7 @@ struct World {
     engine: Arc<FlowEngine>,
     provider: Arc<ScriptedProvider>,
     cli: Arc<FakeAidp>,
+    git: Arc<FakeGit>,
     mock: MockHandle,
     project_id: String,
     vault: PathBuf,
@@ -400,7 +392,13 @@ fn world(tag: &str, script: Script, tickets: &[&str]) -> World {
         std::fs::create_dir_all(directory).unwrap();
     }
     let origin = root.child("origin.git");
-    GAME_FIXTURE.copy_with_origin_into(&workspace, &origin);
+    let git = Arc::new(FakeGit::new());
+    git.seed(
+        &workspace,
+        Some(&origin),
+        MAIN_BRANCH,
+        &[(README_FILE, README_CONTENTS)],
+    );
     let env = EnvGuard::with(&[
         ("AIDP_VAULT", Some(vault.to_str().unwrap())),
         ("HOME", Some(home.to_str().unwrap())),
@@ -425,6 +423,7 @@ fn world(tag: &str, script: Script, tickets: &[&str]) -> World {
     let cli = Arc::new(FakeAidp {
         mock: mock.base_url(),
         project: workspace.clone(),
+        git: git.clone(),
         vault: vault.clone(),
         dirty: AtomicBool::new(false),
         merge_stalls: AtomicBool::new(false),
@@ -490,6 +489,7 @@ fn world(tag: &str, script: Script, tickets: &[&str]) -> World {
         engine,
         provider,
         cli,
+        git,
         mock,
         project_id,
         vault: root_vault,
@@ -1170,21 +1170,6 @@ const OTHER_PR_NUMBER: u64 = 8;
 const LOCAL_FILE: &str = "local.txt";
 const NOT_PUSHED: &str = "PR worktree fix is not pushed";
 
-fn git(directory: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(directory)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
 impl World {
     /// The PR worktree of `number`, on the new branch `branch` pushed to origin.
     fn pr_worktree(&self, number: u64, branch: &str) -> PathBuf {
@@ -1193,14 +1178,17 @@ impl World {
         let path = aidp_gateway::worktrees::pr_worktree_path(&self.vault, &repo, number);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let path_text = path.to_str().unwrap();
-        git(project, &["worktree", "add", "-b", branch, path_text]);
-        git(&path, &["push", "origin", branch]);
+        self.git
+            .run(project, &["worktree", "add", "-b", branch, path_text])
+            .unwrap();
+        self.git.run(&path, &["push", "origin", branch]).unwrap();
         path
     }
 }
 
-fn head_name(directory: &Path) -> String {
-    git(directory, &["rev-parse", "--abbrev-ref", "HEAD"])
+fn head_name(git: &FakeGit, directory: &Path) -> String {
+    git.run(directory, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .unwrap()
 }
 
 fn passing_script() -> Script {
@@ -1220,15 +1208,15 @@ fn a_clean_pushed_pr_worktree_releases_the_branch_before_the_checkout() {
     world.start_test(TICKET_KEY);
     world.wait_gate(TICKET_KEY);
 
-    assert_eq!(head_name(&held), "HEAD");
-    assert_eq!(head_name(&other), OTHER_BRANCH);
+    assert_eq!(head_name(&world.git, &held), "HEAD");
+    assert_eq!(head_name(&world.git, &other), OTHER_BRANCH);
 }
 
-fn refused_release(tag: &str, spoil: impl FnOnce(&Path)) {
+fn refused_release(tag: &str, spoil: impl FnOnce(&FakeGit, &Path)) {
     let world = world(tag, passing_script(), &[TICKET_KEY]);
     let held = world.pr_worktree(PR_NUMBER, TICKET_BRANCH);
-    spoil(&held);
-    let head = git(&held, &["rev-parse", "HEAD"]);
+    spoil(&world.git, &held);
+    let head = world.git.run(&held, &["rev-parse", "HEAD"]).unwrap();
 
     world.start_test(TICKET_KEY);
     let state = world.wait(
@@ -1238,8 +1226,8 @@ fn refused_release(tag: &str, spoil: impl FnOnce(&Path)) {
     );
 
     assert!(format!("{state:?}").contains("PR-7"));
-    assert_eq!(head_name(&held), TICKET_BRANCH);
-    assert_eq!(git(&held, &["rev-parse", "HEAD"]), head);
+    assert_eq!(head_name(&world.git, &held), TICKET_BRANCH);
+    assert_eq!(world.git.run(&held, &["rev-parse", "HEAD"]).unwrap(), head);
     assert!(!world
         .cli
         .verbs()
@@ -1248,16 +1236,16 @@ fn refused_release(tag: &str, spoil: impl FnOnce(&Path)) {
 
 #[test]
 fn a_modified_pr_worktree_keeps_the_branch_and_stops_the_checkout() {
-    refused_release("release-dirty", |held| {
+    refused_release("release-dirty", |_, held| {
         std::fs::write(held.join(LOCAL_FILE), LOCAL_FILE).unwrap();
     });
 }
 
 #[test]
 fn an_unpushed_pr_worktree_keeps_the_branch_and_stops_the_checkout() {
-    refused_release("release-ahead", |held| {
+    refused_release("release-ahead", |git, held| {
         std::fs::write(held.join(LOCAL_FILE), LOCAL_FILE).unwrap();
-        git(held, &["add", "."]);
-        git(held, &["commit", "-m", LOCAL_FILE]);
+        git.run(held, &["add", "."]).unwrap();
+        git.run(held, &["commit", "-m", LOCAL_FILE]).unwrap();
     });
 }

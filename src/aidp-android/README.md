@@ -21,9 +21,10 @@ Au premier lancement, l'app demande l'adresse du daemon (ex. `http://192.168.1.1
 
 ## Dictée vocale
 
-Le bouton micro utilise le `SpeechRecognizer` natif d'Android (pont JS `AidpSpeech` dans `MainActivity.kt`).
-La permission micro est demandée au premier usage. Il faut un service de reconnaissance vocale sur le
-téléphone (ex. Google).
+Le bouton micro envoie l'audio à Gemini quand le daemon a une clé (`~/.aidp/gemini-key.txt` sur le PC) ; le
+téléphone doit avoir accès à Internet. Sinon, il utilise le `SpeechRecognizer` natif d'Android (pont JS
+`AidpSpeech` dans `MainActivity.kt`). La permission micro est demandée au premier usage.
+Pour ce secours, il faut un service de reconnaissance vocale sur le téléphone (ex. Google).
 
 ## Récupérer l'APK
 

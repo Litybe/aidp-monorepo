@@ -273,11 +273,7 @@ impl HermesAcpSession {
     /// Writes a registered request; a failed write forgets it.
     fn transmit(&self, id: u64, frame: &Value) -> Result<u64, AgentError> {
         if let Err(error) = self.write_frame(frame) {
-            let mut state = lock(&self.state);
-            state.translator.pending_methods.remove(&id);
-            if state.translator.prompt_id == Some(id) {
-                state.translator.abandon_prompt();
-            }
+            lock(&self.state).translator.forget(id);
             return Err(error);
         }
         Ok(id)
@@ -851,8 +847,9 @@ impl AgentControl for HermesAcpControl {
             if state.ended || state.closing || state.failed {
                 return Err(closed_input());
             }
-            if state.translator.prompt_in_flight() || state.queued.is_some() {
-                return Err(AgentError::Config(TURN_RUNNING_MESSAGE.to_string()));
+            let joins_turn = state.translator.prompt_in_flight();
+            if state.queued.is_some() || (joins_turn && !images.is_empty()) {
+                return Err(AgentError::Busy(TURN_RUNNING_MESSAGE.to_string()));
             }
             let persona = if state.prompted {
                 None
@@ -895,7 +892,7 @@ impl AgentControl for HermesAcpControl {
 
     fn interrupt(&self) -> Result<(), AgentError> {
         let session = &self.session;
-        {
+        let stopped_prompt = {
             let mut state = lock(&session.state);
             state.translator.clear_clarify_batch();
             if !state.ready {
@@ -905,15 +902,16 @@ impl AgentControl for HermesAcpControl {
             if !state.translator.prompt_in_flight() {
                 return Ok(());
             }
-        }
+            state.translator.prompt_id()
+        };
         session.write_frame(&session.cancel_frame()?)?;
         let (state, _) = session
             .changed
             .wait_timeout_while(lock(&session.state), CANCEL_EXIT_WAIT, |state| {
-                state.translator.prompt_in_flight() && !state.ended
+                state.translator.prompt_id() == stopped_prompt && !state.ended
             })
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let stopped = !state.translator.prompt_in_flight() || state.ended;
+        let stopped = state.translator.prompt_id() != stopped_prompt || state.ended;
         drop(state);
         if !stopped {
             session.kill_child();

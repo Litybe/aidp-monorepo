@@ -21,9 +21,20 @@ namespace Aidp.Playtest.TestSupport
             Scenario scenario = ScenarioParser.Parse(json, System.IO.Path.GetFileNameWithoutExtension(path));
 
             var options = new PlaytestOptions { ProjectRoot = root };
-            var runner = new PlaytestRunner(PlaytestRegistry.FromLoadedAssemblies(), options);
-            var result = new PlaytestResult(scenario.Id);
-            yield return runner.Run(scenario, result);
+            PlaytestResult result = null;
+            if (string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable(PlaytestConstants.FilmEnvironmentVariable)))
+            {
+                var runner = new PlaytestRunner(PlaytestRegistry.FromLoadedAssemblies(), options);
+                result = new PlaytestResult(scenario.Id);
+                yield return runner.Run(scenario, result);
+            }
+            else
+            {
+                options.GifFrameIntervalMs = PlaytestConstants.GifFrameIntervalMs;
+                PlaytestRunnerHost.Launch(scenario, options, done => result = done);
+                while (result == null)
+                    yield return null;
+            }
 
             Assert.That(result.Error, Is.Null, "scenario " + scenario.Id + " failed: " + result.Error);
             Assert.That(result.Passed, Is.True, "scenario " + scenario.Id + ":\n" + result.Summary());

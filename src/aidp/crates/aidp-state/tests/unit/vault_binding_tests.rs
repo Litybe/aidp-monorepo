@@ -1,4 +1,8 @@
 use super::*;
+use crate::models::constants::pragmas::PRAGMA_SYNCHRONOUS;
+
+const OFF_LEVEL: i64 = 0;
+const NORMAL_LEVEL: i64 = 1;
 
 #[test]
 fn a_bound_vault_and_its_children_resolve_to_the_bound_database() {
@@ -57,4 +61,25 @@ fn a_normalised_path_never_carries_a_verbatim_prefix() {
         let text = normalize(&path).display().to_string();
         assert_eq!(crate::plain_path::plain_path_str(&text), text);
     }
+}
+
+/// The fsync cut stays in [`IsolatedState`]: every other handle keeps the durable sync level.
+#[test]
+fn only_an_isolated_database_skips_the_disk_sync() {
+    let vault = tempfile::tempdir().unwrap();
+    let _isolated = IsolatedState::bind(vault.path()).unwrap();
+    let (throwaway, _) = resolve_for_vault(vault.path()).unwrap();
+    let durable = StateDb::open_in(&vault.path().join("durable")).unwrap();
+    let level = |database: &StateDb| {
+        database
+            .read(|connection| {
+                Ok(connection
+                    .pragma_query_value(None, PRAGMA_SYNCHRONOUS, |row| row.get::<_, i64>(0))?)
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        (level(&throwaway), level(&durable)),
+        (OFF_LEVEL, NORMAL_LEVEL)
+    );
 }

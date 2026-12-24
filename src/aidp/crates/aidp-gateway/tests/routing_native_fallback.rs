@@ -13,7 +13,7 @@ use aidp_agents::{
     AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProvidersConfig,
 };
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
+use aidp_core::process_runner::ProcessRunner;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
 use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
@@ -26,7 +26,7 @@ use aidp_gateway::routing::{cooldowns_file, decisions_file, load_cooldowns};
 use aidp_gateway::sessions::SessionManager;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
-use aidp_testkit::{EnvGuard, GitFixture, TempWorkspace};
+use aidp_testkit::{EnvGuard, FakeGit, TempWorkspace};
 use fake_provider::{Behaviour, ScriptedProvider};
 use serde_json::Value;
 
@@ -56,14 +56,6 @@ const POLL: Duration = Duration::from_millis(10);
 const SLOW_POLL: Duration = Duration::from_millis(400);
 const OVERLAP: Duration = Duration::from_millis(300);
 const MINUTE_MS: i64 = 60_000;
-const WORKSPACE_FIXTURE: GitFixture<'static> = GitFixture {
-    files: &[(README, "original\n")],
-    empty_directories: &[],
-    branch: None,
-    user_name: "routing",
-    user_email: "routing@example.test",
-    autocrlf_off: true,
-};
 
 /// A provider whose every session ends on a failed turn carrying `text`, after `delay`.
 struct FailingProvider {
@@ -140,7 +132,9 @@ fn setup(
     for directory in [&home, &vault, &state_dir] {
         std::fs::create_dir_all(directory).unwrap();
     }
-    WORKSPACE_FIXTURE.copy_into(&workspace);
+    std::fs::create_dir_all(&workspace).unwrap();
+    let git = Arc::new(FakeGit::new());
+    git.seed(&workspace, None, "main", &[(README, "original\n")]);
     std::fs::create_dir_all(home.join(AIDP_DIR)).unwrap();
     std::fs::write(home.join(AIDP_DIR).join(CONFIG_FILE), CONFIG).unwrap();
     let env = EnvGuard::with(&[
@@ -151,7 +145,7 @@ fn setup(
     let projects = Arc::new(Projects::load(&state_dir));
     let project_id = projects.add(workspace.to_str().unwrap()).id;
     let bus = Arc::new(Bus::new());
-    let runner: Arc<dyn ProcessRunner> = Arc::new(ScriptedProcessRunner::new());
+    let runner: Arc<dyn ProcessRunner> = git;
     let config: Value = serde_json::from_str(CONFIG).unwrap();
     let sessions =
         SessionManager::load_with_runner(&state_dir, bus.clone(), projects.clone(), runner)

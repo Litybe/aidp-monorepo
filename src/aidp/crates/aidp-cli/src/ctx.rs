@@ -6,6 +6,7 @@ use aidp_core::Format;
 pub use aidp_util::env::SKILL_ROOT_ENV;
 pub use aidp_util::names::TEMPLATES_DIR;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 const DEV_TEMPLATE_RELATIVE: &str = "templates/dev.yaml";
 /// Directory of the JSON schemas under the skill root.
@@ -42,7 +43,7 @@ pub struct Ctx {
     pub explicit_skill_root: Option<PathBuf>,
     pub clock: Box<dyn Clock>,
     pub git: Box<dyn Git>,
-    pub runner: Box<dyn ProcessRunner>,
+    pub runner: Arc<dyn ProcessRunner>,
 }
 
 impl Ctx {
@@ -58,7 +59,7 @@ impl Ctx {
             explicit_skill_root,
             clock: Box::new(SystemClock),
             git: Box::new(GitCli),
-            runner: Box::new(OsProcessRunner),
+            runner: Arc::new(OsProcessRunner),
         })
     }
 
@@ -221,7 +222,7 @@ impl Ctx {
             skill_root,
             clock: Box::new(FixedClock::from_rfc3339(TEST_NOW)),
             git: Box::new(RecordingGit::new()),
-            runner: Box::new(ScriptedProcessRunner::new()),
+            runner: Arc::new(ScriptedProcessRunner::new()),
         }
     }
 }

@@ -1,0 +1,55 @@
+# Goal-first audio lane: `game-audio-lite` with `audio-produce-goal`, which has the sound reviewed by someone who did not
+# compose it, so no review-fix step follows. A person listens before every merge.
+id: game-audio-goal
+version: 1
+inputs:
+  ticket: { required: true }
+settings:
+  max_merge_rounds: 2
+entries:
+  merge: { step: ready, keep: [worktree, branch] }
+steps:
+  - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
+  - id: produce
+    kind: pipeline
+    use: audio-produce-goal
+    phase: Réalisation
+    pushes: true
+  - id: review_comment
+    kind: action
+    use: gh.issue_comment
+    phase: Revue
+    with: { body: "Revue game-audio-goal : {{ steps.produce.outputs.verdict }}", cost_footer: true }
+    on_error: warn
+  - { id: review_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.produce.outputs.verdict != 'clean' && steps.produce.outputs.verdict != 'fixed'" }
+  - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue audio bloquée : issue bloquée" }, when: "steps.produce.outputs.verdict != 'clean' && steps.produce.outputs.verdict != 'fixed'" }
+  - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
+  - { id: checks, kind: wait, use: pr.checks, phase: Merge, on_error: warn }
+  - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.checks.outputs.passed != true" }
+  - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Checks PR non verts : issue bloquée" }, when: "steps.checks.outputs.passed != true" }
+  - { id: merge_review, kind: pipeline, use: merge-review-lite-sonnet, phase: Merge, pushes: false, when: "steps.checks.outputs.passed == true", on_error: warn }
+  - id: merge_review_comment
+    kind: action
+    use: gh.pr_comment
+    phase: Merge
+    with: { body: "merge-review.md", body_dir: "{{ steps.merge_review.outputs.runDir }}" }
+    when: "steps.checks.outputs.passed == true && (steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'not-ready')"
+    on_error: warn
+  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.checks.outputs.passed == true" }
+  # A person validates before every merge: no approvals policy here.
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Écouter l'audio (fichiers de la PR) puis merger la PR ?", choices: [approve], when: "steps.checks.outputs.passed == true" }
+  - id: merge_loop
+    kind: loop
+    phase: Merge
+    when: "steps.checks.outputs.passed == true"
+    max: 2
+    until: "steps.merge.outputs.merged == true || !(steps.merge_loop.iteration < settings.max_merge_rounds)"
+    body:
+      - { id: merge_fix, kind: pipeline, use: merge-conflict, pushes: true, when: "steps.merge.outputs.conflict == true" }
+      - { id: merge, kind: action, use: gh.merge }
+  - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.checks.outputs.passed == true && steps.merge.outputs.merged != true" }
+  - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.checks.outputs.passed == true && steps.merge.outputs.merged != true" }
+  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge, when: "steps.checks.outputs.passed == true && steps.merge.outputs.merged == true" }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }

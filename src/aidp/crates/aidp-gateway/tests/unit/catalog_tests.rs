@@ -5,7 +5,8 @@ const FLOW_ID: &str = "test-flow";
 const OTHER_ID: &str = "other";
 const BAD_PATH: &str = "../escape";
 const TEMPLATE_YAML: &str = include_str!("../fixtures/native_runs/gated.yaml");
-const FLOW_YAML: &str = include_str!("../fixtures/flows/test-flow.yaml");
+const FLOW_YAML: &str =
+    include_str!("../../../aidp-gateway-flows/tests/fixtures/flows/test-flow.yaml");
 const CYCLIC_YAML: &str = include_str!("../fixtures/catalog/cycle.yaml");
 const EMPTY_OBJECT: &str = "{}";
 const EXPECTED_STAGE_COUNT: usize = 3;

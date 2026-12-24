@@ -5,14 +5,11 @@ use aidp_testkit::TempWorkspace;
 use common::*;
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Output;
 
 const GH: &str = "gh";
-const RULES_FILE: &str = "gh.rules";
 const CALLS_FILE: &str = "gh.calls";
 const INPUTS_FILE: &str = "gh.inputs";
-const PATH_VAR: &str = "PATH";
 const REPO_SLUG: &str = "owner/name";
 const PR_NUMBER: &str = "7";
 const RUN_ID: &str = "run-7";
@@ -48,80 +45,38 @@ const MARKED_THREADS: &str = r#"{"data":{"viewer":{"login":"bot"},"repository":{
 {"id":"T-2","isResolved":false,"path":"src/new_name.rs","line":2,"comments":{"totalCount":1,"nodes":[{"id":"C-2","body":"<!-- aidp:finding id=F-2 run=run-7 pass=1 -->\nx"}]}}
 ]}}}}}"#;
 const MARKED_REVIEWS: &str = r#"[{"id":99,"body":"aidp review pass 1\n- <!-- aidp:finding id=F-3 run=run-7 pass=1 --> `src/a.rs:99` x"}]"#;
-const SHIM_SOURCE: &str = r#"
-use std::io::Write;
-
-fn main() {
-    let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let joined = args.join(" ");
-    let mut calls = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("gh.calls"))
-        .unwrap();
-    writeln!(calls, "{joined}").unwrap();
-    if let Some(position) = args.iter().position(|arg| arg == "--input") {
-        let content = std::fs::read_to_string(&args[position + 1]).unwrap_or_default();
-        let mut inputs = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("gh.inputs"))
-            .unwrap();
-        writeln!(inputs, "{}", content.replace('\n', " ")).unwrap();
-    }
-    let rules = std::fs::read_to_string(dir.join("gh.rules")).unwrap_or_default();
-    for line in rules.lines() {
-        let mut parts = line.splitn(2, '\t');
-        let needle = parts.next().unwrap_or("");
-        let stdout_file = parts.next().unwrap_or("");
-        if !needle.is_empty() && joined.contains(needle) {
-            print!("{}", std::fs::read_to_string(stdout_file).unwrap_or_default());
-            std::process::exit(0);
-        }
-    }
-    eprintln!("unscripted gh call");
-    std::process::exit(1);
-}
-"#;
-
 struct FakeGh {
-    dir: PathBuf,
+    mock: common::gh_mock::FakeGh,
 }
 
 impl FakeGh {
-    fn new(ws: &TempWorkspace) -> Self {
-        let dir = ws.path().join("bin");
-        fs::create_dir_all(&dir).expect("create shim dir");
-        gh_shim::install_compiled_shim(&dir, SHIM_SOURCE);
-        Self { dir }
+    fn new(_ws: &TempWorkspace) -> Self {
+        Self {
+            mock: common::gh_mock::FakeGh::new().strict(),
+        }
     }
 
     fn script(&self, replies: &[(&str, &str)]) {
-        let mut rules = Vec::new();
-        for (index, (needle, stdout)) in replies.iter().enumerate() {
-            let stdout_path = self.dir.join(format!("out{index}.txt"));
-            fs::write(&stdout_path, stdout).expect("write canned stdout");
-            rules.push(format!("{needle}\t{}", stdout_path.display()));
+        for (needle, stdout) in replies {
+            self.mock.rule(needle, 0, stdout);
         }
-        fs::write(self.dir.join(RULES_FILE), rules.join("\n")).expect("write rules");
     }
 
     fn lines(&self, file: &str) -> Vec<String> {
-        fs::read_to_string(self.dir.join(file))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
+        if file == INPUTS_FILE {
+            self.mock
+                .inputs()
+                .into_iter()
+                .map(|body| body.replace('\n', " "))
+                .collect()
+        } else {
+            self.mock.calls()
+        }
     }
 
     fn run(&self, ws: &TempWorkspace, args: &[&str]) -> Output {
-        let existing = std::env::var_os(PATH_VAR).unwrap_or_default();
-        let mut paths = vec![self.dir.clone()];
-        paths.extend(std::env::split_paths(&existing));
-        let joined = std::env::join_paths(paths).expect("join PATH");
         aidp(ws)
-            .env(PATH_VAR, joined)
+            .runner(self.mock.runner())
             .arg(GH)
             .args(args)
             .output()
