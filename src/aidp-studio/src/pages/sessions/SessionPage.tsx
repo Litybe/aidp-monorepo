@@ -444,7 +444,8 @@ export function SessionConversation({
         ref={list}
         role="log"
         aria-label="Conversation"
-        className="min-h-0 flex-1 overflow-auto"
+        // `relative` keeps the sr-only (absolute) tool names inside this scroller: without it they stretch the whole page.
+        className="relative min-h-0 flex-1 overflow-auto"
         onScroll={(event) => {
           const element = event.currentTarget
           following.current = element.scrollHeight - element.scrollTop - element.clientHeight <= FOLLOW_SLACK_PX
