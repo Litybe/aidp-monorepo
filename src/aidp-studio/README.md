@@ -64,7 +64,8 @@ Then open `http://127.0.0.1:3001/`. A UI action that `POST`s needs
   their one-click actions (merge, approve, answer, unblock).
 - **Sidebar** (desktop): pages grouped as Suivi / Studio / Pilotage, badges for the inbox and the memory
   proposals, daemon and Unity state at the bottom. « Replier » keeps icons only (remembered in
-  `localStorage`). On the phone, a bottom tab bar holds Accueil, Board, Inbox, Unity and « Plus… ».
+  `localStorage`). On the phone, a bottom tab bar holds Accueil, Board, Sessions and « Plus… »
+  (with the inbox count); in a session, the header bubble shows the most used quota and opens the detail.
 - **Palette** (`Ctrl K`, `/`): jump to a page, an issue (`#214` or a word of its title) or run a global
   action (Sync GitHub, pause / resume the dispatcher, Nouveau run). Its chunk loads on first use.
 - **Chords**: `g` then `h` Accueil, `b` Board, `i` Inbox, `u` Unity, `a` Art, `m` Mémoire, `$` Budget,
