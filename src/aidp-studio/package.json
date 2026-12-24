@@ -1,7 +1,7 @@
 {
   "name": "aidp-studio",
   "private": true,
-  "version": "8.4.8",
+  "version": "8.4.9",
   "type": "module",
   "description": "Front of the aidp gateway for a solo Unity game: board, inbox, Unity, budget, settings.",
   "scripts": {
