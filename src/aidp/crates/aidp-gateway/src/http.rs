@@ -2393,6 +2393,7 @@ fn route(
             | "inbox"
             | "ui-prefs"
             | "hermes"
+            | crate::models::constants::dictation::DICTATION_SEGMENT
             | crate::models::constants::mcp_configuration::RUNTIME_SEGMENT
             | crate::models::constants::mcp_servers::MCP_SEGMENT
             | "providers",

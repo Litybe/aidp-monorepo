@@ -2651,6 +2651,12 @@ Shows a local HTML or SVG file in the browser tab of a session page, which sends
 | `POST /api/local-view` | `{path}` | `200 {url}`, `url` is `/api/local-view/:token/:name`. Normal authentication. `path` is absolute, free of `..`, under a project, the vault or its worktrees root, and ends in `.html`, `.htm` or `.svg`. `400` relative path, `403` `..`, outside the roots, other extension or denied name (`.env*`, keys, `.git`...), `404` missing file, `503` more than 256 live tokens. The token is random, bound to the file's directory, and expires after 1 hour without use |
 | `GET /api/local-view/:token/*path` | | `200` the file under that directory, no authentication header: the token is the credential. `Content-Security-Policy: sandbox allow-scripts allow-popups` (opaque origin: no call to the API, no Tauri IPC) and `X-Content-Type-Options: nosniff`; `Content-Type` from the UI MIME table. An `.html` or `.htm` file gets a script before `</body>` that posts `{type: "aidp-local-view-height", h}` to `parent`. `403` denied name on any segment, `404` unknown token, missing file, `..`, or a path leaving the directory (symbolic links included), `413` above 20 MiB |
 
+## Dictation
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /api/dictation/session` | | `200 {token, vocabulary}`: a single-use Gemini Live token and up to 1000 terms to recognize (`~/.aidp/dictation-vocabulary.txt`, one per line, then project names, then built-in terms). The front streams its microphone straight to Google with it. `404` no key in `~/.aidp/gemini-key.txt` (the front then uses the browser recognizer), `502` Google refused or is unreachable. The key is never returned. |
+
 ## Bus events
 
 Every fact the daemon produces is also published on its internal event bus and forwarded over
