@@ -32,9 +32,12 @@ function leaving(frames: Keyframe[], duration: number) {
       const { left, top } = el.getBoundingClientRect()
       const box = { left, top, width: el.offsetWidth, height: el.offsetHeight }
       const copy = el.cloneNode(true) as HTMLElement
+      const scrolled = [el, ...el.children].map((part) => part.scrollTop)
       // After the commit: an element still there was only given another ref.
       queueMicrotask(() => {
-        if (!el.isConnected) showCopy(copy, box, frames, duration)
+        if (el.isConnected) return
+        showCopy(copy, box, frames, duration)
+        ;[copy, ...copy.children].forEach((part, index) => (part.scrollTop = scrolled[index] ?? 0))
       })
     }
   }

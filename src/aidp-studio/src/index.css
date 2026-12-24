@@ -511,8 +511,14 @@ html:active-view-transition-type(pop)::view-transition-new(root) {
   animation: v-aside-in 220ms var(--ease-move) both;
 }
 
-/* Start screen (index.html), taken away by the first render: the robot draws itself line by line. */
+@keyframes v-gone {
+  to {
+    visibility: hidden;
+  }
+}
+/* Start screen (index.html), taken away by the first render: the robot draws itself line by line. After 8 s it goes by itself, so it never hides an error. */
 #splash {
+  animation: v-gone 1ms 8s forwards;
   position: fixed;
   inset: 0;
   z-index: 70;
@@ -524,6 +530,11 @@ html:active-view-transition-type(pop)::view-transition-new(root) {
   background: var(--color-canvas);
   color: var(--color-ink);
   font: 500 40px/1 var(--font-pixel);
+}
+@media (prefers-reduced-motion: reduce) {
+  #splash {
+    display: none;
+  }
 }
 #splash g {
   animation: m-fade 1ms backwards;

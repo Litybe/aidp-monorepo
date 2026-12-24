@@ -159,12 +159,15 @@ export function createAppRouter() {
     routeTree,
     defaultPreload: false,
     // Keyframes of `push` and `pop`: index.css. A browser without view transitions just shows the page.
-    defaultViewTransition: {
-      types: ({ fromLocation, toLocation }) => {
-        const slide = window.matchMedia?.(MOBILE_QUERY).matches && !reducedMotion() ? conversationSlide(fromLocation?.pathname, toLocation.pathname) : null
-        return slide ? [slide] : false
-      },
-    },
+    // One that knows them without their types would run an empty one on every navigation.
+    defaultViewTransition: globalThis.CSS?.supports?.('selector(:active-view-transition-type(push))')
+      ? {
+          types: ({ fromLocation, toLocation }) => {
+            const slide = window.matchMedia(MOBILE_QUERY).matches && !reducedMotion() ? conversationSlide(fromLocation?.pathname, toLocation.pathname) : null
+            return slide ? [slide] : false
+          },
+        }
+      : false,
   })
 }
 

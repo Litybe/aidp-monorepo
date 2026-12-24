@@ -32,6 +32,8 @@ import { readStored, writeStored } from '../lib/storage'
 
 const STORAGE_KEY = 'aidp-studio.sidebar'
 const PAST_LIMIT = 100
+/** Six rows, 28 ms apart, 160 ms each (`anim-cascade`). */
+const CASCADE_MS = 320
 const EMPTY: never[] = []
 const GROUP_MODES = [['date', 'Date'], ['status', 'Statut'], ['project', 'Projet']] as const
 
@@ -244,7 +246,7 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
           style={tint ? { color: tint } : undefined}
           className={`group/project mt-1 flex h-6 items-center gap-1 px-1 text-[13.5px] font-semibold ${tint ? '' : 'text-ink-faint hover:text-ink'} ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
         >
-          <Button variant="bare" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={() => { setToggled(true); onToggle() }} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+          <Button variant="bare" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={() => { setToggled(true); setTimeout(() => setToggled(false), CASCADE_MS); onToggle() }} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
             <Icon name="chevronRight" size={12} className={`not-italic transition-transform duration-160 ${folded ? '' : 'rotate-90'}`} />
             {glyph}
             <span className="truncate">{label}</span>
