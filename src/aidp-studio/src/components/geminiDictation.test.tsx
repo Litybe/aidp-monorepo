@@ -54,8 +54,6 @@ describe('Gemini dictation', () => {
     vi.stubGlobal('AudioWorkletNode', class {
       port = port
     })
-    URL.createObjectURL = () => 'blob:pcm'
-    URL.revokeObjectURL = () => {}
     Object.defineProperty(navigator, 'mediaDevices', {
       value: { getUserMedia: () => Promise.resolve({ getTracks: () => [{ stop: stopTrack }] }) },
       configurable: true,

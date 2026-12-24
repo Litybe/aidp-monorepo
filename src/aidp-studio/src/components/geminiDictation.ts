@@ -12,17 +12,8 @@ const FINAL_TIMEOUT_MS = 8000
 /** The final text may come in several messages: end once none came for this long. */
 const FINAL_QUIET_MS = 1200
 
-/** Groups the microphone into 100 ms chunks. */
-const WORKLET = `registerProcessor('pcm', class extends AudioWorkletProcessor {
-  constructor() { super(); this.chunk = new Int16Array(${SAMPLE_RATE / 10}); this.size = 0 }
-  process([input]) {
-    for (const sample of input[0] ?? []) {
-      this.chunk[this.size++] = Math.max(-1, Math.min(1, sample)) * 32767
-      if (this.size === this.chunk.length) { this.port.postMessage(this.chunk.slice().buffer); this.size = 0 }
-    }
-    return true
-  }
-})`
+/** `public/pcm-worklet.js`: a file, not a `blob:` URL, which the built page's CSP refuses. */
+const WORKLET_URL = '/pcm-worklet.js'
 
 interface ServerMessage {
   setupComplete?: unknown
@@ -142,12 +133,7 @@ export function startGeminiDictation(on: DictationHandlers): LiveDictation {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
     if (over()) return closeMicrophone()
     audio = new AudioContext({ sampleRate: SAMPLE_RATE })
-    const module = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))
-    try {
-      await audio.audioWorklet.addModule(module)
-    } finally {
-      URL.revokeObjectURL(module)
-    }
+    await audio.audioWorklet.addModule(WORKLET_URL)
     if (over()) return
     const node = new AudioWorkletNode(audio, 'pcm')
     sendInput({ activityStart: {} })

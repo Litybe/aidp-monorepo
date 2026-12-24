@@ -19,7 +19,7 @@ export function DictationButton({ onAppend, compact = false }: { onAppend: (text
         <Icon name={recording ? 'stop' : 'mic'} size={compact ? 16 : 20} />
       </Button>
       {interim || error ? (
-        <span className={`basis-full text-xs ${error ? 'text-warn' : 'text-ink-faint'}`} role="status">
+        <span className={`order-last basis-full text-xs ${error ? 'text-warn' : 'text-ink-faint'}`} role="status">
           {error ?? interim}
         </span>
       ) : null}
