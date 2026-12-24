@@ -18,6 +18,8 @@ const RUN_ID: &str = "run-files-1";
 const VAULT_ENV: &str = "AIDP_VAULT";
 const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 const TICKET_KEY: &str = "LOC-9";
+const ANDROID_ORIGIN: &str = "http://tauri.localhost";
+const FOREIGN_ORIGIN: &str = "https://evil.example";
 
 struct Fixture {
     _workspace: TempWorkspace,
@@ -89,7 +91,7 @@ fn boot() -> Fixture {
         hook_token: String::new(),
         ui_token: String::new(),
         read_only: false,
-        allowed_origins: vec![],
+        allowed_origins: vec![ANDROID_ORIGIN.to_string()],
     };
     let handle = serve_on(listener, config).unwrap();
     Fixture {
@@ -173,6 +175,25 @@ fn run_files_are_listed_and_served_confined() {
         get(fx.port, "/api/runs/nope/files/plan/plan.md").status(),
         404
     );
+    fx.handle.stop();
+}
+
+/// The Android app reads run files from another origin: its WebView drops a reply without CORS.
+#[test]
+fn run_files_are_readable_from_the_android_app() {
+    let fx = boot();
+    let url = format!(
+        "http://127.0.0.1:{}/api/runs/{RUN_ID}/files/plan/plan.md",
+        fx.port
+    );
+    for (origin, allowed) in [
+        (ANDROID_ORIGIN, Some(ANDROID_ORIGIN)),
+        (FOREIGN_ORIGIN, None),
+    ] {
+        let response = ureq::get(&url).set("Origin", origin).call().unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.header("Access-Control-Allow-Origin"), allowed);
+    }
     fx.handle.stop();
 }
 
