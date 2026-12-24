@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DictationButton } from './DictationButton'
 
@@ -102,6 +102,20 @@ describe('Gemini dictation', () => {
     expect(onAppend.mock.calls).toEqual([['texte dicté']])
     expect(screen.getByRole('status').textContent).toContain('connexion à Gemini perdue')
     expect(stopTrack).toHaveBeenCalled()
+  })
+
+  it('goes before the phone recognizer, which takes over without a key', async () => {
+    const bridge = { start: vi.fn(), stop: vi.fn() }
+    vi.stubGlobal('AidpSpeech', bridge)
+    await record(() => {})
+    expect(bridge.start).not.toHaveBeenCalled()
+    cleanup()
+
+    answer(404, { error: 'no key', code: 'not_found' })
+    await record(() => {})
+    expect(bridge.start).toHaveBeenCalledWith('fr-FR')
+    fireEvent.click(screen.getByLabelText('Dicter'))
+    expect(bridge.stop).toHaveBeenCalledTimes(1)
   })
 
   it('falls back to the browser recognizer, silently without a key and with a reason otherwise', async () => {
