@@ -5,22 +5,22 @@ import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionInfo } from '../../api/types'
 import { ActionButton } from '../../components/ActionControls'
+import { QuotaBubble } from '../../components/QuotaBubble'
 import { Icon } from '../../components/ui/Icon'
 import { Popover } from '../../components/ui/Popover'
 import { endQuestion, isResumable, sessionTitle } from './sessionList'
 import { isCancellable, isLive } from './sessionState'
-import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateDot } from './SessionStatus'
+import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge } from './SessionStatus'
 import { RenameSessionButton, SessionTitleInput } from './SessionTitleEditor'
 
 const ROUND = 'flex size-10 shrink-0 items-center justify-center rounded-full bg-raised text-ink-muted transition-colors hover:text-ink aria-expanded:text-ink'
 
-/** Phone header, one line: round back button, truncated title, round state indicator, ⋮ menu holding every other action. */
+/** Phone header, one line: round back button, truncated title, quota bubble, ⋮ menu holding every other action. */
 export function SessionMobileHeader({
   session,
   git,
   activity,
   now,
-  busy,
   panelOpen,
   onTogglePanel,
   onResume,
@@ -34,7 +34,6 @@ export function SessionMobileHeader({
   git: SessionGit | undefined
   activity: SessionActivity | undefined
   now: number
-  busy: boolean
   panelOpen: boolean
   onTogglePanel: () => void
   onResume: () => void
@@ -73,7 +72,7 @@ export function SessionMobileHeader({
           {onRename ? <RenameSessionButton title={displayTitle} onClick={() => setEditing(true)} /> : null}
         </div>
       )}
-      <SessionStateDot status={session.status} busy={busy} />
+      <QuotaBubble />
       <Popover
         label="Plus d’actions"
         panelLabel="Actions de la session"

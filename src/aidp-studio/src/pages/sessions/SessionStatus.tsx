@@ -185,20 +185,6 @@ export function SessionStateLabel({ status }: { status: string }) {
   )
 }
 
-/** Phone header: the state as one round indicator (spinner while the agent works, coloured dot otherwise); the label is its title. */
-export function SessionStateDot({ status, busy }: { status: string; busy: boolean }) {
-  const view = sessionStateView(status)
-  return (
-    <span role="status" aria-label={view.label} title={view.label} className={`flex size-10 shrink-0 items-center justify-center rounded-full bg-raised ${view.cls}`}>
-      {busy ? (
-        <span aria-hidden="true" className="size-4 animate-spin rounded-full border-2 border-line-strong border-t-current" />
-      ) : (
-        <span aria-hidden="true" className={`size-2.5 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
-      )}
-    </span>
-  )
-}
-
 /** Daemon session status (`queued` | `starting` | `running` | `waiting_user` | `cancelling` | `idle` | `done` | `failed` | `cancelled` | `orphaned`) as a pill. */
 export function SessionStatusPill({ status }: { status: string }) {
   const view = sessionStateView(status)
