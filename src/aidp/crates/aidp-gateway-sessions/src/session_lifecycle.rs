@@ -166,6 +166,13 @@ impl SessionManager {
     ) {
         let err = live.last_turn_error.load(Ordering::SeqCst);
         live.workflow_stop.store(true, Ordering::SeqCst);
+        if !std::mem::take(&mut *lock(&live.held)).is_empty() {
+            self.push_event(
+                id,
+                live,
+                json!({ "kind": SessionEventKind::Error, "message": HELD_MESSAGE_LOST }),
+            );
+        }
         let success = code == Some(0) && !err && !cancelled;
         let provider_error = lock(&live.provider_error).clone();
         let quota_error =

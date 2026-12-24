@@ -335,7 +335,7 @@ impl<D: StdioDialect> AgentControl for StdioControl<D> {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         match state.phase {
             SessionPhase::Ended => Err(closed_input()),
-            SessionPhase::Running => Err(AgentError::Config(D::MESSAGES.turn_running.to_string())),
+            SessionPhase::Running => Err(AgentError::Busy(D::MESSAGES.turn_running.to_string())),
             SessionPhase::Waiting | SessionPhase::Idle => session.start_turn(&mut state, text),
         }
     }

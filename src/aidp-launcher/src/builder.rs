@@ -4,7 +4,7 @@ use crate::proc_util;
 use crate::services::{Kind, Services};
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// What must be rebuilt.
 #[derive(Clone, Copy, Default)]
@@ -76,9 +76,14 @@ fn install(src: &Path, dst_dir: &str, name: &str, tx: &Tx) -> bool {
     }
 }
 
-/// `npm ci` runs once for web and desk: forced by a manifest change, or when `node_modules` is missing.
-fn needs_npm_ci(t: Targets, node_modules_exists: bool) -> bool {
-    t.npm_ci || !node_modules_exists
+/// `npm ci` runs once for web and desk: forced by a manifest change, or when the last install is
+/// missing or older than the lock file, as after a `git pull` made outside the launcher.
+fn needs_npm_ci(t: Targets, installed: Option<SystemTime>, lock: Option<SystemTime>) -> bool {
+    t.npm_ci || installed.is_none() || installed < lock
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 /// Stops affected services, rebuilds the targets, then restarts what was running.
@@ -117,7 +122,9 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
             );
     }
     let studio = root.join("src").join("aidp-studio");
-    if (t.desk || t.web) && ok && needs_npm_ci(t, studio.join("node_modules").exists()) {
+    let installed = modified(&studio.join("node_modules").join(".package-lock.json"));
+    let lock = modified(&studio.join("package-lock.json"));
+    if (t.desk || t.web) && ok && needs_npm_ci(t, installed, lock) {
         step(tx, "npm ci");
         ok = run_streamed(
             proc_util::command(&proc_util::tool("npm"))
@@ -197,14 +204,18 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
 #[cfg(test)]
 mod tests {
     use super::{needs_npm_ci, Targets};
+    use std::time::{Duration, SystemTime};
 
     #[test]
-    fn npm_ci_when_forced_or_missing() {
+    fn npm_ci_when_forced_missing_or_older_than_the_lock() {
+        let old = Some(SystemTime::UNIX_EPOCH);
+        let new = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1));
         let t = Targets::from_paths(&["src/aidp-studio/src/a.ts".into()]);
-        assert!(!needs_npm_ci(t, true));
-        assert!(needs_npm_ci(t, false));
+        assert!(!needs_npm_ci(t, new, old));
+        assert!(needs_npm_ci(t, None, old));
+        assert!(needs_npm_ci(t, old, new));
         let t = Targets::from_paths(&["src/aidp-studio/package-lock.json".into()]);
-        assert!(needs_npm_ci(t, true));
+        assert!(needs_npm_ci(t, new, old));
     }
 
     #[test]

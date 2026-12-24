@@ -78,7 +78,7 @@ impl SessionManager {
                         self.emit_updated(id);
                     }
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => self.send_held(id, live),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     lock(&live.handle).take();
                     return (None, false);
@@ -296,6 +296,7 @@ impl SessionManager {
                 *lock(&live.provider_error) = is_error.then(|| {
                     format!("{} {result}", subtype.as_deref().unwrap_or_default())
                 });
+                let holding = !lock(&live.held).is_empty();
                 let provider = self.session_provider(id);
                 let (auto_close, relaunched) = self
                     .update(id, |r| {
@@ -324,7 +325,10 @@ impl SessionManager {
                                 r.last_text = Some(format!("[{s}]"));
                             }
                         }
-                        (r.auto_close && r.pending_question.is_none(), r.resumed)
+                        (
+                            r.auto_close && r.pending_question.is_none() && !holding,
+                            r.resumed,
+                        )
                     })
                     .unwrap_or_default();
                 if relaunched && !is_error {
@@ -336,18 +340,18 @@ impl SessionManager {
                         handed_back = record.auto_close
                     });
                 }
-                self.push_event(
-                    id,
-                    live,
-                    json!({
-                        "kind": SessionEventKind::TurnEnd,
-                        "result": result,
-                        "subtype": subtype,
-                        "isError": is_error,
-                        "costUsd": cost_usd,
-                        "durationMs": duration_ms,
-                    }),
-                );
+                let mut turn_end = json!({
+                    "kind": SessionEventKind::TurnEnd,
+                    "result": result,
+                    "subtype": subtype,
+                    "isError": is_error,
+                    "costUsd": cost_usd,
+                    "durationMs": duration_ms,
+                });
+                if holding {
+                    turn_end["continues"] = json!(true);
+                }
+                self.push_event(id, live, turn_end);
                 if let Some(rec) = self.snapshot(id) {
                     let mut d = Self::summary(&rec);
                     d["isError"] = json!(is_error);
@@ -367,13 +371,14 @@ impl SessionManager {
                 let closes_now = if auto_close {
                     self.snapshot(id).is_none_or(|record| record.auto_close)
                 } else {
-                    handed_back
+                    handed_back && !holding
                 };
                 if closes_now {
                     Self::close_input(live);
                 } else if auto_close {
                     let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
                 }
+                self.send_held(id, live);
             }
             AgentEvent::RateLimit {
                 status,

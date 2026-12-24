@@ -3,9 +3,9 @@ import { useState, type ReactNode } from 'react'
 import type { ModelChoice } from '../../api/generated/ModelChoice'
 import { favoritesFirst, toggleFavoriteModel, useUiPrefs } from '../../api/uiPrefs'
 import { Icon } from '../../components/ui/Icon'
-import { PillChoices } from '../../components/ui/PillChoices'
 import { Popover, PopoverItem, POPOVER_TRIGGER } from '../../components/ui/Popover'
 import { groupByProvider, shortModelLabel } from '../issue/stream'
+import { EffortPicker } from './EffortPicker'
 
 type Props = {
   choices: readonly ModelChoice[]
@@ -20,6 +20,9 @@ type Props = {
   allowDefault?: boolean
   onChangeModel: (id: string) => void
   onChangeEffort: (level: string) => void
+  /** Reads the models again from their source. */
+  onRefresh: () => void
+  refreshing: boolean
   /** Shown above the models (the provider choice of a new conversation). */
   header?: ReactNode
   /** `quiet`: borderless trigger, panel right-aligned, a sheet on a phone (default `pill`: composer trigger). */
@@ -28,8 +31,8 @@ type Props = {
 
 const labelOf = (choice: ModelChoice) => shortModelLabel(choice.label || choice.id)
 
-/** Trigger + popover card (model list, effort pills) replacing the composer's two native selects. */
-export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, effort, disabled, allowDefault, onChangeModel, onChangeEffort, header, variant = 'pill' }: Props) {
+/** Trigger + popover card (model list, effort slider) replacing the composer's two native selects. */
+export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, effort, disabled, allowDefault, onChangeModel, onChangeEffort, onRefresh, refreshing, header, variant = 'pill' }: Props) {
   const current = choices.find((choice) => choice.id === modelId)
   const name = current ? labelOf(current) : shortModelLabel(fallbackLabel ?? 'Modèle')
   const groups = groupByProvider(choices) ?? [{ provider: '', choices: [...choices] }]
@@ -65,9 +68,13 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
       {(close) => (
         <>
           {header}
+          <div className="flex items-center justify-between px-1 pb-1 text-[10px] uppercase text-ink-faint">
+            Modèle
+            <Button variant="icon" size="sm" aria-label="Actualiser la liste des modèles" title="Actualiser la liste des modèles" aria-busy={refreshing} disabled={refreshing} onClick={onRefresh}>
+              <Icon name="refresh" size={12} className={refreshing ? 'animate-spin' : ''} />
+            </Button>
+          </div>
           {choices.length > 0 ? (
-          <>
-          <div className="px-1 pb-1 text-[10px] uppercase text-ink-faint">Modèle</div>
           <div className={`overflow-y-auto ${quiet ? 'max-h-[min(15rem,22dvh)]' : 'max-h-60'}`}>
             {allowDefault ? (
               <PopoverItem
@@ -131,13 +138,11 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
               )
             })}
           </div>
-          </>
           ) : null}
           {efforts.length > 0 ? (
             <>
               <div className="my-2 border-t border-line" />
-              <div className="px-1 pb-1 text-[10px] uppercase text-ink-faint">Effort</div>
-              <PillChoices choices={efforts.map((level) => ({ id: level, label: level }))} value={effort} onChange={onChangeEffort} />
+              <EffortPicker key={modelId} efforts={efforts} effort={effort} defaultEffort={current?.defaultEffort} onChange={onChangeEffort} />
             </>
           ) : null}
         </>

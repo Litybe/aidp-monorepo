@@ -16,6 +16,8 @@ use crate::models::{
 pub struct HermesAcpTranslator {
     pub(crate) pending_methods: HashMap<u64, String>,
     pub(crate) prompt_id: Option<u64>,
+    /// Prompts sent while `prompt_id` runs: Hermes folds them into that turn and replies at once.
+    pub(crate) joined_prompts: Vec<u64>,
     pub(crate) session_id: Option<String>,
     pub(crate) model: Option<String>,
     pub(crate) model_choices: Vec<String>,
@@ -73,10 +75,24 @@ impl HermesAcpTranslator {
 
     /// Gives up the prompt in flight: its late reply is ignored.
     pub(crate) fn abandon_prompt(&mut self) {
-        if let Some(id) = self.prompt_id.take() {
+        for id in self
+            .prompt_id
+            .take()
+            .into_iter()
+            .chain(self.joined_prompts.drain(..))
+        {
             self.pending_methods.remove(&id);
         }
         self.reset_turn();
+    }
+
+    /// Forgets a request that could not be written.
+    pub(crate) fn forget(&mut self, id: u64) {
+        self.pending_methods.remove(&id);
+        self.joined_prompts.retain(|joined| *joined != id);
+        if self.prompt_id == Some(id) {
+            self.abandon_prompt();
+        }
     }
 
     /// Drops any pending multi-question clarify batch so later questions never reuse stale answers.

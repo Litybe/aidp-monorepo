@@ -8,6 +8,7 @@ pub const BUILT_IN_MODELS: [&str; 4] = [
     "gemini-3.1-flash-lite",
 ];
 pub const LIST_MODELS_FLAG: &str = "--list-models";
+pub const LIST_MODELS_FAILED: &str = "the Gemini CLI did not return its model list";
 /// The line a model entry of the listing opens with ends with its label in parentheses.
 pub const LABEL_OPEN: &str = " (";
 pub const LABEL_CLOSE: char = ')';

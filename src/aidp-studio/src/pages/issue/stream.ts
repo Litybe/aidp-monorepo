@@ -463,7 +463,9 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
         }
         lastKind = lines.at(-1)?.kind ?? null
         if (lines.length > 0) turnEnded = lastKind === 'result' || lastKind === 'done'
-        if (asRecord(asRecord(data)?.['event'])?.['kind'] === 'turn_end') turnEnded = true
+        const event = asRecord(asRecord(data)?.['event'])
+        // `continues`: messages held during this turn start the next one at once.
+        if (event?.['kind'] === 'turn_end') turnEnded = event['continues'] !== true
         if (lines.some((line) => line.kind === 'done')) {
           finished = true
           reconnecting = false
