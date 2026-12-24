@@ -358,7 +358,7 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
               }
             }}
           />
-            <div className={`ml-auto flex max-w-full min-w-0 items-center justify-end gap-1 pb-0.5 max-md:order-2 max-md:flex-1 max-md:pb-0 ${tall ? 'order-2' : ''}`}>
+            <div className={`ml-auto flex max-w-full min-w-0 items-center justify-end gap-1 pb-0.5 has-[[role=status]]:flex-wrap max-md:order-2 max-md:flex-1 max-md:pb-0 ${tall ? 'order-2' : ''}`}>
             {controls}
               {!disabled ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
             {stopping ? (
