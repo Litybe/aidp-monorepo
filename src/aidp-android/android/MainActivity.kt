@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -33,6 +34,7 @@ class MainActivity : TauriActivity() {
     const val MAX_SILENT_RESTARTS = 4
     const val RESTART_DELAY_MS = 150L
     const val PAUSE_MS = 5000L
+    const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     val WEB_SCHEMES = setOf("http", "https")
     val EXTERNAL_SCHEMES = setOf("http", "https", "mailto")
     // Data no other app may be handed from a web page: the app's own files.
@@ -294,6 +296,10 @@ class MainActivity : TauriActivity() {
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
     )
     super.onCreate(savedInstanceState)
+    // Android 17 cuts the app off from the daemon on the LAN until the user allows it (declared by Tauri's debug manifest).
+    if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+      requestPermissions(arrayOf(LOCAL_NETWORK)) { granted -> if (granted == true) web?.reload() }
+    }
     val content = findViewById<View>(android.R.id.content)
     // --color-canvas of aidp-studio, shown behind the bars.
     content.setBackgroundColor(Color.rgb(6, 10, 19))
