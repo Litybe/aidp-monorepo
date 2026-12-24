@@ -46,7 +46,7 @@ function precompress(): Plugin {
 }
 
 const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; connect-src 'self'; frame-src 'self' https://www.youtube-nocookie.com https://open.spotify.com; object-src 'none'; base-uri 'self'"
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; connect-src 'self' wss://generativelanguage.googleapis.com; frame-src 'self' https://www.youtube-nocookie.com https://open.spotify.com; object-src 'none'; base-uri 'self'"
 
 /** Tauri IPC from a page it loads over http (the Desk shell on the daemon's web build): `ipc:` and WebView2's `http://ipc.localhost`. */
 const TAURI_IPC = 'ipc: http://ipc.localhost'
