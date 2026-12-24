@@ -18,6 +18,7 @@ aidp gateway serve --bind 0.0.0.0
 Sans cette origine, l'app affiche « Daemon injoignable » alors que le daemon répond.
 
 Au premier lancement, l'app demande l'adresse du daemon (ex. `http://192.168.1.10:3001`) et le jeton.
+À partir d'Android 17, elle demande aussi l'accès au réseau local : sans lui, le daemon reste injoignable.
 
 ## Dictée vocale
 
@@ -35,7 +36,7 @@ l'ancien sans perdre l'adresse ni le jeton), HTTP en clair autorisé. Mise à jo
 l'artefact et installer l'APK.
 
 Quand les minutes GitHub sont épuisées (`scripts/ci-local.ps1 on`), il tourne sur le PC, runner `pc-aidp`,
-avec les outils de `D:\DevTools\android` : `jdk17` (Temurin 17) et `sdk` (SDK 36, build-tools 35 et 36,
+avec les outils de `D:\DevTools\android` : `jdk17` (Temurin 17) et `sdk` (SDK 37, build-tools 35 et 36,
 NDK 27), plus la cible Rust `aarch64-linux-android`.
 
 ## Build local
