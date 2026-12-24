@@ -10,7 +10,8 @@ use crate::models::ProviderHealth;
 use crate::sessions::SessionManager;
 use crate::sync::lock;
 use aidp_agents::{PROVIDERS_KEY, PROVIDER_VERSION_ARG};
-use aidp_core::bounded_process::run_bounded;
+use aidp_core::bounded_process::{finish_within, run_bounded};
+use aidp_core::process_runner::ProcessSpec;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -198,9 +199,29 @@ fn expired_from_events(events: &[Value]) -> Option<String> {
         })
 }
 
+/// `cmd` as data, for an installed runner: outputs captured, its whole tree owned.
+fn probe_spec(cmd: &Command) -> ProcessSpec {
+    let text = |value: &std::ffi::OsStr| value.to_string_lossy().into_owned();
+    let mut spec = ProcessSpec::new(text(cmd.get_program())).args(cmd.get_args().map(text));
+    spec.envs = cmd
+        .get_envs()
+        .filter_map(|(name, value)| Some((text(name), text(value?))))
+        .collect();
+    spec.piped_stdout = true;
+    spec.piped_stderr = true;
+    spec.owned_process_group = true;
+    spec
+}
+
 /// Run a `Command` bounded by `timeout`; `None` on spawn failure or timeout.
 fn run_bounded_with(mut cmd: Command, timeout: Duration) -> ProbeOutcome {
-    let output = run_bounded(&mut cmd, timeout).ok()?;
+    let output = match aidp_core::host_runner::installed() {
+        Some(runner) => {
+            let mut child = runner.spawn(&probe_spec(&cmd)).ok()?;
+            finish_within(&mut *child, timeout).ok()?
+        }
+        None => run_bounded(&mut cmd, timeout).ok()?,
+    };
     (!output.timed_out()).then(|| (output.success(), output.stdout_text(), output.stderr_text()))
 }
 

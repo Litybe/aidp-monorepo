@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const STREAM: &str = include_str!("fixtures/fake_provider/stream.jsonl");
+const STREAM: &str =
+    include_str!("../../aidp-gateway-sessions/tests/fixtures/fake_provider/stream.jsonl");
 const FAKE_PROVIDER_ID: &str = "fake";
 const MCP_CONFIGURATION_ID: &str = "session-runtime";
 const MCP_PRIVATE_KEY: &str = "PRIVATE_MCP_VALUE";

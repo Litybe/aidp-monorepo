@@ -99,6 +99,7 @@ pub fn record_resume(
         git: &git,
         prices: &prices,
         usage: &NoUsage,
+        runner: &*crate::host_runner::current(),
     };
     record_resume_with(
         state,

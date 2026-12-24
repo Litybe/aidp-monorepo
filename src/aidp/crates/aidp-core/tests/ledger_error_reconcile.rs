@@ -18,8 +18,11 @@ use std::path::PathBuf;
 
 use aidp_core::cost::load_error;
 use aidp_core::models::constants::cost::MODEL_PRICES_ENV;
-use aidp_core::run::{reconcile, RunState, StageState};
+use aidp_core::run::{RunState, StageState};
 use aidp_testkit::{EnvGuard, TempWorkspace};
+
+mod common;
+use common::ports::reconcile;
 
 const MISSING_PRICES_PATH: &str = "C:/definitely/does/not/exist/model-prices.json";
 

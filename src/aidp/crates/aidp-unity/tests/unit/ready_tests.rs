@@ -1,11 +1,9 @@
 use super::*;
+use aidp_testkit::FakeGit;
 use chrono::Duration as ChronoDuration;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 const POLL_MILLIS: u64 = 10;
 const TIMEOUT_SECONDS: u64 = 5;
-const SHORT_TIMEOUT_SECONDS: u64 = 1;
 const STALE_SECONDS: i64 = 60;
 const STATE_BUSY: &str = "busy";
 const OK_RESULT: &str = r#"{"ok":true}"#;
@@ -29,29 +27,20 @@ fn write_heartbeat(project: &Path, heartbeat: &Heartbeat) {
     write_atomic(&join_parts(project, &HEARTBEAT_FILE), &body.to_string()).unwrap();
 }
 
-fn compile_responder(
-    project: PathBuf,
-    result: &'static str,
-) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = stop.clone();
-    let handle = std::thread::spawn(move || {
-        let requests = join_parts(&project, &COMPILE_REQUESTS_DIR);
-        let results = join_parts(&project, &COMPILE_RESULTS_DIR);
-        while !flag.load(Ordering::SeqCst) {
-            if let Ok(entries) = std::fs::read_dir(&requests) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name();
-                    if name.to_string_lossy().ends_with(".json") {
-                        let _ = std::fs::create_dir_all(&results);
-                        let _ = std::fs::write(results.join(&name), result);
-                    }
-                }
-            }
-            std::thread::sleep(Duration::from_millis(POLL_MILLIS));
+/// The editor side of the compile bridge: answers every pending request with `result`.
+fn compile_responder(project: &Path, result: &'static str) -> impl Fn(Duration) {
+    let requests = join_parts(project, &COMPILE_REQUESTS_DIR);
+    let results = join_parts(project, &COMPILE_RESULTS_DIR);
+    move |_| {
+        std::fs::create_dir_all(&results).unwrap();
+        for entry in std::fs::read_dir(&requests).unwrap() {
+            std::fs::write(results.join(entry.unwrap().file_name()), result).unwrap();
         }
-    });
-    (stop, handle)
+    }
+}
+
+fn ready(request: &UnityReadyRequest) -> UnityReadyReport {
+    ensure_ready(&FakeGit::new(), request).unwrap()
 }
 
 fn request(project: &Path) -> UnityReadyRequest {
@@ -96,10 +85,8 @@ fn heartbeat_freshness_uses_the_larger_of_the_two_limits_and_needs_a_state() {
 fn a_fresh_editor_and_a_green_compile_are_ready() {
     let dir = tempfile::tempdir().unwrap();
     write_heartbeat(dir.path(), &heartbeat(1, Some(HEARTBEAT_STATE_IDLE), None));
-    let (stop, handle) = compile_responder(dir.path().to_path_buf(), OK_RESULT);
-    let report = ensure_ready(&request(dir.path())).unwrap();
-    stop.store(true, Ordering::SeqCst);
-    handle.join().unwrap();
+    let editor = compile_responder(dir.path(), OK_RESULT);
+    let report = ensure_ready_pausing(&FakeGit::new(), &request(dir.path()), &editor).unwrap();
     assert!(report.ok);
     assert!(report.blocked.is_none());
     assert!(!report.opened);
@@ -109,10 +96,8 @@ fn a_fresh_editor_and_a_green_compile_are_ready() {
 fn a_red_compile_is_blocked_compile_failed() {
     let dir = tempfile::tempdir().unwrap();
     write_heartbeat(dir.path(), &heartbeat(1, Some(HEARTBEAT_STATE_IDLE), None));
-    let (stop, handle) = compile_responder(dir.path().to_path_buf(), FAILED_RESULT);
-    let report = ensure_ready(&request(dir.path())).unwrap();
-    stop.store(true, Ordering::SeqCst);
-    handle.join().unwrap();
+    let editor = compile_responder(dir.path(), FAILED_RESULT);
+    let report = ensure_ready_pausing(&FakeGit::new(), &request(dir.path()), &editor).unwrap();
     assert!(!report.ok);
     assert_eq!(report.blocked.as_deref(), Some(BLOCKED_COMPILE_FAILED));
 }
@@ -122,8 +107,8 @@ fn a_silent_compile_bridge_is_blocked_compile_failed() {
     let dir = tempfile::tempdir().unwrap();
     write_heartbeat(dir.path(), &heartbeat(1, Some(HEARTBEAT_STATE_IDLE), None));
     let mut silent = request(dir.path());
-    silent.timeout_seconds = SHORT_TIMEOUT_SECONDS;
-    let report = ensure_ready(&silent).unwrap();
+    silent.timeout_seconds = 0;
+    let report = ready(&silent);
     assert_eq!(report.blocked.as_deref(), Some(BLOCKED_COMPILE_FAILED));
 }
 
@@ -134,7 +119,7 @@ fn a_stale_editor_stays_closed_when_opening_is_disabled() {
         dir.path(),
         &heartbeat(500, Some(HEARTBEAT_STATE_IDLE), None),
     );
-    let report = ensure_ready(&request(dir.path())).unwrap();
+    let report = ready(&request(dir.path()));
     assert_eq!(report.blocked.as_deref(), Some(BLOCKED_EDITOR_CLOSED));
     assert!(!report.opened);
 }
@@ -144,9 +129,11 @@ fn an_editor_that_cannot_be_started_is_blocked_open_failed() {
     let dir = tempfile::tempdir().unwrap();
     let mut opening = request(dir.path());
     opening.open_if_closed = true;
-    opening.editor = Some(dir.path().join("no-such-unity-editor"));
-    let report = ensure_ready(&opening).unwrap();
+    let git = FakeGit::new();
+    let report = ensure_ready(&git, &opening).unwrap();
     assert_eq!(report.blocked.as_deref(), Some(BLOCKED_EDITOR_OPEN_FAILED));
+    let refused = git.unsupported();
+    assert!(refused[0].contains(FLAG_PROJECT_PATH), "{refused:?}");
 }
 
 #[test]
@@ -154,7 +141,7 @@ fn a_branch_is_ignored_when_the_project_is_not_a_git_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let mut branched = request(dir.path());
     branched.branch = Some("feat/x".to_string());
-    let report = ensure_ready(&branched).unwrap();
+    let report = ready(&branched);
     assert!(report.branch.is_none());
     assert_eq!(report.blocked.as_deref(), Some(BLOCKED_EDITOR_CLOSED));
 }

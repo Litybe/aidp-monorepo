@@ -18,6 +18,7 @@ import { agoLabel, type Liveness } from '../issue/liveness'
 import { isCancellable, isLive } from '../sessions/sessionState'
 import { AGENT_GROUPS, groupOf, isVisible, rank } from './agents'
 import { McpServersSection } from './McpServersSection'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 /** Group of a session before its stream is read: the stream only refines the label of each row. */
 function coarseLiveness(session: SessionInfo): Liveness {
@@ -93,7 +94,7 @@ export default function AgentsPage() {
       .map((session) => ({ session, live: coarseLiveness(session) }))
       .sort((a, b) => rank(a.live) - rank(b.live) || Date.parse(b.session.startedAt ?? '') - Date.parse(a.session.startedAt ?? ''))
   }, [sessions.data, now])
-  if (sessions.isPending) return <p className="text-ink-faint">Chargement…</p>
+  if (sessions.isPending) return <Skeleton />
   if (sessions.isError) {
     return (
       <div className="w-full space-y-6">

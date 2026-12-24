@@ -8,8 +8,6 @@ use std::fs;
 use std::process::Output;
 
 const GH: &str = "gh";
-const RULES_FILE: &str = "gh.rules";
-const PATH_VAR: &str = "PATH";
 const GATEWAY_DIR_VAR: &str = "AIDP_GATEWAY_DIR";
 const REPO_FLAG: &str = "--repo";
 const REPO_SLUG: &str = "owner/name";
@@ -23,60 +21,25 @@ const REVIEWS_PAYLOAD: &str =
 const THREADS_PAYLOAD: &str =
     include_str!("../../aidp-integrations/tests/unit/fixtures/review_threads_conversation.json");
 const PR_VIEW_PAYLOAD: &str = r#"{"number":1,"url":"https://github.com/owner/name/pull/1"}"#;
-const SHIM_SOURCE: &str = r#"
-fn main() {
-    let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    let joined = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
-    let rules = std::fs::read_to_string(dir.join("gh.rules")).unwrap_or_default();
-    for line in rules.lines() {
-        let mut parts = line.splitn(3, '\t');
-        let needle = parts.next().unwrap_or("");
-        let code: i32 = parts.next().unwrap_or("0").parse().unwrap_or(0);
-        let stdout_file = parts.next().unwrap_or("");
-        if !needle.is_empty() && joined.contains(needle) {
-            if !stdout_file.is_empty() {
-                print!("{}", std::fs::read_to_string(stdout_file).unwrap_or_default());
-            }
-            if code != 0 {
-                eprintln!("refused");
-            }
-            std::process::exit(code);
-        }
-    }
-}
-"#;
 
 struct FakeGh {
-    dir: std::path::PathBuf,
-    rules: Vec<String>,
+    mock: common::gh_mock::FakeGh,
 }
 
 impl FakeGh {
-    fn new(ws: &TempWorkspace) -> Self {
-        let dir = ws.path().join("bin");
-        fs::create_dir_all(&dir).expect("create shim dir");
-        gh_shim::install_compiled_shim(&dir, SHIM_SOURCE);
+    fn new(_ws: &TempWorkspace) -> Self {
         Self {
-            dir,
-            rules: Vec::new(),
+            mock: common::gh_mock::FakeGh::new(),
         }
     }
 
     fn rule(&mut self, needle: &str, exit_code: i32, stdout: &str) {
-        let stdout_path = self.dir.join(format!("out{}.txt", self.rules.len()));
-        fs::write(&stdout_path, stdout).expect("write canned stdout");
-        self.rules
-            .push(format!("{needle}\t{exit_code}\t{}", stdout_path.display()));
-        fs::write(self.dir.join(RULES_FILE), self.rules.join("\n")).expect("write rules");
+        self.mock.rule(needle, exit_code, stdout);
     }
 
     fn run(&self, ws: &TempWorkspace, gateway_dir: &std::path::Path, args: &[&str]) -> Output {
-        let existing = std::env::var_os(PATH_VAR).unwrap_or_default();
-        let mut paths = vec![self.dir.clone()];
-        paths.extend(std::env::split_paths(&existing));
-        let joined = std::env::join_paths(paths).expect("join PATH");
         aidp(ws)
-            .env(PATH_VAR, joined)
+            .runner(self.mock.runner())
             .env(GATEWAY_DIR_VAR, gateway_dir)
             .arg(GH)
             .args(args)

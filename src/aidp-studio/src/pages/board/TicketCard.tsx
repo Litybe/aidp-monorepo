@@ -179,6 +179,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
       }}
       onDragEnd={() => setDragging(false)}
       data-testid={`card-${ticket.key}`}
+      data-flip={ticket.key}
       data-ctx-id={ticket.key}
       data-ctx-title={displayTitle(ticket.summary)}
       data-bug={bug ? 'true' : undefined}

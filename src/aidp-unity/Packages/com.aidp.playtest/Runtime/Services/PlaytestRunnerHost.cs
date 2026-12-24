@@ -72,7 +72,10 @@ namespace Aidp.Playtest
                 if (!ok)
                     yield break;
                 index++;
-                yield return new WaitForSecondsRealtime(interval);
+                if (_scenario.Clock == PlaytestConstants.ClockGame)
+                    yield return new WaitForSeconds(interval);
+                else
+                    yield return new WaitForSecondsRealtime(interval);
             }
         }
     }

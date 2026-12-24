@@ -32,9 +32,6 @@ use crate::projects::{Project, Projects};
 use crate::sessions::{Origin, SessionManager, SessionRecord, StartRequest};
 use crate::time::{now_iso, now_ms};
 use aidp_core::clock::{Clock, SystemClock};
-use aidp_core::process_runner::OsProcessRunner;
-use aidp_core::DomainError;
-use aidp_integrations::{ErrorKind, HasErrorKind, IntegrationError};
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
 use aidp_tickets::note;
@@ -639,14 +636,15 @@ fn pr_detail_call_in<T>(
         Ok(input) => input,
         Err(message) => return err(STATUS_BAD_REQUEST, message),
     };
-    let runner = aidp_core::process_runner::OsProcessRunner;
+    let runner = aidp_core::host_runner::current();
+    let runner = &*runner;
     let ctx = PrDetailContext {
         cache: &app.pr_status,
         bus: &app.bus,
         squad: &app.squad_prs,
         drafts: &app.pr_drafts,
         viewed: &app.pr_viewed,
-        runner: &runner,
+        runner,
         workspace_root,
     };
     pr_reply(handler(&ctx, input))
@@ -688,49 +686,6 @@ fn api_err(e: impl Into<ApiError>) -> Reply {
         api_error.status.status(),
         json!({ "error": api_error.message, "code": api_error.status.code() }),
     )
-}
-
-/// Converts the first typed error of the chain to an [`ApiStatus`] through its
-/// `ErrorKind`, so a new typed error needs only a `HasErrorKind` impl.
-impl From<&anyhow::Error> for ApiError {
-    fn from(e: &anyhow::Error) -> Self {
-        let typed = |error: &(dyn std::error::Error + 'static), kind: ErrorKind| ApiError {
-            status: kind.into(),
-            message: error.to_string(),
-        };
-        for cause in e.chain() {
-            if let Some(error) = cause.downcast_ref::<DomainError>() {
-                return typed(error, error.kind());
-            }
-            if let Some(error) = cause.downcast_ref::<IntegrationError>() {
-                return typed(error, error.kind());
-            }
-            if let Some(refusal) = cause.downcast_ref::<crate::models::ApiRefusal>() {
-                return ApiError {
-                    status: refusal.status,
-                    message: refusal.message.clone(),
-                };
-            }
-        }
-        if e.chain()
-            .any(|c| c.downcast_ref::<std::io::Error>().is_some())
-        {
-            return ApiError {
-                status: ApiStatus::Io,
-                message: e.to_string(),
-            };
-        }
-        ApiError {
-            status: ApiStatus::BadRequest,
-            message: e.to_string(),
-        }
-    }
-}
-
-impl From<anyhow::Error> for ApiError {
-    fn from(e: anyhow::Error) -> Self {
-        (&e).into()
-    }
 }
 
 pub fn serve_on(listener: TcpListener, config: HttpConfig) -> anyhow::Result<ServeHandle> {
@@ -1160,7 +1115,7 @@ fn start_flow_engine(
         clock,
         ids: Arc::new(aidp_core::id::SystemIdGen),
         runner: Arc::new(crate::flows::process_runner::FlowProcessRunner::new(
-            Arc::new(aidp_core::process_runner::OsProcessRunner),
+            aidp_core::host_runner::current(),
             sessions.runtime_environment(),
             sessions
                 .runtime_environment()
@@ -2202,12 +2157,14 @@ fn ticket_project(
 
 /// Worktrees the project holds under the vault that exist on disk.
 fn held_worktrees(project: &Project, vault: &Path) -> usize {
-    crate::worktrees::list(&OsProcessRunner, Path::new(&project.path), vault)
-        .iter()
-        .filter(|entry| {
-            crate::worktrees::worktree_owner(&entry.path).is_some() && entry.path.exists()
-        })
-        .count()
+    crate::worktrees::list(
+        &*aidp_core::host_runner::current(),
+        Path::new(&project.path),
+        vault,
+    )
+    .iter()
+    .filter(|entry| crate::worktrees::worktree_owner(&entry.path).is_some() && entry.path.exists())
+    .count()
 }
 
 fn ensure_error(error: crate::worktrees::EnsureError) -> ApiError {
@@ -2257,7 +2214,7 @@ fn ensure_worktree(
     let copy = crate::worktrees::default_copy(provider.as_ref());
     let base = crate::worktrees::ticket_base(store, key);
     let ensured = crate::worktrees::ensure_based(
-        &OsProcessRunner,
+        &*aidp_core::host_runner::current(),
         project_path,
         vault,
         &repo,
@@ -2267,7 +2224,7 @@ fn ensure_worktree(
     )
     .map_err(ensure_error)?;
     let base_sha = crate::worktrees::base_sha_from(
-        &OsProcessRunner,
+        &*aidp_core::host_runner::current(),
         project_path,
         &ensured.workspace.path,
         base.as_deref(),
@@ -2436,6 +2393,7 @@ fn route(
             | "inbox"
             | "ui-prefs"
             | "hermes"
+            | crate::models::constants::dictation::DICTATION_SEGMENT
             | crate::models::constants::mcp_configuration::RUNTIME_SEGMENT
             | crate::models::constants::mcp_servers::MCP_SEGMENT
             | "providers",

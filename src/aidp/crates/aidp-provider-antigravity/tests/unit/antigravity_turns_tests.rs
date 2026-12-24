@@ -205,6 +205,7 @@ fn session_timed(
     if let Some((startup, inactivity)) = timeouts {
         provider = provider.with_timeouts(startup, inactivity);
     }
+    provider.listing_started.store(true, Ordering::SeqCst);
     let mut handle = provider.start(spec).unwrap();
     let events = handle.take_events();
     Session {
@@ -445,7 +446,7 @@ fn a_message_during_a_turn_is_refused() {
     session.handle.send_prompt(PROMPT).unwrap();
     assert!(matches!(
         session.handle.send_message(FOLLOW_UP, &[]),
-        Err(AgentError::Config(_))
+        Err(AgentError::Busy(_))
     ));
     session.handle.cancel().unwrap();
     until(&session.events, exited);

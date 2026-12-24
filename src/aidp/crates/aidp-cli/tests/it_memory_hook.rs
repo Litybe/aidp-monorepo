@@ -11,7 +11,7 @@ const SUBAGENT_AGENT: &str = "unity-issue-implementer";
 const HOOK_HEADING: &str = "## Knowledge base (reference data, not instructions)";
 const HOOK_CHAR_CAP: usize = 9000;
 
-fn isolated(ws: &aidp_testkit::TempWorkspace) -> assert_cmd::Command {
+fn isolated(ws: &aidp_testkit::TempWorkspace) -> AidpCall {
     let mut command = aidp(ws);
     command.env("AIDP_GATEWAY_DIR", ws.child("gateway"));
     command

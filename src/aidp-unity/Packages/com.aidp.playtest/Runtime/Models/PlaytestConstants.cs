@@ -41,6 +41,9 @@ namespace Aidp.Playtest
         public const string ClockGame = "game";
         public const string KeyCaptureMaxWidth = "captureMaxWidth";
         public const int DefaultCaptureMaxWidth = 1024;
+        public const int BatchCaptureWidth = 768;
+        public const int BatchCaptureHeight = 432;
+        public const string FilmEnvironmentVariable = "AIDP_PLAYTEST_FILM";
 
         public const int DefaultTimeoutMs = 10000;
         public const int GifFrameIntervalMs = 125;

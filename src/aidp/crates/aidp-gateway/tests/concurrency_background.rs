@@ -2,13 +2,14 @@
 //! a stable process cwd during a CI probe, scheduler re-entrancy and the local
 //! dispatcher tick. Every scenario holds an `EnvGuard`, so they run one at a time.
 
+use aidp_core::host_runner::{install, RunnerGuard};
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
-use aidp_testkit::{pid_alive, EnvGuard, FakeClaude, FakeClaudeConfig, TempWorkspace};
+use aidp_testkit::{EnvGuard, HeldAgentRunner, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -37,27 +38,20 @@ const HEALTH_PATH: &str = "/api/health";
 const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
 /// Keys of the liveness body.
 const LIVENESS_KEYS: &[&str] = &["ok", "startedAt", "uptimeSec", "version"];
+/// Key of the thread snapshot in the health body.
+const THREADS_KEY: &str = "threads";
+/// File `AIDP_CLAUDE_BIN` names: it only has to exist, the fake runner never opens it.
+const CLAUDE_FILE: &str = "claude";
+/// Environment variable naming the claude executable.
+const CLAUDE_BIN_VAR: &str = "AIDP_CLAUDE_BIN";
+/// The login probe and the version probe of `claude`.
+const CLAUDE_PROBES: [&[&str]; 2] = [&["--version"], &["auth", "status"]];
+/// Longest a health call may take once the probe cache is warm.
+const WARM_HEALTH_BUDGET: Duration = Duration::from_secs(1);
 /// Recent bus events route, asking for the whole buffer.
 const RECENT_EVENTS_PATH: &str = "/api/events/recent?limit=500";
 /// Automation creation route.
 const AUTOMATIONS_PATH: &str = "/api/automations";
-/// Key of the thread snapshot in the health body.
-const THREADS_KEY: &str = "threads";
-
-/// Stem the fake is installed under, so `PATH` resolves it as `claude`.
-const CLAUDE_STEM: &str = "claude";
-/// Environment variable naming the claude executable.
-const CLAUDE_BIN_VAR: &str = "AIDP_CLAUDE_BIN";
-/// Process search path variable.
-const PATH_VAR: &str = "PATH";
-/// Seconds the fake sleeps: far longer than the daemon's probe timeout.
-const FAKE_CLAUDE_SLEEP_SECS: u64 = 30;
-/// Longest a health call may take once the probe cache is warm.
-const WARM_HEALTH_BUDGET: Duration = Duration::from_secs(1);
-/// Wait for the daemon's probe cache to expire, when an earlier scenario warmed it.
-const PROBE_CACHE_EXPIRY_WAIT: Duration = Duration::from_secs(32);
-/// Longest wait for a killed probe process to disappear.
-const PROBE_KILL_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Environment variables that keep git and gh from prompting.
 const NON_INTERACTIVE_ENV: &[(&str, Option<&str>)] = &[
@@ -188,14 +182,6 @@ fn wait_until(deadline: Duration, mut condition: impl FnMut() -> bool) -> bool {
         }
         thread::sleep(POLL_INTERVAL);
     }
-}
-
-/// `PATH` with `dir` searched first.
-fn path_with_first(dir: &Path) -> String {
-    let current = std::env::var_os(PATH_VAR).unwrap_or_default();
-    let entries = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&current));
-    let joined = std::env::join_paths(entries).expect("join PATH entries");
-    joined.into_string().expect("PATH is valid unicode")
 }
 
 /// Connection counters of a stub server.
@@ -343,16 +329,44 @@ fn has_skipped_event(events: &Value, automation_id: &str) -> bool {
     })
 }
 
+/// A fake agent runner installed for the whole daemon, with a temporary home.
+/// Fields drop in order: the runner is removed before the environment is restored.
+struct Agents {
+    runner: Arc<HeldAgentRunner>,
+    _installed: RunnerGuard,
+    _env: EnvGuard,
+    _home: TempWorkspace,
+}
+
+fn install_agents() -> Agents {
+    let home = TempWorkspace::new("gw-health-home");
+    let claude = home.path().join(CLAUDE_FILE);
+    fs::write(&claude, "").expect("write the claude placeholder");
+    let env = EnvGuard::with(&[
+        (CLAUDE_BIN_VAR, claude.to_str()),
+        ("HOME", home.path().to_str()),
+        ("USERPROFILE", home.path().to_str()),
+    ]);
+    let runner = Arc::new(HeldAgentRunner::default());
+    Agents {
+        _installed: install(runner.clone()),
+        runner,
+        _env: env,
+        _home: home,
+    }
+}
+
+/// The `claude` launches that were probes, sorted.
+fn claude_probes(agents: &Agents) -> Vec<Vec<String>> {
+    let mut launches = agents.runner.launches();
+    launches.retain(|args| CLAUDE_PROBES.iter().any(|probe| args == probe));
+    launches.sort();
+    launches
+}
+
 #[test]
 fn scenario_8b_health_is_liveness_only_and_probes_nothing() {
-    let workspace = TempWorkspace::new("gw-health-liveness");
-    let fake = FakeClaude::install(&workspace, CLAUDE_STEM, &FakeClaudeConfig::default());
-    let search_path = path_with_first(fake.dir());
-    let fake_exe = fake.exe_path().display().to_string();
-    let _env = EnvGuard::with(&[
-        (PATH_VAR, Some(search_path.as_str())),
-        (CLAUDE_BIN_VAR, Some(fake_exe.as_str())),
-    ]);
+    let agents = install_agents();
     let daemon = Daemon::boot();
 
     let started = Instant::now();
@@ -368,41 +382,27 @@ fn scenario_8b_health_is_liveness_only_and_probes_nothing() {
         .collect();
     keys.sort_unstable();
     assert_eq!(keys, LIVENESS_KEYS);
-    assert!(fake.pids().is_empty(), "liveness launched a probe");
+    assert!(
+        agents.runner.launches().is_empty(),
+        "liveness launched a probe"
+    );
     daemon.stop();
 }
 
 #[test]
 fn scenario_8_health_probe_is_cached_and_leaves_no_process() {
-    let workspace = TempWorkspace::new("gw-fake-claude");
-    let config = FakeClaudeConfig {
-        sleep_secs: FAKE_CLAUDE_SLEEP_SECS,
-        ..FakeClaudeConfig::default()
-    };
-    let fake = FakeClaude::install(&workspace, CLAUDE_STEM, &config);
-    let search_path = path_with_first(fake.dir());
-    let fake_exe = fake.exe_path().display().to_string();
-    let _env = EnvGuard::with(&[
-        (PATH_VAR, Some(search_path.as_str())),
-        (CLAUDE_BIN_VAR, Some(fake_exe.as_str())),
-    ]);
+    let agents = install_agents();
     let daemon = Daemon::boot();
 
     let (status, first) = daemon.get(DIAGNOSTICS_PATH);
-    let (status, first) = if fake.pids().is_empty() {
-        eprintln!("probe cache warmed by an earlier scenario; waiting for it to expire");
-        thread::sleep(PROBE_CACHE_EXPIRY_WAIT);
-        daemon.get(DIAGNOSTICS_PATH)
-    } else {
-        (status, first)
-    };
     assert_eq!(status, 200, "first health call: {first}");
     assert!(first[THREADS_KEY].is_object(), "no threads object: {first}");
-    let pids = fake.pids();
-    assert!(
-        !pids.is_empty(),
-        "the cold health probe never launched the fake claude"
+    let probes = claude_probes(&agents);
+    assert_eq!(
+        probes, CLAUDE_PROBES,
+        "the cold health call runs each claude probe once"
     );
+    assert_eq!(agents.runner.alive(), 0, "a claude outlived its probe");
 
     let started = Instant::now();
     let (status, second) = daemon.get(DIAGNOSTICS_PATH);
@@ -416,11 +416,7 @@ fn scenario_8_health_probe_is_cached_and_leaves_no_process() {
         second[THREADS_KEY].is_object(),
         "no threads object: {second}"
     );
-
-    let all_dead = wait_until(PROBE_KILL_DEADLINE, || {
-        pids.iter().all(|pid| !pid_alive(*pid))
-    });
-    assert!(all_dead, "a fake claude outlived its probe: {pids:?}");
+    assert_eq!(claude_probes(&agents), probes, "the cache was not used");
     daemon.stop();
 }
 

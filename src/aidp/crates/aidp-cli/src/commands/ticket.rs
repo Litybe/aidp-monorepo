@@ -65,11 +65,21 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
 /// Serves the verbs that work on the local store, with no daemon.
 fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
     let vault = ticket_vault_root_for(ctx, loc)?;
-    check_vault_directory(&vault, &op)?;
+    let warning = check_vault_directory(&vault, &op)?;
+    let mut output = run_on_vault(ctx, &vault, op).inspect_err(|_| {
+        if let Some(warning) = &warning {
+            eprintln!("{warning}");
+        }
+    })?;
+    output.diagnostics.splice(0..0, warning);
+    Ok(output)
+}
+
+fn run_on_vault(ctx: &Ctx, vault: &std::path::Path, op: Op) -> anyhow::Result<CommandOutput> {
     if vault.is_dir() {
-        aidp_tickets::config::require_valid(&vault)?;
+        aidp_tickets::config::require_valid(vault)?;
     }
-    let store = TicketStore::open(&vault)?;
+    let store = TicketStore::open(vault)?;
     match op {
         Op::New {
             service,
@@ -245,15 +255,14 @@ const VAULT_MISSING_ERROR: &str =
 
 /// A vault directory that is gone: a warning for the verbs served from the database, an error for
 /// the ones that read or move the vault's files.
-fn check_vault_directory(vault: &std::path::Path, op: &Op) -> anyhow::Result<()> {
+fn check_vault_directory(vault: &std::path::Path, op: &Op) -> anyhow::Result<Option<String>> {
     if vault.is_dir() {
-        return Ok(());
+        return Ok(None);
     }
     if matches!(op, Op::Import { .. } | Op::Archive | Op::Plan) {
         anyhow::bail!("{VAULT_MISSING_ERROR} {}", vault.display());
     }
-    eprintln!("{VAULT_MISSING_WARNING} {}", vault.display());
-    Ok(())
+    Ok(Some(format!("{VAULT_MISSING_WARNING} {}", vault.display())))
 }
 
 /// Resolve the vault root for `aidp ticket …`.

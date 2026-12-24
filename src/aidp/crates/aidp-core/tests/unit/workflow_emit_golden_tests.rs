@@ -126,6 +126,7 @@ fn with_fixed_ports<T>(action: impl FnOnce(&RunPorts) -> T) -> T {
         git: &git,
         prices: &prices,
         usage: &NoUsage,
+        runner: &crate::fake_ports::FakeRunner::default(),
     };
     action(&ports)
 }

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { sweep } from './motion'
 import { createListeners, readStored, writeStored } from './storage'
 
 export type Theme = 'dark' | 'light'
@@ -24,8 +25,10 @@ function applyTheme(theme: Theme): void {
 }
 
 export function setTheme(theme: Theme): void {
+  const changed = theme !== getTheme()
   writeStored(STORAGE_KEY, theme)
-  applyTheme(theme)
+  if (changed) sweep(() => applyTheme(theme))
+  else applyTheme(theme)
   emit()
 }
 

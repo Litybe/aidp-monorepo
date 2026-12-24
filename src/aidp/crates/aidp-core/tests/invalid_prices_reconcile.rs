@@ -11,8 +11,11 @@ use std::path::PathBuf;
 
 use aidp_core::cost::load_error;
 use aidp_core::models::constants::cost::MODEL_PRICES_ENV;
-use aidp_core::run::{reconcile, RunCost, RunState, StageState, StageStatus};
+use aidp_core::run::{RunCost, RunState, StageState, StageStatus};
 use aidp_testkit::{EnvGuard, TempWorkspace};
+
+mod common;
+use common::ports::reconcile;
 
 const CLAUDE_PROJECTS_DIR_ENV: &str = "AIDP_CLAUDE_PROJECTS_DIR";
 const INVALID_PRICES_FIXTURE: &str = "tests/fixtures/prices/invalid-prices.json";

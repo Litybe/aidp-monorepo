@@ -5,6 +5,8 @@ use std::process::Output;
 use std::sync::{Arc, Mutex};
 
 const SECRET: &str = "s3cr3t-value";
+#[cfg(windows)]
+const MKLINK_VERB: &str = "mklink";
 
 type Calls = Arc<Mutex<Vec<(Vec<String>, String)>>>;
 
@@ -67,8 +69,19 @@ impl SpawnedChild for RecordedChild {
 }
 
 impl ProcessRunner for RecordingRunner {
-    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<Output> {
-        Err(std::io::Error::other("unused"))
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
+        #[cfg(windows)]
+        if let [_, verb, _, link, target] = spec.args.as_slice() {
+            if verb == MKLINK_VERB {
+                junction::create(target, link)?;
+                return Ok(Output {
+                    status: Default::default(),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                });
+            }
+        }
+        Err(std::io::Error::other(format!("unused: {}", spec.program)))
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
@@ -197,7 +210,12 @@ fn windows_existing_junction_is_moved_not_followed() {
     let external = home.join("external").join("ldtk-delete");
     write(&external.join("SKILL.md"), "x");
     std::fs::create_dir_all(claude_skills(home)).unwrap();
-    make_link(&claude_skills(home).join("ldtk-delete"), &external).unwrap();
+    make_link(
+        &claude_skills(home).join("ldtk-delete"),
+        &external,
+        &RecordingRunner::default(),
+    )
+    .unwrap();
     sync(home, &RecordingRunner::default(), true).unwrap();
     assert!(std::fs::read_link(agents_skill(home, "ldtk-delete")).is_ok());
     assert!(external.join("SKILL.md").exists());

@@ -20,9 +20,13 @@ fn bindings() -> std::sync::MutexGuard<'static, Bindings> {
 
 static CANONICAL: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
 
-/// `path.canonicalize()`, remembered per process for a path that exists: resolving it costs
-/// several system calls and the dispatcher asks on every tick.
+/// `path.canonicalize()`, remembered per process for an absolute path that exists: resolving it
+/// costs several system calls and the dispatcher asks on every tick. A relative path is resolved
+/// each time, it follows the current directory.
 fn canonical_of(path: &Path) -> Option<PathBuf> {
+    if path.is_relative() {
+        return Some(plain_path(&path.canonicalize().ok()?));
+    }
     let known = CANONICAL.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(found) = known
         .lock()
@@ -113,7 +117,7 @@ impl IsolatedState {
     /// Binds `vault_root` (and everything under it) to a fresh database in a temp state directory.
     pub fn bind(vault_root: &Path) -> anyhow::Result<IsolatedState> {
         let state_dir = tempfile::Builder::new().prefix("aidp-state-").tempdir()?;
-        let database = StateDb::shared(&crate::paths::db_path(state_dir.path()))?;
+        let database = StateDb::shared_throwaway(&crate::paths::db_path(state_dir.path()))?;
         bind_vault(vault_root, database);
         Ok(IsolatedState {
             vault_root: vault_root.to_path_buf(),

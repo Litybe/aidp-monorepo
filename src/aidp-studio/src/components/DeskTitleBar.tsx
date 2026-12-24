@@ -22,7 +22,9 @@ import {
   type DeskTab,
   type TabsState,
 } from '../desk/tabs'
+import { leaveTab } from '../lib/motion'
 import { pageTitle } from './nav'
+import { Flip } from './ui/Flip'
 
 const TabMenu = lazy(() => import('./DeskTabMenu').then((m) => ({ default: m.DeskTabMenu })))
 
@@ -200,11 +202,14 @@ function DeskTabs() {
         }}
         className={`flex h-full min-w-0 items-stretch ${ghost !== null ? 'bg-accent-soft shadow-[inset_0_0_0_2px_var(--color-accent)]' : ''}`}
       >
+        <Flip root={barRef} watch={state.tabs} />
         {state.tabs.map((tab) => {
           const active = tab.id === state.activeId
           return (
             <div
               key={tab.id}
+              ref={leaveTab}
+              data-flip={tab.id}
               role="tab"
               aria-selected={active}
               tabIndex={0}
@@ -242,7 +247,7 @@ function DeskTabs() {
                 setSlot(null)
               }}
               onDragEnd={(event) => onDragEnd(event, tab.id)}
-              className={`group/tab relative flex w-36 min-w-20 shrink cursor-default items-center gap-1 border-r border-line pr-1 pl-2.5 text-xs ${active ? 'bg-canvas text-ink shadow-[inset_0_-2px_0_var(--color-accent)]' : 'text-ink-muted hover:bg-raised hover:text-ink'} ${dragId === tab.id ? 'opacity-50' : ''}`}
+              className={`group/tab anim-tab relative flex w-36 min-w-20 shrink cursor-default items-center gap-1 border-r border-line pr-1 pl-2.5 text-xs ${active ? 'bg-canvas text-ink shadow-[inset_0_-2px_0_var(--color-accent)]' : 'text-ink-muted hover:bg-raised hover:text-ink'} ${dragId === tab.id ? 'opacity-50' : ''}`}
             >
               {slot && slot.before === tab.id ? <span aria-hidden="true" data-testid="drop-slot" className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-accent" /> : null}
               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
