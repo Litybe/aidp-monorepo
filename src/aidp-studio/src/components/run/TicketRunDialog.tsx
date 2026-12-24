@@ -96,7 +96,7 @@ export default function TicketRunDialog({ ticket, onClose }: { ticket: Ticket; o
         }}
       >
         <p className="text-xs text-ink-muted">{ticket.summary}</p>
-        <fieldset className="flex gap-4 text-xs text-ink-soft">
+        <fieldset className="relative flex gap-4 text-xs text-ink-soft">
           <legend className="sr-only">Mode de lancement</legend>
           <label className="flex items-center gap-1">
             <input type="radio" name="mode" checked={mode === 'flow'} onChange={() => setMode('flow')} />

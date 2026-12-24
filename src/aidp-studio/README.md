@@ -78,10 +78,11 @@ Then open `http://127.0.0.1:3001/`. A UI action that `POST`s needs
 The front runs beside the Unity editor and games: RAM, CPU and GPU at the strict minimum. These
 rules bind every lot (F1, F2); `src/main.tsx` repeats them.
 
-1. **Rendering / GPU.** No infinite animation. No `backdrop-filter`, `filter`, `blur`, animated
-   shadow or gradient, `will-change`, canvas or WebGL. Gauges are static divs or SVG. Transitions
-   are short and only on interaction; `prefers-reduced-motion` turns them off. System font, no
-   webfont, no heavy image.
+1. **Rendering / GPU.** Motion is one-shot, under 0.4 s, and moves `transform` and `opacity` only, so no
+   layout runs: entrances are the `anim-*` classes of `index.css`, exits and moves are in `lib/motion.ts`.
+   Two exceptions: the countdown line of a toast (5 s) and the theme circle (`clip-path`). Loops only while
+   an agent works or waits. No `backdrop-filter`, `filter`, `blur`, animated shadow or gradient,
+   `will-change`, canvas or WebGL. `prefers-reduced-motion` turns all of it off. No heavy image.
 2. **Idle CPU ≈ 0.** No polling (ESLint refuses `setInterval` and `refetchInterval`): data refreshes
    through SSE only. SSE invalidations are batched in a 300 ms window, deduplicated by key. One
    global countdown timer (`Ticker`), 1 Hz at most, stopped while the tab is hidden; a hidden tab

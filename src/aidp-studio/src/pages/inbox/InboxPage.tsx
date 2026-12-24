@@ -23,6 +23,7 @@ import { groupInbox, inboxTotal } from './groups'
 import { ModelUpdateBody } from './ModelUpdateCard'
 import { useGateDecision } from './useGateDecision'
 import { countByCategory, filterInboxItems, flattenInbox, resolveInboxShortcut, type InboxFilter, type UnifiedInboxItem } from './queue'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 const ITEM_ICON: Record<UnifiedInboxItem['kind'], IconName> = {
   question: 'shield',
@@ -315,7 +316,7 @@ export default function InboxPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [visible, selectedIndex])
 
-  if (inbox.isPending) return <p className="p-4 text-ink-faint">Chargement…</p>
+  if (inbox.isPending) return <Skeleton className="px-4" />
   if (inbox.isError) return <p className="p-4 text-err">Inbox illisible : {inbox.error.message}</p>
   const total = inboxTotal(groups)
 

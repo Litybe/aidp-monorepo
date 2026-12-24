@@ -1,7 +1,7 @@
 import { Button } from './ui/Button'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { IS_DESK } from '../api/base'
 import { requestOpenTab } from '../desk/tabs'
 import { useAllSessions, useRemoteSessions } from '../api/f1queries'
@@ -10,11 +10,12 @@ import { useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
 import { clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSectionFolded, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs, type SessionAppearance } from '../api/uiPrefs'
 import { prefetchProps } from '../pages/prefetchProps'
-import { sessionStateView } from '../pages/sessions/SessionStatus'
+import { sessionStateView, StatusPing } from '../pages/sessions/SessionStatus'
 import { buildSessionList, isWorkflowSession, ofKind, sessionTitle, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
 import { SessionTitleInput, useRenameSession } from '../pages/sessions/SessionTitleEditor'
 import { useIsTablet } from '../lib/media'
+import { animate } from '../lib/motion'
 import { modelLabel, providerName } from '../lib/providerLabel'
 import { useTicker } from '../realtime/context'
 import { groupByDate, groupByStatus, type SessionSectionData } from './sessionGroups'
@@ -24,6 +25,7 @@ import { MemoryBadge } from './MemoryBadge'
 import { SIDEBAR_MORE_ITEMS, SIDEBAR_PRIMARY_ITEMS, type NavItem } from './nav'
 import { ProjectSelector } from './ProjectSelector'
 import { SessionKindFilter } from './SessionKindFilter'
+import { Marker } from './ui/Marker'
 import { Segmented } from './ui/Segmented'
 import { Icon, type IconName } from './ui/Icon'
 import { readStored, writeStored } from '../lib/storage'
@@ -143,6 +145,15 @@ function StatusTag({ subagents, status }: { subagents: number; status: string })
 }
 
 function SessionGlyph({ status }: { status: string }) {
+  return (
+    <span className={`relative grid place-items-center ${sessionStateView(status).cls}`}>
+      <SessionMark status={status} />
+      <StatusPing status={status} />
+    </span>
+  )
+}
+
+function SessionMark({ status }: { status: string }) {
   const view = sessionStateView(status)
   if (status === 'failed' || status === 'cancelled' || status === 'orphaned' || status === 'exited') {
     return <Icon name="x" size={12} className={view.cls} />
@@ -160,8 +171,8 @@ function SessionGlyph({ status }: { status: string }) {
 }
 
 const LINK =
-  'group relative flex h-[30px] items-center gap-2 rounded-sm px-2 text-ink-muted transition-colors hover:bg-card hover:text-ink'
-const ACTIVE = { className: 'bg-raised text-ink font-semibold [&_.nav-dot]:opacity-100 [&_svg]:text-ink' }
+  'group relative isolate flex h-[30px] items-center gap-2 rounded-sm px-2 text-ink-muted transition-colors hover:bg-card hover:text-ink'
+const ACTIVE = { className: 'text-ink font-semibold [&_svg]:text-ink' }
 
 function Badge({ kind, collapsed }: { kind: NavItem['badge']; collapsed: boolean }) {
   if (!kind) return null
@@ -182,10 +193,15 @@ function NavRow({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
         title={collapsed ? item.label : undefined}
         aria-label={collapsed ? item.label : undefined}
       >
-        <Icon name={item.icon} size={16} className="text-ink-faint" />
-        {collapsed ? null : <span className="truncate">{item.label}</span>}
-        <Badge kind={item.badge} collapsed={collapsed} />
-        {collapsed ? null : <span aria-hidden="true" className="nav-dot ml-1 size-1.5 shrink-0 rounded-full bg-accent opacity-0" />}
+        {({ isActive }) => (
+          <>
+            {isActive ? <Marker group="nav" className="absolute inset-0 -z-10 rounded-sm bg-raised" /> : null}
+            <Icon name={item.icon} size={16} className="text-ink-faint" />
+            {collapsed ? null : <span className="truncate">{item.label}</span>}
+            <Badge kind={item.badge} collapsed={collapsed} />
+            {collapsed ? null : <span className="ml-1 size-1.5 shrink-0">{isActive ? <Marker group="nav-dot" className="block size-full rounded-full bg-accent" /> : null}</span>}
+          </>
+        )}
       </Link>
     </li>
   )
@@ -213,6 +229,8 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
   onAdd?: () => void
   popover?: ReactNode
 }) {
+  // Rows only cascade when the user unfolds the section, not when the page loads.
+  const [toggled, setToggled] = useState(false)
   const tint = sessionTint(look?.color)
   const glyph = look?.icon && SESSION_ICONS.includes(look.icon as IconName) ? <Icon name={look.icon as IconName} size={12} className="shrink-0 not-italic" /> : null
   return (
@@ -226,8 +244,8 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
           style={tint ? { color: tint } : undefined}
           className={`group/project mt-1 flex h-6 items-center gap-1 px-1 text-[13.5px] font-semibold ${tint ? '' : 'text-ink-faint hover:text-ink'} ${draggable ? 'cursor-grab' : ''} ${dragging ? 'opacity-50' : ''}`}
         >
-          <Button variant="bare" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-            <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={12} className="shrink-0 not-italic" />
+          <Button variant="bare" aria-expanded={!folded} aria-label={`${label}, ${count}`} onClick={() => { setToggled(true); onToggle() }} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+            <Icon name="chevronRight" size={12} className={`not-italic transition-transform duration-160 ${folded ? '' : 'rotate-90'}`} />
             {glyph}
             <span className="truncate">{label}</span>
             <span className="font-sans text-[11px] not-italic tabular-nums">{count}</span>
@@ -250,7 +268,7 @@ function SessionSection({ label, count, folded, railMode, onToggle, children, ac
           {popover}
         </div>
       )}
-      {folded && !railMode ? null : children}
+      {folded && !railMode ? null : <div className={toggled ? 'anim-cascade' : undefined}>{children}</div>}
     </div>
   )
 }
@@ -377,7 +395,20 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
 
   const totalSessions = allItems.length + filteredTerminals.length + pastExternal.length
 
+  const nav = useRef<HTMLElement>(null)
+  /** Width just before a fold: the page then slides to its new place, laid out once. */
+  const widthBefore = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const el = nav.current
+    if (!el || widthBefore.current === null) return
+    const shift = widthBefore.current - el.offsetWidth
+    widthBefore.current = null
+    if (el.nextElementSibling) animate(el.nextElementSibling, [{ transform: `translateX(${shift}px)` }, { transform: 'none' }], 220)
+    for (const child of el.children) animate(child, [{ opacity: 0 }, { opacity: 1 }], 200)
+  }, [collapsed])
+
   const toggle = () => {
+    widthBefore.current = nav.current?.offsetWidth ?? null
     setManualCollapsed((value) => {
       writeCollapsed(!value)
       return !value
@@ -609,6 +640,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
 
   return (
     <nav
+      ref={nav}
       className={`sb-binding relative flex shrink-0 flex-col border-r border-line bg-panel ${collapsed ? 'w-14 items-center px-1.5 py-2.5' : 'py-2.5 pr-2 pl-2.5'}`}
       style={collapsed ? undefined : { width: dragWidth ?? prefs.sidebarWidth }}
       aria-label="Navigation"
@@ -728,11 +760,11 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           aria-label={collapsed ? "Plus d'options" : undefined}
           className={`flex h-[30px] items-center gap-2 rounded-sm text-ink-muted hover:bg-card hover:text-ink ${collapsed ? 'w-10 justify-center pointer-coarse:w-11 pointer-coarse:min-h-11' : 'px-2'}`}
         >
-          <Icon name={collapsed ? 'dots' : moreOpen ? 'chevronDown' : 'chevronRight'} size={16} className="text-ink-faint" />
+          <Icon name={collapsed ? 'dots' : 'chevronRight'} size={16} className={`text-ink-faint transition-transform duration-160 ${moreOpen && !collapsed ? 'rotate-90' : ''}`} />
           {collapsed ? null : <span className="truncate">Plus d'options</span>}
         </Button>
         {moreOpen ? (
-          <ul id="sidebar-more" className="flex flex-col">
+          <ul id="sidebar-more" className="anim-cascade flex flex-col">
             {SIDEBAR_MORE_ITEMS.map((item) => (
               <NavRow key={item.to} item={item} collapsed={collapsed} />
             ))}

@@ -1,7 +1,8 @@
 import { Button } from '../../components/ui/Button'
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
-import { copyOrTell, useCopy } from '../../lib/clipboard'
+import { useCopy } from '../../lib/clipboard'
 import { IS_DESK } from '../../api/base'
+import { CopyButton } from '../../components/CopyButton'
 import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { openExternal, SESSION_BROWSER_LINK } from '../../desk/native'
@@ -496,7 +497,7 @@ function ChatCode({ text, lang, streaming }: { text: string; lang?: string | und
               </Button>
             ) : null}
             <Button aria-label={copied ? 'Code copié' : 'Copier le code'} title="Copier le code" variant="icon" className="size-8" onClick={copyCode}>
-              <Icon name={copied ? 'check' : 'copy'} size={16} />
+              <Icon name={copied ? 'check' : 'copy'} size={16} className={copied ? 'anim-draw' : ''} />
             </Button>
             <Button aria-label="Télécharger le code" title="Télécharger" variant="icon" className="size-8" onClick={() => download(text, file && /\.\w+$/.test(file) && !file.includes(' ') ? (file.split(/[/\\]/).pop() ?? file) : `code.${extensionOf(lang)}`)}>
               <Icon name="download" size={16} />
@@ -520,7 +521,7 @@ function ChatCode({ text, lang, streaming }: { text: string; lang?: string | und
             </Button>
           ) : null}
           <Button aria-label={copied ? 'Code copié' : 'Copier le code'} title="Copier le code" variant="icon" size="sm" className={`pointer-coarse:size-11 ${HOVER}`} onClick={copyCode}>
-            <Icon name={copied ? 'check' : 'copy'} size={14} />
+            <Icon name={copied ? 'check' : 'copy'} size={14} className={copied ? 'anim-draw' : ''} />
           </Button>
         </span>
       </div>
@@ -545,9 +546,7 @@ function LongMessage({ source }: { source: string }) {
         </Button>
       }
       tools={
-        <Button aria-label="Copier le message" title="Copier le message" variant="icon" className="size-8" onClick={() => copyOrTell(source)}>
-          <Icon name="copy" size={16} />
-        </Button>
+        <CopyButton label="Copier le message" text={source} size={16} className="size-8" />
       }
     >
       {open ? <pre className={`${CARD_BODY} m-0 max-h-96 overflow-auto px-3 py-2 text-xs whitespace-pre-wrap text-ink-soft`}>{source}</pre> : null}

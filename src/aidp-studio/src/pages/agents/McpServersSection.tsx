@@ -2,6 +2,7 @@ import { Button } from '../../components/ui/Button'
 import { Select, TextArea, TextInput } from '../../components/ui/Fields'
 import { useState, type FormEvent } from 'react'
 import { useDeleteMcpServer, useMcpServers, useSaveMcpServer, type McpServer, type McpServerInput, type McpTransport } from '../../api/mcpServers'
+import { Skeleton } from '../../components/ui/Skeleton'
 
 const NAME_PATTERN = /^[a-zA-Z0-9._-]+$/
 
@@ -125,7 +126,7 @@ export function McpServersSection({ projectId }: { projectId?: string }) {
           Ajouter un serveur
         </Button>
       </h2>
-      {servers.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
+      {servers.isPending ? <Skeleton /> : null}
       {servers.isError ? <p className="text-err">Serveurs MCP illisibles : {servers.error.message}</p> : null}
       {servers.data?.length === 0 ? <p className="text-sm text-ink-faint">Aucun serveur MCP configuré.</p> : null}
       <ul className="space-y-2">

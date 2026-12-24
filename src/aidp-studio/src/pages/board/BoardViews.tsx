@@ -1,11 +1,12 @@
 import { Button } from '../../components/ui/Button'
 import { Select, TextInput } from '../../components/ui/Fields'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { Ticket } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
 import { useStored } from '../../lib/storage'
 import { displayTitle, routeInfo, routeOf, ticketNumber, type Filters } from './columns'
 import { ticketIconStatus } from './ticketStatus'
+import { Marker } from '../../components/ui/Marker'
 import {
   columnLabel,
   isDone,
@@ -27,6 +28,7 @@ export const useStoredFilters = () => useStored<Filters>('aidp.board.filters', p
 const useSavedViews = () => useStored<SavedView[]>('aidp.board.savedViews', parseSavedViews)
 
 export function ViewSwitch({ value, onChange }: { value: ViewId; onChange: (view: ViewId) => void }) {
+  const group = useId()
   return (
     <div role="group" aria-label="Vue du board" className="inline-flex h-7 overflow-hidden rounded-sm border border-line-strong bg-card text-[12.5px] pointer-coarse:h-11">
       {VIEWS.map((view, idx) => (
@@ -34,9 +36,10 @@ export function ViewSwitch({ value, onChange }: { value: ViewId; onChange: (view
           variant="bare"
           key={view.id}
           aria-pressed={value === view.id}
-          className={`px-2.5 ${idx > 0 ? 'border-l border-line-strong' : ''} ${value === view.id ? 'bg-raised font-semibold text-ink' : 'text-ink-muted hover:bg-raised/60 hover:text-ink'}`}
+          className={`relative isolate px-2.5 ${idx > 0 ? 'border-l border-line-strong' : ''} ${value === view.id ? 'font-semibold text-ink' : 'text-ink-muted hover:bg-raised/60 hover:text-ink'}`}
           onClick={() => onChange(view.id)}
         >
+          {value === view.id ? <Marker group={group} className="absolute inset-0 -z-10 bg-raised" /> : null}
           {view.label}
         </Button>
       ))}
