@@ -1459,6 +1459,7 @@ fn running_session_with_events(
     let manager = manager_in(workspace);
     let id = "live-1".to_string();
     let live = Arc::new(Live {
+        held: Mutex::default(),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(

@@ -3,7 +3,6 @@
 use super::*;
 use crate::models::constants::session_elements::{IMAGES_ONLY_PROMPT, UPLOADED_FILES_HEADING};
 use crate::models::constants::session_project as project_const;
-use aidp_agents::AgentImage;
 
 impl SessionManager {
     /// Starts `req`, or queues it as a `queued` session; with a claimed `existing` entry it launches
@@ -560,6 +559,7 @@ impl SessionManager {
 
     fn new_live(&self, id: &str, control: Arc<dyn AgentControl>) -> Live {
         Live {
+            held: Mutex::default(),
             handle: Mutex::new(Some(control)),
             events: Mutex::new(crate::models::EventWindow::default()),
             log: Mutex::new(crate::models::event_log::EventLog::new(

@@ -38,6 +38,11 @@ pub trait AgentProvider: Send + Sync {
         Vec::new()
     }
 
+    /// Reads the models again from their source, past every cache; on an error the known ones stay.
+    fn refresh_models(&self) -> Result<(), AgentError> {
+        Ok(())
+    }
+
     /// The model id a launch of `model` with `effort` really runs, when the provider rewrites it (a slug
     /// that fuses both); none when it runs `model` as given. The session records it so its cost is priced.
     fn launched_model(&self, _model: Option<&str>, _effort: Option<&str>) -> Option<String> {

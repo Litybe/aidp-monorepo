@@ -14,10 +14,10 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::models::constants::hermes_acp::{
-    ACP_COMMAND, CATALOG_PROBE_TIMEOUT, CATALOG_TTL, CLIENT_NAME, CLIENT_VERSION, CONFIG_EFFORT,
-    KEY_CONFIG_OPTIONS, KEY_CURRENT_VALUE, KEY_ID, KEY_NAME, KEY_OPTIONS, KEY_RESULT, KEY_VALUE,
-    METHOD_INITIALIZE, METHOD_SESSION_NEW, MODEL_OPTION_ID, PROBE_INITIALIZE_ID, PROBE_SESSION_ID,
-    PROTOCOL_VERSION,
+    ACP_COMMAND, CATALOG_PROBE_TIMEOUT, CATALOG_REFRESH_TIMEOUT, CATALOG_TTL, CLIENT_NAME,
+    CLIENT_VERSION, CONFIG_EFFORT, KEY_CONFIG_OPTIONS, KEY_CURRENT_VALUE, KEY_ID, KEY_NAME,
+    KEY_OPTIONS, KEY_RESULT, KEY_VALUE, METHOD_INITIALIZE, METHOD_SESSION_NEW, MODELS_CACHE_FILE,
+    MODEL_OPTION_ID, PROBE_INITIALIZE_ID, PROBE_SESSION_ID, PROTOCOL_VERSION,
 };
 use crate::models::{
     AcpCatalog, AcpClientCapabilities, AcpClientInfo, AcpElicitationCapabilities,
@@ -56,6 +56,16 @@ impl CatalogCache {
         let catalog = probe();
         *slot = Some((program.to_path_buf(), Instant::now(), catalog.clone()));
         catalog
+    }
+
+    /// Replaces the catalog of `program` by a new `probe()`, unless it fails; true when it was replaced.
+    pub fn refresh(&self, program: &Path, probe: impl FnOnce() -> Option<AcpCatalog>) -> bool {
+        let Some(catalog) = probe() else {
+            return false;
+        };
+        let mut slot = self.entry.lock().unwrap_or_else(|error| error.into_inner());
+        *slot = Some((program.to_path_buf(), Instant::now(), Some(catalog)));
+        true
     }
 }
 
@@ -187,6 +197,17 @@ pub fn acp_catalog(program: &Path, env: &[(String, String)]) -> Option<AcpCatalo
     CACHE.get_or_probe(program, CATALOG_TTL, || {
         probe_acp(program, env, CATALOG_PROBE_TIMEOUT)
     })
+}
+
+/// Probes `program` again after dropping the lists Hermes keeps under `home`; false when it fails.
+pub fn refresh_acp_catalog(program: &Path, env: &[(String, String)], home: Option<&Path>) -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    if let Some(home) = home {
+        let _ = std::fs::remove_file(home.join(MODELS_CACHE_FILE));
+    }
+    CACHE.refresh(program, || probe_acp(program, env, CATALOG_REFRESH_TIMEOUT))
 }
 
 #[cfg(test)]

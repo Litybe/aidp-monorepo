@@ -12,17 +12,20 @@ use crate::models::constants::hermes_cost::{
 };
 use crate::models::HermesSessionCostRow;
 
-/// `$HERMES_HOME/state.db`, else `%LOCALAPPDATA%/hermes/state.db`, else `~/.hermes/state.db`.
-pub fn state_db_path(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let home = lookup(HERMES_HOME_ENV)
+/// `$HERMES_HOME`, else `%LOCALAPPDATA%/hermes`, else `~/.hermes`.
+pub(crate) fn hermes_home(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    lookup(HERMES_HOME_ENV)
         .map(PathBuf::from)
         .or_else(|| lookup(LOCAL_APP_DATA_ENV).map(|dir| Path::new(&dir).join(HERMES_DIR)))
         .or_else(|| {
             lookup(HOME_ENV)
                 .or_else(|| lookup(USER_PROFILE_ENV))
                 .map(|dir| Path::new(&dir).join(HERMES_HIDDEN_DIR))
-        })?;
-    Some(home.join(STATE_DB_FILE))
+        })
+}
+
+pub fn state_db_path(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    Some(hermes_home(lookup)?.join(STATE_DB_FILE))
 }
 
 /// The price of `model` in `prices`: exact name, without its `provider/` prefix, then without its effort suffix.

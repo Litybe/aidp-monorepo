@@ -437,7 +437,7 @@ fn a_message_during_a_turn_is_refused() {
     session.handle.send_prompt(PROMPT).unwrap();
     assert!(matches!(
         session.handle.send_message(FOLLOW_UP, &[]),
-        Err(AgentError::Config(_))
+        Err(AgentError::Busy(_))
     ));
     session.handle.cancel().unwrap();
     until(&session.events, exited);

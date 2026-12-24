@@ -17,6 +17,7 @@ use crate::gemini_catalog::{gemini_catalog, list_models};
 use crate::gemini_launch::{unenforced_restrictions, validate_launch};
 use crate::gemini_program::gemini_program;
 use crate::gemini_turns::GeminiDialect;
+use crate::models::constants::gemini_catalog::LIST_MODELS_FAILED;
 use crate::models::constants::gemini_launch::{
     DISPLAY_NAME, INACTIVITY_TIMEOUT, MODEL_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG,
     STARTUP_TIMEOUT,
@@ -117,6 +118,15 @@ impl AgentProvider for GeminiProvider {
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
         gemini_program(&self.program, self.entry.program.is_some())
+    }
+
+    fn refresh_models(&self) -> Result<(), AgentError> {
+        let env: Vec<(String, String)> = self.provider_env()?.into_iter().collect();
+        let models = list_models(&self.executable()?, &env)
+            .ok_or_else(|| AgentError::Spawn(LIST_MODELS_FAILED.to_string()))?;
+        self.listing_started.store(true, Ordering::SeqCst);
+        *aidp_core::sync::lock(&self.listed_models) = models;
+        Ok(())
     }
 
     /// The catalog with what `gemini --list-models` printed; the first call starts that run in the background.
