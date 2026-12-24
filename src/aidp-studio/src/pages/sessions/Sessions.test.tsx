@@ -395,7 +395,7 @@ describe('SessionPage', () => {
       await screen.findByLabelText('Message à Claude')
       expect(screen.queryByRole('button', { name: 'Terminer' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Interrompre' })).toBeNull()
-      expect(screen.getByRole('status', { name: 'En cours' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Quotas : aucun relevé' })).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }))
       expect(screen.getByRole('menuitem', { name: 'Panneau de session' })).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Terminer' }))

@@ -6,17 +6,11 @@ import { leavePop } from '../lib/motion'
 import { prefetchProps } from '../pages/prefetchProps'
 import { InboxBadge } from './InboxBadge'
 import { MemoryBadge } from './MemoryBadge'
-import { MORE_ITEMS, TAB_ITEMS, type NavItem } from './nav'
+import { MORE_ITEMS, TAB_ITEMS } from './nav'
 import { Icon } from './ui/Icon'
 
 const TAB = 'relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[11.5px] text-ink-muted'
 const ACTIVE = { className: 'font-semibold text-ink [&>svg]:animate-[m-hop_240ms_ease-out] after:animate-[m-dot_220ms_var(--ease-move)] after:absolute after:top-1.5 after:left-[calc(50%+12px)] after:size-1.5 after:rounded-full after:bg-accent' }
-
-function Badge({ kind }: { kind: NavItem['badge'] }) {
-  if (!kind) return null
-  const className = 'absolute left-1/2 top-1.5 ml-1'
-  return kind === 'inbox' ? <InboxBadge className={className} /> : <MemoryBadge className={className} />
-}
 
 /** Phone navigation: fixed bottom bar with icons; the rarely used pages sit behind « Plus… ». */
 export function MobileNav() {
@@ -47,7 +41,7 @@ export function MobileNav() {
               >
                 <Icon name={item.icon} size={17} className="text-ink-faint" />
                 <span className="flex-1">{item.label}</span>
-                {item.badge === 'memory' ? <MemoryBadge /> : null}
+                {item.badge === 'inbox' ? <InboxBadge /> : item.badge === 'memory' ? <MemoryBadge /> : null}
               </Link>
             </li>
           ))}
@@ -57,12 +51,13 @@ export function MobileNav() {
         {TAB_ITEMS.map((item) => (
           <Link key={item.to} to={item.to} {...prefetchProps(item.to, client)} className={TAB} activeProps={ACTIVE} activeOptions={{ exact: item.to === '/' }}>
             <Icon name={item.icon} size={20} />
-            <Badge kind={item.badge} />
             {item.label}
           </Link>
         ))}
         <Button variant="bare" className={`${TAB} ${open ? 'text-ink' : ''}`} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
           <Icon name="dots" size={20} />
+          {/* The inbox sits in this menu: its count must stay visible while the menu is closed. */}
+          <InboxBadge className="absolute left-1/2 top-1.5 ml-3" />
           Plus…
         </Button>
       </div>

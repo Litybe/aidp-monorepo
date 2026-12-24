@@ -361,7 +361,6 @@ export function SessionConversation({
           git={git}
           activity={activity.data}
           now={now}
-          busy={busy}
           panelOpen={panelOpen}
           onTogglePanel={togglePanel}
           onResume={() => resume.run(session)}
