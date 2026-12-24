@@ -6,6 +6,7 @@ pub mod automation_command;
 pub mod automation_runs;
 pub mod catalog;
 pub mod daemon_lock;
+pub mod dictation;
 pub mod dispatcher_pause;
 pub mod gateway_stop;
 pub mod legacy_archive;
