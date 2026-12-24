@@ -1,5 +1,5 @@
 //! The one substitutable point of contact with the `git` binary: [`GitCli`]
-//! spawns it, [`RecordingGit`] fakes it for tests.
+//! spawns it, [`GitRunner`] goes through a given runner, [`RecordingGit`] fakes it for tests.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -11,7 +11,7 @@ use crate::models::constants::git::{
     RECORDING_GIT_POISONED, REV_PARSE, WORKTREE, WORKTREE_LINE_PREFIX,
 };
 use crate::models::port::SharedPort;
-use crate::process_runner::OsProcessRunner;
+use crate::process_runner::ProcessRunner;
 use crate::tool_client::ToolClient;
 
 pub use crate::models::git::{GitCallCounts, RecordingGit};
@@ -46,20 +46,20 @@ pub trait Git: SharedPort {
 /// Run `git <args>` in `workspace`, returning stdout on success, `None` on
 /// any failure or empty output. Trims only the trailing newline: a porcelain
 /// status line may start with a significant space.
-pub(crate) fn run_git_capture(workspace: &Path, args: &[&str]) -> Option<String> {
-    ToolClient::git(&OsProcessRunner, workspace).optional(args)
+fn run_git_capture(runner: &dyn ProcessRunner, workspace: &Path, args: &[&str]) -> Option<String> {
+    ToolClient::git(runner, workspace).optional(args)
 }
 
-/// The real adapter: every method is one `git` spawn.
-pub struct GitCli;
+/// Every method is one `git` run through the given runner.
+pub struct GitRunner<'a>(pub &'a dyn ProcessRunner);
 
-impl Git for GitCli {
+impl Git for GitRunner<'_> {
     fn head(&self, workspace: &Path) -> Option<String> {
-        run_git_capture(workspace, &[REV_PARSE, HEAD_REF])
+        run_git_capture(self.0, workspace, &[REV_PARSE, HEAD_REF])
     }
 
     fn branch(&self, workspace: &Path) -> Option<String> {
-        run_git_capture(workspace, &[REV_PARSE, ABBREV_REF_FLAG, HEAD_REF])
+        run_git_capture(self.0, workspace, &[REV_PARSE, ABBREV_REF_FLAG, HEAD_REF])
     }
 
     fn log(&self, workspace: &Path, n: usize, since: Option<&str>) -> anyhow::Result<Vec<Commit>> {
@@ -72,18 +72,21 @@ impl Git for GitCli {
         if let Some(s) = since {
             args.push(format!("--since={s}"));
         }
-        let raw = ToolClient::git(&OsProcessRunner, workspace)
+        let raw = ToolClient::git(self.0, workspace)
             .raw(&args)
             .map_err(|error| anyhow::anyhow!("{error} (in {})", workspace.display()))?;
         Ok(crate::gitlog::parse_log(&raw))
     }
 
     fn changed(&self, workspace: &Path, base: &str) -> Vec<String> {
-        crate::gitlog::changed_with(workspace, base, run_git_capture)
+        crate::gitlog::changed_with(workspace, base, |directory, args| {
+            run_git_capture(self.0, directory, args)
+        })
     }
 
     fn last_commit_date(&self, workspace: &Path, file: &str) -> Option<String> {
         run_git_capture(
+            self.0,
             workspace,
             &[
                 LOG,
@@ -96,12 +99,12 @@ impl Git for GitCli {
     }
 
     fn is_usable(&self, workspace: &Path) -> bool {
-        ToolClient::git(&OsProcessRunner, workspace)
-            .succeeds(&[REV_PARSE, IS_INSIDE_WORK_TREE_FLAG])
+        ToolClient::git(self.0, workspace).succeeds(&[REV_PARSE, IS_INSIDE_WORK_TREE_FLAG])
     }
 
     fn worktree_list(&self, workspace: &Path) -> Vec<PathBuf> {
-        let Some(text) = run_git_capture(workspace, &[WORKTREE, LIST, PORCELAIN_FLAG]) else {
+        let Some(text) = run_git_capture(self.0, workspace, &[WORKTREE, LIST, PORCELAIN_FLAG])
+        else {
             return Vec::new();
         };
         let root_canon = workspace
@@ -115,6 +118,39 @@ impl Git for GitCli {
                 canon != root_canon
             })
             .collect()
+    }
+}
+
+/// The real adapter: [`GitRunner`] over the runner of the host.
+pub struct GitCli;
+
+impl Git for GitCli {
+    fn head(&self, workspace: &Path) -> Option<String> {
+        GitRunner(&*crate::host_runner::current()).head(workspace)
+    }
+
+    fn branch(&self, workspace: &Path) -> Option<String> {
+        GitRunner(&*crate::host_runner::current()).branch(workspace)
+    }
+
+    fn log(&self, workspace: &Path, n: usize, since: Option<&str>) -> anyhow::Result<Vec<Commit>> {
+        GitRunner(&*crate::host_runner::current()).log(workspace, n, since)
+    }
+
+    fn changed(&self, workspace: &Path, base: &str) -> Vec<String> {
+        GitRunner(&*crate::host_runner::current()).changed(workspace, base)
+    }
+
+    fn last_commit_date(&self, workspace: &Path, file: &str) -> Option<String> {
+        GitRunner(&*crate::host_runner::current()).last_commit_date(workspace, file)
+    }
+
+    fn is_usable(&self, workspace: &Path) -> bool {
+        GitRunner(&*crate::host_runner::current()).is_usable(workspace)
+    }
+
+    fn worktree_list(&self, workspace: &Path) -> Vec<PathBuf> {
+        GitRunner(&*crate::host_runner::current()).worktree_list(workspace)
     }
 }
 

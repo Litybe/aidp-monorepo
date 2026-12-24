@@ -1,7 +1,7 @@
 //! Integration tests for aidp-testkit public API.
 //!
 //! These tests exercise the public API of aidp-testkit exclusively:
-//! TempWorkspace, EnvGuard, snapshot_tree, normalize, ProcShim.
+//! TempWorkspace, EnvGuard, snapshot_tree, normalize.
 
 use aidp_testkit::{normalize, snapshot_tree, EnvGuard, TempWorkspace};
 use std::fs;

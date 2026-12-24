@@ -7,7 +7,12 @@ fn engine(tag: &str) -> (Arc<AutomationEngine>, TempWorkspace) {
     std::fs::create_dir_all(dir).unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(dir));
-    let sessions = SessionManager::load(dir, bus.clone(), projects.clone());
+    let sessions = SessionManager::load_with_runner(
+        dir,
+        bus.clone(),
+        projects.clone(),
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
     let engine = AutomationEngine::load(dir, sessions, projects, bus);
     (engine, workspace)
 }
@@ -445,7 +450,12 @@ fn a_corrupt_automations_file_is_never_overwritten_by_a_save() {
     std::fs::write(&file, CORRUPT_AUTOMATIONS).unwrap();
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(dir));
-    let sessions = SessionManager::load(dir, bus.clone(), projects.clone());
+    let sessions = SessionManager::load_with_runner(
+        dir,
+        bus.clone(),
+        projects.clone(),
+        Arc::new(aidp_testkit::FakeGit::new()),
+    );
     let engine = AutomationEngine::load(dir, sessions, projects, bus);
     assert!(engine.upsert(noop_automation("created")).is_err());
     assert!(!engine.delete("anything"));

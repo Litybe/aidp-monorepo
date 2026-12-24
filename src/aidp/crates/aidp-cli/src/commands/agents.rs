@@ -1,4 +1,3 @@
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -281,11 +280,7 @@ fn read_task(prompt: Option<String>, prompt_file: Option<&Path>) -> anyhow::Resu
         (Some(text), _) => text,
         (None, Some(path)) => std::fs::read_to_string(path)
             .with_context(|| format!("task file not readable: {}", path.display()))?,
-        (None, None) => {
-            let mut text = String::new();
-            std::io::stdin().read_to_string(&mut text)?;
-            text
-        }
+        (None, None) => crate::read_stdin_to_string()?,
     };
     if task.trim().is_empty() {
         bail!("no task: give --prompt, --prompt-file or the task on stdin");

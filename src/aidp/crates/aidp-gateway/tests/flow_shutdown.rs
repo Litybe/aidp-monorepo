@@ -1,9 +1,8 @@
 use aidp_core::clock::SystemClock;
 use aidp_core::id::SystemIdGen;
-use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_flows::{ActionOutcome, FlowDef, FlowStatus};
 use aidp_gateway::bus::Bus;
-use aidp_gateway::flows::action_processes::FlowActionProcesses;
 use aidp_gateway::flows::executor::Ports;
 use aidp_gateway::flows::lock::LocalLock;
 use aidp_gateway::flows::recovery::resume_all;
@@ -16,7 +15,10 @@ use aidp_testkit::TempWorkspace;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::process::Output;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,15 +27,12 @@ const KEY: &str = "TEST-41";
 const REPO: &str = "shutdown-repo";
 const VAULT: &str = "vault";
 const STATE: &str = "state";
-const ROOT_PID: &str = "parent.pid";
-const CHILD_PID: &str = "child.pid";
 const FLOW: &str = include_str!("fixtures/flow_shutdown/action.yaml");
 const LIMIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(25);
-const FIXTURES: &str = "tests/fixtures/flow_shutdown";
-const EXIT_PARENT: &str = "exit";
-#[cfg(unix)]
-const STAY_PARENT: &str = "stay";
+const OWNED_PROGRAM: &str = "owned-program";
+const KILL_ONLY: &str = "the whole tree must be killed";
+const OUTPUT_REFUSED: &str = "output is not used by this action";
 const NO_PIPELINE: &str = "unexpected pipeline";
 
 struct Sessions(PathBuf);
@@ -76,7 +75,61 @@ impl FlowAction for ChildAction {
     }
 }
 
-fn engine(workspace: &TempWorkspace, action: Arc<dyn FlowAction>) -> Arc<FlowEngine> {
+/// Which calls the stub process received.
+#[derive(Default)]
+struct Processes {
+    spawned: AtomicBool,
+    owned: AtomicBool,
+    tree_killed: AtomicBool,
+}
+
+struct StubRunner(Arc<Processes>);
+impl ProcessRunner for StubRunner {
+    fn output(&self, _: &ProcessSpec) -> std::io::Result<Output> {
+        Err(std::io::Error::other(OUTPUT_REFUSED))
+    }
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        self.0
+            .owned
+            .store(spec.owned_process_group, Ordering::SeqCst);
+        self.0.spawned.store(true, Ordering::SeqCst);
+        Ok(Box::new(StubChild(self.0.clone())))
+    }
+}
+
+/// A child that stays alive until its tree is killed.
+struct StubChild(Arc<Processes>);
+impl SpawnedChild for StubChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        None
+    }
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        None
+    }
+    fn id(&self) -> Option<u32> {
+        None
+    }
+    fn wait(&mut self) -> std::io::Result<i32> {
+        wait_for(|| self.0.tree_killed.load(Ordering::SeqCst));
+        Ok(0)
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(self.0.tree_killed.load(Ordering::SeqCst).then_some(0))
+    }
+    fn kill(&mut self) -> std::io::Result<()> {
+        Err(std::io::Error::other(KILL_ONLY))
+    }
+    fn kill_tree(&mut self) -> std::io::Result<()> {
+        self.0.tree_killed.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+fn engine(
+    workspace: &TempWorkspace,
+    action: Arc<dyn FlowAction>,
+    processes: &Arc<Processes>,
+) -> Arc<FlowEngine> {
     let mut registry = Registry::with_builtins();
     registry.register_action(ACTION, action);
     FlowEngine::new(
@@ -90,48 +143,11 @@ fn engine(workspace: &TempWorkspace, action: Arc<dyn FlowAction>) -> Arc<FlowEng
             bus: Arc::new(Bus::new()),
             clock: Arc::new(SystemClock),
             ids: Arc::new(SystemIdGen),
-            runner: Arc::new(OsProcessRunner),
+            runner: Arc::new(StubRunner(processes.clone())),
             lock_wait: LIMIT,
         },
         FlowEngineConfig::default(),
     )
-}
-
-fn process_spec(workspace: &TempWorkspace, exit_parent: bool) -> ProcessSpec {
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURES);
-    #[cfg(windows)]
-    let mut spec = {
-        let mut arguments = vec![
-            "-NoProfile".into(),
-            "-NonInteractive".into(),
-            "-ExecutionPolicy".into(),
-            "Bypass".into(),
-            "-File".into(),
-            fixtures.join("parent.ps1").display().to_string(),
-            workspace.child(ROOT_PID).display().to_string(),
-            workspace.child(CHILD_PID).display().to_string(),
-            fixtures.join("child.ps1").display().to_string(),
-        ];
-        if exit_parent {
-            arguments.push("-ExitParent".into());
-        }
-        ProcessSpec::new("powershell").args(arguments)
-    };
-    #[cfg(unix)]
-    let mut spec = ProcessSpec::new("sh").args([
-        fixtures.join("parent.sh").display().to_string(),
-        workspace.child(ROOT_PID).display().to_string(),
-        workspace.child(CHILD_PID).display().to_string(),
-        fixtures.join("child.sh").display().to_string(),
-        if exit_parent {
-            EXIT_PARENT
-        } else {
-            STAY_PARENT
-        }
-        .into(),
-    ]);
-    spec.owned_process_group = true;
-    spec
 }
 
 fn wait_for(mut condition: impl FnMut() -> bool) {
@@ -142,48 +158,12 @@ fn wait_for(mut condition: impl FnMut() -> bool) {
     }
 }
 
-fn pid(workspace: &TempWorkspace, name: &str) -> u32 {
-    wait_for(|| {
-        std::fs::read_to_string(workspace.child(name))
-            .is_ok_and(|value| value.parse::<u32>().is_ok())
-    });
-    std::fs::read_to_string(workspace.child(name))
-        .unwrap()
-        .parse()
-        .unwrap()
-}
-
-fn alive(process_id: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let output = std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {process_id}"), "/NH"])
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        String::from_utf8_lossy(&output.stdout)
-            .split_whitespace()
-            .any(|word| word == process_id.to_string())
-    }
-    #[cfg(unix)]
-    {
-        std::process::Command::new("kill")
-            .args(["-0", &process_id.to_string()])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-    }
-}
-
 #[test]
-fn shutdown_kills_owned_child_and_descendants_and_preserves_resumable_flow() {
+fn shutdown_kills_the_owned_process_tree_and_preserves_resumable_flow() {
     let workspace = TempWorkspace::new(ACTION);
-    let engine = engine(
-        &workspace,
-        Arc::new(ChildAction(process_spec(&workspace, false))),
-    );
+    let processes = Arc::new(Processes::default());
+    let action = ChildAction(ProcessSpec::new(OWNED_PROGRAM));
+    let engine = engine(&workspace, Arc::new(action), &processes);
     engine
         .start_with_def(
             serde_json::to_value(Ticket { key: KEY }).unwrap(),
@@ -191,14 +171,13 @@ fn shutdown_kills_owned_child_and_descendants_and_preserves_resumable_flow() {
             None,
         )
         .unwrap();
-    let parent = pid(&workspace, ROOT_PID);
-    let descendant = pid(&workspace, CHILD_PID);
-    assert!(alive(parent));
-    assert!(alive(descendant));
+    wait_for(|| processes.spawned.load(Ordering::SeqCst));
+    assert!(processes.owned.load(Ordering::SeqCst));
+    assert!(!processes.tree_killed.load(Ordering::SeqCst));
     let before = serde_json::to_value(engine.get(KEY).unwrap()).unwrap();
     assert_eq!(engine.get(KEY).unwrap().status, FlowStatus::Running);
     engine.shutdown().unwrap();
-    wait_for(|| !alive(parent) && !alive(descendant));
+    assert!(processes.tree_killed.load(Ordering::SeqCst));
     assert!(engine.executor().is_idle());
     assert_eq!(
         serde_json::to_value(engine.get(KEY).unwrap()).unwrap(),
@@ -211,21 +190,8 @@ fn shutdown_kills_owned_child_and_descendants_and_preserves_resumable_flow() {
             None
         )
         .is_err());
-    let restarted = self::engine(&workspace, Arc::new(NoopAction));
+    let restarted = self::engine(&workspace, Arc::new(NoopAction), &processes);
     assert_eq!(resume_all(&restarted), 1);
     wait_for(|| restarted.get(KEY).unwrap().status == FlowStatus::Done);
     restarted.shutdown().unwrap();
-}
-
-#[test]
-fn owned_tree_shutdown_handles_parent_already_exited_and_repeat_shutdown() {
-    let workspace = TempWorkspace::new(EXIT_PARENT);
-    let runner = FlowActionProcesses::new(Arc::new(OsProcessRunner));
-    let mut parent = runner.spawn(&process_spec(&workspace, true)).unwrap();
-    let descendant = pid(&workspace, CHILD_PID);
-    wait_for(|| parent.try_wait().unwrap().is_some());
-    assert!(alive(descendant));
-    runner.shutdown().unwrap();
-    wait_for(|| !alive(descendant));
-    runner.shutdown().unwrap();
 }

@@ -11,8 +11,12 @@ use crate::models::run_start_envelope::RunStartEnvelope;
 use crate::models::vault_location::VaultLocation;
 use crate::output::to_spaced_json;
 use crate::pipelines::resolve_pipeline_ref;
+use aidp_core::clock::SystemClock;
+use aidp_core::cost::PriceTable;
+use aidp_core::id::SystemIdGen;
 use aidp_core::models::enums::run_status::RunStatus;
-use aidp_core::run::{INPUT_JIRA_KEY, INPUT_TARGET};
+use aidp_core::run::{RunPorts, INPUT_JIRA_KEY, INPUT_TARGET};
+use aidp_core::usage_reader::{NoUsage, UsageReader};
 use aidp_core::ExitStatus;
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
@@ -129,6 +133,30 @@ fn seed_target_inputs(inputs_json: &mut serde_json::Value, target: Option<String
     }
 }
 
+/// The run ports of the system, git and processes going through the context.
+fn run_ports<'a>(ctx: &'a Ctx, prices: &'a PriceTable, usage: &'a dyn UsageReader) -> RunPorts<'a> {
+    RunPorts {
+        clock: &SystemClock,
+        ids: &SystemIdGen,
+        git: ctx.git.as_ref(),
+        prices,
+        usage,
+        runner: ctx.runner.as_ref(),
+    }
+}
+
+fn init_run(
+    ctx: &Ctx,
+    pipeline: &Path,
+    workspace: &Path,
+    inputs: serde_json::Value,
+    vault: Option<&aidp_core::vault::Vault>,
+) -> anyhow::Result<aidp_core::run::RunState> {
+    let prices = PriceTable::from_env_or_embedded();
+    let ports = run_ports(ctx, &prices, &NoUsage);
+    aidp_core::run::init_with(pipeline, workspace, inputs, vault, &ports)
+}
+
 fn init(
     ctx: &Ctx,
     pipeline: &str,
@@ -140,8 +168,7 @@ fn init(
     let mut inputs_json = parse_inputs_flag(inputs)?;
     seed_target_inputs(&mut inputs_json, target);
     let resolved = ctx.vault_override();
-    let mut run_state =
-        aidp_core::run::init(&pipeline, &workspace, inputs_json, resolved.as_ref())?;
+    let mut run_state = init_run(ctx, &pipeline, &workspace, inputs_json, resolved.as_ref())?;
     freeze_model_policy(&mut run_state, resolved.as_ref(), &[])?;
     let mut diagnostics = vec![format!("run_dir: {}", run_state.run_dir.display())];
     if let Some(resolved_vault) = &resolved {
@@ -357,8 +384,13 @@ fn start(ctx: &Ctx, request: StartRequest) -> anyhow::Result<CommandOutput> {
     }
     seed_target_inputs(&mut inputs_json, request.target);
     let resolved = ctx.vault_override();
-    let mut run_state =
-        aidp_core::run::init(&pipeline_path, &workspace, inputs_json, resolved.as_ref())?;
+    let mut run_state = init_run(
+        ctx,
+        &pipeline_path,
+        &workspace,
+        inputs_json,
+        resolved.as_ref(),
+    )?;
     freeze_model_policy(&mut run_state, resolved.as_ref(), &request.stage_model)?;
     let requested = requested_gates(request.approve_gate);
     let mut diagnostics = Vec::new();
@@ -466,12 +498,7 @@ fn plan_task_status_line(run_state: &aidp_core::run::RunState) -> Option<String>
 /// The Workflow result JSON, from a file or from stdin when `from` is `-`.
 fn read_result_source(from: &str) -> anyhow::Result<serde_json::Value> {
     let text = if from == STDIN_SOURCE {
-        use std::io::Read as _;
-        let mut s = String::new();
-        std::io::stdin()
-            .read_to_string(&mut s)
-            .map_err(|e| anyhow::anyhow!("read stdin: {e}"))?;
-        s
+        crate::read_stdin_to_string().map_err(|e| anyhow::anyhow!("read stdin: {e}"))?
     } else {
         std::fs::read_to_string(from).map_err(|e| anyhow::anyhow!("read {from}: {e}"))?
     };
@@ -515,11 +542,10 @@ fn reconcile(ctx: &Ctx, run: &str, from: &str) -> anyhow::Result<CommandOutput> 
     let workspace = ctx.workspace();
     let mut run_state = load_run(ctx, &workspace, run)?;
     let result = read_result_source(from)?;
-    let anomalies = aidp_core::run::reconcile_reading(
-        &mut run_state,
-        &result,
-        aidp_gateway::builtin_providers::usage_reader(None).as_ref(),
-    )?;
+    let prices = PriceTable::from_env_or_embedded();
+    let usage = aidp_gateway::builtin_providers::usage_reader(None);
+    let ports = run_ports(ctx, &prices, usage.as_ref());
+    let anomalies = aidp_core::run::reconcile_with(&mut run_state, &result, &ports)?;
     aidp_gateway::pixellab_usage::record_run(&run_state);
     clear_run_in_flight(&workspace);
     let mut diagnostics: Vec<String> = anomalies.iter().map(|a| format!("warning: {a}")).collect();

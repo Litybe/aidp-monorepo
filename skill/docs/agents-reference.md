@@ -245,7 +245,7 @@ creates a `pr.attention` inbox entry and bus event, and is served at `GET /api/p
 signals under `notifications.pr` in `~/.aidp/config.json`. See
 [PR attention — Lot 28a](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/gateway-api.md#pr-attention--lot-28a).
 
-**Native runs.** The daemon executes a v7 run itself (`aidp-gateway/src/native_runs/`): one session per stage, started by `POST /api/runs` or `aidp run exec`, with gates in the inbox and bus events `run.started`, `run.stage_changed`, `run.waiting_gate`, `run.ended`. Workflow mode is unchanged. See `docs/native-execution.md` and `docs/gateway-api.md` ("Runs natifs").
+**Native runs.** The daemon executes a v7 run itself (`aidp-gateway-runs/src/native_runs/`): one session per stage, started by `POST /api/runs` or `aidp run exec`, with gates in the inbox and bus events `run.started`, `run.stage_changed`, `run.waiting_gate`, `run.ended`. Workflow mode is unchanged. See `docs/native-execution.md` and `docs/gateway-api.md` ("Runs natifs").
 
 #### Delegating to another provider
 

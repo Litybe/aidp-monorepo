@@ -35,7 +35,7 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #   src/ctx.rs — `Ctx`, holding the Clock/Git/ProcessRunner/IdGen ports, with the
                         #     vault resolved lazily per command;
                         #   src/commands/<verb>.rs — one value-returning function per top-level subcommand.
-                        #   aidp-tickets, aidp-gateway and aidp-integrations depend on neither clap nor print.
+                        #   aidp-tickets, aidp-gateway(-base, -sessions, -runs, -flows) and aidp-integrations depend on neither clap nor print.
                         #   Pure helpers live in aidp-core: text::levenshtein, cost::anomaly,
                         #   cost::repricing, and the typed hooks merge. The local gate forbids clap in
                         #   those libraries (§3).
@@ -48,13 +48,21 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #   message (Gemini, Antigravity, Hermes in stream-json): a `StdioDialect` each
                         #   Crates: (aidp-cli, aidp-core, aidp-integrations,
                         #   aidp-workspace-hack — feature unification, managed by cargo hakari (§4),
+                        #   aidp-gateway-base — what the layers of the gateway share: bus, ids, paths,
+                        #   file store, caches, resident loops, shared models; aidp-gateway re-exports it,
+                        #   aidp-gateway-sessions — headless agent sessions, their queue and database,
+                        #   projects, git worktrees, run states and costs; re-exported by aidp-gateway,
+                        #   aidp-gateway-runs — native pipeline runs, their agent jobs, launches and the model
+                        #   service; re-exported by aidp-gateway,
+                        #   aidp-gateway-flows — the ticket flow executor and the pull request status it reads;
+                        #   re-exported by aidp-gateway,
                         #   aidp-gateway — resident control plane: sessions, automations, HTTP+SSE,
                         #   aidp-tickets — local ticket store behind `aidp ticket` (docs/tickets.md);
                         #   no dependency on aidp-integrations,
                         #   aidp-flows — pure ticket-flow engine behind `aidp flow` (docs/flows.md):
                         #   model, validation, conditions, `advance` state machine; no HTTP, no
                         #   subprocess, no dependency on aidp-core or aidp-integrations,
-                        #   aidp-gateway/src/flows/ — the flow executor (effects, store, recovery),
+                        #   aidp-gateway-flows/src/flows/ — the flow executor (effects, store, recovery),
                         #   aidp-testkit — dev-only, consumed exclusively via [dev-dependencies])
                         #   aidp-core/src/exec_plan/   — `compile_exec_plan`: the pure, JS-free plan of routing
                         #                                 decisions; workflow.js renders it byte for byte
@@ -69,8 +77,7 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #                                 emitter context, `EmitOut` the mutable output
                         #   aidp-core/assets/js/       — the static Workflow helper JS (helpers, retry_helpers,
                         #                                 fanout_helpers, plan_helpers, pool_helpers), embedded
-                        #                                 with `include_str!`; `tests/js_syntax.rs` runs
-                        #                                 `node --check` on each file
+                        #                                 with `include_str!`
                         #   aidp-core/src/clock.rs     — Clock/SystemClock/FixedClock port
                         #   aidp-core/src/id.rs        — IdGen/SystemIdGen/FixedIdGen port
                         #   aidp-core/src/git.rs       — Git/GitCli/RecordingGit port
@@ -90,7 +97,7 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #                                 Tests: co-located pure tests, plus
                         #                                 tests/run_fs.rs and tests/run_git.rs
                         #   aidp-gateway now depends on aidp-core; claude spawning lives in
-                        #   aidp-provider-claude/src/claude_runner.rs behind SessionManager::load_with_runner
+                        #   aidp-provider-claude/src/claude_runner.rs behind SessionManager::load_with_runner (aidp-gateway-sessions)
 ```
 
 ## 2. Formatting (`rustfmt.toml`)
@@ -134,23 +141,21 @@ cargo install cargo-hakari --locked
 
 nextest does not run doc-tests, hence the separate `cargo test --workspace --doc`.
 
-With `node` on PATH, the test run also includes the `js_syntax` check (`node --check` on each static Workflow helper); without it, that test prints a `SKIP: node not found on PATH` line.
-
 `tokio` must stay out of the dependency tree: `cargo tree -i tokio` must print no match.
 
-The gate also keeps `clap` out of the library crates `aidp-tickets`, `aidp-gateway` and `aidp-integrations` (only `aidp-cli` parses arguments and prints), and `aidp-flows` pure. Each command below must report no match:
+The gate also keeps `clap` out of the library crates `aidp-tickets`, `aidp-gateway`, `aidp-gateway-base`, `aidp-gateway-sessions`, `aidp-gateway-runs`, `aidp-gateway-flows` and `aidp-integrations` (only `aidp-cli` parses arguments and prints), and `aidp-flows` pure. Each command below must report no match:
 
 ```bash
-cargo tree -p aidp-integrations -p aidp-gateway -p aidp-tickets -i clap -e normal
+cargo tree -p aidp-integrations -p aidp-gateway -p aidp-gateway-base -p aidp-gateway-sessions -p aidp-gateway-runs -p aidp-gateway-flows -p aidp-tickets -i clap -e normal
 cargo tree -p aidp-flows -i clap -e normal
 cargo tree -p aidp-flows -i aidp-core -e normal
 cargo tree -p aidp-flows -i aidp-integrations -e normal
-grep -rn 'derive(Subcommand' crates/aidp-integrations crates/aidp-gateway crates/aidp-tickets
+grep -rn 'derive(Subcommand' crates/aidp-integrations crates/aidp-gateway crates/aidp-gateway-base crates/aidp-gateway-sessions crates/aidp-gateway-runs crates/aidp-gateway-flows crates/aidp-tickets
 ```
 
 `unsafe_code = "forbid"` is the workspace default for every crate.
 
-Test and logging conventions have three deliberate exceptions. Most unit tests live in `tests/unit/<module>_tests.rs`, attached from the source file with `#[path]`, and the files at a crate's `tests/` root (`aidp-cli`'s `it_*.rs` included) are modules of one `integration` binary per crate, declared in `tests/integration.rs` under `autotests = false` (§4). A new integration file is one more `mod` line there, not a new binary. Both layouts remain valid. The PR status tests are the exception: they live under `src/tests/units/` of their crate (`pr_tests.rs` in `aidp-integrations`, `prs_tests.rs` and `pr_routes.rs` in `aidp-gateway`, `it_gh_pr_status.rs` in `aidp-cli`), with fixtures in `src/tests/units/fixtures/`. A unit test there is attached with `#[path = "tests/units/<module>_tests.rs"]`. An integration binary placed there is declared by a `[[test]]` `path` entry in the crate's `Cargo.toml` and reaches the shared helpers in `tests/common/` through `#[path]`. Logging goes through `tracing` with the default `module_path!()` target; only `aidp-cli`'s `main.rs` sets a `LOG_TARGET`, because the binary crate name differs from the library module path.
+Test and logging conventions have three deliberate exceptions. Most unit tests live in `tests/unit/<module>_tests.rs`, attached from the source file with `#[path]`, and the files at a crate's `tests/` root (`aidp-cli`'s `it_*.rs` included) are modules of one `integration` binary per crate, declared in `tests/integration.rs` under `autotests = false` (§4). A new integration file is one more `mod` line there, not a new binary. Both layouts remain valid. The PR status tests are the exception: they live under `src/tests/units/` of their crate (`pr_tests.rs` in `aidp-integrations`, `prs_tests.rs` in `aidp-gateway-flows`, `pr_routes.rs` in `aidp-gateway`, `it_gh_pr_status.rs` in `aidp-cli`), with fixtures in `src/tests/units/fixtures/`. A unit test there is attached with `#[path = "tests/units/<module>_tests.rs"]`. An integration binary placed there is declared by a `[[test]]` `path` entry in the crate's `Cargo.toml` and reaches the shared helpers in `tests/common/` through `#[path]`. Logging goes through `tracing` with the default `module_path!()` target; only `aidp-cli`'s `main.rs` sets a `LOG_TARGET`, because the binary crate name differs from the library module path.
 
 ## 4. Building and running tests fast while developing
 
@@ -188,8 +193,8 @@ What makes it fast, and what must stay true:
 - On a network that intercepts TLS, `cargo install cargo-nextest` (or `cargo-hakari`) can fail with `CRYPT_E_NO_REVOCATION_CHECK`; the one-off workaround is `CARGO_HTTP_CHECK_REVOKE=false` on that command only.
 - Tests that loop over templates run them on a bounded `std::thread::scope` pool: at most 4 workers, one temp workspace each, no environment mutation inside a worker. Failures are collected and reported in a single panic that lists every failing template.
 - **Source rules live in one test**, `repository_sources_respect_every_gate`, which walks the repository once, reads files in parallel and reports every violation as `[rule] path:line`. Add a new rule there, not a new scanning test.
-- **Tests that need a git repository use `aidp_testkit::GitFixture`**: the template is built once under `target/aidp-git-fixture/` and copied per test, instead of running `git init`, `commit` and `push` in each test.
-- **The doctor tests run on the in-process fake git** (`crates/aidp-gateway/tests/fake_git/`); one `_on_real_git` twin per module keeps the real path covered. A new git command on the doctor path needs its fake branch.
+- **No test starts a program**, real or fake: `repository_sources_respect_every_gate` refuses it (rule `test-process`). Git answers from memory with `aidp_testkit::FakeGit`; a new git command needs its branch there. Other programs use a scripted `ProcessRunner`.
+- **Code that receives no runner uses `aidp_core::host_runner::current()`**, never `OsProcessRunner`; a test replaces it with `host_runner::install`, for the whole process.
 - **Never call `wait_for` while a run sits at a gate**: wait for the `WaitingGate` status instead.
 - No cross-test cache is shared between these tests, because nextest runs each test in its own process. `rayon` is deliberately not a dependency.
 

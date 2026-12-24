@@ -3,9 +3,8 @@
 use crate::common::*;
 use std::fs;
 use std::path::Path;
-use std::process::Command as StdCommand;
+use std::sync::Arc;
 
-const GIT_PROGRAM: &str = "git";
 const BASE_BRANCH: &str = "master";
 const SOURCE_DIR: &str = "src";
 const SOURCE_FILE: &str = "src/lib.rs";
@@ -33,44 +32,12 @@ const KEY_LINE: &str = "line";
 const KEY_SEVERITY: &str = "severity";
 const KEY_BLOCKING: &str = "has_blocking_findings";
 const SEVERITY_BLOCKING: &str = "blocking";
-const CONFIG_FLAG: &str = "-c";
-const GIT_IDENTITY_ARGS: [&str; 4] = [
-    CONFIG_FLAG,
-    "user.name=test",
-    CONFIG_FLAG,
-    "user.email=test@example.com",
-];
-const GIT_INIT: &str = "init";
-const GIT_BRANCH_FLAG: &str = "-b";
-const GIT_ADD: &str = "add";
-const GIT_ADD_ALL_PATH: &str = ".";
-const GIT_COMMIT: &str = "commit";
-const GIT_MESSAGE_FLAG: &str = "-m";
-const BASE_COMMIT_MESSAGE: &str = "base";
-
-fn git(repo: &Path, args: &[&str]) {
-    let output = StdCommand::new(GIT_PROGRAM)
-        .args(GIT_IDENTITY_ARGS)
-        .args(args)
-        .current_dir(repo)
-        .output()
-        .expect("git should run");
-    assert!(
-        output.status.success(),
-        "git {:?} failed: {}",
-        args,
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn init_repo(ws: &aidp_testkit::TempWorkspace) -> std::path::PathBuf {
+fn init_repo(ws: &aidp_testkit::TempWorkspace) -> (std::path::PathBuf, aidp_testkit::FakeGit) {
     let repo = ws.child(REPO_DIR);
     fs::create_dir_all(repo.join(SOURCE_DIR)).expect("create src dir");
-    git(&repo, &[GIT_INIT, GIT_BRANCH_FLAG, BASE_BRANCH]);
-    fs::write(repo.join(SOURCE_FILE), BASE_SOURCE).expect("write base source");
-    git(&repo, &[GIT_ADD, GIT_ADD_ALL_PATH]);
-    git(&repo, &[GIT_COMMIT, GIT_MESSAGE_FLAG, BASE_COMMIT_MESSAGE]);
-    repo
+    let fake = aidp_testkit::FakeGit::new();
+    fake.seed(&repo, None, BASE_BRANCH, &[(SOURCE_FILE, BASE_SOURCE)]);
+    (repo, fake)
 }
 
 fn add_lines(repo: &Path, lines: &[&str]) {
@@ -82,10 +49,16 @@ fn add_lines(repo: &Path, lines: &[&str]) {
     fs::write(repo.join(SOURCE_FILE), content).expect("write changed source");
 }
 
-fn run_check(ws: &aidp_testkit::TempWorkspace, repo: &Path) -> serde_json::Value {
+fn run_check(
+    ws: &aidp_testkit::TempWorkspace,
+    repo: &Path,
+    fake_git: &aidp_testkit::FakeGit,
+) -> serde_json::Value {
     let findings_path = ws.child(FINDINGS_FILE);
     let mut cmd = aidp(ws);
-    cmd.arg(SKILL_RULES_ARG)
+    cmd.git(Box::new(fake_git.clone()))
+        .runner(Arc::new(fake_git.clone()))
+        .arg(SKILL_RULES_ARG)
         .arg(CHECK_ARG)
         .arg(REPO_FLAG)
         .arg(repo)
@@ -113,10 +86,10 @@ fn finding_list(report: &serde_json::Value) -> &Vec<serde_json::Value> {
 #[test]
 fn line_comment_yields_one_blocking_finding_with_exact_line() {
     let ws = workspace();
-    let repo = init_repo(&ws);
+    let (repo, fake_git) = init_repo(&ws);
     add_lines(&repo, &[LINE_COMMENT]);
 
-    let report = run_check(&ws, &repo);
+    let report = run_check(&ws, &repo, &fake_git);
 
     assert_eq!(report[KEY_BLOCKING], true);
     let list = finding_list(&report);
@@ -129,10 +102,10 @@ fn line_comment_yields_one_blocking_finding_with_exact_line() {
 #[test]
 fn doc_comments_yield_no_finding() {
     let ws = workspace();
-    let repo = init_repo(&ws);
+    let (repo, fake_git) = init_repo(&ws);
     add_lines(&repo, &[LINE_DOC_OUTER, LINE_DOC_INNER]);
 
-    let report = run_check(&ws, &repo);
+    let report = run_check(&ws, &repo, &fake_git);
 
     assert_eq!(report[KEY_BLOCKING], false);
     assert_eq!(finding_list(&report).len(), 0);
@@ -141,11 +114,11 @@ fn doc_comments_yield_no_finding() {
 #[test]
 fn ticket_key_yields_one_blocking_finding() {
     let ws = workspace();
-    let repo = init_repo(&ws);
+    let (repo, fake_git) = init_repo(&ws);
     let ticket_line = format!("let key = \"{TICKET_PREFIX}-{TICKET_NUMBER}\";");
     add_lines(&repo, &[ticket_line.as_str()]);
 
-    let report = run_check(&ws, &repo);
+    let report = run_check(&ws, &repo, &fake_git);
 
     assert_eq!(report[KEY_BLOCKING], true);
     let list = finding_list(&report);
@@ -157,9 +130,9 @@ fn ticket_key_yields_one_blocking_finding() {
 #[test]
 fn skill_rules_output_passes_findings_merge() {
     let ws = workspace();
-    let repo = init_repo(&ws);
+    let (repo, fake_git) = init_repo(&ws);
     add_lines(&repo, &[LINE_COMMENT]);
-    run_check(&ws, &repo);
+    run_check(&ws, &repo, &fake_git);
 
     let mut cmd = aidp(&ws);
     cmd.arg(FINDINGS_ARG)

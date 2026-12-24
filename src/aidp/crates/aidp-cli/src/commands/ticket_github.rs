@@ -6,7 +6,6 @@ use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::github_sync::{self, SyncOptions};
 use aidp_tickets::models::github_port::GithubPort;
 use aidp_tickets::store::TicketStore;
-use std::io::Read;
 
 const STDIN_MARKER: &str = "-";
 const NO_BODY: &str = "`aidp ticket comment` needs --body-file or --body";
@@ -81,11 +80,7 @@ pub fn comment_with(
     cost_footer: bool,
 ) -> anyhow::Result<CommandOutput> {
     let mut text = match (body_file, body) {
-        (Some(STDIN_MARKER), _) => {
-            let mut text = String::new();
-            std::io::stdin().read_to_string(&mut text)?;
-            text
-        }
+        (Some(STDIN_MARKER), _) => crate::read_stdin_to_string()?,
         (Some(path), _) => std::fs::read_to_string(path)?,
         (None, Some(text)) => text.to_string(),
         (None, None) => anyhow::bail!(NO_BODY),

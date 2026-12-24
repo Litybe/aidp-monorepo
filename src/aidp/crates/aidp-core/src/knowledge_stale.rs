@@ -295,7 +295,8 @@ mod tests {
         )
         .unwrap();
 
-        let out = stale(&knowledge_dir, &ws);
+        let runner = crate::fake_ports::FakeRunner::default();
+        let out = stale_with(&knowledge_dir, &ws, &crate::git::GitRunner(&runner));
         assert!(
             out.is_empty(),
             "a non-git workspace must yield no signal at all: {out:?}"

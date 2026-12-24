@@ -15,7 +15,7 @@ through `AIDP_SKILL_ROOT`. End-to-end tests live in `src/aidp-e2e`.
 
 | Path | Holds |
 |---|---|
-| `crates/` | `aidp-cli` (only crate that parses args and prints), `aidp-core`, `aidp-gateway` (daemon), `aidp-integrations`, `aidp-tickets`, `aidp-memory` (RAG + memory), `aidp-flows` (pure), `aidp-agents` (leaf), `aidp-provider-claude` (Claude Code provider), `aidp-provider-gemini` (Gemini CLI provider), `aidp-provider-antigravity` (Antigravity CLI provider), `aidp-provider-hermes` (Hermes Agent CLI provider), `aidp-testkit` (dev only), `aidp-workspace-hack` (cargo hakari) |
+| `crates/` | `aidp-cli` (only crate that parses args and prints), `aidp-core`, `aidp-gateway` (daemon) over its layers `aidp-gateway-base` < `-sessions` < `-runs` < `-flows` (each re-exported by the ones above), `aidp-integrations`, `aidp-tickets`, `aidp-memory` (RAG + memory), `aidp-flows` (pure), `aidp-agents` (leaf), `aidp-provider-claude` (Claude Code provider), `aidp-provider-gemini` (Gemini CLI provider), `aidp-provider-antigravity` (Antigravity CLI provider), `aidp-provider-hermes` (Hermes Agent CLI provider), `aidp-testkit` (dev only), `aidp-workspace-hack` (cargo hakari) |
 | `schema/` | JSON schemas `aidp` embeds and validates against |
 | `fixtures/` | Test inputs: the frozen skill (`skill/`), mock answers (`mocks/`), template inputs |
 | `scripts/`, `bootstrap.*` | Toolchain on D: (`setup-gamedev-toolchain.ps1`); build, install into `AIDP_INSTALL_DIR` (`D:\AIDP\bin`), PATH |
@@ -25,24 +25,31 @@ through `AIDP_SKILL_ROOT`. End-to-end tests live in `src/aidp-e2e`.
 
 Run from `src/aidp`.
 
-- Check with `cargo check -p <crate>`; build the whole workspace only at the end of a task.
+- Check with `cargo check -p <crate>`; never build the whole workspace locally, CI does it.
 - Test with `cargo nextest run -p <crate> [-E 'test(<filter>)']`. A crate's integration tests are
   one binary: `--test integration -E 'test(/^<file>::/)'`.
 - Unit vs integration: a unit test does no real I/O outside its own temp workspace (no
   process, port, network or git repository). An integration test runs a whole path with every
-  external input mocked: the frozen skill under `fixtures/skill`, a temporary vault, the mock
-  servers of `fixtures/mocks`, fake `git`/`claude`. Integration tests are every integration binary
+  external input mocked: the frozen skill under `fixtures/skill`, a temporary vault, the in-process
+  mock servers of `fixtures/mocks`, in-code fakes of `git`/`claude`. Integration tests are every integration binary
   (`tests/*.rs`) and every test named `it_<name>`. `cargo nextest run` skips them; run them with
   `-P integration` (e.g. `cargo nextest run -p aidp-gateway -P integration -E 'test(/^concurrency::/)'`),
   all with `-P ci`. A new integration test goes at the root of the crate's `tests/` (a module of
   `tests/integration.rs`), never in `tests/unit/`. The `it_` prefix only marks existing
   unit-mounted tests not yet moved there.
+- No test starts an external program, real or fake (`git`, `gh`, `claude`, `node`, Unity): mock it in
+  the test code through its port (`Git`, `ProcessRunner`...). No exception to check the real tool:
+  that is done by running the application. Tests that still do are to be migrated, never copied.
 - No test reads the real skill, the real vault or a file outside the repository:
   `repository_sources_respect_every_gate` fails otherwise. Tests take templates from `aidp_testkit::fixtures`
   (§5).
-- Before declaring done, check the crates you changed: `cargo fmt --all -- --check`,
+- A sub-agent that writes code runs no cargo command: the agent that started it compiles and tests
+  once, on the merged result. Several agents building the same change saturate the machine.
+- Before declaring done, on the crates you changed only: `cargo fmt --all -- --check`,
   `cargo clippy -p <crate> --all-targets --all-features -- -D warnings`,
-  `cargo nextest run -p <crate>` and `cargo nextest run -p <crate> -P integration`. After a schema or
+  `cargo nextest run -p <crate>` and `cargo nextest run -p <crate> -P integration`. On the workspace
+  crates that list one of them in their `Cargo.toml`, `cargo check -p <crate> --all-targets` is
+  enough: CI runs their tests. After a schema or
   emitter change, also run `cargo run -p aidp-cli -- validate --all` with `AIDP_SKILL_ROOT` pointing
   at `skill/`. CI runs the full workspace gate on every PR that touches `src/aidp`; wait for it to be
   green before merging.
@@ -93,7 +100,7 @@ Run from `src/aidp`.
 
 ## Invariants the gate checks
 
-- No `clap` in `aidp-integrations`, `aidp-gateway`, `aidp-tickets`; no `derive(Subcommand)` there.
+- No `clap` in `aidp-integrations`, `aidp-gateway`, its four layers, `aidp-tickets`; no `derive(Subcommand)` there.
 - `aidp-flows` depends on none of `clap`, `aidp-core`, `aidp-integrations`; the leaf `aidp-fsm` (the `Machine` trait) is allowed.
 - No `tokio` in the dependency tree (`cargo tree -i tokio` prints nothing).
 - `cargo deny check` and `cargo hakari verify` pass. Copied blocks stay under the ceiling of `.jscpd.json`.

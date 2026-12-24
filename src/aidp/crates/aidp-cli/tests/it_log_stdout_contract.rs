@@ -1,6 +1,5 @@
 use crate::common;
 use aidp_testkit::TempWorkspace;
-use assert_cmd::Command;
 use common::*;
 use std::path::Path;
 
@@ -55,7 +54,7 @@ const JSON_COMMANDS: [&[&str]; 5] = [
 ];
 
 /// Builds a command with real skills and the requested verbosity applied.
-fn verbose_command(ws: &TempWorkspace, verbosity: Verbosity) -> Command {
+fn verbose_command(ws: &TempWorkspace, verbosity: Verbosity) -> AidpCall {
     let mut cmd = aidp_with_fixture_skill(ws);
     match verbosity {
         Verbosity::RustLogTrace => {

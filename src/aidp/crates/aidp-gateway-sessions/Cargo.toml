@@ -1,0 +1,44 @@
+[package]
+name = "aidp-gateway-sessions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "aidp gateway sessions: headless agent sessions, their queue and database, projects, git worktrees, run states and costs"
+
+[lints]
+workspace = true
+
+[features]
+ts = ["dep:ts-rs", "aidp-gateway-base/ts", "aidp-agents/ts", "aidp-api-types/ts", "aidp-core/ts", "aidp-tickets/ts"]
+
+[dependencies]
+aidp-util = { path = "../aidp-util" }
+aidp-gateway-base = { path = "../aidp-gateway-base" }
+aidp-core = { path = "../aidp-core" }
+aidp-agents = { path = "../aidp-agents" }
+aidp-api-types = { path = "../aidp-api-types" }
+aidp-unity = { path = "../aidp-unity" }
+aidp-tickets = { path = "../aidp-tickets" }
+aidp-state = { path = "../aidp-state" }
+aidp-fsm = { path = "../aidp-fsm" }
+aidp-provider-claude = { path = "../aidp-provider-claude" }
+aidp-provider-antigravity = { path = "../aidp-provider-antigravity" }
+aidp-provider-gemini = { path = "../aidp-provider-gemini" }
+aidp-provider-hermes = { path = "../aidp-provider-hermes" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tracing = { workspace = true }
+rusqlite.workspace = true
+base64 = "0.22"
+sha2.workspace = true
+tiny_http = "0.12"
+ts-rs = { version = "12", optional = true }
+aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
+
+[dev-dependencies]
+aidp-testkit.workspace = true
+tempfile.workspace = true
+serde_yaml.workspace = true

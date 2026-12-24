@@ -230,7 +230,7 @@ fn a_corrupt_incidents_file_is_never_overwritten_and_is_reported() {
     let store = IncidentStore::load(root.path());
     store.open(candidate(KEY, "plan"), AT);
     assert_eq!(std::fs::read(&file).unwrap(), CORRUPT_DOCUMENT.as_bytes());
-    let files: Vec<String> = crate::store::unreadable_documents(root.path())
+    let files: Vec<String> = crate::doctor::store::document_error(root.path())
         .into_iter()
         .map(|document| document.file)
         .collect();

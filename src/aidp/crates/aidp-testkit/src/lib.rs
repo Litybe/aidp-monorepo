@@ -5,32 +5,30 @@
 //! - `EnvGuard`: Process-wide environment variable management
 //! - `snapshot_tree`: Directory tree snapshots for dry-run verification
 //! - `normalize`: Normalize command output for snapshot comparison
-//! - `ProcShim`: Fake executables for intercepting process calls
-//! - `FakeClaude`: Configurable fake `claude` executable for daemon tests
+//! - `FakeGit`: In-memory `git` behind the `ProcessRunner` and `Git` ports
+//! - `HeldAgentRunner`: `FakeGit` plus a `claude` that stays alive until killed
 
 pub mod env_guard;
-pub mod fake_claude;
+pub mod fake_git;
 pub mod fake_http;
 pub mod fake_provider;
 pub mod fake_provider_script;
 pub mod fixtures;
 pub mod generated_ts;
-pub mod git_fixture;
+pub mod held_agent_runner;
 pub mod hermetic;
 pub mod models;
 pub mod normalize;
-pub mod proc_shim;
 pub mod recording_writer;
 pub mod snapshot_tree;
 pub mod temp_workspace;
 
 pub use env_guard::EnvGuard;
-pub use fake_claude::{pid_alive, spawn_retrying_busy, FakeClaude, FakeClaudeConfig};
+pub use fake_git::FakeGit;
 pub use fake_provider::FakeProvider;
 pub use generated_ts::check_generated_ts;
-pub use git_fixture::GitFixture;
+pub use held_agent_runner::HeldAgentRunner;
 pub use normalize::normalize;
-pub use proc_shim::ProcShim;
 pub use recording_writer::RecordingWriter;
 pub use snapshot_tree::{snapshot_tree, tree_stamps};
 pub use temp_workspace::{bound_tempdir, BoundTempDir, TempWorkspace};

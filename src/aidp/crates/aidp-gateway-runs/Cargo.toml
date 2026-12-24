@@ -1,0 +1,41 @@
+[package]
+name = "aidp-gateway-runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "aidp gateway runs: native pipeline runs, their agent jobs, launches and the model service"
+
+[lints]
+workspace = true
+
+[features]
+ts = ["aidp-gateway-base/ts", "aidp-gateway-sessions/ts", "aidp-agents/ts", "aidp-core/ts", "aidp-memory/ts", "aidp-tickets/ts"]
+
+[dependencies]
+aidp-util = { path = "../aidp-util" }
+aidp-gateway-base = { path = "../aidp-gateway-base" }
+aidp-gateway-sessions = { path = "../aidp-gateway-sessions" }
+aidp-core = { path = "../aidp-core" }
+aidp-agents = { path = "../aidp-agents" }
+aidp-unity = { path = "../aidp-unity" }
+aidp-tickets = { path = "../aidp-tickets" }
+aidp-memory = { path = "../aidp-memory" }
+aidp-state = { path = "../aidp-state" }
+aidp-fsm = { path = "../aidp-fsm" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tracing = { workspace = true }
+jsonschema.workspace = true
+sha2.workspace = true
+tiny_http = "0.12"
+uuid = { version = "1", features = ["v4"] }
+aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
+
+[dev-dependencies]
+aidp-testkit.workspace = true
+tempfile.workspace = true
+serde_yaml.workspace = true
+rusqlite.workspace = true

@@ -65,7 +65,7 @@ fn check(
 fn verify(ctx: &Ctx, run: &str) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
     let run_state = load_run(ctx, &workspace, run)?;
-    let report = aidp_core::scope::verify_run_report(&run_state)?;
+    let report = aidp_core::scope::verify_run_report_with(&run_state, ctx.git.as_ref())?;
     let output = CommandOutput::json(ctx.format(), serde_json::to_value(&report)?);
     if !report.vault_leaks.is_empty() {
         return Ok(output

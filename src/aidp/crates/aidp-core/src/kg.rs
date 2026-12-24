@@ -22,7 +22,7 @@ use chrono::{DateTime, Utc};
 
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::kg::{CODE_ONLY_FLAG, EXCLUDE_FLAG, GRAPHIFY_NOT_FOUND, OUTPUT_FLAG};
-use crate::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
+use crate::process_runner::{ProcessRunner, ProcessSpec};
 
 /// Cache freshness policy for the workspace knowledge graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -273,7 +273,7 @@ pub fn ensure(
         workspace_root,
         vault_root,
         &SystemClock,
-        &OsProcessRunner,
+        &*crate::host_runner::current(),
     )
 }
 
