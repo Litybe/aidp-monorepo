@@ -28,7 +28,7 @@ export function TopBar() {
     return (
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
         <ProjectSelector className="min-w-0 max-w-44" />
-        <DaemonIndicator className="[&>span:last-child]:sr-only" />
+        <DaemonIndicator className="[&>:nth-child(n+3)]:hidden [&>span:nth-child(2)]:sr-only" />
         <div className="ml-auto flex items-center gap-2">
           {hideNewRun ? null : <NewRunButton compact />}
         </div>

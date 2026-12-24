@@ -116,7 +116,7 @@ export function MobileSessionList() {
         </Link>
       </header>
       <SessionKindFilter className="w-full" />
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {FILTERS.map((f) => {
           const n = count(f.key, f.buckets)
           const on = f.key === filter
@@ -125,7 +125,7 @@ export function MobileSessionList() {
             <Button variant={on ? 'primary' : 'secondary'}
               key={f.key}
               aria-pressed={on}
-              className={`min-h-11 flex-1 text-sm ${warn ? 'border-accent/60 bg-accent-soft text-accent' : ''}`}
+              className={`min-h-11 text-sm ${warn ? 'border-accent/60 bg-accent-soft text-accent' : ''}`}
               onClick={() => setFilter(f.key)}
             >
               {f.label} ({n})
@@ -133,7 +133,7 @@ export function MobileSessionList() {
           )
         })}
         {projectOptions.length > 1 ? (
-          <Select aria-label="Projet" className="min-h-11 w-full text-base" value={project} onChange={(event) => setProject(event.target.value)}>
+          <Select aria-label="Projet" className="col-span-full min-h-11 w-full text-base" value={project} onChange={(event) => setProject(event.target.value)}>
             <option value="">Tous les projets</option>
             {projectOptions.map(([id, name]) => (
               <option key={id} value={id}>
