@@ -49,7 +49,7 @@ Limites : un daemon lancé par un ancien launcher n'est pas dans un job (arrêt 
 
 - Au lancement, les services cochés dans `autostart` démarrent (daemon, web, desk).
 - Panneau Services : statut (mis à jour par événement), Start / Stop / Restart, Start all / Stop all.
-- Panneau Git : Fetch, Update (`pull --ff-only`), choix de branche + Switch. Refusé si l'arbre est sale. Après un changement de HEAD, les cibles à reconstruire sont déduites des fichiers modifiés (`src/aidp/` daemon, `src/aidp-desk-web/` desk, `src/aidp-studio/` web + desk (le desk Tauri embarque Studio), avec `npm ci` si package*.json change).
+- Panneau Git : Fetch, Update (`pull --ff-only`), choix de branche + Switch. Refusé si l'arbre est sale. Après un changement de HEAD, les cibles à reconstruire sont déduites des fichiers modifiés (`src/aidp/` daemon, `src/aidp-desk-web/` desk, `src/aidp-studio/` web + desk (le desk Tauri embarque Studio), avec `npm ci` si package*.json change ou si `node_modules` est plus ancien que `package-lock.json`).
 - Boutons Rebuild daemon / desk / web / all : un seul job à la fois. Les services concernés sont arrêtés, reconstruits, copiés dans `bin_dir`, puis relancés.
 - Le journal affiche en direct la sortie des builds et de git (tubes des jobs). Les journaux des services ne sont PAS suivis en direct hors opération.
 
