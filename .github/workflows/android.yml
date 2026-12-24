@@ -3,7 +3,7 @@ name: android
 # Only when a merged PR changes the Android app or the front it embeds.
 on:
   push:
-    branches: [main]
+    branches: [main, ci/android-local]
     paths:
       - 'src/aidp-android/**'
       - 'src/aidp-studio/**'
