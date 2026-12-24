@@ -58,6 +58,7 @@ fn shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_retry() {
     lock(&manager.index).insert(id.clone(), Arc::new(record));
     let phase = Arc::new(AtomicUsize::new(0));
     let live = Arc::new(Live {
+        held: Mutex::default(),
         handle: Mutex::new(Some(Arc::new(FailingControl {
             phase: phase.clone(),
         }))),

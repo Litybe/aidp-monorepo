@@ -77,6 +77,26 @@ fn cache_keeps_a_failed_probe() {
 }
 
 #[test]
+fn a_refresh_replaces_a_fresh_catalog_and_a_failed_one_keeps_it() {
+    let cache = CatalogCache::new();
+    let named = |name: &str| {
+        Some(AcpCatalog {
+            models: vec![(name.to_string(), name.to_string())],
+            ..AcpCatalog::default()
+        })
+    };
+    let first_model = || {
+        cache
+            .get_or_probe(Path::new(PROGRAM), LONG_TTL, || None)
+            .map(|catalog| catalog.models[0].0.clone())
+    };
+    assert!(cache.refresh(Path::new(PROGRAM), || named("old")));
+    assert!(cache.refresh(Path::new(PROGRAM), || named("new")));
+    assert!(!cache.refresh(Path::new(PROGRAM), || None));
+    assert_eq!(first_model().as_deref(), Some("new"));
+}
+
+#[test]
 fn unit_tests_never_spawn_hermes() {
     assert!(acp_catalog(Path::new(PROGRAM), &[]).is_none());
 }

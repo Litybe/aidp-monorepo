@@ -13,12 +13,13 @@ const hermes = [
   { id: 'openai:gpt', label: 'GPT', efforts: [] },
 ]
 
-function setup(choices = flat, efforts: string[] = ['low', 'high']) {
+function setup(choices = flat, efforts: string[] = ['low', 'high'], effort = 'high') {
   const onChangeModel = vi.fn()
   const onChangeEffort = vi.fn()
-  render(<ModelEffortPicker choices={choices} modelId={choices[0]!.id} efforts={efforts} effort="high" onChangeModel={onChangeModel} onChangeEffort={onChangeEffort} />)
+  const onRefresh = vi.fn()
+  render(<ModelEffortPicker choices={choices} modelId={choices[0]!.id} efforts={efforts} effort={effort} onChangeModel={onChangeModel} onChangeEffort={onChangeEffort} onRefresh={onRefresh} refreshing={false} />)
   const trigger = screen.getByRole('button', { name: "Changer de modèle et d'effort" })
-  return { trigger, onChangeModel, onChangeEffort }
+  return { trigger, onChangeModel, onChangeEffort, onRefresh }
 }
 
 describe('ModelEffortPicker', () => {
@@ -42,11 +43,53 @@ describe('ModelEffortPicker', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('selects an effort', () => {
+  it('sends the effort of the slider once it is released', () => {
+    const { trigger, onChangeEffort } = setup(flat, ['none', 'minimal', 'low', 'high'])
+    fireEvent.click(trigger)
+    const slider = screen.getByRole('slider', { name: 'Effort' })
+    expect(slider).toHaveValue('3')
+    fireEvent.change(slider, { target: { value: '1' } })
+    fireEvent.change(slider, { target: { value: '0' } })
+    expect(slider).toHaveAttribute('aria-valuetext', 'none')
+    expect(onChangeEffort).not.toHaveBeenCalled()
+    fireEvent.pointerUp(slider)
+    fireEvent.blur(slider)
+    expect(onChangeEffort.mock.calls).toEqual([['none']])
+  })
+
+  it('keeps an effort set from the keyboard when the card closes', async () => {
     const { trigger, onChangeEffort } = setup()
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('button', { name: 'low' }))
-    expect(onChangeEffort).toHaveBeenCalledWith('low')
+    const slider = screen.getByRole('slider', { name: 'Effort' })
+    slider.focus()
+    fireEvent.change(slider, { target: { value: '0' } })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(onChangeEffort.mock.calls).toEqual([['low']]))
+  })
+
+  it('offers ultra as a switch, only when the model has it', () => {
+    const { trigger, onChangeEffort } = setup(flat, ['low', 'high', 'ultra'])
+    fireEvent.click(trigger)
+    expect(screen.getByRole('slider', { name: 'Effort' })).toHaveAttribute('max', '1')
+    fireEvent.click(screen.getByRole('switch', { name: 'Mode ultra' }))
+    expect(onChangeEffort).toHaveBeenCalledWith('ultra')
+  })
+
+  it('locks the slider in ultra and goes back to a level when it is switched off', () => {
+    const { trigger, onChangeEffort } = setup(flat, ['low', 'high', 'ultra'], 'ultra')
+    fireEvent.click(trigger)
+    expect(screen.getByRole('slider', { name: 'Effort' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('switch', { name: 'Mode ultra' }))
+    expect(onChangeEffort).toHaveBeenCalledWith('high')
+  })
+
+  it('refreshes the models, even with an empty list', () => {
+    const onRefresh = vi.fn()
+    render(<ModelEffortPicker choices={[]} modelId={null} efforts={[]} effort="" onChangeModel={vi.fn()} onChangeEffort={vi.fn()} onRefresh={onRefresh} refreshing={false} />)
+    fireEvent.click(screen.getByRole('button', { name: "Changer de modèle et d'effort" }))
+    fireEvent.click(screen.getByRole('button', { name: 'Actualiser la liste des modèles' }))
+    expect(onRefresh).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('switch', { name: 'Mode ultra' })).toBeNull()
   })
 
   it('groups Hermes models by provider and hides effort without levels', () => {
@@ -60,7 +103,7 @@ describe('ModelEffortPicker', () => {
   it('closes on Escape', async () => {
     const { trigger } = setup()
     fireEvent.click(trigger)
-    screen.getByRole('button', { name: 'low' }).focus()
+    screen.getByRole('slider', { name: 'Effort' }).focus()
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await waitFor(() => expect(trigger).toHaveFocus())

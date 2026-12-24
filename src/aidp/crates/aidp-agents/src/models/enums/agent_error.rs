@@ -24,6 +24,9 @@ pub enum AgentError {
     Config(String),
     #[error("invalid providers config: {message}")]
     ConfigField { path: String, message: String },
+    /// The agent takes no message until its running turn ends: the host keeps it and sends it then.
+    #[error("{0}")]
+    Busy(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

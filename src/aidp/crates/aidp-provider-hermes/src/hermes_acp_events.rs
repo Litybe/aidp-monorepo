@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::models::constants::hermes_acp::{
     ANSI_ESCAPE, CLARIFY_PREFIX, CLARIFY_TOOL, CONTENT_SEPARATOR, CUSTOM_PROVIDER_PREFIX,
-    DELEGATE_TOOL, EDIT_APPROVAL_PREFIX, KEY_ANSWER, KEY_AVAILABLE_COMMANDS,
+    DELEGATE_TOOL, EDIT_APPROVAL_PREFIX, JOINED_NOTICE, KEY_ANSWER, KEY_AVAILABLE_COMMANDS,
     KEY_CACHED_READ_TOKENS, KEY_CHOICES, KEY_CONFIG_OPTIONS, KEY_CURRENT_MODE_ID,
     KEY_CURRENT_VALUE, KEY_ENUM, KEY_INPUT_TOKENS, KEY_ITEMS, KEY_MESSAGE, KEY_MESSAGE_ID,
     KEY_MULTI_SELECT, KEY_OPTIONS, KEY_OPTION_ID, KEY_OUTPUT_TOKENS, KEY_PROPERTIES, KEY_QUESTION,
@@ -18,9 +18,9 @@ use crate::models::constants::hermes_acp::{
     METHOD_SESSION_PROMPT, METHOD_SESSION_UPDATE, MODEL_OPTION_ID, MODEL_PROVIDER_JOINER,
     MULTI_SELECT_SEPARATOR, NOTICE_MODE, NUMBER_SEPARATOR, OPTION_ALLOW_ONCE,
     OPTION_KIND_ALLOW_PREFIX, OPTION_KIND_REJECT_PREFIX, OPTION_REJECT_ONCE, OPTION_SKIP,
-    PROVIDER_SEPARATOR, RECOMMENDED_SUFFIX, REVIEW_MARKER, REVIEW_TOOL, SKILL_LOADING_PREFIX,
-    SKILL_NAME_END, SKILL_VIEW_TOOL, STATUS_COMPLETED, STATUS_FAILED, STOP_CANCELLED,
-    STOP_MAX_TOKENS, STOP_REFUSAL, TITLE_SEPARATOR, TYPE_ARRAY, UPDATE_COMMANDS,
+    PROVIDER_SEPARATOR, QUEUED_NOTICE_PREFIX, RECOMMENDED_SUFFIX, REVIEW_MARKER, REVIEW_TOOL,
+    SKILL_LOADING_PREFIX, SKILL_NAME_END, SKILL_VIEW_TOOL, STATUS_COMPLETED, STATUS_FAILED,
+    STOP_CANCELLED, STOP_MAX_TOKENS, STOP_REFUSAL, TITLE_SEPARATOR, TYPE_ARRAY, UPDATE_COMMANDS,
     UPDATE_CONFIG_OPTION, UPDATE_MESSAGE_CHUNK, UPDATE_MODE, UPDATE_PLAN, UPDATE_THOUGHT_CHUNK,
     UPDATE_TOOL_CALL, UPDATE_TOOL_CALL_UPDATE, UPDATE_USAGE,
 };
@@ -387,7 +387,9 @@ impl HermesAcpTranslator {
             return;
         };
         self.pending_methods.insert(id, method.to_string());
-        if method == METHOD_SESSION_PROMPT {
+        if method == METHOD_SESSION_PROMPT && self.prompt_in_flight() {
+            self.joined_prompts.push(id);
+        } else if method == METHOD_SESSION_PROMPT {
             self.prompt_id = Some(id);
             self.reset_turn();
         } else if method == METHOD_SESSION_LOAD {
@@ -575,6 +577,9 @@ impl HermesAcpTranslator {
         let Some(text) = update["content"]["text"].as_str() else {
             return Vec::new();
         };
+        if text == JOINED_NOTICE || text.starts_with(QUEUED_NOTICE_PREFIX) {
+            return Vec::new();
+        }
         let message_id = update[KEY_MESSAGE_ID].as_str().map(str::to_string);
         if message_id != self.message_id {
             self.message_id = message_id;
@@ -823,8 +828,18 @@ impl HermesAcpTranslator {
         failure: Option<String>,
         result: &Value,
     ) -> Vec<AgentEvent> {
+        self.joined_prompts.retain(|joined| *joined != id);
         if self.prompt_id == Some(id) {
-            self.prompt_id = None;
+            self.prompt_id =
+                (!self.joined_prompts.is_empty()).then(|| self.joined_prompts.remove(0));
+        }
+        if self.prompt_in_flight() {
+            return failure
+                .map(|message| AgentEvent::Log {
+                    line: format!("{METHOD_SESSION_PROMPT}: {message}"),
+                })
+                .into_iter()
+                .collect();
         }
         let reply = std::mem::take(&mut self.message_text).trim().to_string();
         self.reset_turn();

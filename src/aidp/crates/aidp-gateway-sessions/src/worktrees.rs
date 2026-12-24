@@ -90,6 +90,7 @@ const FLAG_MESSAGE: &str = "-m";
 const FLAG_FORCE: &str = "--force";
 const FLAG_DELETE_FORCE: &str = "-D";
 const FLAG_NEW_BRANCH: &str = "-b";
+const FLAG_NO_TRACK: &str = "--no-track";
 const FLAG_TRACK: &str = "--track";
 const FLAG_FF_ONLY: &str = "--ff-only";
 const FLAG_DETACH: &str = "--detach";
@@ -1275,6 +1276,62 @@ pub fn remove(
     Ok(Removed { salvaged_ref })
 }
 
+/// The branch a new worktree starts from by default: the one of origin, else a local `main` or `master`.
+fn default_start(runner: &dyn ProcessRunner, project: &Path) -> Option<String> {
+    let on_origin = resolve_base(runner, project)
+        .ok()
+        .and_then(|base| base.split_once(SLASH).map(|(_, name)| name.to_string()));
+    on_origin.or_else(|| {
+        [MAIN_BRANCH, MASTER_BRANCH]
+            .into_iter()
+            .find(|name| ref_exists(runner, project, &format!("{HEADS_REF_PREFIX}{name}")))
+            .map(str::to_string)
+    })
+}
+
+/// What a new `branch` starts from: its own version on origin, else `base`, else the default branch as
+/// origin has it now, or as it is here when origin does not answer. True when `branch` is on origin.
+fn new_branch_start(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    branch: &str,
+    base: Option<&str>,
+) -> (String, bool) {
+    let fetched =
+        git(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]).is_ok_and(|output| output.success);
+    let on_origin =
+        |name: &str| ref_exists(runner, project, &format!("{REMOTES_ORIGIN_PREFIX}{name}"));
+    if on_origin(branch) {
+        return (format!("{ORIGIN_REMOTE}/{branch}"), true);
+    }
+    if let Some(base) = base {
+        return (base.to_string(), false);
+    }
+    let Some(name) = default_start(runner, project) else {
+        return (REV_HEAD.to_string(), false);
+    };
+    let local = ref_exists(runner, project, &format!("{HEADS_REF_PREFIX}{name}"));
+    if on_origin(&name) && (fetched || !local) {
+        return (format!("{ORIGIN_REMOTE}/{name}"), false);
+    }
+    (name, false)
+}
+
+fn refs_under(runner: &dyn ProcessRunner, dir: &Path, prefix: &str) -> Vec<String> {
+    git(runner, dir, &[GIT_FOR_EACH_REF, FLAG_REFNAME_SHORT, prefix])
+        .ok()
+        .filter(|output| output.success)
+        .map(|output| {
+            output
+                .stdout
+                .lines()
+                .map(|line| line.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The local branches of the repository at `dir`, the checked out one first, the rest sorted.
 /// A folder that is not a repository yields `is_repo: false`.
 pub fn list_branches(runner: &dyn ProcessRunner, dir: &Path) -> GitBranchesResponse {
@@ -1286,26 +1343,18 @@ pub fn list_branches(runner: &dyn ProcessRunner, dir: &Path) -> GitBranchesRespo
             is_repo: false,
             current: None,
             branches: Vec::new(),
+            remote_branches: Vec::new(),
+            default_branch: None,
         };
     }
     let current = current_branch(runner, dir);
-    let mut branches: Vec<String> = git(
-        runner,
-        dir,
-        &[GIT_FOR_EACH_REF, FLAG_REFNAME_SHORT, HEADS_REF_PREFIX],
-    )
-    .ok()
-    .filter(|output| output.success)
-    .map(|output| {
-        output
-            .stdout
-            .lines()
-            .map(|line| line.trim().to_string())
-            .collect()
-    })
-    .unwrap_or_default();
-    branches.retain(|name| !name.is_empty());
+    let mut branches = refs_under(runner, dir, HEADS_REF_PREFIX);
     branches.sort();
+    let remote_branches = refs_under(runner, dir, REMOTES_ORIGIN_PREFIX)
+        .iter()
+        .filter_map(|name| name.split_once(SLASH).map(|(_, name)| name.to_string()))
+        .filter(|name| name != REV_HEAD && !branches.contains(name))
+        .collect();
     if let Some(head) = &current {
         branches.retain(|name| name != head);
         branches.insert(0, head.clone());
@@ -1314,6 +1363,8 @@ pub fn list_branches(runner: &dyn ProcessRunner, dir: &Path) -> GitBranchesRespo
         is_repo: true,
         current,
         branches,
+        remote_branches,
+        default_branch: default_start(runner, dir),
     }
 }
 
@@ -1358,6 +1409,9 @@ pub fn create_branch_worktree(
         path: path.to_string_lossy().to_string(),
         branch: branch.to_string(),
     };
+    let local_ref = format!("{HEADS_REF_PREFIX}{branch}");
+    let start = (!ref_exists(runner, &project, &local_ref))
+        .then(|| new_branch_start(runner, &project, branch, base));
     let lock = project_lock(&project);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let wanted = normalize_path(&path);
@@ -1378,28 +1432,15 @@ pub fn create_branch_worktree(
     std::fs::create_dir_all(path.parent().unwrap_or(&project)).map_err(|e| e.to_string())?;
     let path_arg = path.to_string_lossy().to_string();
     let sleeper = std::thread::sleep;
-    if ref_exists(runner, &project, &format!("{HEADS_REF_PREFIX}{branch}")) {
-        git_checked_retrying(
-            runner,
-            &sleeper,
-            &project,
-            &[GIT_WORKTREE, GIT_ADD, &path_arg, branch],
-        )
-    } else {
-        git_checked_retrying(
-            runner,
-            &sleeper,
-            &project,
-            &[
-                GIT_WORKTREE,
-                GIT_ADD,
-                FLAG_NEW_BRANCH,
-                branch,
-                &path_arg,
-                base.unwrap_or(REV_HEAD),
-            ],
-        )
-    }?;
+    let mut args = vec![GIT_WORKTREE, GIT_ADD];
+    match &start {
+        None => args.extend([path_arg.as_str(), branch]),
+        Some((start, tracked)) => {
+            args.extend((!tracked).then_some(FLAG_NO_TRACK));
+            args.extend([FLAG_NEW_BRANCH, branch, path_arg.as_str(), start.as_str()]);
+        }
+    }
+    git_checked_retrying(runner, &sleeper, &project, &args)?;
     try_hydrate_unity_worktree(runner, &project, &path);
     Ok(response)
 }

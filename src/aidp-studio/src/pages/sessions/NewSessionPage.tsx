@@ -5,7 +5,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { apiSend } from '../../api/http'
 import { routes } from '../../api/actions'
-import { f1Keys, useFolderCommands, useGitBranches, useGithubRepos, useLaunchDefaults, useProviders } from '../../api/f1queries'
+import { f1Keys, useFolderCommands, useGitBranches, useGithubRepos, useLaunchDefaults, useProviders, useRefreshModels } from '../../api/f1queries'
 import { queryKeys, useProjects, useProviderQuotas } from '../../api/queries'
 import type { Project } from '../../api/types'
 import { BrowseButton } from '../../components/BrowseButton'
@@ -95,11 +95,13 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
   const [effort, setEffort] = useState(last.effort ?? '')
   const [mode, setMode] = useState(last.mode)
   const [worktree, setWorktree] = useState(last.worktree ?? true)
+  // Empty: the daemon starts from the default branch of GitHub, fetched at that moment.
   const [base, setBase] = useState('')
+  const [branchName, setBranchName] = useState('')
   const [step, setStep] = useState('')
   const [sending, setSending] = useState('')
   // What a failed launch already made is reused on retry.
-  const createdWorktree = useRef<{ from: string; base: string; path: string } | null>(null)
+  const createdWorktree = useRef<{ from: string; base: string; branch: string; path: string } | null>(null)
 
   const newRepos = (repos.data ?? []).filter((repo) => !repo.projectId)
   const known = projects.some((project) => project.id === projectId) || newRepos.some((repo) => REPO_PREFIX + repo.nameWithOwner === projectId)
@@ -110,7 +112,10 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
   const commands = useFolderCommands(chosenProject?.path).data
   const canWorktree = branches?.isRepo !== false
   const inWorktree = worktree && canWorktree
-  const baseShown = base || branches?.current || ''
+  const defaultBase = branches?.defaultBranch ?? branches?.current ?? ''
+  const baseShown = base || defaultBase
+  const branch = branchName.trim()
+  const branchExists = Boolean(branches && [...branches.branches, ...(branches.remoteBranches ?? [])].includes(branch))
 
   const usable = (providers.data?.providers ?? []).filter((provider) => provider.found && provider.sessionPickable)
   const ready = usable.filter((provider) => !provider.unavailableReason && !provider.cooldownUntil)
@@ -119,6 +124,7 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
   const pickedProvider = ready.some((provider) => provider.id === wantedProvider) ? wantedProvider : ''
   const launchDefaults = useLaunchDefaults(pickedProvider || undefined)
   const defaults = launchDefaults.data
+  const refreshModels = useRefreshModels(pickedProvider || undefined)
   // The worktree and the permission mode depend on these answers.
   const settling = providers.isLoading || launchDefaults.isLoading || branchList.isLoading
   const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === (defaults?.provider ?? pickedProvider))
@@ -140,10 +146,11 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
         await queryClient.invalidateQueries({ queryKey: queryKeys.projects })
         setProjectId(target.id)
       }
-      if (inWorktree && (createdWorktree.current?.from !== target.id || createdWorktree.current.base !== baseShown)) {
-        setStep(`Création du worktree${baseShown ? ` depuis ${baseShown}` : ''}…`)
-        const { path } = await apiSend<{ path: string }>('POST', routes.worktreeCreate, { path: target.path, branch: sessionBranch(), ...(base ? { base } : {}) })
-        createdWorktree.current = { from: target.id, base: baseShown, path }
+      const made = createdWorktree.current
+      if (inWorktree && (made?.from !== target.id || made.base !== baseShown || made.branch !== branch)) {
+        setStep(branchExists ? `Création du worktree sur ${branch}…` : `Création du worktree${baseShown ? ` depuis ${baseShown}` : ''}…`)
+        const { path } = await apiSend<{ path: string }>('POST', routes.worktreeCreate, { path: target.path, branch: branch || sessionBranch(), ...(base ? { base } : {}) })
+        createdWorktree.current = { from: target.id, base: baseShown, branch, path }
       }
       setStep('Démarrage de la session…')
       const attachments = await Promise.all(files.filter((item) => isImageFile(item.file)).map(imagePayload))
@@ -176,6 +183,7 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
   const pickProject = (id: string) => {
     setProjectId(id)
     setBase('')
+    setBranchName('')
   }
   const launching = start.isPending || start.isSuccess
   const options = (
@@ -222,13 +230,13 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
         )}
       </Popover>
       <Popover
-        label="Worktree et branche de départ"
+        label="Worktree et branches"
         sheet
         trigger={
           <>
             <Icon name={inWorktree ? 'worktree' : 'branch'} size={14} className="shrink-0" />
             <span className="shrink-0">{inWorktree ? 'Worktree' : 'Dossier du projet'}</span>
-            {inWorktree && base ? <span className="truncate text-ink-faint">{base}</span> : null}
+            {inWorktree && (branch || base) ? <span className="truncate text-ink-faint">{branch || base}</span> : null}
             <Icon name="chevronDown" size={12} className="shrink-0" />
           </>
         }
@@ -241,15 +249,26 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
             </div>
             {!canWorktree ? <p className={LABEL}>Ce dossier n'est pas un dépôt git.</p> : null}
             {canWorktree && !worktree ? <p className={LABEL}>L'agent travaille directement dans le dossier du projet.</p> : null}
-            {inWorktree && branches ? (
+            {inWorktree ? (
+              <label className="block pb-1">
+                <span className={`block ${LABEL}`}>Nom de la branche (facultatif)</span>
+                <TextInput className="w-full text-xs" placeholder="session/date-heure" autoCapitalize="none" spellCheck={false} value={branchName} onChange={(event) => setBranchName(event.target.value)} />
+              </label>
+            ) : null}
+            {inWorktree && branchExists ? (
+              <p role="status" className="px-2 pb-1 text-[11px] text-warn">
+                Cette branche existe déjà : elle sera reprise telle quelle, sans branche de départ.
+              </p>
+            ) : null}
+            {inWorktree && branches && !branchExists ? (
               <>
                 <div className={LABEL}>Branche de départ</div>
                 <SearchList
                   label="Rechercher une branche"
                   value={baseShown}
-                  groups={[{ items: branches.branches.map((name) => ({ id: name, label: name })) }]}
+                  groups={[{ items: [...new Set([defaultBase, ...branches.branches])].filter(Boolean).map((name) => ({ id: name, label: name, ...(name === branches.defaultBranch ? { hint: 'à jour de GitHub' } : {}) })) }]}
                   onPick={(name) => {
-                    setBase(name)
+                    setBase(name === defaultBase ? '' : name)
                     close()
                   }}
                 />
@@ -299,6 +318,8 @@ function NewSession({ initialProjectId }: { initialProjectId: string | undefined
             setEffort(catalog.find((choice) => choice.id === id)?.defaultEffort ?? '')
           }}
           onChangeEffort={setEffort}
+          onRefresh={() => refreshModels.mutate()}
+          refreshing={refreshModels.isPending}
           header={
             <div className="mb-2 border-b border-line pb-2">
               <div className="flex justify-between px-1 pb-1 text-[10px] text-ink-faint uppercase">
