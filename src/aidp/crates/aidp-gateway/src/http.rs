@@ -1883,6 +1883,9 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
                     encoding.token(),
                 ));
             }
+            for h in cors {
+                r.add_header(h);
+            }
             let _ = req.respond(r);
         }
         Reply::Stream(reader) => {
