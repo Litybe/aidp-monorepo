@@ -1,6 +1,6 @@
 import type { ProviderSettings } from './types/providers'
 import { f2Keys } from './f2Keys'
-import { keepPreviousData, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { ApiError, apiGet, isMissing, retryOptional } from './http'
 import { authFetch } from './auth'
@@ -12,6 +12,7 @@ import type { SessionActivity } from './generated/SessionActivity'
 import type { SessionCheckpointsResponse } from './generated/SessionCheckpointsResponse'
 import type { SessionFileList } from './generated/SessionFileList'
 import type { SessionGit } from './generated/SessionGit'
+import { showToast } from '../lib/toast'
 import { countInbox, inboxQuery, queryKeys } from './queries'
 
 export { inboxQuery }
@@ -201,11 +202,11 @@ export function useFolderCommands(cwd: string | undefined) {
   })
 }
 
-/** The local branches of the repository at `path`, the checked out one first. */
+/** The local branches of the repository at `path`, the checked out one first, those only origin has, and the default one. */
 export function useGitBranches(path: string | undefined) {
   return useQuery({
     queryKey: [...queryKeys.projects, 'branches', path ?? ''] as const,
-    queryFn: ({ signal }) => apiGet<{ isRepo: boolean; current: string | null; branches: string[] }>(`/git/branches?path=${encodeURIComponent(path ?? '')}`, signal),
+    queryFn: ({ signal }) => apiGet<{ isRepo: boolean; current: string | null; branches: string[]; remoteBranches?: string[]; defaultBranch?: string | null }>(`/git/branches?path=${encodeURIComponent(path ?? '')}`, signal),
     enabled: path !== undefined,
     ...NO_RETRY,
   })
@@ -399,10 +400,23 @@ export function useProviders() {
   })
 }
 
+const LAUNCH_DEFAULTS_KEY = ['sessions', 'launch-defaults'] as const
+
+/** Makes the daemon read the models of `provider` again from their source; the known list stays on a failure. */
+export function useRefreshModels(provider: string | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    retry: false,
+    mutationFn: () => apiGet<LaunchDefaults>(`/sessions/launch-defaults?${provider ? `provider=${encodeURIComponent(provider)}&` : ''}refresh=1`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: LAUNCH_DEFAULTS_KEY }),
+    onError: (error) => showToast(`Actualisation des modèles impossible : ${error.message}`),
+  })
+}
+
 /** The daemon-resolved defaults of a new session; no `provider` asks for the configured default. */
 export function useLaunchDefaults(provider: string | undefined) {
   return useQuery({
-    queryKey: ['sessions', 'launch-defaults', provider ?? ''] as const,
+    queryKey: [...LAUNCH_DEFAULTS_KEY, provider ?? ''] as const,
     queryFn: ({ signal }) => apiGet<LaunchDefaults>(`/sessions/launch-defaults${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`, signal),
     ...NO_RETRY,
   })

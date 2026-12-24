@@ -60,16 +60,53 @@ describe('NewSessionPage', () => {
     const calls = mockApi(base)
     open()
     await write()
-    fireEvent.click(screen.getByRole('button', { name: 'Worktree et branche de départ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Worktree et branches' }))
     fireEvent.click(await screen.findByRole('button', { name: 'feat/x' }))
     pick('Permissions', 'Accepter les éditions')
     pick("Changer de modèle et d'effort", 'Opus')
-    pick("Changer de modèle et d'effort", 'low')
+    fireEvent.click(screen.getByRole('button', { name: "Changer de modèle et d'effort" }))
+    fireEvent.change(screen.getByRole('slider', { name: 'Effort' }), { target: { value: '0' } })
+    fireEvent.pointerUp(screen.getByRole('slider', { name: 'Effort' }))
     await send()
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     expect(calls.find((call) => call.path === '/worktrees/create')?.body).toMatchObject({ base: 'feat/x' })
     expect(calls.find((call) => call.path === '/sessions')?.body).toMatchObject({ permissionMode: 'acceptEdits', model: 'opus', effort: 'low' })
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem('aidp.quickLaunch') ?? '{}')).toMatchObject({ projectId: 'p1', model: 'opus', effort: 'low', mode: 'acceptEdits', worktree: true }))
+  })
+
+  it('starts from the default branch unless told otherwise, and names the branch as typed', async () => {
+    const calls = mockApi({ ...base, 'GET /git/branches?path=C%3A%2Fp': { body: { isRepo: true, current: 'work', branches: ['work', 'main'], remoteBranches: ['old'], defaultBranch: 'main' } } })
+    open()
+    await write()
+    fireEvent.click(screen.getByRole('button', { name: 'Worktree et branches' }))
+    expect(await screen.findByRole('button', { name: /^main/ })).toHaveAttribute('aria-pressed', 'true')
+    const name = screen.getByLabelText('Nom de la branche (facultatif)')
+    fireEvent.change(name, { target: { value: 'old' } })
+    expect(screen.getByText(/existe déjà/)).toBeInTheDocument()
+    fireEvent.change(name, { target: { value: ' feat/slider ' } })
+    expect(screen.queryByText(/existe déjà/)).toBeNull()
+    await send()
+    await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
+    expect(calls.find((call) => call.path === '/worktrees/create')?.body).toEqual({ path: 'C:/p', branch: 'feat/slider' })
+  })
+
+  it('asks the daemon for a fresh model list and shows it', async () => {
+    let fresh = false
+    const list = (id: string) => ({ body: { ...defaultsOf('claude').body, models: [{ id, label: id, efforts: [] }] } })
+    const calls = mockApi({
+      ...base,
+      'GET /sessions/launch-defaults': () => list(fresh ? 'nouveau' : 'ancien'),
+      'GET /sessions/launch-defaults?refresh=1': () => {
+        fresh = true
+        return list('nouveau')
+      },
+    })
+    open()
+    await write()
+    fireEvent.click(screen.getByRole('button', { name: "Changer de modèle et d'effort" }))
+    fireEvent.click(screen.getByRole('button', { name: 'Actualiser la liste des modèles' }))
+    expect(await screen.findByRole('button', { name: 'nouveau' })).toBeInTheDocument()
+    expect(calls.filter((call) => call.path.endsWith('refresh=1'))).toHaveLength(1)
   })
 
   it('starts on hermes when it is there, and hides the permissions when there is one mode', async () => {
@@ -88,7 +125,7 @@ describe('NewSessionPage', () => {
     const calls = mockApi(base)
     open()
     await write()
-    fireEvent.click(screen.getByRole('button', { name: 'Worktree et branche de départ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Worktree et branches' }))
     fireEvent.click(screen.getByRole('switch', { name: 'Nouveau worktree' }))
     await send()
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))

@@ -11,6 +11,9 @@ pub const METHOD_SESSION_UPDATE: &str = "session/update";
 pub const METHOD_REQUEST_PERMISSION: &str = "session/request_permission";
 pub const METHOD_ELICITATION: &str = "elicitation/create";
 
+/// What Hermes says as the agent when a message joins the running turn: a receipt, not a reply.
+pub const JOINED_NOTICE: &str = "Redirected the active turn with your correction.";
+pub const QUEUED_NOTICE_PREFIX: &str = "Queued for the next turn. (";
 pub const UPDATE_MESSAGE_CHUNK: &str = "agent_message_chunk";
 pub const UPDATE_THOUGHT_CHUNK: &str = "agent_thought_chunk";
 pub const UPDATE_TOOL_CALL: &str = "tool_call";
@@ -127,6 +130,11 @@ pub const MODEL_PROVIDER_JOINER: char = '-';
 pub const CATALOG_TTL: Duration = Duration::from_secs(300);
 /// How long the catalog probe waits for `hermes acp` before it gives up.
 pub const CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+/// The same wait when Hermes first asks every provider for its models.
+pub const CATALOG_REFRESH_TIMEOUT: Duration = Duration::from_secs(60);
+/// The provider lists Hermes keeps in its home; `hermes model --refresh` deletes this file too.
+pub const MODELS_CACHE_FILE: &str = "provider_models_cache.json";
+pub const CATALOG_REFRESH_FAILED: &str = "Hermes did not return its model list";
 pub const KEY_NAME: &str = "name";
 pub const KEY_ID: &str = "id";
 pub const KEY_RESULT: &str = "result";

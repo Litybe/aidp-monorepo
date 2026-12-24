@@ -18,6 +18,7 @@ use crate::antigravity_catalog::{antigravity_catalog, launch_slug, list_models};
 use crate::antigravity_launch::{unenforced_restrictions, validate_launch};
 use crate::antigravity_program::antigravity_program;
 use crate::antigravity_turns::AntigravityDialect;
+use crate::models::constants::antigravity_catalog::LIST_MODELS_FAILED;
 use crate::models::constants::antigravity_launch::{
     CONVERSATION_FLAG, DISPLAY_NAME, INACTIVITY_TIMEOUT, MODEL_FLAG, RESERVED_ENV_PREFIXES,
     STARTUP_TIMEOUT,
@@ -98,6 +99,15 @@ impl AgentProvider for AntigravityProvider {
 
     fn reserved_env(&self, name: &str) -> bool {
         is_reserved_env(&RESERVED_ENV_PREFIXES, name)
+    }
+
+    fn refresh_models(&self) -> Result<(), AgentError> {
+        let env: Vec<(String, String)> = self.provider_env()?.into_iter().collect();
+        let models = list_models(&self.executable()?, &env)
+            .ok_or_else(|| AgentError::Spawn(LIST_MODELS_FAILED.to_string()))?;
+        self.listing_started.store(true, Ordering::SeqCst);
+        *aidp_core::sync::lock(&self.listed_models) = models;
+        Ok(())
     }
 
     /// The catalog with what `agy models` printed; the first call starts that run in the background.

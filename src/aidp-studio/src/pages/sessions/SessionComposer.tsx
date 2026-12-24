@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useRef } from 'react'
 import { apiPost } from '../../api/http'
 import { routes, useApiAction } from '../../api/actions'
-import { useLaunchDefaults, useSessionCommands } from '../../api/f1queries'
+import { useLaunchDefaults, useRefreshModels, useSessionCommands } from '../../api/f1queries'
 import { FeedbackLine } from '../../components/ActionControls'
 import { ModelEffortPicker } from './ModelEffortPicker'
 import { canReply, isFinal } from './sessionState'
@@ -34,6 +34,7 @@ export function SessionComposer({ sessionId, status, locked, fixedModel, agent, 
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
   // `agent` is the display name (`Hermes`); the daemon matches provider ids exactly (`hermes`).
   const defaults = useLaunchDefaults(agent.toLowerCase()).data
+  const refreshModels = useRefreshModels(agent.toLowerCase())
   const modelChoices = defaults?.models ?? []
   const currentChoice = modelChoices.find((choice) => choice.id === model)
   const effortChoices = currentChoice?.efforts ?? modelChoices[0]?.efforts ?? []
@@ -85,7 +86,7 @@ export function SessionComposer({ sessionId, status, locked, fixedModel, agent, 
         onStop={onStop}
         onSend={send}
         controls={
-          modelChoices.length > 0 ? (
+          defaults ? (
               <div className="min-w-0 max-md:mr-auto">
               <ModelEffortPicker
                 choices={modelChoices}
@@ -96,6 +97,8 @@ export function SessionComposer({ sessionId, status, locked, fixedModel, agent, 
                 disabled={!replyable || fixedModel}
                 onChangeModel={(id) => changeModel({ model: id })}
                 onChangeEffort={(level) => changeModel({ effort: level })}
+                onRefresh={() => refreshModels.mutate()}
+                refreshing={refreshModels.isPending}
               />
               </div>
           ) : null
