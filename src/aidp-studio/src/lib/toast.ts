@@ -7,7 +7,7 @@ export interface Toast {
   undo?: () => void
 }
 
-const TOAST_MS = 5000
+export const TOAST_MS = 5000
 let toasts: readonly Toast[] = []
 let nextId = 1
 const listeners = createListeners()

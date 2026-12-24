@@ -85,7 +85,7 @@ export function Icon({ name, size = 16, className = '', ...rest }: IconProps) {
       className={`shrink-0 ${className}`}
       {...rest}
     >
-      <path d={PATHS[name]} />
+      <path pathLength={1} d={PATHS[name]} />
     </svg>
   )
 }

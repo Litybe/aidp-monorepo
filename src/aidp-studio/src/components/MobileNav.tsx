@@ -2,6 +2,7 @@ import { Button } from './ui/Button'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
+import { leavePop } from '../lib/motion'
 import { prefetchProps } from '../pages/prefetchProps'
 import { InboxBadge } from './InboxBadge'
 import { MemoryBadge } from './MemoryBadge'
@@ -9,7 +10,7 @@ import { MORE_ITEMS, TAB_ITEMS, type NavItem } from './nav'
 import { Icon } from './ui/Icon'
 
 const TAB = 'relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[11.5px] text-ink-muted'
-const ACTIVE = { className: 'font-semibold text-ink after:absolute after:top-1.5 after:left-[calc(50%+12px)] after:size-1.5 after:rounded-full after:bg-accent' }
+const ACTIVE = { className: 'font-semibold text-ink [&>svg]:animate-[m-hop_240ms_ease-out] after:animate-[m-dot_220ms_var(--ease-move)] after:absolute after:top-1.5 after:left-[calc(50%+12px)] after:size-1.5 after:rounded-full after:bg-accent' }
 
 function Badge({ kind }: { kind: NavItem['badge'] }) {
   if (!kind) return null
@@ -24,7 +25,7 @@ export function MobileNav() {
   return (
     <nav className="relative shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]" aria-label="Navigation">
       {open ? (
-        <ul className="absolute bottom-full right-2 mb-1 w-56 overflow-hidden rounded-card border border-line-strong bg-card shadow-[var(--shadow-popover)]">
+        <ul ref={leavePop} className="anim-pop absolute right-2 bottom-full origin-bottom-right mb-1 w-56 overflow-hidden rounded-card border border-line-strong bg-card shadow-[var(--shadow-popover)]">
           <li>
             <Link
               to="/sessions/new"

@@ -1,6 +1,7 @@
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { cn } from 'cn'
 import { useMemo, type ReactNode } from 'react'
+import { leavePop } from '../../lib/motion'
 import { MENU_ITEM, POPUP } from './classes'
 
 interface MenuProps {
@@ -26,7 +27,7 @@ export function Menu({ label, anchor, onClose, className = 'min-w-44', children 
     <MenuPrimitive.Root open onOpenChange={(open) => { if (!open) onClose() }}>
       <MenuPrimitive.Portal>
         <MenuPrimitive.Positioner anchor={target} align={element ? 'end' : 'start'} sideOffset={element ? 4 : 0} collisionPadding={8} className="z-50">
-          <MenuPrimitive.Popup aria-label={label} data-tab-ui className={cn(POPUP, 'p-1', className)}>
+          <MenuPrimitive.Popup ref={leavePop} aria-label={label} data-tab-ui className={cn(POPUP, 'p-1', className)}>
             {children}
           </MenuPrimitive.Popup>
         </MenuPrimitive.Positioner>
