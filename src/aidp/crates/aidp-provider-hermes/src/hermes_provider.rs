@@ -15,6 +15,7 @@ use aidp_provider_stdio::{start_session, SessionSetup};
 use crate::hermes_launch::{unenforced_restrictions, validate_launch};
 use crate::hermes_program::hermes_program;
 use crate::hermes_turns::HermesDialect;
+use crate::models::constants::hermes_acp::CATALOG_REFRESH_FAILED;
 use crate::models::constants::hermes_launch::{
     DEFAULT_MODEL_TIER, DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, MODEL_FLAG,
     REASONING_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
@@ -168,6 +169,19 @@ impl AgentProvider for HermesProvider {
             }
         }
         choices
+    }
+
+    fn refresh_models(&self) -> Result<(), AgentError> {
+        let program = self.executable()?;
+        let env = self.provider_env()?;
+        let home = crate::hermes_cost::hermes_home(|name| {
+            env.get(name).cloned().or_else(|| std::env::var(name).ok())
+        });
+        let env: Vec<_> = env.into_iter().collect();
+        if crate::hermes_catalog::refresh_acp_catalog(&program, &env, home.as_deref()) {
+            return Ok(());
+        }
+        Err(AgentError::Spawn(CATALOG_REFRESH_FAILED.to_string()))
     }
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {

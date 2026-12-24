@@ -35,15 +35,23 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 return Ok(api_err(anyhow!(PROVIDERS_CONFIG_INVALID)));
             };
             let provider = crate::launch_defaults::pick(&view, qs(QUERY_PROVIDER).as_deref());
-            let models = provider
-                .and_then(|picked| {
-                    app.sessions
-                        .providers()
-                        .into_iter()
-                        .find(|p| p.id() == picked.id)
-                })
-                .map(|p| p.models())
-                .unwrap_or_default();
+            let runner = provider.and_then(|picked| {
+                app.sessions
+                    .providers()
+                    .into_iter()
+                    .find(|p| p.id() == picked.id)
+            });
+            if let Some(runner) = &runner {
+                if qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON) {
+                    if let Err(error) = runner.refresh_models() {
+                        return Ok(api_err(ApiError {
+                            status: ApiStatus::Upstream,
+                            message: error.to_string(),
+                        }));
+                    }
+                }
+            }
+            let models = runner.map(|p| p.models()).unwrap_or_default();
             let mode = crate::general_settings::stored()["sessions"]["default_permission_mode"]
                 .as_str()
                 .unwrap_or(DEFAULT_PERMISSION_MODE)

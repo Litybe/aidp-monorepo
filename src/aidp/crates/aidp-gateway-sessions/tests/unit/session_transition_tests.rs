@@ -74,6 +74,7 @@ fn cancel_without_live_agent_ends_cancelled() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let live = Arc::new(Live {
+        held: Mutex::default(),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
@@ -98,6 +99,7 @@ fn cancel_after_finish_keeps_done_without_new_journal_row() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let live = Arc::new(Live {
+        held: Mutex::default(),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
@@ -130,6 +132,7 @@ fn an_exit_during_shutdown_orphans_the_session() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let live = Arc::new(Live {
+        held: Mutex::default(),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
@@ -155,6 +158,7 @@ fn a_successful_exit_during_shutdown_stays_done() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let live = Arc::new(Live {
+        held: Mutex::default(),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
@@ -182,6 +186,7 @@ fn a_cancelled_exit_during_shutdown_orphans_even_with_code_zero() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let live = Arc::new(Live {
+        held: Mutex::default(),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
@@ -256,6 +261,7 @@ fn journal_of(manager: &SessionManager, id: &str) -> Vec<(&'static str, SessionS
 
 fn idle_live() -> Arc<Live> {
     Arc::new(Live {
+        held: Mutex::default(),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(

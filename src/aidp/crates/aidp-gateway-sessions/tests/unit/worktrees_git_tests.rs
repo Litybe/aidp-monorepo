@@ -3,9 +3,10 @@ use std::time::Duration;
 
 use aidp_testkit::FakeGit;
 
+use crate::models::worktree_create_request::WorktreeCreateRequest;
 use crate::worktrees::{
-    ensure, ensure_scratch, existing_for_branch, modified_count, release_scratch, remove,
-    WIP_REF_PREFIX,
+    create_branch_worktree, ensure, ensure_scratch, existing_for_branch, list_branches,
+    modified_count, release_scratch, remove, WIP_REF_PREFIX,
 };
 
 const KEY: &str = "LOC-1";
@@ -45,6 +46,79 @@ fn fixture() -> Fixture {
 }
 
 fn no_sleep(_: Duration) {}
+
+/// Pushes `file` to `branch` of the origin from another clone: the project does not know it yet.
+fn advance_origin(fx: &Fixture, branch: &str, file: &str) {
+    let other = fx._root.path().join(format!("other-{branch}"));
+    std::fs::create_dir_all(&other).unwrap();
+    fx.git.seed(&other, None, branch, &[("a.txt", "a")]);
+    let origin = fx._root.path().join("origin.git");
+    fx.run_git(
+        &other,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    std::fs::write(other.join(file), file).unwrap();
+    fx.run_git(&other, &["add", "."]);
+    fx.run_git(&other, &["commit", "-m", "advance"]);
+    fx.run_git(&other, &["push", "-f", "origin", branch]);
+}
+
+fn branch_worktree(fx: &Fixture, branch: &str, base: Option<&str>) -> PathBuf {
+    let request = WorktreeCreateRequest {
+        path: fx.project.to_string_lossy().to_string(),
+        branch: branch.to_string(),
+        base: base.map(str::to_string),
+        pr: None,
+    };
+    PathBuf::from(
+        create_branch_worktree(&fx.git, &request, None)
+            .unwrap()
+            .path,
+    )
+}
+
+#[test]
+fn it_a_new_branch_starts_from_the_default_branch_of_origin_as_it_is_now() {
+    let fx = fixture();
+    fx.run_git(&fx.project, &["checkout", "-b", "work"]);
+    advance_origin(&fx, "master", "b.txt");
+    assert!(branch_worktree(&fx, "feat/new", None)
+        .join("b.txt")
+        .exists());
+    assert!(!branch_worktree(&fx, "feat/old", Some("work"))
+        .join("b.txt")
+        .exists());
+}
+
+#[test]
+fn it_a_new_branch_starts_from_the_local_default_branch_when_origin_does_not_answer() {
+    let fx = fixture();
+    std::fs::write(fx.project.join("local.txt"), "local").unwrap();
+    fx.run_git(&fx.project, &["add", "."]);
+    fx.run_git(&fx.project, &["commit", "-m", "local"]);
+    let gone = fx._root.path().join("gone.git");
+    fx.run_git(
+        &fx.project,
+        &["remote", "set-url", "origin", gone.to_str().unwrap()],
+    );
+    assert!(branch_worktree(&fx, "feat/new", None)
+        .join("local.txt")
+        .exists());
+}
+
+#[test]
+fn it_a_branch_only_origin_has_is_listed_and_taken_up() {
+    let fx = fixture();
+    advance_origin(&fx, "topic", "topic.txt");
+    assert!(branch_worktree(&fx, "topic", None)
+        .join("topic.txt")
+        .exists());
+    advance_origin(&fx, "other", "other.txt");
+    fx.run_git(&fx.project, &["fetch", "origin"]);
+    let listing = list_branches(&fx.git, &fx.project);
+    assert_eq!(listing.remote_branches, ["other"]);
+    assert_eq!(listing.default_branch.as_deref(), Some("master"));
+}
 
 #[test]
 fn it_first_launch_creates_then_relaunch_reuses() {

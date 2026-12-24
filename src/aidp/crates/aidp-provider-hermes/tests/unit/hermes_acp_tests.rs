@@ -14,7 +14,9 @@ use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
 
 use crate::hermes_provider::HermesProvider;
-use crate::models::constants::hermes_acp::{TRANSPORT_ENV, YOLO_ENV, YOLO_ENV_VALUE};
+use crate::models::constants::hermes_acp::{
+    JOINED_NOTICE, TRANSPORT_ENV, YOLO_ENV, YOLO_ENV_VALUE,
+};
 use crate::models::constants::hermes_launch::{HERMES_BIN_ENV, HERMES_EFFORTS};
 use crate::models::constants::hermes_messages::{IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE};
 use crate::models::enums::HermesTransport;
@@ -570,6 +572,82 @@ fn an_interrupt_ignored_by_hermes_kills_the_process() {
     until(&events, exited);
 }
 
+const FOLLOW_UP: &str = "also this";
+const REPLY: &str = "done";
+
+fn agent_text(text: &str) -> Value {
+    json!({"jsonrpc": "2.0", "method": "session/update", "params": {"update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+}
+
+fn prompt_done(id: u64) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": "end_turn"}})
+}
+
+/// A session whose first prompt stays open and whose second one gets `frames`; the prompt ids.
+fn joined_turn(tag: &str, frames: Vec<Value>) -> (Acp, Receiver<AgentEvent>, Vec<u64>) {
+    let mut groups = silent_prompt(groups_of(TOOL_CALL));
+    groups.push(Group {
+        method: METHOD_PROMPT.to_string(),
+        frames,
+    });
+    let mut acp = start(
+        tag,
+        groups,
+        spec_with(Some(MODEL)),
+        &[PROVIDER_FLAG, PROVIDER],
+    );
+    let events = acp.handle().take_events();
+    until(&events, session_started);
+    acp.handle().send_prompt(PROMPT).unwrap();
+    reply_wait(&acp, |acp| {
+        acp.methods().contains(&METHOD_PROMPT.to_string())
+    });
+    acp.handle().send_message(FOLLOW_UP, &[]).unwrap();
+    let ids = acp
+        .sent()
+        .iter()
+        .filter(|frame| frame["method"] == METHOD_PROMPT)
+        .filter_map(|frame| frame["id"].as_u64())
+        .collect();
+    (acp, events, ids)
+}
+
+#[test]
+fn a_message_sent_during_a_turn_joins_it_and_the_turn_ends_once() {
+    let (mut acp, events, ids) = joined_turn(
+        "hermes_acp_joined",
+        vec![agent_text(JOINED_NOTICE), prompt_done(0)],
+    );
+    assert_eq!(ids.len(), 2);
+    assert!(matches!(
+        acp.handle().send_message(FOLLOW_UP, &[picture()]),
+        Err(AgentError::Busy(_))
+    ));
+    push(&acp, &agent_text(REPLY));
+    push(&acp, &prompt_done(ids[0]));
+    let seen = until(&events, turn_ended);
+    assert!(!seen
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Text { text } if text == JOINED_NOTICE)));
+    assert!(
+        matches!(seen.last(), Some(AgentEvent::TurnEnded { is_error: false, result, .. }) if result == REPLY)
+    );
+    assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+/// Hermes may finish the first turn just before the message lands: the message then runs its own.
+#[test]
+fn a_message_that_missed_the_turn_keeps_the_session_working_until_its_own_reply() {
+    let (acp, events, ids) = joined_turn("hermes_acp_missed", Vec::new());
+    push(&acp, &prompt_done(ids[0]));
+    push(&acp, &agent_text(REPLY));
+    let seen = until(&events, |event| matches!(event, AgentEvent::Text { .. }));
+    assert!(!seen.iter().any(turn_ended));
+    push(&acp, &prompt_done(ids[1]));
+    until(&events, turn_ended);
+}
+
 #[test]
 fn an_edit_permission_is_accepted_once_on_the_wire() {
     let mut acp = start(
@@ -938,7 +1016,7 @@ fn start_returns_before_the_handshake_and_a_message_sent_meanwhile_goes_out_afte
     acp.handle().send_prompt(PROMPT).unwrap();
     assert!(matches!(
         acp.handle().send_prompt(PROMPT),
-        Err(AgentError::Config(_))
+        Err(AgentError::Busy(_))
     ));
     reply_wait(&acp, |acp| acp.methods() == ["initialize"]);
     assert_eq!(acp.methods(), ["initialize"]);
