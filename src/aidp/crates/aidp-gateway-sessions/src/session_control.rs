@@ -3,6 +3,12 @@
 use super::*;
 use aidp_core::DomainError;
 
+const IMAGES_LABEL: &str = "images";
+
+fn is_busy(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(AgentError::Busy(_)))
+}
+
 impl SessionManager {
     pub(super) fn live_of(&self, id: &str) -> anyhow::Result<Arc<Live>> {
         lock(&self.live)
@@ -114,7 +120,6 @@ impl SessionManager {
         }
         let text = body["text"].as_str().filter(|t| !t.trim().is_empty());
         if text.is_some() || !images.is_empty() {
-            let turn = rec.turns.saturating_add(1);
             let event = UserMessageEvent {
                 kind: SessionEventKind::UserMessage,
                 text: text.unwrap_or_default().to_string(),
@@ -122,24 +127,28 @@ impl SessionManager {
             };
             let inline: Vec<crate::session_images::InlineImage> =
                 images.iter().map(Into::into).collect();
-            if let Err(error) = crate::session_checkpoints::create_checkpoint_on(
-                self.runner.as_ref(),
-                Path::new(&rec.cwd),
-                id,
-                turn,
-                text.unwrap_or("images"),
-            ) {
-                warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot create turn checkpoint");
+            if rec.status == SessionStatus::Idle {
+                self.checkpoint_turn(&rec, text.unwrap_or(IMAGES_LABEL));
             }
             let resumed = self
                 .transition_best_effort(id, SessionEvent::MessageSent, |_| {})
                 .is_some_and(|result| result.is_ok());
-            if let Err(error) = Self::with_agent(&live, |handle| {
+            let mut held = lock(&live.held);
+            let sent = Self::with_agent(&live, |handle| {
                 handle.send_message(text.unwrap_or_default(), &images)
-            }) {
-                if resumed {
-                    let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
+            });
+            if resumed && sent.is_err() {
+                let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
+            }
+            let sent = match sent {
+                Err(error) if is_busy(&error) => {
+                    held.push((text.unwrap_or_default().to_string(), images));
+                    Ok(())
                 }
+                other => other,
+            };
+            drop(held);
+            if let Err(error) = sent {
                 self.push_event(
                     id,
                     &live,
@@ -156,6 +165,56 @@ impl SessionManager {
             return Ok(());
         }
         bail!("text or answers required")
+    }
+
+    /// Keeps the files as they are before the next turn of `record`; a message joining a running turn keeps none.
+    fn checkpoint_turn(&self, record: &SessionRecord, label: &str) {
+        if let Err(error) = crate::session_checkpoints::create_checkpoint_on(
+            self.runner.as_ref(),
+            Path::new(&record.cwd),
+            &record.id,
+            record.turns.saturating_add(1),
+            label,
+        ) {
+            warn!(target: SESSIONS_LOG_TARGET, session = %record.id, %error, "cannot create turn checkpoint");
+        }
+    }
+
+    /// Sends the messages held during the turn that ended as one; an agent still busy keeps them for the next try.
+    pub(super) fn send_held(&self, id: &str, live: &Live) {
+        let mut held = lock(&live.held);
+        if held.is_empty() {
+            return;
+        }
+        let Some(record) = self
+            .snapshot(id)
+            .filter(|record| record.status == SessionStatus::Idle)
+        else {
+            return;
+        };
+        let texts: Vec<&str> = held
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .filter(|text| !text.is_empty())
+            .collect();
+        let text = texts.join(HELD_MESSAGE_SEPARATOR);
+        let images: Vec<AgentImage> = held.iter().flat_map(|(_, images)| images.clone()).collect();
+        self.checkpoint_turn(&record, if text.is_empty() { IMAGES_LABEL } else { &text });
+        let _ = self.transition_best_effort(id, SessionEvent::MessageSent, |_| {});
+        if let Err(error) = Self::with_agent(live, |handle| handle.send_message(&text, &images)) {
+            let _ = self.transition_best_effort(id, SessionEvent::TurnEnded, |_| {});
+            if is_busy(&error) {
+                return;
+            }
+            self.push_event(
+                id,
+                live,
+                json!({ "kind": SessionEventKind::Error, "message": error.to_string() }),
+            );
+        }
+        held.clear();
+        drop(held);
+        self.emit_updated(id);
     }
 
     /// Stores the model and effort of session `id`; the event updates the stream.

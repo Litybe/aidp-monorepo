@@ -39,8 +39,8 @@ use aidp_agents::config::{BUILTIN_PROVIDERS, LEGACY_PROVIDER};
 use aidp_agents::identifier::is_safe_identifier;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::{
-    resolve_screened, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentProvider, AgentSpec,
-    ExitReason, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest,
+    resolve_screened, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentImage, AgentProvider,
+    AgentSpec, ExitReason, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest,
 };
 use aidp_core::models::enums::AgentRole;
 use aidp_core::process_runner::ProcessRunner;
@@ -70,6 +70,8 @@ const FEATURE_INPUT: &str = "feature";
 const AUTO_TITLE_MAX_CHARS: usize = 60;
 const INPUT_CLOSED: &str = "session input closed";
 const INITIAL_PROMPT_FAILED: &str = "Failed to send initial prompt";
+const HELD_MESSAGE_LOST: &str = "Message not sent: the session ended before it could be delivered";
+const HELD_MESSAGE_SEPARATOR: &str = "\n\n";
 const ATTACHMENTS_FIELD: &str = "attachments";
 const MISSING_RESUME_ID_MESSAGE: &str = "resumeFrom is required when external is true";
 /// Bus event published once a ticket worktree is ready for a session.
@@ -137,6 +139,8 @@ pub const SELF_APPROVABLE_GATES_FROM_HTTP: &[&str] = &["pr"];
 pub type SessionEndHook = Box<dyn FnOnce(&SessionRecord) + Send>;
 
 struct Live {
+    /// Messages the agent refused during its turn, sent together when that turn ends.
+    held: Mutex<Vec<(String, Vec<AgentImage>)>>,
     /// `None` once the event thread saw the agent exit; cancel is then a no-op.
     handle: Mutex<Option<Arc<dyn AgentControl>>>,
     events: Mutex<crate::models::EventWindow>,

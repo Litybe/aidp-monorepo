@@ -30,6 +30,7 @@ const IMAGE_KIND: &str = "image";
 
 #[derive(Default)]
 struct Calls {
+    busy: bool,
     prompts: Vec<String>,
     images: usize,
     cancels: usize,
@@ -83,6 +84,9 @@ impl AgentControl for ContractControl {
     ) -> Result<(), AgentError> {
         if self.prompt_fails {
             return Err(AgentError::Io(std::io::Error::other(PROMPT_FAILURE)));
+        }
+        if lock(&self.calls).busy {
+            return Err(AgentError::Busy(PROMPT_FAILURE.to_string()));
         }
         lock(&self.calls).prompts.push(text.to_string());
         lock(&self.calls).images += images.len();
@@ -249,6 +253,52 @@ fn the_initial_prompt_is_sent_through_the_control_after_the_launch() {
     let record = rig.manager.get(&id).unwrap();
     assert_eq!(lock(&rig.calls).prompts, vec![record.prompt]);
     assert!(rig.manager.is_running(&id));
+}
+
+fn has_event(rig: &Rig, id: &str, kind: &str, field: &str, value: &str) -> bool {
+    rig.manager
+        .events(id)
+        .iter()
+        .any(|event| event["kind"] == kind && event[field] == value)
+}
+
+/// Messages an agent refuses during its turn show at once and go out together when the turn ends.
+#[test]
+fn messages_refused_during_a_turn_are_sent_when_it_ends() {
+    let rig = Rig::new("contract_held", true, false);
+    let id = rig.launch(rig.request());
+    lock(&rig.calls).busy = true;
+    for text in ["one", "two"] {
+        rig.manager.reply(&id, &json!({ "text": text })).unwrap();
+        assert!(has_event(&rig, &id, "user_message", "text", text));
+    }
+    assert_eq!(lock(&rig.calls).prompts.len(), 1);
+    lock(&rig.calls).busy = false;
+    rig.emit(turn_ended());
+    rig.wait_for("the held messages", |rig| {
+        lock(&rig.calls).prompts.last().map(String::as_str) == Some("one\n\ntwo")
+    });
+    assert_eq!(lock(&rig.calls).closes, 0);
+    rig.emit(turn_ended());
+    rig.wait_for("the close after the last turn", |rig| {
+        lock(&rig.calls).closes == 1
+    });
+    assert_eq!(lock(&rig.calls).prompts.len(), 2);
+}
+
+/// A session that ends with a held message says that it was not sent.
+#[test]
+fn a_held_message_is_reported_when_the_session_ends_first() {
+    let rig = Rig::new("contract_held_lost", true, false);
+    let id = rig.launch(rig.request());
+    lock(&rig.calls).busy = true;
+    rig.manager.reply(&id, &json!({ "text": "one" })).unwrap();
+    rig.emit(AgentEvent::Exited {
+        code: Some(1),
+        reason: ExitReason::Failed,
+    });
+    rig.wait_for("the end", |rig| !rig.manager.is_running(&id));
+    assert!(has_event(&rig, &id, "error", "message", HELD_MESSAGE_LOST));
 }
 
 fn launch_file(data_base64: &str) -> crate::models::launch_file::LaunchFile {
