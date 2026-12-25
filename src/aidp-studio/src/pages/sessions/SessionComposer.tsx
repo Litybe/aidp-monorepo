@@ -1,5 +1,4 @@
 import { Button } from '../../components/ui/Button'
-import { useNavigate } from '@tanstack/react-router'
 import { useRef } from 'react'
 import { apiPost } from '../../api/http'
 import { routes, useApiAction } from '../../api/actions'
@@ -25,8 +24,7 @@ function placeholderOf(status: string): string {
 }
 
 /** The message bar of a session: its model and effort, `/compact`, and replies with their attachments. */
-export function SessionComposer({ sessionId, status, locked, fixedModel, agent, model, effort, busy, onStop, onSwitchSession, onPending, onSettled }: { sessionId: string; status: string; locked: boolean; fixedModel: boolean; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onSwitchSession?: ((nextId: string) => void) | undefined; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
-  const navigate = useNavigate()
+export function SessionComposer({ sessionId, status, locked, fixedModel, agent, model, effort, busy, onStop, onPending, onSettled }: { sessionId: string; status: string; locked: boolean; fixedModel: boolean; agent: string; model: string | null; effort: string | null; busy: boolean; onStop: () => void; onPending: (entry: Omit<Pending, 'base'>) => void; onSettled: (id: number) => void }) {
   const replyable = canReply(status) && !locked
   const mobile = useIsMobile()
   const commands = useSessionCommands(sessionId).data
@@ -41,14 +39,7 @@ export function SessionComposer({ sessionId, status, locked, fixedModel, agent, 
   const wantedEffort = effort ?? currentChoice?.defaultEffort ?? ''
   const shownEffort = effortChoices.includes(wantedEffort) ? wantedEffort : ''
   const changeModel = (patch: { model?: string; effort?: string }) => {
-    apiPost<{ sessionId?: string }>(routes.sessionModel(sessionId), patch)
-      .then((res) => {
-        if (res.sessionId && res.sessionId !== sessionId) {
-          if (onSwitchSession) onSwitchSession(res.sessionId)
-          else return navigate({ to: '/sessions/$id', params: { id: res.sessionId } })
-        }
-      })
-      .catch((error: unknown) => showToast(`Changement de modèle impossible : ${error instanceof Error ? error.message : String(error)}`))
+    apiPost(routes.sessionModel(sessionId), patch).catch((error: unknown) => showToast(`Changement de modèle impossible : ${error instanceof Error ? error.message : String(error)}`))
   }
   const nextId = useRef(1)
   const send = async ({ text, files, links }: ComposerMessage) => {

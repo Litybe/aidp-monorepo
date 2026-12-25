@@ -131,6 +131,9 @@ pub fn save_requeued(
     let queued_at_ms = aidp_util::time::millis_of(&queued.queued_at)
         .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     database.write(|transaction| {
+        if is_final(previous) {
+            transaction.execute(REOPEN_SESSION, [&record.id])?;
+        }
         write_row(transaction, UPSERT_SESSION, record)?;
         journal(transaction, record, previous, event)?;
         transaction.execute(

@@ -189,6 +189,8 @@ pub struct SessionManager {
     end_hooks: Mutex<HashMap<String, SessionEndHook>>,
     /// Set once `shutdown` starts: `start` refuses launches and no queued launch replays.
     shutting_down: AtomicBool,
+    /// Sessions being stopped and started again under their own id; their stream stays open meanwhile.
+    relaunching: Mutex<HashSet<String>>,
     /// Source of agent child processes; tests inject a scripted runner.
     runner: Arc<dyn ProcessRunner>,
     /// Agent providers by id; the built-in ones are registered by default.
@@ -240,6 +242,9 @@ pub use session_launch_input::{
 
 #[path = "session_launch.rs"]
 mod session_launch;
+
+#[path = "session_relaunch.rs"]
+mod session_relaunch;
 
 #[path = "session_query.rs"]
 mod session_query;
@@ -414,6 +419,7 @@ impl SessionManager {
             session_writer_groups: Mutex::new(HashMap::new()),
             end_hooks: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
+            relaunching: Mutex::new(HashSet::new()),
             runner,
             providers: Mutex::new(providers),
             providers_config: Mutex::new(ProvidersConfig::default()),
@@ -491,6 +497,10 @@ mod session_restart_tests;
 #[cfg(test)]
 #[path = "../tests/unit/session_resume_tests.rs"]
 mod session_resume_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/session_relaunch_tests.rs"]
+mod session_relaunch_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/session_agent_contract_tests.rs"]

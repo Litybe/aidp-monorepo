@@ -2060,10 +2060,29 @@ fn res_reply(r: anyhow::Result<()>) -> Reply {
     }
 }
 
+/// Continues a conversation under its own id; a pipeline or workflow session continues in a new chat.
 fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
     let Some(parent) = app.sessions.get(id) else {
         return err(STATUS_NOT_FOUND, SESSION_NOT_FOUND);
     };
+    if parent.engine == ENGINE_PROMPT && !parent.is_automatic() {
+        if !parent.status.is_final() {
+            let reason = crate::models::constants::session_resume::RELAUNCH_NOT_ENDED;
+            return err(STATUS_CONFLICT, reason);
+        }
+        let text = |name: &str| body[name].as_str().map(str::to_string);
+        let change = StartRequest {
+            follow_up: text("prompt").filter(|prompt| !prompt.trim().is_empty()),
+            permission_mode: text("permissionMode"),
+            max_budget_usd: body["maxBudgetUsd"].as_f64(),
+            auto_close: body["autoClose"].as_bool(),
+            ..Default::default()
+        };
+        return match app.sessions.relaunch(id, change) {
+            Ok(record) => Reply::Json(STATUS_OK, json!(record)),
+            Err(e) => api_err(e),
+        };
+    }
     match app.sessions.start(resume_request(parent, body)) {
         Ok(l) => Reply::Json(STATUS_OK, l.to_json()),
         Err(e) => api_err(e),

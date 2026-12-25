@@ -58,7 +58,7 @@ export function RewindModal({
               <span className="block font-medium">Code + conversation</span>
               <span className="block text-xs text-ink-faint">
                 {info.providerSupportsConversationRewind
-                  ? 'Restaure le worktree et ouvre une session Claude reprise (--resume, historique complet conservé).'
+                  ? 'Restaure le worktree et relance Claude dans cette session (historique complet conservé).'
                   : 'Conversation non rembobinée : ce fournisseur ne supporte pas la reprise à un tour.'}
               </span>
             </span>
