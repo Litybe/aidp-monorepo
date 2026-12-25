@@ -32,7 +32,7 @@ chrono.workspace = true
 thiserror.workspace = true
 tracing = { workspace = true }
 rusqlite.workspace = true
-base64 = "0.22"
+base64 = "0.23"
 sha2.workspace = true
 tiny_http = "0.12"
 ts-rs = { version = "12", optional = true }

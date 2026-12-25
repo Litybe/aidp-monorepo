@@ -32,7 +32,7 @@ aidp-flows = { path = "../aidp-flows" }
 serde.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
-base64 = "0.22"
+base64 = "0.23"
 serde_yaml.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
