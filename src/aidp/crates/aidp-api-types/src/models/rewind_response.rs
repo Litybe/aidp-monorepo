@@ -10,7 +10,5 @@ pub struct RewindResponse {
     pub sha: String,
     pub conversation_rewound: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub new_session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }

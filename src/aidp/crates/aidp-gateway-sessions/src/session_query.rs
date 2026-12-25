@@ -198,11 +198,11 @@ impl SessionManager {
         lock(&self.live).contains_key(id)
     }
 
-    /// The in-memory events of a live session while nothing was evicted; never touches the disk.
+    /// The events of the running agent (since the last relaunch) while none was evicted; never touches the disk.
     pub fn live_events(&self, id: &str) -> Option<Vec<Value>> {
         let l = lock(&self.live).get(id).cloned()?;
         let window = lock(&l.events);
-        (window.first_index() == 0).then(|| window.snapshot())
+        window.is_whole().then(|| window.snapshot())
     }
 
     /// The events of a session: everything in memory while nothing was evicted, else the tail of

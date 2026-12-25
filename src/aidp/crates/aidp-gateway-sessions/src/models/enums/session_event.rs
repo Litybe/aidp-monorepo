@@ -8,13 +8,19 @@ pub enum SessionEvent {
     Started,
     QuestionAsked,
     QuestionAnswered,
-    Exited { success: bool },
+    Exited {
+        success: bool,
+    },
     Cancel,
-    DaemonRestarted { resumable: bool },
+    DaemonRestarted {
+        resumable: bool,
+    },
     LaunchFailed,
     TurnCompleted,
     TurnEnded,
     MessageSent,
+    /// The user relaunches an ended session under its own id.
+    Relaunched,
 }
 
 impl SessionEvent {
@@ -32,6 +38,7 @@ impl SessionEvent {
             SessionEvent::TurnCompleted => "turn_completed",
             SessionEvent::TurnEnded => "turn_ended",
             SessionEvent::MessageSent => "message_sent",
+            SessionEvent::Relaunched => "relaunched",
         }
     }
 
@@ -49,6 +56,7 @@ impl SessionEvent {
             SessionEvent::TurnCompleted => 9,
             SessionEvent::TurnEnded => 10,
             SessionEvent::MessageSent => 11,
+            SessionEvent::Relaunched => 12,
         }
     }
 
@@ -66,6 +74,7 @@ impl SessionEvent {
             9 => Some("turn_completed"),
             10 => Some("turn_ended"),
             11 => Some("message_sent"),
+            12 => Some("relaunched"),
             _ => None,
         }
     }

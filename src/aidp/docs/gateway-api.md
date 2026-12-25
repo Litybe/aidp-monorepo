@@ -949,10 +949,15 @@ accepted everywhere and stored legacy values keep loading. Records, events and C
 
 ### `POST /api/sessions/:id/resume`
 
-Starts a **new** session that resumes the given one's `providerSessionId`, in the same folder and for the same
-`target`. Body:
+Continues an ended conversation (engine `prompt`, not started by a run, a flow or a PR fix) **under its own id**: its agent
+resumes the `providerSessionId`, then gets `prompt` as a user message, or waits idle when there is none; `title` and `origin` are ignored and the answer is the
+`SessionRecord` (`status: "queued"` when its folder is busy). `409` while the session is live or queued. See
+[Relaunch under the same id](#relaunch-under-the-same-id).
+
+A pipeline or workflow session is left as it ended: a **new** session resumes its `providerSessionId`, in the same folder and for
+the same `target`. Body:
 `{"prompt"?, "title"?, "origin"?, "autoClose"?, "permissionMode"?, "maxBudgetUsd"?}` — every field optional;
-`prompt` defaults to `"Continue the pipeline from where it stopped."`. `404` if the parent session
+for a new session `prompt` defaults to `"Continue the pipeline from where it stopped."`. `404` if the parent session
 is unknown; `400` if `start()` fails for any other reason (e.g. the parent never produced a
 `providerSessionId`).
 
@@ -1015,7 +1020,7 @@ Lists git worktree checkpoints (`refs/aidp/checkpoints/<session>/<turn>`) captur
 
 ### `POST /api/sessions/:id/rewind`
 
-Body: `{ "turn": number, "mode": "code_only" | "code_and_conversation" }`. Restores worktree files to the checkpoint (`git restore --source=<sha> --worktree -- .` + `git clean -fd`) without moving the working branch. When `mode` is `code_and_conversation` and the provider is `claude` with a stored session id, launches a new resumed session (`--resume`, noting the CLI limitation that Claude resumes from the end of the source transcript); otherwise returns `conversationRewound: false` with a French `note`.
+Body: `{ "turn": number, "mode": "code_only" | "code_and_conversation" }`. Restores worktree files to the checkpoint (`git restore --source=<sha> --worktree -- .` + `git clean -fd`) without moving the working branch. When `mode` is `code_and_conversation` and the provider is `claude` with a stored session id, relaunches the session under its own id (`--resume --fork-session`: Claude keeps the whole transcript, it is not cut at the turn); otherwise returns `conversationRewound: false` with a French `note`.
 
 ### `POST /api/sessions/:id/fork`
 
@@ -1023,7 +1028,20 @@ Body: `{ "turn"?: number, "prompt"?: string }`. Forks the session into a new gat
 
 ### `POST /api/sessions/:id/mode`
 
-Body: `{ "mode": "plan" | "build" | PermissionMode, "prompt"?: string }`. Switches the session between Plan (`plan`, read-only `--permission-mode plan`) and Build (`accept_edits`) by resuming from the provider session id into a new gateway session with the requested mode. Refuses (`409`) when the provider does not support `plan` (e.g. Hermes, Antigravity) or has no stored provider session id to resume. A live automatic session (`run`, `flow`, `pr-fix`) is refused here and at `POST /api/sessions/:id/model` (`409`): the relaunch would end the session its run waits for.
+Body: `{ "mode": "plan" | "build" | PermissionMode, "prompt"?: string }`. Switches the session between Plan (`plan`, read-only `--permission-mode plan`) and Build (`accept_edits`) by relaunching it under the same id with the requested mode ([below](#relaunch-under-the-same-id)). Refuses (`409`) when the provider does not support `plan` (e.g. Hermes, Antigravity) or has no stored provider session id to resume. A live automatic session (`run`, `flow`, `pr-fix`) is refused here and at `POST /api/sessions/:id/model` (`409`): the relaunch would end the session its run waits for.
+
+### `POST /api/sessions/:id/model`
+
+Body: `{ "model"?: string, "effort"?: string }`, at least one. Stores the choice and, when the session is live, relaunches it under
+the same id. An idle session comes back idle, with no message; one at work is told to continue. Answers
+`{sessionId, model, effort, restarted}`; `sessionId` is always the id asked for.
+
+### Relaunch under the same id
+
+`model`, `mode`, `resume` and `rewind` share one path (`session_relaunch.rs`): the agent is stopped if it runs, the ended record goes
+back to `queued` (event `relaunched`), then `starting` and `running`. Id, title, first prompt, events, cost and turns are kept, and
+`GET /api/sessions/:id/stream` stays open while a live session is relaunched. Refused before anything is stopped when the provider cannot
+resume or the folder is gone; a second relaunch at the same time gets `409`. A `maxBudgetUsd` already spent is granted again.
 
 ### `GET /api/sessions/:id/files/list[?q=][&limit=]`
 

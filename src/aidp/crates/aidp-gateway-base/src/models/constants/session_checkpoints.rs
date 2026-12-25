@@ -22,7 +22,7 @@ pub const MODE_PLAN_UNAVAILABLE: &str = "Mode Plan non disponible pour ce fourni
 pub const MODE_NO_RESUME_ID: &str = "Impossible de changer de mode en cours de session : aucun identifiant de reprise fournisseur disponible.";
 pub const RELAUNCH_BREAKS_RUN: &str = "Session de workflow en cours : changer de modèle ou de mode la relancerait, et son étape échouerait.";
 pub const MODE_STOP_TIMEOUT: &str =
-    "La session n'a pas pu être arrêtée à temps pour changer de mode.";
+    "La session n'a pas pu être arrêtée à temps pour être relancée.";
 pub const MODE_PROMPT_PLAN: &str =
     "Passe en mode Plan (lecture seule) et propose un plan sans modifier les fichiers.";
 pub const MODE_PROMPT_BUILD: &str =
@@ -37,4 +37,4 @@ pub const FORK_TITLE_SUFFIX: &str = "(bifurcation)";
 pub const REWIND_FORK_PROMPT_PREFIX: &str = "Worktree restauré au checkpoint du tour";
 pub const CHECKPOINT_NOT_FOUND: &str = "checkpoint introuvable pour ce tour";
 pub const NOTE_CONVERSATION_NOT_REWOUND: &str = "Fichiers restaurés. Conversation non rembobinée : ce fournisseur ne supporte pas le retour conversationnel à un tour antérieur.";
-pub const NOTE_CLAUDE_FORK_LIMIT: &str = "Fichiers restaurés et nouvelle session ouverte via Claude --resume --fork-session (limite CLI : l'historique Claude reprend depuis la fin de la session source, sans troncature au tour exact).";
+pub const NOTE_CLAUDE_FORK_LIMIT: &str = "Fichiers restaurés, la session continue (limite de Claude : il garde tout l'historique, sans troncature au tour exact).";

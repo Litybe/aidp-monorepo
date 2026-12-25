@@ -142,6 +142,30 @@ describe('useSessionStream reconnect', () => {
     expect(result.current.status).toBe('ended')
   })
 
+  it('reopens an ended stream when the session is relaunched under its id', async () => {
+    const line1 = 'data: ' + JSON.stringify({ type: 'event', event: { kind: 'text', text: 'hello' } }) + '\n\n'
+    const line2 = 'data: ' + JSON.stringify({ type: 'event', event: { kind: 'user_message', text: 'go on' } }) + '\n\n'
+    const done = 'data: ' + JSON.stringify({ type: 'done' }) + '\n\n'
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(sseResponse([line1, done]))
+      .mockResolvedValueOnce(sseResponse([line1, line2]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { result, rerender } = renderHook(({ live }) => useSessionStream('s-relaunch', true, live), { initialProps: { live: false } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350)
+    })
+    expect(result.current.status).toBe('ended')
+    rerender({ live: true })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.current.lines.map((line) => line.text)).toEqual(['hello', 'go on'])
+    expect(result.current.status).toBe('open')
+  })
+
   it('marks stream unavailable on 404 without retrying', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
     vi.stubGlobal('fetch', fetchMock)

@@ -17,6 +17,9 @@ pub struct StartRequest {
     pub inputs: Option<BTreeMap<String, String>>,
     /// Raw prompt (engine `prompt`), or extra instructions appended for v7/v4.
     pub prompt: Option<String>,
+    /// Message sent once a relaunched session is back; set by the gateway, dropped from a client body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_up: Option<String>,
     /// Images sent with the first message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
@@ -100,11 +103,12 @@ pub struct StartRequest {
 }
 
 impl StartRequest {
-    /// A launch body from a client: the routing role and stage belong to the gateway and are dropped.
+    /// A launch body from a client: the routing role and stage and the follow-up belong to the gateway and are dropped.
     pub fn from_public_body(body: Value) -> serde_json::Result<Self> {
         let mut request: Self = serde_json::from_value(body)?;
         request.route_role = None;
         request.route_stage = None;
+        request.follow_up = None;
         Ok(request)
     }
 }
