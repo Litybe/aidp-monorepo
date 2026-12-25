@@ -112,9 +112,9 @@ fn resolve(directory: &Path, segments: &[String]) -> Option<(PathBuf, String)> {
     ))
 }
 
-fn with_height_script(bytes: Vec<u8>) -> Vec<u8> {
+fn with_page_script(bytes: Vec<u8>) -> Vec<u8> {
     match String::from_utf8(bytes) {
-        Ok(text) => format!("{text}{HEIGHT_SCRIPT}").into_bytes(),
+        Ok(text) => format!("{text}{PAGE_SCRIPT}").into_bytes(),
         Err(error) => error.into_bytes(),
     }
 }
@@ -138,7 +138,7 @@ fn serve(directory: &Path, segments: &[String]) -> RunFilesReply {
         return RunFilesReply::Error(STATUS_NOT_FOUND, NO_FILE);
     };
     if HTML_EXTENSIONS.contains(&extension_of(name).as_str()) {
-        bytes = with_height_script(bytes);
+        bytes = with_page_script(bytes);
     }
     RunFilesReply::File(StaticFile {
         bytes,

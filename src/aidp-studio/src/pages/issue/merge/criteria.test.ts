@@ -7,6 +7,7 @@ import {
   normalizeStatus,
   parseCriteria,
   parseJsonText,
+  proofText,
   resultsFromCriteria,
   resultsFromJson,
   resultsFromPlaytest,
@@ -91,10 +92,30 @@ describe('results', () => {
     }
     const byId = new Map(resultsFromPlaytest(json, 'test').map((r) => [r.id, r]))
     expect(byId.get('CA-1')?.status).toBe('fail')
-    expect(byId.get('CA-1')?.proof).toBe('hp = 10 ; hp = 9')
+    expect(byId.get('CA-1')?.tests.map((test) => [test.name, test.status, test.details])).toEqual([
+      ['issue-12-ca1', 'pass', ['hp = 10']],
+      ['issue-12-ca1b', 'fail', ['hp = 9']],
+    ])
+    const [row] = buildRows([{ id: 'CA-1', label: 'vie' }], byId)
+    expect(row && proofText(row)).toBe('hp = 10 ; hp = 9')
     expect(byId.get('CA-2')?.status).toBe('pass')
     expect(byId.get('CA-3')?.status).toBe('unverified')
     expect(byId.get('CA-4')?.status).toBe('pass')
+  })
+
+  it('reads the tests listed under a criterion, and skips the entries without a name', () => {
+    const tests = [
+      { name: 'BurrowZoneTests.Bounds', kind: 'EditMode', status: 'pass', checks: ['largeur attendue 6, obtenue 6'], where: 'CI run 12' },
+      { name: 'issue-12-ca1', status: 'skipped', checks: 'en une phrase' },
+      { status: 'pass' },
+      'texte',
+    ]
+    const [found] = resultsFromCriteria({ criteria: [{ id: 'CA-1', status: 'pass', proof: 'ok', tests }] }, 's')
+    expect(found?.tests).toEqual([
+      { name: 'BurrowZoneTests.Bounds', kind: 'EditMode', status: 'pass', raw: 'pass', details: ['largeur attendue 6, obtenue 6'], where: 'CI run 12' },
+      { name: 'issue-12-ca1', kind: '', status: 'unverified', raw: 'skipped', details: ['en une phrase'], where: '' },
+    ])
+    expect(resultsFromCriteria({ criteria: [{ id: 'CA-1', status: 'pass' }] }, 's')[0]?.tests).toEqual([])
   })
 
   it('ignores files that are not result files', () => {
@@ -119,6 +140,7 @@ const result = (id: string, status: CriterionResult['status'], extra: Partial<Cr
   id,
   status,
   proof: `${id} ${status}`,
+  tests: [],
   raw: status,
   source: 's',
   ...extra,

@@ -1,9 +1,9 @@
-//! Locates files inside the Hermes home directory across supported layouts.
+//! Locates files and folders inside the Hermes home directory across supported layouts.
 
 use crate::models::constants::hermes_home::*;
 use std::path::{Path, PathBuf};
 
-/// First existing `relative` file in `explicit`, `local_app_data/hermes`, or `home/.hermes`.
+/// First existing `relative` file or folder in `explicit`, `local_app_data/hermes`, or `home/.hermes`.
 pub fn find_file_in(
     explicit: Option<&Path>,
     local_app_data: Option<&Path>,
@@ -19,10 +19,10 @@ pub fn find_file_in(
         .into_iter()
         .flatten()
         .map(|dir| dir.join(relative))
-        .find(|path| path.is_file())
+        .find(|path| path.exists())
 }
 
-/// First existing `relative` file in `$HERMES_HOME`, `%LOCALAPPDATA%/hermes`, or `~/.hermes`.
+/// First existing `relative` file or folder in `$HERMES_HOME`, `%LOCALAPPDATA%/hermes`, or `~/.hermes`.
 pub fn find_file(relative: &Path) -> Option<PathBuf> {
     let explicit = std::env::var_os(HERMES_HOME_ENV).map(PathBuf::from);
     let local = std::env::var_os(LOCAL_APP_DATA_ENV).map(PathBuf::from);
@@ -35,6 +35,11 @@ pub fn find_file(relative: &Path) -> Option<PathBuf> {
         home.as_deref(),
         relative,
     )
+}
+
+/// The folder where Hermes agents write their temporary files; `None` when there is none.
+pub fn scratch_dir() -> Option<PathBuf> {
+    find_file(Path::new(SCRATCH_DIR))
 }
 
 #[cfg(test)]

@@ -1,11 +1,14 @@
 import { IS_DESK } from '../api/base'
 import { isApk, tauri } from './native'
 
-/** What the address bar accepts: a URL, a bare host (`example.com`), else a Google search. */
+/** This machine or the local network, where a dev server speaks plain http. */
+const LOCAL_HOST = /^(localhost|(127|10)(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})(?=[:/?#]|$)/i
+
+/** What the address bar accepts: a URL, a bare host (`example.com`, `localhost:5173`), else a Google search. */
 export function normalizeAddress(input: string): string {
   const text = input.trim()
   if (/^https?:\/\//i.test(text)) return text
-  if (!/\s/.test(text) && /^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?([/?#].*)?$/i.test(text)) return `https://${text}`
+  if (!/\s/.test(text) && /^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?([/?#].*)?$/i.test(text)) return `${LOCAL_HOST.test(text) ? 'http' : 'https'}://${text}`
   return `https://www.google.com/search?q=${encodeURIComponent(text)}`
 }
 

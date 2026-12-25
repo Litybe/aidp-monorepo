@@ -92,5 +92,7 @@ export default defineConfig(({ mode }) => ({
     exclude: [...configDefaults.exclude, '.claude/**'],
     css: false,
     restoreMocks: true,
+    // Above the wait of the async queries (`src/test/setup.ts`), so that they report what is missing.
+    testTimeout: 20_000,
   },
 }))

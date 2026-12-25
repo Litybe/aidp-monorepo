@@ -22,6 +22,28 @@ describe('groupByParent', () => {
   })
 })
 
+describe('an image cited in a text still being written', () => {
+  const feed = (...events: [string, string][]) => {
+    const buffer = new StreamBuffer()
+    for (const [kind, value] of events) buffer.push(linesOfEvent({ type: 'event', event: kind === 'image' ? { kind, path: value } : { kind, text: value } }))
+    return buffer.snapshot().map((line) => [line.kind, line.text])
+  }
+  it('never cuts the line that follows it', () => {
+    expect(feed(['text', 'Un\nMEDIA:W:/a.png\n\n**M'], ['image', 'W:/a.png'], ['text', '2.** Deux'], ['text', ' fin'])).toEqual([
+      ['text', 'Un\nMEDIA:W:/a.png\n\n'],
+      ['image', 'W:/a.png'],
+      ['text', '**M2.** Deux fin'],
+    ])
+  })
+  it('stays under the sentence that cites it when the message starts there', () => {
+    expect(feed(['text', '\n\nVoir W:/a.png, W:/b.png'], ['image', 'W:/a.png'], ['image', 'W:/b.png'], ['text', ' et la'], ['text', ' suite'])).toEqual([
+      ['text', '\n\nVoir W:/a.png, W:/b.png et la suite'],
+      ['image', 'W:/a.png'],
+      ['image', 'W:/b.png'],
+    ])
+  })
+})
+
 describe('liveTranscriptsOf', () => {
   it('reads the Hermes live_transcripts list', () => {
     expect(liveTranscriptsOf(JSON.stringify({ live_transcripts: ['/a/task-0.log', '/a/task-1.log'], subagent_ids: ['x'] }))).toEqual(['/a/task-0.log', '/a/task-1.log'])

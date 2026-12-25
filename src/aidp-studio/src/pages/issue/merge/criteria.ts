@@ -1,7 +1,7 @@
 // Acceptance criteria of a ticket and their results.
 // Labels come from the issue body (`- [ ] **CA-1** — ...`). Results come from what the review and
-// test stages write in their run folders: `criteria` of `findings.json` / `review.json`
-// (`id`, `status`, `proof`) and `scenarios` of `playtest.json` (`criterion`, `result`).
+// test stages write in their run folders: `criteria` of `findings.json` / `review.json` / `result.json`
+// (`id`, `status`, `proof`, `tests`) and `scenarios` of `playtest.json` (`criterion`, `result`).
 // A criterion without any result stays "unverified": it is never shown as passed.
 
 export type CriterionStatus = 'pass' | 'fail' | 'deferred' | 'unverified'
@@ -11,10 +11,24 @@ export interface Criterion {
   label: string
 }
 
+/** One test, scenario or check executed for a criterion. */
+export interface CriterionTest {
+  name: string
+  status: CriterionStatus
+  raw: string
+  /** `EditMode`, `PlayMode`, `script`... empty when the stage does not say. */
+  kind: string
+  /** What was checked, with the expected and observed values. */
+  details: string[]
+  /** Where it ran: CI run or local, and the commit. */
+  where: string
+}
+
 export interface CriterionResult {
   id: string
   status: CriterionStatus
   proof: string
+  tests: CriterionTest[]
   /** The status as the stage wrote it, kept to explain an "unverified" that came from an odd word. */
   raw: string
   /** Where it was read, e.g. `review · review/findings.json`. */
@@ -28,6 +42,7 @@ export interface CriterionRow {
   label: string
   status: CriterionStatus
   proof: string
+  tests: CriterionTest[]
   raw: string
   source: string
   /** False for a criterion only the stages mention (e.g. `IMP-1`). */
@@ -110,7 +125,29 @@ export function parseJsonText(text: string): unknown {
   }
 }
 
-/** Results of a `findings.json` / `review.json`: its `criteria` array of `{ id, status, proof }`. */
+const asLines = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : [value]).map(asText).filter((line) => line !== '')
+
+/** The `tests` a stage lists under a criterion: `{ name, kind, status, checks, where }`. */
+function testsOf(value: unknown): CriterionTest[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(isRecord).flatMap((entry) => {
+    const name = asText(entry['name'])
+    if (name === '') return []
+    return [
+      {
+        name,
+        status: normalizeStatus(entry['status']),
+        raw: asText(entry['status']),
+        kind: asText(entry['kind']),
+        details: asLines(entry['checks']),
+        where: asText(entry['where']),
+      },
+    ]
+  })
+}
+
+/** Results of a `findings.json` / `review.json` / `result.json`: its `criteria` array of `{ id, status, proof, tests }`. */
 export function resultsFromCriteria(json: unknown, source: string): CriterionResult[] {
   if (!isRecord(json) || !Array.isArray(json['criteria'])) return []
   const out: CriterionResult[] = []
@@ -122,6 +159,7 @@ export function resultsFromCriteria(json: unknown, source: string): CriterionRes
       id: normalizeId(entry['id']),
       status: normalizeStatus(raw),
       proof: asText(entry['proof']),
+      tests: testsOf(entry['tests']),
       raw,
       source,
       ...(label ? { label } : {}),
@@ -147,27 +185,29 @@ function scenarioCriteria(scenario: Record<string, unknown>): string[] {
  */
 export function resultsFromPlaytest(json: unknown, source: string): CriterionResult[] {
   if (!isRecord(json) || !Array.isArray(json['scenarios'])) return []
-  const byId = new Map<string, { statuses: CriterionStatus[]; raws: string[]; proofs: string[] }>()
+  const byId = new Map<string, CriterionTest[]>()
   for (const entry of json['scenarios'] as unknown[]) {
     if (!isRecord(entry)) continue
     const raw = typeof entry['result'] === 'string' ? entry['result'] : typeof entry['status'] === 'string' ? entry['status'] : ''
-    const proof = asText(entry['asserts']) || asText(entry['observed']) || asText(entry['title'])
-    for (const id of scenarioCriteria(entry)) {
-      const slot = byId.get(id) ?? { statuses: [], raws: [], proofs: [] }
-      slot.statuses.push(normalizeStatus(raw))
-      slot.raws.push(raw)
-      if (proof) slot.proofs.push(proof)
-      byId.set(id, slot)
+    const details = [entry['asserts'], entry['observed'], entry['title']].map(asLines).find((lines) => lines.length > 0) ?? []
+    const test: CriterionTest = {
+      name: asText(entry['id']) || asText(entry['title']) || 'scénario sans nom',
+      status: normalizeStatus(raw),
+      raw,
+      kind: 'scénario',
+      details,
+      where: '',
     }
+    for (const id of scenarioCriteria(entry)) byId.set(id, [...(byId.get(id) ?? []), test])
   }
   const out: CriterionResult[] = []
-  for (const [id, slot] of byId) {
-    const status: CriterionStatus = slot.statuses.includes('fail')
+  for (const [id, tests] of byId) {
+    const status: CriterionStatus = tests.some((test) => test.status === 'fail')
       ? 'fail'
-      : slot.statuses.every((value) => value === 'pass')
+      : tests.every((test) => test.status === 'pass')
         ? 'pass'
         : 'unverified'
-    out.push({ id, status, proof: slot.proofs.join(' ; '), raw: [...new Set(slot.raws)].join(', '), source })
+    out.push({ id, status, proof: '', tests, raw: [...new Set(tests.map((test) => test.raw))].join(', '), source })
   }
   return out
 }
@@ -207,6 +247,7 @@ export function buildRows(criteria: readonly Criterion[], results: ReadonlyMap<s
       label: criterion.label,
       status: result?.status ?? 'unverified',
       proof: result?.proof ?? '',
+      tests: result?.tests ?? [],
       raw: result?.raw ?? '',
       source: result?.source ?? '',
       listed: true,
@@ -222,12 +263,18 @@ export function buildRows(criteria: readonly Criterion[], results: ReadonlyMap<s
       label: result.label ?? '',
       status: result.status,
       proof: result.proof,
+      tests: result.tests,
       raw: result.raw,
       source: result.source,
       listed: false,
     })
   }
   return rows
+}
+
+/** The proof on one line, for plain text: the sentence of the stage, else what its tests checked. */
+export function proofText(row: CriterionRow): string {
+  return row.proof || row.tests.map((test) => test.details.join(' ; ') || test.name).join(' ; ')
 }
 
 export function countStatuses(rows: readonly CriterionRow[]): Record<CriterionStatus, number> {

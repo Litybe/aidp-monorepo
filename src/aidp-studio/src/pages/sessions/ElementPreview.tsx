@@ -8,9 +8,10 @@ import type { SessionElement } from '../../api/generated/SessionElement'
 import { AuthImage } from '../../components/AuthImage'
 import { Icon } from '../../components/ui/Icon'
 import { useCopy } from '../../lib/clipboard'
-import { isApk, openExternal, openLocalFile, openWeb } from '../../desk/native'
+import { isApk, openExternal, openLocalFile, openWeb, revealInExplorer } from '../../desk/native'
 import { download } from '../issue/diagramView'
 import { Markdown, SessionBrowserContext } from '../issue/markdown'
+import { LocalViewFrame } from './LocalViewCard'
 import { VIEWABLE_FILE } from './localView'
 
 const HTTP_FORBIDDEN = 403
@@ -36,10 +37,10 @@ export function openLink(url: string): void {
 const MD_FILE = /\.(md|markdown)$/i
 const HTML_FILE = /\.(html|htm)$/i
 
-function TextBody({ text, source, html, name }: { text: ReturnType<typeof useSessionFileText>; source: boolean; html: boolean; name: string }) {
+function TextBody({ text, source, html, path }: { text: ReturnType<typeof useSessionFileText>; source: boolean; html: boolean; path: string }) {
+  if (html && !source) return <LocalViewFrame path={path} fill />
   if (text.isPending) return <p className="p-3 text-xs text-ink-faint">Chargement…</p>
   if (text.isError) return <p role="alert" className="p-3 text-xs text-ink-muted">{refusalText(text.error)}</p>
-  if (html && !source) return <iframe sandbox="allow-scripts" srcDoc={text.data} title={name} className="size-full min-h-[300px] border-0 bg-white" />
   if (!source) {
     return (
       <div className="p-3 text-sm">
@@ -66,7 +67,8 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
   // public local view, and has no way out for the others.
   const apkView = isApk() && browser !== null && VIEWABLE_FILE.test(element.target)
   const openOutside = () => {
-    if (IS_DESK) void openLocalFile(element.target).catch(() => undefined)
+    // The shell never opens a script (.js, .ps1…), which Windows would run: its folder instead.
+    if (IS_DESK) void openLocalFile(element.target).catch(() => revealInExplorer(element.target)).catch(() => undefined)
     else if (apkView) void browser.localViewUrl(element.target).then(openExternal, () => undefined)
     else window.open(url, '_blank', 'noopener')
   }
@@ -111,7 +113,7 @@ export function ElementPreview({ sessionId, element, onClose }: { sessionId: str
             <AuthImage src={url} alt={element.name} style={PIXELATED} className="max-h-full max-w-full object-contain" />
           </div>
         ) : (
-          <TextBody text={text} source={(!isMd && !isHtml) || view === 'source'} html={isHtml} name={element.name} />
+          <TextBody text={text} source={(!isMd && !isHtml) || view === 'source'} html={isHtml} path={element.target} />
         )}
       </div>
     </section>

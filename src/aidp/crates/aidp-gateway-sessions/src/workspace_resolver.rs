@@ -44,13 +44,15 @@ pub fn is_valid_scratch_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == NAME_SEPARATOR)
 }
 
-/// Roots session images may be served from: every project path, the vault and the worktrees root.
+/// Roots session files may be served from: every project path, the vault, the worktrees root and
+/// the Hermes scratch folder, where agents write the pages and images they show.
 pub fn image_base_roots(project_paths: &[PathBuf], vault: Option<&Path>) -> Vec<PathBuf> {
     project_paths
         .iter()
         .cloned()
         .chain(vault.map(Path::to_path_buf))
         .chain(vault.map(aidp_core::vault::worktrees_root))
+        .chain(crate::hermes_home::scratch_dir())
         .collect()
 }
 

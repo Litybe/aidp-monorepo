@@ -33,8 +33,8 @@ interface Props {
 }
 
 /**
- * What the merge decision needs, in one screen: the final result kept at the head of the PR (art and
- * map) or the code of the PR (code), then each acceptance criterion with its result.
+ * What the merge decision needs, in one screen and in this order: the count of results, each acceptance
+ * criterion with its result and tests, the final images (art and map), then the files of the PR.
  */
 export function MergeOverview({ ticket, flow, body }: Props) {
   const route = routeOf(ticket)
@@ -48,14 +48,18 @@ export function MergeOverview({ ticket, flow, body }: Props) {
   const { results, sources, pending } = useCriteriaResults(flow)
   const rows = useMemo(() => buildRows(parseCriteria(body), results), [body, results])
 
-  let main: React.ReactNode
-  if (prStatus.isPending) main = <p className="text-sm text-ink-faint">Chargement de la PR…</p>
+  let images: React.ReactNode = null
+  let changes: React.ReactNode
+  if (prStatus.isPending) changes = <p className="text-sm text-ink-faint">Chargement de la PR…</p>
   else if (!repo || !number || !sha) {
-    main = <p className="text-sm text-err">PR introuvable : le daemon n'a pas donné sa tête (dépôt, numéro, SHA).</p>
-  } else if (files.isPending) main = <p className="text-sm text-ink-faint">Chargement des fichiers de la PR…</p>
-  else if (files.isError) main = <p className="text-sm text-err">Fichiers de la PR illisibles : {files.error.message}</p>
-  else if (visual) main = <FinalResult repo={repo} sha={sha} files={files.data.files} runIds={runIds} />
-  else main = <CodeChanges files={files.data.files} hasMore={files.data.hasMore} repo={repo} number={number} sha={sha} />
+    changes = <p className="text-sm text-err">PR introuvable : le daemon n'a pas donné sa tête (dépôt, numéro, SHA).</p>
+  } else if (files.isPending) changes = <p className="text-sm text-ink-faint">Chargement des fichiers de la PR…</p>
+  else if (files.isError) changes = <p className="text-sm text-err">Fichiers de la PR illisibles : {files.error.message}</p>
+  else {
+    if (visual) images = <FinalResult repo={repo} sha={sha} files={files.data.files} runIds={runIds} />
+    changes = <CodeChanges files={files.data.files} hasMore={files.data.hasMore} repo={repo} number={number} sha={sha} />
+  }
+  const head = sha ? { hint: `tête de la PR ${sha.slice(0, 7)}` } : {}
 
   return (
     <div className="space-y-5" data-testid="merge-overview">
@@ -64,16 +68,18 @@ export function MergeOverview({ ticket, flow, body }: Props) {
         <CriteriaSummary rows={rows} />
       </p>
       <Section
-        title={visual ? 'Résultat final' : 'Code'}
-        {...(sha ? { hint: `tête de la PR ${sha.slice(0, 7)}` } : {})}
-      >
-        {main}
-      </Section>
-      <Section
         title="Critères d'acceptation"
         hint={pending ? 'lecture des résultats…' : sources === 0 ? 'aucun résultat de stage trouvé' : `${sources} fichier${sources > 1 ? 's' : ''} de résultats`}
       >
         <CriteriaTable rows={rows} />
+      </Section>
+      {images ? (
+        <Section title="Résultat final" {...head}>
+          {images}
+        </Section>
+      ) : null}
+      <Section title="Fichiers modifiés" {...head}>
+        {changes}
       </Section>
     </div>
   )
