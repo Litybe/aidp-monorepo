@@ -53,7 +53,9 @@ stages:
         PHASE 3 (report). Write `test.json`, `report.md` (state at top that test ran without Unity; criteria table,
         asset measures, fidelity, `.meta` commit, deferred items, findings), `result.json` (`{"passed": <true only when
         no ko criterion, no blocking/major finding, unity_meta.py had no error, push worked>, "pr": <n>, "failed": [...],
-        "deferred": [...], "criteria": [{"id": "CA-n", "status": "pass|fail|deferred", "proof": "<check or reason>"}],
-        "report": "report.md", "blocked": <reason or null>}`), and `knowledge-proposals.json`
+        "deferred": [...], "criteria": [{"id": "CA-n", "status": "pass|fail|deferred", "proof": "<one sentence: check or reason>",
+        "tests": [{"name": "<check that ran>", "kind": "script|visuel", "status": "pass|fail|skipped", "checks": ["<in French:
+        what is checked, expected and observed values>"]}]}], "report": "report.md", "blocked": <reason or null>}`; `tests`
+        has one entry per check that ran for the criterion, empty when none did), and `knowledge-proposals.json`
         (`{"proposals": []}` if none). Mirror `passed` and `report` as signals.
     outputs: [test.json, meta.json, report.md, result.json, knowledge-proposals.json]

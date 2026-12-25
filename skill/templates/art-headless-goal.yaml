@@ -55,7 +55,10 @@ stages:
           commit, deferred items, findings
         - result.json {"passed": <true only when no ko criterion, no blocking/major finding, unity_meta.py had no error, push
           worked>, "pr": <n>, "failed": [], "deferred": [], "criteria": [{"id": "CA-n", "status": "pass|fail|deferred",
-          "proof": "<check or reason>"}], "report": "report.md", "blocked": <reason or null>}
+          "proof": "<one sentence: check or reason>", "tests": [{"name": "<check that ran>", "kind": "script|visuel",
+          "status": "pass|fail|skipped", "checks": ["<in French: what is checked, expected and observed values>"]}]}],
+          "report": "report.md", "blocked": <reason or null>}. `tests` has one entry per check that ran for the
+          criterion, empty when none did: the Studio shows them for the merge decision
         - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
         Mirror passed and report as signals.
     outputs: [test.json, meta.json, report.md, result.json, knowledge-proposals.json]

@@ -1,6 +1,7 @@
 import { StatusIcon } from '../../../components/StatusIcon'
 import type { IconStatus } from '../../../lib/status'
-import { countStatuses, type CriterionRow, type CriterionStatus, STATUS_LABEL } from './criteria'
+import { Pill } from '../../../components/ui/Pill'
+import { countStatuses, type CriterionRow, type CriterionStatus, type CriterionTest, STATUS_LABEL } from './criteria'
 
 export const STATUS_ICON: Record<CriterionStatus, IconStatus> = {
   pass: 'success',
@@ -39,8 +40,36 @@ export function CriteriaSummary({ rows }: { rows: readonly CriterionRow[] }) {
   )
 }
 
+function TestList({ row }: { row: CriterionRow }) {
+  return (
+    <ul aria-label={`Tests de ${row.id}`} className="divide-y divide-line rounded-md border border-line bg-raised">
+      {row.tests.map((test: CriterionTest, index) => (
+        <li key={index} className="space-y-1 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="min-w-0 flex-1 basis-60 font-mono text-xs break-words text-ink">{test.name}</span>
+            {test.kind !== '' ? <Pill>{test.kind}</Pill> : null}
+            <span className="text-xs">
+              <StatusBadge status={test.status} />
+            </span>
+          </div>
+          {test.details.map((detail, line) => (
+            <p key={line} className="break-words">
+              {detail}
+            </p>
+          ))}
+          {test.where !== '' || (test.status === 'unverified' && test.raw !== '') ? (
+            <p className="text-xs break-words text-ink-faint">
+              {[test.where, test.status === 'unverified' && test.raw !== '' ? `statut brut « ${test.raw} »` : ''].filter(Boolean).join(' · ')}
+            </p>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function Proof({ row }: { row: CriterionRow }) {
-  if (row.proof === '' && row.status === 'unverified') {
+  if (row.proof === '' && row.tests.length === 0 && row.status === 'unverified') {
     return <span className="text-ink-faint">Aucun résultat trouvé dans les stages.</span>
   }
   const long = row.proof.length > PROOF_PREVIEW
@@ -55,9 +84,10 @@ function Proof({ row }: { row: CriterionRow }) {
             <p className="mt-1">{row.proof}</p>
           </details>
         ) : (
-          <p>{row.proof}</p>
+          <p className="break-words">{row.proof}</p>
         )
       ) : null}
+      {row.tests.length > 0 ? <TestList row={row} /> : null}
       {row.source ? (
         <p className="text-xs text-ink-faint">
           {row.source}
@@ -68,9 +98,9 @@ function Proof({ row }: { row: CriterionRow }) {
   )
 }
 
-const GRID = 'md:grid md:grid-cols-[4.5rem_minmax(0,1fr)_11rem_minmax(0,1.2fr)] md:gap-x-4'
+const GRID = 'md:grid md:grid-cols-[4.5rem_minmax(0,1fr)_11rem] md:gap-x-4 md:gap-y-2'
 
-/** The criteria with their result: a table on a wide screen, one card per criterion on a phone. */
+/** The criteria with their result, each followed by its proofs: a table on a wide screen, one card per criterion on a phone. */
 export function CriteriaTable({ rows }: { rows: readonly CriterionRow[] }) {
   if (rows.length === 0) return <p className="text-sm text-ink-muted">Aucun critère d'acceptation trouvé dans l'issue.</p>
   return (
@@ -79,7 +109,9 @@ export function CriteriaTable({ rows }: { rows: readonly CriterionRow[] }) {
         <span role="columnheader">Critère</span>
         <span role="columnheader">Libellé</span>
         <span role="columnheader">Résultat</span>
-        <span role="columnheader">Preuve</span>
+        <span role="columnheader" className="sr-only">
+          Preuves
+        </span>
       </div>
       <div role="rowgroup" className="space-y-2 md:space-y-0">
         {rows.map((row) => (
@@ -101,7 +133,7 @@ export function CriteriaTable({ rows }: { rows: readonly CriterionRow[] }) {
             <p role="cell" className="text-ink-soft md:order-2">
               {row.label !== '' ? row.label : <span className="text-ink-faint">{row.listed ? '' : 'Vérification des stages, absente de l\'issue.'}</span>}
             </p>
-            <div role="cell" className="md:order-4">
+            <div role="cell" className="md:order-4 md:col-span-2 md:col-start-2">
               <Proof row={row} />
             </div>
           </div>
