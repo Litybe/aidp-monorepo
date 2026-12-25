@@ -1,6 +1,6 @@
 [package]
 name = "aidp-launcher"
-version = "8.4.9"
+version = "8.4.10"
 edition = "2021"
 publish = false
 
