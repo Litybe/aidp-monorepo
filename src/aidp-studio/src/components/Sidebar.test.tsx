@@ -15,7 +15,7 @@ function setup() {
   mockApi({
     'GET /projects': { body: projects },
     'GET /remote-sessions': { body: [] },
-    'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', projectId: 'p1' }) }, { session: chat({ id: 's2', title: 'Beta', projectId: 'p2' }) }] },
+    'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ session: chat({ id: 's1', title: 'Alpha', projectId: 'p1' }) }, { session: chat({ id: 's2', title: 'Beta', projectId: 'p2' }) }] },
     'GET /sessions/unified?origin=external': { body: [] },
     'GET /terminals': { body: { items: [] } },
   })
@@ -61,7 +61,7 @@ describe('Sidebar', () => {
     const calls = mockApi({
       'GET /projects': { body: projects },
       'GET /remote-sessions': { body: [] },
-      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha' }) }, { session: chat({ id: 's2', title: 'Beta' }) }, { session: chat({ id: 's3', title: 'Gamma', archived: true }) }] },
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ session: chat({ id: 's1', title: 'Alpha' }) }, { session: chat({ id: 's2', title: 'Beta' }) }, { session: chat({ id: 's3', title: 'Gamma', archived: true }) }] },
       'GET /sessions/unified?origin=external': { body: [] },
       'GET /terminals': { body: { items: [] } },
       'PATCH /sessions/s1': { body: {} },
@@ -117,7 +117,7 @@ describe('Sidebar', () => {
     mockApi({
       'GET /projects': { body: projects },
       'GET /remote-sessions': { body: [] },
-      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', activeSubagents: 2 }) }, { session: chat({ id: 's2', title: 'Beta' }) }] },
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ session: chat({ id: 's1', title: 'Alpha', activeSubagents: 2 }) }, { session: chat({ id: 's2', title: 'Beta' }) }] },
       'GET /sessions/unified?origin=external': { body: [] },
       'GET /terminals': { body: { items: [] } },
     })
@@ -141,7 +141,7 @@ describe('Sidebar', () => {
     mockApi({
       'GET /projects': { body: projects },
       'GET /remote-sessions': { body: [] },
-      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', status: 'waiting_user' }) }, { session: chat({ id: 's2', title: 'Beta', status: 'idle' }) }] },
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ session: chat({ id: 's1', title: 'Alpha', status: 'waiting_user' }) }, { session: chat({ id: 's2', title: 'Beta', status: 'idle' }) }] },
       'GET /sessions/unified?origin=external': { body: [] },
       'GET /terminals': { body: { items: [] } },
     })
@@ -158,7 +158,7 @@ describe('Sidebar', () => {
     mockApi({
       'GET /projects': { body: projects },
       'GET /remote-sessions': { body: [] },
-      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', activeSubagents: 3 }) }] },
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ session: chat({ id: 's1', title: 'Alpha', activeSubagents: 3 }) }] },
       'GET /sessions/unified?origin=external': { body: [] },
       'GET /terminals': { body: { items: [] } },
     })
@@ -170,7 +170,7 @@ describe('Sidebar', () => {
     mockApi({
       'GET /projects': { body: projects },
       'GET /remote-sessions': { body: [] },
-      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha très long titre', projectId: 'p1', provider: 'claude', model: 'opus', workspace: { kind: 'worktree', path: 'C:/w', branch: 'feat/x' } }) }] },
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ session: chat({ id: 's1', title: 'Alpha très long titre', projectId: 'p1', provider: 'claude', model: 'opus', workspace: { kind: 'worktree', path: 'C:/w', branch: 'feat/x' } }) }] },
       'GET /sessions/unified?origin=external': { body: [] },
       'GET /terminals': { body: { items: [] } },
     })
@@ -199,7 +199,7 @@ describe('Sidebar', () => {
     mockApi({
       'GET /projects': { body: projects },
       'GET /remote-sessions': { body: [{ id: 'r1', name: 'Remote run', status: 'running', updatedAt: '2026-11-06T10:00:00Z' }] },
-      'GET /sessions/unified?origin=studio-chat': {
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': {
         body: [
           { session: chat({ id: 's1', title: 'Alpha', provider: 'hermes-claude', model: 'claude-sonnet-5-5', workspace: { kind: 'worktree', path: 'C:/w', branch: 'feat/sidebar' } }) },
         ],
@@ -226,8 +226,9 @@ describe('Sidebar', () => {
     mockApi({
       'GET /projects': { body: projects },
       'GET /remote-sessions': { body: [] },
-      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha', origin: { kind: 'studio-chat' } }) }] },
-      'GET /sessions/unified?origin=run,flow,pr-fix': { body: [{ session: run }] },
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': {
+        body: [{ session: chat({ id: 's1', title: 'Alpha', origin: { kind: 'studio-chat' } }) }, { session: run }],
+      },
       'GET /sessions/unified?origin=external': { body: [] },
       'GET /terminals': { body: { items: [] } },
       'PATCH /ui-prefs': { body: {} },
@@ -250,7 +251,7 @@ describe('Sidebar', () => {
     const calls = mockApi({
       'GET /projects': { body: projects },
       'GET /remote-sessions': { body: [{ id: 'r1', name: 'Remote run', status: 'running', updatedAt: '2026-11-06T10:00:00Z' }] },
-      'GET /sessions/unified?origin=studio-chat': { body: [{ session: chat({ id: 's1', title: 'Alpha' }) }] },
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ session: chat({ id: 's1', title: 'Alpha' }) }] },
       'GET /sessions/unified?origin=external': { body: [] },
       'GET /terminals': { body: { items: [] } },
       'PATCH /sessions/s1': { body: { id: 's1', title: 'Nouveau' } },

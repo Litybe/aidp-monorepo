@@ -30,6 +30,7 @@ import { createQueryClient } from './api/queries'
 import { refreshAfterAction } from './api/targetedRefresh'
 import { installApkLinks, installDeskNative } from './desk/native'
 import './index.css'
+import { hydrateQueryCache, persistQueryCache } from './lib/queryPersist'
 import { initTheme } from './lib/theme'
 import { RealtimeContext } from './realtime/context'
 import { createRealtime } from './realtime/runtime'
@@ -42,6 +43,8 @@ if (deskToken) setToken(deskToken, false)
 if (IS_DESK) installDeskNative()
 installApkLinks()
 const queryClient = createQueryClient()
+hydrateQueryCache(queryClient)
+persistQueryCache(queryClient)
 const realtime = createRealtime(queryClient)
 setSendListener((path) => refreshAfterAction(path, queryClient))
 const router = createAppRouter()

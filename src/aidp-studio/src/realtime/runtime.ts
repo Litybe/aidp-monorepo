@@ -1,11 +1,14 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { fetchEventToken, onTokenChange } from '../api/auth'
 import { f2Keys } from '../api/f2Keys'
-import { statusQuery } from '../api/queries'
+import { apiGet } from '../api/http'
+import { queryKeys } from '../api/queries'
+import type { GatewayStatus } from '../api/types'
 import { isMemoryModel, MEMORY_MODEL_EVENT } from '../api/types/memoryModel'
 import { Ticker } from '../lib/ticker'
 import { reloadIfStale } from '../lib/buildVersion'
 import { notifyFromEvent, suppressNotificationBurst } from '../lib/notifications'
+import { clearPersistedQueryCache } from '../lib/queryPersist'
 import { documentVisibility, type VisibilitySource } from '../lib/visibility'
 import { EventStream } from './events'
 import { InvalidationBatcher, keysForEvent } from './invalidation'
@@ -25,7 +28,11 @@ export function createRealtime(queryClient: QueryClient, visibility: VisibilityS
     for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey })
   }, visibility)
   const stream = new EventStream({
-    probe: () => queryClient.fetchQuery({ ...statusQuery, staleTime: 0 }),
+    probe: async (signal) => {
+      const status = await apiGet<GatewayStatus>('/gateway/status', signal)
+      queryClient.setQueryData(queryKeys.gatewayStatus, status)
+      return status
+    },
     onEvent: (event) => {
       notifyFromEvent(event)
       if (event.type === MEMORY_MODEL_EVENT) {
@@ -49,6 +56,8 @@ export function createRealtime(queryClient: QueryClient, visibility: VisibilityS
     visibility,
   })
   onTokenChange(() => {
+    clearPersistedQueryCache()
+    queryClient.clear()
     batcher.add([EVERY_QUERY])
     stream.retryNow()
   })

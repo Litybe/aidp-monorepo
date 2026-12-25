@@ -228,19 +228,20 @@ export function SessionConversation({
     }),
   )
   const info = useSession(id)
-  const git = useSessionGit(id).data
-  const checkpoints = useSessionCheckpoints(id).data
-  const [rewindTarget, setRewindTarget] = useState<SessionCheckpoint | null>(null)
-  const [rewindNote, setRewindNote] = useState<string | null>(null)
   const session = info.data
-  const activity = useSessionActivity(id, isLive(session?.status))
-  const subagentControls = useSubagentControls(id, isLive(session?.status))
-  const changes = useSessionChanges(id, isLive(session?.status))
   const isWidePanel = useIsWidePanel()
   const mobile = useIsMobile()
   const [desktopOpen, toggleDesktop] = useSidePanelOpen()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const panelOpen = isWidePanel ? desktopOpen : drawerOpen
+  const loadDetails = !mobile || panelOpen
+  const git = useSessionGit(id, loadDetails).data
+  const checkpoints = useSessionCheckpoints(id, loadDetails).data
+  const [rewindTarget, setRewindTarget] = useState<SessionCheckpoint | null>(null)
+  const [rewindNote, setRewindNote] = useState<string | null>(null)
+  const activity = useSessionActivity(id, isLive(session?.status))
+  const subagentControls = useSubagentControls(id, isLive(session?.status))
+  const changes = useSessionChanges(id, isLive(session?.status), loadDetails)
   const togglePanel = () => (isWidePanel ? toggleDesktop() : setDrawerOpen((value) => !value))
   const [panelTab, setPanelTab] = useState<PanelTab>('details')
   const prefs = useUiPrefs()
