@@ -1,7 +1,7 @@
 import type { ProviderSettings } from './types/providers'
 import { f2Keys } from './f2Keys'
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
+import { useCallback } from 'react'
 import { ApiError, apiGet, isMissing, retryOptional } from './http'
 import { authFetch } from './auth'
 import { apiBase } from './base'
@@ -138,12 +138,13 @@ export function useSession(id: string | null) {
 }
 
 /** Branch, worktree, CI and PR of the session's `cwd`, refreshed every minute. */
-export function useSessionGit(id: string) {
+export function useSessionGit(id: string, enabled = true) {
   return useQuery({
     queryKey: [...f1Keys.session(id), 'git'] as const,
     queryFn: ({ signal }) => apiGet<SessionGit>(`/sessions/${encodeURIComponent(id)}/git`, signal),
+    enabled,
     // eslint-disable-next-line no-restricted-syntax -- the daemon pushes no git event for a session branch
-    refetchInterval: 60_000,
+    refetchInterval: enabled ? 60_000 : false,
     ...NO_RETRY,
   })
 }
@@ -167,12 +168,13 @@ export interface SessionChangedFile {
 }
 
 /** Files the session changed in its `cwd` (`?pr=0` skips the `gh` lookup), refreshed every 10 s while live, once otherwise. */
-export function useSessionChanges(id: string, live: boolean) {
+export function useSessionChanges(id: string, live: boolean, enabled = true) {
   return useQuery({
     queryKey: [...f1Keys.session(id), 'changes'] as const,
     queryFn: ({ signal }) => apiGet<{ files: SessionChangedFile[] }>(`/sessions/${encodeURIComponent(id)}/changes?pr=0`, signal),
+    enabled,
     // eslint-disable-next-line no-restricted-syntax -- the daemon pushes no git event for the worktree
-    refetchInterval: live ? 10_000 : false,
+    refetchInterval: live && enabled ? 10_000 : false,
     ...NO_RETRY,
   })
 }
@@ -229,10 +231,11 @@ export function useWorkspaceFiles(owner: string | null, query: string, enabled: 
 }
 
 /** Git worktree checkpoints and rewind eligibility for a session. */
-export function useSessionCheckpoints(id: string) {
+export function useSessionCheckpoints(id: string, enabled = true) {
   return useQuery({
     queryKey: [...f1Keys.session(id), 'checkpoints'] as const,
     queryFn: ({ signal }) => apiGet<SessionCheckpointsResponse>(`/sessions/${encodeURIComponent(id)}/checkpoints`, signal),
+    enabled,
     ...NO_RETRY,
   })
 }
@@ -424,12 +427,16 @@ export function useLaunchDefaults(provider: string | undefined) {
 
 /** Origins of the sessions a run, a flow or a PR fix starts on its own. */
 export const WORKFLOW_ORIGINS: readonly string[] = ['run', 'flow', 'pr-fix']
+const ALL_SESSION_ORIGINS = `studio-chat,${WORKFLOW_ORIGINS.join(',')}`
+const ALL_SESSIONS_LIMIT = 60
+const NO_SESSIONS: SessionInfo[] = []
 
-/** The daemon sessions of these origins: the 30 newest plus every running or waiting one. */
-const daemonSessionsQuery = (origins: string) => ({
+/** The daemon sessions of these origins: the newest `limit` (default 30) plus every running or waiting one. */
+const daemonSessionsQuery = (origins: string, limit?: number) => ({
   queryKey: [...queryKeys.sessions, 'list', origins] as const,
   queryFn: async ({ signal }: { signal: AbortSignal }) => {
-    const rows = await apiGet<{ session?: SessionInfo }[]>(`/sessions/unified?origin=${origins}`, signal)
+    const params = limit ? `origin=${origins}&limit=${limit}` : `origin=${origins}`
+    const rows = await apiGet<{ session?: SessionInfo }[]>(`/sessions/unified?${params}`, signal)
     return rows.flatMap((row) => (row.session ? [row.session] : []))
   },
   ...NO_RETRY,
@@ -440,11 +447,9 @@ export function useChatSessions() {
   return useQuery(daemonSessionsQuery('studio-chat'))
 }
 
-/** The conversations of the studio, then the sessions the workflows started on their own. */
+/** The studio conversations and workflow sessions in one request. */
 export function useAllSessions(): SessionInfo[] {
-  const chats = useChatSessions().data
-  const workflows = useQuery(daemonSessionsQuery(WORKFLOW_ORIGINS.join(','))).data
-  return useMemo(() => [...(chats ?? []), ...(workflows ?? [])], [chats, workflows])
+  return useQuery(daemonSessionsQuery(ALL_SESSION_ORIGINS, ALL_SESSIONS_LIMIT)).data ?? NO_SESSIONS
 }
 
 export interface WorktreeRow {

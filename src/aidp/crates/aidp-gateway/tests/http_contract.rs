@@ -395,11 +395,17 @@ fn scenario_5_options_cors() {
 
     let allow_methods = resp.header("Access-Control-Allow-Methods");
     let allow_origin = resp.header("Access-Control-Allow-Origin");
+    let allow_max_age = resp.header("Access-Control-Max-Age");
 
     assert_eq!(
         allow_methods,
         Some("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
         "missing or wrong Access-Control-Allow-Methods header"
+    );
+    assert_eq!(
+        allow_max_age,
+        Some("86400"),
+        "missing or wrong Access-Control-Max-Age header"
     );
     // LOC-26: no Origin header sent -> no Access-Control-Allow-Origin (no wildcard).
     assert_eq!(

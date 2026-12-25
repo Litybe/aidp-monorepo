@@ -145,7 +145,7 @@ describe('SessionsPage on a phone', () => {
     mockApi({
       'GET /remote-sessions': { body: [] },
       'GET /projects': { body: [project] },
-      'GET /sessions/unified?origin=studio-chat': {
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': {
         body: [
           session({ id: 'c1', title: 'Finie', status: 'done', projectId: 'p1', origin: { kind: 'studio-chat' } }),
           question,
@@ -188,7 +188,7 @@ describe('SessionsPage on a phone', () => {
     const calls = mockApi({
       'GET /remote-sessions': { body: [remote({ id: 'r1', name: 'Distante' })] },
       'GET /projects': { body: [project] },
-      'GET /sessions/unified?origin=studio-chat': { body: [{ id: 'c1', origin: 'studio-chat', session: session({ id: 'c1', title: 'Locale', projectId: 'p1', origin: { kind: 'studio-chat' } }) }] },
+      'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ id: 'c1', origin: 'studio-chat', session: session({ id: 'c1', title: 'Locale', projectId: 'p1', origin: { kind: 'studio-chat' } }) }] },
       'PATCH /sessions/c1': { body: { id: 'c1', title: 'Nouveau' } },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })

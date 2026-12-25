@@ -1,3 +1,4 @@
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   createRootRoute,
   createRoute,
@@ -9,9 +10,9 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useLoginRequired } from './api/auth'
-import { IS_DESK } from './api/base'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { markUnauthorized, useLoginRequired } from './api/auth'
+import { IS_ANDROID, IS_DESK } from './api/base'
 import { syncUiPrefs } from './api/uiPrefs'
 import { LoginPage } from './components/LoginPage'
 import { pageTitle } from './components/nav'
@@ -23,6 +24,7 @@ import { Toaster } from './components/Toaster'
 import { DeskFrame } from './components/DeskTitleBar'
 import { TopBar } from './components/TopBar'
 import { UpdateBanner } from './components/UpdateBanner'
+import { Button } from './components/ui/Button'
 import { BUTTON } from './components/ui/classes'
 import { EmptyState } from './components/ui/EmptyState'
 import { UnreachablePage } from './components/UnreachablePage'
@@ -32,7 +34,7 @@ import { ContextMenu } from './components/ContextMenu'
 import { useGlobalShortcuts } from './lib/shortcuts'
 import { redoLast, undoLast } from './lib/undo'
 import { PAGE_LOADERS, prefetchMainPagesWhenIdle } from './pages/loaders'
-import { useConnection } from './realtime/context'
+import { useConnection, useRealtime } from './realtime/context'
 import type { ConnectionState } from './realtime/events'
 
 const CommandPalette = lazy(() => import('./components/palette/CommandPalette'))
@@ -40,9 +42,26 @@ const GlobalRunDialog = lazy(() => import('./components/run/GlobalRunDialog'))
 
 const selectUnreachable = (state: ConnectionState) => state.phase === 'unreachable'
 
+function readHasCachedData(queryClient: QueryClient): boolean {
+  return queryClient
+    .getQueryCache()
+    .getAll()
+    .some((query) => query.state.data !== undefined && query.queryKey[0] !== 'gateway')
+}
+
+function useHasCachedData(queryClient: QueryClient, active: boolean): boolean {
+  return useSyncExternalStore(
+    (onStoreChange) => (active ? queryClient.getQueryCache().subscribe(onStoreChange) : () => {}),
+    () => (active ? readHasCachedData(queryClient) : false),
+  )
+}
+
 function Layout() {
   const unreachable = useConnection(selectUnreachable)
+  const queryClient = useQueryClient()
+  const { stream } = useRealtime()
   const loginRequired = useLoginRequired()
+  const hasCachedData = useHasCachedData(queryClient, unreachable)
   const mobile = useIsMobile()
   const navigate = useNavigate()
   const router = useRouter()
@@ -85,8 +104,23 @@ function Layout() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {fullScreen ? null : <UpdateBanner />}
         {fullScreen ? null : <TopBar />}
+        {unreachable && hasCachedData ? (
+          <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-raised px-3 py-1.5 text-xs text-ink-muted">
+            <span>Connexion au daemon perdue — reconnexion en cours…</span>
+            <div className="flex items-center gap-2">
+              {IS_ANDROID ? (
+                <Button variant="secondary" size="xs" className="min-h-8 md:min-h-0" onClick={markUnauthorized}>
+                  Changer l&apos;adresse
+                </Button>
+              ) : null}
+              <Button variant="secondary" size="xs" className="min-h-8 md:min-h-0" onClick={() => stream.retryNow()}>
+                Réessayer
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <main ref={main} className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : edgeToEdge ? 'flex flex-col overflow-auto p-3 md:p-0' : 'overflow-auto p-3 md:p-6'}`}>
-          {unreachable ? <UnreachablePage /> : <Outlet />}
+          {unreachable && !hasCachedData ? <UnreachablePage /> : <Outlet />}
         </main>
         {mobile ? null : <ProviderUsageBar />}
       </div>

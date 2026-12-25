@@ -217,4 +217,29 @@ describe('SessionPage', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('defers git and changes polling on mobile until the side panel opens', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 767'), media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+    try {
+      const calls = mockApi({
+        'GET /sessions/s1': { body: { id: 's1', title: 'Mobile session', status: 'running', provider: 'claude' } },
+        'GET /sessions/s1/git': { body: { branch: 'feat/mobile', isWorktree: false, worktreeRoot: '', ci: null, pr: null } },
+        'GET /sessions/s1/checkpoints': { body: { canRewind: false, providerSupportsConversationRewind: false, canFork: false, checkpoints: [] } },
+        'GET /sessions/s1/activity': { body: { total: 0, subagents: [], background: [] } },
+        'GET /sessions/s1/changes?pr=0': { body: { files: [] } },
+      })
+      renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
+      expect(await screen.findByText('Mobile session')).toBeInTheDocument()
+      const detailPaths = () => calls.filter((c) => /\/(git|changes)(\?|$)/.test(c.path))
+      expect(detailPaths()).toHaveLength(0)
+      fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Panneau de session' }))
+      await waitFor(() => expect(detailPaths().map((c) => c.path).sort()).toEqual([
+        '/sessions/s1/changes?pr=0',
+        '/sessions/s1/git',
+      ]))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

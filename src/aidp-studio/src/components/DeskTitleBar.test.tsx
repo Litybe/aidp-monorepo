@@ -24,7 +24,7 @@ beforeEach(() => {
     event: { listen: (name: string, handler: Handler) => ((name === 'aidp://tab-drag-hover' ? (hover = handler as unknown as typeof hover) : (attach = handler)), Promise.resolve(() => undefined)) },
     window: { getCurrentWindow: () => win },
   }
-  mockApi({ 'GET /sessions/unified?origin=studio-chat': { body: [{ session: { id: 's1', status: 'running', title: 'Alpha', startedAt: '2026-11-06T10:00:00Z' } }] } })
+  mockApi({ 'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ session: { id: 's1', status: 'running', title: 'Alpha', startedAt: '2026-11-06T10:00:00Z' } }] } })
 })
 
 afterEach(() => {

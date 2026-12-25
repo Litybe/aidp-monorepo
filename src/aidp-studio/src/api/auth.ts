@@ -75,8 +75,12 @@ export async function authFetch(input: string, init: RequestInit = {}): Promise<
 }
 
 /** Single-use `?es=` token for the `EventSource` (`POST /api/events/token`); null when the route is absent. */
-export async function fetchEventToken(): Promise<string | null> {
-  const response = await authFetch(`${apiBase()}/events/token`, { method: 'POST', headers: { Accept: 'application/json' } })
+export async function fetchEventToken(signal?: AbortSignal): Promise<string | null> {
+  const response = await authFetch(`${apiBase()}/events/token`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+    ...(signal ? { signal } : {}),
+  })
   if (response.status === 401) throw new Error('unauthorized')
   if (!response.ok) return null
   const body = (await response.json().catch(() => null)) as { token?: unknown } | null

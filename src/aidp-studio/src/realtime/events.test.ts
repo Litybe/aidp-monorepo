@@ -36,9 +36,9 @@ function setup(options: { visibility?: FakeVisibility } = {}) {
 const settle = () => vi.advanceTimersByTimeAsync(0)
 
 describe('backoffDelay', () => {
-  it('doubles from 1 s and caps at 30 s', () => {
+  it('doubles from 1 s and caps at 10 s', () => {
     expect([1, 2, 3, 4, 5, 6, 7].map((attempts) => backoffDelay(attempts))).toEqual([
-      1000, 2000, 4000, 8000, 16000, 30000, 30000,
+      1000, 2000, 4000, 8000, 10000, 10000, 10000,
     ])
     expect(backoffDelay(0, DEFAULT_BACKOFF)).toBe(1000)
   })
@@ -222,5 +222,121 @@ describe('EventStream', () => {
     expect(opens).toHaveLength(1)
     last().emit({ id: 13, type: 'ticket.status', ts: BOOT + 2 })
     expect(resyncs).toEqual([])
+  })
+
+  it('starts probe and stream token in parallel', async () => {
+    let resolveProbe!: (value: { startedAt: string }) => void
+    const tokenCalled = vi.fn(async () => 'tok-1')
+    const sources: FakeSource[] = []
+    const stream = new EventStream({
+      probe: () => new Promise<{ startedAt: string }>((resolve) => { resolveProbe = resolve }),
+      getStreamToken: tokenCalled,
+      onEvent: () => {},
+      onResync: () => {},
+      visibility: new FakeVisibility(),
+      createSource: (url) => {
+        const source = new FakeSource(url)
+        sources.push(source)
+        return source
+      },
+    })
+    stream.start()
+    await settle()
+    expect(tokenCalled).toHaveBeenCalledTimes(1)
+    expect(sources).toHaveLength(0)
+    resolveProbe({ startedAt: STARTED_AT })
+    await settle()
+    expect(sources[0]?.url).toBe('/api/events?since=0&es=tok-1')
+    stream.stop()
+  })
+
+  it('aborts a hung probe after the connect timeout', async () => {
+    const probe = vi.fn((signal?: AbortSignal) =>
+      new Promise<{ startedAt: string }>((_, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      }),
+    )
+    const stream = new EventStream({
+      probe,
+      connectTimeoutMs: 4000,
+      onEvent: () => {},
+      onResync: () => {},
+      visibility: new FakeVisibility(),
+      createSource: (url) => new FakeSource(url),
+    })
+    stream.start()
+    await settle()
+    expect(stream.state.getSnapshot().phase).toBe('connecting')
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(stream.state.getSnapshot()).toMatchObject({ phase: 'unreachable', attempts: 1 })
+    stream.stop()
+  })
+
+  it('aborts an in-flight probe and resets backoff on return to visible', async () => {
+    const visibility = new FakeVisibility()
+    const sources: FakeSource[] = []
+    let callCount = 0
+    const probe = vi.fn((signal?: AbortSignal) => {
+      callCount += 1
+      if (callCount === 1) return Promise.reject(new Error('down'))
+      if (callCount === 2) {
+        return new Promise<{ startedAt: string }>((_, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+        })
+      }
+      return Promise.resolve({ startedAt: STARTED_AT })
+    })
+    const stream = new EventStream({
+      probe,
+      visibility,
+      onEvent: () => {},
+      onResync: () => {},
+      createSource: (url) => {
+        const source = new FakeSource(url)
+        sources.push(source)
+        return source
+      },
+    })
+    stream.start()
+    await settle()
+    expect(stream.state.getSnapshot()).toMatchObject({ phase: 'unreachable', attempts: 1 })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(callCount).toBe(2)
+    visibility.set(true)
+    visibility.set(false)
+    await settle()
+    expect(callCount).toBe(3)
+    expect(sources).toHaveLength(1)
+    expect(stream.state.getSnapshot().attempts).toBe(0)
+    stream.stop()
+  })
+
+  it('reconnects at once with reset backoff on online event', async () => {
+    const { stream, sources, probe } = setup()
+    probe.mockRejectedValueOnce(new Error('down'))
+    stream.start()
+    await settle()
+    expect(stream.state.getSnapshot()).toMatchObject({ phase: 'unreachable', attempts: 1 })
+    window.dispatchEvent(new Event('online'))
+    await settle()
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(sources).toHaveLength(1)
+    expect(stream.state.getSnapshot().attempts).toBe(0)
+    stream.stop()
+  })
+
+  it('forces a fresh stream from id 0 when retryNow(true) is called while open', async () => {
+    const { stream, sources, last, probe } = setup()
+    stream.start()
+    await settle()
+    last().open()
+    last().emit({ id: 25, type: 'ticket.status', ts: BOOT + 1 })
+    stream.retryNow(true)
+    await settle()
+    expect(sources).toHaveLength(2)
+    expect(sources[0]?.closed).toBe(true)
+    expect(sources[1]?.url).toBe('/api/events?since=0')
+    expect(probe).toHaveBeenCalledTimes(2)
+    stream.stop()
   })
 })

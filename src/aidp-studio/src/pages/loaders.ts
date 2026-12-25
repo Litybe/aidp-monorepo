@@ -43,7 +43,7 @@ const MAIN_QUERIES: Record<string, (client: QueryClient) => void> = {
 }
 
 /** Pages whose chunk is fetched once the first page has rendered. */
-export const IDLE_PAGES = ['/board', '/', '/inbox', '/budget'] as const
+export const IDLE_PAGES = ['/board', '/', '/inbox', '/sessions', '/budget'] as const
 
 /** Downloads the chunk of `to` and, when it has one, starts its main queries. Errors are ignored. */
 export function prefetchPage(to: string, client?: QueryClient): void {
