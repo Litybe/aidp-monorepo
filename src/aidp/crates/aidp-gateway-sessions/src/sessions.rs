@@ -152,7 +152,7 @@ struct Live {
     workflow_runs: Mutex<HashSet<String>>,
     /// Set at session end to retire every watcher thread of this session.
     workflow_stop: Arc<AtomicBool>,
-    /// Image paths already raised as events, so a path cited twice shows once.
+    /// Image paths already raised for the message being streamed, cleared with `message_text`.
     image_paths: Mutex<HashSet<String>>,
     /// The text of the message being streamed (parent tool use, text), cleared by any other event.
     message_text: Mutex<(Option<String>, String)>,
