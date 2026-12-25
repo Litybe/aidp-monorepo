@@ -12,6 +12,7 @@ pub mod flow_shutdown;
 pub mod flow_sql;
 pub mod general_settings;
 pub mod git_lock;
+pub mod hermes_home;
 pub mod http_status;
 pub mod launch_policy;
 pub mod mcp_configuration;

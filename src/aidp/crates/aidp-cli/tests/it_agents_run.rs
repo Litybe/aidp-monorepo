@@ -1,15 +1,20 @@
 //! `aidp agents run --provider <id>`: one task on a provider outside the daemon, reply on stdout.
 
 use crate::common::*;
+use aidp_core::host_runner::{install, RunnerGuard};
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::sync::lock;
+use std::io::{Cursor, Read, Write};
+use std::path::PathBuf;
+use std::process::Output;
+use std::sync::{Arc, Mutex};
 
 const ALIAS_PROVIDER: &str = "free";
 const NO_RUNNER_PROVIDER: &str = "other";
 const SOURCE_VARIABLE: &str = "FREE_LLM_KEY";
 #[cfg(unix)]
 const SECRET: &str = "sk-router-secret-91c2";
-#[cfg(unix)]
 const INHERITED_API_KEY: &str = "inherited-api-key";
-#[cfg(unix)]
 const HOST_TOKEN: &str = "host-oauth-token";
 #[cfg(unix)]
 const REPLY: &str = "pong from the alias";
@@ -108,19 +113,126 @@ fn provider_without_a_runner_is_refused() {
 }
 
 const GEMINI_PROVIDER: &str = "gem";
-const GEMINI_BIN: &str = "AIDP_GEMINI_BIN";
+const GEMINI_REPLY: &str = "pong from gemini";
+const GEMINI_EVENTS: &str = r#"{"type":"init","session_id":"s-1","model":"pro"}
+{"type":"message","role":"assistant","content":"pong from gemini"}
+{"type":"result","status":"success","stats":{"input_tokens":3,"output_tokens":2,"cached":0,"duration_ms":5}}
+"#;
 
-/// `aidp agents run` on a machine without the Gemini CLI: everything before the launch happens.
-fn run_without_gemini(ws: &aidp_testkit::TempWorkspace, args: &[&str]) -> std::process::Output {
-    let empty = ws.child("empty-path");
-    std::fs::create_dir_all(&empty).unwrap();
-    aidp(ws)
-        .env_remove(GEMINI_BIN)
-        .env("PATH", &empty)
-        .args(["agents", "run", "--prompt", "ping"])
-        .args(args)
+/// A `gemini` in memory: records each launch and its stdin, and answers [`GEMINI_EVENTS`].
+#[derive(Default)]
+struct FakeGemini {
+    launches: Mutex<Vec<ProcessSpec>>,
+    prompt: Arc<Mutex<Vec<u8>>>,
+}
+
+impl FakeGemini {
+    /// The runner, installed until the guard drops, and the file `AIDP_GEMINI_BIN` must name.
+    fn install(ws: &aidp_testkit::TempWorkspace) -> (Arc<Self>, RunnerGuard, PathBuf) {
+        let program = ws.child("gemini");
+        std::fs::write(&program, "").unwrap();
+        let gemini = Arc::new(Self::default());
+        let guard = install(gemini.clone());
+        (gemini, guard, program)
+    }
+
+    fn only_launch(&self) -> ProcessSpec {
+        let launches = lock(&self.launches);
+        assert_eq!(launches.len(), 1);
+        launches[0].clone()
+    }
+}
+
+impl ProcessRunner for FakeGemini {
+    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<Output> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        lock(&self.launches).push(spec.clone());
+        Ok(Box::new(GeminiChild {
+            prompt: self.prompt.clone(),
+        }))
+    }
+}
+
+struct GeminiChild {
+    prompt: Arc<Mutex<Vec<u8>>>,
+}
+
+impl SpawnedChild for GeminiChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        Some(Box::new(Cursor::new(GEMINI_EVENTS)))
+    }
+
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        Some(Box::new(PromptPipe(self.prompt.clone())))
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        Some(Box::new(std::io::empty()))
+    }
+
+    fn id(&self) -> Option<u32> {
+        None
+    }
+
+    fn wait(&mut self) -> std::io::Result<i32> {
+        Ok(0)
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(Some(0))
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct PromptPipe(Arc<Mutex<Vec<u8>>>);
+
+impl Write for PromptPipe {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        lock(&self.0).write(buffer)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A gemini entry runs the task through the neutral start/events contract: the reply is printed,
+/// the CLI got the mapped model, the approval mode, the entry env and the task on stdin.
+#[test]
+fn gemini_task_prints_the_reply_through_the_neutral_contract() {
+    let ws = workspace();
+    write_config(&ws);
+    let (gemini, _guard, program) = FakeGemini::install(&ws);
+    let output = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &program)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--prompt",
+            "ping",
+        ])
         .output()
-        .unwrap()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), GEMINI_REPLY);
+    let launch = gemini.only_launch();
+    assert_eq!(
+        launch.args.join(" "),
+        "--output-format stream-json --approval-mode auto_edit --model pro"
+    );
+    assert_eq!(launch.envs["GOOGLE_GENAI_USE_GCA"], "true");
+    assert_eq!(
+        String::from_utf8_lossy(&lock(&gemini.prompt)).trim(),
+        "ping"
+    );
 }
 
 /// A gemini entry whose CLI is missing fails naming the override variable, and prints no reply.
@@ -128,9 +240,23 @@ fn run_without_gemini(ws: &aidp_testkit::TempWorkspace, args: &[&str]) -> std::p
 fn gemini_task_without_the_cli_names_the_override() {
     let ws = workspace();
     write_config(&ws);
-    let output = run_without_gemini(&ws, &["--provider", GEMINI_PROVIDER]);
+    let empty = ws.child("empty-path");
+    std::fs::create_dir_all(&empty).unwrap();
+    let output = aidp(&ws)
+        .env_remove("AIDP_GEMINI_BIN")
+        .env("PATH", &empty)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--prompt",
+            "ping",
+        ])
+        .output()
+        .unwrap();
     assert_ne!(output.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&output.stderr).contains(GEMINI_BIN));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("AIDP_GEMINI_BIN"));
     assert!(output.stdout.is_empty());
 }
 
@@ -143,14 +269,20 @@ fn write_routing_config(ws: &aidp_testkit::TempWorkspace) {
     std::fs::write(directory.join("config.json"), ROUTING_CONFIG).unwrap();
 }
 
-/// `--provider auto` launches the provider of the matrix and appends the decision to the gateway log.
+/// New: `--provider auto` takes the provider of the matrix, runs the task on it like an explicit
+/// id, and appends the decision to the gateway log.
 #[test]
-fn auto_task_launches_the_provider_the_matrix_chose_and_logs_the_decision() {
+fn auto_task_runs_on_the_provider_the_matrix_chose_and_logs_the_decision() {
     let ws = workspace();
     write_routing_config(&ws);
-    let output = run_without_gemini(&ws, &["--provider", "auto"]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(GEMINI_BIN), "{stderr}");
+    let (_gemini, _guard, program) = FakeGemini::install(&ws);
+    let output = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &program)
+        .args(["agents", "run", "--provider", "auto", "--prompt", "ping"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), GEMINI_REPLY);
     let log = ws
         .child("home")
         .join(".aidp")
@@ -187,26 +319,83 @@ fn route_prints_the_decision_without_logging_it() {
 
 const ALLOW_CONFIG: &str = r#"{"providers":{"gem":{"runner":"gemini","unenforced_rules":"allow","models":{"sonnet":"pro"}}}}"#;
 
-/// A delegated Gemini launch carrying a restriction it cannot enforce (`auto` mode) is refused by
-/// default naming `bypass`, and goes on to the launch under the opt-in.
+/// New: a delegated Gemini launch carrying a restriction it cannot enforce (`auto` mode) is
+/// refused by default naming `bypass`, and under the opt-in logs the warning on stderr only.
 #[test]
-fn a_restriction_gemini_does_not_enforce_is_refused_unless_the_entry_allows_it() {
+fn a_delegated_launch_logs_what_gemini_does_not_enforce_on_stderr() {
     let ws = workspace();
     write_config(&ws);
-    let launch = ["--provider", GEMINI_PROVIDER, "--permission-mode", "auto"];
-    let refused = run_without_gemini(&ws, &launch);
+    let (_gemini, _guard, program) = FakeGemini::install(&ws);
+    let refused = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &program)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--permission-mode",
+            "auto",
+            "--prompt",
+            "ping",
+        ])
+        .output()
+        .unwrap();
     assert_ne!(refused.status.code(), Some(0));
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        stderr.contains("bypass") && !stderr.contains(GEMINI_BIN),
-        "{stderr}"
-    );
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("bypass"));
     assert!(refused.stdout.is_empty());
 
     let directory = ws.child("home").join(".aidp");
     std::fs::write(directory.join("config.json"), ALLOW_CONFIG).unwrap();
-    let allowed = run_without_gemini(&ws, &launch);
+    let allowed = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &program)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--permission-mode",
+            "auto",
+            "--prompt",
+            "ping",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(allowed.status.code(), Some(0), "{allowed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&allowed.stdout).trim(),
+        GEMINI_REPLY
+    );
     let stderr = String::from_utf8_lossy(&allowed.stderr);
-    assert!(stderr.contains(GEMINI_BIN), "{stderr}");
-    assert!(allowed.stdout.is_empty());
+    assert!(
+        stderr.contains("unenforced restrictions") && stderr.contains("`auto`"),
+        "{stderr}"
+    );
+}
+
+/// New: the other providers' credentials of the daemon environment never reach the Gemini child.
+#[test]
+fn the_gemini_child_does_not_inherit_anthropic_credentials() {
+    let ws = workspace();
+    write_config(&ws);
+    let (gemini, _guard, program) = FakeGemini::install(&ws);
+    let output = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &program)
+        .env("ANTHROPIC_API_KEY", INHERITED_API_KEY)
+        .env("CLAUDE_CODE_OAUTH_TOKEN", HOST_TOKEN)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--prompt",
+            "ping",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let launch = gemini.only_launch();
+    for credential in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        assert!(!launch.envs.contains_key(credential));
+        assert!(launch.env_remove.iter().any(|name| name == credential));
+    }
 }

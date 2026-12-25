@@ -273,10 +273,11 @@ fn list_is_newest_first() {
 
 #[test]
 fn it_production_spawns_claude_remote_control_with_the_name() {
-    let workspace = aidp_testkit::TempWorkspace::new("remote-claude");
-    let claude = workspace.child("claude");
-    std::fs::write(&claude, "").unwrap();
-    let _env = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", claude.to_str().unwrap());
+    let ws = aidp_testkit::TempWorkspace::new("remote-control");
+    let program = ws.child("claude");
+    std::fs::write(&program, "").unwrap();
+    let program = program.to_string_lossy();
+    let _env = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", Some(program.as_ref()))]);
     let runner = ScriptedRunner::new(ScriptedBehavior {
         stdout: format!(
             "{URL}

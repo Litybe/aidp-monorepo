@@ -8,7 +8,7 @@ import { useProjects } from '../../api/queries'
 import type { FlowRun, Project, Ticket, TicketPr } from '../../api/types'
 import { Modal } from '../../components/run/Modal'
 import { openSessionInWorkspace } from '../sessions/sessionMeta'
-import { buildRows, parseCriteria } from './merge/criteria'
+import { buildRows, parseCriteria, proofText } from './merge/criteria'
 import { useCriteriaResults } from './merge/queries'
 
 interface RejectReply {
@@ -138,7 +138,7 @@ export function RejectMergeModal({ flow, step, ticket, body, pr, resume = false,
     const rows = buildRows(parseCriteria(body ?? ''), criteriaResults.results)
     return rows
       .filter((row) => row.status !== 'pass')
-      .map((row) => `${row.id} (${row.status})${row.label ? ` : ${row.label}` : ''}${row.proof ? ` — ${row.proof}` : ''}`)
+      .map((row) => `${row.id} (${row.status})${row.label ? ` : ${row.label}` : ''}${proofText(row) ? ` — ${proofText(row)}` : ''}`)
   }, [body, criteriaResults.results])
 
   const review = flow.steps['merge_review']?.outputs
