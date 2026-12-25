@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { authFetch } from '../../api/auth'
 import { apiBase } from '../../api/base'
 import { backoffDelay } from '../../realtime/events'
@@ -404,10 +404,12 @@ const FLUSH_MS = 300
 /**
  * Follows `GET /api/sessions/:id/stream` (SSE read with an authenticated `fetch`). Lines go into a bounded ring and reach React at
  * most every 300 ms; a hidden tab closes the stream and a visible tab reopens it. Drops reconnect with backoff until a `done`
- * line arrives; 4xx responses mark the stream `unavailable` without retrying.
+ * line arrives; 4xx responses mark the stream `unavailable` without retrying. An ended stream reopens when `live` turns true again:
+ * a session is relaunched under its own id.
  */
-export function useSessionStream(sessionId: string | null, enabled: boolean): StreamState {
+export function useSessionStream(sessionId: string | null, enabled: boolean, live = false): StreamState {
   const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, turnEnded: false, model: null, effort: null, skills: [], agents: 0, status: 'idle' })
+  const reopen = useRef<() => void>(undefined)
 
   useEffect(() => {
     if (!enabled || sessionId === null) return undefined
@@ -559,6 +561,12 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
         open(displayed.length > 0)
       }
     }
+    reopen.current = () => {
+      if (status !== 'ended') return
+      finished = false
+      attempts = 0
+      if (!documentVisibility.isHidden()) open(displayed.length > 0)
+    }
     if (!documentVisibility.isHidden()) open(false)
     const unsubscribe = documentVisibility.subscribe(onHidden)
     return () => {
@@ -569,6 +577,10 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
       if (timer !== null) clearTimeout(timer)
     }
   }, [sessionId, enabled])
+
+  useEffect(() => {
+    if (live) reopen.current?.()
+  }, [live])
 
   return state
 }
