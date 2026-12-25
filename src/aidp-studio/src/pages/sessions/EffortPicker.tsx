@@ -16,8 +16,8 @@ const SHORT_LABEL: Record<string, string> = {
 
 function labelPosition(index: number, count: number): { left: string; align: string } {
   if (count <= 1) return { left: '50%', align: '-translate-x-1/2' }
-  if (index === 0) return { left: '0%', align: 'translate-x-0' }
-  if (index === count - 1) return { left: '100%', align: '-translate-x-full' }
+  if (index === 0) return { left: '0%', align: 'translate-x-0 pointer-coarse:pl-0!' }
+  if (index === count - 1) return { left: '100%', align: '-translate-x-full pointer-coarse:pr-0!' }
   return { left: `calc(7px + (100% - 14px) * ${index / (count - 1)})`, align: '-translate-x-1/2' }
 }
 
