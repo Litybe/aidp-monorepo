@@ -52,8 +52,9 @@ function providerDetail(state: ProviderBudgetState): string {
   const parts: string[] = []
   if (state.utilization5h !== null) parts.push(`5 h : ${Math.round(state.utilization5h * 100)} %`)
   if (state.utilization7d !== null) parts.push(`7 j : ${Math.round(state.utilization7d * 100)} %`)
-  if (parts.length > 0) return parts.join(' · ')
-  return state.why || '—'
+  if (state.utilizationMonthly !== null) parts.push(`mois : ${Math.round(state.utilizationMonthly * 100)} %`)
+  if (state.why && (parts.length === 0 || !state.available)) parts.push(state.why)
+  return parts.join(' · ') || '—'
 }
 
 function providerTone(state: ProviderBudgetState): 'ok' | 'warn' | 'danger' | 'muted' {
