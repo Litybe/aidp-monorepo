@@ -538,6 +538,8 @@ impl Dispatcher {
         }
     }
 
+    /// The request of a stage session. One that resumes names no provider: it stays on the one its
+    /// parent ran on, which a fallback may have changed.
     fn start_request(
         &self,
         job: &SessionJob,
@@ -566,7 +568,7 @@ impl Dispatcher {
             denied_shell_commands: view.request.denied_shell_commands.clone(),
             denied_mcp_tools: view.request.denied_mcp_tools.clone(),
             rag_project: crate::rag_mcp::project_of(&self.pipe.settings, &view.request.project_id),
-            provider: Some(provider.to_string()),
+            provider: resume_from.is_none().then(|| provider.to_string()),
             route_role: Some(job.stage.agent.as_str().to_string()),
             route_stage: Some(job.stage.name.clone()),
             origin: Some(Origin {
@@ -623,19 +625,20 @@ impl Dispatcher {
     }
 
     /// The provider handed to an external host: the stage's own, or the matrix's pick for `auto`
-    /// (and fallback when an autonomous stage's pinned provider is currently unavailable).
+    /// and for an autonomous stage whose pinned provider is unavailable or held by the budget.
     fn external_provider(&self, job: &SessionJob, view: &NativeRunView) -> anyhow::Result<String> {
         let provider = self.provider_for(&job.stage, view)?;
-        let config = self.deps.sessions.providers_config();
-        let needs_route = provider == AUTO_PROVIDER
-            || (view.autonomous
-                && aidp_agents::routing::unavailable_reason(
-                    &config,
-                    &self.deps.sessions.routing_signals(),
-                    &provider,
-                )
-                .is_some());
-        if !needs_route {
+        let sessions = &self.deps.sessions;
+        let pinned = provider != AUTO_PROVIDER;
+        let blocked = || {
+            aidp_agents::routing::unavailable_reason(
+                &sessions.providers_config(),
+                &sessions.launch_signals(true),
+                &provider,
+            )
+            .is_some()
+        };
+        if pinned && !(view.autonomous && blocked()) {
             return Ok(provider);
         }
         let request = RouteRequest {
@@ -647,11 +650,12 @@ impl Dispatcher {
             prompt_chars: job.prompt.chars().count(),
             text: job.prompt.clone(),
         };
-        Ok(self
-            .deps
-            .sessions
-            .route(&request, Some(&view.run_id))
-            .chosen)
+        let decision = sessions.route(&request, Some(&view.run_id), view.autonomous);
+        Ok(if pinned && decision.none_available {
+            provider
+        } else {
+            decision.chosen
+        })
     }
 
     /// Waits for the session to leave `running`. A cancelled run stops the session once, and so does a

@@ -2,6 +2,8 @@ use super::{parse_usage, provider_flag};
 
 const ANTHROPIC: &str = include_str!("../fixtures/usage/anthropic.json");
 const ANTIGRAVITY: &str = include_str!("../fixtures/usage/antigravity.json");
+const JUST_RESET: &str = include_str!("../fixtures/usage/anthropic_just_reset.json");
+const FETCHED_AT_SECS: i64 = 1_798_218_610;
 
 fn args(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
@@ -18,6 +20,17 @@ fn anthropic_windows_feed_the_subscription() {
     assert!((five_hour.utilization - 0.66).abs() < 1e-9);
     assert_eq!(five_hour.resets_at, 1_796_569_800);
     assert!((subscription.seven_day.expect("seven day").utilization - 0.19).abs() < 1e-9);
+}
+
+#[test]
+fn a_window_just_reset_runs_its_full_length_from_the_reading() {
+    let report = parse_usage(JUST_RESET).expect("report");
+    let subscription = report.subscription.expect("subscription");
+    let five_hour = subscription.five_hour.expect("five hour");
+    assert_eq!(five_hour.utilization, 0.0);
+    assert_eq!(five_hour.resets_at, FETCHED_AT_SECS + 5 * 3600);
+    let seven_day = subscription.seven_day.expect("seven day");
+    assert_eq!(seven_day.resets_at, FETCHED_AT_SECS + 7 * 86_400);
 }
 
 #[test]

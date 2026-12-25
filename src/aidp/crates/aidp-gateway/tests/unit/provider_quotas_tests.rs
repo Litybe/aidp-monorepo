@@ -198,11 +198,12 @@ fn subscription_snapshot_ignores_errored_reports() {
 #[test]
 fn cached_quota_for_key_uses_cache_until_force_refresh_bypasses_ttl() {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
 
     let key = "test-force-refresh-key";
     let calls = AtomicUsize::new(0);
 
-    let first = super::cached_quota_for_key(key, false, || {
+    let first = super::cached_quota_for_key(key, None, || {
         calls.fetch_add(1, Ordering::SeqCst);
         Some(sample_quota(0.95, FETCHED_AT_FIRST))
     })
@@ -210,7 +211,7 @@ fn cached_quota_for_key_uses_cache_until_force_refresh_bypasses_ttl() {
     assert_eq!(first.fetched_at, FETCHED_AT_FIRST);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    let cached = super::cached_quota_for_key(key, false, || {
+    let cached = super::cached_quota_for_key(key, None, || {
         calls.fetch_add(1, Ordering::SeqCst);
         Some(sample_quota(0.10, FETCHED_AT_SECOND))
     })
@@ -218,7 +219,7 @@ fn cached_quota_for_key_uses_cache_until_force_refresh_bypasses_ttl() {
     assert_eq!(cached.fetched_at, FETCHED_AT_FIRST);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    let refreshed = super::cached_quota_for_key(key, true, || {
+    let refreshed = super::cached_quota_for_key(key, Some(Instant::now()), || {
         calls.fetch_add(1, Ordering::SeqCst);
         Some(sample_quota(0.90, FETCHED_AT_SECOND))
     })
@@ -227,11 +228,28 @@ fn cached_quota_for_key_uses_cache_until_force_refresh_bypasses_ttl() {
     assert!((refreshed.report.groups[0].windows[0].remaining_fraction - 0.90).abs() < 1e-9);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
-    let after = super::cached_quota_for_key(key, false, || {
+    let after = super::cached_quota_for_key(key, None, || {
         calls.fetch_add(1, Ordering::SeqCst);
         Some(sample_quota(0.99, FETCHED_AT_FIRST))
     })
     .expect("post-refresh cached quota");
     assert_eq!(after.fetched_at, FETCHED_AT_SECOND);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_forced_read_shares_the_one_that_ended_after_it_was_asked() {
+    let key = "test-shared-refresh-key";
+    let asked = std::time::Instant::now();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    super::cached_quota_for_key(key, Some(asked), || {
+        Some(sample_quota(0.95, FETCHED_AT_FIRST))
+    });
+
+    let shared = super::cached_quota_for_key(key, Some(asked), || {
+        panic!("the read of the other refresh is recent enough")
+    })
+    .expect("shared quota");
+
+    assert_eq!(shared.fetched_at, FETCHED_AT_FIRST);
 }

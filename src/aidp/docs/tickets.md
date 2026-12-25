@@ -807,6 +807,11 @@ Before it launches anything, the dispatcher asks `aidp_tickets::budget::verdict`
 account's rolling usage windows have room left — `verdict` is the only place this decision is made,
 and it is pure: no filesystem, no network, no clock read (the caller passes `now_ms`).
 
+The question is asked for each provider of the default routing chain, on its own windows (those of
+its model family when it reports several), its cooldown and its monthly cap. The dispatcher launches
+as long as one provider has room, on the first that does; it waits only when none has, until the
+earliest reset among them. The flows ask the same question before each stage.
+
 Two windows are tracked, each with its own ceiling from `config.yaml`'s `budget:` block:
 
 | Window | Ceiling key | Default |
@@ -826,7 +831,7 @@ projected onto the window at the reserve rate before deciding how much room is a
    `unknown_policy`: `block` refuses every launch outright; `conservative` (the default) allows at
    most one dispatcher session in total, so a freshly started daemon launches exactly one and waits
    for that session's first real snapshot before considering a second; `allow` treats both windows
-   as `0.0` utilization instead.
+   as `0.0` utilization instead. A live 7d window already at its ceiling is waited on first.
 2. A fresh snapshot reporting `status: rejected` or already drawing on overage waits for the 5h
    reset (or pauses, if no 5h window is known at all).
 3. The reserve per run for each window is decided: the configured `reserve_per_run_5h` /

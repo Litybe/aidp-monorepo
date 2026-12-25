@@ -107,7 +107,8 @@ pub enum Verdict {
 ///    daemon that already started one session on blind faith does not start
 ///    a second every tick, and a fresh daemon starts exactly one; `"allow"`
 ///    falls through to rule 5 with both utilizations pinned at `0.0` and no
-///    window available to wait on.
+///    window available to wait on. Before any of that, a live `seven_day`
+///    window at its ceiling is known data: it is waited on.
 /// 2. Already rejected or drawing on overage -> [`Verdict::Wait`] on the 5h
 ///    reset, or [`Verdict::Paused`] if no 5h window is known. Skipped when
 ///    rule 1 fell through on `unknown_policy = "allow"` (there is no
@@ -144,6 +145,16 @@ pub fn verdict(
     let allow_unknown = !five_hour_fresh;
 
     if !five_hour_fresh {
+        if let Some(week) = seven_day.filter(|week| {
+            week.resets_at_s * 1000 > now_ms && week.utilization >= cfg.max_utilization_7d
+        }) {
+            return Verdict::Wait {
+                until_ms: week.resets_at_s * 1000 + 60_000,
+                window: WindowKind::SevenDay,
+                utilization: week.utilization,
+                limit: cfg.max_utilization_7d,
+            };
+        }
         match cfg.unknown_policy.as_str() {
             "allow" => {
                 five_hour = None;

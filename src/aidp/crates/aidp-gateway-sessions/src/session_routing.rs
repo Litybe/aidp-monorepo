@@ -63,6 +63,16 @@ impl SessionManager {
         signals
     }
 
+    /// The signals a launch is routed on: an `autonomous` one also leaves the providers the last
+    /// budget evaluation holds, so that it starts where the dispatcher saw room.
+    pub fn launch_signals(&self, autonomous: bool) -> ProviderSignals {
+        let mut signals = self.routing_signals();
+        if autonomous {
+            signals.budget_holds = lock(&self.routing).budget_holds.clone();
+        }
+        signals
+    }
+
     /// The decision the matrix would take for `request` now; nothing is logged or remembered.
     pub fn preview_route(&self, request: &RouteRequest) -> RoutingDecision {
         aidp_agents::route(
@@ -73,8 +83,18 @@ impl SessionManager {
     }
 
     /// Routes `request` now and logs the decision; for a caller that launches the agent itself.
-    pub fn route(&self, request: &RouteRequest, run_id: Option<&str>) -> RoutingDecision {
-        let decision = self.preview_route(request);
+    /// An `autonomous` launch also skips the providers the budget holds.
+    pub fn route(
+        &self,
+        request: &RouteRequest,
+        run_id: Option<&str>,
+        autonomous: bool,
+    ) -> RoutingDecision {
+        let decision = aidp_agents::route(
+            request,
+            &self.providers_config(),
+            &self.launch_signals(autonomous),
+        );
         self.record_decision(&new_id(), request, &decision, None, run_id);
         decision
     }
@@ -238,7 +258,8 @@ impl SessionManager {
         changed
     }
 
-    /// Evaluates the multi-provider budget verdict across the configured default routing chain.
+    /// Evaluates the multi-provider budget verdict across the configured default routing chain, and
+    /// keeps the providers it holds so that the launches it allows start on one of the others.
     pub fn evaluate_budget(
         &self,
         running_records: &[SessionRecord],
@@ -291,14 +312,16 @@ impl SessionManager {
                 }
             })
             .collect();
-        crate::multi_budget::evaluate_multi_budget(
+        let evaluation = crate::multi_budget::evaluate_multi_budget(
             &inputs,
             running_dispatcher,
             mix,
             stats,
             cfg,
             now_ms,
-        )
+        );
+        lock(&self.routing).budget_holds = crate::multi_budget::budget_holds(&evaluation);
+        evaluation
     }
 
     /// Puts `provider` out of the auto-routing chains for the configured cooldown. A provider

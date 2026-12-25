@@ -169,6 +169,21 @@ fn signals_from_a_state_dir_read_both_files() {
     assert_eq!(read.cooldowns["gemini"], NOW_MS + 1);
 }
 
+/// The persisted snapshot is the shared account's: an isolated subscription gets none of it.
+#[test]
+fn signals_from_a_state_dir_leave_isolated_subscriptions_without_windows() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::usage::append_rate_limit(directory.path(), &rate_limit(0.99, 3_000));
+    let read = signals_from_state_dir(
+        directory.path(),
+        &subscription(&["claude", "other_account"]),
+        &subscription(&["other_account"]),
+        NOW_MS,
+    );
+    assert_eq!(read.windows["claude"][0].utilization, 0.99);
+    assert!(!read.windows.contains_key("other_account"));
+}
+
 /// Pruning drops the lines older than the cutoff, keeps the rest, and leaves the file alone when nothing goes.
 #[test]
 fn pruning_the_decision_log_drops_only_old_lines_and_rewrites_only_on_change() {

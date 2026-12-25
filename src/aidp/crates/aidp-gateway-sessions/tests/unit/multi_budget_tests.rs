@@ -2,7 +2,7 @@ use aidp_agents::RateWindowSignal;
 use aidp_tickets::budget::{BudgetStats, Verdict, WindowKind};
 use aidp_tickets::config::BudgetConfig;
 
-use super::{evaluate_multi_budget, to_budget_state};
+use super::{budget_holds, evaluate_multi_budget, to_budget_state};
 use crate::models::provider_budget_input::ProviderBudgetInput;
 use crate::models::RateLimitInfo;
 use aidp_agents::RateLimitWindow;
@@ -98,6 +98,12 @@ fn monthly_cap_blocks_non_subscription_provider_until_reset() {
     let eval = evaluate_multi_budget(&[capped], 0, &[], &BudgetStats::default(), &cfg, NOW_MS);
     assert!(
         matches!(eval.verdict, Verdict::Wait { until_ms, .. } if until_ms == NOW_MS + 3_600_000)
+    );
+    assert_eq!(eval.providers[0].utilization_monthly, Some(0.96));
+    assert_eq!(eval.providers[0].utilization_7d, None);
+    assert_eq!(
+        budget_holds(&eval),
+        [("free".to_string(), NOW_MS + 3_600_000)].into()
     );
 }
 

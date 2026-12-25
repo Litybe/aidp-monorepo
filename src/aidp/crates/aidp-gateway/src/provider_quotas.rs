@@ -79,16 +79,19 @@ fn distinct_sources<'a>(
 
 /// The quota entries of every configured provider that has a source, queried concurrently.
 pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
-    collect_provider_quotas(config, false)
+    collect_provider_quotas(config, None)
 }
 
-/// Re-reads every provider quota source immediately, bypassing `CACHE_TTL` while keeping per-key
-/// in-flight serialization so concurrent refreshes do not spawn duplicate probes.
+/// Re-reads every provider quota source now, whatever `CACHE_TTL` says. A read another refresh
+/// ends after this call started is shared, so concurrent refreshes do not probe twice.
 pub fn refresh_provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
-    collect_provider_quotas(config, true)
+    collect_provider_quotas(config, Some(Instant::now()))
 }
 
-fn collect_provider_quotas(config: &ProvidersConfig, force_refresh: bool) -> Vec<ProviderQuota> {
+fn collect_provider_quotas(
+    config: &ProvidersConfig,
+    newer_than: Option<Instant>,
+) -> Vec<ProviderQuota> {
     let all = builtin_providers(production_runner(), config);
     let providers: Vec<_> = distinct_sources(config, all.keys())
         .into_iter()
@@ -100,7 +103,7 @@ fn collect_provider_quotas(config: &ProvidersConfig, force_refresh: bool) -> Vec
             .map(|(id, provider)| {
                 (
                     id,
-                    scope.spawn(move || cached_quota(config, id, provider, force_refresh)),
+                    scope.spawn(move || cached_quota(config, id, provider, newer_than)),
                 )
             })
             .collect();
@@ -156,10 +159,13 @@ fn cache_key(config: &ProvidersConfig, id: &str) -> String {
     )
 }
 
-fn fresh(key: &str) -> Option<Option<ProviderQuota>> {
+/// The cached read of `key` when it is newer than `newer_than`, or than `CACHE_TTL` without one.
+fn fresh(key: &str, newer_than: Option<Instant>) -> Option<Option<ProviderQuota>> {
     let guard = locked(cache());
     let (at, quota) = guard.get(key)?;
-    (at.elapsed() < CACHE_TTL).then(|| quota.clone())
+    newer_than
+        .map_or(at.elapsed() < CACHE_TTL, |asked| *at > asked)
+        .then(|| quota.clone())
 }
 
 fn has_data(quota: &ProviderQuota) -> bool {
@@ -195,30 +201,26 @@ fn cached_quota(
     config: &ProvidersConfig,
     id: &str,
     provider: &Arc<dyn AgentProvider>,
-    force_refresh: bool,
+    newer_than: Option<Instant>,
 ) -> Option<ProviderQuota> {
     let key = cache_key(config, id);
-    cached_quota_for_key(&key, force_refresh, || {
+    cached_quota_for_key(&key, newer_than, || {
         fetch_quota(config, id, provider.as_ref())
     })
 }
 
 fn cached_quota_for_key(
     key: &str,
-    force_refresh: bool,
+    newer_than: Option<Instant>,
     fetch: impl FnOnce() -> Option<ProviderQuota>,
 ) -> Option<ProviderQuota> {
-    if !force_refresh {
-        if let Some(quota) = fresh(key) {
-            return quota;
-        }
+    if let Some(quota) = fresh(key, newer_than) {
+        return quota;
     }
     let flight = Arc::clone(locked(flights()).entry(key.to_string()).or_default());
     let _in_flight = locked(&flight);
-    if !force_refresh {
-        if let Some(quota) = fresh(key) {
-            return quota;
-        }
+    if let Some(quota) = fresh(key, newer_than) {
+        return quota;
     }
     let fetched = fetch();
     let mut guard = locked(cache());

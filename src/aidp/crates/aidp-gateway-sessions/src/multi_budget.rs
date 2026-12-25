@@ -1,11 +1,13 @@
 //! Multi-provider budget evaluation shared by the dispatcher and the flow rate-limit guard.
 
+use std::collections::BTreeMap;
+
 use aidp_agents::routing::select_chain;
 use aidp_agents::{ProvidersConfig, RouteRequest};
 use aidp_tickets::budget::{self, BudgetStats, RateSnapshot, Verdict, Window, WindowKind};
 use aidp_tickets::config::BudgetConfig;
 use aidp_tickets::dispatcher_state::{BudgetState, ProviderBudgetState};
-use aidp_util::time::iso_of_millis;
+use aidp_util::time::{iso_of_millis, millis_of};
 
 use crate::models::constants::multi_budget::{
     MILLIS_PER_SECOND, UNCONSTRAINED_MAX_LAUNCHES, VERDICT_ALLOW, VERDICT_CONSERVATIVE,
@@ -198,8 +200,8 @@ fn evaluate_one(
         utilization_7d: snapshot
             .as_ref()
             .and_then(|s| s.seven_day.as_ref())
-            .map(|w| w.utilization)
-            .or_else(|| input.monthly_cap.as_ref().map(|cap| cap.utilization)),
+            .map(|w| w.utilization),
+        utilization_monthly: input.monthly_cap.as_ref().map(|cap| cap.utilization),
         resets_at_5h: snapshot
             .as_ref()
             .and_then(|s| s.five_hour.as_ref())
@@ -207,13 +209,7 @@ fn evaluate_one(
         resets_at_7d: snapshot
             .as_ref()
             .and_then(|s| s.seven_day.as_ref())
-            .and_then(|w| iso_of_millis(w.resets_at_s * MILLIS_PER_SECOND))
-            .or_else(|| {
-                input
-                    .monthly_cap
-                    .as_ref()
-                    .and_then(|cap| iso_of_millis(cap.resets_at_ms))
-            }),
+            .and_then(|w| iso_of_millis(w.resets_at_s * MILLIS_PER_SECOND)),
         wait_until,
     };
     EvaluatedEntry {
@@ -314,6 +310,19 @@ pub fn evaluate_multi_budget(
         fallback_from: None,
         providers,
     }
+}
+
+/// The providers `eval` holds with the instant (ms) each reopens; one with none is held until the
+/// next evaluation.
+pub fn budget_holds(eval: &MultiBudgetEvaluation) -> BTreeMap<String, i64> {
+    eval.providers
+        .iter()
+        .filter(|state| !state.available)
+        .map(|state| {
+            let until = state.wait_until.as_deref().and_then(millis_of);
+            (state.provider.clone(), until.unwrap_or(i64::MAX))
+        })
+        .collect()
 }
 
 /// Converts a [`MultiBudgetEvaluation`] into the flat wire [`BudgetState`].

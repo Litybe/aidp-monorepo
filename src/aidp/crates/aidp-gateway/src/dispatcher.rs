@@ -13,6 +13,7 @@ use crate::models::constants::ticket_flow::FLOW_SESSION_PREFIX;
 use crate::models::enums::{FlowTicketReason, PrClassification, SessionStatus};
 use crate::models::inbox_changed_event::InboxChangedEvent;
 use crate::models::launched_run::LaunchedRun;
+use crate::models::multi_budget_evaluation::MultiBudgetEvaluation;
 use crate::models::{
     ActionBody, AdoptResponse, DispatcherPausedChangedEvent, TicketStartedEvent, TicketStatusEvent,
 };
@@ -988,8 +989,8 @@ impl Dispatcher {
         self.apply_provider_quotas(&config, &quotas, false);
     }
 
-    /// Applies normalized provider quota snapshots to `SessionManager`, wakes or refreshes the
-    /// dispatcher when waiting or explicitly requested, and emits `usage.quotas_updated`.
+    /// Hands the provider quotas to `SessionManager`, wakes the dispatcher when it waits, and emits
+    /// `usage.quotas_updated`. A forced call also refreshes the budget shown, without claiming a ticket.
     pub fn apply_provider_quotas(
         &self,
         config: &aidp_agents::ProvidersConfig,
@@ -1000,8 +1001,10 @@ impl Dispatcher {
             .sessions
             .apply_provider_quotas(config, quotas, now_ms());
         let is_waiting = lock(&self.state).mode == DispatcherMode::Waiting.as_str();
-        if is_waiting || force_emit {
+        if is_waiting {
             self.tick_local(TICK_REASON_QUOTA_UPDATED);
+        } else if force_emit {
+            self.refresh_budget();
         }
         if force_emit || changed {
             self.bus.emit(
@@ -1013,6 +1016,36 @@ impl Dispatcher {
                 }),
             );
         }
+    }
+
+    /// Re-evaluates the persisted budget alone. A tick in flight evaluates it itself.
+    fn refresh_budget(&self) {
+        let _tick_guard = match self.tick_lock.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => return,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        };
+        if self.vault_root.as_os_str().is_empty() {
+            return;
+        }
+        let Ok(store) = TicketStore::open(&self.vault_root) else {
+            return;
+        };
+        let eval = self.evaluate_idle_budget(&store);
+        let mut state = lock(&self.state).clone();
+        state.budget = to_budget_state(&eval, &store.config().budget);
+        self.write_state(&store, &state);
+    }
+
+    /// The budget verdict now, whatever the tickets to launch.
+    fn evaluate_idle_budget(&self, store: &TicketStore) -> MultiBudgetEvaluation {
+        self.sessions.evaluate_budget(
+            &self.sessions.live(),
+            &[],
+            &budget::BudgetStats::load(&self.vault_root),
+            &store.config().budget,
+            now_ms(),
+        )
     }
 
     /// Seconds the timer thread sleeps: `tick_seconds`, or the time left until `wait_until`, at least 1.
@@ -1608,9 +1641,9 @@ impl Dispatcher {
     }
 
     /// While a budget wait holds and its deadline has not passed, re-check whether any provider
-    /// in the routing chain is now positively open (early reset or fallback available). If still
-    /// waiting, refresh the persisted budget snapshot and return a no-op report; `None` lets the
-    /// caller run a real tick and emit `dispatcher.resumed`.
+    /// in the routing chain is now positively open (early reset or fallback available); a provider
+    /// that reported nothing is not. If still waiting, refresh the persisted budget snapshot and
+    /// return a no-op report; `None` lets the caller run a real tick and emit `dispatcher.resumed`.
     fn waiting_noop(&self, store: &TicketStore, reason: &str) -> Option<Value> {
         let prev = lock(&self.state).clone();
         if prev.mode != DispatcherMode::Waiting.as_str() {
@@ -1622,19 +1655,15 @@ impl Dispatcher {
             return None;
         }
         let (next_wait_until, next_budget) = if !prev.budget.verdict.is_empty() {
-            let running_records = self.sessions.live();
-            let stats = budget::BudgetStats::load(&self.vault_root);
-            let eval = self.sessions.evaluate_budget(
-                &running_records,
-                &[],
-                &stats,
-                &store.config().budget,
-                now,
-            );
-            if matches!(
-                eval.verdict,
-                budget::Verdict::Allow { max_launches, .. } if max_launches > 0
-            ) {
+            let eval = self.evaluate_idle_budget(store);
+            let reopened = match eval.verdict {
+                budget::Verdict::Allow { max_launches, .. } => max_launches > 0,
+                budget::Verdict::Conservative { max_launches, .. } => {
+                    max_launches > 0 && eval.snapshot.is_some()
+                }
+                _ => false,
+            };
+            if reopened {
                 return None;
             }
             let wait_until = match &eval.verdict {
@@ -2868,13 +2897,16 @@ impl Dispatcher {
     }
 
     /// Whether a finished session looks like it died of a rate limit rather than a real failure.
-    /// True on a rejected snapshot, a matching `rate_limit_patterns` text, or a non-zero exit at 5h saturation.
+    /// True on a rejected snapshot of its provider, a `rate_limit_patterns` text, or a non-zero exit at 5h saturation.
     fn session_looks_rate_limited(
         &self,
         rec: &crate::sessions::SessionRecord,
         budget_cfg: &aidp_tickets::config::BudgetConfig,
     ) -> bool {
-        let snap = self.sessions.rate_limit();
+        let snap = match rec.provider.as_deref() {
+            Some(provider) => self.sessions.provider_rate_limit(provider),
+            None => self.sessions.rate_limit(),
+        };
 
         if snap.as_ref().map(|s| s.status.as_str()) == Some(RATE_LIMIT_REJECTED) {
             return true;
@@ -2909,6 +2941,7 @@ impl Dispatcher {
 
     /// Feed `BudgetStats` from the before/after rate-limit snapshots of one dispatcher session.
     /// Best effort and guarded on `budget_cfg.learn`; failures are logged and never break `session.ended`.
+    /// The snapshots are those of the shared account: a session that ran elsewhere teaches nothing.
     fn learn_reserve(
         &self,
         store: &TicketStore,
@@ -2917,6 +2950,13 @@ impl Dispatcher {
     ) {
         let budget_cfg = &store.config().budget;
         if !budget_cfg.learn {
+            return;
+        }
+        let ran_elsewhere = rec.provider.as_deref().is_some_and(|provider| {
+            !self.sessions.provider_on_subscription(provider)
+                || self.sessions.provider_is_isolated_subscription(provider)
+        });
+        if ran_elsewhere {
             return;
         }
         let Some(template) = ticket.template.clone() else {
