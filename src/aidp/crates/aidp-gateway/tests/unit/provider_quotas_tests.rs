@@ -238,18 +238,29 @@ fn cached_quota_for_key_uses_cache_until_force_refresh_bypasses_ttl() {
 }
 
 #[test]
-fn a_forced_read_shares_the_one_that_ended_after_it_was_asked() {
+fn a_forced_read_shares_only_a_read_that_began_after_it_was_asked() {
+    use std::time::{Duration, Instant};
+
+    const TICK: Duration = Duration::from_millis(2);
     let key = "test-shared-refresh-key";
-    let asked = std::time::Instant::now();
-    std::thread::sleep(std::time::Duration::from_millis(2));
-    super::cached_quota_for_key(key, Some(asked), || {
+    let before = Instant::now();
+    std::thread::sleep(TICK);
+    let mut during = before;
+    super::cached_quota_for_key(key, Some(before), || {
+        std::thread::sleep(TICK);
+        during = Instant::now();
         Some(sample_quota(0.95, FETCHED_AT_FIRST))
     });
 
-    let shared = super::cached_quota_for_key(key, Some(asked), || {
-        panic!("the read of the other refresh is recent enough")
+    let shared = super::cached_quota_for_key(key, Some(before), || {
+        panic!("a read that began after the request is shared")
     })
     .expect("shared quota");
-
     assert_eq!(shared.fetched_at, FETCHED_AT_FIRST);
+
+    let renewed = super::cached_quota_for_key(key, Some(during), || {
+        Some(sample_quota(0.10, FETCHED_AT_SECOND))
+    })
+    .expect("renewed quota");
+    assert_eq!(renewed.fetched_at, FETCHED_AT_SECOND);
 }

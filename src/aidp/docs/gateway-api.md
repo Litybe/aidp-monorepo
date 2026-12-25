@@ -1393,8 +1393,8 @@ substring (`5h`, `Gemini (5h)`; `weekly`, `7d`). `error` is set only when no win
 
 ### `POST /api/usage/provider-quotas/refresh`
 
-Bypasses the 60 s quota cache and re-reads every configured provider quota source; concurrent
-refreshes share one read per source. The dispatcher budget is re-evaluated at once: a waiting
+Bypasses the 60 s quota cache and re-reads every configured provider quota source; a refresh only
+shares a read that began after it was asked. The dispatcher budget is re-evaluated at once: a waiting
 dispatcher resumes when a provider has headroom again, an awake one only updates the budget it
 shows and claims no ticket. Emits `usage.quotas_updated` on the bus and returns the same
 `{ providers, subscriptions }` payload as `GET /api/usage/provider-quotas`.

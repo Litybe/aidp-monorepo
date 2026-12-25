@@ -312,12 +312,12 @@ pub fn evaluate_multi_budget(
     }
 }
 
-/// The providers `eval` holds with the instant (ms) each reopens; one with none is held until the
-/// next evaluation.
+/// The providers `eval` gives no launch to, with the instant (ms) each reopens; one with none is
+/// held until the next evaluation.
 pub fn budget_holds(eval: &MultiBudgetEvaluation) -> BTreeMap<String, i64> {
     eval.providers
         .iter()
-        .filter(|state| !state.available)
+        .filter(|state| state.max_launches == 0)
         .map(|state| {
             let until = state.wait_until.as_deref().and_then(millis_of);
             (state.provider.clone(), until.unwrap_or(i64::MAX))

@@ -82,8 +82,8 @@ pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
     collect_provider_quotas(config, None)
 }
 
-/// Re-reads every provider quota source now, whatever `CACHE_TTL` says. A read another refresh
-/// ends after this call started is shared, so concurrent refreshes do not probe twice.
+/// Re-reads every provider quota source now, whatever `CACHE_TTL` says. Only a read that began
+/// after this call is shared: an older one may carry the values from before a reset.
 pub fn refresh_provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
     collect_provider_quotas(config, Some(Instant::now()))
 }
@@ -159,7 +159,7 @@ fn cache_key(config: &ProvidersConfig, id: &str) -> String {
     )
 }
 
-/// The cached read of `key` when it is newer than `newer_than`, or than `CACHE_TTL` without one.
+/// The cached read of `key` when it began later than `newer_than`, or than `CACHE_TTL` without one.
 fn fresh(key: &str, newer_than: Option<Instant>) -> Option<Option<ProviderQuota>> {
     let guard = locked(cache());
     let (at, quota) = guard.get(key)?;
@@ -222,11 +222,12 @@ fn cached_quota_for_key(
     if let Some(quota) = fresh(key, newer_than) {
         return quota;
     }
+    let started = Instant::now();
     let fetched = fetch();
     let mut guard = locked(cache());
     let previous = guard.get(key).and_then(|(_, quota)| quota.clone());
     let quota = keep_last_known(previous, fetched);
-    guard.insert(key.to_string(), (Instant::now(), quota.clone()));
+    guard.insert(key.to_string(), (started, quota.clone()));
     quota
 }
 

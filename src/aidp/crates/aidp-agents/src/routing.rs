@@ -173,8 +173,8 @@ pub fn route_screened(
     evaluate_chain(rule, chain, config, signals, refuses)
 }
 
-/// Evaluates `pinned` followed by the remaining providers of the selected routing chain.
-fn route_fallback_chain(
+/// [`route_screened`] with `pinned` ahead of the chain: it is kept when no provider is available.
+pub fn route_pinned(
     pinned: &str,
     request: &RouteRequest,
     config: &ProvidersConfig,
@@ -227,8 +227,7 @@ pub fn resolve_screened(
     if unavailable_reason(config, signals, &resolved.provider).is_none() {
         return Ok((resolved, None));
     }
-    let decision =
-        route_fallback_chain(&resolved.provider, route_request, config, signals, refuses);
+    let decision = route_pinned(&resolved.provider, route_request, config, signals, refuses);
     if decision.none_available || decision.chosen == resolved.provider {
         return Ok((resolved, Some(decision)));
     }
