@@ -236,7 +236,7 @@ export function SessionConversation({
   const panelOpen = isWidePanel ? desktopOpen : drawerOpen
   const loadDetails = !mobile || panelOpen
   const git = useSessionGit(id, loadDetails).data
-  const checkpoints = useSessionCheckpoints(id, loadDetails).data
+  const checkpoints = useSessionCheckpoints(id).data
   const [rewindTarget, setRewindTarget] = useState<SessionCheckpoint | null>(null)
   const [rewindNote, setRewindNote] = useState<string | null>(null)
   const activity = useSessionActivity(id, isLive(session?.status))

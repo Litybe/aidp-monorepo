@@ -25,15 +25,34 @@ describe('queryPersist', () => {
     expect(target.getQueryData(['sessions', 'one', 's1', 'changes'])).toBeUndefined()
   })
 
-  it('drops expired snapshots', () => {
-    const source = new QueryClient()
-    source.setQueryData(['tickets', 'list'], [{ key: 'GH-1' }], { updatedAt: 1000 })
-    saveQueryCache(source, () => 1000)
+  it('expires entries individually by dataUpdatedAt instead of snapshot save time', () => {
+    const first = new QueryClient()
+    first.setQueryData(['tickets', 'list'], [{ key: 'OLD' }], { updatedAt: 1000 })
+    saveQueryCache(first, () => 1000)
+
+    const second = new QueryClient()
+    second.setQueryData(['inbox'], [{ id: 'NEW' }], { updatedAt: 1000 + 31 * 60_000 })
+    saveQueryCache(second, () => 1000 + 31 * 60_000)
 
     const target = new QueryClient()
-    expect(hydrateQueryCache(target, () => 1000 + 31 * 60_000)).toBe(0)
+    expect(hydrateQueryCache(target, () => 1000 + 31 * 60_000)).toBe(1)
     expect(target.getQueryData(['tickets', 'list'])).toBeUndefined()
-    expect(localStorage.getItem('aidp-studio.query-cache')).toBeNull()
+    expect(target.getQueryData(['inbox'])).toEqual([{ id: 'NEW' }])
+  })
+
+  it('preserves fresh persisted entries when saving a partial in-memory cache', () => {
+    const first = new QueryClient()
+    first.setQueryData(['tickets', 'list'], [{ key: 'GH-1' }], { updatedAt: 1000 })
+    saveQueryCache(first, () => 1000)
+
+    const second = new QueryClient()
+    second.setQueryData(['inbox'], [{ id: 'i1' }], { updatedAt: 2000 })
+    saveQueryCache(second, () => 2000)
+
+    const target = new QueryClient()
+    expect(hydrateQueryCache(target, () => 2500)).toBe(2)
+    expect(target.getQueryData(['tickets', 'list'])).toEqual([{ key: 'GH-1' }])
+    expect(target.getQueryData(['inbox'])).toEqual([{ id: 'i1' }])
   })
 
   it('drops snapshots when the auth token changes and never stores raw tokens', () => {
@@ -49,11 +68,17 @@ describe('queryPersist', () => {
     expect(target.getQueryData(['projects'])).toBeUndefined()
   })
 
-  it('clears persisted snapshots on demand', () => {
+  it('clears persisted snapshots on demand and when exceeding the size budget', () => {
     const source = new QueryClient()
     source.setQueryData(['budget', 'dispatcher'], { ok: true }, { updatedAt: 1000 })
     saveQueryCache(source, () => 1000)
     clearPersistedQueryCache()
+    expect(localStorage.getItem('aidp-studio.query-cache')).toBeNull()
+
+    const huge = new QueryClient()
+    huge.setQueryData(['tickets', 'list'], { blob: 'x'.repeat(600 * 1024) }, { updatedAt: 1000 })
+    saveQueryCache(source, () => 1000)
+    saveQueryCache(huge, () => 1000)
     expect(localStorage.getItem('aidp-studio.query-cache')).toBeNull()
   })
 })

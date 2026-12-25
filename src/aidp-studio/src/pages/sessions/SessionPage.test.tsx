@@ -218,7 +218,7 @@ describe('SessionPage', () => {
     }
   })
 
-  it('defers git, checkpoints and changes queries on mobile until the side panel opens', async () => {
+  it('defers git and changes polling on mobile until the side panel opens', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 767'), media: query, addEventListener: () => {}, removeEventListener: () => {} }))
     try {
       const calls = mockApi({
@@ -230,13 +230,12 @@ describe('SessionPage', () => {
       })
       renderPage(SessionPage, { pattern: '/sessions/$id', url: '/sessions/s1' })
       expect(await screen.findByText('Mobile session')).toBeInTheDocument()
-      const detailPaths = () => calls.filter((c) => /\/(git|checkpoints|changes)(\?|$)/.test(c.path))
+      const detailPaths = () => calls.filter((c) => /\/(git|changes)(\?|$)/.test(c.path))
       expect(detailPaths()).toHaveLength(0)
       fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }))
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Panneau de session' }))
       await waitFor(() => expect(detailPaths().map((c) => c.path).sort()).toEqual([
         '/sessions/s1/changes?pr=0',
-        '/sessions/s1/checkpoints',
         '/sessions/s1/git',
       ]))
     } finally {
