@@ -108,6 +108,21 @@ fn monthly_cap_blocks_non_subscription_provider_until_reset() {
 }
 
 #[test]
+fn an_unknown_provider_that_already_runs_its_one_session_is_held() {
+    let inputs = [
+        sub_input("hermes-claude", None),
+        sub_input("hermes-agy", Some(rate_info(0.10, 3600, 0.10, 86_400))),
+    ];
+    let cfg = BudgetConfig::default();
+    let eval = evaluate_multi_budget(&inputs, 1, &[], &BudgetStats::default(), &cfg, NOW_MS);
+    assert_eq!(eval.active_provider.as_deref(), Some("hermes-agy"));
+    assert_eq!(
+        budget_holds(&eval),
+        [("hermes-claude".to_string(), i64::MAX)].into()
+    );
+}
+
+#[test]
 fn cooldown_blocks_provider_and_falls_back_to_non_subscription_provider() {
     let mut primary = sub_input("hermes-claude", Some(rate_info(0.20, 3600, 0.20, 86_400)));
     primary.cooldown_until_ms = Some(NOW_MS + 1_200_000);

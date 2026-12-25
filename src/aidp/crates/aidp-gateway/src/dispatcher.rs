@@ -2952,11 +2952,13 @@ impl Dispatcher {
         if !budget_cfg.learn {
             return;
         }
-        let ran_elsewhere = rec.provider.as_deref().is_some_and(|provider| {
-            !self.sessions.provider_on_subscription(provider)
-                || self.sessions.provider_is_isolated_subscription(provider)
-        });
-        if ran_elsewhere {
+        let on_shared_account = |record: &crate::sessions::SessionRecord| {
+            record.provider.as_deref().is_none_or(|provider| {
+                self.sessions.provider_on_subscription(provider)
+                    && !self.sessions.provider_is_isolated_subscription(provider)
+            })
+        };
+        if !on_shared_account(rec) {
             return;
         }
         let Some(template) = ticket.template.clone() else {
@@ -2992,7 +2994,7 @@ impl Dispatcher {
             .sessions
             .live()
             .iter()
-            .filter(|r| dispatcher_ticket_key(&r.origin).is_some())
+            .filter(|r| dispatcher_ticket_key(&r.origin).is_some() && on_shared_account(r))
             .count() as f64
             + 1.0;
 

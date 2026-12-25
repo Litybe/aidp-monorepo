@@ -83,18 +83,22 @@ impl SessionManager {
     }
 
     /// Routes `request` now and logs the decision; for a caller that launches the agent itself.
-    /// An `autonomous` launch also skips the providers the budget holds.
+    /// An `autonomous` launch also skips the providers the budget holds; a `pinned` one comes first.
     pub fn route(
         &self,
         request: &RouteRequest,
         run_id: Option<&str>,
         autonomous: bool,
+        pinned: Option<&str>,
     ) -> RoutingDecision {
-        let decision = aidp_agents::route(
-            request,
-            &self.providers_config(),
-            &self.launch_signals(autonomous),
-        );
+        let config = self.providers_config();
+        let signals = self.launch_signals(autonomous);
+        let decision = match pinned {
+            Some(provider) => {
+                aidp_agents::route_pinned(provider, request, &config, &signals, &|_| None)
+            }
+            None => aidp_agents::route(request, &config, &signals),
+        };
         self.record_decision(&new_id(), request, &decision, None, run_id);
         decision
     }
@@ -350,6 +354,7 @@ impl SessionManager {
         let mut routing = lock(&self.routing);
         let removed = routing.cooldowns.remove(provider).is_some();
         if removed {
+            routing.budget_holds.remove(provider);
             routing.cooldowns.retain(|_, until| *until > now_ms());
             crate::routing::save_cooldowns(&self.state_dir, &routing.cooldowns);
         }

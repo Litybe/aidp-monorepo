@@ -650,12 +650,10 @@ impl Dispatcher {
             prompt_chars: job.prompt.chars().count(),
             text: job.prompt.clone(),
         };
-        let decision = sessions.route(&request, Some(&view.run_id), view.autonomous);
-        Ok(if pinned && decision.none_available {
-            provider
-        } else {
-            decision.chosen
-        })
+        let pinned = pinned.then_some(provider.as_str());
+        Ok(sessions
+            .route(&request, Some(&view.run_id), view.autonomous, pinned)
+            .chosen)
     }
 
     /// Waits for the session to leave `running`. A cancelled run stops the session once, and so does a
