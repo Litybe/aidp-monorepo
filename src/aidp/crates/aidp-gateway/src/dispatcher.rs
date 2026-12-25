@@ -8,6 +8,7 @@ use crate::launcher::RunLauncher;
 use crate::models::constants::flow_inputs::{
     INPUT_FEATURE, INPUT_ISSUE, INPUT_PROMPT, INPUT_TRACK,
 };
+use crate::models::constants::subscription_quotas::EVENT_USAGE_QUOTAS_UPDATED;
 use crate::models::constants::ticket_flow::FLOW_SESSION_PREFIX;
 use crate::models::enums::{FlowTicketReason, PrClassification, SessionStatus};
 use crate::models::inbox_changed_event::InboxChangedEvent;
@@ -15,11 +16,13 @@ use crate::models::launched_run::LaunchedRun;
 use crate::models::{
     ActionBody, AdoptResponse, DispatcherPausedChangedEvent, TicketStartedEvent, TicketStatusEvent,
 };
+use crate::multi_budget::{to_budget_state, to_rate_snapshot};
 use crate::native_runs::dispatch::autonomous_env;
 use crate::projects::Projects;
 use crate::prs::TICKET_BRANCH_PREFIXES;
 use crate::sessions::{
-    Launch, Origin, SessionManager, StartRequest, WorktreeRefused, EVENT_SESSION_ENDED,
+    Launch, Origin, SessionManager, StartRequest, WorktreeRefused, EVENT_RATE_LIMIT,
+    EVENT_SESSION_ENDED,
 };
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
@@ -66,6 +69,7 @@ const DISPATCHER_ORIGIN_KIND: &str = "dispatcher";
 const RATE_LIMIT_REJECTED: &str = "rejected";
 const TICK_REASON_TIMER: &str = "timer";
 const TICK_REASON_SESSION_ENDED: &str = "session-ended";
+const TICK_REASON_QUOTA_UPDATED: &str = "quota-updated";
 const DISPATCH_REASON: &str = "dispatch";
 const FORCED_OVER_BUDGET_REASON: &str = "forced-over-budget";
 const FORCED_OVER_PAUSE_REASON: &str = "forced-over-pause";
@@ -108,12 +112,11 @@ const FIELD_TYPE: &str = "type";
 const FIELD_DATA: &str = "data";
 const WINDOW_FIVE_HOUR_KEY: &str = "5h";
 const WINDOW_SEVEN_DAY_KEY: &str = "7d";
-const WINDOW_FIVE_HOUR_LABEL_FR: &str = "5 h";
-const WINDOW_SEVEN_DAY_LABEL_FR: &str = "7 j";
-const VERDICT_ALLOW: &str = "allow";
-const VERDICT_CONSERVATIVE: &str = "conservative";
 const VERDICT_WAIT: &str = "wait";
 const VERDICT_PAUSED: &str = "paused";
+const FIELD_UPDATED_AT: &str = "updatedAt";
+const FIELD_PROVIDERS: &str = "providers";
+const FIELD_APPLIED: &str = "applied";
 const FIELD_LAUNCHED: &str = "launched";
 const FIELD_SKIPPED: &str = "skipped";
 const FIELD_LAUNCHES: &str = "launches";
@@ -175,14 +178,6 @@ const fn window_key(window: &budget::WindowKind) -> &'static str {
     match window {
         budget::WindowKind::FiveHour => WINDOW_FIVE_HOUR_KEY,
         budget::WindowKind::SevenDay => WINDOW_SEVEN_DAY_KEY,
-    }
-}
-
-/// The French label of a rate-limit window, as `budget` words its verdicts.
-const fn window_label_fr(window: &budget::WindowKind) -> &'static str {
-    match window {
-        budget::WindowKind::FiveHour => WINDOW_FIVE_HOUR_LABEL_FR,
-        budget::WindowKind::SevenDay => WINDOW_SEVEN_DAY_LABEL_FR,
     }
 }
 
@@ -821,25 +816,9 @@ pub(crate) fn reconcile_launch<C: FnOnce(&str)>(launch: &Launch, cancel: C) -> L
     }
 }
 
-/// The live `RateLimitInfo` as a `budget::RateSnapshot`, renaming fields with no unit conversion.
-/// `resets_at` stays in seconds and `observed_at` in milliseconds.
-fn to_rate_snapshot(info: &crate::sessions::RateLimitInfo) -> budget::RateSnapshot {
-    let window = |w: &crate::sessions::RateLimitWindow| budget::Window {
-        utilization: w.utilization,
-        resets_at_s: w.resets_at,
-    };
-    budget::RateSnapshot {
-        status: info.status.clone(),
-        is_using_overage: info.is_using_overage,
-        five_hour: info.five_hour.as_ref().map(window),
-        seven_day: info.seven_day.as_ref().map(window),
-        observed_at_ms: info.observed_at,
-    }
-}
-
 /// Adapt the rich `budget::Verdict` into the flat `plan::Verdict` that `plan::plan` consumes.
 /// `plan::plan` already prefixes budget skips with `budget:`, so the detail stays short.
-fn to_plan_verdict(v: &budget::Verdict) -> plan::Verdict {
+fn to_plan_verdict(v: &budget::Verdict, custom_why: Option<&str>) -> plan::Verdict {
     match v {
         budget::Verdict::Allow { max_launches, .. } => plan::Verdict {
             max_launches: *max_launches,
@@ -855,94 +834,26 @@ fn to_plan_verdict(v: &budget::Verdict) -> plan::Verdict {
             limit,
             ..
         } => {
-            let window_label = window_key(window);
+            let reason = match custom_why {
+                Some(text) => text.to_string(),
+                None => {
+                    let window_label = window_key(window);
+                    format!(
+                        "{window_label} window at {}% >= {}%",
+                        (*utilization * 100.0).round(),
+                        (*limit * 100.0).round()
+                    )
+                }
+            };
             plan::Verdict {
                 max_launches: 0,
-                reason: Some(format!(
-                    "{window_label} window at {}% >= {}%",
-                    (*utilization * 100.0).round(),
-                    (*limit * 100.0).round()
-                )),
+                reason: Some(reason),
             }
         }
         budget::Verdict::Paused { why } => plan::Verdict {
             max_launches: 0,
             reason: Some(why.clone()),
         },
-    }
-}
-
-/// Build the persisted `BudgetState` from the tick's verdict, snapshot and reserves.
-/// Utilizations are the raw snapshot values, never the projected ones of `Wait`.
-fn to_budget_state(
-    v: &budget::Verdict,
-    snap: Option<&budget::RateSnapshot>,
-    reserve_5h: f64,
-    reserve_7d: f64,
-    cfg: &aidp_tickets::config::BudgetConfig,
-    unreflected: usize,
-) -> BudgetState {
-    let utilization_5h = snap
-        .and_then(|s| s.five_hour.as_ref())
-        .map(|w| w.utilization)
-        .unwrap_or(0.0);
-    let utilization_7d = snap
-        .and_then(|s| s.seven_day.as_ref())
-        .map(|w| w.utilization)
-        .unwrap_or(0.0);
-    let resets_at_5h = snap
-        .and_then(|s| s.five_hour.as_ref())
-        .and_then(|w| iso_of_millis(w.resets_at_s * 1000));
-    let observed_at = snap.and_then(|s| iso_of_millis(s.observed_at_ms));
-
-    let (verdict, max_launches, why, wait_window) = match v {
-        budget::Verdict::Allow { max_launches, .. } => (
-            VERDICT_ALLOW.to_string(),
-            *max_launches,
-            String::new(),
-            None,
-        ),
-        budget::Verdict::Conservative { max_launches, why } => (
-            VERDICT_CONSERVATIVE.to_string(),
-            *max_launches,
-            (*why).to_string(),
-            None,
-        ),
-        budget::Verdict::Wait {
-            window,
-            utilization,
-            limit,
-            ..
-        } => {
-            let (label, key) = (window_label_fr(window), window_key(window));
-            (
-                VERDICT_WAIT.to_string(),
-                0,
-                format!(
-                    "fenêtre {label} à {}% ≥ {}%",
-                    (*utilization * 100.0).round(),
-                    (*limit * 100.0).round()
-                ),
-                Some(key.to_string()),
-            )
-        }
-        budget::Verdict::Paused { why } => (VERDICT_PAUSED.to_string(), 0, why.clone(), None),
-    };
-
-    BudgetState {
-        verdict,
-        max_launches,
-        why,
-        utilization_5h,
-        utilization_7d,
-        limit_5h: cfg.max_utilization_5h,
-        limit_7d: cfg.max_utilization_7d,
-        reserve_5h,
-        reserve_7d,
-        unreflected,
-        resets_at_5h,
-        wait_window,
-        observed_at,
     }
 }
 
@@ -1065,7 +976,7 @@ impl Dispatcher {
         }
     }
 
-    /// Reads the provider quotas (cached 60 s) and feeds the rate-limit snapshot from a subscription report.
+    /// Reads every configured provider quota (cached 60 s) and feeds routing signals and budget state.
     fn feed_subscription_quota(&self) {
         let Some(home) = aidp_util::paths::home_dir() else {
             return;
@@ -1074,8 +985,33 @@ impl Dispatcher {
             return;
         };
         let quotas = crate::provider_quotas::provider_quotas(&config);
-        if let Some(info) = crate::provider_quotas::subscription_snapshot(&quotas, now_ms()) {
-            self.sessions.on_rate_limit(info);
+        self.apply_provider_quotas(&config, &quotas, false);
+    }
+
+    /// Applies normalized provider quota snapshots to `SessionManager`, wakes or refreshes the
+    /// dispatcher when waiting or explicitly requested, and emits `usage.quotas_updated`.
+    pub fn apply_provider_quotas(
+        &self,
+        config: &aidp_agents::ProvidersConfig,
+        quotas: &[aidp_agents::ProviderQuota],
+        force_emit: bool,
+    ) {
+        let changed = self
+            .sessions
+            .apply_provider_quotas(config, quotas, now_ms());
+        let is_waiting = lock(&self.state).mode == DispatcherMode::Waiting.as_str();
+        if is_waiting || force_emit {
+            self.tick_local(TICK_REASON_QUOTA_UPDATED);
+        }
+        if force_emit || changed {
+            self.bus.emit(
+                EVENT_USAGE_QUOTAS_UPDATED,
+                json!({
+                    FIELD_UPDATED_AT: now_iso(),
+                    FIELD_PROVIDERS: quotas.len(),
+                    FIELD_APPLIED: true,
+                }),
+            );
         }
     }
 
@@ -1166,22 +1102,6 @@ impl Dispatcher {
         let state_running = Self::running_entries_from(&running_records);
 
         let now = now_ms();
-        let snap = self.sessions.rate_limit().as_ref().map(to_rate_snapshot);
-
-        let running_dispatcher = running_slots
-            .iter()
-            .filter(|s| s.origin_kind == DISPATCHER_ORIGIN_KIND)
-            .count();
-        let unreflected = match snap.as_ref() {
-            Some(s) => running_slots
-                .iter()
-                .filter(|slot| {
-                    slot.origin_kind == DISPATCHER_ORIGIN_KIND
-                        && slot.started_at_ms > s.observed_at_ms
-                })
-                .count(),
-            None => 0,
-        };
 
         let mut candidates = store.list(&ListFilter {
             status: vec![Status::Todo, Status::Queued],
@@ -1216,25 +1136,16 @@ impl Dispatcher {
             .collect();
 
         let stats = budget::BudgetStats::load(&self.vault_root);
-        let (reserve_5h, reserve_7d) = stats.reserve_for(&mix, &store.config().budget);
-        let rich_verdict = budget::verdict(
-            snap.as_ref(),
-            running_dispatcher,
-            unreflected,
+        let eval = self.sessions.evaluate_budget(
+            &running_records,
             &mix,
             &stats,
             &store.config().budget,
             now,
         );
-        let verdict = to_plan_verdict(&rich_verdict);
-        let budget_state = to_budget_state(
-            &rich_verdict,
-            snap.as_ref(),
-            reserve_5h,
-            reserve_7d,
-            &store.config().budget,
-            unreflected,
-        );
+        let verdict = to_plan_verdict(&eval.verdict, eval.custom_why.as_deref());
+        let budget_state = to_budget_state(&eval, &store.config().budget);
+        let rich_verdict = eval.verdict;
 
         let catalog = self.catalog();
         let bug_keys = if candidates.is_empty() {
@@ -1696,27 +1607,56 @@ impl Dispatcher {
         }
     }
 
-    /// While a budget wait holds and its deadline has not passed, persist the state and return a no-op report.
-    /// `None` when not waiting or the wait elapsed, so the caller runs a real tick.
+    /// While a budget wait holds and its deadline has not passed, re-check whether any provider
+    /// in the routing chain is now positively open (early reset or fallback available). If still
+    /// waiting, refresh the persisted budget snapshot and return a no-op report; `None` lets the
+    /// caller run a real tick and emit `dispatcher.resumed`.
     fn waiting_noop(&self, store: &TicketStore, reason: &str) -> Option<Value> {
         let prev = lock(&self.state).clone();
         if prev.mode != DispatcherMode::Waiting.as_str() {
             return None;
         }
         let until_ms = prev.wait_until.as_deref().and_then(millis_of)?;
-        if now_ms() >= until_ms {
+        let now = now_ms();
+        if now >= until_ms {
             return None;
         }
+        let (next_wait_until, next_budget) = if !prev.budget.verdict.is_empty() {
+            let running_records = self.sessions.live();
+            let stats = budget::BudgetStats::load(&self.vault_root);
+            let eval = self.sessions.evaluate_budget(
+                &running_records,
+                &[],
+                &stats,
+                &store.config().budget,
+                now,
+            );
+            if matches!(
+                eval.verdict,
+                budget::Verdict::Allow { max_launches, .. } if max_launches > 0
+            ) {
+                return None;
+            }
+            let wait_until = match &eval.verdict {
+                budget::Verdict::Wait { until_ms, .. } => {
+                    iso_of_millis(*until_ms).or(prev.wait_until)
+                }
+                _ => prev.wait_until,
+            };
+            (wait_until, to_budget_state(&eval, &store.config().budget))
+        } else {
+            (prev.wait_until, prev.budget)
+        };
         let state = DispatcherState {
             mode: DispatcherMode::Waiting.as_str().to_string(),
             paused: false,
-            wait_until: prev.wait_until.clone(),
+            wait_until: next_wait_until,
             last_tick_at: now_iso(),
             last_reason: reason.to_string(),
             slots: prev.slots.clone(),
             running: prev.running.clone(),
             last_plan: prev.last_plan.clone(),
-            budget: prev.budget,
+            budget: next_budget,
         };
         self.write_state(store, &state);
         let report = json!({
@@ -2727,7 +2667,18 @@ impl Dispatcher {
             EVENT_SESSION_ANSWERED => self.on_session_answered(data),
             EVENT_PR_MERGED => self.on_pr_merged(data),
             EVENT_TICKET_STATUS => self.on_ticket_status(data),
+            EVENT_RATE_LIMIT | EVENT_USAGE_QUOTAS_UPDATED => self.on_quota_updated(data),
             _ => {}
+        }
+    }
+
+    /// Re-evaluates a waiting dispatcher as soon as a live quota update arrives on the bus.
+    fn on_quota_updated(&self, data: &Value) {
+        if data[FIELD_APPLIED].as_bool() == Some(true) {
+            return;
+        }
+        if lock(&self.state).mode == DispatcherMode::Waiting.as_str() {
+            self.tick_local(TICK_REASON_QUOTA_UPDATED);
         }
     }
 

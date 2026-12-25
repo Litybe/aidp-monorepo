@@ -561,32 +561,13 @@ impl BudgetGuard for RateLimitGuard {
 
     fn allows(&self, template: &str) -> bool {
         use aidp_tickets::budget::{self, Verdict};
-        let snapshot = self.sessions.rate_limit().map(|info| {
-            let window = |w: &crate::sessions::RateLimitWindow| budget::Window {
-                utilization: w.utilization,
-                resets_at_s: w.resets_at,
-            };
-            budget::RateSnapshot {
-                status: info.status.clone(),
-                is_using_overage: info.is_using_overage,
-                five_hour: info.five_hour.as_ref().map(window),
-                seven_day: info.seven_day.as_ref().map(window),
-                observed_at_ms: info.observed_at,
-            }
-        });
         let config = aidp_tickets::config::load(&self.vault_root).budget;
         let stats = budget::BudgetStats::load(&self.vault_root);
         let mix = [template.to_string()];
-        let verdict = budget::verdict(
-            snapshot.as_ref(),
-            0,
-            0,
-            &mix,
-            &stats,
-            &config,
-            self.clock.now_ms(),
-        );
-        match verdict {
+        let eval = self
+            .sessions
+            .evaluate_budget(&[], &mix, &stats, &config, self.clock.now_ms());
+        match eval.verdict {
             Verdict::Allow { max_launches, .. } | Verdict::Conservative { max_launches, .. } => {
                 max_launches > 0
             }

@@ -19,10 +19,10 @@ pub use aidp_gateway_runs::{
 };
 pub use aidp_gateway_sessions::{
     aidp_bin, attachments, builtin_providers, changes, cost_routes, diff_parser, general_settings,
-    issue_cost, mcp_configurations, pixellab_usage, projects, provider_config_file, queue, routing,
-    run_costs, runs, session_activity, session_checkpoints, session_context, session_db,
-    session_images, session_machine, session_recost, session_resume, sessions, ticket_ceiling,
-    ticket_cost, usage, workflow_progress, workspace_resolver, worktrees,
+    issue_cost, mcp_configurations, multi_budget, pixellab_usage, projects, provider_config_file,
+    provider_quota_eval, queue, routing, run_costs, runs, session_activity, session_checkpoints,
+    session_context, session_db, session_images, session_machine, session_recost, session_resume,
+    sessions, ticket_ceiling, ticket_cost, usage, workflow_progress, workspace_resolver, worktrees,
 };
 
 pub mod art_assets;

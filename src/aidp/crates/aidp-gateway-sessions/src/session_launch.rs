@@ -714,6 +714,7 @@ impl SessionManager {
             role: route.role.clone(),
             tier: tier.map(str::to_string),
             launch_override: provider_override.map(str::to_string),
+            fallback_on_unavailable: screen.is_some_and(|spec| spec.autonomous),
             ..ResolveRequest::default()
         };
         let config = lock(&self.providers_config);
