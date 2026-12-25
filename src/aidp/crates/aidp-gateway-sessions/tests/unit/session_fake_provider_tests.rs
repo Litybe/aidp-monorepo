@@ -6,12 +6,14 @@ use crate::bus::Bus;
 use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_agents::{ProviderEntry, ProvidersConfig, RouteRequest};
+use aidp_agents::{AgentSpec, ProviderEntry, ProvidersConfig, RateWindowSignal, RouteRequest};
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
 use aidp_testkit::TempWorkspace;
+use aidp_tickets::budget::BudgetStats;
+use aidp_tickets::config::BudgetConfig;
 use serde_json::Value;
 
 const STREAM: &str = include_str!("../fixtures/fake_provider/stream.jsonl");
@@ -266,7 +268,7 @@ fn configured_tier_maps_to_the_configured_model() {
 
     let launch = tiered
         .manager
-        .resolve_launch_provider(Some(TIER), None, &RouteRequest::default(), None)
+        .resolve_launch_provider(Some(TIER), None, &RouteRequest::default(), None, false)
         .expect("tier resolves");
 
     assert_eq!(launch.provider.id(), FAKE_PROVIDER_ID);
@@ -290,11 +292,76 @@ fn launch_override_selects_the_provider() {
             Some(FAKE_PROVIDER_ID),
             &RouteRequest::default(),
             None,
+            false,
         )
         .expect("override resolves");
 
     assert_eq!(launch.provider.id(), FAKE_PROVIDER_ID);
     assert_eq!(launch.model.as_deref(), Some(CONFIGURED_MODEL));
+}
+
+const FALLBACK_PROVIDER_ID: &str = "fallback";
+const HOUR_MS: i64 = 3_600_000;
+
+/// The budget ceiling (90 %) is under the routing one (95 %): a provider between the two is held for
+/// the autonomous launches only, and a session that resumes stays on its provider.
+#[test]
+fn a_provider_held_by_the_budget_is_left_by_new_autonomous_launches_only() {
+    let mut config = tiered_config(Some(FAKE_PROVIDER_ID));
+    config
+        .entries
+        .insert(FALLBACK_PROVIDER_ID.to_string(), ProviderEntry::default());
+    config.routing.default = vec![
+        FAKE_PROVIDER_ID.to_string(),
+        FALLBACK_PROVIDER_ID.to_string(),
+    ];
+    let held = harness("session_provider_budget_hold", |manager| {
+        manager
+            .with_provider(FAKE_PROVIDER_ID, Arc::new(FakeProvider::new(fake_script())))
+            .with_provider(
+                FALLBACK_PROVIDER_ID,
+                Arc::new(FakeProvider::new(fake_script()).with_id(FALLBACK_PROVIDER_ID)),
+            )
+            .with_providers_config(config)
+    });
+    let now = crate::time::now_ms();
+    held.manager.note_provider_monthly_cap(
+        FAKE_PROVIDER_ID,
+        Some(RateWindowSignal {
+            name: "monthly".to_string(),
+            utilization: 0.92,
+            resets_at_ms: now + HOUR_MS,
+        }),
+    );
+    let provider_of = |autonomous: bool, resumes: bool| {
+        let spec = AgentSpec {
+            autonomous,
+            ..AgentSpec::default()
+        };
+        held.manager
+            .resolve_launch_provider(None, None, &RouteRequest::default(), Some(&spec), resumes)
+            .expect("a provider resolves")
+            .provider
+            .id()
+            .to_string()
+    };
+    assert_eq!(provider_of(true, false), FAKE_PROVIDER_ID);
+
+    let evaluation = held.manager.evaluate_budget(
+        &[],
+        &[],
+        &BudgetStats::default(),
+        &BudgetConfig::default(),
+        now,
+    );
+
+    assert_eq!(
+        evaluation.active_provider.as_deref(),
+        Some(FALLBACK_PROVIDER_ID)
+    );
+    assert_eq!(provider_of(true, false), FALLBACK_PROVIDER_ID);
+    assert_eq!(provider_of(true, true), FAKE_PROVIDER_ID);
+    assert_eq!(provider_of(false, false), FAKE_PROVIDER_ID);
 }
 
 const HOLD: Duration = Duration::from_secs(60);

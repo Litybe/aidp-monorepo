@@ -1,6 +1,7 @@
-import { QueryClient, useQuery } from '@tanstack/react-query'
-import { ApiError, apiGet, isUnreachable } from './http'
+import { QueryClient, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError, apiGet, apiPost, isUnreachable } from './http'
 import type { ProviderQuotas } from '../lib/quotas'
+import { showToast } from '../lib/toast'
 import type { DispatcherBudget, GatewayStatus, InboxEntry, Project, RateLimitSnapshot } from './types'
 
 /** Every query key of the app. Prefix keys (`budget`) invalidate all the queries they start. */
@@ -18,6 +19,7 @@ export const queryKeys = {
   sessions: ['sessions'] as const,
   queue: ['queue'] as const,
   usage: ['usage'] as const,
+  providerQuotas: ['usage', 'provider-quotas'] as const,
   prs: ['prs'] as const,
   automations: ['automations'] as const,
   runs: ['runs'] as const,
@@ -76,15 +78,17 @@ export function useLastRateLimit(enabled: boolean) {
 }
 
 const providerQuotasQuery = {
-  queryKey: ['usage', 'provider-quotas'] as const,
+  queryKey: queryKeys.providerQuotas,
   queryFn: ({ signal }: { signal: AbortSignal }) =>
     apiGet<ProviderQuotas>('/usage/provider-quotas', signal).catch((error: unknown): ProviderQuotas => {
       if (error instanceof ApiError && error.status === 404) return { providers: [], subscriptions: [] }
       throw error
     }),
-  // eslint-disable-next-line no-restricted-syntax -- the daemon has no quota SSE event
+  // eslint-disable-next-line no-restricted-syntax -- safety fallback when the dispatcher loop is paused or an older daemon does not emit usage.quotas_updated
   refetchInterval: 60_000,
 }
+
+const REFRESH_QUOTAS_MUTATION_KEY = ['usage', 'provider-quotas', 'refresh'] as const
 
 /** Provider quotas; an older daemon answers 404: no data. */
 export function useProviderQuotas() {
@@ -94,6 +98,29 @@ export function useProviderQuotas() {
 /** Per-subscription quotas aggregated by the daemon; same request as `useProviderQuotas`. */
 export function useSubscriptionQuotas() {
   return useQuery({ ...providerQuotasQuery, select: (data: ProviderQuotas) => data.subscriptions ?? [] })
+}
+
+/** Forces the daemon to bypass its 60 s quota cache, updates the cache and re-evaluates the dispatcher. */
+export function useRefreshQuotas() {
+  const queryClient = useQueryClient()
+  const inFlight = useIsMutating({ mutationKey: REFRESH_QUOTAS_MUTATION_KEY }) > 0
+  const mutation = useMutation({
+    mutationKey: REFRESH_QUOTAS_MUTATION_KEY,
+    retry: false,
+    mutationFn: () => apiPost<ProviderQuotas>('/usage/provider-quotas/refresh'),
+    onSuccess: (data) => {
+      if (data) queryClient.setQueryData(queryKeys.providerQuotas, data)
+      else void queryClient.invalidateQueries({ queryKey: queryKeys.providerQuotas })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.budget })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dispatcher })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.gatewayStatus })
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : String(error)
+      showToast(`Actualisation des quotas impossible : ${message}`)
+    },
+  })
+  return { ...mutation, isPending: mutation.isPending || inFlight }
 }
 
 /** Kinds that wait for a decision; a plain running session does not. */

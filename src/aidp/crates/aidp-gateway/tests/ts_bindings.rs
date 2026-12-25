@@ -61,6 +61,7 @@ use aidp_testkit::check_generated_ts;
 use aidp_tickets::config::NightConfig;
 use aidp_tickets::config::PerTicketBudget;
 use aidp_tickets::config::PixellabBudget;
+use aidp_tickets::dispatcher_state::ProviderBudgetState;
 use ts_rs::{Config, TS};
 
 fn check<T: TS + 'static>() {
@@ -111,6 +112,7 @@ fn ts_bindings_of_the_daemon_are_up_to_date() {
     check::<PrFile>();
     check::<PrFilesPage>();
     check::<Project>();
+    check::<ProviderBudgetState>();
     check::<ProviderEnvFromView>();
     check::<ProviderEnvView>();
     check::<ProviderRunner>();

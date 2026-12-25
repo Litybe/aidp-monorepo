@@ -538,6 +538,8 @@ impl Dispatcher {
         }
     }
 
+    /// The request of a stage session. One that resumes names no provider: it stays on the one its
+    /// parent ran on, which a fallback may have changed.
     fn start_request(
         &self,
         job: &SessionJob,
@@ -566,7 +568,7 @@ impl Dispatcher {
             denied_shell_commands: view.request.denied_shell_commands.clone(),
             denied_mcp_tools: view.request.denied_mcp_tools.clone(),
             rag_project: crate::rag_mcp::project_of(&self.pipe.settings, &view.request.project_id),
-            provider: Some(provider.to_string()),
+            provider: resume_from.is_none().then(|| provider.to_string()),
             route_role: Some(job.stage.agent.as_str().to_string()),
             route_stage: Some(job.stage.name.clone()),
             origin: Some(Origin {
@@ -617,14 +619,26 @@ impl Dispatcher {
                 .cloned()
                 .or_else(|| view.request.provider.clone()),
             tier: Some(stage.model.as_str().to_string()),
+            fallback_on_unavailable: false,
         };
         Ok(resolve_provider(&request, &self.deps.sessions.providers_config())?.provider)
     }
 
-    /// The provider handed to an external host: the stage's own, or the matrix's pick for `auto`.
+    /// The provider handed to an external host: the stage's own, or the matrix's pick for `auto`
+    /// and for an autonomous stage whose pinned provider is unavailable or held by the budget.
     fn external_provider(&self, job: &SessionJob, view: &NativeRunView) -> anyhow::Result<String> {
         let provider = self.provider_for(&job.stage, view)?;
-        if provider != AUTO_PROVIDER {
+        let sessions = &self.deps.sessions;
+        let pinned = provider != AUTO_PROVIDER;
+        let blocked = || {
+            aidp_agents::routing::unavailable_reason(
+                &sessions.providers_config(),
+                &sessions.launch_signals(true),
+                &provider,
+            )
+            .is_some()
+        };
+        if pinned && !(view.autonomous && blocked()) {
             return Ok(provider);
         }
         let request = RouteRequest {
@@ -636,10 +650,9 @@ impl Dispatcher {
             prompt_chars: job.prompt.chars().count(),
             text: job.prompt.clone(),
         };
-        Ok(self
-            .deps
-            .sessions
-            .route(&request, Some(&view.run_id))
+        let pinned = pinned.then_some(provider.as_str());
+        Ok(sessions
+            .route(&request, Some(&view.run_id), view.autonomous, pinned)
             .chosen)
     }
 

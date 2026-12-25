@@ -164,7 +164,8 @@ fn a_missing_cli_fails_at_start() {
 #[test]
 fn antigravity_quota_failures_are_recognised() {
     let provider = provider();
-    assert!(!provider.on_subscription());
+    assert!(provider.on_subscription());
+    assert!(provider.own_subscription());
     for text in [
         "[API Error: 429 RESOURCE_EXHAUSTED]",
         "You exceeded your current quota",

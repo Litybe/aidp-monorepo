@@ -60,6 +60,76 @@ fn claude_is_blocked_by_the_subscription_window() {
     assert!(!guard.allows(LAUNCH_TEMPLATE));
 }
 
+#[test]
+fn rate_limit_guard_allows_when_fallback_provider_has_headroom() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let now = crate::time::now_ms();
+    let config = aidp_agents::ProvidersConfig::from_config_json(&json!({
+        "providers": {
+            "default": "auto",
+            "hermes-claude": { "runner": "hermes", "args": ["--provider", "anthropic"] },
+            "hermes-agy": { "runner": "hermes", "args": ["--provider", "antigravity"] }
+        },
+        "routing": { "default": ["hermes-claude", "hermes-agy"] }
+    }))
+    .expect("multi-provider config");
+    let sessions = SessionManager::load_with_runner(
+        state,
+        Arc::new(crate::bus::Bus::new()),
+        Arc::new(crate::projects::Projects::load(state)),
+        Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
+    )
+    .with_providers_config(config);
+    sessions.note_provider_rate_limit(
+        "hermes-claude",
+        &crate::sessions::RateLimitInfo {
+            status: REJECTED_RATE_STATUS.to_string(),
+            is_using_overage: false,
+            five_hour: Some(crate::sessions::RateLimitWindow {
+                utilization: 0.98,
+                resets_at: now / 1000 + 3600,
+            }),
+            seven_day: None,
+            observed_at: now,
+        },
+    );
+    sessions.note_provider_rate_limit(
+        "hermes-agy",
+        &crate::sessions::RateLimitInfo {
+            status: "ok".to_string(),
+            is_using_overage: false,
+            five_hour: Some(crate::sessions::RateLimitWindow {
+                utilization: 0.40,
+                resets_at: now / 1000 + 3600,
+            }),
+            seven_day: None,
+            observed_at: now,
+        },
+    );
+    let guard = RateLimitGuard::new(
+        sessions.clone(),
+        state.join(VAULT_DIRECTORY),
+        Arc::new(SystemClock),
+    );
+    assert!(guard.allows(LAUNCH_TEMPLATE));
+
+    sessions.note_provider_rate_limit(
+        "hermes-agy",
+        &crate::sessions::RateLimitInfo {
+            status: REJECTED_RATE_STATUS.to_string(),
+            is_using_overage: false,
+            five_hour: Some(crate::sessions::RateLimitWindow {
+                utilization: 0.96,
+                resets_at: now / 1000 + 3600,
+            }),
+            seven_day: None,
+            observed_at: now,
+        },
+    );
+    assert!(!guard.allows(LAUNCH_TEMPLATE));
+}
+
 const LAUNCH_KEY: &str = "LOC-7";
 const LAUNCH_STEP: &str = "dev";
 const LAUNCH_TEMPLATE: &str = "dev";

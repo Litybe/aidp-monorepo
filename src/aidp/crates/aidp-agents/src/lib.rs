@@ -62,5 +62,7 @@ pub use models::voice_support::{VoiceSetupReport, VoiceSupport};
 pub use output_text::output_text;
 pub use provider::AgentProvider;
 pub use resolve::{resolve_provider, Resolved};
-pub use routing::{has_quota_marker, resolve_routed, resolve_screened, route, route_screened};
+pub use routing::{
+    has_quota_marker, resolve_routed, resolve_screened, route, route_pinned, route_screened,
+};
 pub use tier::{canonical_models, canonical_tier, claude_alias};

@@ -22,6 +22,7 @@ use crate::models::constants::hermes_launch::{
 };
 use crate::models::constants::hermes_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::hermes_quota::QUOTA_MARKERS;
+use crate::models::constants::hermes_usage::{ANTHROPIC_PROVIDER, SUBSCRIPTION_PROVIDERS};
 use crate::models::enums::HermesTransport;
 pub use crate::models::HermesProvider;
 
@@ -109,6 +110,20 @@ impl AgentProvider for HermesProvider {
         reported: Option<f64>,
     ) -> Option<f64> {
         reported.or_else(|| aidp_agents::priced_by_entry(&self.entry, model, usage))
+    }
+
+    fn on_subscription(&self) -> bool {
+        crate::hermes_usage::provider_flag(&self.entry.args).is_some_and(|provider| {
+            SUBSCRIPTION_PROVIDERS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(provider))
+        })
+    }
+
+    fn own_subscription(&self) -> bool {
+        self.on_subscription()
+            && crate::hermes_usage::provider_flag(&self.entry.args)
+                .is_some_and(|provider| !provider.eq_ignore_ascii_case(ANTHROPIC_PROVIDER))
     }
 
     fn quota_markers(&self) -> &'static [&'static str] {

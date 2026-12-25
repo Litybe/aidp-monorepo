@@ -69,6 +69,7 @@ impl SessionManager {
             req.provider.as_deref().filter(|p| !p.is_empty()),
             &route_request,
             Some(&screening_spec),
+            resuming.is_some() || req.resume_from.is_some(),
         )?;
         if !images.is_empty() && !provider.capabilities().images {
             bail!(crate::models::constants::launch_policy::IMAGES_UNSUPPORTED);
@@ -692,14 +693,15 @@ impl SessionManager {
         Ok(Some(session_id))
     }
 
-    /// The provider, concrete model and, for `auto`, the matrix decision of a launch with model
-    /// tier `tier`. The decision is only taken here; the launch logs it once it really starts.
+    /// The provider, concrete model and matrix decision, if any, of a launch with model tier `tier`;
+    /// the launch logs the decision once it starts. One that `resumes` a session keeps its provider.
     pub(super) fn resolve_launch_provider(
         &self,
         tier: Option<&str>,
         provider_override: Option<&str>,
         route: &RouteRequest,
         screen: Option<&AgentSpec>,
+        resumes: bool,
     ) -> anyhow::Result<LaunchProvider> {
         if let Some(error) = lock(&self.providers_error).as_deref() {
             if !provider_override.is_some_and(|id| BUILTIN_PROVIDERS.contains(&id)) {
@@ -714,10 +716,11 @@ impl SessionManager {
             role: route.role.clone(),
             tier: tier.map(str::to_string),
             launch_override: provider_override.map(str::to_string),
+            fallback_on_unavailable: !resumes && screen.is_some_and(|spec| spec.autonomous),
             ..ResolveRequest::default()
         };
         let config = lock(&self.providers_config);
-        let signals = self.routing_signals();
+        let signals = self.launch_signals(screen.is_some_and(|spec| spec.autonomous));
         let refuses = |id: &str| {
             let spec = screen?;
             let provider = lock(&self.providers).get(id).cloned()?;

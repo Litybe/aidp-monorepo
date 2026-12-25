@@ -93,6 +93,14 @@ impl AgentProvider for AntigravityProvider {
         }
     }
 
+    fn on_subscription(&self) -> bool {
+        true
+    }
+
+    fn own_subscription(&self) -> bool {
+        true
+    }
+
     fn quota_markers(&self) -> &'static [&'static str] {
         QUOTA_MARKERS
     }

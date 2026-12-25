@@ -7,6 +7,13 @@ pub(super) const QUERY_FROM: &str = "from";
 pub(super) const QUERY_TO: &str = "to";
 pub(super) const QUERY_GROUP_BY: &str = "groupBy";
 
+fn load_providers_config() -> Result<aidp_agents::ProvidersConfig, String> {
+    match aidp_util::paths::home_dir() {
+        Some(home) => aidp_agents::ProvidersConfig::load(&home).map_err(|error| error.to_string()),
+        None => Ok(aidp_agents::ProvidersConfig::default()),
+    }
+}
+
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
         app,
@@ -58,14 +65,25 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Reply::Json(STATUS_OK, json!(report))
         }
         (Method::Get, ["usage", "provider-quotas"]) => {
-            let config = match aidp_util::paths::home_dir() {
-                Some(home) => match aidp_agents::ProvidersConfig::load(&home) {
-                    Ok(config) => config,
-                    Err(error) => return Ok(err(STATUS_INTERNAL, error)),
-                },
-                None => Default::default(),
+            let config = match load_providers_config() {
+                Ok(config) => config,
+                Err(error) => return Ok(err(STATUS_INTERNAL, error)),
             };
             let providers = crate::provider_quotas::provider_quotas(&config);
+            let subscriptions = crate::subscription_quotas::subscription_quotas(&providers);
+            Reply::Json(
+                STATUS_OK,
+                json!({ "providers": providers, "subscriptions": subscriptions }),
+            )
+        }
+        (Method::Post, ["usage", "provider-quotas", "refresh"]) => {
+            let config = match load_providers_config() {
+                Ok(config) => config,
+                Err(error) => return Ok(err(STATUS_INTERNAL, error)),
+            };
+            let providers = crate::provider_quotas::refresh_provider_quotas(&config);
+            app.dispatcher
+                .apply_provider_quotas(&config, &providers, true);
             let subscriptions = crate::subscription_quotas::subscription_quotas(&providers);
             Reply::Json(
                 STATUS_OK,

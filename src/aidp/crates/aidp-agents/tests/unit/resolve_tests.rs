@@ -24,6 +24,7 @@ fn request(stage: Option<&str>, settings: Option<&str>, launch: Option<&str>) ->
         template_role_providers: template,
         launch_override: launch.map(str::to_string),
         tier: None,
+        fallback_on_unavailable: false,
     }
 }
 

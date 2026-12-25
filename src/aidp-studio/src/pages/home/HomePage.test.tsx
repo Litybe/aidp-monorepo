@@ -76,4 +76,18 @@ describe('HomePage', () => {
     expect(screen.getAllByRole('button', { name: 'Merger' })).toHaveLength(HOME_INBOX_MAX)
     expect(screen.getByText('Aucun flow actif.')).toBeInTheDocument()
   })
+
+  it('refreshes quotas from the Quotas section header', async () => {
+    const calls = mockApi({
+      'GET /tickets': { body: [] },
+      'GET /inbox': { body: [] },
+      'POST /usage/provider-quotas/refresh': { body: { providers: [], subscriptions: [] } },
+    })
+    renderPage(HomePage)
+    const quotas = await screen.findByRole('region', { name: 'Quotas' })
+    fireEvent.click(within(quotas).getByRole('button', { name: 'Actualiser les quotas' }))
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === 'POST' && call.path === '/usage/provider-quotas/refresh')).toBe(true),
+    )
+  })
 })

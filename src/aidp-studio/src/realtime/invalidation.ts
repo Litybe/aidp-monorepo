@@ -52,6 +52,7 @@ export const INVALIDATION_RULES: readonly InvalidationRule[] = [
   { type: 'ticket.*', keys: ticketOf },
   { type: 'ticket.status', keys: flowOf },
   { type: 'gateway.rate_limit', keys: always(queryKeys.budget, queryKeys.gatewayStatus) },
+  { type: 'usage.quotas_updated', keys: always(queryKeys.providerQuotas, queryKeys.budget, queryKeys.dispatcher, queryKeys.gatewayStatus) },
   { type: 'dispatcher.*', keys: always(queryKeys.dispatcher, queryKeys.budget) },
   { type: 'session.*', keys: always(queryKeys.sessions, queryKeys.gatewayStatus) },
   { type: 'session.started', keys: always(queryKeys.inbox) },

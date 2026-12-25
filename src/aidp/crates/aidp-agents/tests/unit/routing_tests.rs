@@ -386,3 +386,86 @@ fn a_provider_that_refuses_the_launch_is_skipped_with_its_reason() {
     .unwrap();
     assert_eq!(resolved.provider, "gemini");
 }
+
+/// An autonomous pinned launch falls back to the chain when its pinned provider is saturated,
+/// remapping the tier to the fallback provider's model; an interactive launch stays pinned.
+#[test]
+fn pinned_provider_falls_back_only_when_opted_in_and_unavailable() {
+    let mut saturated = signals();
+    saturated.windows.insert(
+        "claude".to_string(),
+        vec![crate::RateWindowSignal {
+            name: "five_hour".to_string(),
+            utilization: 0.96,
+            resets_at_ms: NOW_MS + 60_000,
+        }],
+    );
+    let pinned_autonomous = ResolveRequest {
+        stage_provider: Some("claude".to_string()),
+        tier: Some("haiku".to_string()),
+        fallback_on_unavailable: true,
+        ..ResolveRequest::default()
+    };
+    let (resolved, decision) = resolve_screened(
+        &pinned_autonomous,
+        &request("executor", None),
+        &config(),
+        &saturated,
+        &|_| None,
+    )
+    .unwrap();
+    assert_eq!(resolved.provider, "gemini");
+    let decision = decision.expect("fallback decision");
+    assert_eq!(decision.chosen, "gemini");
+    assert!(!decision.none_available);
+    assert_eq!(decision.skipped()[0].provider, "claude");
+
+    let (healthy, healthy_decision) = resolve_screened(
+        &pinned_autonomous,
+        &request("executor", None),
+        &config(),
+        &signals(),
+        &|_| None,
+    )
+    .unwrap();
+    assert_eq!(healthy.provider, "claude");
+    assert!(healthy_decision.is_none());
+
+    let (refused, refused_decision) = resolve_screened(
+        &pinned_autonomous,
+        &request("executor", None),
+        &config(),
+        &signals(),
+        &|id| (id == "claude").then(|| "refuses the launch".to_string()),
+    )
+    .unwrap();
+    assert_eq!(refused.provider, "claude");
+    assert!(refused_decision.is_none());
+
+    let mut held = signals();
+    held.budget_holds.insert("claude".to_string(), NOW_MS + 1);
+    let (moved, _) = resolve_screened(
+        &pinned_autonomous,
+        &request("executor", None),
+        &config(),
+        &held,
+        &|_| None,
+    )
+    .unwrap();
+    assert_eq!(moved.provider, "gemini");
+
+    let pinned_interactive = ResolveRequest {
+        fallback_on_unavailable: false,
+        ..pinned_autonomous
+    };
+    let (kept, interactive_decision) = resolve_screened(
+        &pinned_interactive,
+        &request("executor", None),
+        &config(),
+        &saturated,
+        &|_| None,
+    )
+    .unwrap();
+    assert_eq!(kept.provider, "claude");
+    assert!(interactive_decision.is_none());
+}

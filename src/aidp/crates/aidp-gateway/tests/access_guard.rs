@@ -487,3 +487,41 @@ fn lan_static_front_is_public_and_api_is_not() {
     assert_eq!(r.status(), 200, "own LAN origin {origin} on {ip}");
     d.handle.stop();
 }
+
+#[test]
+fn provider_quotas_refresh_enforces_cors_and_returns_report() {
+    let home_ws = TempWorkspace::new("ag-quotas-home");
+    let _env = aidp_testkit::EnvGuard::with(&[
+        ("HOME", Some(home_ws.path().to_str().unwrap())),
+        ("USERPROFILE", Some(home_ws.path().to_str().unwrap())),
+    ]);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let tauri_origin = "http://tauri.localhost";
+    let config = HttpConfig {
+        state_dir: state_dir("ag-quotas-refresh"),
+        vault_root: PathBuf::new(),
+        hook_token: String::new(),
+        ui_token: String::new(),
+        read_only: false,
+        allowed_origins: vec![tauri_origin.to_string()],
+    };
+    let handle = serve_on(listener, config).expect("serve_on");
+    let url = format!("http://127.0.0.1:{port}/api/usage/provider-quotas/refresh");
+
+    let forbidden = send(ureq::post(&url).set("Origin", EVIL), "");
+    assert_eq!(forbidden.status(), 403);
+    assert_eq!(forbidden.header("Access-Control-Allow-Origin"), None);
+
+    let allowed = send(ureq::post(&url).set("Origin", tauri_origin), "");
+    assert_eq!(allowed.status(), 200);
+    assert_eq!(
+        allowed.header("Access-Control-Allow-Origin"),
+        Some(tauri_origin)
+    );
+    let body: Value = allowed.into_json().expect("json body");
+    assert!(body["providers"].is_array(), "{body}");
+    assert!(body["subscriptions"].is_array(), "{body}");
+
+    handle.stop();
+}

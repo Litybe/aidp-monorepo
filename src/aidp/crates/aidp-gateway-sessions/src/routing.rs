@@ -119,11 +119,12 @@ pub fn signals(
         now_ms,
         windows,
         cooldowns: cooldowns.clone(),
+        ..ProviderSignals::default()
     }
 }
 
-/// The signals a process without the daemon reads: the persisted newest snapshot, which carries
-/// no provider and so counts for every provider of `subscription`, and the persisted cooldowns.
+/// The signals a process without the daemon reads: the persisted newest snapshot, which only the
+/// shared account feeds and so counts for no provider of `isolated`, and the persisted cooldowns.
 pub fn signals_from_state_dir(
     state_dir: &Path,
     subscription: &[String],
@@ -136,6 +137,7 @@ pub fn signals_from_state_dir(
         .flat_map(|info| {
             subscription
                 .iter()
+                .filter(|id| !isolated.contains(id))
                 .map(move |id| (id.clone(), info.clone()))
         })
         .collect();
