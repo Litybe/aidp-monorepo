@@ -409,6 +409,19 @@ describe('SessionPage', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Arrêter' }))
       await waitFor(() => expect(calls.some((call) => call.path === '/sessions/s1/interrupt')).toBe(true))
     })
+
+    it('opens a pending clarify in a mobile bottom sheet that lowers to a docked bar', async () => {
+      phone()
+      const pendingQuestion = {
+        toolUseId: 'c1',
+        questions: [{ question: 'Quel rendu ?', options: [{ label: 'Halo 2D (Recommended)' }, { label: 'URP 2D' }] }],
+      }
+      open(session({ pendingQuestion }))
+      const sheet = await screen.findByRole('dialog', { name: 'Question de l’agent' })
+      fireEvent.click(sheet.querySelector('button[aria-label="Rabaisser la question"]') as HTMLElement)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByRole('button', { name: /Question en attente/ })).toBeInTheDocument()
+    })
   })
 
   it('answers a tool permission prompt', async () => {
