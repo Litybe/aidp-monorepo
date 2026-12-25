@@ -65,7 +65,7 @@ const art = {
 const render9 = () => renderPage(IssuePage, { pattern: '/issue/$key', url: '/issue/GH-9' })
 
 describe('merge overview', () => {
-  it('shows the final image from the head of the PR, then the criteria with their result', async () => {
+  it('shows the criteria with their result and tests, then the final image and the files of the PR', async () => {
     mockApi(art)
     render9()
     const overview = await screen.findByTestId('merge-overview')
@@ -84,9 +84,17 @@ describe('merge overview', () => {
     expect(row('CA-1')).toHaveTextContent('réussi')
     expect(row('CA-2')).toHaveTextContent('réussi')
     expect(row('CA-3')).toHaveTextContent('réussi')
-    expect(row('CA-3')).toHaveTextContent('ppu = 16')
+    const tests = within(table).getByRole('list', { name: 'Tests de CA-3' })
+    expect(tests).toHaveTextContent('issue-9-ca3')
+    expect(tests).toHaveTextContent('ppu = 16')
+    expect(tests).toHaveTextContent('réussi')
     expect(row('CA-4')).toHaveTextContent('non vérifié')
     expect(row('CA-4')).not.toHaveTextContent('réussi')
+    expect(within(overview).getAllByRole('heading', { level: 2 }).map((title) => title.firstChild?.textContent)).toEqual([
+      "Critères d'acceptation",
+      'Résultat final',
+      'Fichiers modifiés',
+    ])
   })
 
   it('shows the code of the PR for a code ticket: counts, small diff open, big one folded and loaded on demand', async () => {
