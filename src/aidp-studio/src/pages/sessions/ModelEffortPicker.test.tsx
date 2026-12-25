@@ -75,12 +75,86 @@ describe('ModelEffortPicker', () => {
     expect(onChangeEffort).toHaveBeenCalledWith('ultra')
   })
 
-  it('locks the slider in ultra and goes back to a level when it is switched off', () => {
-    const { trigger, onChangeEffort } = setup(flat, ['low', 'high', 'ultra'], 'ultra')
-    fireEvent.click(trigger)
-    expect(screen.getByRole('slider', { name: 'Effort' })).toBeDisabled()
+  it('keeps the slider unlocked on the remembered level in ultra and exits ultra when picking a notch', () => {
+    const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    const onChangeEffort = vi.fn()
+    const { rerender } = render(
+      <ModelEffortPicker
+        choices={[{ id: 'sonnet', label: 'Sonnet', efforts: levels, defaultEffort: 'medium' }]}
+        modelId="sonnet"
+        efforts={levels}
+        effort="low"
+        onChangeModel={vi.fn()}
+        onChangeEffort={onChangeEffort}
+        onRefresh={vi.fn()}
+        refreshing={false}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: "Changer de modèle et d'effort" }))
+    // Toggle Ultra ON from 'low'
     fireEvent.click(screen.getByRole('switch', { name: 'Mode ultra' }))
+    expect(onChangeEffort).toHaveBeenLastCalledWith('ultra')
+
+    rerender(
+      <ModelEffortPicker
+        choices={[{ id: 'sonnet', label: 'Sonnet', efforts: levels, defaultEffort: 'medium' }]}
+        modelId="sonnet"
+        efforts={levels}
+        effort="ultra"
+        onChangeModel={vi.fn()}
+        onChangeEffort={onChangeEffort}
+        onRefresh={vi.fn()}
+        refreshing={false}
+      />,
+    )
+    const slider = screen.getByRole('slider', { name: 'Effort' })
+    expect(slider).not.toBeDisabled()
+    expect(slider).toHaveValue('2')
+    expect(slider).toHaveAttribute('data-ultra', 'true')
+    expect(slider).toHaveAttribute('aria-valuetext', 'ultra')
+
+    // Switching Ultra OFF restores 'low' (beforeUltra)
+    fireEvent.click(screen.getByRole('switch', { name: 'Mode ultra' }))
+    expect(onChangeEffort).toHaveBeenLastCalledWith('low')
+
+    // Clicking a notch directly while in Ultra leaves Ultra and commits that level
+    fireEvent.click(screen.getByRole('button', { name: 'xhigh' }))
+    expect(onChangeEffort).toHaveBeenLastCalledWith('xhigh')
+
+    // Dragging a notch from Ultra commits only on release
+    onChangeEffort.mockClear()
+    fireEvent.change(slider, { target: { value: '4' } })
+    expect(onChangeEffort).not.toHaveBeenCalled()
+    fireEvent.pointerUp(slider)
     expect(onChangeEffort).toHaveBeenCalledWith('high')
+  })
+
+  it('renders short clickable tick labels with full names and handles a single effort level', () => {
+    const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+    const { trigger, onChangeEffort } = setup(flat, levels, 'low')
+    fireEvent.click(trigger)
+    expect(screen.getByText('min')).toBeInTheDocument()
+    expect(screen.getByText('med')).toBeInTheDocument()
+    expect(screen.getByText('xh')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'medium' }))
+    expect(onChangeEffort).toHaveBeenCalledWith('medium')
+
+    const onSingle = vi.fn()
+    render(
+      <ModelEffortPicker
+        choices={[{ id: 'one', label: 'One', efforts: ['high'] }]}
+        modelId="one"
+        efforts={['high']}
+        effort="high"
+        onChangeModel={vi.fn()}
+        onChangeEffort={onSingle}
+        onRefresh={vi.fn()}
+        refreshing={false}
+      />,
+    )
+    const triggers = screen.getAllByRole('button', { name: "Changer de modèle et d'effort" })
+    fireEvent.click(triggers[1]!)
+    expect(screen.getAllByRole('slider', { name: 'Effort' }).at(-1)).toHaveAttribute('max', '0')
   })
 
   it('refreshes the models, even with an empty list', () => {

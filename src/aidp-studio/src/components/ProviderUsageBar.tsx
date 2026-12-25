@@ -3,6 +3,7 @@ import { useDispatcherBudget, useLastRateLimit, useSubscriptionQuotas } from '..
 import type { DispatcherBudget } from '../api/types'
 import { computeGauge, gaugeInputs, gaugeLevel, resetLabel, RESET_PASSED, type GaugeInput } from '../lib/gauge'
 import { QuotaBar, quotaTextClass } from './QuotaBar'
+import { RefreshQuotasButton } from './RefreshQuotasButton'
 import type { SubscriptionQuota } from '../api/generated/SubscriptionQuota'
 import type { SubscriptionWindow } from '../api/generated/SubscriptionWindow'
 import { resetIn } from '../lib/quotas'
@@ -64,6 +65,7 @@ export const ProviderUsageBar = memo(function ProviderUsageBar() {
   const quotas = useSubscriptionQuotas()
   const nowMs = useTicker((now) => now)
   const providers = (quotas.data ?? []).filter((quota) => quota.subscription !== 'claude')
+  const activeFallback = budget.data?.verdict.fallbackFrom && budget.data.verdict.activeProvider ? budget.data.verdict.activeProvider : null
 
   return (
     <aside
@@ -81,6 +83,17 @@ export const ProviderUsageBar = memo(function ProviderUsageBar() {
           <SubscriptionItem quota={quota} nowMs={nowMs} />
         </span>
       ))}
+      <span className="ml-auto inline-flex shrink-0 items-center gap-2">
+        {activeFallback ? (
+          <span
+            className="font-mono text-[0.6875rem] text-accent"
+            title={`Dispatcher basculé sur ${activeFallback}`}
+          >
+            → {activeFallback}
+          </span>
+        ) : null}
+        <RefreshQuotasButton mode="icon" size="sm" />
+      </span>
     </aside>
   )
 })

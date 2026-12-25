@@ -26,12 +26,14 @@ interface PopoverProps {
   panelClass?: string
   /** On a phone the panel is a bottom sheet. */
   sheet?: boolean
+  /** Optional action shown in the panel or bottom-sheet header beside `panelLabel`. */
+  headerAction?: ReactNode
   disabled?: boolean | undefined
   children: (close: () => void) => ReactNode
 }
 
 /** A trigger and its anchored panel: a press outside or Escape closes it, focus goes back to the trigger. */
-export function Popover({ label, panelLabel = label, title, trigger, className = POPOVER_TRIGGER, role = 'dialog', side = 'bottom', align = 'left', panelClass = 'w-72 p-1.5', sheet = false, disabled = false, children }: PopoverProps) {
+export function Popover({ label, panelLabel = label, title, trigger, className = POPOVER_TRIGGER, role = 'dialog', side = 'bottom', align = 'left', panelClass = 'w-72 p-1.5', sheet = false, headerAction, disabled = false, children }: PopoverProps) {
   const [open, setOpen] = useState(false)
   const asSheet = useIsMobile() && sheet
   const close = () => setOpen(false)
@@ -43,11 +45,17 @@ export function Popover({ label, panelLabel = label, title, trigger, className =
         </PopoverPrimitive.Trigger>
       </div>
       {open && asSheet ? (
-        <BottomSheet title={panelLabel} onClose={close}>
+        <BottomSheet title={panelLabel} headerAction={headerAction} onClose={close}>
           {children(close)}
         </BottomSheet>
       ) : (
         <Panel role={role} label={panelLabel} side={side} align={align === 'right' ? 'end' : 'start'} className={panelClass}>
+          {headerAction ? (
+            <div className="mb-1 flex items-center justify-between gap-2 border-b border-line px-1 pb-1">
+              <span className="text-xs font-semibold text-ink">{panelLabel}</span>
+              {headerAction}
+            </div>
+          ) : null}
           {children(close)}
         </Panel>
       )}

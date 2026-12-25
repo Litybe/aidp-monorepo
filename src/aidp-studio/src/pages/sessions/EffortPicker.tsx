@@ -1,71 +1,171 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button } from '../../components/ui/Button'
 import { Switch } from '../../components/ui/Switch'
 
 const ULTRA = 'ultra'
 
-/** The efforts as a slider, weakest on the left, and `ultra` as a switch of its own when the model has it. */
+const SHORT_LABEL: Record<string, string> = {
+  none: 'none',
+  minimal: 'min',
+  low: 'low',
+  medium: 'med',
+  high: 'high',
+  xhigh: 'xh',
+  max: 'max',
+}
+
+function labelPosition(index: number, count: number): { left: string; align: string } {
+  if (count <= 1) return { left: '50%', align: '-translate-x-1/2' }
+  if (index === 0) return { left: '0%', align: 'translate-x-0' }
+  if (index === count - 1) return { left: '100%', align: '-translate-x-full' }
+  return { left: `calc(7px + (100% - 14px) * ${index / (count - 1)})`, align: '-translate-x-1/2' }
+}
+
+/** The efforts as a notched clickable slider, weakest on the left, and `ultra` as an unlocked switch when the model has it. */
 export function EffortPicker({ efforts, effort, defaultEffort, onChange }: { efforts: readonly string[]; effort: string; defaultEffort: string | null | undefined; onChange: (level: string) => void }) {
   const levels = efforts.filter((level) => level !== ULTRA)
   const ultra = effort === ULTRA
   const [beforeUltra, setBeforeUltra] = useState('')
   const [draft, setDraft] = useState<{ from: string; level: string } | null>(null)
-  // A change relaunches a live session, so a level goes out once chosen, not at each step of the drag.
+  // A change relaunches a live session, so a drag commits once confirmed, not on every step.
   const pending = useRef<string | null>(null)
-  const fallback = [beforeUltra, defaultEffort].find((level) => level && levels.includes(level)) ?? levels.at(-1) ?? ''
-  const shown = draft?.from === effort ? draft.level : ultra ? (levels.at(-1) ?? '') : levels.includes(effort) ? effort : fallback
+  const remembered =
+    [beforeUltra, defaultEffort].find((level): level is string => Boolean(level && levels.includes(level))) ??
+    levels.at(-1) ??
+    ''
+  const isDraft = draft?.from === effort
+  const shown = isDraft ? draft.level : ultra ? remembered : levels.includes(effort) ? effort : remembered
+  const ultraVisual = ultra && !isDraft
+  const idx = Math.max(0, levels.indexOf(shown))
+  const maxIdx = Math.max(1, levels.length - 1)
+  const fillPercent = levels.length <= 1 ? 100 : (idx / maxIdx) * 100
+
   const commit = () => {
     const level = pending.current
     pending.current = null
-    if (level !== null && level !== effort) onChange(level)
+    if (level !== null) {
+      setDraft(null)
+      setBeforeUltra(level)
+      if (level !== effort) onChange(level)
+    }
   }
   const lastCommit = useRef(commit)
   useEffect(() => {
     lastCommit.current = commit
   })
   useEffect(() => () => lastCommit.current(), [])
+
+  const pickLevel = (level: string) => {
+    pending.current = null
+    setDraft(null)
+    setBeforeUltra(level)
+    if (level !== effort) onChange(level)
+  }
+
   return (
     <>
-      <div className="flex items-center justify-between px-1 pb-1 text-[10px] text-ink-faint uppercase">
+      <div className="flex items-center justify-between gap-2 px-1 pb-1 text-[10px] text-ink-faint uppercase">
         Effort
-        <span className="text-xs font-medium text-ink normal-case">{ultra ? ULTRA : shown}</span>
+        <span className={`inline-flex items-center gap-1.5 text-xs font-medium normal-case ${ultraVisual ? 'text-accent' : 'text-ink'}`}>
+          {ultraVisual ? (
+            <>
+              {ULTRA}
+              {shown ? <span className="text-[10.5px] font-normal text-ink-faint">· base {shown}</span> : null}
+            </>
+          ) : (
+            shown
+          )}
+        </span>
       </div>
       {levels.length > 0 ? (
-        <div className={`px-1 ${ultra ? 'opacity-40' : ''}`}>
-          <input
-            type="range"
-            aria-label="Effort"
-            aria-valuetext={shown}
-            className="block w-full accent-accent pointer-coarse:h-11"
-            min={0}
-            max={levels.length - 1}
-            step={1}
-            value={levels.indexOf(shown)}
-            disabled={ultra}
-            onChange={(event) => {
-              const level = levels[Number(event.target.value)] ?? shown
-              pending.current = level
-              setDraft({ from: effort, level })
-            }}
-            onPointerUp={commit}
-            onBlur={commit}
-          />
-          <div aria-hidden="true" className="flex justify-between text-[10px] text-ink-faint">
-            <span>{levels[0]}</span>
-            <span>{levels.at(-1)}</span>
+        <div className="px-1">
+          <div className="relative flex h-7 items-center pointer-coarse:h-11">
+            <div aria-hidden="true" className="pointer-events-none absolute right-[7px] left-[7px] top-1/2 h-1 -translate-y-1/2">
+              <div className="absolute inset-0 rounded-full bg-raised shadow-[inset_0_0_0_1px_var(--color-line)]" />
+              <div
+                className={`absolute top-0 bottom-0 left-0 rounded-full bg-accent transition-[width,opacity] duration-100 ${ultraVisual ? 'opacity-40' : ''}`}
+                style={{ width: `${fillPercent}%` }}
+              />
+            </div>
+            <div aria-hidden="true" className="pointer-events-none absolute right-[7px] left-[7px] top-1/2 h-0">
+              {levels.map((level, index) => {
+                const pos = levels.length <= 1 ? 50 : (index / maxIdx) * 100
+                const isCurrent = index === idx
+                const isPassed = index < idx
+                const tone = isPassed ? (ultraVisual ? 'bg-accent/45' : 'bg-accent') : 'bg-line-strong'
+                return (
+                  <span
+                    key={level}
+                    className={`absolute top-0 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full shadow-[0_0_0_1.5px_var(--color-card)] transition-colors duration-100 ${tone} ${isCurrent ? 'opacity-0' : ''}`}
+                    style={{ left: `${pos}%` }}
+                  />
+                )
+              })}
+            </div>
+            <input
+              type="range"
+              aria-label="Effort"
+              aria-valuetext={ultraVisual ? ULTRA : shown}
+              data-ultra={ultraVisual ? 'true' : undefined}
+              className="ep-range relative z-10 m-0 block h-7 w-full pointer-coarse:h-11"
+              min={0}
+              max={levels.length - 1}
+              step={1}
+              value={idx}
+              onChange={(event) => {
+                const level = levels[Number(event.target.value)] ?? shown
+                pending.current = level
+                setDraft({ from: effort, level })
+              }}
+              onPointerUp={commit}
+              onBlur={commit}
+            />
+          </div>
+          <div className="relative mt-0.5 h-5 pointer-coarse:h-11">
+            {levels.map((level, index) => {
+              const { left, align } = labelPosition(index, levels.length)
+              const active = index === idx
+              const textTone = active ? (ultraVisual ? 'font-medium text-ink-muted' : 'font-semibold text-ink') : 'text-ink-faint'
+              return (
+                <Button
+                  key={level}
+                  variant="bare"
+                  aria-label={level}
+                  aria-pressed={!ultraVisual && active}
+                  title={level}
+                  style={{ left }}
+                  onMouseDown={() => {
+                    pending.current = null
+                  }}
+                  onClick={() => pickLevel(level)}
+                  className={`absolute top-0 rounded-xs px-0.5 py-0.5 text-[10px] leading-tight whitespace-nowrap transition-colors duration-120 hover:bg-raised hover:text-ink pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center ${align} ${textTone}`}
+                >
+                  {SHORT_LABEL[level] ?? level}
+                </Button>
+              )
+            })}
           </div>
         </div>
       ) : null}
       {efforts.includes(ULTRA) ? (
-        <div className="flex items-center justify-between pl-1 text-xs text-ink">
-          Ultra
+        <div className="flex items-center justify-between pt-1 pl-1 text-xs text-ink">
+          <span className="flex items-center gap-1.5">
+            <span>Ultra</span>
+            <span className="text-[10.5px] text-ink-faint">activable sur tout effort</span>
+          </span>
           <Switch
             label="Mode ultra"
             checked={ultra}
             disabled={ultra && levels.length === 0}
             onChange={(on) => {
               pending.current = null
-              setBeforeUltra(shown)
-              onChange(on ? ULTRA : fallback)
+              setDraft(null)
+              if (on) {
+                if (shown) setBeforeUltra(shown)
+                onChange(ULTRA)
+              } else {
+                onChange(remembered)
+              }
             }}
           />
         </div>

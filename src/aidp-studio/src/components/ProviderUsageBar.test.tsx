@@ -36,4 +36,46 @@ describe('ProviderUsageBar', () => {
     expect(await screen.findByText('55%')).toBeInTheDocument()
     expect(screen.queryByText('Free LLM')).toBeNull()
   })
+
+  it('shows the active fallback badge and triggers a forced quota refresh', async () => {
+    const calls = mockApi({
+      'GET /dispatcher/budget': {
+        body: {
+          verdict: {
+            verdict: 'allow',
+            why: 'bascule vers hermes-agy',
+            limit5h: 0.95,
+            limit7d: 0.95,
+            maxLaunches: 2,
+            activeProvider: 'hermes-agy',
+            fallbackFrom: 'hermes-claude',
+            providers: [],
+          },
+          live: {
+            fiveHour: { utilization: 0.96, resetsAt: '2099-01-01T12:00:00Z', level: 'critical' },
+            sevenDay: { utilization: 0.4, resetsAt: '2099-01-05T12:00:00Z', level: 'ok' },
+          },
+        },
+      },
+      'GET /usage/provider-quotas': { body: { providers: [], subscriptions: [] } },
+      'POST /usage/provider-quotas/refresh': {
+        body: {
+          providers: [],
+          subscriptions: [
+            {
+              subscription: 'antigravity',
+              fiveHour: { label: 'Pro', window: 'Gemini (5h)', usedPercent: 12, remainingFraction: 0.88, resetsAt: null, level: 'ok' },
+              weekly: null,
+              error: null,
+            },
+          ],
+        },
+      },
+    })
+    renderPage(ProviderUsageBar, { pattern: '/', url: '/' })
+    expect(await screen.findByText('→ hermes-agy')).toBeInTheDocument()
+    screen.getByRole('button', { name: 'Actualiser les quotas' }).click()
+    expect(await screen.findByText('12%')).toBeInTheDocument()
+    expect(calls.some((call) => call.method === 'POST' && call.path === '/usage/provider-quotas/refresh')).toBe(true)
+  })
 })

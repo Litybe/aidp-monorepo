@@ -58,7 +58,7 @@ export function ModelEffortPicker({ choices, modelId, fallbackLabel, efforts, ef
           {effort ? (
             <>
               <span aria-hidden className="text-ink-faint">·</span>
-              <span className="shrink-0">{effort}</span>
+              <span className={`shrink-0 ${effort === 'ultra' ? 'text-accent' : ''}`}>{effort}</span>
             </>
           ) : null}
           <Icon name="chevronDown" size={12} className="shrink-0" />
