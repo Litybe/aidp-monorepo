@@ -75,4 +75,34 @@ describe('local file link in a session page', () => {
     expect(openFile).toHaveBeenCalledWith('/work/out/notes.md')
     expect(open).not.toHaveBeenCalled()
   })
+  it.each([
+    ['inline code', 'Voir `W:\\wt\\out\\page.html`', 'W:\\wt\\out\\page.html'],
+    ['bare path, full stop left out', 'Page : W:/wt/out/page.html.', 'W:/wt/out/page.html'],
+    ['bare file:// address', 'file:///W:/wt/out/page.html#dark,pc', 'W:/wt/out/page.html#dark,pc'],
+    ['bold code', '**`docs/page.html`**', 'docs/page.html'],
+    ['bold link', '**[page](file:///W:/a%20b.html)**', 'W:/a b.html'],
+    ['folder with a space', '`C:\\Mes docs\\page.html`', 'C:\\Mes docs\\page.html'],
+    ['page alone', '`index.html`', 'index.html'],
+  ])('opens a page cited as %s in the browser tab', (_name, source, path) => {
+    const { open } = setup(source)
+    fireEvent.click(screen.getByTitle('Ouvrir dans le navigateur'))
+    expect(open).toHaveBeenCalledWith(path)
+  })
+  it.each([
+    ['css', '`W:/out/site.css`', 'W:/out/site.css'],
+    ['js', 'W:\\out\\app.js', 'W:\\out\\app.js'],
+    ['typescript with lines', '`src/lib/a.ts:42-50`', 'src/lib/a.ts'],
+    ['tsx', '`src/pages/App.tsx`', 'src/pages/App.tsx'],
+    ['php', '`W:/out/index.php`', 'W:/out/index.php'],
+  ])('opens a %s source in the side panel', (_name, source, path) => {
+    const { openFile } = setup(source)
+    fireEvent.click(screen.getByTitle("Ouvrir l'aperçu"))
+    expect(openFile).toHaveBeenCalledWith(path)
+  })
+  it.each(['`npm run build.js`', '`D:/bin/node.exe W:/a.js`', '`src/**/*.ts`', '`W:/…/a.html`', '`package.json`', '`e.target`', '`https://a.io/x.js`', '/api/x.json', 'W:/a.html.bak'])('leaves %s as text', (source) => {
+    const { openFile, open } = setup(source)
+    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    expect(openFile).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+  })
 })

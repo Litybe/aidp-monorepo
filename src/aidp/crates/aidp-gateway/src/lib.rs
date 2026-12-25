@@ -9,8 +9,8 @@
 //! `aidp gateway serve` runs the daemon; [`cli_api`] holds the one-shot HTTP client verbs.
 
 pub use aidp_gateway_base::{
-    bus, ids, observability, path_segments, paths, purge_paths, retention, routes, shutdown, store,
-    swr_cache, sync, threads, time, unity_lock,
+    bus, hermes_home, ids, observability, path_segments, paths, purge_paths, retention, routes,
+    shutdown, store, swr_cache, sync, threads, time, unity_lock,
 };
 pub use aidp_gateway_flows::{flows, prs};
 pub use aidp_gateway_runs::{
@@ -42,7 +42,6 @@ pub mod github_rate_limit;
 pub mod github_repos;
 pub mod health;
 pub mod hermes_cron;
-pub mod hermes_home;
 pub mod http;
 pub mod inbox;
 pub mod json_store;
