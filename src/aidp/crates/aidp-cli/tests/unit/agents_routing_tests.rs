@@ -9,6 +9,8 @@ const CONFIG: &str = include_str!("../fixtures/agent_routing/config.json");
 const NOW_MS: i64 = 5_000_000;
 const TIER: &str = "sonnet";
 const PERMISSION_MODE: &str = "acceptEdits";
+const GEMINI: &str = "gemini";
+const ANTHROPIC_CREDENTIALS: [&str; 2] = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
 
 fn config() -> ProvidersConfig {
     let json: serde_json::Value = serde_json::from_str(CONFIG).unwrap();
@@ -81,4 +83,22 @@ fn the_chosen_provider_becomes_a_delegated_launch() {
     )
     .unwrap();
     assert_eq!(spec.model.as_deref(), Some("auto:coding"));
+}
+
+/// The credentials of Claude never reach a delegated Gemini agent.
+#[test]
+fn a_delegated_gemini_launch_drops_the_anthropic_credentials() {
+    let _env = aidp_testkit::EnvGuard::with(&ANTHROPIC_CREDENTIALS.map(|name| (name, Some("set"))));
+    let (_, spec) = delegated_launch(
+        &config(),
+        GEMINI,
+        TIER,
+        PERMISSION_MODE,
+        None,
+        Path::new("."),
+    )
+    .unwrap();
+    for name in ANTHROPIC_CREDENTIALS {
+        assert!(spec.env_remove.iter().any(|removed| removed == name));
+    }
 }
