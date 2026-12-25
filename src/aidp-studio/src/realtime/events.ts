@@ -162,9 +162,14 @@ export class EventStream {
     this.unsubscribeOnline()
   }
 
-  /** Skips the remaining backoff (the "Réessayer" button). */
-  retryNow(): void {
-    if (this.stopped || this.source) return
+  /** Skips the remaining backoff (the "Réessayer" button); `force` also replaces an open stream (token/server change). */
+  retryNow(force = false): void {
+    if (this.stopped) return
+    if (!force && this.source) return
+    if (force) {
+      this.startedAt = null
+      this.lastId = 0
+    }
     this.restartAttempt()
   }
 

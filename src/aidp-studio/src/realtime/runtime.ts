@@ -58,8 +58,7 @@ export function createRealtime(queryClient: QueryClient, visibility: VisibilityS
   onTokenChange(() => {
     clearPersistedQueryCache()
     queryClient.clear()
-    batcher.add([EVERY_QUERY])
-    stream.retryNow()
+    stream.retryNow(true)
   })
   return { stream, batcher, ticker: new Ticker(visibility) }
 }

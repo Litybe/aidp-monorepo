@@ -18,7 +18,6 @@ interface StoredEntry {
 interface StoredQueryCache {
   v: number
   scope: string
-  savedAt: number
   entries: StoredEntry[]
 }
 
@@ -51,12 +50,30 @@ function isPersistedKey(key: QueryKey): boolean {
 function isValidEnvelope(raw: unknown): raw is StoredQueryCache {
   if (typeof raw !== 'object' || raw === null) return false
   const record = raw as Partial<StoredQueryCache>
+  return record.v === CACHE_VERSION && typeof record.scope === 'string' && Array.isArray(record.entries)
+}
+
+function isFreshEntry(entry: unknown, timestamp: number): entry is StoredEntry {
+  if (typeof entry !== 'object' || entry === null) return false
+  const candidate = entry as Partial<StoredEntry>
   return (
-    record.v === CACHE_VERSION &&
-    typeof record.scope === 'string' &&
-    typeof record.savedAt === 'number' &&
-    Array.isArray(record.entries)
+    Array.isArray(candidate.queryKey) &&
+    isPersistedKey(candidate.queryKey) &&
+    candidate.data !== undefined &&
+    typeof candidate.dataUpdatedAt === 'number' &&
+    candidate.dataUpdatedAt <= timestamp &&
+    timestamp - candidate.dataUpdatedAt <= CACHE_TTL_MS
   )
+}
+
+function readFreshSnapshot(scope: string, timestamp: number): StoredEntry[] {
+  const raw = readStoredJson(STORAGE_KEY)
+  if (!isValidEnvelope(raw)) return []
+  if (raw.scope !== scope) {
+    clearPersistedQueryCache()
+    return []
+  }
+  return raw.entries.filter((entry) => isFreshEntry(entry, timestamp))
 }
 
 /** Removes the persisted snapshot (server address or token changed, logout). */
@@ -65,61 +82,67 @@ export function clearPersistedQueryCache(): void {
 }
 
 /**
- * Hydrates key list queries from the last persisted snapshot if it belongs to the same
- * daemon/token scope and is within the TTL. Entries keep their original `dataUpdatedAt`, so
- * stale data renders immediately and refreshes silently once the daemon answers.
+ * Hydrates key list queries from the last persisted snapshot if they belong to the same
+ * daemon/token scope and are individually within the TTL. Entries keep their original
+ * `dataUpdatedAt`, so stale data renders immediately and refreshes silently once the daemon answers.
  */
 export function hydrateQueryCache(queryClient: QueryClient, now: () => number = Date.now): number {
-  const raw = readStoredJson(STORAGE_KEY)
-  if (!isValidEnvelope(raw)) return 0
-  if (raw.scope !== currentScope() || now() - raw.savedAt > CACHE_TTL_MS || now() < raw.savedAt) {
+  const timestamp = now()
+  const fresh = readFreshSnapshot(currentScope(), timestamp)
+  if (fresh.length === 0) {
     clearPersistedQueryCache()
     return 0
   }
-  let count = 0
-  for (const entry of raw.entries) {
-    if (
-      !entry ||
-      !Array.isArray(entry.queryKey) ||
-      !isPersistedKey(entry.queryKey) ||
-      entry.data === undefined ||
-      typeof entry.dataUpdatedAt !== 'number'
-    ) {
-      continue
-    }
+  for (const entry of fresh) {
     queryClient.setQueryData(entry.queryKey, entry.data, { updatedAt: entry.dataUpdatedAt })
-    count++
   }
-  return count
+  return fresh.length
 }
 
-/** Serializes matching successful queries to `localStorage` if under the size budget. */
+/**
+ * Merges matching fresh queries from memory with still-fresh entries already persisted for the
+ * same scope (so GC after 60 s or another tab does not erase unmounted pages). Clears the stored
+ * snapshot if the merged payload exceeds the size budget.
+ */
 export function saveQueryCache(queryClient: QueryClient, now: () => number = Date.now): void {
-  const entries: StoredEntry[] = []
+  const timestamp = now()
+  const scope = currentScope()
+  const merged = new Map<string, StoredEntry>()
+  for (const entry of readFreshSnapshot(scope, timestamp)) {
+    merged.set(JSON.stringify(entry.queryKey), entry)
+  }
   for (const query of queryClient.getQueryCache().getAll()) {
     if (query.state.status !== 'success' || query.state.data === undefined) continue
     if (!isPersistedKey(query.queryKey)) continue
-    entries.push({
+    const candidate: StoredEntry = {
       queryKey: query.queryKey,
       data: query.state.data,
       dataUpdatedAt: query.state.dataUpdatedAt,
-    })
+    }
+    if (!isFreshEntry(candidate, timestamp)) continue
+    const id = JSON.stringify(candidate.queryKey)
+    const existing = merged.get(id)
+    if (!existing || candidate.dataUpdatedAt >= existing.dataUpdatedAt) merged.set(id, candidate)
   }
-  if (entries.length === 0) return
-  const payload: StoredQueryCache = { v: CACHE_VERSION, scope: currentScope(), savedAt: now(), entries }
+  if (merged.size === 0) return
+  const payload: StoredQueryCache = { v: CACHE_VERSION, scope, entries: [...merged.values()] }
   let serialized: string
   try {
     serialized = JSON.stringify(payload)
   } catch {
     return
   }
-  if (serialized.length > MAX_BYTES) return
+  if (serialized.length > MAX_BYTES) {
+    clearPersistedQueryCache()
+    return
+  }
   writeStored(STORAGE_KEY, serialized)
 }
 
-/** Keeps the persisted snapshot updated (debounced) and flushes before the app goes background. */
+/** Keeps the persisted snapshot updated (debounced) and flushes dirty changes before backgrounding. */
 export function persistQueryCache(queryClient: QueryClient): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null
+  let dirty = false
   const clear = () => {
     if (timer !== null) {
       clearTimeout(timer)
@@ -128,9 +151,12 @@ export function persistQueryCache(queryClient: QueryClient): () => void {
   }
   const flush = () => {
     clear()
+    if (!dirty) return
+    dirty = false
     saveQueryCache(queryClient)
   }
   const schedule = () => {
+    dirty = true
     if (timer !== null) return
     timer = setTimeout(flush, SAVE_DEBOUNCE_MS)
   }

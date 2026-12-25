@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   createRootRoute,
   createRoute,
@@ -10,9 +10,9 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useLoginRequired } from './api/auth'
-import { IS_DESK } from './api/base'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { markUnauthorized, useLoginRequired } from './api/auth'
+import { IS_ANDROID, IS_DESK } from './api/base'
 import { syncUiPrefs } from './api/uiPrefs'
 import { LoginPage } from './components/LoginPage'
 import { pageTitle } from './components/nav'
@@ -42,17 +42,26 @@ const GlobalRunDialog = lazy(() => import('./components/run/GlobalRunDialog'))
 
 const selectUnreachable = (state: ConnectionState) => state.phase === 'unreachable'
 
+function readHasCachedData(queryClient: QueryClient): boolean {
+  return queryClient
+    .getQueryCache()
+    .getAll()
+    .some((query) => query.state.data !== undefined && query.queryKey[0] !== 'gateway')
+}
+
+function useHasCachedData(queryClient: QueryClient, active: boolean): boolean {
+  return useSyncExternalStore(
+    (onStoreChange) => (active ? queryClient.getQueryCache().subscribe(onStoreChange) : () => {}),
+    () => (active ? readHasCachedData(queryClient) : false),
+  )
+}
+
 function Layout() {
   const unreachable = useConnection(selectUnreachable)
   const queryClient = useQueryClient()
   const { stream } = useRealtime()
   const loginRequired = useLoginRequired()
-  const hasCachedData =
-    unreachable &&
-    queryClient
-      .getQueryCache()
-      .getAll()
-      .some((query) => query.state.data !== undefined && query.queryKey[0] !== 'gateway')
+  const hasCachedData = useHasCachedData(queryClient, unreachable)
   const mobile = useIsMobile()
   const navigate = useNavigate()
   const router = useRouter()
@@ -96,11 +105,18 @@ function Layout() {
         {fullScreen ? null : <UpdateBanner />}
         {fullScreen ? null : <TopBar />}
         {unreachable && hasCachedData ? (
-          <div role="status" className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-raised px-3 py-1.5 text-xs text-ink-muted">
+          <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-raised px-3 py-1.5 text-xs text-ink-muted">
             <span>Connexion au daemon perdue — reconnexion en cours…</span>
-            <Button variant="secondary" size="xs" className="min-h-8 md:min-h-0" onClick={() => stream.retryNow()}>
-              Réessayer
-            </Button>
+            <div className="flex items-center gap-2">
+              {IS_ANDROID ? (
+                <Button variant="secondary" size="xs" className="min-h-8 md:min-h-0" onClick={markUnauthorized}>
+                  Changer l&apos;adresse
+                </Button>
+              ) : null}
+              <Button variant="secondary" size="xs" className="min-h-8 md:min-h-0" onClick={() => stream.retryNow()}>
+                Réessayer
+              </Button>
+            </div>
           </div>
         ) : null}
         <main ref={main} className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : edgeToEdge ? 'flex flex-col overflow-auto p-3 md:p-0' : 'overflow-auto p-3 md:p-6'}`}>
