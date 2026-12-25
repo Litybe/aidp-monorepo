@@ -2,6 +2,7 @@
 //! caches, resident loops and the models more than one of them reads.
 
 pub mod bus;
+pub mod hermes_home;
 pub mod ids;
 pub mod models;
 pub mod observability;

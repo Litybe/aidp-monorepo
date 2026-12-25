@@ -29,7 +29,6 @@ pub mod provider_models;
 pub mod subscription_quotas;
 
 pub mod hermes_cron;
-pub mod hermes_home;
 pub mod launch_defaults;
 pub mod model_update;
 pub mod session_files;
