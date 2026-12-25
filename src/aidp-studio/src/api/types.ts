@@ -2,8 +2,10 @@
 // Only the routes F0 reads. The types shared with the daemon live in `./generated` (ts-rs, crate aidp-api-types).
 
 export type { Project } from './generated/Project'
+export type { ProviderBudgetState } from './generated/ProviderBudgetState'
 export type { SlashCommandItem } from './generated/SlashCommandItem'
 
+import type { ProviderBudgetState } from './generated/ProviderBudgetState'
 import type { UsageLevel } from './generated/UsageLevel'
 
 /** `{"error": "...", "code": "..."}`, the body of every daemon error. */
@@ -65,6 +67,9 @@ export interface BudgetVerdict {
   resetsAt5h: string | null
   waitWindow: '5h' | '7d' | null
   observedAt: string | null
+  activeProvider?: string | null
+  fallbackFrom?: string | null
+  providers?: ProviderBudgetState[]
 }
 
 /** A window of the `live` block of `GET /api/dispatcher/budget`: reset as RFC 3339. */

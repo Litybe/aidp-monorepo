@@ -3,6 +3,7 @@ import { quotaFill } from '../lib/quotas'
 import { tightestWindow, useQuotaWindows } from '../lib/useQuotaWindows'
 import { quotaTextClass } from './QuotaBar'
 import { QuotaMeter } from './QuotaMeter'
+import { RefreshQuotasButton } from './RefreshQuotasButton'
 import { Popover } from './ui/Popover'
 
 /** Phone session header: the most used quota as a ring and its percent; a tap lists every window. */
@@ -15,6 +16,7 @@ export const QuotaBubble = memo(function QuotaBubble() {
     <Popover
       label={label}
       panelLabel="Quotas"
+      headerAction={<RefreshQuotasButton mode="label" />}
       title={label}
       sheet
       align="right"
