@@ -12,3 +12,4 @@ Copy-Item -Recurse -Force D:\AIDP\skill\skills\merge-review $env:USERPROFILE\.cl
 | Skill | Used by |
 |---|---|
 | `merge-review` | `templates/legacy/merge-review.yaml` (et `merge-review-lite-*`), stage `review` (agent `merge-reviewer`) |
+| `chat-display-test` | aucun pipeline : lancé à la main dans une session (`/chat-display-test`) pour vérifier l'affichage du chat |
