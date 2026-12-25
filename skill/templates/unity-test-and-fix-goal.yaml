@@ -98,7 +98,12 @@ stages:
         - result.json {"passed": <bool>, "pushed": <bool>, "fixable": <bool>, "verdict":
           "passed|fixed|failed|blocked", "round": <n>, "report": "test-report.md", "failed": <major failures left>,
           "failed_ids": [], "known_on_main": [], "minor": [], "flaky": [], "feel_check": [], "comment_url": "<url>",
-          "criteria": [{"id": "CA-n", "status": "pass|fail|deferred", "proof": "<test or scenario, and where it ran>"}]}
+          "criteria": [{"id": "CA-n", "status": "pass|fail|deferred", "proof": "<one sentence: what proves it>", "tests":
+          [{"name": "<full test name or scenario id>", "kind": "EditMode|PlayMode|scénario|script", "status":
+          "pass|fail|skipped", "checks": ["<in French: what is checked, expected and observed values>"], "where":
+          "<CI run <id> or local, on which commit>"}]}]}
+          `tests` has one entry per test, scenario or check that ran for the criterion: the Studio shows them for the
+          merge decision. An observed value you did not read is left out, never guessed.
         - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
         `passed`: no major failure left and checks green, or corrected by your push and green locally. `pushed`: a
         commit reached the PR branch. `fixable`: a major failure left has cause product, asset or fixture. Mirror
