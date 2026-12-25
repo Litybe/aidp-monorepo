@@ -22,7 +22,7 @@ graphify-out/
 # runtime state + secrets (daemon, tokens, sessions)
 gateway/
 .obsidian/
-Vault/Pipelines/
+/Vault/
 
 # cargo binary sources are not build output
 !src/aidp/crates/*/src/bin/
