@@ -105,6 +105,7 @@ impl SessionManager {
         };
         if !matches!(event, AgentEvent::Text { .. }) {
             lock(&live.message_text).1.clear();
+            lock(&live.image_paths).clear();
         }
         match event {
             AgentEvent::SessionStarted {
@@ -185,9 +186,10 @@ impl SessionManager {
                     }
                 }
                 self.push_event(id, live, nest(json!({ "kind": SessionEventKind::Text, "text": text })));
-                let message = {
+                let (message, reset_images) = {
                     let mut acc = lock(&live.message_text);
-                    if acc.0.as_deref() != parent {
+                    let switched = acc.0.as_deref() != parent;
+                    if switched {
                         *acc = (parent.map(str::to_string), String::new());
                     }
                     acc.1.push_str(&text);
@@ -198,8 +200,11 @@ impl SessionManager {
                             .unwrap_or(acc.1.len());
                         acc.1.drain(..cut);
                     }
-                    acc.1.clone()
+                    (acc.1.clone(), switched)
                 };
+                if reset_images {
+                    lock(&live.image_paths).clear();
+                }
                 self.push_images(id, live, parent, None, &[], &message);
             }
             AgentEvent::Thinking { text } => {
@@ -462,14 +467,20 @@ impl SessionManager {
             .map(|record| record.cwd)
             .unwrap_or_default();
         let roots = crate::session_images::image_roots(&allowed, self.images_dir(id), &cwd);
-        let events = crate::session_images::image_events(
-            &self.images_dir(id),
-            tool_use_id,
-            inline,
-            text,
-            &roots,
-            &mut lock(&live.image_paths),
-        );
+        let mut local_seen = HashSet::new();
+        let events = {
+            let mut streamed =
+                (tool_use_id.is_none() && inline.is_empty()).then(|| lock(&live.image_paths));
+            let seen = streamed.as_deref_mut().unwrap_or(&mut local_seen);
+            crate::session_images::image_events(
+                &self.images_dir(id),
+                tool_use_id,
+                inline,
+                text,
+                &roots,
+                seen,
+            )
+        };
         for mut event in events {
             if let Some(parent) = parent {
                 event["parentToolUseId"] = json!(parent);
