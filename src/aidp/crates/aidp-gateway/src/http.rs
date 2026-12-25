@@ -81,6 +81,8 @@ const QUERY_REFRESH_ON: &str = "1";
 const HEADER_ALLOW_ORIGIN: &str = "Access-Control-Allow-Origin";
 const HEADER_ALLOW_HEADERS: &str = "Access-Control-Allow-Headers";
 const HEADER_ALLOW_METHODS: &str = "Access-Control-Allow-Methods";
+const HEADER_ALLOW_MAX_AGE: &str = "Access-Control-Max-Age";
+const CORS_MAX_AGE: &str = "86400";
 const CORS_ALLOWED_HEADERS: &str = "Content-Type, Authorization, X-Aidp-Token";
 const CONTENT_TYPE_JSON: &str = "application/json";
 const CONTENT_TYPE_EVENT_STREAM: &str = "text/event-stream";
@@ -1801,6 +1803,9 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
     if origin_hdr.is_empty() || origin_allowed {
         cors.push(hdr(HEADER_ALLOW_HEADERS, CORS_ALLOWED_HEADERS));
         cors.push(hdr(HEADER_ALLOW_METHODS, CORS_METHODS));
+        if method == Method::Options {
+            cors.push(hdr(HEADER_ALLOW_MAX_AGE, CORS_MAX_AGE));
+        }
     }
     match reply {
         Reply::Json(code, v) => {

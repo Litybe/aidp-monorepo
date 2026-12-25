@@ -12,6 +12,19 @@ export interface EventSourceLike {
   close(): void
 }
 
+/** Fires when the browser regains network connectivity. */
+export interface OnlineSource {
+  subscribe(listener: () => void): () => void
+}
+
+const windowOnline: OnlineSource = {
+  subscribe(listener) {
+    if (typeof window === 'undefined') return () => {}
+    window.addEventListener('online', listener)
+    return () => window.removeEventListener('online', listener)
+  },
+}
+
 /**
  * `connecting`: first attempt. `open`: events flow. `reconnecting`: the stream dropped, the daemon
  * answered its last probe. `unreachable`: the daemon did not answer the last probe.
@@ -35,24 +48,28 @@ export interface Backoff {
   factor: number
 }
 
-export const DEFAULT_BACKOFF: Backoff = { initialMs: 1000, maxMs: 30_000, factor: 2 }
+export const DEFAULT_BACKOFF: Backoff = { initialMs: 1000, maxMs: 10_000, factor: 2 }
+/** Upper bound on a single probe/token handshake before aborting a stale socket after sleep. */
+export const DEFAULT_CONNECT_TIMEOUT_MS = 4000
 /** Recent events kept for diagnostics; never more. */
 export const RECENT_CAPACITY = 50
 
 export interface EventStreamOptions {
   /** `GET /api/gateway/status`: proves the daemon answers, and its `startedAt` reveals a restart. */
-  probe: () => Promise<{ startedAt: string }>
+  probe: (signal?: AbortSignal) => Promise<{ startedAt: string }>
   onEvent: (event: BusEvent) => void
   /** The replay of `?since=` cannot cover the gap: refetch everything. */
   onResync: (reason: ResyncReason) => void
   /** The stream is open (first time or again). */
   onOpen?: () => void
   visibility: VisibilitySource
+  online?: OnlineSource
   createSource?: (url: string) => EventSourceLike
   backoff?: Backoff
+  connectTimeoutMs?: number
   url?: string
   /** Single-use `?es=` token asked before each (re)connection; null or absent: no parameter. */
-  getStreamToken?: () => Promise<string | null>
+  getStreamToken?: (signal?: AbortSignal) => Promise<string | null>
   clock?: () => number
 }
 
@@ -83,6 +100,7 @@ export class EventStream {
   readonly recent = new Ring<BusEvent>(RECENT_CAPACITY)
   private source: EventSourceLike | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private attemptController: AbortController | null = null
   private lastId = 0
   private startedAt: string | null = null
   private everOpened = false
@@ -90,17 +108,19 @@ export class EventStream {
   private stopped = true
   private waitingForVisible = false
   private wasHidden = false
-  private connecting = false
   private readonly bootedAt: number
   private readonly unsubscribeVisibility: () => void
+  private readonly unsubscribeOnline: () => void
   private readonly createSource: (url: string) => EventSourceLike
   private readonly backoff: Backoff
+  private readonly connectTimeoutMs: number
   private readonly url: string | undefined
   private readonly clock: () => number
 
   constructor(private readonly options: EventStreamOptions) {
     this.createSource = options.createSource ?? ((url) => new EventSource(url) as unknown as EventSourceLike)
     this.backoff = options.backoff ?? DEFAULT_BACKOFF
+    this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
     this.url = options.url
     this.clock = options.clock ?? Date.now
     this.bootedAt = this.clock()
@@ -114,13 +134,12 @@ export class EventStream {
       const returnedFromHidden = this.wasHidden
       this.wasHidden = false
       if (this.stopped) return
-      if (this.waitingForVisible) {
-        void this.connect()
-      } else if (returnedFromHidden && !this.connecting) {
-        this.clearRetry()
-        this.closeSource()
-        void this.connect()
-      }
+      if (this.waitingForVisible || returnedFromHidden) this.restartAttempt()
+    })
+    this.unsubscribeOnline = (options.online ?? windowOnline).subscribe(() => {
+      if (this.stopped || this.options.visibility.isHidden()) return
+      if (this.state.getSnapshot().phase === 'open' && this.source) return
+      this.restartAttempt()
     })
   }
 
@@ -137,65 +156,99 @@ export class EventStream {
   stop(): void {
     this.stopped = true
     this.clearRetry()
+    this.abortAttempt()
     this.closeSource()
     this.unsubscribeVisibility()
+    this.unsubscribeOnline()
   }
 
   /** Skips the remaining backoff (the "Réessayer" button). */
   retryNow(): void {
     if (this.stopped || this.source) return
+    this.restartAttempt()
+  }
+
+  /** Cancels any pending timer or stuck handshake, resets backoff, and reconnects at once. */
+  private restartAttempt(): void {
     this.clearRetry()
+    this.abortAttempt()
+    this.closeSource()
+    const current = this.state.getSnapshot()
+    if (current.attempts !== 0 || current.nextRetryAt !== null) {
+      this.state.set({ phase: current.phase, attempts: 0, nextRetryAt: null })
+    }
     void this.connect()
+  }
+
+  private abortAttempt(): void {
+    if (!this.attemptController) return
+    const controller = this.attemptController
+    this.attemptController = null
+    controller.abort()
   }
 
   private async connect(): Promise<void> {
     this.waitingForVisible = false
-    if (this.stopped || this.connecting || this.source) return
-    this.connecting = true
-    let startedAt: string
+    if (this.stopped || this.attemptController || this.source) return
+    const controller = new AbortController()
+    this.attemptController = controller
+    const timeoutTimer = setTimeout(() => controller.abort(), this.connectTimeoutMs)
+    const isCurrent = () => !this.stopped && this.attemptController === controller
     try {
-      startedAt = (await this.options.probe()).startedAt
-    } catch {
-      this.connecting = false
-      this.fail('unreachable')
-      return
-    }
-    this.connecting = false
-    if (this.stopped) return
-    const restarted = this.startedAt !== null && this.startedAt !== startedAt
-    this.startedAt = startedAt
-    if (restarted) {
-      this.lastId = 0
-      this.options.onResync('restart')
-    }
-    let streamToken: string | null = null
-    if (this.options.getStreamToken) {
-      this.connecting = true
+      const tokenPromise = this.options.getStreamToken
+        ? this.options.getStreamToken(controller.signal).then(
+            (value) => ({ ok: true as const, value }),
+            () => ({ ok: false as const }),
+          )
+        : null
+      let startedAt: string
       try {
-        streamToken = await this.options.getStreamToken()
+        startedAt = (await this.options.probe(controller.signal)).startedAt
       } catch {
-        this.connecting = false
-        this.fail('reconnecting')
+        controller.abort()
+        if (isCurrent()) {
+          this.attemptController = null
+          this.fail('unreachable')
+        }
         return
       }
-      this.connecting = false
-      if (this.stopped) return
-    }
-    const query = `since=${this.lastId}${streamToken ? `&es=${encodeURIComponent(streamToken)}` : ''}`
-    const source = this.createSource(`${this.url ?? `${apiBase()}/events`}?${query}`)
-    this.source = source
-    this.awaitingFirstEvent = this.everOpened && !restarted
-    source.onopen = () => {
-      const current = this.state.getSnapshot()
-      this.everOpened = true
-      this.state.set({ phase: 'open', attempts: 0, nextRetryAt: null })
-      if (current.phase !== 'open') this.options.onOpen?.()
-    }
-    source.onmessage = (message) => this.receive(message.data)
-    source.onerror = () => {
-      if (this.source !== source) return
-      this.closeSource()
-      this.fail('reconnecting')
+      if (!isCurrent()) return
+      const restarted = this.startedAt !== null && this.startedAt !== startedAt
+      this.startedAt = startedAt
+      if (restarted) {
+        this.lastId = 0
+        this.options.onResync('restart')
+      }
+      let streamToken: string | null = null
+      if (tokenPromise) {
+        const tokenResult = await tokenPromise
+        if (!isCurrent()) return
+        if (!tokenResult.ok) {
+          this.attemptController = null
+          this.fail('reconnecting')
+          return
+        }
+        streamToken = tokenResult.value
+      }
+      this.attemptController = null
+      const query = `since=${this.lastId}${streamToken ? `&es=${encodeURIComponent(streamToken)}` : ''}`
+      const source = this.createSource(`${this.url ?? `${apiBase()}/events`}?${query}`)
+      this.source = source
+      this.awaitingFirstEvent = this.everOpened && !restarted
+      source.onopen = () => {
+        const current = this.state.getSnapshot()
+        this.everOpened = true
+        this.state.set({ phase: 'open', attempts: 0, nextRetryAt: null })
+        if (current.phase !== 'open') this.options.onOpen?.()
+      }
+      source.onmessage = (message) => this.receive(message.data)
+      source.onerror = () => {
+        if (this.source !== source) return
+        this.closeSource()
+        this.fail('reconnecting')
+      }
+    } finally {
+      clearTimeout(timeoutTimer)
     }
   }
 

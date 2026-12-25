@@ -184,6 +184,7 @@ fn preflight_depends_on_origin() {
     assert_eq!(evil.status(), 204);
     assert_eq!(evil.header("Access-Control-Allow-Methods"), None);
     assert_eq!(evil.header("Access-Control-Allow-Origin"), None);
+    assert_eq!(evil.header("Access-Control-Max-Age"), None);
 
     let ok = call(
         ureq::request("OPTIONS", &d.url("/sessions"))
@@ -192,6 +193,7 @@ fn preflight_depends_on_origin() {
     );
     assert_eq!(ok.header("Access-Control-Allow-Methods"), Some(METHODS));
     assert_eq!(ok.header("Access-Control-Allow-Origin"), Some(ALLOWED));
+    assert_eq!(ok.header("Access-Control-Max-Age"), Some("86400"));
     d.handle.stop();
 }
 
