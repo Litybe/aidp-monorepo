@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
+
+// Menus and dialogs load on demand: on a busy machine the first import takes more than the default second.
+configure({ asyncUtilTimeout: 5000 })
 
 afterEach(() => {
   cleanup()

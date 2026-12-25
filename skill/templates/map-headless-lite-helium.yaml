@@ -69,7 +69,9 @@ stages:
         criteria table, `.meta` commit, deferred items), `result.json` (`{"passed": <true only when .ldtk
         valid, graph passes, no room FAIL, no criterion ko, unity_meta.py has no errors and push worked>,
         "pr": <n>, "rooms": <n>, "failed": [...], "deferred": [...], "criteria": [{"id": "CA-n",
-        "status": "pass|fail|deferred", "proof": "<check or reason>"}], "report": "report.md",
-        "blocked": <reason or null>}`) and `knowledge-proposals.json` (`{"proposals": []}` unless
+        "status": "pass|fail|deferred", "proof": "<one sentence: check or reason>", "tests": [{"name":
+        "<check that ran>", "kind": "script|visuel", "status": "pass|fail|skipped", "checks": ["<in French: what is checked,
+        expected and observed values>"]}]}], "report": "report.md", "blocked": <reason or null>}`; `tests` has one entry
+        per check that ran for the criterion, empty when none did) and `knowledge-proposals.json` (`{"proposals": []}` unless
         durable new knowledge). Mirror `passed` and `report` as signals.
     outputs: [test.json, meta.json, report.md, result.json, knowledge-proposals.json]
