@@ -56,6 +56,9 @@ fn refuses_secrets_git_internals_keys_and_images() {
         "pic.png",
         ".ssh/config",
         ".aidp/db.txt",
+        ".aidp/worktrees/s1/.env",
+        ".aidp/worktrees/s1/.git/config",
+        ".aidp/worktrees/s1/.aidp/db.txt",
         ".hermes/cfg.txt",
         ".gnupg/x.txt",
         "id_rsa",
@@ -69,6 +72,14 @@ fn refuses_secrets_git_internals_keys_and_images() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn reads_the_files_of_a_session_worktree() {
+    let root = TempWorkspace::new("gw-text-worktree");
+    let roots = vec![root.path().to_path_buf()];
+    let file = write(root.path(), ".aidp/worktrees/s1/src/app.css", b"p{}");
+    assert_eq!(read_text(&file, &roots), Ok("p{}".to_string()));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::constants::hermes_home::{HERMES_HOME_ENV, SCRATCH_DIR};
 use aidp_testkit::FakeGit;
 
 const REPO: &str = "repo";
@@ -81,19 +82,26 @@ fn relative_or_missing_path_is_a_bad_request() {
 }
 
 #[test]
-fn image_base_roots_are_projects_vault_and_worktrees_root() {
+fn image_base_roots_are_projects_vault_worktrees_root_and_hermes_scratch() {
     let worktrees = tempfile::tempdir().unwrap();
-    let _env = aidp_testkit::EnvGuard::set(
-        aidp_core::vault::WORKTREE_ROOT_ENV_VAR,
-        &worktrees.path().to_string_lossy(),
-    );
+    let hermes = tempfile::tempdir().unwrap();
+    let scratch = hermes.path().join(SCRATCH_DIR);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let _env = aidp_testkit::EnvGuard::with(&[
+        (
+            aidp_core::vault::WORKTREE_ROOT_ENV_VAR,
+            worktrees.path().to_str(),
+        ),
+        (HERMES_HOME_ENV, hermes.path().to_str()),
+    ]);
     let defaults = image_base_roots(&[PathBuf::from("p")], Some(Path::new("v")));
     assert_eq!(
         defaults,
         vec![
             PathBuf::from("p"),
             PathBuf::from("v"),
-            worktrees.path().to_path_buf()
+            worktrees.path().to_path_buf(),
+            scratch
         ]
     );
 }

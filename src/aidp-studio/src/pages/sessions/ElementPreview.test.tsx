@@ -10,6 +10,7 @@ vi.mock('../../desk/native', async (orig) => ({
   openExternal: vi.fn(() => Promise.resolve(false)),
   openLocalFile: vi.fn(() => Promise.resolve(true)),
 }))
+vi.mock('./localView', async (orig) => ({ ...(await orig<typeof import('./localView')>()), localViewUrl: vi.fn(() => Promise.resolve('http://127.0.0.1:3001/api/local-view/tok/a.html')) }))
 vi.mock('../../api/base', async (orig) => ({
   ...(await orig<typeof import('../../api/base')>()),
   IS_DESK: true,
@@ -73,10 +74,12 @@ describe('ElementPreview rail actions', () => {
 })
 
 describe('ElementPreview html', () => {
-  it('previews a .html file in a script-only sandbox with an Aperçu | Source toggle', () => {
+  it('previews a .html file through its daemon view, with an Aperçu | Source toggle', async () => {
     const element = { kind: 'file', name: 'a.html', target: 'W:/a.html' } as SessionElement
     const { container } = render(<ElementPreview sessionId="s" element={element} onClose={() => undefined} />)
-    expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts')
+    const frame = await screen.findByTitle('a.html')
+    expect(frame).toHaveAttribute('src', 'http://127.0.0.1:3001/api/local-view/tok/a.html')
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
     expect(screen.getByRole('button', { name: 'Aperçu' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'Source' }))
     expect(container.querySelector('iframe')).toBeNull()

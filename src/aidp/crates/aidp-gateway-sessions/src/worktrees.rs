@@ -110,7 +110,7 @@ const GIT_CHECK_REF_FORMAT: &str = "check-ref-format";
 const FLAG_BRANCH: &str = "--branch";
 const FLAG_IS_INSIDE_WORK_TREE: &str = "--is-inside-work-tree";
 const FLAG_REFNAME_SHORT: &str = "--format=%(refname:short)";
-const BRANCH_WORKTREES_DIR: &str = "worktrees";
+pub const BRANCH_WORKTREES_DIR: &str = "worktrees";
 
 /// One entry of `git worktree list --porcelain`.
 #[derive(Debug, Clone, PartialEq, Eq)]

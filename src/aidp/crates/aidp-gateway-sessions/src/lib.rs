@@ -2,7 +2,8 @@
 //! projects, git worktrees, run states and costs.
 
 use aidp_gateway_base::{
-    bus, ids, observability, paths, purge_paths, retention, shutdown, store, sync, threads, time,
+    bus, hermes_home, ids, observability, paths, purge_paths, retention, shutdown, store, sync,
+    threads, time,
 };
 
 pub mod models;
