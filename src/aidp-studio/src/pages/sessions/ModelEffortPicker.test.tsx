@@ -129,6 +129,25 @@ describe('ModelEffortPicker', () => {
     expect(onChangeEffort).toHaveBeenCalledWith('high')
   })
 
+  it('leaves ultra on a press of the notch already under the thumb', () => {
+    const { trigger, onChangeEffort } = setup(flat, ['low', 'high', 'ultra'], 'ultra')
+    fireEvent.click(trigger)
+    const slider = screen.getByRole('slider', { name: 'Effort' })
+    expect(slider).toHaveValue('1')
+    fireEvent.pointerUp(slider)
+    expect(onChangeEffort.mock.calls).toEqual([['high']])
+  })
+
+  it('keeps the chosen notch while the daemon has not answered', () => {
+    const { trigger, onChangeEffort } = setup(flat, ['low', 'high'], 'high')
+    fireEvent.click(trigger)
+    const slider = screen.getByRole('slider', { name: 'Effort' })
+    fireEvent.change(slider, { target: { value: '0' } })
+    fireEvent.pointerUp(slider)
+    expect(onChangeEffort.mock.calls).toEqual([['low']])
+    expect(slider).toHaveValue('0')
+  })
+
   it('renders short clickable tick labels with full names and handles a single effort level', () => {
     const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
     const { trigger, onChangeEffort } = setup(flat, levels, 'low')

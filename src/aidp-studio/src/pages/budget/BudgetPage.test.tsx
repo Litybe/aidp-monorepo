@@ -131,6 +131,7 @@ describe('Budget page', () => {
             why: '5 h à 96 %',
             utilization5h: 0.96,
             utilization7d: 0.72,
+            utilizationMonthly: null,
             resetsAt5h: null,
             resetsAt7d: null,
             waitUntil: null,
@@ -143,6 +144,20 @@ describe('Budget page', () => {
             why: '',
             utilization5h: 0.8,
             utilization7d: 0.44,
+            utilizationMonthly: null,
+            resetsAt5h: null,
+            resetsAt7d: null,
+            waitUntil: null,
+          },
+          {
+            provider: 'freellmapi',
+            verdict: 'wait',
+            available: false,
+            maxLaunches: 0,
+            why: 'cooldown actif',
+            utilization5h: null,
+            utilization7d: null,
+            utilizationMonthly: 0.4,
             resetsAt5h: null,
             resetsAt7d: null,
             waitUntil: null,
@@ -158,7 +173,8 @@ describe('Budget page', () => {
     renderPage(BudgetPage)
     expect(await screen.findByTestId('verdict')).toHaveTextContent('bascule → hermes-agy')
     expect(screen.getByText('hermes-claude')).toBeInTheDocument()
-    expect(screen.getByText('saturé')).toBeInTheDocument()
+    expect(screen.getAllByText('saturé')).toHaveLength(2)
+    expect(screen.getByText('mois : 40 % · cooldown actif')).toBeInTheDocument()
     expect(screen.getByText('hermes-agy')).toBeInTheDocument()
     expect(screen.getByText('actif (bascule)')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Actualiser les quotas' }))

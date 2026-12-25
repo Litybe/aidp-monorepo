@@ -40,27 +40,23 @@ export function EffortPicker({ efforts, effort, defaultEffort, onChange }: { eff
   const maxIdx = Math.max(1, levels.length - 1)
   const fillPercent = levels.length <= 1 ? 100 : (idx / maxIdx) * 100
 
-  const commit = () => {
-    const level = pending.current
+  // The draft stays until `effort` follows, so the thumb does not jump back while the daemon answers.
+  if (draft && draft.from !== effort) setDraft(null)
+
+  const pickLevel = (level: string) => {
     pending.current = null
-    if (level !== null) {
-      setDraft(null)
-      setBeforeUltra(level)
-      if (level !== effort) onChange(level)
-    }
+    setBeforeUltra(level)
+    setDraft(level === effort ? null : { from: effort, level })
+    if (level !== effort) onChange(level)
+  }
+  const commit = () => {
+    if (pending.current !== null) pickLevel(pending.current)
   }
   const lastCommit = useRef(commit)
   useEffect(() => {
     lastCommit.current = commit
   })
   useEffect(() => () => lastCommit.current(), [])
-
-  const pickLevel = (level: string) => {
-    pending.current = null
-    setDraft(null)
-    setBeforeUltra(level)
-    if (level !== effort) onChange(level)
-  }
 
   return (
     <>
@@ -117,7 +113,11 @@ export function EffortPicker({ efforts, effort, defaultEffort, onChange }: { eff
                 pending.current = level
                 setDraft({ from: effort, level })
               }}
-              onPointerUp={commit}
+              onPointerUp={() => {
+                // A press on the notch already under the thumb sends no change, yet it leaves ultra.
+                if (ultraVisual && pending.current === null) pending.current = shown
+                commit()
+              }}
               onBlur={commit}
             />
           </div>
