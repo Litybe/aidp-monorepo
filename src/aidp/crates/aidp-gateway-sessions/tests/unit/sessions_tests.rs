@@ -2799,3 +2799,104 @@ fn the_origin_filter_applies_before_the_limit() {
     let ids: Vec<&str> = found.iter().map(|record| record.id.as_str()).collect();
     assert_eq!(ids, ["chat"]);
 }
+
+/// A path seen in a tool result still raises a chat-level image event when cited in assistant text.
+#[test]
+fn a_tool_result_image_does_not_suppress_the_same_image_in_chat_text() {
+    const SESSION_ID: &str = "live-img-dedup";
+    const TOOL_USE_ID: &str = "t1";
+    const PREVIEW_FILE: &str = "preview.png";
+    const IMAGE_KIND: &str = "image";
+    const KIND_FIELD: &str = "kind";
+    const TOOL_USE_ID_FIELD: &str = "toolUseId";
+    let (workspace, manager, _project_id, _runner) = held_manager("gateway-image-chat-dedup");
+    let png = workspace.path().join("project").join(PREVIEW_FILE);
+    std::fs::write(&png, b"png").expect("write preview");
+    let live = Arc::new(Live {
+        held: Mutex::default(),
+        handle: Mutex::new(None),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            manager.events_file(SESSION_ID),
+        )),
+        last_turn_error: AtomicBool::new(false),
+        provider_error: Mutex::new(None),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    });
+    let mut record = sample_record();
+    record.id = SESSION_ID.to_string();
+    record.status = SessionStatus::Running;
+    record.cwd = workspace
+        .path()
+        .join("project")
+        .to_string_lossy()
+        .into_owned();
+    lock(&manager.index).insert(SESSION_ID.to_string(), Arc::new(record));
+    lock(&manager.live).insert(SESSION_ID.to_string(), live.clone());
+
+    let path_str = png.to_string_lossy().into_owned();
+    manager.apply_agent_event(
+        SESSION_ID,
+        &live,
+        AgentEvent::ToolResult {
+            id: TOOL_USE_ID.to_string(),
+            output: json!(format!("SAVED: {path_str}")),
+            is_error: false,
+        },
+        None,
+        None,
+    );
+    let media = format!("MEDIA:{path_str}");
+    let (head, tail) = media.split_at(media.len() - 2);
+    manager.apply_agent_event(
+        SESSION_ID,
+        &live,
+        AgentEvent::Text {
+            text: head.to_string(),
+        },
+        None,
+        None,
+    );
+    manager.apply_agent_event(
+        SESSION_ID,
+        &live,
+        AgentEvent::Text {
+            text: format!("{tail}\n{path_str}"),
+        },
+        None,
+        None,
+    );
+    manager.apply_agent_event(
+        SESSION_ID,
+        &live,
+        AgentEvent::TurnEnded {
+            is_error: false,
+            subtype: None,
+            result: String::new(),
+            cost_usd: None,
+            usage: None,
+            duration_ms: None,
+        },
+        None,
+        None,
+    );
+    manager.apply_agent_event(
+        SESSION_ID,
+        &live,
+        AgentEvent::Text { text: media },
+        None,
+        None,
+    );
+
+    let tool_ids: Vec<Option<String>> = manager
+        .events(SESSION_ID)
+        .into_iter()
+        .filter(|event| event[KIND_FIELD] == IMAGE_KIND)
+        .map(|event| event[TOOL_USE_ID_FIELD].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(tool_ids, vec![Some(TOOL_USE_ID.to_string()), None, None]);
+}
