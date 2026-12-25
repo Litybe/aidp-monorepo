@@ -1,6 +1,6 @@
 # Démarre le daemon aidp et le front aidp-studio.
 #   PC        : http://127.0.0.1:3001/
-#   téléphone : http://<ip du PC>:3001/ (même réseau local), jeton dans D:\AIDP\gateway\ui-token.txt
+#   téléphone : http://<ip du PC>:3001/ (même réseau local)
 # Usage : powershell -NoProfile -ExecutionPolicy Bypass -File D:\AIDP\start-daemon.ps1 [-LocalOnly]
 param([switch]$LocalOnly)
 
