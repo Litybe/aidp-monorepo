@@ -340,15 +340,23 @@ a stage, the stage prompt, which carries its description); a template launch wit
 
 The first available provider of the chain is chosen. A provider is skipped when:
 
-- it is on a subscription (`AgentProvider::on_subscription`: the plain Claude provider, and a Claude
+- it is on a subscription (`AgentProvider::on_subscription`: the plain Claude provider, a Claude
   alias with none of `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` in its
-  environment) and a rate-limit window (`five_hour`, `seven_day`) it reported is at or above
-  `max_utilization` (default 0.95) and not yet reset. Providers on the subscription share one
-  account: each takes the freshest snapshot any of them reported. The gateway keeps the last snapshot
+  environment, Antigravity, and a Hermes profile on `anthropic`, `antigravity`, `openai-codex` or
+  `copilot`) and a rate-limit window (`five_hour`, `seven_day`) it reported is at or above
+  `max_utilization` (default 0.95) and not yet reset, or its monthly cap (`requestCap`, `tokenCap`) is.
+  Providers on the Claude subscription share one account: each takes the freshest snapshot any of them
+  reported; one on an account of its own (Antigravity, the other Hermes profiles) only takes its own. The gateway keeps the last snapshot
   per provider; the global `gateway.rate_limit` event and `GET /api/usage/rate-limit` are unchanged;
 - it is in cooldown: one of its sessions ended on a failed turn (not cancelled, not a bare non-zero exit)
   whose error text is a quota error of that provider (`AgentProvider::is_quota_failure`), fewer than `cooldown_minutes`
-  (default 30) ago. A cooldown starts once: a provider already cooling down keeps its end.
+  (default 30) ago. A cooldown starts once: a provider already cooling down keeps its end;
+- the launch is autonomous and the last budget evaluation holds it (see [tickets.md](tickets.md#budget)):
+  the launch goes where the dispatcher saw room.
+
+An autonomous launch pinned on a provider that is skipped for one of these reasons moves to the next
+available provider of the chain, with the tier mapped on its models, and the decision is logged. An
+interactive launch, a resumed session and a provider that refuses the launch itself keep the pinned one.
 
 A provider recognises its quota errors itself, on the error text of a failed turn (`TurnEnded` with
 `is_error`: its subtype and result, the Gemini exit message and stderr tail included), never on what the

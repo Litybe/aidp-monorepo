@@ -1393,10 +1393,11 @@ substring (`5h`, `Gemini (5h)`; `weekly`, `7d`). `error` is set only when no win
 
 ### `POST /api/usage/provider-quotas/refresh`
 
-Bypasses the 60 s quota cache (while keeping per-key in-flight serialization), refreshes every
-configured provider quota source, immediately re-evaluates the dispatcher multi-provider budget
-(waking a waiting dispatcher early when headroom returns), emits `usage.quotas_updated` on the
-bus and returns the same `{ providers, subscriptions }` payload as `GET /api/usage/provider-quotas`.
+Bypasses the 60 s quota cache and re-reads every configured provider quota source; concurrent
+refreshes share one read per source. The dispatcher budget is re-evaluated at once: a waiting
+dispatcher resumes when a provider has headroom again, an awake one only updates the budget it
+shows and claims no ticket. Emits `usage.quotas_updated` on the bus and returns the same
+`{ providers, subscriptions }` payload as `GET /api/usage/provider-quotas`.
 Blocked under `AIDP_READ_ONLY` and protected by the same CORS/token rules as every mutating route.
 
 ### `GET /api/usage/rate-limit`
@@ -1692,7 +1693,7 @@ until the dispatcher's first budget-aware tick:
     "activeProvider": "hermes-claude", "fallbackFrom": null,
     "providers": [ { "provider": "hermes-claude", "verdict": "allow", "available": true,
       "maxLaunches": 3, "why": "", "utilization5h": 0.5, "utilization7d": 0.31,
-      "resetsAt5h": "2026-09-14T14:35:00.000Z", "resetsAt7d": null, "waitUntil": null } ] } }
+      "utilizationMonthly": null, "resetsAt5h": "2026-09-14T14:35:00.000Z", "resetsAt7d": null, "waitUntil": null } ] } }
 ```
 
 `lastPlan.skipped[].reason` is one of the following wire strings: `project-busy`, `no-slot`,

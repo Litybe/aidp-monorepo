@@ -3,4 +3,4 @@
 /**
  * Budget verdict and latest utilization windows of one provider in the routing chain.
  */
-export type ProviderBudgetState = { provider: string, verdict: string, available: boolean, maxLaunches: number, why: string, utilization5h: number | null, utilization7d: number | null, resetsAt5h: string | null, resetsAt7d: string | null, waitUntil: string | null, };
+export type ProviderBudgetState = { provider: string, verdict: string, available: boolean, maxLaunches: number, why: string, utilization5h: number | null, utilization7d: number | null, utilizationMonthly: number | null, resetsAt5h: string | null, resetsAt7d: string | null, waitUntil: string | null, };

@@ -25,3 +25,4 @@ pub const GENERIC_QUOTA_MARKERS: [&str; 10] = [
 ];
 pub const REASON_COOLDOWN: &str = "cooldown until";
 pub const REASON_WINDOW: &str = "subscription window";
+pub const REASON_BUDGET: &str = "budget ceiling reached";

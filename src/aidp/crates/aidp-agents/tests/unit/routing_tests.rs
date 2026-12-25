@@ -431,6 +431,29 @@ fn pinned_provider_falls_back_only_when_opted_in_and_unavailable() {
     assert_eq!(healthy.provider, "claude");
     assert!(healthy_decision.is_none());
 
+    let (refused, refused_decision) = resolve_screened(
+        &pinned_autonomous,
+        &request("executor", None),
+        &config(),
+        &signals(),
+        &|id| (id == "claude").then(|| "refuses the launch".to_string()),
+    )
+    .unwrap();
+    assert_eq!(refused.provider, "claude");
+    assert!(refused_decision.is_none());
+
+    let mut held = signals();
+    held.budget_holds.insert("claude".to_string(), NOW_MS + 1);
+    let (moved, _) = resolve_screened(
+        &pinned_autonomous,
+        &request("executor", None),
+        &config(),
+        &held,
+        &|_| None,
+    )
+    .unwrap();
+    assert_eq!(moved.provider, "gemini");
+
     let pinned_interactive = ResolveRequest {
         fallback_on_unavailable: false,
         ..pinned_autonomous

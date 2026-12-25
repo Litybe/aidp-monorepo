@@ -12,6 +12,10 @@ pub const SUBSCRIPTION_PROVIDERS: [&str; 4] =
     [ANTHROPIC_PROVIDER, "antigravity", "openai-codex", "copilot"];
 pub const SESSION_WINDOW_LABEL: &str = "Current session";
 pub const WEEK_WINDOW_LABEL: &str = "Current week";
+/// Length in seconds of the session window, for one that reports no reset time.
+pub const SESSION_WINDOW_SECS: i64 = 5 * 3600;
+/// Length in seconds of the weekly window, for one that reports no reset time.
+pub const WEEK_WINDOW_SECS: i64 = 7 * 86_400;
 pub const DEFAULT_GROUP_NAME: &str = "Account limits";
 pub const PERCENT_SCALE: f64 = 100.0;
 pub const EMPTY_MESSAGE: &str = "hermes usage returned nothing";

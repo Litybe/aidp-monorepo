@@ -165,6 +165,33 @@ fn five_hour_window_already_reset_is_conservative_not_fresh() {
 }
 
 #[test]
+fn an_unknown_five_hour_window_still_waits_on_a_full_week() {
+    let seven_day = win(0.99, now_s() + 100_000);
+    let snap = mk_snapshot("ok", false, None, Some(seven_day), NOW_MS);
+    let cfg = BudgetConfig::default();
+
+    let v = verdict(
+        Some(&snap),
+        0,
+        0,
+        &[],
+        &BudgetStats::default(),
+        &cfg,
+        NOW_MS,
+    );
+
+    assert_eq!(
+        v,
+        Verdict::Wait {
+            until_ms: seven_day.resets_at_s * 1_000 + 60_000,
+            window: WindowKind::SevenDay,
+            utilization: seven_day.utilization,
+            limit: cfg.max_utilization_7d,
+        }
+    );
+}
+
+#[test]
 fn rejected_status_waits_on_five_hour() {
     let five_hour = win(0.5, now_s() + 3_600);
     let seven_day = win(0.1, now_s() + 90_000);

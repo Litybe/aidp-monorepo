@@ -117,6 +117,7 @@ pub struct ProviderBudgetState {
     pub why: String,
     pub utilization_5h: Option<f64>,
     pub utilization_7d: Option<f64>,
+    pub utilization_monthly: Option<f64>,
     pub resets_at_5h: Option<String>,
     pub resets_at_7d: Option<String>,
     pub wait_until: Option<String>,

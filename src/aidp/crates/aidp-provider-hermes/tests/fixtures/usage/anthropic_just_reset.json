@@ -1,0 +1,13 @@
+{
+  "provider": "anthropic",
+  "source": "oauth_usage_api",
+  "title": "Account limits",
+  "plan": null,
+  "fetched_at": "2026-12-25T17:10:10.888468+00:00",
+  "windows": [
+    { "label": "Current session", "used_percent": 0.0, "resets_at": null, "detail": null },
+    { "label": "Current week", "used_percent": 0.0, "resets_at": null, "detail": null }
+  ],
+  "details": [],
+  "unavailable_reason": null
+}
