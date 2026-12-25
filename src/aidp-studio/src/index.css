@@ -76,6 +76,7 @@
   --color-accent-strong: #7bd88f;
   --color-on-accent: #0b1a0f;
   --color-accent-soft: rgb(123 216 143 / 14%);
+  --color-accent-tint: rgb(123 216 143 / 10%);
   --color-ok: #7bd88f;
   --color-warn: #fbbf24;
   --color-err: #ff8a7a;
@@ -135,6 +136,9 @@
 
 :root {
   --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-clarify: 0 4px 18px rgba(0, 0, 0, 0.18);
+  --shadow-sheet: 0 -10px 30px rgba(0, 0, 0, 0.45);
+  --shadow-accent-halo: 0 0 0 2px rgb(123 216 143 / 28%), 0 0 16px rgb(123 216 143 / 18%);
   --ease-move: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -154,6 +158,7 @@
   --color-accent-strong: #0b6b2f;
   --color-on-accent: #ffffff;
   --color-accent-soft: rgb(11 107 47 / 12%);
+  --color-accent-tint: rgb(11 107 47 / 9%);
   --color-ok: #0b6b2f;
   --color-warn: #b45309;
   --color-err: #a8321f;
@@ -172,6 +177,9 @@
   --color-ss-cancelled: #57534e;
   --color-ss-orphaned: #be185d;
   --shadow-popover: 0 8px 24px rgba(60, 45, 15, 0.22), 0 1px 3px rgba(60, 45, 15, 0.2);
+  --shadow-clarify: 0 4px 16px rgba(60, 45, 15, 0.12);
+  --shadow-sheet: 0 -8px 24px rgba(60, 45, 15, 0.18);
+  --shadow-accent-halo: 0 0 0 2px rgb(11 107 47 / 24%), 0 0 14px rgb(11 107 47 / 15%);
 }
 
 /* Base styles live in the base layer, so a utility (`outline-none`, `rounded-full`) still wins. */
@@ -426,6 +434,41 @@ body {
     transform: translateX(-100%);
   }
 }
+@keyframes m-clarify-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes m-clarify-bar {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes m-slide-next {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+@keyframes m-slide-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+}
+@keyframes m-check-pop {
+  0% {
+    transform: scale(0.82);
+  }
+  55% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
 
 @layer utilities {
   .anim-fade { animation: m-fade 160ms ease-out; }
@@ -443,6 +486,11 @@ body {
   .anim-digit { animation: m-digit 200ms var(--ease-move); }
   .anim-ping { animation: m-ping 600ms var(--ease-move) forwards; }
   .anim-fill { animation: m-fill 500ms var(--ease-move); }
+  .anim-clarify-up { animation: m-clarify-up 220ms var(--ease-move); }
+  .anim-clarify-bar { animation: m-clarify-bar 200ms var(--ease-move); }
+  .anim-slide-next { animation: m-slide-next 200ms var(--ease-move); }
+  .anim-slide-prev { animation: m-slide-prev 200ms var(--ease-move); }
+  .anim-check-pop { animation: m-check-pop 220ms var(--ease-move); }
   .anim-late { animation: m-fade 120ms ease-out 150ms backwards; }
   .anim-draw path { stroke-dasharray: 1; animation: m-draw 240ms var(--ease-move); }
   /* The first six rows arrive one after the other. */

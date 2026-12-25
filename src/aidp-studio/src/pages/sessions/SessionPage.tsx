@@ -511,11 +511,11 @@ export function SessionConversation({
           ) : null}
         </div>
       </div>
-      <div className={`${COLUMN} shrink-0 space-y-2 empty:hidden`}>
+      <div className={`${COLUMN} shrink-0 space-y-2 pt-1 empty:hidden`}>
         {permission ? (
           <PermissionPrompt key={session.pendingQuestion?.toolUseId} sessionId={id} toolUseId={session.pendingQuestion?.toolUseId} question={permission.question} detail={permission.detail} />
         ) : questions ? (
-          <QuestionForm key={session.pendingQuestion?.toolUseId} sessionId={id} toolUseId={session.pendingQuestion?.toolUseId} questions={questions} />
+          <QuestionForm key={session.pendingQuestion?.toolUseId} sessionId={id} toolUseId={session.pendingQuestion?.toolUseId} questions={questions} collapsible sheet={mobile && !compact} />
         ) : null}
         {queued && !isLive(session.status) ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
         {isPlanMode && proposedPlan && !busy ? (
