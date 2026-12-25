@@ -26,7 +26,8 @@ export function EffortPicker({ efforts, effort, defaultEffort, onChange }: { eff
   const levels = efforts.filter((level) => level !== ULTRA)
   const ultra = effort === ULTRA
   const [beforeUltra, setBeforeUltra] = useState('')
-  const [draft, setDraft] = useState<{ from: string; level: string } | null>(null)
+  // `sent`: a level went to the daemon and `effort` has not followed yet.
+  const [draft, setDraft] = useState<{ from: string; level: string; sent: boolean } | null>(null)
   // A change relaunches a live session, so a drag commits once confirmed, not on every step.
   const pending = useRef<string | null>(null)
   const remembered =
@@ -43,11 +44,14 @@ export function EffortPicker({ efforts, effort, defaultEffort, onChange }: { eff
   // The draft stays until `effort` follows, so the thumb does not jump back while the daemon answers.
   if (draft && draft.from !== effort) setDraft(null)
 
+  const inFlight = draft?.sent ?? false
   const pickLevel = (level: string) => {
     pending.current = null
     setBeforeUltra(level)
-    setDraft(level === effort ? null : { from: effort, level })
-    if (level !== effort) onChange(level)
+    // Back to `effort` while another level is on its way still has to be sent.
+    const sends = level !== effort || inFlight
+    setDraft(sends ? { from: effort, level, sent: true } : null)
+    if (sends) onChange(level)
   }
   const commit = () => {
     if (pending.current !== null) pickLevel(pending.current)
@@ -111,7 +115,7 @@ export function EffortPicker({ efforts, effort, defaultEffort, onChange }: { eff
               onChange={(event) => {
                 const level = levels[Number(event.target.value)] ?? shown
                 pending.current = level
-                setDraft({ from: effort, level })
+                setDraft({ from: effort, level, sent: inFlight })
               }}
               onPointerUp={() => {
                 // A press on the notch already under the thumb sends no change, yet it leaves ultra.
@@ -159,7 +163,7 @@ export function EffortPicker({ efforts, effort, defaultEffort, onChange }: { eff
             disabled={ultra && levels.length === 0}
             onChange={(on) => {
               pending.current = null
-              setDraft(null)
+              setDraft({ from: effort, level: on ? shown : remembered, sent: true })
               if (on) {
                 if (shown) setBeforeUltra(shown)
                 onChange(ULTRA)
