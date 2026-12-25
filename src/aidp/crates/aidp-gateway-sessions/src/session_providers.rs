@@ -175,7 +175,7 @@ impl SessionManager {
             role: AgentRole::Executor.as_str().to_string(),
             ..RouteRequest::default()
         };
-        self.resolve_launch_provider(None, None, &route, None)
+        self.resolve_launch_provider(None, None, &route, None, false)
             .map(|launch| launch.provider)
     }
 

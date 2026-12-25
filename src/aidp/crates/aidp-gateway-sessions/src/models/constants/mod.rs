@@ -3,9 +3,11 @@
 pub use aidp_gateway_base::models::constants::*;
 
 pub mod hosted_permission;
+pub mod multi_budget;
 pub mod pixellab;
 pub mod process;
 pub mod question_reply;
+pub mod quota_eval;
 pub mod rag_mcp;
 pub mod routing;
 pub mod run_event;

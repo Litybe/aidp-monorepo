@@ -24,17 +24,53 @@ impl SessionManager {
             .collect()
     }
 
-    /// The quota signals now: the windows each subscription provider reported and the running cooldowns.
-    pub(super) fn routing_signals(&self) -> ProviderSignals {
+    /// The quota signals now: the windows each subscription provider reported, monthly caps and cooldowns.
+    pub fn routing_signals(&self) -> ProviderSignals {
         let subscription = self.subscription_providers();
+        let isolated = self.isolated_providers();
+        let shared_fallback = self.rate_limit();
         let routing = lock(&self.routing);
-        crate::routing::signals(
+        let mut rate_limits = routing.rate_limits.clone();
+        if let Some(fallback) = shared_fallback {
+            let shared_ids: Vec<&String> = subscription
+                .iter()
+                .filter(|id| !isolated.contains(id))
+                .collect();
+            let fresher_present = shared_ids
+                .iter()
+                .filter_map(|id| rate_limits.get(*id))
+                .any(|info| info.observed_at >= fallback.observed_at);
+            if !fresher_present {
+                if let Some(first_shared) = shared_ids.first() {
+                    rate_limits.insert((*first_shared).clone(), fallback);
+                }
+            }
+        }
+        let mut signals = crate::routing::signals(
             &subscription,
-            &self.isolated_providers(),
-            &routing.rate_limits,
+            &isolated,
+            &rate_limits,
             &routing.cooldowns,
             now_ms(),
-        )
+        );
+        for (provider, cap) in &routing.monthly_caps {
+            signals
+                .windows
+                .entry(provider.clone())
+                .or_default()
+                .push(cap.clone());
+        }
+        signals
+    }
+
+    /// The signals a launch is routed on: an `autonomous` one also leaves the providers the last
+    /// budget evaluation holds, so that it starts where the dispatcher saw room.
+    pub fn launch_signals(&self, autonomous: bool) -> ProviderSignals {
+        let mut signals = self.routing_signals();
+        if autonomous {
+            signals.budget_holds = lock(&self.routing).budget_holds.clone();
+        }
+        signals
     }
 
     /// The decision the matrix would take for `request` now; nothing is logged or remembered.
@@ -47,8 +83,22 @@ impl SessionManager {
     }
 
     /// Routes `request` now and logs the decision; for a caller that launches the agent itself.
-    pub fn route(&self, request: &RouteRequest, run_id: Option<&str>) -> RoutingDecision {
-        let decision = self.preview_route(request);
+    /// An `autonomous` launch also skips the providers the budget holds; a `pinned` one comes first.
+    pub fn route(
+        &self,
+        request: &RouteRequest,
+        run_id: Option<&str>,
+        autonomous: bool,
+        pinned: Option<&str>,
+    ) -> RoutingDecision {
+        let config = self.providers_config();
+        let signals = self.launch_signals(autonomous);
+        let decision = match pinned {
+            Some(provider) => {
+                aidp_agents::route_pinned(provider, request, &config, &signals, &|_| None)
+            }
+            None => aidp_agents::route(request, &config, &signals),
+        };
         self.record_decision(&new_id(), request, &decision, None, run_id);
         decision
     }
@@ -71,22 +121,211 @@ impl SessionManager {
         );
     }
 
-    /// Drops the cooldown and the rate-limit snapshot of every provider in `removed`.
+    /// Drops the cooldown, rate-limit snapshot and monthly cap of every provider in `removed`.
     pub(super) fn forget_routing_of(&self, removed: &[String]) {
         let mut routing = lock(&self.routing);
         let before = routing.cooldowns.len();
         routing.cooldowns.retain(|id, _| !removed.contains(id));
         routing.rate_limits.retain(|id, _| !removed.contains(id));
+        routing.monthly_caps.retain(|id, _| !removed.contains(id));
         if routing.cooldowns.len() != before {
             crate::routing::save_cooldowns(&self.state_dir, &routing.cooldowns);
         }
     }
 
     /// Keeps the last rate-limit snapshot `provider` reported.
-    pub(super) fn note_provider_rate_limit(&self, provider: &str, info: &RateLimitInfo) {
+    pub fn note_provider_rate_limit(&self, provider: &str, info: &RateLimitInfo) {
         lock(&self.routing)
             .rate_limits
             .insert(provider.to_string(), info.clone());
+    }
+
+    /// Keeps or clears the monthly cap window observed for `provider`.
+    pub fn note_provider_monthly_cap(
+        &self,
+        provider: &str,
+        cap: Option<aidp_agents::RateWindowSignal>,
+    ) {
+        let mut routing = lock(&self.routing);
+        match cap {
+            Some(signal) => {
+                routing.monthly_caps.insert(provider.to_string(), signal);
+            }
+            None => {
+                routing.monthly_caps.remove(provider);
+            }
+        }
+    }
+
+    /// Whether `provider` is registered and backed by a rate-limited subscription.
+    pub fn provider_on_subscription(&self, provider: &str) -> bool {
+        lock(&self.providers)
+            .get(provider)
+            .is_some_and(|registered| registered.on_subscription())
+    }
+
+    /// Whether `provider` owns an isolated subscription separate from the shared host plan.
+    pub fn provider_is_isolated_subscription(&self, provider: &str) -> bool {
+        lock(&self.providers)
+            .get(provider)
+            .is_some_and(|registered| registered.on_subscription() && registered.own_subscription())
+    }
+
+    /// Live rate-limit snapshot applicable to `provider`, respecting shared vs isolated accounts.
+    pub fn provider_rate_limit(&self, provider: &str) -> Option<RateLimitInfo> {
+        let (on_sub, own_sub, shared_ids) = {
+            let providers = lock(&self.providers);
+            let registered = providers.get(provider)?;
+            let on_sub = registered.on_subscription();
+            let own_sub = registered.own_subscription();
+            let shared_ids: Vec<String> = if on_sub && !own_sub {
+                providers
+                    .iter()
+                    .filter(|(_, item)| item.on_subscription() && !item.own_subscription())
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (on_sub, own_sub, shared_ids)
+        };
+        if !on_sub {
+            return None;
+        }
+        if own_sub {
+            return lock(&self.routing).rate_limits.get(provider).cloned();
+        }
+        let fallback = self.rate_limit();
+        let routing = lock(&self.routing);
+        shared_ids
+            .iter()
+            .filter_map(|id| routing.rate_limits.get(id))
+            .chain(fallback.as_ref())
+            .max_by_key(|info| info.observed_at)
+            .cloned()
+    }
+
+    /// Monthly cap signal observed for `provider`, if any.
+    pub fn provider_monthly_cap(&self, provider: &str) -> Option<aidp_agents::RateWindowSignal> {
+        lock(&self.routing).monthly_caps.get(provider).cloned()
+    }
+
+    /// Active cooldown end timestamp (ms) of `provider` at `now_ms`, if any.
+    pub fn provider_cooldown_until(&self, provider: &str, now_ms: i64) -> Option<i64> {
+        lock(&self.routing)
+            .cooldowns
+            .get(provider)
+            .copied()
+            .filter(|until| *until > now_ms)
+    }
+
+    /// Feeds every normalized provider quota report into routing signals and shared subscription history.
+    /// Returns `true` when at least one provider snapshot or monthly cap changed.
+    pub fn apply_provider_quotas(
+        &self,
+        config: &ProvidersConfig,
+        quotas: &[aidp_agents::ProviderQuota],
+        observed_at_ms: i64,
+    ) -> bool {
+        let evaluated =
+            crate::provider_quota_eval::evaluate_provider_quotas(config, quotas, observed_at_ms);
+        let mut changed = false;
+        let mut shared_info = None;
+        for entry in evaluated {
+            if let Some(info) = entry.rate_limit {
+                let prev = lock(&self.routing)
+                    .rate_limits
+                    .get(&entry.provider)
+                    .cloned();
+                if prev.as_ref().map(|item| (&item.five_hour, &item.seven_day))
+                    != Some((&info.five_hour, &info.seven_day))
+                {
+                    changed = true;
+                }
+                self.note_provider_rate_limit(&entry.provider, &info);
+                if entry.shared_subscription && shared_info.is_none() {
+                    shared_info = Some(info);
+                }
+            }
+            let prev_cap = lock(&self.routing)
+                .monthly_caps
+                .get(&entry.provider)
+                .cloned();
+            if prev_cap != entry.monthly_cap {
+                changed = true;
+            }
+            self.note_provider_monthly_cap(&entry.provider, entry.monthly_cap);
+        }
+        if let Some(info) = shared_info {
+            self.on_rate_limit(info);
+        }
+        changed
+    }
+
+    /// Evaluates the multi-provider budget verdict across the configured default routing chain, and
+    /// keeps the providers it holds so that the launches it allows start on one of the others.
+    pub fn evaluate_budget(
+        &self,
+        running_records: &[SessionRecord],
+        mix: &[String],
+        stats: &aidp_tickets::budget::BudgetStats,
+        cfg: &aidp_tickets::config::BudgetConfig,
+        now_ms: i64,
+    ) -> crate::models::multi_budget_evaluation::MultiBudgetEvaluation {
+        let config = self.providers_config();
+        let chain = crate::multi_budget::routing_chain(&config);
+        let running_dispatcher = running_records
+            .iter()
+            .filter(|rec| {
+                rec.origin.kind == crate::models::constants::multi_budget::DISPATCHER_ORIGIN_KIND
+            })
+            .count();
+        let inputs: Vec<crate::models::provider_budget_input::ProviderBudgetInput> = chain
+            .into_iter()
+            .map(|provider| {
+                let on_subscription = self.provider_on_subscription(&provider);
+                let isolated = self.provider_is_isolated_subscription(&provider);
+                let rate_limit = self.provider_rate_limit(&provider);
+                let unreflected = match rate_limit.as_ref() {
+                    Some(info) => running_records
+                        .iter()
+                        .filter(|rec| {
+                            rec.origin.kind
+                                == crate::models::constants::multi_budget::DISPATCHER_ORIGIN_KIND
+                                && chrono::DateTime::parse_from_rfc3339(&rec.started_at)
+                                    .map(|dt| dt.timestamp_millis() > info.observed_at)
+                                    .unwrap_or(false)
+                                && if isolated {
+                                    rec.provider.as_deref() == Some(provider.as_str())
+                                } else {
+                                    rec.provider.as_deref().is_none_or(|name| {
+                                        !self.provider_is_isolated_subscription(name)
+                                    })
+                                }
+                        })
+                        .count(),
+                    None => 0,
+                };
+                crate::models::provider_budget_input::ProviderBudgetInput {
+                    on_subscription,
+                    rate_limit,
+                    monthly_cap: self.provider_monthly_cap(&provider),
+                    cooldown_until_ms: self.provider_cooldown_until(&provider, now_ms),
+                    unreflected,
+                    provider,
+                }
+            })
+            .collect();
+        let evaluation = crate::multi_budget::evaluate_multi_budget(
+            &inputs,
+            running_dispatcher,
+            mix,
+            stats,
+            cfg,
+            now_ms,
+        );
+        lock(&self.routing).budget_holds = crate::multi_budget::budget_holds(&evaluation);
+        evaluation
     }
 
     /// Puts `provider` out of the auto-routing chains for the configured cooldown. A provider
@@ -115,6 +354,7 @@ impl SessionManager {
         let mut routing = lock(&self.routing);
         let removed = routing.cooldowns.remove(provider).is_some();
         if removed {
+            routing.budget_holds.remove(provider);
             routing.cooldowns.retain(|_, until| *until > now_ms());
             crate::routing::save_cooldowns(&self.state_dir, &routing.cooldowns);
         }

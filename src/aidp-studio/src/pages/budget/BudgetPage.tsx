@@ -2,14 +2,16 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { CARD, H2, TOUCH_LINK } from '../../components/ui/classes'
 import { Link } from '@tanstack/react-router'
 import { memo, useState } from 'react'
-import { useDispatcherBudget, useLastRateLimit } from '../../api/queries'
-import type { DispatcherBudget } from '../../api/types'
+import { useDispatcherBudget, useLastRateLimit, useProviderQuotas } from '../../api/queries'
+import type { DispatcherBudget, ProviderBudgetState } from '../../api/types'
 import type { UsageBucket, UsageGroupBy } from '../../api/types/budget'
 import { Async } from '../../components/Async'
 import { BarChart } from '../../components/BarChart'
-import { formatCount } from '../../lib/format'
+import { formatCount, formatDateTime } from '../../lib/format'
 import { Gauge } from '../../components/Gauge'
 import { QuotasCard } from '../../components/QuotasCard'
+import { RefreshQuotasButton } from '../../components/RefreshQuotasButton'
+import { StatusDot } from '../../components/StatusDot'
 import { gaugeInputs } from '../../lib/gauge'
 import { ticketLabel } from '../unity/queries'
 import { BudgetSettingsForm } from './BudgetSettingsForm'
@@ -36,26 +38,93 @@ const VERDICT_LABEL: Record<string, string> = {
 
 const selectBudget = (budget: DispatcherBudget) => budget
 
+function latestObservedMs(candidates: readonly (string | null | undefined)[]): number | null {
+  let best: number | null = null
+  for (const value of candidates) {
+    if (!value) continue
+    const ms = Date.parse(value)
+    if (!Number.isNaN(ms) && (best === null || ms > best)) best = ms
+  }
+  return best
+}
+
+function providerDetail(state: ProviderBudgetState): string {
+  const parts: string[] = []
+  if (state.utilization5h !== null) parts.push(`5 h : ${Math.round(state.utilization5h * 100)} %`)
+  if (state.utilization7d !== null) parts.push(`7 j : ${Math.round(state.utilization7d * 100)} %`)
+  if (state.utilizationMonthly !== null) parts.push(`mois : ${Math.round(state.utilizationMonthly * 100)} %`)
+  if (state.why && (parts.length === 0 || !state.available)) parts.push(state.why)
+  return parts.join(' · ') || '—'
+}
+
+function providerTone(state: ProviderBudgetState): 'ok' | 'warn' | 'danger' | 'muted' {
+  if (!state.available) return 'danger'
+  if (state.verdict === 'conservative') return 'warn'
+  return 'ok'
+}
+
 const GaugesCard = memo(function GaugesCard() {
   const budget = useDispatcherBudget(selectBudget)
+  const quotas = useProviderQuotas().data
   const needsHistory = budget.isSuccess && budget.data.live === null
   const history = useLastRateLimit(needsHistory)
   const inputs = gaugeInputs(budget.data, needsHistory ? history.data : null)
   const verdict = budget.data?.verdict
+  const observedMs = latestObservedMs([
+    budget.data?.live?.observedAt,
+    verdict?.observedAt,
+    ...(quotas?.map((entry) => entry.fetchedAt) ?? []),
+  ])
+  const activeFallback = verdict?.fallbackFrom && verdict.activeProvider ? verdict.activeProvider : null
+  const chain = verdict?.providers ?? []
   return (
     <section className={CARD} aria-label="Fenêtres et verdict">
-      <h2 className={H2}>Quotas : Claude, Antigravity et fournisseurs</h2>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className={`${H2} mb-0`}>Quotas : Claude, Antigravity et fournisseurs</h2>
+        <div className="flex items-center gap-2 text-xs text-ink-faint">
+          {observedMs !== null ? <span>relevé {formatDateTime(observedMs)}</span> : null}
+          <RefreshQuotasButton mode="label" />
+        </div>
+      </div>
       <p className="mb-2 text-xs text-ink-muted">Claude : fenêtres 5 h et 7 j</p>
       <div className="grid gap-6 sm:grid-cols-2">
         <Gauge label="5h" source={inputs.source} large {...inputs.fiveHour} />
         <Gauge label="7j" source={inputs.source} large {...inputs.sevenDay} />
       </div>
       {verdict ? (
-        <dl className="mt-4 grid grid-cols-[10rem_1fr] gap-y-1 border-t border-line pt-3 text-sm">
+        <dl className="mt-4 grid grid-cols-[10rem_1fr] gap-y-1.5 border-t border-line pt-3 text-sm max-sm:grid-cols-1">
           <dt className="text-ink-muted">Verdict du dispatcher</dt>
-          <dd data-testid="verdict">{VERDICT_LABEL[verdict.verdict] ?? verdict.verdict}</dd>
+          <dd data-testid="verdict" className="flex flex-wrap items-center gap-2">
+            <span>{VERDICT_LABEL[verdict.verdict] ?? verdict.verdict}</span>
+            {activeFallback ? (
+              <span className="font-mono text-xs text-accent">bascule → {activeFallback}</span>
+            ) : null}
+          </dd>
           <dt className="text-ink-muted">Raison</dt>
           <dd>{verdict.why || '—'}</dd>
+          {chain.length > 0 ? (
+            <>
+              <dt className="text-ink-muted">Chaîne de routage</dt>
+              <dd>
+                <ul className="flex flex-col gap-1">
+                  {chain.map((item) => {
+                    const isActive = verdict.activeProvider === item.provider
+                    const isFallback = isActive && Boolean(verdict.fallbackFrom)
+                    const role = isFallback ? 'actif (bascule)' : isActive ? 'actif' : !item.available ? 'saturé' : 'disponible'
+                    const roleClass = isFallback ? 'text-accent' : isActive ? 'text-ok' : !item.available ? 'text-err' : 'text-ink-muted'
+                    return (
+                      <li key={item.provider} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        <StatusDot tone={providerTone(item)} />
+                        <span className="font-mono text-[11.5px] text-ink">{item.provider}</span>
+                        <span className="text-ink-muted tabular-nums">{providerDetail(item)}</span>
+                        <span className={`font-medium ${roleClass}`}>{role}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </dd>
+            </>
+          ) : null}
           <dt className="text-ink-muted">Seuils 5h / 7j</dt>
           <dd>
             {Math.round(verdict.limit5h * 100)}% / {Math.round(verdict.limit7d * 100)}%

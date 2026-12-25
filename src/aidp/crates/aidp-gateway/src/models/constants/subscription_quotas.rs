@@ -8,3 +8,5 @@ pub const SUBSCRIPTION_ANTIGRAVITY: &str = "antigravity";
 pub const FIVE_HOUR_NEEDLES: [&str; 2] = ["5h", "5 h"];
 /// Lowercase substrings of a window name that mark a weekly window.
 pub const WEEKLY_NEEDLES: [&str; 3] = ["weekly", "7d", "7 d"];
+/// Bus event emitted after a provider-quota refresh updates the daemon snapshots.
+pub const EVENT_USAGE_QUOTAS_UPDATED: &str = "usage.quotas_updated";

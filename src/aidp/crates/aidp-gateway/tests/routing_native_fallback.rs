@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use aidp_agents::{
     AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProvidersConfig,
+    RateWindowSignal,
 };
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::ProcessRunner;
@@ -37,6 +38,9 @@ const PARALLEL_TEMPLATE: &str = "fixtures/routing/parallel_auto.yaml";
 const QUOTA_TEXT: &str = "429 Too Many Requests: quota exhausted";
 const ORDINARY_TEXT: &str = "compile failed in Player.cs";
 const ERROR_SUBTYPE: &str = "error_during_execution";
+const INVALID_REPLY: &str = "this is not json";
+const MONTHLY_WINDOW: &str = "monthly";
+const STAGE_MARKER: &str = "AIDP_STAGE=";
 const EXHAUSTED: &str = "alpha";
 const FALLBACK: &str = "beta";
 const STAGE: &str = "draft";
@@ -396,4 +400,42 @@ fn parallel_sibling_stages_each_fall_back_once() {
     for name in [LEFT_STAGE, RIGHT_STAGE] {
         assert_eq!(view.stage(name).unwrap().attempts, 2, "{name}");
     }
+}
+
+/// New: the repair of an autonomous stage that left its pinned provider resumes on the one it ran on.
+#[test]
+fn the_repair_of_a_stage_that_fell_back_resumes_its_session() {
+    let setup = setup(
+        "routing_native_repair",
+        FailingProvider::new(EXHAUSTED, QUOTA_TEXT, Duration::ZERO),
+        ScriptedProvider::named(FALLBACK, None, |call| {
+            if call.nth == 1 {
+                Behaviour::raw(INVALID_REPLY)
+            } else {
+                Behaviour::ok()
+            }
+        }),
+        POLL,
+    );
+    setup.sessions.note_provider_monthly_cap(
+        EXHAUSTED,
+        Some(RateWindowSignal {
+            name: MONTHLY_WINDOW.to_string(),
+            utilization: 1.0,
+            resets_at_ms: aidp_gateway::time::now_ms() + MINUTE_MS,
+        }),
+    );
+    let request = StartNativeRun {
+        autonomous: true,
+        ..start_request(&setup, PINNED_TEMPLATE)
+    };
+    let run_id = setup.manager.start(request).unwrap();
+    let view = setup.manager.wait_for(&run_id, SETTLE).unwrap();
+
+    assert_eq!(view.status, RunStatus::Done, "{}", describe(&view));
+    assert_eq!(setup.exhausted.launched(), 0);
+    let calls = setup.fallback.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].prompt.contains(STAGE_MARKER));
+    assert!(!calls[1].prompt.contains(STAGE_MARKER));
 }

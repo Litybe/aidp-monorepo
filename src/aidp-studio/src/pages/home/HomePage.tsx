@@ -23,6 +23,7 @@ import { useGateDecision } from '../inbox/useGateDecision'
 import { ticketLabel, useUnityStatus } from '../unity/queries'
 import { summarize } from './summary'
 import { QuotaMeter } from '../../components/QuotaMeter'
+import { RefreshQuotasButton } from '../../components/RefreshQuotasButton'
 import { Skeleton } from '../../components/ui/Skeleton'
 
 const NO_TICKETS: never[] = []
@@ -34,10 +35,10 @@ const QUEUE_MAX = 8
 
 function SectionHeader({ title, count, right }: { title: string; count?: number; right?: React.ReactNode }) {
   return (
-    <header className="flex items-baseline gap-2 border-b border-line pb-1.5">
+    <header className="flex items-center gap-2 border-b border-line pb-1.5">
       <h2 className="text-[13.5px] font-semibold text-ink">{title}</h2>
       {count !== undefined ? <span className="font-sans text-xs font-medium text-ink-faint tabular-nums">{count}</span> : null}
-      {right ? <span className="ml-auto text-xs text-ink-faint">{right}</span> : null}
+      {right ? <span className="ml-auto flex items-center gap-1.5 text-xs text-ink-faint">{right}</span> : null}
     </header>
   )
 }
@@ -129,9 +130,12 @@ const QuotasSection = memo(function QuotasSection() {
       <SectionHeader
         title="Quotas"
         right={
-          <Link to="/budget" className={`hover:text-accent ${TOUCH_LINK}`}>
-            Fenêtres glissantes
-          </Link>
+          <>
+            <RefreshQuotasButton mode="icon" size="sm" />
+            <Link to="/budget" className={`hover:text-accent ${TOUCH_LINK}`}>
+              Fenêtres glissantes
+            </Link>
+          </>
         }
       />
       {windows.map((window) => (

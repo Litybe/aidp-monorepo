@@ -112,6 +112,77 @@ describe('Budget page', () => {
     expect((await screen.findAllByTestId('coming-soon')).length).toBeGreaterThanOrEqual(3)
   })
 
+  it('shows multi-provider routing breakdown, active fallback and refreshes quotas on demand', async () => {
+    const multiBudget = {
+      ...BUDGET,
+      verdict: {
+        ...BUDGET.verdict,
+        verdict: 'allow',
+        maxLaunches: 2,
+        why: 'bascule vers hermes-agy',
+        activeProvider: 'hermes-agy',
+        fallbackFrom: 'hermes-claude',
+        providers: [
+          {
+            provider: 'hermes-claude',
+            verdict: 'wait',
+            available: false,
+            maxLaunches: 0,
+            why: '5 h à 96 %',
+            utilization5h: 0.96,
+            utilization7d: 0.72,
+            utilizationMonthly: null,
+            resetsAt5h: null,
+            resetsAt7d: null,
+            waitUntil: null,
+          },
+          {
+            provider: 'hermes-agy',
+            verdict: 'allow',
+            available: true,
+            maxLaunches: 2,
+            why: '',
+            utilization5h: 0.8,
+            utilization7d: 0.44,
+            utilizationMonthly: null,
+            resetsAt5h: null,
+            resetsAt7d: null,
+            waitUntil: null,
+          },
+          {
+            provider: 'freellmapi',
+            verdict: 'wait',
+            available: false,
+            maxLaunches: 0,
+            why: 'cooldown actif',
+            utilization5h: null,
+            utilization7d: null,
+            utilizationMonthly: 0.4,
+            resetsAt5h: null,
+            resetsAt7d: null,
+            waitUntil: null,
+          },
+        ],
+      },
+    }
+    const calls = mockFetch({
+      'GET /dispatcher/budget': { body: multiBudget },
+      'GET /usage/provider-quotas': { body: { providers: [], subscriptions: [] } },
+      'POST /usage/provider-quotas/refresh': { body: { providers: [], subscriptions: [] } },
+    })
+    renderPage(BudgetPage)
+    expect(await screen.findByTestId('verdict')).toHaveTextContent('bascule → hermes-agy')
+    expect(screen.getByText('hermes-claude')).toBeInTheDocument()
+    expect(screen.getAllByText('saturé')).toHaveLength(2)
+    expect(screen.getByText('mois : 40 % · cooldown actif')).toBeInTheDocument()
+    expect(screen.getByText('hermes-agy')).toBeInTheDocument()
+    expect(screen.getByText('actif (bascule)')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Actualiser les quotas' }))
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === 'POST' && call.path === '/usage/provider-quotas/refresh')).toBe(true),
+    )
+  })
+
   it('saves the settings in the daemon shape and shows the daemon errors field by field on 400', async () => {
     const calls = mockFetch({
       'GET /dispatcher/budget': { body: BUDGET },

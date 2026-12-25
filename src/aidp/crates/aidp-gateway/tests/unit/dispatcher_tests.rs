@@ -301,6 +301,9 @@ fn dispatcher_state_shape_is_stable() {
             resets_at_5h: Some("2026-09-14T14:00:00.000Z".to_string()),
             wait_window: None,
             observed_at: Some("2026-09-14T09:08:00.000Z".to_string()),
+            active_provider: None,
+            fallback_from: None,
+            providers: Vec::new(),
         },
     };
 
@@ -1902,4 +1905,299 @@ fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
         "a paused tick starts a launch that was already queued"
     );
     aidp_core::settings::install((*previous).clone());
+}
+
+struct StubSubscriptionProvider {
+    id: &'static str,
+    isolated: bool,
+}
+
+impl aidp_agents::AgentProvider for StubSubscriptionProvider {
+    fn id(&self) -> &str {
+        self.id
+    }
+
+    fn capabilities(&self) -> aidp_agents::Capabilities {
+        aidp_agents::Capabilities::default()
+    }
+
+    fn on_subscription(&self) -> bool {
+        true
+    }
+
+    fn own_subscription(&self) -> bool {
+        self.isolated
+    }
+
+    fn start(
+        &self,
+        _spec: aidp_agents::AgentSpec,
+    ) -> Result<aidp_agents::AgentHandle, aidp_agents::AgentError> {
+        Err(aidp_agents::AgentError::Config("stub provider".to_string()))
+    }
+}
+
+fn multi_provider_config() -> aidp_agents::ProvidersConfig {
+    aidp_agents::ProvidersConfig::from_config_json(&json!({
+        "providers": {
+            "default": "auto",
+            "hermes-claude": {
+                "runner": "hermes",
+                "args": ["--provider", "anthropic"],
+                "models": { "high": "claude-opus-4-6" }
+            },
+            "hermes-agy": {
+                "runner": "hermes",
+                "args": ["--provider", "antigravity"],
+                "models": { "high": "gemini-3-pro" }
+            }
+        },
+        "routing": {
+            "default": ["hermes-claude", "hermes-agy"]
+        }
+    }))
+    .expect("multi-provider config")
+}
+
+fn multi_provider_dispatcher(
+    tag: &str,
+) -> (
+    Dispatcher,
+    Arc<Bus>,
+    TempWorkspace,
+    TempWorkspace,
+    aidp_agents::ProvidersConfig,
+) {
+    let (mut d, bus, vault_ws, state_ws) = dispatcher_with_snapshot(tag, None);
+    let config = multi_provider_config();
+    d.sessions = SessionManager::load_with_runner(
+        state_ws.path(),
+        bus.clone(),
+        d.projects.clone(),
+        Arc::new(aidp_testkit::FakeGit::new()),
+    )
+    .with_providers_config(config.clone())
+    .with_provider(
+        "hermes-claude",
+        Arc::new(StubSubscriptionProvider {
+            id: "hermes-claude",
+            isolated: false,
+        }),
+    )
+    .with_provider(
+        "hermes-agy",
+        Arc::new(StubSubscriptionProvider {
+            id: "hermes-agy",
+            isolated: true,
+        }),
+    );
+    (d, bus, vault_ws, state_ws, config)
+}
+
+fn sample_anthropic_quota(used_5h: f64, reset_in_secs: i64) -> aidp_agents::ProviderQuota {
+    let resets_at = now_ms() / 1000 + reset_in_secs;
+    aidp_agents::ProviderQuota {
+        provider: "hermes-claude".to_string(),
+        runner: "hermes".to_string(),
+        report: aidp_agents::QuotaReport {
+            subscription: Some(aidp_agents::QuotaSubscription {
+                five_hour: Some(aidp_agents::RateLimitWindow {
+                    utilization: used_5h,
+                    resets_at,
+                }),
+                seven_day: Some(aidp_agents::RateLimitWindow {
+                    utilization: 0.25,
+                    resets_at: resets_at + 86_400,
+                }),
+            }),
+            ..Default::default()
+        },
+        fetched_at: now_iso(),
+    }
+}
+
+fn sample_agy_quota(
+    gemini_5h: f64,
+    claude_5h: f64,
+    reset_in_secs: i64,
+) -> aidp_agents::ProviderQuota {
+    let reset_at = iso_of_millis(now_ms() + reset_in_secs * 1000);
+    aidp_agents::ProviderQuota {
+        provider: "hermes-agy".to_string(),
+        runner: "hermes".to_string(),
+        report: aidp_agents::QuotaReport {
+            groups: vec![aidp_agents::QuotaGroup {
+                name: "Antigravity".to_string(),
+                windows: vec![
+                    aidp_agents::QuotaWindow {
+                        id: "gemini-5h".to_string(),
+                        label: "Gemini".to_string(),
+                        window: "5h".to_string(),
+                        remaining_fraction: 1.0 - gemini_5h,
+                        reset_at: reset_at.clone(),
+                        level: aidp_api_types::UsageLevel::of_used(gemini_5h),
+                    },
+                    aidp_agents::QuotaWindow {
+                        id: "claude-5h".to_string(),
+                        label: "Claude/GPT".to_string(),
+                        window: "5h".to_string(),
+                        remaining_fraction: 1.0 - claude_5h,
+                        reset_at,
+                        level: aidp_api_types::UsageLevel::of_used(claude_5h),
+                    },
+                ],
+            }],
+            ..Default::default()
+        },
+        fetched_at: now_iso(),
+    }
+}
+
+#[test]
+fn multi_provider_stays_open_when_primary_saturated_and_fallback_has_room() {
+    let (d, _bus, _vault_ws, _state_ws, config) = multi_provider_dispatcher("multi-fallback");
+    let quotas = vec![
+        sample_anthropic_quota(0.96, 4 * 3600),
+        // Gemini is at 50% (open), while unrelated Claude/GPT family at 99% must be ignored.
+        sample_agy_quota(0.50, 0.99, 2 * 3600),
+    ];
+    d.apply_provider_quotas(&config, &quotas, false);
+
+    d.tick_local("multi-open");
+
+    let state = d.state_json();
+    assert_eq!(state["mode"], json!("normal"), "{state}");
+    assert_eq!(state["budget"]["verdict"], json!("allow"));
+    assert_eq!(state["budget"]["activeProvider"], json!("hermes-agy"));
+    assert_eq!(state["budget"]["fallbackFrom"], json!("hermes-claude"));
+    let providers = state["budget"]["providers"]
+        .as_array()
+        .expect("providers array");
+    assert_eq!(providers.len(), 2);
+    assert_eq!(providers[0]["provider"], json!("hermes-claude"));
+    assert_eq!(providers[0]["available"], json!(false));
+    assert_eq!(providers[1]["provider"], json!("hermes-agy"));
+    assert_eq!(providers[1]["available"], json!(true));
+}
+
+#[test]
+fn multi_provider_waits_on_earliest_reset_and_wakes_early_on_quota_refresh() {
+    let (d, bus, _vault_ws, _state_ws, config) = multi_provider_dispatcher("multi-wake");
+    let saturated = vec![
+        sample_anthropic_quota(0.96, 4 * 3600),
+        sample_agy_quota(0.95, 0.99, 3600),
+    ];
+    d.apply_provider_quotas(&config, &saturated, false);
+    d.tick_local("all-saturated");
+
+    let waiting = d.state_json();
+    assert_eq!(waiting["mode"], json!("waiting"), "{waiting}");
+    let wait_until = waiting["waitUntil"].as_str().expect("waitUntil");
+    let wait_ms = millis_of(wait_until).expect("valid RFC3339");
+    // Earliest reset is hermes-agy (~1h), well before hermes-claude (~4h).
+    assert!(
+        wait_ms < now_ms() + 2 * 3600 * 1000,
+        "waitUntil too far: {wait_until}"
+    );
+
+    // Simulate an early external reset (e.g. holiday reset) pushed by refresh before wait_until.
+    let reset = vec![
+        sample_anthropic_quota(0.05, 5 * 3600),
+        sample_agy_quota(0.95, 0.99, 3600),
+    ];
+    d.apply_provider_quotas(&config, &reset, true);
+
+    let resumed = d.state_json();
+    assert_eq!(resumed["mode"], json!("normal"), "{resumed}");
+    assert_eq!(resumed["waitUntil"], Value::Null);
+    assert_eq!(resumed["budget"]["verdict"], json!("allow"));
+    assert_eq!(resumed["budget"]["activeProvider"], json!("hermes-claude"));
+    assert_eq!(resumed["budget"]["fallbackFrom"], Value::Null);
+
+    let events = bus.recent(100, 0);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == json!("dispatcher.resumed")),
+        "early reset must emit dispatcher.resumed: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == json!(EVENT_USAGE_QUOTAS_UPDATED)),
+        "refresh must emit usage.quotas_updated: {events:?}"
+    );
+}
+
+#[test]
+fn a_forced_refresh_of_an_awake_dispatcher_updates_the_budget_without_a_tick() {
+    let (d, bus, _vault_ws, _state_ws, config) = multi_provider_dispatcher("multi-refresh");
+    d.tick_local("seed");
+    let ticks = |bus: &Bus| {
+        bus.recent(100, 0)
+            .into_iter()
+            .filter(|event| event[EVENT_TYPE_KEY] == json!(EVENT_DISPATCHER_TICK))
+            .count()
+    };
+    let before = ticks(&bus);
+
+    d.apply_provider_quotas(
+        &config,
+        &[
+            sample_anthropic_quota(0.85, 4 * 3600),
+            sample_agy_quota(0.50, 0.99, 2 * 3600),
+        ],
+        true,
+    );
+
+    let state = d.state_json();
+    assert_eq!(state["mode"], json!("normal"), "{state}");
+    assert_eq!(state["budget"]["activeProvider"], json!("hermes-agy"));
+    assert_eq!(ticks(&bus), before);
+    let holds = d.sessions.launch_signals(true).budget_holds;
+    assert_eq!(holds.into_keys().collect::<Vec<_>>(), ["hermes-claude"]);
+}
+
+#[test]
+fn a_waiting_dispatcher_wakes_on_a_provider_that_reports_only_its_week() {
+    let (d, _bus, _vault_ws, _state_ws, config) = multi_provider_dispatcher("multi-week-only");
+    let claude = sample_anthropic_quota(0.96, 4 * 3600);
+    d.apply_provider_quotas(
+        &config,
+        &[claude.clone(), sample_agy_quota(0.95, 0.99, 3600)],
+        false,
+    );
+    d.tick_local("all-saturated");
+    assert_eq!(d.state_json()["mode"], json!("waiting"));
+
+    let mut week_only = sample_agy_quota(0.10, 0.99, 86_400);
+    week_only.report.groups[0].windows.truncate(1);
+    week_only.report.groups[0].windows[0].window = "Weekly".to_string();
+    d.apply_provider_quotas(&config, &[claude, week_only], false);
+
+    let state = d.state_json();
+    assert_eq!(state["mode"], json!("normal"), "{state}");
+    assert_eq!(state["budget"]["activeProvider"], json!("hermes-agy"));
+}
+
+#[test]
+fn a_failure_is_judged_on_the_quota_of_the_provider_that_ran() {
+    let (d, _bus, _vault_ws, _state_ws, config) = multi_provider_dispatcher("multi-exit-code");
+    d.apply_provider_quotas(
+        &config,
+        &[
+            sample_anthropic_quota(0.96, 4 * 3600),
+            sample_agy_quota(0.10, 0.99, 3600),
+        ],
+        false,
+    );
+    let limited = |provider: &str| {
+        let mut rec = sample_session_record("s-fail", Origin::new("dispatcher"));
+        rec.provider = Some(provider.to_string());
+        rec.exit_code = Some(1);
+        d.session_looks_rate_limited(&rec, &aidp_tickets::config::BudgetConfig::default())
+    };
+
+    assert!(limited("hermes-claude"));
+    assert!(!limited("hermes-agy"));
 }

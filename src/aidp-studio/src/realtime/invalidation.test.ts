@@ -33,6 +33,12 @@ describe('keysForEvent', () => {
     expect(ids(keysForEvent(event('gateway.rate_limit')))).toEqual(ids([queryKeys.budget, queryKeys.gatewayStatus]))
   })
 
+  it('maps usage.quotas_updated to provider quotas, budget, dispatcher and status', () => {
+    expect(ids(keysForEvent(event('usage.quotas_updated')))).toEqual(
+      ids([queryKeys.providerQuotas, queryKeys.budget, queryKeys.dispatcher, queryKeys.gatewayStatus]),
+    )
+  })
+
   it('unions exact and prefix rules without duplicates', () => {
     const keys = keysForEvent(event('session.ended'))
     expect(ids(keys)).toEqual(

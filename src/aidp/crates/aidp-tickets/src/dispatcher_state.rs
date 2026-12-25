@@ -105,6 +105,24 @@ pub struct SkippedEntry {
     pub detail: Option<String>,
 }
 
+/// Budget verdict and latest utilization windows of one provider in the routing chain.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderBudgetState {
+    pub provider: String,
+    pub verdict: String,
+    pub available: bool,
+    pub max_launches: usize,
+    pub why: String,
+    pub utilization_5h: Option<f64>,
+    pub utilization_7d: Option<f64>,
+    pub utilization_monthly: Option<f64>,
+    pub resets_at_5h: Option<String>,
+    pub resets_at_7d: Option<String>,
+    pub wait_until: Option<String>,
+}
+
 /// Lot 10a's flat, always-populated budget verdict — the wire shape shared
 /// by the dispatcher that writes it, `index.rs`'s tolerant reader (renders
 /// the dashboard), and `GET /api/dispatcher`. Do not rename or
@@ -134,6 +152,15 @@ pub struct BudgetState {
     pub wait_window: Option<String>,
     /// RFC3339 of the snapshot this verdict was computed from, or `null`.
     pub observed_at: Option<String>,
+    /// Provider carrying launches for this tick when multi-provider routing is active.
+    #[serde(default)]
+    pub active_provider: Option<String>,
+    /// Primary provider skipped in favor of `active_provider` during an active fallback.
+    #[serde(default)]
+    pub fallback_from: Option<String>,
+    /// Per-provider breakdown across the routing chain evaluated for this tick.
+    #[serde(default)]
+    pub providers: Vec<ProviderBudgetState>,
 }
 
 #[cfg(test)]
@@ -167,6 +194,9 @@ mod tests {
             "resetsAt5h",
             "waitWindow",
             "observedAt",
+            "activeProvider",
+            "fallbackFrom",
+            "providers",
         ];
         expected.sort_unstable();
 
