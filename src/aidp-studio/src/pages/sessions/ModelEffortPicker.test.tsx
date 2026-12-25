@@ -146,6 +146,18 @@ describe('ModelEffortPicker', () => {
     fireEvent.pointerUp(slider)
     expect(onChangeEffort.mock.calls).toEqual([['low']])
     expect(slider).toHaveValue('0')
+
+    fireEvent.click(screen.getByRole('button', { name: 'high' }))
+    expect(onChangeEffort.mock.calls).toEqual([['low'], ['high']])
+    expect(slider).toHaveValue('1')
+  })
+
+  it('returns to the notch when ultra was asked but not confirmed', () => {
+    const { trigger, onChangeEffort } = setup(flat, ['low', 'high', 'ultra'], 'high')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('switch', { name: 'Mode ultra' }))
+    fireEvent.click(screen.getByRole('button', { name: 'high' }))
+    expect(onChangeEffort.mock.calls).toEqual([['ultra'], ['high']])
   })
 
   it('renders short clickable tick labels with full names and handles a single effort level', () => {
