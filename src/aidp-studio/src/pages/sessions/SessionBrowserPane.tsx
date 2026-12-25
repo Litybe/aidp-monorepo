@@ -1,11 +1,18 @@
 import { Button } from '../../components/ui/Button'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { browserClose, browserNavigate, browserOpen, browserResize, DEFAULT_ADDRESS, hasNativeBrowser, normalizeAddress, onBrowserAddress, rectOf } from '../../desk/browser'
 import { openExternal } from '../../desk/native'
 import { Icon } from '../../components/ui/Icon'
+import { isLocalPath, localFileOf, SessionBrowserContext } from '../issue/markdown'
 
 /** Only a web address leaves for a new tab when the shell has no browser of its own. */
 const HTTP_URL = /^https?:\/\//i
+
+/** The local file typed or pasted in the address bar (`W:\\out\\page.html`, `file:///…`, quoted by « Copier en tant que chemin »); null for a web address or a search. */
+function localAddress(draft: string): string | null {
+  const text = draft.trim().replace(/^(["'`])(.*)\1$/, '$2')
+  return /^file:\/\//i.test(text) || isLocalPath(text) ? localFileOf(text) : null
+}
 
 /** How long the APK overlay keeps following the pane after a layout change: the mobile drawer slides in. */
 const FOLLOW_MS = 600
@@ -15,6 +22,7 @@ const FOLLOW_MS = 600
  * WebView (no `X-Frame-Options` limit); elsewhere an iframe, which many sites refuse, with the external link as the way out.
  */
 export function SessionBrowserPane({ target = null }: { target?: { url: string; n: number } | null }) {
+  const browser = useContext(SessionBrowserContext)
   const [native] = useState(hasNativeBrowser)
   const [url, setUrl] = useState(target?.url ?? DEFAULT_ADDRESS)
   const [draft, setDraft] = useState(target?.url ?? DEFAULT_ADDRESS)
@@ -82,6 +90,8 @@ export function SessionBrowserPane({ target = null }: { target?: { url: string; 
 
   const go = (event: FormEvent) => {
     event.preventDefault()
+    const file = localAddress(draft)
+    if (file !== null && browser !== null) return browser.open(file)
     const next = normalizeAddress(draft)
     setDraft(next)
     if (next === shown.current) {

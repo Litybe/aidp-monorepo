@@ -2,17 +2,27 @@
 
 use crate::models::constants::session_text_files::*;
 use crate::session_images::{guard_path, image_mime, Refusal};
+use crate::worktrees::BRANCH_WORKTREES_DIR;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-/// True for a repository internal, a secret or a key file, which no route may serve.
+/// True for a repository internal, a secret or a key file, which no route may serve. The session
+/// checkouts under `.aidp/worktrees` are project files, unlike the rest of `.aidp`.
 pub fn is_denied_name(name: &str) -> bool {
     let path = Path::new(name);
-    let denied_dir = path.components().any(|part| match part {
-        Component::Normal(segment) => DENIED_DIRECTORIES
-            .iter()
-            .any(|denied| segment.to_string_lossy().eq_ignore_ascii_case(denied)),
-        _ => false,
+    let folders: Vec<String> = path
+        .components()
+        .filter_map(|part| match part {
+            Component::Normal(segment) => Some(segment.to_string_lossy().to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
+    let denied_dir = folders.iter().enumerate().any(|(index, folder)| {
+        let checkout = folder == AIDP_DIRECTORY
+            && folders
+                .get(index + 1)
+                .is_some_and(|next| next == BRANCH_WORKTREES_DIR);
+        DENIED_DIRECTORIES.contains(&folder.as_str()) && !checkout
     });
     let file = path
         .file_name()

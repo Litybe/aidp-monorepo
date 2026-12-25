@@ -1,7 +1,7 @@
 //! Local views: root and extension guard, confinement, denied names, MIME and headers, token table.
 
 use super::{is_viewable_name, percent_encode, serve};
-use crate::models::constants::local_view::{CONTENT_SECURITY_POLICY, HEIGHT_SCRIPT, MAX_TOKENS};
+use crate::models::constants::local_view::{CONTENT_SECURITY_POLICY, MAX_TOKENS, PAGE_SCRIPT};
 use crate::models::local_views::LocalViews;
 use crate::run_files::RunFilesReply;
 use crate::session_images::{guard_path, Refusal};
@@ -34,7 +34,7 @@ fn served(ws: &TempWorkspace, names: &[&str]) -> RunFilesReply {
 }
 
 #[test]
-fn html_gets_height_script_before_body_close_and_sandbox_csp() {
+fn html_gets_the_page_script_and_sandbox_csp() {
     let ws = fixture();
     let RunFilesReply::File(file) = served(&ws, &["index.html"]) else {
         panic!("expected a file");
@@ -42,7 +42,7 @@ fn html_gets_height_script_before_body_close_and_sandbox_csp() {
     let text = String::from_utf8(file.bytes).unwrap();
     assert_eq!(
         text,
-        format!("<html><body><p>hi</p></body></html>{HEIGHT_SCRIPT}")
+        format!("<html><body><p>hi</p></body></html>{PAGE_SCRIPT}")
     );
     assert_eq!(file.content_type, MIME_HTML);
     assert_eq!(file.content_security_policy, Some(CONTENT_SECURITY_POLICY));
@@ -97,6 +97,17 @@ fn root_file_must_be_viewable_and_under_a_root() {
     let root = vec![ws.child("site")];
     let page = ws.child("site/index.html");
     assert!(guard_path(&page.to_string_lossy(), &root, is_viewable_name, REASON).is_ok());
+    let checkout = ws.child("site/.aidp/worktrees/s1");
+    fs::create_dir_all(&checkout).unwrap();
+    let session_page = checkout.join("page.html");
+    fs::write(&session_page, PAGE).unwrap();
+    assert!(guard_path(
+        &session_page.to_string_lossy(),
+        &root,
+        is_viewable_name,
+        REASON
+    )
+    .is_ok());
     for refused in ["site/css/a.css", "site/.env", "secret.txt"] {
         let path = ws.child(refused);
         assert!(matches!(
