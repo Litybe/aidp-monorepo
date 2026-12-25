@@ -7,6 +7,9 @@ pub const PROVIDER_FLAG_PREFIX: &str = "--provider=";
 pub const USAGE_TIMEOUT: Duration = Duration::from_secs(20);
 pub const MAX_ERROR_CHARS: usize = 200;
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";
+/// Hermes `--provider` values backed by a rate-limited subscription plan.
+pub const SUBSCRIPTION_PROVIDERS: [&str; 4] =
+    [ANTHROPIC_PROVIDER, "antigravity", "openai-codex", "copilot"];
 pub const SESSION_WINDOW_LABEL: &str = "Current session";
 pub const WEEK_WINDOW_LABEL: &str = "Current week";
 pub const DEFAULT_GROUP_NAME: &str = "Account limits";

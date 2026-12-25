@@ -161,6 +161,26 @@ fn a_missing_cli_fails_at_start() {
     assert!(error.to_string().contains(HERMES_BIN_ENV), "{error}");
 }
 
+/// Subscription detection follows `--provider`: Anthropic shares the host plan, other plans are isolated.
+#[test]
+fn hermes_subscription_flags_match_configured_provider() {
+    let entry_with = |args: &[&str]| ProviderEntry {
+        args: args.iter().map(|arg| (*arg).to_string()).collect(),
+        ..ProviderEntry::default()
+    };
+    let anthropic = provider_of(&entry_with(&["--provider", "anthropic"]));
+    assert!(anthropic.on_subscription());
+    assert!(!anthropic.own_subscription());
+
+    let antigravity = provider_of(&entry_with(&["--provider=antigravity"]));
+    assert!(antigravity.on_subscription());
+    assert!(antigravity.own_subscription());
+
+    let custom = provider_of(&entry_with(&["--provider", "custom"]));
+    assert!(!custom.on_subscription());
+    assert!(!custom.own_subscription());
+}
+
 /// A quota error is recognised by the generic markers (hermes has its own markers); an ordinary failure is not.
 #[test]
 fn hermes_quota_failures_are_recognised() {

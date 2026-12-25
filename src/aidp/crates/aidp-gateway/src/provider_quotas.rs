@@ -79,6 +79,16 @@ fn distinct_sources<'a>(
 
 /// The quota entries of every configured provider that has a source, queried concurrently.
 pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
+    collect_provider_quotas(config, false)
+}
+
+/// Re-reads every provider quota source immediately, bypassing `CACHE_TTL` while keeping per-key
+/// in-flight serialization so concurrent refreshes do not spawn duplicate probes.
+pub fn refresh_provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
+    collect_provider_quotas(config, true)
+}
+
+fn collect_provider_quotas(config: &ProvidersConfig, force_refresh: bool) -> Vec<ProviderQuota> {
     let all = builtin_providers(production_runner(), config);
     let providers: Vec<_> = distinct_sources(config, all.keys())
         .into_iter()
@@ -87,7 +97,12 @@ pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
     std::thread::scope(|scope| {
         let handles: Vec<_> = providers
             .iter()
-            .map(|(id, provider)| (id, scope.spawn(move || cached_quota(config, id, provider))))
+            .map(|(id, provider)| {
+                (
+                    id,
+                    scope.spawn(move || cached_quota(config, id, provider, force_refresh)),
+                )
+            })
             .collect();
         handles
             .into_iter()
@@ -180,21 +195,36 @@ fn cached_quota(
     config: &ProvidersConfig,
     id: &str,
     provider: &Arc<dyn AgentProvider>,
+    force_refresh: bool,
 ) -> Option<ProviderQuota> {
     let key = cache_key(config, id);
-    if let Some(quota) = fresh(&key) {
-        return quota;
+    cached_quota_for_key(&key, force_refresh, || {
+        fetch_quota(config, id, provider.as_ref())
+    })
+}
+
+fn cached_quota_for_key(
+    key: &str,
+    force_refresh: bool,
+    fetch: impl FnOnce() -> Option<ProviderQuota>,
+) -> Option<ProviderQuota> {
+    if !force_refresh {
+        if let Some(quota) = fresh(key) {
+            return quota;
+        }
     }
-    let flight = Arc::clone(locked(flights()).entry(key.clone()).or_default());
+    let flight = Arc::clone(locked(flights()).entry(key.to_string()).or_default());
     let _in_flight = locked(&flight);
-    if let Some(quota) = fresh(&key) {
-        return quota;
+    if !force_refresh {
+        if let Some(quota) = fresh(key) {
+            return quota;
+        }
     }
-    let fetched = fetch_quota(config, id, provider.as_ref());
+    let fetched = fetch();
     let mut guard = locked(cache());
-    let previous = guard.get(&key).and_then(|(_, quota)| quota.clone());
+    let previous = guard.get(key).and_then(|(_, quota)| quota.clone());
     let quota = keep_last_known(previous, fetched);
-    guard.insert(key, (Instant::now(), quota.clone()));
+    guard.insert(key.to_string(), (Instant::now(), quota.clone()));
     quota
 }
 

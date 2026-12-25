@@ -1391,6 +1391,14 @@ is `antigravity`, merged on the tightest window); a plan with no source is omitt
 carries the same `level`. Window names are matched by
 substring (`5h`, `Gemini (5h)`; `weekly`, `7d`). `error` is set only when no window was read.
 
+### `POST /api/usage/provider-quotas/refresh`
+
+Bypasses the 60 s quota cache (while keeping per-key in-flight serialization), refreshes every
+configured provider quota source, immediately re-evaluates the dispatcher multi-provider budget
+(waking a waiting dispatcher early when headroom returns), emits `usage.quotas_updated` on the
+bus and returns the same `{ providers, subscriptions }` payload as `GET /api/usage/provider-quotas`.
+Blocked under `AIDP_READ_ONLY` and protected by the same CORS/token rules as every mutating route.
+
 ### `GET /api/usage/rate-limit`
 
 `?limit=` (default 200). Returns a **bare array** of rate-limit snapshots, newest first, each the
@@ -1680,7 +1688,11 @@ until the dispatcher's first budget-aware tick:
   "lastPlan": { "launched": ["LOC-1"], "skipped": [ { "key": "LOC-2", "reason": "project-busy" } ] },
   "budget": { "verdict": "allow", "maxLaunches": 3, "why": "", "utilization5h": 0.5, "utilization7d": 0.31,
     "limit5h": 0.8, "limit7d": 0.9, "reserve5h": 0.1, "reserve7d": 0.02, "unreflected": 0,
-    "resetsAt5h": "2026-09-14T14:35:00.000Z", "waitWindow": null, "observedAt": "2026-09-14T09:07:40.000Z" } }
+    "resetsAt5h": "2026-09-14T14:35:00.000Z", "waitWindow": null, "observedAt": "2026-09-14T09:07:40.000Z",
+    "activeProvider": "hermes-claude", "fallbackFrom": null,
+    "providers": [ { "provider": "hermes-claude", "verdict": "allow", "available": true,
+      "maxLaunches": 3, "why": "", "utilization5h": 0.5, "utilization7d": 0.31,
+      "resetsAt5h": "2026-09-14T14:35:00.000Z", "resetsAt7d": null, "waitUntil": null } ] } }
 ```
 
 `lastPlan.skipped[].reason` is one of the following wire strings: `project-busy`, `no-slot`,
@@ -2701,6 +2713,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `session.workflow_progress` | `{sessionId, runId, phase, agent, label, status, ts}` | **`runId` is the Workflow run id** (e.g. `wf_b0f2b915-acb`) — the same string the stored run state stores as `workflow_run_id` and that a resume passes as `resumeFromRunId`, prefix included. `agent` is the Workflow runtime's agent id; `label` and `phase` are the stage label and phase when the journal carries them, `null` otherwise — and they frequently are null: measured over 280 real runs, only 262 of 2425 `started` journal lines carry `label`/`phase`, and a hand-authored Workflow script (not an aidp run) has no aidp-shaped phase at all, so a consumer must render a null phase, not assume one. `status` is `started`, or the sub-agent reply's `status` on completion (`completed` / `needs_review` / `blocked`), or the literal string `result` when the journal's result payload carries no status string, or `failed`; the sub-agent's full reply envelope is deliberately **not** forwarded — real result lines run 800-4500 bytes. The watcher starts at the Workflow tool result, not the tool call (which returns in about 0.1s), and stops at session end; a resume that re-launches the same run id does not start a second watcher. Computed on a detached thread, a 2-second incremental read of the run's `journal.jsonl`, so it never slows the session transport — the same discipline as `session.changes` and `session.run`. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` (see `automations.rs::pattern_matches`) starts firing on it too, and will see its trigger rate rise — about 17 events per pipeline run, spread over tens of minutes, more than `session.run`, far less than a per-line firehose, and not enough to meaningfully shorten the 500-entry `Bus::recent` catch-up ring (`bus.rs`). |
 | `session.ended` | summary + `exitCode`, `costUsd`, `turns`, `lastText`, `usage` | The process exited. |
 | `gateway.rate_limit` | `{status, fiveHour, sevenDay, isUsingOverage}` | Subscription utilization changed. |
+| `usage.quotas_updated` | `{updatedAt, providers, applied}` | Provider quotas were refreshed (background probe or `POST /api/usage/provider-quotas/refresh`) and the dispatcher budget was re-evaluated. |
 | `routing.decided` | the `decision` line of `routing-decisions.jsonl` | A launch routed by `auto` is about to start. |
 | `preset.saved` | `{presetId, name}` | **Lot 1a.** Emitted by `POST /api/presets` (create or update). |
 | `automation.saved` | `{automationId, name, enabled}` | An automation was created/updated. |

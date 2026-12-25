@@ -120,14 +120,13 @@ pub fn route(
     route_screened(request, config, signals, &|_| None)
 }
 
-/// [`route`] where `refuses` gives the reason a provider cannot run this launch: it is skipped like an unavailable one.
-pub fn route_screened(
-    request: &RouteRequest,
+fn evaluate_chain(
+    rule: String,
+    chain: Vec<String>,
     config: &ProvidersConfig,
     signals: &ProviderSignals,
     refuses: &dyn Fn(&str) -> Option<String>,
 ) -> RoutingDecision {
-    let (rule, chain) = select_chain(request, config);
     let availability: Vec<ProviderAvailability> = chain
         .iter()
         .map(|provider| {
@@ -155,6 +154,35 @@ pub fn route_screened(
     }
 }
 
+/// [`route`] where `refuses` gives the reason a provider cannot run this launch: it is skipped like an unavailable one.
+pub fn route_screened(
+    request: &RouteRequest,
+    config: &ProvidersConfig,
+    signals: &ProviderSignals,
+    refuses: &dyn Fn(&str) -> Option<String>,
+) -> RoutingDecision {
+    let (rule, chain) = select_chain(request, config);
+    evaluate_chain(rule, chain, config, signals, refuses)
+}
+
+/// Evaluates `pinned` followed by the remaining providers of the selected routing chain.
+fn route_fallback_chain(
+    pinned: &str,
+    request: &RouteRequest,
+    config: &ProvidersConfig,
+    signals: &ProviderSignals,
+    refuses: &dyn Fn(&str) -> Option<String>,
+) -> RoutingDecision {
+    let (rule, selected) = select_chain(request, config);
+    let mut chain = vec![pinned.to_string()];
+    for provider in selected {
+        if !chain.iter().any(|existing| existing == &provider) {
+            chain.push(provider);
+        }
+    }
+    evaluate_chain(rule, chain, config, signals, refuses)
+}
+
 /// `resolve_provider`, then the matrix when the provider it names is `auto`; the chosen provider
 /// is resolved like an explicit launch override.
 pub fn resolve_routed(
@@ -176,10 +204,28 @@ pub fn resolve_screened(
     refuses: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(Resolved, Option<RoutingDecision>), AgentError> {
     let resolved = resolve_provider(request, config)?;
-    if resolved.provider != AUTO_PROVIDER {
+    if resolved.provider == AUTO_PROVIDER {
+        let decision = route_screened(route_request, config, signals, refuses);
+        let chosen = ResolveRequest {
+            launch_override: Some(decision.chosen.clone()),
+            tier: request.tier.clone(),
+            ..ResolveRequest::default()
+        };
+        return Ok((resolve_provider(&chosen, config)?, Some(decision)));
+    }
+    if !request.fallback_on_unavailable {
         return Ok((resolved, None));
     }
-    let decision = route_screened(route_request, config, signals, refuses);
+    let blocked = unavailable_reason(config, signals, &resolved.provider)
+        .or_else(|| refuses(&resolved.provider));
+    if blocked.is_none() {
+        return Ok((resolved, None));
+    }
+    let decision =
+        route_fallback_chain(&resolved.provider, route_request, config, signals, refuses);
+    if decision.none_available || decision.chosen == resolved.provider {
+        return Ok((resolved, Some(decision)));
+    }
     let chosen = ResolveRequest {
         launch_override: Some(decision.chosen.clone()),
         tier: request.tier.clone(),

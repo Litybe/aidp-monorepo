@@ -398,10 +398,16 @@ impl SessionManager {
                     seven_day,
                     observed_at: now_ms(),
                 };
-                if let Some(provider) = self.snapshot(id).and_then(|record| record.provider) {
+                let provider = self.snapshot(id).and_then(|record| record.provider);
+                let isolated = provider
+                    .as_deref()
+                    .is_some_and(|name| self.provider_is_isolated_subscription(name));
+                if let Some(provider) = provider {
                     self.note_provider_rate_limit(&provider, &info);
                 }
-                self.on_rate_limit(info)
+                if !isolated {
+                    self.on_rate_limit(info);
+                }
             }
             AgentEvent::Log { line } => {
                 let event = LogSessionEvent {

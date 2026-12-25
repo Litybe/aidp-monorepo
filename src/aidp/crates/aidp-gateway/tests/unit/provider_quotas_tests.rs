@@ -194,3 +194,44 @@ fn subscription_snapshot_ignores_errored_reports() {
     };
     assert!(super::subscription_snapshot(&[quota], 7).is_none());
 }
+
+#[test]
+fn cached_quota_for_key_uses_cache_until_force_refresh_bypasses_ttl() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let key = "test-force-refresh-key";
+    let calls = AtomicUsize::new(0);
+
+    let first = super::cached_quota_for_key(key, false, || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Some(sample_quota(0.95, FETCHED_AT_FIRST))
+    })
+    .expect("first quota");
+    assert_eq!(first.fetched_at, FETCHED_AT_FIRST);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let cached = super::cached_quota_for_key(key, false, || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Some(sample_quota(0.10, FETCHED_AT_SECOND))
+    })
+    .expect("cached quota");
+    assert_eq!(cached.fetched_at, FETCHED_AT_FIRST);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let refreshed = super::cached_quota_for_key(key, true, || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Some(sample_quota(0.90, FETCHED_AT_SECOND))
+    })
+    .expect("refreshed quota");
+    assert_eq!(refreshed.fetched_at, FETCHED_AT_SECOND);
+    assert!((refreshed.report.groups[0].windows[0].remaining_fraction - 0.90).abs() < 1e-9);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    let after = super::cached_quota_for_key(key, false, || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Some(sample_quota(0.99, FETCHED_AT_FIRST))
+    })
+    .expect("post-refresh cached quota");
+    assert_eq!(after.fetched_at, FETCHED_AT_SECOND);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}

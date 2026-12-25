@@ -617,14 +617,25 @@ impl Dispatcher {
                 .cloned()
                 .or_else(|| view.request.provider.clone()),
             tier: Some(stage.model.as_str().to_string()),
+            fallback_on_unavailable: false,
         };
         Ok(resolve_provider(&request, &self.deps.sessions.providers_config())?.provider)
     }
 
-    /// The provider handed to an external host: the stage's own, or the matrix's pick for `auto`.
+    /// The provider handed to an external host: the stage's own, or the matrix's pick for `auto`
+    /// (and fallback when an autonomous stage's pinned provider is currently unavailable).
     fn external_provider(&self, job: &SessionJob, view: &NativeRunView) -> anyhow::Result<String> {
         let provider = self.provider_for(&job.stage, view)?;
-        if provider != AUTO_PROVIDER {
+        let config = self.deps.sessions.providers_config();
+        let needs_route = provider == AUTO_PROVIDER
+            || (view.autonomous
+                && aidp_agents::routing::unavailable_reason(
+                    &config,
+                    &self.deps.sessions.routing_signals(),
+                    &provider,
+                )
+                .is_some());
+        if !needs_route {
             return Ok(provider);
         }
         let request = RouteRequest {
