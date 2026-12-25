@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { SessionBrowserContext } from '../issue/markdown'
 import { SessionBrowserPane } from './SessionBrowserPane'
+
+vi.mock('@tanstack/react-router', () => ({ Link: () => null }))
 
 type Bridge = { open: Mock; resize: Mock; navigate: Mock; close: Mock }
 type Holder = { AidpBrowser?: Bridge; __aidpBrowser?: (url: string) => void }
@@ -47,5 +50,18 @@ describe('SessionBrowserPane on the web', () => {
     render(<SessionBrowserPane target={{ url: 'https://a.fr/', n: 1 }} />)
     expect(screen.getByTitle('Navigateur')).toHaveAttribute('src', 'https://a.fr/')
     expect(screen.getByText(/refusent l'affichage intégré/)).toBeInTheDocument()
+  })
+  it.each([
+    ['W:\\out\\page.html', 'W:\\out\\page.html'],
+    ['"C:\\Mes docs\\page.html"', 'C:\\Mes docs\\page.html'],
+    ['file:///W:/out/page.html#dark', 'W:/out/page.html#dark'],
+  ])('opens the local file %s instead of searching it', (typed, path) => {
+    const open = vi.fn()
+    render(<SessionBrowserContext.Provider value={{ open, localViewUrl: vi.fn() }}><SessionBrowserPane /></SessionBrowserContext.Provider>)
+    const input = screen.getByLabelText('Adresse')
+    fireEvent.change(input, { target: { value: typed } })
+    fireEvent.submit(input)
+    expect(open).toHaveBeenCalledWith(path)
+    expect(screen.getByTitle('Navigateur')).toHaveAttribute('src', 'https://www.google.com')
   })
 })

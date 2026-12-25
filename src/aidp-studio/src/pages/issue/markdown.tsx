@@ -6,11 +6,10 @@ import { CopyButton } from '../../components/CopyButton'
 import { ImageLightbox } from '../../components/ImageLightbox'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { openExternal, SESSION_BROWSER_LINK } from '../../desk/native'
-import { VIEWABLE_FILE } from '../sessions/localView'
+import { VIEWABLE_FILE, withoutSuffix } from '../sessions/localView'
 import { extensionOf, highlight } from './codeHighlight'
 import { EmbedCard, parseEmbedUrl, type Embed } from '../sessions/EmbedCards'
 import { ConnectionsCard, ThemeCard } from '../sessions/InteractiveCards'
-import { InlinePreview } from '../sessions/InlinePreview'
 import { LocalViewCard } from '../sessions/LocalViewCard'
 import { LinkChip, parseRefLink } from '../sessions/LinkChip'
 import { UnityChatCard } from '../sessions/UnityChatCard'
@@ -29,10 +28,20 @@ export const CODE_ARTIFACT_MIN_CHARS = 3000
 
 /** Order matters: `***`, then `**`, then `*`. */
 /** `$x$` math: the opening `$` is not followed by a space, the closing one not preceded by a space nor followed by a digit (so `$5 et $10` stays text). */
-const INLINE = /(`[^`]+`|\$(?=[^\s$])(?:[^$\n\\]|\\.)*?(?<=[^\s\\])\$(?!\d)|!\[[^\]]*\]\([^\s)]+\)|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\s][^*]*\*|\[[^\]]+\]\([^\s)]+\)|https?:\/\/[^\s<>`]+)/g
+const MARKS = /`[^`]+`|\$(?=[^\s$])(?:[^$\n\\]|\\.)*?(?<=[^\s\\])\$(?!\d)|!\[[^\]]*\]\([^\s)]+\)|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\s][^*]*\*|\[[^\]]+\]\([^\s)]+\)|https?:\/\/[^\s<>`]+/
+/** Text files an agent cites and that open in a click: web pages and their sources first, then the usual project files. */
+const FILE_EXT = '(?:html?|svg|css|scss|less|[cm]?jsx?|[cm]?tsx?|vue|svelte|astro|php|json|xml|md|markdown|txt|csv|log|ya?ml|toml|sql|rs|cs|py|sh|ps1|shader|hlsl)'
+/** `:42`, `:42-50`, then the `#fragment` of a page. */
+const FILE_END = '(?::\\d+(?:-\\d+)?)*(?:#[\\w,.=&-]*\\w)?'
+/** A bare path in a text: `W:\\out\\page.html`, `file:///W:/out/page.html#dark`. A Unix path needs a link or backticks (it looks like a route). */
+const BARE_FILE = `(?<![\\w/:])(?:file:///|[A-Za-z]:[\\\\/])[^\\s<>\`"'|*?()[\\]]*\\.${FILE_EXT}${FILE_END}(?!\\w|\\.\\w)`
+const INLINE = new RegExp(`(${MARKS.source}|${BARE_FILE})`, 'g')
+const CITED_FILE = new RegExp(`\\.${FILE_EXT}${FILE_END}$`, 'i')
+/** An inline code that holds a path but is a command, a glob or a cut path. */
+const NOT_ONE_FILE = /\.\w+\s|[*<>|"{}…]|\.{3}/
 const HTTP = /^https?:\/\//i
 /** A repo-relative file (`src/foo/bar.ts`, `bar.ts:42`): no scheme, an extension, an optional line. */
-const RELATIVE_FILE = /^(?![a-zA-Z][a-zA-Z0-9+.-]*:)[\w@.\-/\\]+\.[A-Za-z0-9]+(?::\d+)?$/
+const RELATIVE_FILE = /^(?![a-zA-Z][a-zA-Z0-9+.-]*:)[\w@.\-/\\]+\.[A-Za-z0-9]+(?::\d+(?:-\d+)?)*$/
 
 /** A local file path (drive letter `X:/` `X:\`, or absolute `/…`): chat images from the daemon already show a thumbnail. */
 export function isLocalPath(source: string): boolean {
@@ -80,39 +89,64 @@ export const OpenLocalFileContext = createContext<((path: string) => void) | nul
 export const SessionIdContext = createContext<string | null>(null)
 
 const MEDIA_LINE = /^\s*MEDIA:\s*(\S.*?)\s*$/
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i
 const AUDIO_EXT = /\.(mp3|wav|ogg|m4a|flac|opus|aac)$/i
 const VIDEO_EXT = /\.(mp4|mov|webm|mkv)$/i
 
-/** The card of a `MEDIA:` line: images are already shown by the chat, so none here. */
-function MediaLine({ path, text }: { path: string; text: string }) {
+/** The card of a `MEDIA:` or `::preview` line (`open` shows the page at once): images are already shown by the chat, so none here. */
+function MediaLine({ path, text, open = false }: { path: string; text: string; open?: boolean }) {
   const sessionId = useContext(SessionIdContext)
+  const browser = useContext(SessionBrowserContext)
   if (sessionId === null) return <p>{text}</p>
   if (IMAGE_EXT.test(path)) return null
+  if (browser !== null && VIEWABLE_FILE.test(path)) return <LocalViewCard path={path} initiallyOpen={open} />
   if (AUDIO_EXT.test(path)) return <AudioCard sessionId={sessionId} path={path} />
   if (VIDEO_EXT.test(path)) return <VideoCard sessionId={sessionId} path={path} />
   return <FileCard sessionId={sessionId} path={path} isDir={/[\\/]$/.test(path)} />
 }
 
 /** The file a markdown link points at (`file://`, local path or relative file), without `:line`; null for anything else. */
-function localFileOf(url: string): string | null {
+export function localFileOf(url: string): string | null {
   let path = url.trim()
   if (/^file:\/\//i.test(path)) {
     path = path.replace(/^file:\/\/\/?/i, '')
     if (!/^[a-zA-Z]:/.test(path)) path = `/${path}`
-  } else if (!isLocalPath(path) && !RELATIVE_FILE.test(path)) return null
+  } else if (!isLocalPath(path) && !RELATIVE_FILE.test(withoutSuffix(path))) return null
   try {
     path = decodeURI(path)
   } catch {
     /* garder brut */
   }
-  return path.replace(/(?::\d+)+$|#L\d+.*$/, '')
+  return path.replace(/(?::\d+(?:-\d+)?)+$|#L\d+.*$/, '')
 }
 
-/** The local HTML/SVG files a text links with `[label](path)`, each once. */
+/** The file an inline code cites: a path with a folder, or a page alone (`index.html`); null for code, a command or a glob. */
+function citedFile(code: string): string | null {
+  const text = code.trim()
+  if (!CITED_FILE.test(text) || NOT_ONE_FILE.test(text)) return null
+  return /[/\\]/.test(text) || VIEWABLE_FILE.test(text) ? localFileOf(text) : null
+}
+
+/** The local HTML/SVG files a text shows: linked with `[label](path)`, or cited by their absolute path. */
 function viewableFilesOf(text: string): string[] {
-  const files = [...text.matchAll(/(?<!!)\[[^\]]+\]\(([^\s)]+)\)/g)].map((match) => localFileOf(match[1] ?? '')).filter((file): file is string => file !== null && VIEWABLE_FILE.test(file))
-  return [...new Set(files)]
+  return text.replace(/\*+/g, '').split(INLINE).flatMap((part, index) => {
+    if (index % 2 === 0) return []
+    const link = /^\[[^\]]+\]\(([^\s)]+)\)$/.exec(part)
+    const file = link ? localFileOf(link[1] ?? '') : part.startsWith('`') ? citedFile(part.slice(1, -1)) : localFileOf(part)
+    return file !== null && VIEWABLE_FILE.test(file) && (link || isLocalPath(file)) ? [file] : []
+  })
+}
+
+/** The pages each block of a message shows as cards, each page once per message. */
+function viewCardsOf(blocks: readonly Block[]): string[][] {
+  const seen = new Set<string>()
+  return blocks.map((block) => {
+    const text = block.type === 'paragraph' ? block.text : block.type === 'list' ? block.items.join('\n') : ''
+    return viewableFilesOf(text).filter((file) => {
+      const key = file.replace(/\\/g, '/').toLowerCase()
+      return !seen.has(key) && seen.add(key)
+    })
+  })
 }
 
 function LocalFile({ path, label }: { path: string; label: ReactNode }) {
@@ -121,7 +155,7 @@ function LocalFile({ path, label }: { path: string; label: ReactNode }) {
   if (open === null) return <code className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem]">{label}</code>
   const viewable = browser !== null && VIEWABLE_FILE.test(path)
   return (
-    <Button variant="bare" title={viewable ? 'Ouvrir dans le navigateur' : "Ouvrir l'aperçu"} className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem] text-accent underline" onClick={() => (viewable ? browser.open(path) : open(path))}>
+    <Button variant="bare" title={viewable ? 'Ouvrir dans le navigateur' : "Ouvrir l'aperçu"} className="max-w-full rounded-xs bg-raised px-1 text-left font-mono text-[0.8125rem] [overflow-wrap:anywhere] text-accent underline" onClick={() => (viewable ? browser.open(path) : open(path))}>
       {label}
     </Button>
   )
@@ -164,6 +198,8 @@ function renderMarkdownInline(text: string): ReactNode[] {
     if (image && isLocalPath(image[2] ?? '')) return <Fragment key={index} />
     if (image && HTTP.test(image[2] ?? '')) return <RemoteImage key={index} alt={image[1] ?? ''} src={image[2] ?? ''} />
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      const file = citedFile(part.slice(1, -1))
+      if (file !== null) return <LocalFile key={index} path={file} label={part.slice(1, -1)} />
       return (
         <code key={index} className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem]">
           {part.slice(1, -1)}
@@ -173,13 +209,13 @@ function renderMarkdownInline(text: string): ReactNode[] {
     if (part.startsWith('***') && part.endsWith('***') && part.length > 6) {
       return (
         <strong key={index}>
-          <em>{part.slice(3, -3)}</em>
+          <em>{renderMarkdownInline(part.slice(3, -3))}</em>
         </strong>
       )
     }
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) return <strong key={index}>{part.slice(2, -2)}</strong>
-    if (part.startsWith('~~') && part.endsWith('~~') && part.length > 4) return <del key={index}>{part.slice(2, -2)}</del>
-    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) return <em key={index}>{part.slice(1, -1)}</em>
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) return <strong key={index}>{renderMarkdownInline(part.slice(2, -2))}</strong>
+    if (part.startsWith('~~') && part.endsWith('~~') && part.length > 4) return <del key={index}>{renderMarkdownInline(part.slice(2, -2))}</del>
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) return <em key={index}>{renderMarkdownInline(part.slice(1, -1))}</em>
     const link = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(part)
     if (link) {
       const url = link[2] ?? ''
@@ -202,7 +238,8 @@ function renderMarkdownInline(text: string): ReactNode[] {
         </Fragment>
       )
     }
-    return <Fragment key={index}>{part}</Fragment>
+    const file = index % 2 === 1 ? localFileOf(part) : null
+    return file === null ? <Fragment key={index}>{part}</Fragment> : <LocalFile key={index} path={file} label={part} />
   })
 }
 
@@ -559,8 +596,15 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
   const tooLarge = source.length > MARKDOWN_MAX_CHARS
   const blocks = useMemo(() => (tooLarge ? [] : parseMarkdown(source)), [source, tooLarge])
   const unityShown = useMemo(() => new Set(blocks.flatMap((block, index) => (block.type === 'unity' ? [index] : [])).slice(0, MAX_UNITY_DIRECTIVES)), [blocks])
+  const viewCards = useMemo(() => viewCardsOf(blocks), [blocks])
   const unityLeft = blocks.filter((block) => block.type === 'unity').length - unityShown.size
   if (tooLarge) return <LongMessage source={source} />
+  const withCards = (index: number, node: ReactNode) => (
+    <Fragment key={index}>
+      {node}
+      {viewCards[index]?.map((path) => <LocalViewCard key={path} path={path} />)}
+    </Fragment>
+  )
   return (
     <div className={chat ? 'flex flex-col gap-3 text-sm leading-[22px] text-ink' : 'space-y-2 text-sm text-ink-soft'}>
       {blocks.map((block, index) => {
@@ -597,8 +641,9 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
             )
           case 'list': {
             const Tag = block.ordered ? 'ol' : 'ul'
-            return (
-              <Tag key={index} className={`${block.ordered ? 'list-decimal' : 'list-disc'} pl-5 marker:text-ink-faint ${chat ? 'flex flex-col gap-1 pl-[18px]' : 'space-y-0.5'}`}>
+            return withCards(
+              index,
+              <Tag className={`${block.ordered ? 'list-decimal' : 'list-disc'} pl-5 marker:text-ink-faint ${chat ? 'flex flex-col gap-1 pl-[18px]' : 'space-y-0.5'}`}>
                 {block.items.map((item, itemIndex) => {
                   const task = /^\[([ xX])\]\s+(.*)$/.exec(item)
                   if (!task) return <li key={itemIndex}>{renderInline(item)}</li>
@@ -610,7 +655,7 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
                     </li>
                   )
                 })}
-              </Tag>
+              </Tag>,
             )
           }
           case 'quote':
@@ -624,7 +669,7 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
           case 'embed':
             return <EmbedCard key={index} embed={block.embed} />
           case 'preview':
-            return <InlinePreview key={index} file={block.file} />
+            return <MediaLine key={index} path={block.file} text={block.file} open />
           case 'card':
             return block.card === 'theme' ? <ThemeCard key={index} /> : <ConnectionsCard key={index} />
           case 'unity':
@@ -640,9 +685,8 @@ export function Markdown({ source, chat = false, streaming = false }: { source: 
               </div>
             )
           default: {
-            const cards = viewableFilesOf(block.text)
             const paragraph = /<(?:details|pre|hr)[\s>/]/i.test(block.text) ? <div>{renderInline(block.text)}</div> : <p>{renderInline(block.text)}</p>
-            return cards.length === 0 ? <Fragment key={index}>{paragraph}</Fragment> : <Fragment key={index}>{paragraph}{cards.map((path) => <LocalViewCard key={path} path={path} />)}</Fragment>
+            return withCards(index, paragraph)
           }
         }
       })}

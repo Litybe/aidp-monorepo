@@ -307,6 +307,9 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
   return []
 }
 
+/** An image a text cites, as opposed to one a tool returned. */
+const isCitedImage = (line: StreamLine): boolean => line.kind === 'image' && !line.toolUseId
+
 /** Pure ring + counter, testable without a browser. */
 export class StreamBuffer {
   private readonly ring = new Ring<StreamLine>(STREAM_CAPACITY)
@@ -317,6 +320,17 @@ export class StreamBuffer {
       const prev = this.ring.last()
       if (line.kind === 'text' && prev?.kind === 'text' && prev.parent === line.parent) {
         this.ring.replaceLast(() => true, (p) => ({ ...p, text: p.text + line.text }))
+        continue
+      }
+      // An image the text cites lands mid-word: the line being written goes on below it, uncut (above when nothing was written before that line).
+      const cited = line.kind === 'text' && prev && isCitedImage(prev) ? this.ring.toArray().findLast((l) => !isCitedImage(l)) : undefined
+      if (cited?.kind === 'text' && cited.parent === line.parent) {
+        const cut = cited.text.lastIndexOf('\n') + 1
+        const alone = cited.text.slice(0, cut).trim() === ''
+        this.ring.replaceLast((l) => l === cited, (p) => ({ ...p, text: alone ? p.text + line.text : p.text.slice(0, cut) }))
+        if (alone) continue
+        this.ring.push({ ...line, text: cited.text.slice(cut) + line.text, id: this.nextId })
+        this.nextId += 1
         continue
       }
       this.ring.push({ ...line, id: this.nextId })

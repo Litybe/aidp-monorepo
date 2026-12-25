@@ -11,14 +11,14 @@ import type { SetModeResponse } from '../../api/generated/SetModeResponse'
 import type { SessionInfo, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { CopyButton } from '../../components/CopyButton'
-import { IN_APP_BROWSER_SCOPE, isApk, setInAppBrowser } from '../../desk/native'
+import { IN_APP_BROWSER_SCOPE, isApk, openLocalFile as openWithSystem, setInAppBrowser } from '../../desk/native'
 import { BUTTON, BUTTON_ICON } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { animate } from '../../lib/motion'
 import { isLocalPath, Markdown, OpenLocalFileContext, RunCommandContext, SessionBrowserContext, SessionIdContext, type SessionBrowser } from '../issue/markdown'
-import { localViewUrl } from './localView'
+import { CHAT_INSERT_EVENT, localViewUrl, VIEWABLE_FILE, withoutSuffix } from './localView'
 import { SessionCwdContext } from './UnityChatCard'
 import { termAvailable } from '../terminals/deskTerm'
 import { runInSessionShell } from './sessionShell'
@@ -44,7 +44,6 @@ import { withPending, type Pending } from './composerFiles'
 import { providerName } from '../../lib/providerLabel'
 import { QuestionLine } from './QuestionLine'
 import { ChatErrorLine, UserBubble } from './ChatCard'
-import { CHAT_INSERT_EVENT } from './InlinePreview'
 import { PermissionPrompt } from './PermissionPrompt'
 import { permissionOf } from './permission'
 import { RewindModal } from './RewindModal'
@@ -291,8 +290,12 @@ export function SessionConversation({
   const sessionBrowser = useMemo<SessionBrowser>(
     () => ({
       open: (target) => {
-        if (/^https?:\/\//i.test(target)) showInBrowser(target)
-        else void localViewUrl(absolutePath(target)).then(showInBrowser, () => openLocalFile(target))
+        if (/^https?:\/\//i.test(target)) return showInBrowser(target)
+        const file = withoutSuffix(target)
+        if (!VIEWABLE_FILE.test(target)) return openLocalFile(file)
+        // A page the daemon does not serve (outside the session's folders) goes to the system browser in the Desk; the panel says why elsewhere.
+        const refused = () => openWithSystem(absolutePath(file)).then((done) => done || openLocalFile(file), () => openLocalFile(file))
+        void localViewUrl(absolutePath(target)).then(showInBrowser, refused)
       },
       localViewUrl: (path) => localViewUrl(absolutePath(path)),
     }),
