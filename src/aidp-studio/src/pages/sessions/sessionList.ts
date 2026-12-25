@@ -24,7 +24,7 @@ export function sessionTitle(chat: SessionInfo, local?: string): string {
 /** Asks before ending a session; an automatic one also stops the step that waits for it. */
 export const endQuestion = (chat: Pick<SessionInfo, 'origin'>): string => (isWorkflowSession(chat) ? 'Arrêter cette session ? Son étape de workflow échouera.' : 'Terminer cette session ?')
 
-/** A chat or a workflow session can be continued in a new chat once it has ended. */
+/** An ended chat continues in place, an ended workflow session in a new chat. */
 export const isResumable = (chat: Pick<SessionInfo, 'origin'>): boolean => chat.origin?.kind === 'studio-chat' || isWorkflowSession(chat)
 
 /** The sessions of the chosen kind; a Remote Control session is a conversation. */

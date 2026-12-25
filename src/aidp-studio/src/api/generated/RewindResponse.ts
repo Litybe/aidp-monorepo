@@ -3,4 +3,4 @@
 /**
  * Result of `POST /api/sessions/:id/rewind`.
  */
-export type RewindResponse = { ok: boolean, turn: number, sha: string, conversationRewound: boolean, newSessionId?: string | null, note?: string | null, };
+export type RewindResponse = { ok: boolean, turn: number, sha: string, conversationRewound: boolean, note?: string | null, };

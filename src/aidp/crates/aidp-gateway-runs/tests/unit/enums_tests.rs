@@ -133,11 +133,12 @@ fn session_event_codes_are_pinned() {
         (SessionEvent::TurnCompleted, 9),
         (SessionEvent::TurnEnded, 10),
         (SessionEvent::MessageSent, 11),
+        (SessionEvent::Relaunched, 12),
     ];
     for (event, code) in pinned {
         assert_eq!(event.code(), code);
         assert_eq!(SessionEvent::tag_of_code(code), Some(event.tag()));
     }
     assert_eq!(SessionEvent::tag_of_code(0), None);
-    assert_eq!(SessionEvent::tag_of_code(12), None);
+    assert_eq!(SessionEvent::tag_of_code(13), None);
 }

@@ -24,6 +24,8 @@ pub const IMPORT_SESSION: &str = "INSERT OR IGNORE INTO sessions (id, project_id
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
 /// Keys of the immutable launch fields kept in `session_cold`, never in `sessions.data`.
 pub const COLD_KEYS: [&str; 2] = ["prompt", "inputs"];
+/// Lets the next upsert of an ended session, relaunched by the user, take it out of its final status.
+pub const REOPEN_SESSION: &str = "UPDATE sessions SET is_final = 0 WHERE id = ?1";
 /// The start request a restart replays to relaunch a session, kept beside its prompt.
 pub const SET_SESSION_REQUEST: &str =
     "UPDATE session_cold SET request = ?2 WHERE session = (SELECT num FROM sessions WHERE id = ?1)";

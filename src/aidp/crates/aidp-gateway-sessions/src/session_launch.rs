@@ -344,6 +344,10 @@ impl SessionManager {
                 warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot create initial checkpoint");
             }
             self.send_initial_prompt(&id, &live, &prompt, &images);
+        } else if let Some(text) = &req.follow_up {
+            if let Err(error) = self.reply(&id, &json!({ "text": text })) {
+                warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot send the message of a relaunch");
+            }
         }
         {
             let (mgr, live2, id2) = (self.clone(), live.clone(), id.clone());
@@ -558,10 +562,13 @@ impl SessionManager {
     }
 
     fn new_live(&self, id: &str, control: Arc<dyn AgentControl>) -> Live {
+        let logged =
+            read_jsonl_page::<serde::de::IgnoredAny>(&self.events_file(id), None, 0, usize::MAX)
+                .lines;
         Live {
             held: Mutex::default(),
             handle: Mutex::new(Some(control)),
-            events: Mutex::new(crate::models::EventWindow::default()),
+            events: Mutex::new(crate::models::EventWindow::starting_at(logged)),
             log: Mutex::new(crate::models::event_log::EventLog::new(
                 self.events_file(id),
             )),
@@ -744,12 +751,18 @@ struct ParentChain {
     max_budget_usd: Option<f64>,
 }
 
+/// The first prompt of `record`, or its id once the purge dropped it: a launch needs one, the agent never gets it again.
+pub(super) fn kept_prompt(record: &SessionRecord) -> Option<String> {
+    let kept = Some(&record.prompt).filter(|prompt| !prompt.trim().is_empty());
+    Some(kept.unwrap_or(&record.id).clone())
+}
+
 /// Replays the launch a stopped session stored: its own prompt, provider and what is left to spend.
 fn replay_stored_launch(req: &mut StartRequest, record: &SessionRecord) {
     req.resume_from = None;
     req.external = None;
     req.context_from = None;
-    req.prompt = Some(record.prompt.clone());
+    req.prompt = kept_prompt(record);
     req.inputs = record.inputs.clone();
     req.provider = record.provider.clone();
     req.permission_mode = record
@@ -763,7 +776,7 @@ fn replay_stored_launch(req: &mut StartRequest, record: &SessionRecord) {
 }
 
 /// The engine and the images of a launch whose request is complete and valid.
-fn checked_launch(req: &StartRequest) -> anyhow::Result<(String, Vec<AgentImage>)> {
+pub(super) fn checked_launch(req: &StartRequest) -> anyhow::Result<(String, Vec<AgentImage>)> {
     let engine = req
         .engine
         .clone()

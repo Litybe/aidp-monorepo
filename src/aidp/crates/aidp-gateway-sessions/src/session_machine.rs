@@ -65,6 +65,13 @@ impl Machine for SessionMachine {
                 Vec::new(),
             ),
             (Queued, E::DaemonRestarted { .. }) => moved(Queued),
+            (Done | Failed | Cancelled | Orphaned, E::Relaunched) => (
+                SessionMachineState {
+                    status: Queued,
+                    resumed: true,
+                },
+                Vec::new(),
+            ),
             _ if state.status.is_final() => return Err(SessionReject::Terminal),
             _ => return Err(SessionReject::Illegal),
         };

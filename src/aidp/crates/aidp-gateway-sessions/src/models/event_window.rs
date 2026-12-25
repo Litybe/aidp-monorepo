@@ -6,12 +6,22 @@ use std::collections::VecDeque;
 /// absolute index (their position in the session log); older ones are served from the JSONL file.
 #[derive(Debug, Default)]
 pub struct EventWindow {
+    start: usize,
     first: usize,
     recent: VecDeque<(Value, usize)>,
     bytes: usize,
 }
 
 impl EventWindow {
+    /// An empty window whose first event has absolute index `first`: a relaunched session already logged that many.
+    pub fn starting_at(first: usize) -> Self {
+        Self {
+            start: first,
+            first,
+            ..Self::default()
+        }
+    }
+
     /// Appends `event`, then drops the oldest ones while over a bound; the newest always stays.
     pub fn push(&mut self, event: Value) {
         let size = event.to_string().len();
@@ -35,6 +45,11 @@ impl EventWindow {
     /// Absolute index of the oldest event still in memory.
     pub fn first_index(&self) -> usize {
         self.first
+    }
+
+    /// True while every event pushed is still in memory.
+    pub fn is_whole(&self) -> bool {
+        self.first == self.start
     }
 
     /// Events in memory.

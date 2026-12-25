@@ -300,14 +300,6 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 if rec.session_id_for_resume().is_none() {
                     return Ok(err(STATUS_CONFLICT, ckpt::MODE_NO_RESUME_ID));
                 }
-                if rec.status.is_live() {
-                    if let Err(error) = app.sessions.cancel(id) {
-                        return Ok(api_err(error));
-                    }
-                    if !wait_until_stopped(app, id) {
-                        return Ok(err(STATUS_CONFLICT, ckpt::MODE_STOP_TIMEOUT));
-                    }
-                }
                 let prompt = custom_prompt.unwrap_or_else(|| {
                     if target == aidp_agents::PermissionMode::Plan {
                         ckpt::MODE_PROMPT_PLAN.to_string()
@@ -315,33 +307,16 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                         ckpt::MODE_PROMPT_BUILD.to_string()
                     }
                 });
-                let start_req = StartRequest {
-                    project_id: rec.project_id.clone(),
-                    engine: Some(ENGINE_PROMPT.to_string()),
-                    prompt: Some(prompt),
+                let change = StartRequest {
                     permission_mode: Some(target.as_wire_str().to_string()),
-                    model: rec.model.clone(),
-                    effort: rec.effort.clone(),
-                    max_budget_usd: rec.max_budget_usd,
-                    resume_from: Some(rec.id.clone()),
-                    workspace: Some(crate::models::WorkspaceRequest {
-                        kind: crate::models::enums::WorkspaceKind::Path,
-                        ticket: None,
-                        name: None,
-                        path: Some(rec.cwd.clone()),
-                    }),
-                    origin: Some(rec.origin.clone()),
-                    auto_close: Some(rec.auto_close),
-                    title: rec.title.clone(),
-                    provider: rec.provider.clone(),
-                    mcp_config_id: rec.mcp_config_id.clone(),
+                    follow_up: Some(prompt),
                     ..Default::default()
                 };
-                match app.sessions.start(start_req) {
-                    Ok(launched) => Reply::Json(
+                match app.sessions.relaunch(id, change) {
+                    Ok(_) => Reply::Json(
                         STATUS_OK,
                         serde_json::to_value(aidp_api_types::SetModeResponse {
-                            session_id: launched.id().to_string(),
+                            session_id: id.to_string(),
                             permission_mode: target.as_wire_str().to_string(),
                             switched: true,
                             note: Some(
@@ -375,50 +350,26 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 if model.is_none() && effort.is_none() {
                     return Ok(err(STATUS_BAD_REQUEST, "model or effort required"));
                 }
-                if let Err(error) = app.sessions.set_model(id, model, effort) {
+                let switched = rec.status.is_live() && rec.session_id_for_resume().is_some();
+                let changed = if switched {
+                    let change = StartRequest {
+                        model,
+                        effort,
+                        follow_up: (rec.status != SessionStatus::Idle)
+                            .then(|| ckpt::MODEL_PROMPT.to_string()),
+                        ..Default::default()
+                    };
+                    app.sessions.relaunch(id, change).map(|_| ())
+                } else {
+                    app.sessions.set_model(id, model, effort)
+                };
+                if let Err(error) = changed {
                     return Ok(api_err(error));
                 }
                 let rec = app.sessions.get(id).unwrap_or(rec);
-                let mut switched = false;
-                let mut new_id = id.to_string();
-                if rec.status.is_live() && rec.session_id_for_resume().is_some() {
-                    if let Err(error) = app.sessions.cancel(id) {
-                        return Ok(api_err(error));
-                    }
-                    if !wait_until_stopped(app, id) {
-                        return Ok(err(STATUS_CONFLICT, ckpt::MODE_STOP_TIMEOUT));
-                    }
-                    let start_req = StartRequest {
-                        project_id: rec.project_id.clone(),
-                        engine: Some(ENGINE_PROMPT.to_string()),
-                        prompt: Some(ckpt::MODEL_PROMPT.to_string()),
-                        permission_mode: Some(rec.permission_mode.clone()),
-                        model: rec.model.clone(),
-                        effort: rec.effort.clone(),
-                        max_budget_usd: rec.max_budget_usd,
-                        resume_from: Some(rec.id.clone()),
-                        workspace: Some(crate::models::WorkspaceRequest {
-                            kind: crate::models::enums::WorkspaceKind::Path,
-                            ticket: None,
-                            name: None,
-                            path: Some(rec.cwd.clone()),
-                        }),
-                        origin: Some(rec.origin.clone()),
-                        auto_close: Some(rec.auto_close),
-                        title: rec.title.clone(),
-                        provider: rec.provider.clone(),
-                        mcp_config_id: rec.mcp_config_id.clone(),
-                        ..Default::default()
-                    };
-                    match app.sessions.start(start_req) {
-                        Ok(launched) => new_id = launched.id().to_string(),
-                        Err(error) => return Ok(api_err(error)),
-                    }
-                    switched = true;
-                }
                 Reply::Json(
                     STATUS_OK,
-                    json!({ "sessionId": new_id, "model": rec.model, "effort": rec.effort, "restarted": switched }),
+                    json!({ "sessionId": id, "model": rec.model, "effort": rec.effort, "restarted": switched }),
                 )
             }
         },
@@ -577,53 +528,29 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 {
                     return Ok(api_err(error));
                 }
-                let (conversation_rewound, new_session_id, note) = match req.mode {
-                    aidp_api_types::RewindMode::CodeOnly => (false, None, None),
+                let (conversation_rewound, note) = match req.mode {
+                    aidp_api_types::RewindMode::CodeOnly => (false, None),
                     aidp_api_types::RewindMode::CodeAndConversation => {
                         let can_claude = rec.provider.as_deref()
                             == Some(aidp_agents::config::CLAUDE_PROVIDER)
                             && rec.session_id_for_resume().is_some();
                         if can_claude {
-                            let start_req = StartRequest {
-                                project_id: rec.project_id.clone(),
-                                engine: Some(ENGINE_PROMPT.to_string()),
-                                prompt: Some(format!(
+                            let change = StartRequest {
+                                follow_up: Some(format!(
                                     "{} {}.",
                                     ckpt::REWIND_FORK_PROMPT_PREFIX,
                                     req.turn
                                 )),
-                                permission_mode: Some(rec.permission_mode.clone()),
-                                model: rec.model.clone(),
-                                effort: rec.effort.clone(),
-                                max_budget_usd: rec.max_budget_usd,
-                                resume_from: Some(rec.id.clone()),
                                 fork_session: true,
-                                workspace: Some(crate::models::WorkspaceRequest {
-                                    kind: crate::models::enums::WorkspaceKind::Path,
-                                    ticket: None,
-                                    name: None,
-                                    path: Some(rec.cwd.clone()),
-                                }),
-                                origin: Some(Origin::new(ORIGIN_UI)),
                                 auto_close: Some(false),
-                                provider: rec.provider.clone(),
-                                mcp_config_id: rec.mcp_config_id.clone(),
                                 ..Default::default()
                             };
-                            match app.sessions.start(start_req) {
-                                Ok(launched) => (
-                                    true,
-                                    Some(launched.id().to_string()),
-                                    Some(ckpt::NOTE_CLAUDE_FORK_LIMIT.to_string()),
-                                ),
+                            match app.sessions.relaunch(id, change) {
+                                Ok(_) => (true, Some(ckpt::NOTE_CLAUDE_FORK_LIMIT.to_string())),
                                 Err(error) => return Ok(api_err(error)),
                             }
                         } else {
-                            (
-                                false,
-                                None,
-                                Some(ckpt::NOTE_CONVERSATION_NOT_REWOUND.to_string()),
-                            )
+                            (false, Some(ckpt::NOTE_CONVERSATION_NOT_REWOUND.to_string()))
                         }
                     }
                 };
@@ -634,7 +561,6 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                         turn: req.turn,
                         sha: ckpt_found.sha,
                         conversation_rewound,
-                        new_session_id,
                         note,
                     })?,
                 )
@@ -740,7 +666,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Some(_) => Reply::Json(
                 STATUS_OK,
                 serde_json::to_value(crate::session_activity::activity_from_events(
-                    &app.sessions.events(id),
+                    &app.sessions
+                        .live_events(id)
+                        .unwrap_or_else(|| app.sessions.events(id)),
                 ))?,
             ),
         },
@@ -1207,10 +1135,10 @@ pub(super) fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
         let mut cursor = crate::models::EventCursor::default();
         let mut last_write = Instant::now();
         loop {
-            let running = app
-                .sessions
-                .get(&id)
-                .map(|rec| (!rec.status.is_final(), rec));
+            let running = app.sessions.get(&id).map(|rec| {
+                let open = !rec.status.is_final() || app.sessions.is_relaunching(&id);
+                (open, rec)
+            });
             loop {
                 let page = app.sessions.events_page(&id, &mut cursor, EVENTS_PAGE_SIZE);
                 if page.is_empty() {
@@ -1255,15 +1183,4 @@ pub(super) fn live_sharing_cwd(app: &Arc<App>, id: &str, cwd: &str) -> bool {
         .live()
         .iter()
         .any(|other| other.id != id && other.cwd == cwd)
-}
-
-pub(super) fn wait_until_stopped(app: &Arc<App>, id: &str) -> bool {
-    let deadline = std::time::Instant::now() + Duration::from_millis(ckpt::MODE_WAIT_MS);
-    while std::time::Instant::now() < deadline {
-        if !app.sessions.get(id).is_some_and(|rec| rec.status.is_live()) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(ckpt::MODE_POLL_MS));
-    }
-    false
 }

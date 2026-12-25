@@ -208,6 +208,7 @@ export function SessionConversation({
       ...(from.origin?.kind === 'pr-fix' ? { permissionMode: 'ask' } : {}),
     }).then((next) => {
       if (next.status === 'queued') setQueued(true)
+      else if (next.id === id) return
       else if (onSwitchSession) onSwitchSession(next.id)
       else return navigate({ to: '/sessions/$id', params: { id: next.id } })
     }),
@@ -225,11 +226,6 @@ export function SessionConversation({
     apiPost<SetModeResponse>(routes.sessionMode(id), {
       mode: 'build',
       prompt: 'Plan validé. Implémente le plan proposé.',
-    }).then((next) => {
-      if (next.sessionId !== id) {
-        if (onSwitchSession) onSwitchSession(next.sessionId)
-        else return navigate({ to: '/sessions/$id', params: { id: next.sessionId } })
-      }
     }),
   )
   const info = useSession(id)
@@ -309,7 +305,7 @@ export function SessionConversation({
     const timer = window.setInterval(tick, 1000)
     return () => window.clearInterval(timer)
   }, [hasActivity])
-  const stream = useSessionStream(id, session !== undefined)
+  const stream = useSessionStream(id, session !== undefined, isLive(session?.status))
   const subagents = useMemo(() => runningSubagentRows(subagentRows(stream.lines, activity.data)), [stream.lines, activity.data])
   const background = useMemo(() => backgroundRows(stream.lines, activity.data), [stream.lines, activity.data])
   const rename = useRenameSession()
@@ -518,7 +514,7 @@ export function SessionConversation({
         ) : questions ? (
           <QuestionForm key={session.pendingQuestion?.toolUseId} sessionId={id} toolUseId={session.pendingQuestion?.toolUseId} questions={questions} />
         ) : null}
-        {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
+        {queued && !isLive(session.status) ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
         {isPlanMode && proposedPlan && !busy ? (
           <section className="@container space-y-2 rounded-card border border-accent/40 bg-card p-3" aria-label="Plan proposé">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -563,7 +559,7 @@ export function SessionConversation({
       ) : (
         <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} {...subagentControls} />
       )}
-      <SessionComposer key={id} sessionId={id} status={session.status} locked={isRunByWorkflow(session)} fixedModel={isWorkflowSession(session)} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onSwitchSession={onSwitchSession} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
+      <SessionComposer key={id} sessionId={id} status={session.status} locked={isRunByWorkflow(session)} fixedModel={isWorkflowSession(session)} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
         {compact || !panelOpen ? null : (
           <SessionSidePanel
@@ -601,10 +597,6 @@ export function SessionConversation({
             void queryClient.invalidateQueries({ queryKey: [...f1Keys.session(id), 'changes'] })
             void queryClient.invalidateQueries({ queryKey: [...f1Keys.session(id), 'git'] })
             void queryClient.invalidateQueries({ queryKey: [...f1Keys.session(id), 'checkpoints'] })
-            if (res.newSessionId) {
-              if (onSwitchSession) onSwitchSession(res.newSessionId)
-              else void navigate({ to: '/sessions/$id', params: { id: res.newSessionId } })
-            }
           }}
         />
       ) : null}
