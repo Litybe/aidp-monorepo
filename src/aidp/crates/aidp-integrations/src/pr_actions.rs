@@ -24,6 +24,8 @@ const CONFLICT_AFTER_REBASE: &str = "the pull request conflicts with its base af
 const BRANCH_MOVED: &str = "the branch moved since you read it";
 const HEAD_MISMATCH_MARKER: &str = "head branch was modified";
 const REBASE_CONFLICT_MARKER: &str = "conflict";
+// GitHub can still report `mergeable: UNKNOWN` at the gate: only the merge then says so.
+const MERGE_CONFLICT_MARKER: &str = "merge conflict";
 const ALLOW_SQUASH_KEY: &str = "allow_squash_merge";
 const PR_VIEW_FIELDS: &str = "isDraft,state";
 const HEAD_VIEW_FIELDS: &str = "headRefOid";
@@ -295,6 +297,9 @@ pub fn pr_merge_polling(
         let message = error.to_string();
         if message.to_lowercase().contains(HEAD_MISMATCH_MARKER) {
             return Err(IntegrationError::conflict(BRANCH_MOVED.to_string()));
+        }
+        if message.to_lowercase().contains(MERGE_CONFLICT_MARKER) {
+            return Err(IntegrationError::BaseConflict(message));
         }
         return Err(IntegrationError::upstream(message));
     }

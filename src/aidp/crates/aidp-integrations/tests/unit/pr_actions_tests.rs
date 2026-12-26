@@ -38,6 +38,8 @@ const REBASE_FLAG: &str = "--rebase";
 const UPDATE_CONFLICT_ERROR: &str =
     "GraphQL: merge conflict between base and head (updatePullRequestBranch)";
 
+const MERGE_CONFLICT_ERROR: &str = "GraphQL: Pull Request has merge conflicts (mergePullRequest)";
+
 const NO_RULE_STDERR: &str = "no rule matches";
 const NO_RULE_CODE: i32 = 99;
 const NO_SPAWN: &str = "the gh fake only answers `output`";
@@ -521,6 +523,23 @@ fn reporting_merge_turns_a_base_conflict_into_an_unmerged_outcome() {
     assert!(outcome.conflict);
     assert_eq!(outcome.detail.len(), 1, "{outcome:?}");
     assert!(!fake.called(NEEDLE_MERGE));
+}
+
+#[test]
+fn reporting_merge_turns_a_refusal_by_github_for_conflicts_into_an_unmerged_outcome() {
+    let fake = FakeGh::install(&merge_rules(
+        mergeable_graphql(),
+        REPO_ALLOWS_SQUASH,
+        0,
+        failure(NEEDLE_MERGE, MERGE_CONFLICT_ERROR),
+        answer(NEEDLE_DELETE, ""),
+    ));
+    let outcome =
+        pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
+    assert!(!outcome.merged);
+    assert!(outcome.conflict);
+    assert!(fake.called(NEEDLE_MERGE));
+    assert!(!fake.called(NEEDLE_DELETE));
 }
 
 #[test]
