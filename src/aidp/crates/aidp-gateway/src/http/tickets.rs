@@ -51,6 +51,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     .map(str::to_string)
                     .collect()
             });
+            if keys.as_ref().is_some_and(Vec::is_empty) {
+                return Ok(Reply::Json(STATUS_OK, json!({})));
+            }
             let all = app.sessions.stream(crate::models::SessionQuery {
                 tickets: keys.clone(),
                 with_ticket: true,

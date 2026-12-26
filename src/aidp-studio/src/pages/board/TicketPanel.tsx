@@ -1,11 +1,13 @@
 import { Button } from '../../components/ui/Button'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useFlow, useTicketCosts, useTicketPr } from '../../api/f1queries'
+import { ticketMayHavePr, useFlow, useTicketCosts, useTicketPr } from '../../api/f1queries'
 import type { QueueEntry, Ticket } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
 import { BUTTON, BUTTON_PRIMARY } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { stepIconStatus } from '../../lib/status'
+import { prefetchIssueProps } from '../prefetchProps'
 import { buildJobs } from '../issue/flowJobs'
 import { columnOf, COLUMNS, displayTitle, ticketNumber } from './columns'
 import { prRepoFromUrl } from '../diff/diffModel'
@@ -20,9 +22,11 @@ interface TicketPanelProps {
 }
 
 export function TicketPanel({ ticket, queue, onClose }: TicketPanelProps) {
+  const queryClient = useQueryClient()
   const flow = useFlow(ticket.key).data
-  const pr = useTicketPr(ticket.key, true).data
+  const pr = useTicketPr(ticket.key, ticketMayHavePr(ticket, flow)).data
   const cost = useTicketCosts(ticket.key)
+  const warmIssue = prefetchIssueProps(ticket.key, queryClient, Boolean(flow || ticket.flowSummary))
   const colId = columnOf(ticket)
   const colLabel = COLUMNS.find((c) => c.id === colId)?.label ?? ticket.status
   const branch = ticket.branch ?? pr?.head?.ref ?? null
@@ -47,7 +51,7 @@ export function TicketPanel({ ticket, queue, onClose }: TicketPanelProps) {
           </Button>
         </div>
         <h2 className="text-[20px] leading-tight font-semibold text-ink">
-          <Link to="/issue/$key" params={{ key: ticket.key }} className="hover:text-accent">
+          <Link to="/issue/$key" params={{ key: ticket.key }} className="hover:text-accent" {...warmIssue}>
             {displayTitle(ticket.summary)}
           </Link>
         </h2>
@@ -118,7 +122,7 @@ export function TicketPanel({ ticket, queue, onClose }: TicketPanelProps) {
       </div>
 
       <div className="mt-auto flex items-center gap-1.5 border-t border-line px-3.5 py-2.5">
-        <Link to="/issue/$key" params={{ key: ticket.key }} className={`${BUTTON_PRIMARY} flex-1 justify-center`}>
+        <Link to="/issue/$key" params={{ key: ticket.key }} className={`${BUTTON_PRIMARY} flex-1 justify-center`} {...warmIssue}>
           Ouvrir la session
         </Link>
         <Link

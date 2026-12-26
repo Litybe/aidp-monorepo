@@ -327,3 +327,62 @@ fn ci_of_the_head_sha_takes_the_latest_run_of_each_workflow() {
     assert_eq!(ci_from_runs(&runs, "zzz").verdict, "none");
     assert_eq!(ci_from_runs(&Value::Null, "a").verdict, "none");
 }
+
+#[test]
+fn negative_ticket_pr_lookup_is_remembered_until_ttl_or_invalidation() {
+    let (cache, time) = cache_with_time();
+    let bus = Bus::new();
+    let key = (PathBuf::from("/repo"), "GH-1".to_string());
+    assert!(!cache.ticket_lacks_pr_recently(&key));
+    cache.note_ticket_lacks_pr(key.clone());
+    assert!(cache.ticket_lacks_pr_recently(&key));
+    time.fetch_add(NO_TICKET_PR_TTL_MS - 1, Ordering::SeqCst);
+    assert!(cache.ticket_lacks_pr_recently(&key));
+    time.fetch_add(2, Ordering::SeqCst);
+    assert!(!cache.ticket_lacks_pr_recently(&key));
+    cache.note_ticket_lacks_pr(key.clone());
+    cache.invalidate(&bus, REPO, NUMBER);
+    assert!(!cache.ticket_lacks_pr_recently(&key));
+    let stale_generation = cache.ticket_pr_generation();
+    cache.invalidate(&bus, REPO, NUMBER);
+    cache.note_ticket_lacks_pr_if_current(key.clone(), stale_generation);
+    assert!(!cache.ticket_lacks_pr_recently(&key));
+}
+
+#[test]
+fn pristine_todo_ticket_answers_no_pr_without_probing_gh() {
+    let (cache, _) = cache_with_time();
+    let cache = Arc::new(cache);
+    let now = chrono::Utc::now();
+    let mut ticket = Ticket {
+        key: "GH-99".to_string(),
+        source: aidp_tickets::model::Source::Local,
+        r#type: aidp_tickets::model::IssueType::Task,
+        summary: "Todo task".to_string(),
+        status: Status::Todo,
+        priority: aidp_tickets::model::Priority::Medium,
+        priority_rank: 0,
+        service: "svc".to_string(),
+        template: None,
+        track: None,
+        route: None,
+        flow: None,
+        labels: Vec::new(),
+        components: Vec::new(),
+        epic: None,
+        assignee: None,
+        milestone: None,
+        created: now,
+        updated: now,
+        github: None,
+        autopilot: aidp_tickets::model::Autopilot::default(),
+        tags: Vec::new(),
+    };
+    assert!(is_pristine_unstarted(&ticket));
+    let error = handle_ticket_pr_cached(&cache, &ticket, "GH-99", Path::new("/missing"), false)
+        .unwrap_err();
+    assert_eq!(error.status(), 404);
+    assert_eq!(error.reason, Some(PrRefusalReason::NoPullRequest));
+    ticket.status = Status::InProgress;
+    assert!(!is_pristine_unstarted(&ticket));
+}

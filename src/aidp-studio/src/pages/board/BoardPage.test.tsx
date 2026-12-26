@@ -74,7 +74,7 @@ describe('BoardPage', () => {
     mockApi({
       'GET /tickets': { body: [ready, running] },
       'GET /queue': { body: [] },
-      'GET /tickets/costs': {
+      'GET /tickets/costs?keys=GH-12,GH-13': {
         body: { 'GH-12': { costUsd: 1.5, totals: { totalTokens: 0 } }, 'GH-13': { costUsd: 0.25, totals: { totalTokens: 0 } } },
       },
     })
@@ -89,15 +89,15 @@ describe('BoardPage', () => {
     expect(within(doing).getByText('12 min')).toBeInTheDocument()
   })
 
-  it('asks the costs once for the whole board, never per card', async () => {
+  it('asks the costs once for the board tickets, never per card', async () => {
     const calls = mockApi({
       'GET /tickets': { body: [ready, running] },
       'GET /queue': { body: [] },
-      'GET /tickets/costs': { body: { 'GH-12': { costUsd: 1.5, totals: { totalTokens: 2000 } } } },
+      'GET /tickets/costs?keys=GH-12,GH-13': { body: { 'GH-12': { costUsd: 1.5, totals: { totalTokens: 2000 } } } },
     })
     renderPage(BoardPage)
     expect(await screen.findByText(/1,50/)).toBeInTheDocument()
-    expect(calls.filter((c) => c.path === '/tickets/costs')).toHaveLength(1)
+    expect(calls.filter((c) => c.path === '/tickets/costs?keys=GH-12,GH-13')).toHaveLength(1)
     expect(calls.filter((c) => c.path.endsWith('/cost'))).toHaveLength(0)
   })
 
@@ -105,7 +105,7 @@ describe('BoardPage', () => {
     const calls = mockApi({ 'GET /tickets': { body: [ready, running] }, 'GET /queue': { body: [] } })
     renderPage(BoardPage)
     await screen.findByText('Dash en l’air')
-    await waitFor(() => expect(calls.filter((c) => c.path === '/tickets/costs')).toHaveLength(1))
+    await waitFor(() => expect(calls.filter((c) => c.path === '/tickets/costs?keys=GH-12,GH-13')).toHaveLength(1))
     expect(calls.filter((c) => c.path.endsWith('/cost'))).toHaveLength(0)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByText('Sprite du héros')).toBeInTheDocument()

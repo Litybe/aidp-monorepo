@@ -54,7 +54,7 @@ fn changes_made(store: &FlowStore) -> i64 {
     store
         .database()
         .unwrap()
-        .read(|connection| Ok(connection.total_changes() as i64))
+        .read_writer(|connection| Ok(connection.total_changes() as i64))
         .unwrap()
 }
 

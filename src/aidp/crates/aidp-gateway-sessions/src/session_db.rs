@@ -577,9 +577,7 @@ impl SessionPages {
             let started_slot = values.len();
             values.push(id.clone().into());
             let id_slot = values.len();
-            clauses.push(format!(
-                "(started_at < ?{started_slot} OR (started_at = ?{started_slot} AND id < ?{id_slot}))"
-            ));
+            clauses.push(format!("(started_at, id) < (?{started_slot}, ?{id_slot})"));
         }
         let tail = format!(
             " ORDER BY started_at DESC, id DESC LIMIT {}",

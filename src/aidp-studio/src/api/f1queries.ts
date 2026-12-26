@@ -1,7 +1,7 @@
 import type { ProviderSettings } from './types/providers'
 import { f2Keys } from './f2Keys'
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { ApiError, apiGet, isMissing, retryOptional } from './http'
 import { authFetch } from './auth'
 import { apiBase } from './base'
@@ -64,20 +64,31 @@ export function useTickets() {
   return useQuery(ticketsQuery)
 }
 
+export const ticketQuery = (key: string) => ({
+  queryKey: f1Keys.ticket(key),
+  queryFn: ({ signal }: { signal: AbortSignal }) => apiGet<TicketDetail>(`/tickets/${encodeURIComponent(key)}`, signal),
+  retry: (failures: number, error: Error) => !isMissing(error) && failures < 2,
+})
+
 export function useTicket(key: string) {
+  const client = useQueryClient()
   return useQuery({
-    queryKey: f1Keys.ticket(key),
-    queryFn: ({ signal }) => apiGet<TicketDetail>(`/tickets/${encodeURIComponent(key)}`, signal),
-    retry: (failures, error) => !isMissing(error) && failures < 2,
+    ...ticketQuery(key),
+    placeholderData: () => {
+      const cached = client.getQueryData<Ticket[]>(f1Keys.tickets)?.find((ticket) => ticket.key === key)
+      return cached ? { ticket: cached, body: '' } : undefined
+    },
   })
 }
 
+export const flowQuery = (key: string) => ({
+  queryKey: queryKeys.flow(key),
+  queryFn: ({ signal }: { signal: AbortSignal }) => apiGet<FlowRun>(`/flows/${encodeURIComponent(key)}`, signal),
+  retry: (failures: number, error: Error) => !isMissing(error) && failures < 2,
+})
+
 export function useFlow(key: string) {
-  return useQuery({
-    queryKey: queryKeys.flow(key),
-    queryFn: ({ signal }) => apiGet<FlowRun>(`/flows/${encodeURIComponent(key)}`, signal),
-    retry: (failures, error) => !isMissing(error) && failures < 2,
-  })
+  return useQuery(flowQuery(key))
 }
 
 export function useJournal(key: string, enabled: boolean) {
@@ -326,6 +337,16 @@ const NO_COSTS: TicketCosts = {}
  */
 export function useTicketCostMap<T>(select: (costs: TicketCosts) => T) {
   const client = useQueryClient()
+  const tickets = useTickets().data
+  const keysParam = useMemo(() => {
+    if (!tickets) return ''
+    return tickets
+      .filter((ticket) => ticket.status !== 'done' && ticket.status !== 'cancelled')
+      .map((ticket) => ticket.key)
+      .sort()
+      .map((key) => encodeURIComponent(key))
+      .join(',')
+  }, [tickets])
   const missing = useQuery({
     queryKey: COSTS_MISSING,
     queryFn: () => false,
@@ -333,10 +354,10 @@ export function useTicketCostMap<T>(select: (costs: TicketCosts) => T) {
     initialData: false,
   }).data
   return useQuery({
-    queryKey: f1Keys.costs,
+    queryKey: [...f1Keys.costs, keysParam] as const,
     queryFn: async ({ signal }) => {
       try {
-        return await apiGet<TicketCosts>('/tickets/costs', signal)
+        return await apiGet<TicketCosts>(`/tickets/costs?keys=${keysParam}`, signal)
       } catch (error) {
         if (!isMissing(error)) throw error
         client.setQueryData(COSTS_MISSING, true)
@@ -344,7 +365,7 @@ export function useTicketCostMap<T>(select: (costs: TicketCosts) => T) {
       }
     },
     select,
-    enabled: !missing,
+    enabled: !missing && keysParam.length > 0,
     placeholderData: keepPreviousData,
     ...NO_RETRY,
   })
@@ -354,6 +375,12 @@ export function useTicketCostMap<T>(select: (costs: TicketCosts) => T) {
 export function useTicketCosts(key: string): TicketCostSummary | undefined {
   const select = useCallback((costs: TicketCosts) => costs[key], [key])
   return useTicketCostMap(select).data
+}
+
+/** False for untouched `todo`/`queued` tickets with no branch or flow, avoiding cold `gh` lookups. */
+export function ticketMayHavePr(ticket: Ticket, flow?: FlowRun): boolean {
+  if (flow || ticket.flowSummary || ticket.branch) return true
+  return ticket.status !== 'todo' && ticket.status !== 'queued'
 }
 
 export function useTicketPr(key: string, enabled: boolean) {

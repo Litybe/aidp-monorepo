@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { isMissing } from '../../api/http'
-import { useFlow, useTicket, useTicketCost, useTicketPr } from '../../api/f1queries'
+import { ticketMayHavePr, useFlow, useTicket, useTicketCost, useTicketPr } from '../../api/f1queries'
 import type { FlowRun, Ticket } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
 import { LaunchRunButton } from '../../components/run/LaunchButtons'
@@ -62,7 +62,7 @@ function hasBlockedStep(flow: FlowRun | undefined): boolean {
 }
 
 function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | undefined; activity: Activity }) {
-  const pr = useTicketPr(ticket.key, true).data
+  const pr = useTicketPr(ticket.key, ticketMayHavePr(ticket, flow)).data
   const total = costLabel(useTicketCost(ticket.key).data)
   const flowPr = flow?.pr ?? null
   const flowActive = flow ? isActiveFlow(flow.status) : false
@@ -139,7 +139,7 @@ function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | un
 }
 
 function Summary({ ticket, body, flow, onFix }: { ticket: Ticket; body: string | undefined; flow: FlowRun | undefined; onFix: (step: string) => void }) {
-  const pr = useTicketPr(ticket.key, true).data
+  const pr = useTicketPr(ticket.key, ticketMayHavePr(ticket, flow)).data
   const rejected = flow?.steps[MERGE_STEP]?.reason === 'rejected' && flow.status !== 'done' && flow.status !== 'aborted'
   const canFix = rejected && resolveRejectPr(flow, pr) !== null
   const lane = ticket.phase === 'to-test' || ticket.phase === 'testing' ? 'test' : ticket.phase === 'dev' ? 'dev' : null
@@ -199,7 +199,7 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
   const { recovery } = useRecovery(ticket, flow)
   // Held here: the gate and the unblock block unmount when the flow changes state.
   const [rejectDialog, setRejectDialog] = useState<{ step: string; resume: boolean } | null>(null)
-  const prData = useTicketPr(ticket.key, true).data
+  const prData = useTicketPr(ticket.key, ticketMayHavePr(ticket, flow)).data
   const rejectPr = flow ? resolveRejectPr(flow, prData) : null
   const search = useSearch({ strict: false }) as { tab?: unknown }
   const navigate = useNavigate()

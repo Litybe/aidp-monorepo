@@ -834,7 +834,7 @@ fn a_full_flow_run_reports_what_it_writes_to_the_flow_tables() {
 
     let transactions = database.io_counts().1 - transactions_before;
     let rows: Vec<(String, i64, i64, i64, i64, i64, i64)> = database
-        .read(|connection| {
+        .read_writer(|connection| {
             let mut statement = connection.prepare(STORAGE_REPORT_SQL)?;
             let rows = statement
                 .query_map([], |row| {

@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { inboxQuery, queueQuery, ticketsQuery } from '../api/f1queries'
+import { flowQuery, inboxQuery, queueQuery, ticketQuery, ticketsQuery } from '../api/f1queries'
 import { dispatcherBudgetQuery } from '../api/queries'
 import { IS_DESK } from '../api/base'
 
@@ -51,6 +51,13 @@ export function prefetchPage(to: string, client?: QueryClient): void {
   if (load) void load().catch(() => {})
   // prefetchQuery skips fresh data, so a warm cache costs nothing.
   if (client) MAIN_QUERIES[to]?.(client)
+}
+
+/** Warms the issue chunk plus its ticket (and active flow, if any) before the click. */
+export function prefetchIssue(key: string, client: QueryClient, hasFlow = false): void {
+  prefetchPage('/issue/$key')
+  void client.prefetchQuery(ticketQuery(key))
+  if (hasFlow) void client.prefetchQuery(flowQuery(key))
 }
 
 type IdleWindow = Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }

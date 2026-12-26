@@ -17,10 +17,11 @@ use aidp_integrations::gh::{in_dir, pr_resolve_checked, repo_slug};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::pr::{fetch_branch_rules, pr_status_with_rules, BranchRules};
 use aidp_integrations::IntegrationError;
-use aidp_tickets::model::Ticket;
+use aidp_tickets::model::{Status, Ticket};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const PR_STATUS_EVENT: &str = "pr.status";
@@ -49,6 +50,9 @@ const URL_SEPARATOR: char = '/';
 /// How long a failed branch lookup (`gh` absent, unauthenticated, offline) answers `None` without rerunning `gh`.
 const BRANCH_FAILURE_TTL_MS: i64 = 60_000;
 const MAX_BRANCH_FAILURES: usize = 256;
+/// How long a ticket found without a pull request stays remembered before probing `gh` again.
+const NO_TICKET_PR_TTL_MS: i64 = 300_000;
+const MAX_NO_TICKET_PRS: usize = 256;
 /// What `git rev-parse --abbrev-ref HEAD` prints on a detached head.
 const GH_RUN_FIELDS: &str = "name,status,conclusion,url,headSha";
 const GH_RUN_LIMIT: &str = "30";
@@ -107,6 +111,8 @@ pub struct PrStatusCache {
     branch_prs: SwrCache<TicketPrKey, Option<Value>>,
     branch_ci: SwrCache<TicketPrKey, SessionCi>,
     branch_failures: Mutex<HashMap<TicketPrKey, i64>>,
+    no_ticket_prs: Mutex<HashMap<TicketPrKey, i64>>,
+    no_ticket_pr_generation: AtomicU64,
 }
 
 impl PrStatusCache {
@@ -119,7 +125,44 @@ impl PrStatusCache {
             branch_prs: SwrCache::live(|| current().caches.ticket_pr_ttl()),
             branch_ci: SwrCache::live(|| current().caches.ticket_pr_ttl()),
             branch_failures: Mutex::new(HashMap::new()),
+            no_ticket_prs: Mutex::new(HashMap::new()),
+            no_ticket_pr_generation: AtomicU64::new(0),
         }
+    }
+
+    /// Current invalidation generation of the negative ticket-PR cache.
+    pub fn ticket_pr_generation(&self) -> u64 {
+        self.no_ticket_pr_generation.load(Ordering::SeqCst)
+    }
+
+    /// Remembers that `key` had no pull request now.
+    pub fn note_ticket_lacks_pr(&self, key: TicketPrKey) {
+        let generation = self.ticket_pr_generation();
+        self.note_ticket_lacks_pr_if_current(key, generation);
+    }
+
+    /// Remembers `key` as lacking a PR only if no invalidation occurred since `generation`.
+    pub fn note_ticket_lacks_pr_if_current(&self, key: TicketPrKey, generation: u64) {
+        let mut missing = lock(&self.no_ticket_prs);
+        if self.no_ticket_pr_generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        if missing.len() >= MAX_NO_TICKET_PRS {
+            missing.clear();
+        }
+        missing.insert(key, self.clock.now_ms());
+    }
+
+    /// Forgets the cached absence of a pull request for `key`.
+    pub fn clear_ticket_lacks_pr(&self, key: &TicketPrKey) {
+        lock(&self.no_ticket_prs).remove(key);
+    }
+
+    /// True when `key` had no pull request less than the negative TTL ago.
+    pub fn ticket_lacks_pr_recently(&self, key: &TicketPrKey) -> bool {
+        lock(&self.no_ticket_prs)
+            .get(key)
+            .is_some_and(|checked_at| self.clock.now_ms() - checked_at < NO_TICKET_PR_TTL_MS)
     }
 
     /// Remembers that the lookup of `key` failed now.
@@ -191,6 +234,8 @@ impl PrStatusCache {
     /// Drops the cached status and tells subscribers the PR changed.
     pub fn invalidate(&self, bus: &Bus, repo: &str, number: u64) {
         lock(&self.statuses).remove(&(repo.to_string(), number));
+        self.no_ticket_pr_generation.fetch_add(1, Ordering::SeqCst);
+        lock(&self.no_ticket_prs).clear();
         self.ticket_prs.clear();
         self.branch_prs.clear();
         bus.emit(
@@ -325,17 +370,39 @@ pub fn ticket_key_of_branch(branch: &str) -> Option<&str> {
         .find_map(|prefix| branch.strip_prefix(prefix))
 }
 
-/// The number of the PR of `feat/<key>`, else of `fix/<key>`, in `project_dir`.
-fn resolve_ticket_branch_pr(project_dir: &Path, key: &str) -> Result<Option<u64>, PrRouteError> {
+/// True when no work has started on `ticket`: no PR, no branch and no attempt yet.
+fn is_pristine_unstarted(ticket: &Ticket) -> bool {
+    matches!(ticket.status, Status::Todo | Status::Queued)
+        && ticket.autopilot.pr.is_none()
+        && ticket.autopilot.branch.is_none()
+        && ticket.autopilot.attempts == 0
+}
+
+/// The number of the PR of `recorded_branch`, else `feat/<key>` or `fix/<key>`, in `project_dir`.
+fn resolve_ticket_branch_pr(
+    project_dir: &Path,
+    key: &str,
+    recorded_branch: Option<&str>,
+) -> Result<Option<u64>, PrRouteError> {
+    let known = recorded_branch.filter(|branch| !branch.is_empty());
+    if let Some(branch) = known {
+        if let Some(number) = resolve_branch_pr(project_dir, branch)? {
+            return Ok(Some(number));
+        }
+    }
     for prefix in TICKET_BRANCH_PREFIXES {
-        if let Some(number) = resolve_branch_pr(project_dir, &format!("{prefix}{key}"))? {
+        let candidate = format!("{prefix}{key}");
+        if known == Some(candidate.as_str()) {
+            continue;
+        }
+        if let Some(number) = resolve_branch_pr(project_dir, &candidate)? {
             return Ok(Some(number));
         }
     }
     Ok(None)
 }
 
-/// Status of a ticket's PR: `autopilot.pr` first, else the PR of `feat/<KEY>` or `fix/<KEY>` in `project_dir`.
+/// Status of a ticket's PR: `autopilot.pr` first, else the PR of its branch in `project_dir`.
 pub fn handle_ticket_pr(
     cache: &PrStatusCache,
     ticket: &Ticket,
@@ -351,10 +418,26 @@ pub fn handle_ticket_pr(
         .and_then(|pr| pr.number.or_else(|| number_from_pr_url(&pr.url)));
     let number = match recorded {
         Some(number) => number,
-        None => resolve_ticket_branch_pr(project_dir, key)?.ok_or_else(|| no_pr_error(&branch))?,
+        None if !refresh && is_pristine_unstarted(ticket) => return Err(no_pr_error(&branch)),
+        None => resolve_ticket_branch_pr(project_dir, key, ticket.autopilot.branch.as_deref())?
+            .ok_or_else(|| no_pr_error(&branch))?,
     };
     let repo = in_dir(project_dir, || repo_slug(None)).ok_or_else(|| no_pr_error(&branch))?;
     handle_status(cache, &repo, number, refresh)
+}
+
+fn compute_ticket_pr(
+    cache: &PrStatusCache,
+    ticket: &Ticket,
+    key: &str,
+    project_dir: &Path,
+    refresh: bool,
+) -> Result<Option<Value>, PrRouteError> {
+    match handle_ticket_pr(cache, ticket, key, project_dir, refresh) {
+        Ok(status) => Ok(Some(status)),
+        Err(error) if error.reason == Some(PrRefusalReason::NoPullRequest) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// [`handle_ticket_pr`] answered from a stale-while-revalidate cache: the last answer comes back
@@ -367,25 +450,53 @@ pub fn handle_ticket_pr_cached(
     project_dir: &Path,
     refresh: bool,
 ) -> Result<Value, PrRouteError> {
+    let branch = format!("{TICKET_BRANCH_PREFIX}{key}");
+    if !refresh && is_pristine_unstarted(ticket) {
+        return Err(no_pr_error(&branch));
+    }
     let slot = (project_dir.to_path_buf(), key.to_string());
+    let has_recorded_pr = ticket.autopilot.pr.is_some();
+    if refresh || has_recorded_pr {
+        cache.clear_ticket_lacks_pr(&slot);
+    } else if cache.ticket_lacks_pr_recently(&slot) {
+        return Err(no_pr_error(&branch));
+    }
     let (shared, owned_ticket, owned_key, owned_dir) = (
         Arc::clone(cache),
         ticket.clone(),
         key.to_string(),
         project_dir.to_path_buf(),
     );
-    let compute =
-        move || match handle_ticket_pr(&shared, &owned_ticket, &owned_key, &owned_dir, refresh) {
-            Ok(status) => Ok(Some(status)),
-            Err(error) if error.reason == Some(PrRefusalReason::NoPullRequest) => Ok(None),
-            Err(error) => Err(error),
-        };
+    let computed = Arc::new(AtomicBool::new(false));
+    let compute_ran = Arc::clone(&computed);
+    let compute_slot = slot.clone();
+    let compute = move || {
+        compute_ran.store(true, Ordering::SeqCst);
+        let generation = shared.ticket_pr_generation();
+        let result = compute_ticket_pr(&shared, &owned_ticket, &owned_key, &owned_dir, refresh);
+        match &result {
+            Ok(Some(_)) => shared.clear_ticket_lacks_pr(&compute_slot),
+            Ok(None) if owned_ticket.autopilot.pr.is_none() => {
+                shared.note_ticket_lacks_pr_if_current(compute_slot.clone(), generation);
+            }
+            _ => {}
+        }
+        result
+    };
     let found = if refresh {
-        cache.ticket_prs.refresh(slot, compute)
+        cache.ticket_prs.refresh(slot.clone(), compute)
     } else {
-        cache.ticket_prs.get(slot, compute)
+        cache.ticket_prs.get(slot.clone(), compute)
     }?;
-    found.ok_or_else(|| no_pr_error(&format!("{TICKET_BRANCH_PREFIX}{key}")))
+    let found = match found {
+        None if has_recorded_pr && !refresh && !computed.load(Ordering::SeqCst) => {
+            cache.ticket_prs.refresh(slot, || {
+                compute_ticket_pr(cache, ticket, key, project_dir, false)
+            })?
+        }
+        other => other,
+    };
+    found.ok_or_else(|| no_pr_error(&branch))
 }
 
 /// Status of the PR of `branch` in `project_dir`, from a stale-while-revalidate cache (a read

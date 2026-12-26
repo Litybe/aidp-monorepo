@@ -859,7 +859,7 @@ fn a_native_run_with_launch_data_writes_few_bytes_to_the_runs_table_per_stage_ch
     }
     let (writes, bytes): (i64, i64) =
         database
-            .read(|connection| {
+            .read_writer(|connection| {
                 Ok(connection
                     .query_row(RUNS_BYTES_REPORT, [], |row| Ok((row.get(0)?, row.get(1)?)))?)
             })
@@ -947,7 +947,7 @@ fn a_plain_save_and_a_stage_change_keep_the_cold_request_and_write_it_once() {
     })
     .unwrap();
     let writes: i64 = database
-        .read(|connection| {
+        .read_writer(|connection| {
             Ok(connection.query_row("SELECT COUNT(*) FROM cold_writes", [], |row| row.get(0))?)
         })
         .unwrap();
