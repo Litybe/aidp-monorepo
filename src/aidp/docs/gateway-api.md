@@ -1356,7 +1356,7 @@ run row (`runs.pixellab`, `runs.pixellab_balance`); the routes read those column
 `GET /api/worktrees`, `GET /api/tickets/:key/pr`, `GET /api/catalog/templates|flows[/:id]`,
 `GET /api/memory` and `GET /api/unity/status` are served stale-while-revalidate (`swr_cache.rs`): the
 last answer comes back at once and, once older than its TTL (worktrees 20 s, ticket pull request
-30 s, catalogue 30 s, memory 10 s, Unity processes 5 s), a background thread computes the next one.
+30 s, negative ticket PR lookups 300 s, catalogue 30 s, memory 10 s, Unity processes 5 s), a background thread computes the next one.
 Only the first read after startup waits for `git`, `gh` or the disk. A write (`POST /api/worktrees/*`,
 a catalogue or memory write, a memory event, a PR webhook) drops the cached answers, and
 `?refresh=1` on `GET /api/tickets/:key/pr` reads again now. `GET /api/prs` keeps its inbox cache
@@ -2275,10 +2275,12 @@ next request retries it. The query and the gate verdicts live in
 
 ### `GET /api/tickets/:key/pr`
 
-Resolves the ticket's pull request (`autopilot.pr` when set, else the PR of branch `feat/<KEY>` in
-the ticket's project) and returns the same body as `/api/prs/status`. When none exists the answer is
-`404` with `{"error": "...", "code": "...", "reason": "no-pull-request"}`. The answer
-is also `404` when no project is registered for the ticket's service.
+Resolves the ticket's pull request (`autopilot.pr` when set, else `autopilot.branch` or the PR of
+branch `feat/<KEY>` / `fix/<KEY>` in the ticket's project) and returns the same body as
+`/api/prs/status`. Untouched `todo`/`queued` tickets (no `autopilot.pr`, `autopilot.branch` or
+attempt) answer `404` immediately without calling `gh` unless `?refresh=1` is passed. When none
+exists the answer is `404` with `{"error": "...", "code": "...", "reason": "no-pull-request"}`.
+The answer is also `404` when no project is registered for the ticket's service.
 
 ### Cache invalidation and the `pr.status` event
 

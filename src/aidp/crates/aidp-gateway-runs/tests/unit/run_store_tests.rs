@@ -390,7 +390,9 @@ const STAGE_ROW: &str = "stage";
 
 fn row_writes(database: &StateDb, what: &str) -> i64 {
     database
-        .read(|connection| Ok(connection.query_row(SELECT_ROW_WRITES, [what], |row| row.get(0))?))
+        .read_writer(|connection| {
+            Ok(connection.query_row(SELECT_ROW_WRITES, [what], |row| row.get(0))?)
+        })
         .unwrap()
 }
 

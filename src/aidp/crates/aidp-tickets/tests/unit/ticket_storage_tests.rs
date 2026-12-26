@@ -67,7 +67,7 @@ fn a_ticket_edit_reports_what_it_writes_to_the_ticket_tables() {
     let transactions = store.database().io_counts().1 - transactions_before;
     let rows: Vec<(String, i64, i64)> = store
         .database()
-        .read(|connection| {
+        .read_writer(|connection| {
             let mut statement = connection.prepare(STORAGE_REPORT_SQL)?;
             let rows = statement
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?

@@ -909,3 +909,59 @@ fn legacy_documents_get_their_partial_purge_index_and_keep_their_rows() {
         .unwrap();
     assert_eq!(rows, 1);
 }
+
+#[test]
+fn reads_do_not_block_behind_an_open_write_transaction_on_a_file_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = StateDb::shared(&db_path(dir.path())).unwrap();
+    db.write(|tx| {
+        tx.execute_batch(TABLE)?;
+        tx.execute(INSERT, ["before"])?;
+        Ok(())
+    })
+    .unwrap();
+    let started = Arc::new(std::sync::Barrier::new(2));
+    let release = Arc::new(std::sync::Barrier::new(2));
+    let writer_db = Arc::clone(&db);
+    let writer_started = Arc::clone(&started);
+    let writer_release = Arc::clone(&release);
+    let writer = std::thread::spawn(move || {
+        writer_db
+            .write(|tx| {
+                tx.execute(INSERT, ["during"])?;
+                writer_started.wait();
+                writer_release.wait();
+                Ok(())
+            })
+            .unwrap();
+    });
+    started.wait();
+    assert_eq!(count(&db), 1);
+    release.wait();
+    writer.join().unwrap();
+    assert_eq!(count(&db), 2);
+}
+
+#[test]
+fn sessions_recent_index_serves_paged_cursor_without_temp_btree() {
+    let db = StateDb::open_in_memory().unwrap();
+    let plan: Vec<String> = db
+        .read(|connection| {
+            let mut statement = connection.prepare(
+                "EXPLAIN QUERY PLAN SELECT id, started_at, data FROM sessions WHERE ticket_key IS NOT NULL AND (started_at, id) < (?1, ?2) ORDER BY started_at DESC, id DESC LIMIT 10",
+            )?;
+            let rows = statement
+                .query_map(["2026-12-20", "z"], |row| row.get::<_, String>(3))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .unwrap();
+    assert!(
+        plan.iter().any(|detail| detail.contains("sessions_recent")),
+        "{plan:?}"
+    );
+    assert!(
+        !plan.iter().any(|detail| detail.contains("TEMP B-TREE")),
+        "{plan:?}"
+    );
+}

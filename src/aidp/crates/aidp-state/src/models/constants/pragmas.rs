@@ -34,3 +34,7 @@ pub const WAL_RETRY_SLEEP_MS: u64 = 10;
 pub const PRAGMA_OPTIMIZE: &str = "PRAGMA optimize";
 /// Statements that rebuild the file, then refresh the planner statistics and the optimizer data.
 pub const COMPACT_STATEMENTS: &str = "VACUUM; ANALYZE; PRAGMA optimize";
+/// Pragma preventing writes on pooled read-only connections.
+pub const PRAGMA_QUERY_ONLY: &str = "query_only";
+/// Maximum idle read-only connections kept per file-backed handle.
+pub const READER_POOL_MAX: usize = 4;

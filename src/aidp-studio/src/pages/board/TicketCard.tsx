@@ -1,5 +1,6 @@
 import { isActiveFlow } from '../../lib/status'
 import { Button } from '../../components/ui/Button'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { memo, useEffect, useState } from 'react'
 import { apiPost } from '../../api/http'
@@ -25,6 +26,7 @@ import { RecoveryButtons, factsOfSummary } from '../issue/Unblock'
 import { ComplexitySelect } from './ComplexitySelect'
 import { RouteBadge } from './RouteBadge'
 import { ticketIconStatus } from './ticketStatus'
+import { prefetchIssueProps } from '../prefetchProps'
 
 /** Short label and tone of a flow status worth showing on a card; null for the quiet ones. */
 export const FLOW_PILL: Record<string, { label: string; tone: Tone }> = {
@@ -147,9 +149,11 @@ export function CardActions({ ticket, queue }: CardProps) {
 }
 
 export const TicketCard = memo(function TicketCard({ ticket, queue, selected = false, onSelect }: CardProps) {
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const flow = ticket.flowSummary ?? null
+  const warmIssue = prefetchIssueProps(ticket.key, queryClient, Boolean(flow))
   const reason = columnOf(ticket) === 'blocked' ? blockedReason(ticket) : null
   const step = flow?.stepId ?? flow?.phase ?? null
   const pill = flow ? flowPillOf(flow.status, flow.stepReason) : undefined
@@ -193,6 +197,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
             onClick={() => onSelect(ticket)}
             className="line-clamp-2 min-w-0 flex-1 text-left text-[13px] leading-[1.3] text-ink hover:text-accent"
             title={ticket.summary}
+            {...warmIssue}
           >
             <span className="mr-1.5 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
             {displayTitle(ticket.summary)}
@@ -201,8 +206,9 @@ export const TicketCard = memo(function TicketCard({ ticket, queue, selected = f
           <Link
             to="/issue/$key"
             params={{ key: ticket.key }}
-            className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[1.3] text-ink hover:text-accent"
+            className="line-clamp-2 min-w-0 flex-1 text-left text-[13px] leading-[1.3] text-ink hover:text-accent"
             title={ticket.summary}
+            {...warmIssue}
           >
             <span className="mr-1.5 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
             {displayTitle(ticket.summary)}

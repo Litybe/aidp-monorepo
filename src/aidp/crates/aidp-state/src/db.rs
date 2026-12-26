@@ -7,7 +7,7 @@ use crate::plain_migration::migrate_plain_paths;
 use crate::plain_path::plain_path;
 use crate::session_paths_migration::migrate_session_paths;
 use anyhow::Context;
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 
 static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<StateDb>>>> = OnceLock::new();
 
-/// Handle on the state database; reads and writes share its single connection.
+/// Handle on the state database; file-backed reads use pooled read-only connections under WAL.
 pub struct StateDb {
     connection: Mutex<Connection>,
+    readers: Mutex<Vec<Connection>>,
     path: Option<PathBuf>,
+    throwaway: bool,
     ready_keys: Mutex<HashSet<String>>,
     reads: AtomicU64,
     writes: AtomicU64,
@@ -105,7 +107,9 @@ impl StateDb {
         crate::statement_trace::install(&mut connection)?;
         Ok(StateDb {
             connection: Mutex::new(connection),
+            readers: Mutex::new(Vec::new()),
             path,
+            throwaway,
             ready_keys: Mutex::new(HashSet::new()),
             reads: AtomicU64::new(0),
             writes: AtomicU64::new(0),
@@ -182,6 +186,7 @@ impl StateDb {
         if self.path.is_none() {
             return Ok(());
         }
+        self.clear_readers();
         let connection = self.lock();
         connection.busy_timeout(wait)?;
         let outcome = connection.query_row(WAL_CHECKPOINT_TRUNCATE, [], |row| row.get::<_, i64>(0));
@@ -193,6 +198,7 @@ impl StateDb {
     /// Rebuilds the file without its free pages, refreshes the planner statistics and folds the
     /// log. Needs the database to itself: callers hold the daemon lock first.
     pub fn compact(&self) -> anyhow::Result<()> {
+        self.clear_readers();
         self.lock().execute_batch(COMPACT_STATEMENTS)?;
         self.checkpoint()
     }
@@ -202,8 +208,75 @@ impl StateDb {
         self.writes.load(Ordering::Relaxed) > 0
     }
 
-    /// Runs a read on the shared connection.
+    fn open_reader(&self, path: &Path) -> anyhow::Result<Connection> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let connection = Connection::open_with_flags(path, flags)
+            .with_context(|| format!("opening a read connection on {}", path.display()))?;
+        connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        let sync_level = if self.throwaway {
+            SYNCHRONOUS_OFF
+        } else {
+            SYNCHRONOUS_NORMAL
+        };
+        connection.pragma_update(None, PRAGMA_SYNCHRONOUS, sync_level)?;
+        connection.pragma_update(None, PRAGMA_FOREIGN_KEYS, true)?;
+        connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
+        connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
+        connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
+        connection.pragma_update(None, PRAGMA_QUERY_ONLY, true)?;
+        #[cfg(feature = "statement-trace")]
+        let mut connection = connection;
+        #[cfg(feature = "statement-trace")]
+        crate::statement_trace::install(&mut connection)?;
+        Ok(connection)
+    }
+
+    fn take_reader(&self, path: &Path) -> anyhow::Result<Connection> {
+        let pooled = self
+            .readers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pop();
+        match pooled {
+            Some(connection) => Ok(connection),
+            None => self.open_reader(path),
+        }
+    }
+
+    fn return_reader(&self, connection: Connection) {
+        let mut pool = self
+            .readers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pool.len() < READER_POOL_MAX {
+            pool.push(connection);
+        }
+    }
+
+    fn clear_readers(&self) {
+        self.readers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+
+    /// Runs a read on a pooled read-only connection (or the shared connection in memory).
     pub fn read<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        let Some(path) = self.path.as_deref() else {
+            return work(&self.lock());
+        };
+        let connection = self.take_reader(path)?;
+        let outcome = work(&connection);
+        self.return_reader(connection);
+        outcome
+    }
+
+    /// Runs a read on the writer connection, seeing its `TEMP` tables and `total_changes`.
+    pub fn read_writer<T>(
         &self,
         work: impl FnOnce(&Connection) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
@@ -269,6 +342,10 @@ fn checkpoint_handles(only_written_within: Option<Duration>) -> anyhow::Result<(
 /// removes the log when the last connection closes.
 impl Drop for StateDb {
     fn drop(&mut self) {
+        self.readers
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         if self.path.is_none() || !self.has_written() {
             return;
         }

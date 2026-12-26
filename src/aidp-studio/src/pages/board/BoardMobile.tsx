@@ -1,6 +1,7 @@
 import { isActiveFlow } from '../../lib/status'
 import { Button } from '../../components/ui/Button'
 import { Select, TextInput } from '../../components/ui/Fields'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
@@ -10,6 +11,7 @@ import { useQueue, useTickets } from '../../api/f1queries'
 import type { QueueEntry, Ticket, TicketRoute } from '../../api/types'
 import { BottomSheet } from '../../components/BottomSheet'
 import { StatusIcon } from '../../components/StatusIcon'
+import { prefetchIssueProps } from '../prefetchProps'
 import {
   activeFilterCount,
   blockedReason,
@@ -81,13 +83,19 @@ function PrimaryAction({ ticket }: { ticket: Ticket }) {
 }
 
 const MobileCard = memo(function MobileCard({ ticket, onMenu }: { ticket: Ticket; onMenu: (ticket: Ticket) => void }) {
+  const queryClient = useQueryClient()
   const route = routeInfo(routeOf(ticket))
   const flow = ticket.flowSummary ?? null
   const reason = columnOf(ticket) === 'blocked' ? blockedReason(ticket) : null
   const step = flow?.stepId ?? flow?.phase ?? null
   return (
     <article className="flex h-[52px] items-center border-b border-line pl-1" data-testid={`card-${ticket.key}`}>
-      <Link to="/issue/$key" params={{ key: ticket.key }} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 pr-1">
+      <Link
+        to="/issue/$key"
+        params={{ key: ticket.key }}
+        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 pr-1"
+        {...prefetchIssueProps(ticket.key, queryClient, Boolean(flow))}
+      >
         <StatusIcon status={ticketIconStatus(ticket)} size={18} />
         <span className="flex min-w-0 flex-1 flex-col justify-center">
           <span className="truncate text-ink">

@@ -1,7 +1,8 @@
 import { stepState } from '../../test/steps'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { FlowRun } from '../../api/types'
-import { mockApi, renderPage } from '../../test/harness'
+import { mockApi, renderPage, testQueryClient } from '../../test/harness'
+import { f1Keys } from '../../api/f1queries'
 import IssuePage from './IssuePage'
 import { Markdown, parseMarkdown } from './markdown'
 import { linesOfEvent, SseParser, STREAM_CAPACITY, StreamBuffer } from './stream'
@@ -297,6 +298,23 @@ describe('ticket tabs', () => {
     fireEvent.change(await screen.findByLabelText('Réponse : Quelle voie ?'), { target: { value: 'la 2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Répondre' }))
     await waitFor(() => expect(calls.find((call) => call.path === '/sessions/run-b/reply')?.body).toEqual({ answers: { 'Quelle voie ?': { answer: 'la 2' } }, toolUseId: 't' }))
+  })
+
+  it('renders immediately from the board ticket cache while the detail request is still in flight', async () => {
+    const queryClient = testQueryClient()
+    queryClient.setQueryData(f1Keys.tickets, [
+      { key: 'GH-50', summary: 'Ouverture immédiate', status: 'todo', githubNumber: 50, route: 'code' },
+    ])
+    const calls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const path = String(input).replace(/^\/api/, '')
+      calls.push(path)
+      if (path === '/tickets/GH-50') return new Promise<Response>(() => {})
+      return Promise.resolve(new Response('{"error":"not found"}', { status: 404, headers: { 'content-type': 'application/json' } }))
+    })
+    renderPage(IssuePage, { pattern: '/issue/$key', url: '/issue/GH-50', queryClient })
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Ouverture immédiate')
+    expect(calls.includes('/tickets/GH-50/pr')).toBe(false)
   })
 })
 
