@@ -966,7 +966,7 @@ fn cli_archives(app: &App, records: &[SessionRecord]) -> HashMap<String, bool> {
 }
 
 /// The daemon rows of the merged list: the `want` last active chats, as many workflow sessions whose
-/// ticket is not merged yet, plus every live session of the asked origins.
+/// ticket is not merged yet (see `open_ticket_since`), plus every live session of the asked origins.
 pub(super) fn unified_records(app: &App, origin: Option<&str>, want: usize) -> Vec<SessionRecord> {
     let origins = crate::unified_sessions::daemon_origins(origin);
     let live = [
@@ -980,12 +980,13 @@ pub(super) fn unified_records(app: &App, origin: Option<&str>, want: usize) -> V
         ..Default::default()
     });
     let (workflows, chats) = crate::unified_sessions::split_workflows(origins);
-    let recent = [(chats, false), (workflows, true)]
+    let since = crate::unified_sessions::idle_limit(chrono::Utc::now());
+    let recent = [(chats, None), (workflows, Some(since))]
         .into_iter()
         .filter(|(kinds, _)| !kinds.is_empty())
-        .map(|(kinds, open_ticket)| crate::models::SessionQuery {
+        .map(|(kinds, open_ticket_since)| crate::models::SessionQuery {
             origins: Some(kinds),
-            open_ticket,
+            open_ticket_since,
             by_activity: true,
             ..Default::default()
         });

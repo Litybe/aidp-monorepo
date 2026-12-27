@@ -501,8 +501,8 @@ fn build_filter(query: &SessionQuery) -> Filter {
     if query.with_ticket {
         filter.clauses.push("ticket_key IS NOT NULL".to_string());
     }
-    if query.open_ticket {
-        filter.clauses.push(OPEN_TICKET_CLAUSE.to_string());
+    if let Some(since) = &query.open_ticket_since {
+        filter.bind(OPEN_TICKET_CLAUSE, since.clone().into());
     }
     filter
 }

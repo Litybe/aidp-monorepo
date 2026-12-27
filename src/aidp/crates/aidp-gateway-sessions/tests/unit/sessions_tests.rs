@@ -2927,21 +2927,24 @@ fn the_activity_order_follows_the_last_message() {
     assert_eq!(ids, ["used-today", "before-the-field"]);
 }
 
-/// A workflow session leaves the list once its ticket is merged (`done`) or cancelled.
+/// A workflow session leaves the list once its ticket is merged (`done`) or cancelled; without a known ticket, once old.
 #[test]
 fn the_open_ticket_filter_drops_merged_and_cancelled_tickets() {
     const INSERT_TICKET: &str = "INSERT INTO tickets (key, service, status, source, issue_type, priority_rank, summary, data, created_at_ms, updated_at_ms) VALUES (?1, 's', ?2, 'github', 'task', 0, 't', '{}', 0, 0)";
     let workspace = TempWorkspace::new("gateway-open-tickets");
     let manager = manager_in(&workspace);
-    for (key, status) in [
-        ("GH-1", Some("in-review")),
-        ("GH-2", Some("done")),
-        ("GH-3", Some("cancelled")),
-        ("GH-4", None),
+    let (old, recent) = ("2026-10-01", "2026-10-09");
+    for (key, status, active) in [
+        ("GH-1", Some("in-review"), old),
+        ("GH-2", Some("done"), recent),
+        ("GH-3", Some("cancelled"), recent),
+        ("owner/repo#4", None, recent),
+        ("owner/repo#5", None, old),
     ] {
         let mut session = sample_record();
         session.id = key.to_string();
         session.target = Some(key.to_string());
+        session.last_activity_at = Some(active.to_string());
         session.origin = Origin::new("run");
         crate::session_db::save(&manager.database, &session).unwrap();
         if let Some(status) = status {
@@ -2952,9 +2955,10 @@ fn the_open_ticket_filter_drops_merged_and_cancelled_tickets() {
         }
     }
     let found = manager.query(&SessionQuery {
-        open_ticket: true,
+        open_ticket_since: Some("2026-10-05".to_string()),
+        by_activity: true,
         ..SessionQuery::default()
     });
     let ids: Vec<&str> = found.iter().map(|record| record.id.as_str()).collect();
-    assert_eq!(ids, ["GH-1"]);
+    assert_eq!(ids, ["owner/repo#4", "GH-1"]);
 }

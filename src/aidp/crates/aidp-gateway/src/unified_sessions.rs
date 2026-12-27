@@ -47,6 +47,11 @@ pub fn split_workflows(origins: Vec<String>) -> (Vec<String>, Vec<String>) {
     })
 }
 
+/// The instant before which a session nothing else tells about counts as old.
+pub fn idle_limit(now: chrono::DateTime<chrono::Utc>) -> String {
+    aidp_util::time::iso_millis(now - chrono::Duration::days(ARCHIVE_IDLE_DAYS))
+}
+
 /// Lists an ended, unpinned chat as archived when its CLI archived it (`archived`, by CLI session id);
 /// one the CLI knows nothing about follows its age. The stored record is not changed.
 pub fn follow_cli_archives(
@@ -54,7 +59,7 @@ pub fn follow_cli_archives(
     archived: &HashMap<String, bool>,
     now: chrono::DateTime<chrono::Utc>,
 ) {
-    let limit = aidp_util::time::iso_millis(now - chrono::Duration::days(ARCHIVE_IDLE_DAYS));
+    let limit = idle_limit(now);
     for record in records {
         if record.origin.kind != STUDIO_CHAT || record.pinned || !record.status.is_final() {
             continue;

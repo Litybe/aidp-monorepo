@@ -15,9 +15,10 @@ pub const SESSION_PAGE_SIZE: usize = 256;
 /// Rows a `search` with no limit returns.
 pub const DEFAULT_SEARCH_LIMIT: usize = 200;
 
-/// Keeps the sessions of a ticket still to merge; a merged ticket is `done`.
+/// Keeps the sessions of a ticket still to merge (a merged one is `done`), and those of no known ticket active since `?`.
 pub const OPEN_TICKET_CLAUSE: &str =
-    "ticket_key IN (SELECT key FROM tickets WHERE status NOT IN ('done', 'cancelled'))";
+    "(ticket_key IN (SELECT key FROM tickets WHERE status NOT IN ('done', 'cancelled')) \
+OR (activity_at >= ? AND NOT EXISTS (SELECT 1 FROM tickets WHERE key = ticket_key)))";
 pub const ORDER_BY_START: &str = " ORDER BY started_at DESC";
 pub const ORDER_BY_ACTIVITY: &str = " ORDER BY activity_at DESC";
 
