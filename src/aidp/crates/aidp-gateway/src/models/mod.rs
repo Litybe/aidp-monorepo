@@ -40,6 +40,7 @@ pub mod git_commit_request;
 pub mod git_commit_response;
 pub mod git_path_request;
 pub mod github_repo;
+pub mod import_scip_request;
 pub mod inbox_changed_event;
 pub mod legacy_archive_entry;
 pub mod legacy_archive_issue;

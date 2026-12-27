@@ -9,6 +9,7 @@ use aidp_memory::context::safe_issue;
 use aidp_memory::embedder::Embedder;
 use aidp_memory::embedding_index::{embed_pending, lacks_vectors};
 use aidp_memory::glossary;
+use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
 use aidp_memory::models::constants::paths::NOTES_DIR;
 use aidp_memory::models::constants::remote::{EMBED_READ_TIMEOUT_SECS, HOOK_EMBED_TIMEOUT_MS};
 use aidp_memory::models::constants::schema::GLOBAL_PROJECT;
@@ -16,10 +17,10 @@ use aidp_memory::models::memory_filter::MemoryFilter;
 use aidp_memory::models::memory_patch::MemoryPatch;
 use aidp_memory::models::memory_ref::MemoryRef;
 use aidp_memory::{
-    build_retriever, is_registered, pack, quiet_remote_embedder, remote_embedder, render_markdown,
-    resolve_project, ContextRequest, IndexOptions, IndexRoot, Indexer, Memory, MemoryError,
-    MemoryKind, MemoryManager, MemoryStatus, MemoryStore, NewMemory, ProjectRef, RefType,
-    Retriever, Route, SearchQuery, Source,
+    build_retriever, format_skeleton, is_registered, pack, quiet_remote_embedder, remote_embedder,
+    render_markdown, resolve_project, ContextRequest, GraphAction, GraphQuery, IndexOptions,
+    IndexRoot, Indexer, Memory, MemoryError, MemoryKind, MemoryManager, MemoryStatus, MemoryStore,
+    NewMemory, ProjectRef, RefType, Retriever, Route, SearchQuery, Source,
 };
 use std::path::PathBuf;
 use std::time::Duration;
@@ -134,6 +135,47 @@ pub fn run_rag(ctx: &Ctx, op: RagOp) -> anyhow::Result<CommandOutput> {
                 ctx.format(),
                 serde_json::to_value(report)?,
             ))
+        }
+        RagOp::ImportScip { project, path } => {
+            let opened = open(ctx, &project, true)?;
+            let report =
+                aidp_memory::import_scip(&opened.store, &opened.project.key, &ctx.absolute(&path))?;
+            if wants_json(ctx) {
+                return Ok(CommandOutput::json(
+                    ctx.format(),
+                    serde_json::to_value(report)?,
+                ));
+            }
+            Ok(CommandOutput::text(format!(
+                "{}: {} symbole(s), {} lien(s), {} fichier(s)",
+                report.source_kind, report.nodes, report.edges, report.files
+            )))
+        }
+        RagOp::Graph {
+            project,
+            action,
+            symbol,
+            target,
+            depth,
+            limit,
+        } => {
+            let opened = open(ctx, &project, false)?;
+            let request = GraphQuery {
+                project: opened.project.key.clone(),
+                action: GraphAction::parse(&action)?,
+                symbol,
+                target,
+                depth: depth.unwrap_or(DEFAULT_DEPTH),
+                limit: limit.unwrap_or(DEFAULT_LIMIT),
+            };
+            let result = aidp_memory::code_graph::query(&opened.store, &request)?;
+            if wants_json(ctx) {
+                return Ok(CommandOutput::json(
+                    ctx.format(),
+                    serde_json::to_value(result)?,
+                ));
+            }
+            Ok(CommandOutput::text(format_skeleton(&result).trim_end()))
         }
         RagOp::Purge { key } => {
             let gateway = aidp_gateway::paths::state_dir()?;

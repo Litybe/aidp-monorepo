@@ -4,25 +4,33 @@
 
 use crate::http::App;
 use crate::memory_ingest::{Enqueued, MemoryHub, ReindexJob};
+use crate::models::constants::code_graph_routes::{
+    GRAPH_SEGMENT, IMPORT_SCIP_SEGMENT, QUERY_ACTION, QUERY_DEPTH, QUERY_LIMIT, QUERY_SYMBOL,
+    QUERY_TARGET,
+};
 use crate::models::constants::http_status::{
     STATUS_ACCEPTED, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_CREATED, STATUS_INTERNAL,
     STATUS_NOT_FOUND, STATUS_OK,
 };
 use crate::models::enums::ApiStatus;
+use crate::models::import_scip_request::ImportScipRequest;
 use crate::unity_routes::resolve_project;
 use aidp_memory::agent_roles::parse_domains;
+use aidp_memory::code_graph;
+use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
 use aidp_memory::models::constants::limits::DEFAULT_K;
 use aidp_memory::models::memory_filter::MemoryFilter;
 use aidp_memory::models::memory_patch::MemoryPatch;
 use aidp_memory::models::memory_ref::MemoryRef;
 use aidp_memory::models::memory_scope::MemoryScope;
 use aidp_memory::{
-    pack, Hit, Memory, MemoryError, MemoryKind, MemoryManager, MemoryStatus, NewMemory, ProjectRef,
-    Route, SearchQuery, Source,
+    pack, GraphAction, GraphQuery, Hit, Memory, MemoryError, MemoryKind, MemoryManager,
+    MemoryStatus, NewMemory, ProjectRef, Route, SearchQuery, Source,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::Path;
 use tiny_http::Method;
 
 const MEMORY_SEGMENT: &str = "memory";
@@ -350,6 +358,58 @@ fn search(scope: &Scope, query: &HashMap<String, String>) -> Reply {
     }
 }
 
+fn serialized(result: aidp_memory::Result<impl Serialize>) -> Reply {
+    match result.and_then(|value| Ok(serde_json::to_value(value)?)) {
+        Ok(value) => (STATUS_OK, value),
+        Err(error) => memory_failure(error),
+    }
+}
+
+fn graph_query(project: &str, query: &HashMap<String, String>) -> Result<GraphQuery, Reply> {
+    let optional = |name: &str| query.get(name).filter(|value| !value.trim().is_empty());
+    let required = |name: &str| {
+        optional(name).ok_or_else(|| failure(STATUS_BAD_REQUEST, format!("`{name}` is required")))
+    };
+    let number = |name: &str, default: usize| {
+        optional(name).map_or(Ok(default), |value| {
+            value
+                .parse::<usize>()
+                .map_err(|_| failure(STATUS_BAD_REQUEST, format!("`{name}` must be a number")))
+        })
+    };
+    Ok(GraphQuery {
+        project: project.to_string(),
+        action: GraphAction::parse(required(QUERY_ACTION)?).map_err(memory_failure)?,
+        symbol: required(QUERY_SYMBOL)?.clone(),
+        target: optional(QUERY_TARGET).cloned(),
+        depth: number(QUERY_DEPTH, DEFAULT_DEPTH)?,
+        limit: number(QUERY_LIMIT, DEFAULT_LIMIT)?,
+    })
+}
+
+fn graph(scope: &Scope, query: &HashMap<String, String>) -> Reply {
+    match graph_query(&scope.project.key, query) {
+        Ok(request) => serialized(code_graph::query(&scope.store, &request)),
+        Err(reply) => reply,
+    }
+}
+
+fn import_scip(scope: &Scope, body: &Value) -> Reply {
+    let request: ImportScipRequest = match parse_body(body) {
+        Ok(request) => request,
+        Err(reply) => return reply,
+    };
+    let path = scope.project.root.join(Path::new(&request.path));
+    if !path.is_file() {
+        return failure(STATUS_NOT_FOUND, "SCIP index not found");
+    }
+    serialized(code_graph::import_scip(
+        &scope.store,
+        &scope.project.key,
+        &path,
+    ))
+}
+
 fn reindex(scope: &Scope, body: &Value) -> Reply {
     if !scope.project.root.is_dir() {
         return failure(STATUS_NOT_FOUND, "project folder not found");
@@ -441,7 +501,8 @@ pub fn handle(
         MEMORY_SEGMENT => true,
         RAG_SEGMENT => matches!(
             (method, rest),
-            (Method::Get, ["search"]) | (Method::Post, ["reindex"])
+            (Method::Get, ["search" | GRAPH_SEGMENT])
+                | (Method::Post, ["reindex" | IMPORT_SCIP_SEGMENT])
         ),
         _ => false,
     };
@@ -468,6 +529,8 @@ pub fn handle(
     if *head == RAG_SEGMENT {
         return Some(match rest {
             ["search"] => search(&scope, query),
+            [GRAPH_SEGMENT] => graph(&scope, query),
+            [IMPORT_SCIP_SEGMENT] => import_scip(&scope, body),
             _ => reindex(&scope, body),
         });
     }

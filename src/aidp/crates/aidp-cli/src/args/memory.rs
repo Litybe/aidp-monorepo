@@ -75,6 +75,36 @@ pub enum RagOp {
         #[arg(long)]
         lexical: bool,
     },
+    /// Replace the code graph of a project with a SCIP index.
+    ImportScip {
+        /// Project of the graph.
+        #[command(flatten)]
+        project: ProjectArg,
+        /// The SCIP index file.
+        #[arg(value_name = "PATH")]
+        path: PathBuf,
+    },
+    /// Ask the code graph: callers, callees, impact, path or symbol.
+    Graph {
+        /// Project of the graph.
+        #[command(flatten)]
+        project: ProjectArg,
+        /// callers, callees, impact, path or symbol.
+        #[arg(value_name = "ACTION")]
+        action: String,
+        /// Symbol name or id.
+        #[arg(value_name = "SYMBOL")]
+        symbol: String,
+        /// End symbol of a `path` query.
+        #[arg(value_name = "TARGET")]
+        target: Option<String>,
+        /// Edges followed from the symbol.
+        #[arg(long)]
+        depth: Option<usize>,
+        /// Most symbols returned.
+        #[arg(long)]
+        limit: Option<usize>,
+    },
     /// Delete the index of an orphan key: never a registered project, never a key with memories.
     Purge {
         /// Exact key in the index, such as a leftover folder name.

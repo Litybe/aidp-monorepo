@@ -1,9 +1,10 @@
-//! `aidp mcp rag`: the `rag_search` tool as a stdio MCP server, backed by the daemon or the local index.
+//! `aidp mcp rag`: the `rag_search` and `code_graph` tools as a stdio MCP server, backed by the daemon or the local index.
 
 use super::memory::{open, retriever};
 use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
+use crate::models::code_graph_arguments::CodeGraphArguments;
 use crate::models::constants::mcp_rag::*;
 use crate::models::hit_view::HitView;
 use crate::models::json_rpc_request::JsonRpcRequest;
@@ -12,19 +13,22 @@ use crate::models::rag_search_arguments::RagSearchArguments;
 use crate::models::rag_search_reply::RagSearchReply;
 use crate::models::tool_call_params::ToolCallParams;
 use aidp_memory::agent_roles::parse_domains;
+use aidp_memory::code_graph;
+use aidp_memory::models::constants::code_graph::{DEFAULT_DEPTH, DEFAULT_LIMIT};
 use aidp_memory::models::constants::remote::{
     BEARER_PREFIX, DEFAULT_GATEWAY_URL, ENV_GATEWAY_URL, ENV_UI_TOKEN,
 };
-use aidp_memory::{pack, SearchQuery, Source};
+use aidp_memory::{format_skeleton, pack, GraphQuery, GraphResult, SearchQuery, Source};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 use std::time::Duration;
 
 const AUTHORIZATION: &str = "Authorization";
 
-/// Where `rag_search` gets its hits.
+/// Where the tools get their answers; an empty `GraphQuery::project` means the current one.
 pub trait RagBackend {
     fn search(&self, arguments: &RagSearchArguments) -> Result<RagSearchReply, String>;
+    fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String>;
 }
 
 /// `GET /api/rag/search` of the running daemon.
@@ -35,12 +39,8 @@ pub struct DaemonBackend {
 
 impl RagBackend for DaemonBackend {
     fn search(&self, arguments: &RagSearchArguments) -> Result<RagSearchReply, String> {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_millis(CONNECT_TIMEOUT_MS))
-            .timeout_read(Duration::from_secs(READ_TIMEOUT_SECS))
-            .build();
-        let mut request = agent
-            .get(&format!("{}{SEARCH_PATH}", self.base_url))
+        let mut request = self
+            .get(SEARCH_PATH)
             .query("q", &arguments.query)
             .query("k", &arguments.k.to_string())
             .query("budget", &arguments.budget.to_string());
@@ -53,16 +53,47 @@ impl RagBackend for DaemonBackend {
         if let Some(path) = &arguments.path {
             request = request.query("path", path);
         }
-        if let Some(token) = &self.token {
-            request = request.set(AUTHORIZATION, &format!("{BEARER_PREFIX}{token}"));
-        }
-        let reader = request
-            .call()
-            .map_err(|error| error.to_string())?
-            .into_reader()
-            .take(MAX_REPLY_BYTES);
-        serde_json::from_reader(reader).map_err(|error| error.to_string())
+        read_reply(request)
     }
+
+    fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
+        let mut request = self
+            .get(GRAPH_PATH)
+            .query("action", query.action.as_str())
+            .query("symbol", &query.symbol)
+            .query("depth", &query.depth.to_string())
+            .query("limit", &query.limit.to_string());
+        if !query.project.is_empty() {
+            request = request.query("project", &query.project);
+        }
+        if let Some(target) = &query.target {
+            request = request.query("target", target);
+        }
+        read_reply(request)
+    }
+}
+
+impl DaemonBackend {
+    fn get(&self, path: &str) -> ureq::Request {
+        let request = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_millis(CONNECT_TIMEOUT_MS))
+            .timeout_read(Duration::from_secs(READ_TIMEOUT_SECS))
+            .build()
+            .get(&format!("{}{path}", self.base_url));
+        match &self.token {
+            Some(token) => request.set(AUTHORIZATION, &format!("{BEARER_PREFIX}{token}")),
+            None => request,
+        }
+    }
+}
+
+fn read_reply<T: serde::de::DeserializeOwned>(request: ureq::Request) -> Result<T, String> {
+    let reader = request
+        .call()
+        .map_err(|error| error.to_string())?
+        .into_reader()
+        .take(MAX_REPLY_BYTES);
+    serde_json::from_reader(reader).map_err(|error| error.to_string())
 }
 
 /// The same lexical search as `aidp rag search --lexical`, on the local index.
@@ -95,6 +126,18 @@ impl RagBackend for LocalBackend<'_> {
             fallback: true,
         })
     }
+
+    fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
+        let project = ProjectArg {
+            project: Some(query.project.clone()).filter(|project| !project.is_empty()),
+        };
+        let opened = open(self.ctx, &project, false).map_err(|error| error.to_string())?;
+        let request = GraphQuery {
+            project: opened.project.key.clone(),
+            ..query.clone()
+        };
+        code_graph::query(&opened.store, &request).map_err(|error| error.to_string())
+    }
 }
 
 /// The daemon first; the local index when the daemon does not answer.
@@ -108,6 +151,13 @@ impl RagBackend for DaemonThenLocal<'_> {
         self.daemon.search(arguments).or_else(|error| {
             tracing::warn!(%error, "rag daemon search failed, using the local index");
             self.local.search(arguments)
+        })
+    }
+
+    fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
+        self.daemon.graph(query).or_else(|error| {
+            tracing::warn!(%error, "code graph daemon query failed, using the local store");
+            self.local.graph(query)
         })
     }
 }
@@ -189,6 +239,9 @@ impl McpRagServer<'_> {
                 return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, error.to_string())
             }
         };
+        if call.name == GRAPH_TOOL_NAME {
+            return self.call_code_graph(id, call.arguments);
+        }
         if call.name != TOOL_NAME {
             return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, UNKNOWN_TOOL);
         }
@@ -211,6 +264,30 @@ impl McpRagServer<'_> {
         };
         text_result(id, text, is_error)
     }
+
+    fn call_code_graph(&self, id: Value, arguments: Value) -> JsonRpcResponse {
+        let arguments: CodeGraphArguments = match serde_json::from_value(arguments) {
+            Ok(arguments) => arguments,
+            Err(error) => {
+                return JsonRpcResponse::error(id, CODE_INVALID_PARAMS, error.to_string())
+            }
+        };
+        let query = GraphQuery {
+            project: arguments
+                .project
+                .or_else(|| self.project.clone())
+                .unwrap_or_default(),
+            action: arguments.action,
+            symbol: arguments.symbol,
+            target: arguments.target,
+            depth: arguments.depth.unwrap_or(DEFAULT_DEPTH),
+            limit: arguments.limit.unwrap_or(DEFAULT_LIMIT),
+        };
+        match self.backend.graph(&query) {
+            Ok(result) => text_result(id, format_skeleton(&result), false),
+            Err(message) => text_result(id, message, true),
+        }
+    }
 }
 
 fn initialize_result(server_name: &str) -> Value {
@@ -222,9 +299,15 @@ fn initialize_result(server_name: &str) -> Value {
 }
 
 fn tools_list_result() -> Value {
-    let schema: Value = serde_json::from_str(TOOL_INPUT_SCHEMA).unwrap_or(Value::Null);
+    let tool = |name: &str, description: &str, input_schema: &str| {
+        let schema: Value = serde_json::from_str(input_schema).unwrap_or(Value::Null);
+        json!({ "name": name, "description": description, "inputSchema": schema })
+    };
     json!({
-        "tools": [{ "name": TOOL_NAME, "description": TOOL_DESCRIPTION, "inputSchema": schema }],
+        "tools": [
+            tool(TOOL_NAME, TOOL_DESCRIPTION, TOOL_INPUT_SCHEMA),
+            tool(GRAPH_TOOL_NAME, GRAPH_TOOL_DESCRIPTION, GRAPH_TOOL_INPUT_SCHEMA),
+        ],
     })
 }
 

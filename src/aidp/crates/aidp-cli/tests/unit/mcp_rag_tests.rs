@@ -1,4 +1,5 @@
 use super::*;
+use aidp_memory::CodeNode;
 use std::sync::Mutex;
 
 const INITIALIZE: &str =
@@ -6,6 +7,8 @@ const INITIALIZE: &str =
 const TOOLS_LIST: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
 const TOOLS_CALL: &str = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rag_search","arguments":{"query":"unity lock","sources":["bible"],"k":3}}}"#;
 const INITIALIZED_NOTIFICATION: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+
+const GRAPH_CALL: &str = r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"code_graph","arguments":{"action":"callers","symbol":"Jump"}}}"#;
 
 type FakeHits = Vec<(&'static str, &'static str)>;
 
@@ -38,6 +41,31 @@ impl RagBackend for FakeBackend {
                 })
                 .collect(),
             fallback,
+        })
+    }
+
+    fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
+        self.seen.lock().unwrap().push((
+            query.symbol.clone(),
+            Some(query.project.clone()),
+            query.limit,
+        ));
+        self.reply.clone().map_err(str::to_string)?;
+        Ok(GraphResult {
+            action: query.action,
+            symbol: query.symbol.clone(),
+            nodes: vec![CodeNode {
+                id: "jump".to_string(),
+                name: "Jump".to_string(),
+                kind: "method".to_string(),
+                file_path: "Player.cs".to_string(),
+                start_line: 9,
+                end_line: 13,
+                signature: "public void Jump()".to_string(),
+            }],
+            edges: Vec::new(),
+            paths: Vec::new(),
+            truncated: false,
         })
     }
 }
@@ -77,6 +105,42 @@ fn tools_list_returns_the_rag_search_schema() {
             .as_array()
             .unwrap()
             .contains(&Value::from("memory"))
+    );
+}
+
+#[test]
+fn tools_list_also_exposes_code_graph() {
+    let reply = answer(&fake(vec![], false), TOOLS_LIST);
+    assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 2);
+    let tool = &reply["result"]["tools"][1];
+    assert_eq!(tool["name"], GRAPH_TOOL_NAME);
+    assert_eq!(
+        tool["inputSchema"]["required"],
+        serde_json::json!(["action", "symbol"])
+    );
+}
+
+#[test]
+fn tools_call_code_graph_returns_the_skeleton() {
+    let backend = fake(vec![], false);
+    let reply = answer(&backend, GRAPH_CALL);
+    assert_eq!(reply["result"]["isError"], false);
+    assert_eq!(
+        reply["result"]["content"][0]["text"],
+        "callers Jump\nmethod Jump \u{2014} Player.cs:9-13 | public void Jump()\n"
+    );
+    assert_eq!(
+        backend.seen.lock().unwrap()[0],
+        (
+            "Jump".to_string(),
+            Some("run-project".to_string()),
+            DEFAULT_LIMIT
+        )
+    );
+    let bad_action = GRAPH_CALL.replace("callers", "nope");
+    assert_eq!(
+        answer(&backend, &bad_action)["error"]["code"],
+        CODE_INVALID_PARAMS
     );
 }
 

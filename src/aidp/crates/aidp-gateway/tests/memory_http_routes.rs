@@ -1,6 +1,7 @@
 //! `/api/memory` and `/api/rag` over HTTP, on a temporary store and a mini project.
 
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
+use aidp_memory::{import_graphify, MemoryStore};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use serde_json::{json, Value};
 use std::fs;
@@ -9,6 +10,11 @@ use std::path::Path;
 use std::time::Duration;
 
 const VAULT_ENV: &str = "AIDP_VAULT";
+const GRAPH_FIXTURE_FILE: &str = "graph.json";
+const GRAPH_FIXTURE: &str = r#"{"nodes":[
+{"id":"jump","label":".Jump()","source_file":"Player.cs","source_location":"L9"},
+{"id":"damage","label":".ApplyDamage()","source_file":"Player.cs","source_location":"L20"}],
+"links":[{"source":"jump","target":"damage","relation":"calls"}]}"#;
 
 fn url(port: u16, path: &str) -> String {
     format!("http://127.0.0.1:{port}{path}")
@@ -307,5 +313,38 @@ fn search_filters_knowledge_by_domain_and_agent_type() {
     assert_eq!(paths("q=regle&lexical=true").len(), 2);
     let (status, _) = get(port, "/api/rag/search?q=regle&domain=cooking");
     assert_eq!(status, 400);
+    booted.handle.stop();
+}
+
+#[test]
+fn code_graph_is_queried_over_http() {
+    let vault = TempWorkspace::new("gw-mem-vault");
+    let project = mini_project();
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    let booted = boot(
+        vault.path(),
+        vec![project_entry("game", project.path())],
+        false,
+    );
+    let port = booted.port;
+    let graph = project.path().join(GRAPH_FIXTURE_FILE);
+    fs::write(&graph, GRAPH_FIXTURE).unwrap();
+    let store = MemoryStore::open_in(booted._state.path()).unwrap();
+    import_graphify(&store, "game", &graph).unwrap();
+
+    let (status, found) = get(port, "/api/rag/graph?action=callers&symbol=ApplyDamage");
+    assert_eq!(status, 200, "{found}");
+    assert_eq!(found["nodes"][1]["name"], "Jump");
+    let (status, _) = get(port, "/api/rag/graph?action=callers");
+    assert_eq!(status, 400);
+    let (status, _) = get(port, "/api/rag/graph?action=nope&symbol=Jump");
+    assert_eq!(status, 400);
+    let (status, _) = send(
+        "POST",
+        port,
+        "/api/rag/import-scip",
+        json!({ "project": "game", "path": "missing.scip" }),
+    );
+    assert_eq!(status, 404);
     booted.handle.stop();
 }
