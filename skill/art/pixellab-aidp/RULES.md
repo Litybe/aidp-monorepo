@@ -1,4 +1,4 @@
-> Conventions AIDP pour Pixellab, déplacées du skill ~/.claude/skills/pixellab le 2026-11-24. La génération passe par le skill plugin pixellab-pip:pixellab-pip ; en cas de conflit, ces conventions et la politique du stage gagnent.
+> Conventions AIDP pour Pixellab, déplacées du skill ~/.claude/skills/pixellab le 2026-11-24. La génération passe par le skill `pixellab-pip` ; en cas de conflit, ces conventions et la politique du stage gagnent.
 ---
 name: pixellab
 description: Génère du pixel art de qualité maximale avec Pixellab (MCP mcp__pixellab__* + API REST v2 Pro) - sprites et animations d'items, personnages (4/8 directions, side-view), éléments UI et leurs animations, tilesets (sidescroller, top-down, iso) et leurs animations, aide à la création de maps (Pixellab maps, LDtk). Toujours le modèle le plus récent et le mieux noté. Contient aussi la rotation du token API. À utiliser pour toute génération IA de sprite/item/icône/personnage/animation/UI/tileset/map via Pixellab, ou quand l'utilisateur dit "change le secret pixellab", "quota pixellab atteint", "rotate pixellab".
@@ -30,7 +30,7 @@ palette=["#21181b","#3b2027","#7d3833","#ab5130","#cf752b","#f0b541","#ffee83","
 
 ## Politique : meilleur rendu d'abord
 
-0. **V3 obligatoire (règle de l'utilisateur, 2026-11-18).** Tout outil qui a un mode v3 s'appelle en v3 : `create_character(mode="v3")`, `animate_character(mode="v3"` ou `"skeleton-v3")`, `animate_object(mode="v3")`, `animate_image` (v3). Meilleur rendu et moins cher. Pas de Pro Flash, pro ou pixminimax quand un chemin v3 existe. Un sprite existant du sujet est la base : retouché/recoloré dans Aseprite, il devient la frame de départ (`custom_start_frame_url`, `reference_image_url`, `first_frame`). Sans équivalent v3 (tilesets, UI, item statique, retouche ciblée) : l'outil du tableau.
+0. **V3 prioritaire (Pro Flash limité aux poses clés statiques isolées).** Tout outil qui a un mode v3 s'appelle en v3 : `create_character(mode="v3")`, `animate_character(mode="v3"` ou `"skeleton-v3")`, `animate_object(mode="v3")`, `animate_image` (v3). Meilleur rendu et moins cher. Pas de Pro Flash, pro ou pixminimax pour les animations ni quand un chemin v3 existe ; **Pro Flash est autorisé uniquement pour une pose clé statique isolée** (`edit_image_pro_flash` depuis la base validée avec `use_color_palette_correction=true`), jamais pour les frames consécutives d'un cycle. Un sprite existant du sujet est la base : retouché/recoloré dans Aseprite, il devient la frame de départ (`custom_start_frame_url`, `reference_image_url`, `first_frame`). Sans équivalent v3 (tilesets, UI, item statique, retouche ciblée) : l'outil du tableau.
    **Workflow personnage validé par l'utilisateur** (recette exacte : `references/validated-workflow.md`, à lire avant tout personnage) : (1) `create_character(mode="v3", view="side", n_directions=4, reference_image_url=ref du perso de face)` (1-2 gén.), palette verrouillée à l'animation ou `create_character_state` pour une nouvelle pose ; (2) `animate_character(mode="v3")` standard, `directions=[<direction utile>]`, `custom_start_frame_url` = rotation de cette direction, `frame_count`, `keep_first_frame=true`, palette Rosy 42, description cinématique du modèle. Jamais skeleton-v3. Pas de ref du perso : la demander.
 1. **Toujours le modèle le plus récent / le mieux noté** du tableau ci-dessous. Jamais `standard`, `pixflux`, `bitforge`, animate-with-text v1/v2, `/rotate` legacy, sauf demande explicite.
 2. **Coût** : générations débitées à la FIN (échec = gratuit, `cancel_job` avant la fin = gratuit). Devis gratuit : `get_pro_flash_capabilities(operation=, width=, height=, n_directions=)` ; sinon le reçu de soumission (`cost: N generations`) fait foi.
@@ -64,7 +64,7 @@ Fichiers `references/` : `items.md`, `characters.md`, `ui.md`, `tilesets.md`, `m
 
 Scripts gratuits : `scripts/anim_fit.py` (recadrage fixe des frames d'animation au canevas imposé + mesures et flags : couleurs, hors palette, amplitude, ancre, animation figée, saut de boucle), `scripts/tile_anim.py` (animations de tuiles seamless).
 
-Pipeline aidp `pixelart` : agents `pixel-art-director` → `pixel-artist` → `pixel-animator` → `pixel-reviewer` → `pixel-fixer` (+ recheck) dans `~/.claude/agents/`.
+Pipeline aidp legacy `pixelart` : agents `pixel-art-director` → `pixel-artist` → `pixel-animator` → `pixel-reviewer` → `pixel-fixer` (+ recheck) (dépôt `~/.claude/agents/`).
 
 ## Livraison dans un projet Unity
 
