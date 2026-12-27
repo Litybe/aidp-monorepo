@@ -2,26 +2,30 @@
 """Tests de aidp_guard.py : `python skill/hermes/test_aidp_guard.py`. Le hook tourne en sous-processus, comme sous Hermes."""
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import unittest
+from contextlib import closing
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aidp_guard.py")
 VAULT = "D:/AIDP/Vault"
 
 
-def run(profile, tool, tool_input, cwd="D:/AIDP", **env):
+def run(profile, tool, tool_input, cwd="D:/AIDP", session_id="", **env):
     full_env = {k: v for k, v in os.environ.items()
                 if not k.startswith(("AIDP_RUN", "AIDP_STAGE", "AIDP_READ_ONLY", "AIDP_GUARD_"))}
     full_env.update({"AIDP_GUARD_VAULT": VAULT, "AIDP_GUARD_WORKTREE_ROOT": "W:/wt",
                      "AIDP_GUARD_EDITOR_ROOT": "W:/PixelHood"})
     full_env.update(env)
-    payload = json.dumps({"profile": profile, "tool_name": tool, "tool_input": tool_input, "cwd": cwd})
+    payload = json.dumps({"profile": profile, "tool_name": tool, "tool_input": tool_input, "cwd": cwd,
+                          "session_id": session_id})
     proc = subprocess.run([sys.executable, HOOK], input=payload, text=True, capture_output=True, env=full_env)
     return proc.returncode, proc.stdout
 
 
-class GuardTests(unittest.TestCase):
+class GuardCase(unittest.TestCase):
     def assertAllowed(self, *args, **kw):
         rc, out = run(*args, **kw)
         self.assertEqual(rc, 0, out)
@@ -31,6 +35,8 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(rc, 2, out)
         self.assertEqual(json.loads(out)["action"], "block")
 
+
+class GuardTests(GuardCase):
     def test_default_profile_passthrough(self):
         self.assertAllowed("default", "terminal", {"command": "git push --force origin main"})
 
@@ -91,6 +97,49 @@ class GuardTests(unittest.TestCase):
     def test_custom_roots(self):
         self.assertBlocked("aidp-worktree", "write_file", {"path": "E:/Game/a.cs"}, cwd="E:/trees/GH-1",
                            AIDP_GUARD_WORKTREE_ROOT="E:/trees", AIDP_GUARD_EDITOR_ROOT="E:/Game")
+
+
+class SessionScopeTests(GuardCase):
+    """La gateway Hermes partagée garde l'`AIDP_RUN` du stage qui l'a démarrée : seule la session décide."""
+
+    MERGE = {"command": "gh pr merge 12 --squash"}
+    STAGE_PROMPT = "Rôle.\n\n```\nAIDP_RUN=20260101-000000-abcd\nAIDP_STAGE=executor\n```\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = tmp.name
+        with closing(sqlite3.connect(os.path.join(tmp.name, "state.db"))) as db:
+            db.execute("CREATE TABLE sessions (id TEXT, parent_session_id TEXT, source TEXT)")
+            db.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)")
+            db.executemany("INSERT INTO sessions VALUES (?, ?, ?)", [
+                ("chat", None, "acp"), ("chat-child", "chat", "subagent"),
+                ("stage", None, "acp"), ("stage-child", "stage", "subagent"), ("stage-grandchild", "stage-child", "subagent"),
+                ("auto", None, "local"), ("retro", None, "tool"), ("empty", None, "acp")])
+            db.executemany("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)", [
+                ("chat", "user", "Pourquoi `AIDP_RUN=x` me bloque ?"), ("chat", "user", self.STAGE_PROMPT),
+                ("chat-child", "user", "Merge la PR"),
+                ("stage", "user", self.STAGE_PROMPT), ("stage", "user", "continue"),
+                ("stage-child", "user", "Corrige"), ("stage-grandchild", "user", "Cherche"),
+                ("auto", "user", "You run autonomously: never ask a question. Fix the PR."),
+                ("retro", "user", "Rétrospective")])
+            db.commit()
+
+    def test_conversation_can_merge_despite_inherited_run(self):
+        for session in ("chat", "chat-child"):
+            self.assertAllowed("default", "terminal", self.MERGE, session_id=session,
+                               HERMES_HOME=self.home, AIDP_RUN="autre-run")
+
+    def test_unattended_session_blocked_without_inherited_run(self):
+        for session in ("stage", "stage-child", "stage-grandchild", "auto", "retro"):
+            with self.subTest(session):
+                self.assertBlocked("default", "terminal", self.MERGE, session_id=session, HERMES_HOME=self.home)
+
+    def test_unreadable_session_falls_back_to_environment(self):
+        for home, session in ((self.home, "inconnue"), (self.home, "empty"), (self.home + "/absent", "chat")):
+            with self.subTest(session):
+                self.assertBlocked("default", "terminal", self.MERGE, session_id=session, HERMES_HOME=home, AIDP_RUN="r")
+                self.assertAllowed("default", "terminal", self.MERGE, session_id=session, HERMES_HOME=home)
 
 
 if __name__ == "__main__":
