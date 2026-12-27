@@ -201,6 +201,27 @@ fn implementation(symbol: &str) -> Vec<u8> {
     message(4, &[string(1, symbol), number(3, 1)])
 }
 
+/// A `partial` class declared in two documents, each with one of its supertypes.
+pub fn partial_index() -> Vec<u8> {
+    let part = |path: &str, supertype: &str, kind: u64, extra: Vec<u8>| {
+        message(
+            2,
+            &[
+                string(1, path),
+                definition(SCIP_PLAYER, packed(1, &[0, 0, 6]), Vec::new()),
+                definition(supertype, packed(1, &[5, 0, 6]), Vec::new()),
+                information(SCIP_PLAYER, kind, &[implementation(supertype), extra]),
+                information(supertype, 7, &[]),
+            ],
+        )
+    };
+    [
+        part("A.cs", SCIP_ACTOR, 7, string(6, "Player")),
+        part("B.cs", SCIP_HEALTH, 0, Vec::new()),
+    ]
+    .concat()
+}
+
 /// A two-document index covering every range encoding.
 pub fn scip_index() -> Vec<u8> {
     let player = message(

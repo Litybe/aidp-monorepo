@@ -110,3 +110,61 @@ fn a_broken_file_keeps_the_stored_graph_and_purge_removes_it() {
     let gone = query(&store, &question(GraphAction::Symbol, "Jump"));
     assert!(matches!(gone, Err(MemoryError::NotFound(_))));
 }
+
+#[test]
+fn a_path_from_a_symbol_to_itself_holds_that_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = scip_store(dir.path());
+    let mut path = question(GraphAction::Path, "Jump");
+    path.target = Some("Jump".to_string());
+    let result = query(&store, &path).unwrap();
+    assert_eq!(result.paths, [[SCIP_JUMP]]);
+    assert_eq!(names(&result), ["Jump"]);
+    assert!(!result.truncated);
+}
+
+#[test]
+fn a_path_longer_than_the_node_limit_is_truncated() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = scip_store(dir.path());
+    let mut path = question(GraphAction::Path, "Update");
+    path.target = Some("ApplyDamage".to_string());
+    path.limit = 2;
+    let result = query(&store, &path).unwrap();
+    assert!(result.truncated && result.nodes.is_empty() && result.paths.is_empty());
+}
+
+#[test]
+fn blank_symbols_and_targets_are_invalid() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let blank = query(&store, &question(GraphAction::Symbol, "  "));
+    assert!(matches!(blank, Err(MemoryError::Invalid(_))));
+    let mut path = question(GraphAction::Path, "Jump");
+    path.target = Some(String::new());
+    assert!(matches!(query(&store, &path), Err(MemoryError::Invalid(_))));
+}
+
+#[test]
+fn an_unusable_first_scip_candidate_leaves_room_for_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = fixture_project(dir.path());
+    let store = MemoryStore::open_in_memory().unwrap();
+    std::fs::write(dir.path().join(SCIP_FILE), []).unwrap();
+    std::fs::create_dir_all(dir.path().join(".aidp")).unwrap();
+    std::fs::write(dir.path().join(SCIP_CANDIDATES[1]), scip_index()).unwrap();
+    refresh(&store, &project, false).unwrap();
+    assert!(has_scip_graph(&store, PROJECT).unwrap());
+}
+
+#[test]
+fn an_oversized_scip_index_is_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(SCIP_FILE);
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(MAX_SCIP_FILE_BYTES + 1)
+        .unwrap();
+    let store = MemoryStore::open_in_memory().unwrap();
+    let outcome = import_scip(&store, PROJECT, &path);
+    assert!(matches!(outcome, Err(MemoryError::Invalid(_))));
+}

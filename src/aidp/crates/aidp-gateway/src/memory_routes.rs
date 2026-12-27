@@ -30,7 +30,7 @@ use aidp_memory::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Component, Path};
 use tiny_http::Method;
 
 const MEMORY_SEGMENT: &str = "memory";
@@ -43,6 +43,8 @@ const DOMAIN_SEPARATOR: char = ',';
 const FLAG_TRUE: [&str; 2] = ["1", "true"];
 const DEFAULT_BUDGET: usize = 1500;
 const TRIGGER_API: &str = "api";
+const NO_SCIP_INDEX: &str = "SCIP index not found";
+const OUTSIDE_PROJECT: &str = "`path` must be a relative path inside the project folder";
 
 type Reply = (u16, Value);
 
@@ -399,9 +401,24 @@ fn import_scip(scope: &Scope, body: &Value) -> Reply {
         Ok(request) => request,
         Err(reply) => return reply,
     };
-    let path = scope.project.root.join(Path::new(&request.path));
+    let relative = Path::new(&request.path);
+    if !relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        return failure(STATUS_BAD_REQUEST, OUTSIDE_PROJECT);
+    }
+    let (Ok(root), Ok(path)) = (
+        scope.project.root.canonicalize(),
+        scope.project.root.join(relative).canonicalize(),
+    ) else {
+        return failure(STATUS_NOT_FOUND, NO_SCIP_INDEX);
+    };
+    if !path.starts_with(&root) {
+        return failure(STATUS_BAD_REQUEST, OUTSIDE_PROJECT);
+    }
     if !path.is_file() {
-        return failure(STATUS_NOT_FOUND, "SCIP index not found");
+        return failure(STATUS_NOT_FOUND, NO_SCIP_INDEX);
     }
     serialized(code_graph::import_scip(
         &scope.store,

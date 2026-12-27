@@ -8,7 +8,7 @@ use crate::models::code_graph_data::CodeGraphData;
 use crate::models::code_node::CodeNode;
 use crate::models::constants::code_graph::{
     GRAPHIFY_SOURCE_KIND, GRAPH_FILES_SOURCE, MAX_DEPTH, MAX_LIMIT, MAX_PATH_VISITS,
-    SCIP_CANDIDATES, SCIP_SOURCE_KIND, UNKNOWN_KIND,
+    MAX_SCIP_FILE_BYTES, SCIP_CANDIDATES, SCIP_SOURCE_KIND, UNKNOWN_KIND,
 };
 use crate::models::constants::paths::GRAPH_FILE;
 use crate::models::enums::{GraphAction, GraphEdgeKind};
@@ -17,7 +17,7 @@ use crate::models::graph_query::GraphQuery;
 use crate::models::graph_result::GraphResult;
 use crate::models::project_ref::ProjectRef;
 use crate::store::MemoryStore;
-use crate::text::short_hash;
+use crate::text::short_hash_bytes;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -29,12 +29,23 @@ const INCOMING: &str = "SELECT source_id, target_id, kind FROM code_edges \
      WHERE project = ?1 AND target_id = ?2 ORDER BY source_id, kind";
 const OUTGOING: &str = "SELECT source_id, target_id, kind FROM code_edges \
      WHERE project = ?1 AND source_id = ?2 ORDER BY target_id, kind";
+const BLANK_SYMBOL: &str = "the symbol and the target of a query must not be blank";
 const CALL_KINDS: &[GraphEdgeKind] = &[GraphEdgeKind::Calls, GraphEdgeKind::References];
 
 /// Replaces the graph of `project` with the content of a SCIP index.
 pub fn import_scip(store: &MemoryStore, project: &str, path: &Path) -> Result<GraphImportReport> {
+    check_scip_size(std::fs::metadata(path)?.len())?;
     let data = parse(SCIP_SOURCE_KIND, &std::fs::read(path)?)?;
     replace(store, project, SCIP_SOURCE_KIND, &data, None)
+}
+
+fn check_scip_size(size: u64) -> Result<()> {
+    if size > MAX_SCIP_FILE_BYTES {
+        return Err(MemoryError::Invalid(format!(
+            "the SCIP index is larger than {MAX_SCIP_FILE_BYTES} bytes"
+        )));
+    }
+    Ok(())
 }
 
 /// Replaces the graph of `project` with the content of a graphify `graph.json`.
@@ -49,10 +60,10 @@ pub fn import_graphify(
 
 /// Imports the graph file of a project when it changed; a SCIP index wins over graphify.
 pub(crate) fn refresh(store: &MemoryStore, project: &ProjectRef, full: bool) -> Result<()> {
-    let scip = SCIP_CANDIDATES
+    let present = SCIP_CANDIDATES
         .iter()
-        .find(|candidate| project.root.join(candidate).is_file());
-    if let Some(candidate) = scip {
+        .filter(|candidate| project.root.join(candidate).is_file());
+    for candidate in present {
         if import_changed(store, project, candidate, SCIP_SOURCE_KIND, full)? {
             return Ok(());
         }
@@ -102,9 +113,15 @@ fn import_changed(
     {
         return Ok(true);
     }
+    if source_kind == SCIP_SOURCE_KIND {
+        if let Err(error) = check_scip_size(metadata.len()) {
+            tracing::warn!(path = %path.display(), %error, "code graph not imported");
+            return Ok(false);
+        }
+    }
     let bytes = std::fs::read(&path)?;
     let current = StoredFile {
-        hash: short_hash(&String::from_utf8_lossy(&bytes)),
+        hash: short_hash_bytes(&bytes),
         mtime,
         size,
     };
@@ -262,6 +279,11 @@ fn replace(
 pub fn query(store: &MemoryStore, q: &GraphQuery) -> Result<GraphResult> {
     let depth = q.depth.clamp(1, MAX_DEPTH);
     let limit = q.limit.clamp(1, MAX_LIMIT);
+    let blank = |name: &str| name.trim().is_empty();
+    if blank(&q.symbol) || (q.action == GraphAction::Path && q.target.as_deref().is_some_and(blank))
+    {
+        return Err(MemoryError::Invalid(BLANK_SYMBOL.to_string()));
+    }
     store.read(|connection| {
         let mut seeds = find(connection, &q.project, &q.symbol)?;
         let mut result = GraphResult {
@@ -440,8 +462,12 @@ fn find_paths(
     let mut parents: HashMap<String, Option<CodeEdge>> =
         seeds.iter().map(|node| (node.id.clone(), None)).collect();
     let mut frontier: Vec<String> = seeds.iter().map(|node| node.id.clone()).collect();
-    let mut reached = Vec::new();
-    for _ in 0..depth {
+    let mut reached: Vec<String> = frontier
+        .iter()
+        .filter(|id| wanted.contains(id.as_str()))
+        .cloned()
+        .collect();
+    'bfs: for _ in 0..depth {
         let mut next = Vec::new();
         for id in &frontier {
             for edge in edges_of(connection, project, OUTGOING, id)? {
@@ -450,7 +476,7 @@ fn find_paths(
                 }
                 if parents.len() >= MAX_PATH_VISITS {
                     result.truncated = true;
-                    break;
+                    break 'bfs;
                 }
                 let target = edge.target_id.clone();
                 parents.insert(target.clone(), Some(edge));
@@ -467,13 +493,22 @@ fn find_paths(
     let mut included = HashSet::new();
     for end in reached {
         let mut path = vec![end];
+        let mut chain = Vec::new();
         while let Some(Some(edge)) = path.last().and_then(|id| parents.get(id)) {
-            if !result.edges.contains(edge) {
-                result.edges.push(edge.clone());
-            }
+            chain.push(edge);
             path.push(edge.source_id.clone());
         }
         path.reverse();
+        let added = path.iter().filter(|id| !included.contains(*id)).count();
+        if result.nodes.len() + added > limit {
+            result.truncated = true;
+            continue;
+        }
+        for edge in chain {
+            if !result.edges.contains(edge) {
+                result.edges.push(edge.clone());
+            }
+        }
         for id in &path {
             if included.insert(id.clone()) {
                 result.nodes.extend(load_node(connection, project, id)?);

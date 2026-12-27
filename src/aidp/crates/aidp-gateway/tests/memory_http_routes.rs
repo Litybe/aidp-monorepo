@@ -346,5 +346,16 @@ fn code_graph_is_queried_over_http() {
         json!({ "project": "game", "path": "missing.scip" }),
     );
     assert_eq!(status, 404);
+    let outside = vault.path().join("outside.scip");
+    fs::write(&outside, []).unwrap();
+    for path in ["../outside.scip", outside.to_str().unwrap()] {
+        let (status, body) = send(
+            "POST",
+            port,
+            "/api/rag/import-scip",
+            json!({ "project": "game", "path": path }),
+        );
+        assert_eq!(status, 400, "{body}");
+    }
     booted.handle.stop();
 }

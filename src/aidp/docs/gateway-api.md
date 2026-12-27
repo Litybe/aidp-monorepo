@@ -3593,7 +3593,7 @@ The memory object is the C10 one, camelCase: `id`, `project`, `kind`, `title`, `
 | `GET /api/rag/search?q=&source=&budget=&project=` (also `k`, `path`, `domain`, `agentType`, `lexical`) | | `{project, query, usedTokens, budgetTokens, dropped, hits}` |
 | `POST /api/rag/reindex` | `{project?, source? "bible,doc,...", full?}` | `202 {ok, started, project}` |
 | `GET /api/rag/graph?action=&symbol=&target=&depth=&limit=&project=` (`action`: `callers`, `callees`, `impact`, `path`, `symbol`) | | `{action, symbol, nodes, edges, paths, truncated}`; `400` missing or invalid parameter, `404` unknown symbol |
-| `POST /api/rag/import-scip` | `{project?, path}` (relative to the project folder) | `{sourceKind, nodes, edges, files}`; `404` no such file, `400` unusable index |
+| `POST /api/rag/import-scip` | `{project?, path}` (relative to the project folder) | `{sourceKind, nodes, edges, files}`; `404` no such file, `400` unusable or over 256 MiB index, absolute path, `..` or path leaving the project |
 
 A hit is `{id, source, path, lines: "L10-L24", citation: "path:L10-L24", title, score, via, text}`;
 `budget` is in tokens (characters / 4, default 1500). Search is built like the CLI one: hybrid (BM25

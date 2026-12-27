@@ -54,3 +54,37 @@ fn a_truncated_index_is_invalid() {
     bytes.pop();
     assert!(matches!(decode(&bytes), Err(MemoryError::Invalid(_))));
 }
+
+#[test]
+fn partial_declarations_of_a_symbol_are_merged() {
+    let graph = decode(&partial_index()).unwrap();
+    let player = node(&graph, SCIP_PLAYER);
+    assert_eq!(
+        (player.name.as_str(), player.kind.as_str()),
+        ("Player", "class")
+    );
+    let mut supertypes: Vec<&str> = graph
+        .edges
+        .iter()
+        .filter(|edge| edge.source_id == SCIP_PLAYER && edge.kind == GraphEdgeKind::Inherits)
+        .map(|edge| edge.target_id.as_str())
+        .collect();
+    supertypes.sort_unstable();
+    assert_eq!(supertypes, [SCIP_ACTOR, SCIP_HEALTH]);
+}
+
+#[test]
+fn field_number_zero_and_unexpected_wire_types_are_invalid() {
+    for bytes in [[0x00, 0x00], [0x10, 0x01]] {
+        assert!(matches!(decode(&bytes), Err(MemoryError::Invalid(_))));
+    }
+}
+
+#[test]
+fn an_inverted_range_never_ends_before_it_starts() {
+    assert_eq!(legacy_lines(&[8, 0, 2, 0]), Some((9, 9)));
+    assert_eq!(
+        typed_lines(&[0x08, 0x08, 0x18, 0x02], true).unwrap(),
+        (9, 9)
+    );
+}

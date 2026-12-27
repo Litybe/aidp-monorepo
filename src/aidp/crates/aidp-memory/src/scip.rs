@@ -21,7 +21,7 @@ pub fn decode(bytes: &[u8]) -> Result<CodeGraphData> {
     let mut documents = Vec::new();
     for field in fields(bytes)? {
         if field.number == INDEX_DOCUMENTS {
-            documents.push(document(field.bytes)?);
+            documents.push(document(payload(&field)?)?);
         }
     }
     Ok(build(&documents))
@@ -57,6 +57,9 @@ fn fields(bytes: &[u8]) -> Result<Vec<WireField<'_>>> {
     let mut found = Vec::new();
     while position < bytes.len() {
         let tag = varint(bytes, &mut position)?;
+        if tag >> 3 == 0 {
+            return Err(malformed());
+        }
         let mut field = WireField {
             number: tag >> 3,
             wire_type: tag & 0x7,
@@ -78,6 +81,24 @@ fn fields(bytes: &[u8]) -> Result<Vec<WireField<'_>>> {
     Ok(found)
 }
 
+/// The content of a field that must be length-delimited.
+fn payload<'a>(field: &WireField<'a>) -> Result<&'a [u8]> {
+    if field.wire_type == WIRE_LENGTH {
+        Ok(field.bytes)
+    } else {
+        Err(malformed())
+    }
+}
+
+/// The value of a field that must be a varint.
+fn scalar(field: &WireField<'_>) -> Result<u64> {
+    if field.wire_type == WIRE_VARINT {
+        Ok(field.varint)
+    } else {
+        Err(malformed())
+    }
+}
+
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -88,10 +109,10 @@ fn document(bytes: &[u8]) -> Result<ScipDocument> {
         match field.number {
             DOCUMENT_PATH => {
                 document.relative_path =
-                    text(field.bytes).replace(BACKSLASH, &SEPARATOR.to_string());
+                    text(payload(&field)?).replace(BACKSLASH, &SEPARATOR.to_string());
             }
-            DOCUMENT_OCCURRENCES => document.occurrences.push(occurrence(field.bytes)?),
-            DOCUMENT_SYMBOLS => document.symbols.push(symbol_information(field.bytes)?),
+            DOCUMENT_OCCURRENCES => document.occurrences.push(occurrence(payload(&field)?)?),
+            DOCUMENT_SYMBOLS => document.symbols.push(symbol_information(payload(&field)?)?),
             _ => {}
         }
     }
@@ -102,14 +123,14 @@ fn symbol_information(bytes: &[u8]) -> Result<ScipSymbol> {
     let mut symbol = ScipSymbol::default();
     for field in fields(bytes)? {
         match field.number {
-            SYMBOL_NAME => symbol.symbol = text(field.bytes),
-            SYMBOL_RELATIONSHIPS => relationship(field.bytes, &mut symbol.relationships)?,
-            SYMBOL_KIND => symbol.kind = field.varint,
-            SYMBOL_DISPLAY_NAME => symbol.display_name = text(field.bytes),
+            SYMBOL_NAME => symbol.symbol = text(payload(&field)?),
+            SYMBOL_RELATIONSHIPS => relationship(payload(&field)?, &mut symbol.relationships)?,
+            SYMBOL_KIND => symbol.kind = scalar(&field)?,
+            SYMBOL_DISPLAY_NAME => symbol.display_name = text(payload(&field)?),
             SYMBOL_SIGNATURE => {
-                for inner in fields(field.bytes)? {
+                for inner in fields(payload(&field)?)? {
                     if inner.number == DOCUMENT_TEXT {
-                        let words = text(inner.bytes);
+                        let words = text(payload(&inner)?);
                         symbol.signature = words.split_whitespace().collect::<Vec<_>>().join(" ");
                     }
                 }
@@ -124,15 +145,20 @@ fn relationship(bytes: &[u8], found: &mut Vec<(String, GraphEdgeKind)>) -> Resul
     let mut target = String::new();
     let mut kinds = Vec::new();
     for field in fields(bytes)? {
-        let set = field.varint != 0;
-        match field.number {
-            RELATIONSHIP_SYMBOL => target = text(field.bytes),
-            RELATIONSHIP_IS_REFERENCE | RELATIONSHIP_IS_TYPE_DEFINITION if set => {
-                kinds.push(GraphEdgeKind::References);
+        let kind = match field.number {
+            RELATIONSHIP_SYMBOL => {
+                target = text(payload(&field)?);
+                continue;
             }
-            RELATIONSHIP_IS_IMPLEMENTATION if set => kinds.push(GraphEdgeKind::Implements),
-            RELATIONSHIP_IS_DEFINITION if set => kinds.push(GraphEdgeKind::Defines),
-            _ => {}
+            RELATIONSHIP_IS_REFERENCE | RELATIONSHIP_IS_TYPE_DEFINITION => {
+                GraphEdgeKind::References
+            }
+            RELATIONSHIP_IS_IMPLEMENTATION => GraphEdgeKind::Implements,
+            RELATIONSHIP_IS_DEFINITION => GraphEdgeKind::Defines,
+            _ => continue,
+        };
+        if scalar(&field)? != 0 {
+            kinds.push(kind);
         }
     }
     found.extend(kinds.into_iter().map(|kind| (target.clone(), kind)));
@@ -146,20 +172,20 @@ fn occurrence(bytes: &[u8]) -> Result<ScipOccurrence> {
     for field in fields(bytes)? {
         match field.number {
             OCCURRENCE_RANGE => integers(&field, &mut range)?,
-            OCCURRENCE_SYMBOL => occurrence.symbol = text(field.bytes),
-            OCCURRENCE_ROLES => occurrence.definition = field.varint & DEFINITION_ROLE != 0,
+            OCCURRENCE_SYMBOL => occurrence.symbol = text(payload(&field)?),
+            OCCURRENCE_ROLES => occurrence.definition = scalar(&field)? & DEFINITION_ROLE != 0,
             OCCURRENCE_ENCLOSING_RANGE => integers(&field, &mut enclosing)?,
             OCCURRENCE_SINGLE_LINE_RANGE => {
-                occurrence.lines = Some(typed_lines(field.bytes, false)?);
+                occurrence.lines = Some(typed_lines(payload(&field)?, false)?);
             }
             OCCURRENCE_MULTI_LINE_RANGE => {
-                occurrence.lines = Some(typed_lines(field.bytes, true)?);
+                occurrence.lines = Some(typed_lines(payload(&field)?, true)?);
             }
             OCCURRENCE_SINGLE_LINE_ENCLOSING => {
-                occurrence.enclosing = Some(typed_lines(field.bytes, false)?);
+                occurrence.enclosing = Some(typed_lines(payload(&field)?, false)?);
             }
             OCCURRENCE_MULTI_LINE_ENCLOSING => {
-                occurrence.enclosing = Some(typed_lines(field.bytes, true)?);
+                occurrence.enclosing = Some(typed_lines(payload(&field)?, true)?);
             }
             _ => {}
         }
@@ -175,9 +201,10 @@ fn integers(field: &WireField<'_>, values: &mut Vec<u64>) -> Result<()> {
         values.push(field.varint);
         return Ok(());
     }
+    let packed = payload(field)?;
     let mut position = 0;
-    while position < field.bytes.len() {
-        values.push(varint(field.bytes, &mut position)?);
+    while position < packed.len() {
+        values.push(varint(packed, &mut position)?);
     }
     Ok(())
 }
@@ -190,7 +217,7 @@ fn one_based(line: u64) -> u32 {
 fn legacy_lines(range: &[u64]) -> Option<(u32, u32)> {
     match *range {
         [line, _, _] => Some((one_based(line), one_based(line))),
-        [start, _, end, _] => Some((one_based(start), one_based(end))),
+        [start, _, end, _] => Some((one_based(start), one_based(end.max(start)))),
         _ => None,
     }
 }
@@ -199,12 +226,12 @@ fn typed_lines(bytes: &[u8], multi_line: bool) -> Result<(u32, u32)> {
     let (mut start, mut end) = (0, 0);
     for field in fields(bytes)? {
         match field.number {
-            RANGE_START_LINE => start = field.varint,
-            RANGE_END_LINE => end = field.varint,
+            RANGE_START_LINE => start = scalar(&field)?,
+            RANGE_END_LINE => end = scalar(&field)?,
             _ => {}
         }
     }
-    let end = if multi_line { end } else { start };
+    let end = if multi_line { end.max(start) } else { start };
     Ok((one_based(start), one_based(end)))
 }
 
@@ -244,12 +271,32 @@ fn kind_name(symbol: &str, kind: u64) -> &'static str {
         .unwrap_or(UNKNOWN_KIND)
 }
 
+/// Adds one declaration of a symbol: a C# `partial` type is declared in several documents.
+fn merge(merged: &mut ScipSymbol, symbol: &ScipSymbol) {
+    if merged.kind == 0 {
+        merged.kind = symbol.kind;
+    }
+    if merged.display_name.is_empty() {
+        merged.display_name.clone_from(&symbol.display_name);
+    }
+    if merged.signature.is_empty() {
+        merged.signature.clone_from(&symbol.signature);
+    }
+    for relationship in &symbol.relationships {
+        if !merged.relationships.contains(relationship) {
+            merged.relationships.push(relationship.clone());
+        }
+    }
+}
+
 fn build(documents: &[ScipDocument]) -> CodeGraphData {
-    let information: HashMap<&str, &ScipSymbol> = documents
-        .iter()
-        .flat_map(|document| &document.symbols)
-        .map(|symbol| (symbol.symbol.as_str(), symbol))
-        .collect();
+    let mut information: HashMap<&str, ScipSymbol> = HashMap::new();
+    for symbol in documents.iter().flat_map(|document| &document.symbols) {
+        merge(
+            information.entry(symbol.symbol.as_str()).or_default(),
+            symbol,
+        );
+    }
     let mut graph = CodeGraphData::default();
     let mut kinds: HashMap<&str, &str> = HashMap::new();
     let mut edges: HashSet<(&str, &str, GraphEdgeKind)> = HashSet::new();
@@ -310,7 +357,7 @@ fn build(documents: &[ScipDocument]) -> CodeGraphData {
             .into_iter()
             .map(|(source, target)| (source, target, GraphEdgeKind::References)),
     );
-    for symbol in information.values() {
+    for (source, symbol) in &information {
         for (target, kind) in &symbol.relationships {
             let inherits = *kind == GraphEdgeKind::Implements
                 && kinds.get(target.as_str()) == Some(&CLASS_KIND);
@@ -319,7 +366,7 @@ fn build(documents: &[ScipDocument]) -> CodeGraphData {
             } else {
                 *kind
             };
-            edges.insert((symbol.symbol.as_str(), target.as_str(), kind));
+            edges.insert((*source, target.as_str(), kind));
         }
     }
     graph.edges = edges

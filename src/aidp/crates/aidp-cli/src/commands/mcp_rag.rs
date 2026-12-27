@@ -57,6 +57,12 @@ impl RagBackend for DaemonBackend {
     }
 
     fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
+        decode_reply(self.graph_request(query).call())
+    }
+}
+
+impl DaemonBackend {
+    fn graph_request(&self, query: &GraphQuery) -> ureq::Request {
         let mut request = self
             .get(GRAPH_PATH)
             .query("action", query.action.as_str())
@@ -69,11 +75,9 @@ impl RagBackend for DaemonBackend {
         if let Some(target) = &query.target {
             request = request.query("target", target);
         }
-        read_reply(request)
+        request
     }
-}
 
-impl DaemonBackend {
     fn get(&self, path: &str) -> ureq::Request {
         let request = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_millis(CONNECT_TIMEOUT_MS))
@@ -88,11 +92,28 @@ impl DaemonBackend {
 }
 
 fn read_reply<T: serde::de::DeserializeOwned>(request: ureq::Request) -> Result<T, String> {
-    let reader = request
-        .call()
-        .map_err(|error| error.to_string())?
-        .into_reader()
-        .take(MAX_REPLY_BYTES);
+    decode_reply(request.call())
+}
+
+/// The body of a daemon answer; an HTTP error keeps the message the daemon sent.
+fn decode_reply<T: serde::de::DeserializeOwned>(
+    outcome: Result<ureq::Response, ureq::Error>,
+) -> Result<T, String> {
+    let response = outcome.map_err(|error| match error {
+        ureq::Error::Status(code, response) => {
+            let mut body = String::new();
+            let read = response
+                .into_reader()
+                .take(MAX_REPLY_BYTES)
+                .read_to_string(&mut body);
+            match read {
+                Ok(_) => format!("daemon answered {code}: {body}"),
+                Err(error) => format!("daemon answered {code}: {error}"),
+            }
+        }
+        transport => transport.to_string(),
+    })?;
+    let reader = response.into_reader().take(MAX_REPLY_BYTES);
     serde_json::from_reader(reader).map_err(|error| error.to_string())
 }
 
@@ -155,10 +176,13 @@ impl RagBackend for DaemonThenLocal<'_> {
     }
 
     fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
-        self.daemon.graph(query).or_else(|error| {
-            tracing::warn!(%error, "code graph daemon query failed, using the local store");
-            self.local.graph(query)
-        })
+        match self.daemon.graph_request(query).call() {
+            Err(ureq::Error::Transport(error)) => {
+                tracing::warn!(%error, "code graph daemon unreachable, using the local store");
+                self.local.graph(query)
+            }
+            outcome => decode_reply(outcome),
+        }
     }
 }
 
