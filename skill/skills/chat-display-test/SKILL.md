@@ -13,6 +13,9 @@ Argument facultatif : une ou plusieurs familles (`fichiers`, `web`, `medias`, `t
 `unity-projet`, `unity-cite`, `outils`) ou un numéro. Sans argument : toutes les familles, dans cet ordre.
 Pour un seul numéro : `galerie.py fichiers F3`.
 
+Partout ci-dessous, `galerie.py` s'appelle par son chemin complet (`<dossier du skill>/scripts/galerie.py`) depuis
+le dossier de la session, car il crée ses fichiers dans le dossier courant. Prends `python3` si `python` manque.
+
 ## Afficher
 
 Pour chaque famille sauf `outils` :
@@ -39,8 +42,8 @@ le résultat attendu.
 |---|---|---|
 | O1 | Une commande qui réussit : `echo bonjour` | Ligne repliée, point vert ; dépliée : commande, sortie, code 0 en vert |
 | O2 | Une commande qui échoue : `ls dossier-absent` | Ligne rouge, toujours repliée |
-| O3 | `python scripts/galerie.py couleurs` | Sortie en couleurs, sans codes `[31m` visibles (Hermes retire les couleurs : texte simple) |
-| O4 | `python scripts/galerie.py long` | Sortie coupée, bouton « Afficher tout » |
+| O3 | `galerie.py couleurs` | Sortie en couleurs, sans codes `[31m` visibles (Hermes retire les couleurs : texte simple) |
+| O4 | `galerie.py long` | Sortie coupée, bouton « Afficher tout » |
 | O5 | Lire puis modifier une ligne de `galerie-chat/app.js` avec l'outil d'édition | `+1 -1` sur la ligne, diff coloré une fois dépliée |
 | O6 | Ouvrir `galerie-chat/sprite.png` avec l'outil de lecture d'image | `1 img` sur la ligne, vignette une fois dépliée |
 | O7 | Une liste de 3 tâches, dont une terminée | Bloc « Plan » avec 1/3 |
@@ -55,7 +58,7 @@ O1 à O6 se suivent : le chat les regroupe en « N appels outils ». Un outil ab
 
 Demande avec l'outil de question, en réponse libre : « Quels numéros ne vont pas, et que vois-tu ? »
 Puis, pour chaque numéro signalé, cherche la cause dans le code d'AIDP avant de proposer une correction
-(skill `aidp-frontends-dev`). À la fin : `python scripts/galerie.py nettoyer`.
+(skill `aidp-frontends-dev`). À la fin, depuis le même dossier : `galerie.py nettoyer`.
 
 ## Ce que la galerie ne montre pas
 

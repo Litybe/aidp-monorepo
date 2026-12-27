@@ -2,11 +2,15 @@
 
 Source of the skills that belong to one pipeline of this repository.
 
-`aidp` and Claude read skills from `~/.claude/skills` only, never from this folder. After a change
-here, copy the skill folder there:
+Source unique des skills propres aux pipelines de ce dépôt.
+
+Après un merge et `git pull --ff-only` dans `D:\AIDP`, `~/.claude/skills/<skill>` et
+`~/.agents/skills/<skill>` doivent être des jonctions NTFS (ou symlinks) vers `D:\AIDP\skill\skills\<skill>`,
+plutôt que des copies manuelles :
 
 ```powershell
-Copy-Item -Recurse -Force D:\AIDP\skill\skills\merge-review $env:USERPROFILE\.claude\skills\
+New-Item -ItemType Junction -Path $env:USERPROFILE\.claude\skills\merge-review -Target D:\AIDP\skill\skills\merge-review
+New-Item -ItemType Junction -Path $env:USERPROFILE\.agents\skills\merge-review -Target D:\AIDP\skill\skills\merge-review
 ```
 
 | Skill | Used by |
