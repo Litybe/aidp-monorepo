@@ -423,6 +423,35 @@ fn a_new_session_runs_acp_with_the_model_and_the_session_edit_policy() {
     assert_eq!(sent[3]["params"]["value"], "session");
 }
 
+/// One Hermes gateway serves every session with the environment of the launch that started it.
+#[test]
+fn the_variables_of_one_session_never_reach_the_shared_gateway() {
+    let mut spec = spec_with(Some(MODEL));
+    spec.env = [
+        "AIDP_RUN",
+        "AIDP_STAGE",
+        "AIDP_AUTONOMOUS",
+        "AIDP_HEADLESS_SESSION",
+        "AIDP_ALLOWED_PUSH_BRANCH",
+        "AIDP_AUTO_APPROVE_GATES",
+        "AIDP_BIN",
+    ]
+    .map(|name| (name.to_string(), "1".to_string()))
+    .into();
+    let acp = start(
+        "hermes_acp_session_env",
+        groups_of(TOOL_CALL),
+        spec,
+        &[PROVIDER_FLAG, PROVIDER],
+    );
+    let envs = acp.runner.specs.lock().unwrap()[0].envs.clone();
+    let aidp: Vec<_> = envs
+        .keys()
+        .filter(|name| name.starts_with("AIDP_"))
+        .collect();
+    assert_eq!(aidp, ["AIDP_BIN"]);
+}
+
 #[test]
 fn a_model_hermes_replaces_ends_the_session_failed() {
     let mut acp = start(
