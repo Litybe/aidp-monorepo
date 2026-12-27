@@ -2,6 +2,7 @@
 
 pub use aidp_agents::config::HERMES_PROGRAM;
 pub use aidp_util::env::HERMES_BIN_ENV;
+use aidp_util::env::{AUTO_APPROVE_GATES_ENV, RUN_ENV};
 use std::time::Duration;
 
 pub const CHAT_COMMAND: &str = "chat";
@@ -30,6 +31,17 @@ pub const EXIT_ARGUMENTS: i32 = 2;
 pub const EXIT_RESUME_REFUSED: i32 = 3;
 /// Name prefixes only a provider entry may set: Hermes home, account, key and endpoint variables.
 pub const RESERVED_ENV_PREFIXES: [&str; 1] = ["HERMES_"];
+/// Variables that describe one session, never passed to Hermes: a single gateway serves every session
+/// with the environment of the launch that started it, so they would reach all the others. The stage
+/// prompt states the run and the stage.
+pub const SESSION_ENV: [&str; 6] = [
+    RUN_ENV,
+    "AIDP_STAGE",
+    "AIDP_AUTONOMOUS",
+    "AIDP_HEADLESS_SESSION",
+    "AIDP_ALLOWED_PUSH_BRANCH",
+    AUTO_APPROVE_GATES_ENV,
+];
 /// How long a process may print nothing at startup.
 pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a process that started may stay silent before its turn is failed.

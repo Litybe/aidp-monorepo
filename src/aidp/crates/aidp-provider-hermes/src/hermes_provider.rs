@@ -18,7 +18,7 @@ use crate::hermes_turns::HermesDialect;
 use crate::models::constants::hermes_acp::CATALOG_REFRESH_FAILED;
 use crate::models::constants::hermes_launch::{
     DEFAULT_MODEL_TIER, DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, MODEL_FLAG,
-    REASONING_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
+    REASONING_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG, SESSION_ENV, STARTUP_TIMEOUT,
 };
 use crate::models::constants::hermes_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::hermes_quota::QUOTA_MARKERS;
@@ -264,6 +264,8 @@ impl AgentProvider for HermesProvider {
         .map(str::to_string);
         validate_launch(&spec, self.entry.unenforced_rules)?;
         let program = hermes_program(&self.program, self.entry.program.is_some())?;
+        spec.env
+            .retain(|name, _| !SESSION_ENV.contains(&name.as_str()));
         let (env, secrets) = launch_env(&spec, self.provider_env()?, &RESERVED_ENV_PREFIXES);
         let unenforced = unenforced_restrictions(&spec);
         if !unenforced.is_empty() {
