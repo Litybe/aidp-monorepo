@@ -28,4 +28,5 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0023_owned_sessions.sql"),
     include_str!("../../../migrations/0024_ui_prefs.sql"),
     include_str!("../../../migrations/0025_sessions_recent_id.sql"),
+    include_str!("../../../migrations/0026_sessions_activity.sql"),
 ];

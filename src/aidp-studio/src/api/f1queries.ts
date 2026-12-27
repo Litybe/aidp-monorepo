@@ -458,7 +458,7 @@ const ALL_SESSION_ORIGINS = `studio-chat,${WORKFLOW_ORIGINS.join(',')}`
 const ALL_SESSIONS_LIMIT = 60
 const NO_SESSIONS: SessionInfo[] = []
 
-/** The daemon sessions of these origins: the newest `limit` (default 30) plus every running or waiting one. */
+/** The daemon sessions of these origins: the `limit` (default 30) last active chats, as many workflow sessions of unmerged tickets, and every live one. */
 const daemonSessionsQuery = (origins: string, limit?: number) => ({
   queryKey: [...queryKeys.sessions, 'list', origins] as const,
   queryFn: async ({ signal }: { signal: AbortSignal }) => {

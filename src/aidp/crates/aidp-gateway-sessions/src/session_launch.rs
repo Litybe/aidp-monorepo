@@ -196,6 +196,7 @@ impl SessionManager {
             status: SessionStatus::Queued,
             started_at: now_iso(),
             ended_at: None,
+            last_activity_at: None,
             exit_code: None,
             claude_session_id: None,
             resumed_from: req.resume_from.clone(),

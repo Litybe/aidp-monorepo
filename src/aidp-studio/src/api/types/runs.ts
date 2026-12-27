@@ -32,6 +32,8 @@ export interface SessionInfo {
   templateId?: string | null
   startedAt?: string | null
   endedAt?: string | null
+  /** Last thing the user or the agent said; absent on older sessions. */
+  lastActivityAt?: string | null
   eventCount?: number
   target?: string
   lastText?: string

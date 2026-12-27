@@ -1,10 +1,13 @@
 //! The merged session list served by `GET /api/sessions/unified`: transcripts on disk and daemon chats.
 
-use crate::models::constants::unified_sessions::{DEFAULT_PROVIDER, ORIGIN_EXTERNAL, STUDIO_CHAT};
+use crate::models::constants::unified_sessions::{
+    ARCHIVE_IDLE_DAYS, DEFAULT_PROVIDER, ORIGIN_EXTERNAL, STUDIO_CHAT,
+};
+use crate::models::enums::OriginKind;
 use crate::models::{SessionRecord, UnifiedSession};
 use aidp_agents::ExternalSessionSummary;
 use aidp_core::vault::{checked_out_branch, is_linked_worktree};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 fn from_file(provider: String, file: ExternalSessionSummary) -> UnifiedSession {
@@ -32,6 +35,40 @@ pub fn daemon_origins(origin: Option<&str>) -> Vec<String> {
         .split(',')
         .map(|kind| kind.trim().to_string())
         .collect()
+}
+
+/// `origins` split into the workflow kinds and the others: each side has its own share of the list.
+pub fn split_workflows(origins: Vec<String>) -> (Vec<String>, Vec<String>) {
+    origins.into_iter().partition(|kind| {
+        matches!(
+            kind.parse(),
+            Ok(OriginKind::Run | OriginKind::Flow | OriginKind::PrFix)
+        )
+    })
+}
+
+/// The instant before which a session nothing else tells about counts as old.
+pub fn idle_limit(now: chrono::DateTime<chrono::Utc>) -> String {
+    aidp_util::time::iso_millis(now - chrono::Duration::days(ARCHIVE_IDLE_DAYS))
+}
+
+/// Lists an ended, unpinned chat as archived when its CLI archived it (`archived`, by CLI session id);
+/// one the CLI knows nothing about follows its age. The stored record is not changed.
+pub fn follow_cli_archives(
+    records: &mut [SessionRecord],
+    archived: &HashMap<String, bool>,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let limit = idle_limit(now);
+    for record in records {
+        if record.origin.kind != STUDIO_CHAT || record.pinned || !record.status.is_final() {
+            continue;
+        }
+        let known = record
+            .session_id_for_resume()
+            .and_then(|id| archived.get(&id).copied());
+        record.archived |= known.unwrap_or_else(|| record.activity_at() < limit.as_str());
+    }
 }
 
 /// The branch of a session: the one checked out now while it is live, else the one recorded at launch.
@@ -72,10 +109,7 @@ fn from_record(mut record: SessionRecord) -> UnifiedSession {
             .or_else(|| record.last_text.clone())
             .unwrap_or_default(),
         started: Some(record.started_at.clone()),
-        modified: record
-            .ended_at
-            .clone()
-            .unwrap_or_else(|| record.started_at.clone()),
+        modified: record.activity_at().to_string(),
         entrypoint: record.origin.kind.clone(),
         cost_usd: record.cost_usd,
         model: record.model.clone(),

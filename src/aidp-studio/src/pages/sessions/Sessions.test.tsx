@@ -203,6 +203,19 @@ describe('SessionsPage on a phone', () => {
 })
 
 describe('buildSessionList', () => {
+  it('puts an older chat still in use before a newer one left alone', () => {
+    const items = buildSessionList(
+      [
+        session({ id: 'newer', status: 'done', startedAt: '2026-11-06T09:00:00Z', endedAt: '2026-11-06T09:30:00Z' }),
+        session({ id: 'in-use', status: 'done', startedAt: '2026-11-04T09:00:00Z', endedAt: '2026-11-07T00:00:00Z', lastActivityAt: '2026-11-06T18:00:00Z' }),
+      ],
+      [],
+      new Map(),
+    )
+    expect(items.map((item) => item.id)).toEqual(['in-use', 'newer'])
+    expect(items[0]?.at).toBe(Date.parse('2026-11-06T18:00:00Z'))
+  })
+
   it('buckets by status and orders input, active, done, newest first', () => {
     const names = new Map([['p1', 'Pixelhood']])
     const items = buildSessionList(
@@ -228,7 +241,7 @@ describe('past provider sessions in unified Sidebar', () => {
     { id: 'g1', provider: 'gemini', cwd: 'C:/p/Pixelhood', firstPrompt: 'Ajouter une carte', modified: '2026-11-05T10:00:00Z', gitBranch: 'feat/carte' },
   ]
   beforeEach(() => {
-    localStorage.clear()
+    localStorage.setItem('aidp-studio.uiPrefs', JSON.stringify({ externalSources: ['claude', 'gemini'] }))
     resetUiPrefs()
   })
   const term = { id: 't9', title: 'x', cwd: 'C:/p/Pixelhood', kind: 'claude', provider: 'claude', providerSessionId: 'c1', alive: true, cols: 80, rows: 24, startedAt: '' }
@@ -256,6 +269,16 @@ describe('past provider sessions in unified Sidebar', () => {
       providerSessionId: 'g1',
       resume: true,
     })
+  })
+
+  it('asks for none and lists none by default', async () => {
+    localStorage.clear()
+    resetUiPrefs()
+    const calls = mockApi({ 'GET /remote-sessions': { body: [] }, 'GET /sessions/unified?origin=external': { body: past }, 'GET /terminals': { body: { items: [] } } })
+    renderPage(() => <Sidebar onSearch={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    await waitFor(() => expect(calls.some((call) => call.path === '/terminals')).toBe(true))
+    expect(calls.some((call) => call.path.includes('origin=external'))).toBe(false)
+    expect(screen.queryByRole('button', { name: /Plus ancien/ })).toBeNull()
   })
 
   it('reuses a live terminal of that session instead of starting another', async () => {

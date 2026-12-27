@@ -31,6 +31,7 @@ fn mk_session(
         },
         started_at: started_at.to_string(),
         ended_at: ended_at.map(|s| s.to_string()),
+        last_activity_at: None,
         start_sha: None,
         exit_code: None,
         claude_session_id: None,

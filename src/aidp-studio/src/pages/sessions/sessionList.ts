@@ -48,12 +48,12 @@ const time = (value: string | null | undefined) => {
   return Number.isNaN(ms) ? 0 : ms
 }
 
-/** Chats and remote sessions in one list: À répondre first, then En cours, then Terminées; newest first in each. */
+/** Chats and remote sessions in one list: À répondre first, then En cours, then Terminées; last active first in each. */
 export function buildSessionList(chats: SessionInfo[], remotes: RemoteSession[], projectNames: ReadonlyMap<string, string>): SessionItem[] {
   const items: SessionItem[] = [
     ...chats.map((chat): SessionItem => {
       const projectId = chat.projectId ?? ''
-      return { kind: 'chat', id: chat.id, bucket: chatBucket(chat), projectId, projectName: projectNames.get(projectId) ?? projectId, at: time(chat.startedAt), chat }
+      return { kind: 'chat', id: chat.id, bucket: chatBucket(chat), projectId, projectName: projectNames.get(projectId) ?? projectId, at: time(chat.lastActivityAt ?? chat.endedAt ?? chat.startedAt), chat }
     }),
     ...remotes.map((remote): SessionItem => ({
       kind: 'remote',

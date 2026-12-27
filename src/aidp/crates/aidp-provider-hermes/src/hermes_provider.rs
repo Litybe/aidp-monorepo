@@ -1,6 +1,6 @@
 //! Hermes CLI provider: command-line construction and stream-json events over a [`ProcessRunner`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use crate::hermes_launch::{unenforced_restrictions, validate_launch};
 use crate::hermes_program::hermes_program;
 use crate::hermes_turns::HermesDialect;
 use crate::models::constants::hermes_acp::CATALOG_REFRESH_FAILED;
+use crate::models::constants::hermes_cost::ARCHIVE_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{
     DEFAULT_MODEL_TIER, DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, MODEL_FLAG,
     REASONING_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG, SESSION_ENV, STARTUP_TIMEOUT,
@@ -197,6 +198,19 @@ impl AgentProvider for HermesProvider {
             return Ok(());
         }
         Err(AgentError::Spawn(CATALOG_REFRESH_FAILED.to_string()))
+    }
+
+    fn archived_sessions(&self, session_ids: &[String]) -> HashMap<String, bool> {
+        let env = self.provider_env().unwrap_or_default();
+        let Some(database) = crate::hermes_cost::state_db_path(|name| {
+            env.get(name).cloned().or_else(|| std::env::var(name).ok())
+        }) else {
+            return HashMap::new();
+        };
+        crate::hermes_cost::archived_sessions(&database, session_ids).unwrap_or_else(|error| {
+            tracing::warn!(%error, "{ARCHIVE_READ_FAILED_MESSAGE}");
+            HashMap::new()
+        })
     }
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {

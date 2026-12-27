@@ -2900,3 +2900,65 @@ fn a_tool_result_image_does_not_suppress_the_same_image_in_chat_text() {
         .collect();
     assert_eq!(tool_ids, vec![Some(TOOL_USE_ID.to_string()), None, None]);
 }
+
+/// A chat created long ago but used today comes before a newer one left alone since; ending changes nothing.
+#[test]
+fn the_activity_order_follows_the_last_message() {
+    let workspace = TempWorkspace::new("gateway-activity-order");
+    let manager = manager_in(&workspace);
+    for (id, started, ended, active) in [
+        ("used-today", "2026-10-01", "2026-10-09", Some("2026-10-08")),
+        ("left-alone", "2026-10-05", "2026-10-09", Some("2026-10-05")),
+        ("before-the-field", "2026-10-02", "2026-10-07", None),
+    ] {
+        let mut chat = sample_record();
+        chat.id = id.to_string();
+        chat.started_at = started.to_string();
+        chat.ended_at = Some(ended.to_string());
+        chat.last_activity_at = active.map(str::to_string);
+        crate::session_db::save(&manager.database, &chat).unwrap();
+    }
+    let found = manager.query(&SessionQuery {
+        by_activity: true,
+        limit: Some(2),
+        ..SessionQuery::default()
+    });
+    let ids: Vec<&str> = found.iter().map(|record| record.id.as_str()).collect();
+    assert_eq!(ids, ["used-today", "before-the-field"]);
+}
+
+/// A workflow session leaves the list once its ticket is merged (`done`) or cancelled; without a known ticket, once old.
+#[test]
+fn the_open_ticket_filter_drops_merged_and_cancelled_tickets() {
+    const INSERT_TICKET: &str = "INSERT INTO tickets (key, service, status, source, issue_type, priority_rank, summary, data, created_at_ms, updated_at_ms) VALUES (?1, 's', ?2, 'github', 'task', 0, 't', '{}', 0, 0)";
+    let workspace = TempWorkspace::new("gateway-open-tickets");
+    let manager = manager_in(&workspace);
+    let (old, recent) = ("2026-10-01", "2026-10-09");
+    for (key, status, active) in [
+        ("GH-1", Some("in-review"), old),
+        ("GH-2", Some("done"), recent),
+        ("GH-3", Some("cancelled"), recent),
+        ("owner/repo#4", None, recent),
+        ("owner/repo#5", None, old),
+    ] {
+        let mut session = sample_record();
+        session.id = key.to_string();
+        session.target = Some(key.to_string());
+        session.last_activity_at = Some(active.to_string());
+        session.origin = Origin::new("run");
+        crate::session_db::save(&manager.database, &session).unwrap();
+        if let Some(status) = status {
+            manager
+                .database
+                .write(|transaction| Ok(transaction.execute(INSERT_TICKET, [key, status])?))
+                .unwrap();
+        }
+    }
+    let found = manager.query(&SessionQuery {
+        open_ticket_since: Some("2026-10-05".to_string()),
+        by_activity: true,
+        ..SessionQuery::default()
+    });
+    let ids: Vec<&str> = found.iter().map(|record| record.id.as_str()).collect();
+    assert_eq!(ids, ["owner/repo#4", "GH-1"]);
+}

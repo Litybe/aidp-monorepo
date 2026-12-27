@@ -15,6 +15,13 @@ pub const SESSION_PAGE_SIZE: usize = 256;
 /// Rows a `search` with no limit returns.
 pub const DEFAULT_SEARCH_LIMIT: usize = 200;
 
+/// Keeps the sessions of a ticket still to merge (a merged one is `done`), and those of no known ticket active since `?`.
+pub const OPEN_TICKET_CLAUSE: &str =
+    "(ticket_key IN (SELECT key FROM tickets WHERE status NOT IN ('done', 'cancelled')) \
+OR (activity_at >= ? AND NOT EXISTS (SELECT 1 FROM tickets WHERE key = ticket_key)))";
+pub const ORDER_BY_START: &str = " ORDER BY started_at DESC";
+pub const ORDER_BY_ACTIVITY: &str = " ORDER BY activity_at DESC";
+
 /// Whole-record upsert that never moves a final record back to queued or running, so a stale writer cannot undo an orphan pass.
 pub const UPSERT_SESSION: &str = "INSERT INTO sessions (id, project_id, project_name, status, is_final, started_at, ended_at, archived, template_id, target, title, origin_kind, origin_ref, ticket_key, workspace_key, cost_usd, data) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \

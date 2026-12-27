@@ -51,8 +51,10 @@ export interface ProviderSession {
   gitBranch?: string | null
 }
 
-export function useProviderSessions() {
+/** The past CLI sessions of these providers; asks nothing when there is none. */
+export function useProviderSessions(providers: readonly string[]) {
   return useQuery({
+    enabled: providers.length > 0,
     queryKey: ['external-sessions'] as const,
     queryFn: ({ signal }) => apiGet<ProviderSession[]>('/sessions/unified?origin=external', signal),
     retry: false,

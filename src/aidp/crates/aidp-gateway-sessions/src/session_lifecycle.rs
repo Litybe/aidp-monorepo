@@ -73,7 +73,7 @@ impl SessionManager {
     }
 
     /// Stores `rec` as the cached record of `id` unless it left the index meanwhile.
-    /// Keeps the `last_text` and `event_count` that the agent stream wrote since `orig` was read.
+    /// Keeps the `last_text`, `last_activity_at` and `event_count` that the agent stream wrote since `orig` was read.
     pub(super) fn store_cached(&self, id: &str, mut rec: SessionRecord, orig: &Arc<SessionRecord>) {
         let mut idx = lock(&self.index);
         let Some(current) = idx.get(id) else {
@@ -81,6 +81,9 @@ impl SessionManager {
         };
         if !Arc::ptr_eq(current, orig) {
             rec.event_count = rec.event_count.max(current.event_count);
+            if current.last_activity_at > rec.last_activity_at {
+                rec.last_activity_at.clone_from(&current.last_activity_at);
+            }
             if current.last_text != orig.last_text && rec.last_text == orig.last_text {
                 rec.last_text.clone_from(&current.last_text);
             }

@@ -501,6 +501,9 @@ fn build_filter(query: &SessionQuery) -> Filter {
     if query.with_ticket {
         filter.clauses.push("ticket_key IS NOT NULL".to_string());
     }
+    if let Some(since) = &query.open_ticket_since {
+        filter.bind(OPEN_TICKET_CLAUSE, since.clone().into());
+    }
     filter
 }
 
@@ -528,10 +531,14 @@ fn read_rows(database: &StateDb, sql: &str, values: &[SqlValue]) -> anyhow::Resu
     })
 }
 
-/// The records matching `query`, newest first, with every filter pushed into SQL.
+/// The records matching `query`, newest first (see `by_activity`), with every filter pushed into SQL.
 pub fn query(database: &StateDb, query: &SessionQuery) -> Vec<SessionRecord> {
     let Filter { clauses, values } = build_filter(query);
-    let mut tail = String::from(" ORDER BY started_at DESC");
+    let mut tail = String::from(if query.by_activity {
+        ORDER_BY_ACTIVITY
+    } else {
+        ORDER_BY_START
+    });
     if let Some(limit) = query.limit {
         tail.push_str(&format!(" LIMIT {limit}"));
     }

@@ -1,14 +1,15 @@
-//! The cost of a Hermes session tree, read from the Hermes state database.
+//! What the Hermes state database tells about a session: the cost of its tree, whether it is archived.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use aidp_agents::{ModelPrice, TokenUsage};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::models::constants::hermes_cost::{
     BUSY_TIMEOUT, FREE_BILLING_PROVIDER, HERMES_DIR, HERMES_HIDDEN_DIR, HERMES_HOME_ENV, HOME_ENV,
-    LOCAL_APP_DATA_ENV, PRICE_EFFORT_SUFFIXES, SESSION_TREE_QUERY, STATE_DB_FILE, USER_PROFILE_ENV,
+    LOCAL_APP_DATA_ENV, PRICE_EFFORT_SUFFIXES, SESSION_ARCHIVED_QUERY, SESSION_TREE_QUERY,
+    STATE_DB_FILE, USER_PROFILE_ENV,
 };
 use crate::models::HermesSessionCostRow;
 
@@ -61,17 +62,38 @@ impl HermesSessionCostRow {
     }
 }
 
+fn open_read_only(database: &Path) -> Result<Connection, rusqlite::Error> {
+    let connection = Connection::open_with_flags(
+        database,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(connection)
+}
+
+/// Whether Hermes archived each of `session_ids`; a session it does not know is absent.
+pub fn archived_sessions(
+    database: &Path,
+    session_ids: &[String],
+) -> Result<HashMap<String, bool>, rusqlite::Error> {
+    let connection = open_read_only(database)?;
+    let mut statement = connection.prepare(SESSION_ARCHIVED_QUERY)?;
+    let mut archived = HashMap::new();
+    for id in session_ids {
+        if let Some(flag) = statement.query_row([id], |row| row.get(0)).optional()? {
+            archived.insert(id.clone(), flag);
+        }
+    }
+    Ok(archived)
+}
+
 /// The summed usage and cost of `session_id` and all its descendants; `None` when the session is unknown.
 pub fn session_tree_cost(
     database: &Path,
     session_id: &str,
     prices: &BTreeMap<String, ModelPrice>,
 ) -> Result<Option<(TokenUsage, f64)>, rusqlite::Error> {
-    let connection = Connection::open_with_flags(
-        database,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let connection = open_read_only(database)?;
     let mut statement = connection.prepare(SESSION_TREE_QUERY)?;
     let rows = statement
         .query_map([session_id], |row| {

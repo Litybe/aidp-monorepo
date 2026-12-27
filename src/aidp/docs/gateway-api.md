@@ -878,12 +878,16 @@ plus the daemon sessions, as
 `[{"id", "provider", "origin", "cwd", "gitBranch", "firstPrompt", "started", "modified", "entrypoint", "costUsd", "model", "daemonId?", "session?"}]`.
 `origin` is `external` for a transcript, else the daemon origin kind; `daemonId` and `session` (the full `SessionRecord`)
 are set on daemon rows only; their `id` is the provider session id when known, else the daemon id. Paths are plain
-(no verbatim prefix). Query: `limit` (default 30) bounds the daemon rows: the newest `limit` plus every `running` and
-`waiting_user` one, after the `origin` filter. `gitBranch` (also set as `session.workspace.branch`) of a daemon row
+(no verbatim prefix). `modified` of a daemon row is its last activity (`session.lastActivityAt`: the last thing the
+user or the agent said), else its end, else its start. Query: `limit` (default 30) bounds the daemon rows, after the
+`origin` filter: the `limit` last active chats, plus as many workflow sessions (`run`, `flow`, `pr-fix`), so neither
+pushes the other out, plus every live one. A workflow session that is not live is listed only while its ticket is
+open: neither `done` (merged) nor `cancelled`; without a known ticket (a PR fix), for 3 days after its last activity. An ended, unpinned chat has `session.archived: true` when its CLI
+archived it, or after 3 days without activity when the CLI does not know it; the stored record is unchanged. `gitBranch` (also set as `session.workspace.branch`) of a daemon row
 is the branch checked out now for a live session, else the one recorded at launch. `origin=`: absent keeps the transcripts and the `studio-chat` sessions that have a provider id and a
 folder and are not already a transcript (the Desk list); `origin=external` the transcripts only; any other
 comma-separated kinds (e.g. `studio-chat`, or `run,flow,pr-fix` for the automatic sessions) the daemon sessions of
-those kinds, unfiltered.
+those kinds.
 
 ### `GET /api/sessions/:id`
 

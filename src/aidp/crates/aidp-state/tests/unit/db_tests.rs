@@ -218,7 +218,8 @@ fn cold_migration_moves_prompt_and_inputs_out_of_sessions_data() {
 }
 
 const NUM_MIGRATION_INDEX: usize = 10;
-const SESSION_INDEXES: [&str; 6] = [
+const SESSION_INDEXES: [&str; 7] = [
+    "sessions_activity",
     "sessions_recent",
     "sessions_status",
     "sessions_project",

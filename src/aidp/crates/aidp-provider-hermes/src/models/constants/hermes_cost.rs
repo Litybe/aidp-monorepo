@@ -10,6 +10,9 @@ pub const FREE_BILLING_PROVIDER: &str = "freellm";
 pub const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 pub const COST_READ_FAILED_MESSAGE: &str =
     "cannot read the Hermes state database: the turn keeps the ACP usage and no cost";
+pub const ARCHIVE_READ_FAILED_MESSAGE: &str =
+    "cannot read the Hermes state database: its archived sessions are unknown";
+pub const SESSION_ARCHIVED_QUERY: &str = "SELECT archived FROM sessions WHERE id = ?1";
 pub const PRICE_EFFORT_SUFFIXES: [&str; 3] = ["-low", "-medium", "-high"];
 pub const SESSION_TREE_QUERY: &str = "WITH RECURSIVE tree(id) AS (\
     SELECT ?1 UNION SELECT sessions.id FROM sessions JOIN tree ON sessions.parent_session_id = tree.id) \

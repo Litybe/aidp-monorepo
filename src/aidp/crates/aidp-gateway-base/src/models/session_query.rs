@@ -17,5 +17,9 @@ pub struct SessionQuery {
     pub tickets: Option<Vec<String>>,
     /// Only sessions that carry a ticket key.
     pub with_ticket: bool,
+    /// Only sessions whose ticket is neither merged nor cancelled; without a known ticket, those active since this instant.
+    pub open_ticket_since: Option<String>,
+    /// Newest activity first instead of newest start; `query` only, a paged read keeps the start order.
+    pub by_activity: bool,
     pub limit: Option<usize>,
 }

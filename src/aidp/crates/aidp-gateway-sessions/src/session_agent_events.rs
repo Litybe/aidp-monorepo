@@ -1,6 +1,7 @@
 //! The agent-event side of the session manager: the pump, event application, questions and permissions.
 
 use super::*;
+use crate::models::constants::session_events::ACTIVITY_KINDS;
 
 impl SessionManager {
     /// Feeds agent events into the session until it exits; returns the exit code and whether it was cancelled.
@@ -752,8 +753,17 @@ impl SessionManager {
             .any(|flushing| flushing.as_str() == kind)
         });
         lock(&live.log).append(&ev, flush_now);
+        let is_activity = ev["kind"].as_str().is_some_and(|kind| {
+            ACTIVITY_KINDS
+                .iter()
+                .any(|activity| activity.as_str() == kind)
+        });
         if let Some(r) = lock(&self.index).get_mut(id) {
-            Arc::make_mut(r).event_count += 1;
+            let record = Arc::make_mut(r);
+            record.event_count += 1;
+            if is_activity {
+                record.last_activity_at = Some(now_iso());
+            }
         }
     }
 

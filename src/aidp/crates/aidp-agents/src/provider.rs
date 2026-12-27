@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -102,6 +103,11 @@ pub trait AgentProvider: Send + Sync {
     /// Every interactive session this provider stored outside the gateway, newest first; `owned` are the registry rows of this provider only.
     fn list_all_external_sessions(&self, _owned: &[OwnedSession]) -> Vec<ExternalSessionSummary> {
         Vec::new()
+    }
+
+    /// Whether the CLI archived each of `session_ids`; a session it does not know is absent, all of them when it cannot tell.
+    fn archived_sessions(&self, _session_ids: &[String]) -> HashMap<String, bool> {
+        HashMap::new()
     }
 
     /// The past conversation of session `session_id` that ran in `cwd` outside the gateway, as neutral session-event JSON, oldest first.

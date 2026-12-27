@@ -112,7 +112,13 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 .filter(|n| *n > 0)
                 .unwrap_or(DEFAULT_LIMIT);
             let origin = qs(QUERY_ORIGIN);
-            let records = unified_records(app, origin.as_deref(), want);
+            let mut records = unified_records(app, origin.as_deref(), want);
+            let archived = cli_archives(app, &records);
+            crate::unified_sessions::follow_cli_archives(
+                &mut records,
+                &archived,
+                chrono::Utc::now(),
+            );
             let transcripts = origin.as_deref().is_none_or(|kind| kind == ORIGIN_EXTERNAL);
             let files = if transcripts {
                 match listed_external_sessions(&app.sessions, &app.vault_root, &app.state_dir) {
@@ -943,21 +949,49 @@ pub(super) fn visible_sessions(
     }
 }
 
-/// The daemon rows of the merged list: the newest `want` of the asked origins, plus every live one.
+/// Whether the CLI of each of `records` archived it, by CLI session id; each provider is asked once.
+fn cli_archives(app: &App, records: &[SessionRecord]) -> HashMap<String, bool> {
+    let mut archived = HashMap::new();
+    for provider in app.sessions.providers() {
+        let ids: Vec<String> = records
+            .iter()
+            .filter(|record| record.provider.as_deref() == Some(provider.id()))
+            .filter_map(SessionRecord::session_id_for_resume)
+            .collect();
+        if !ids.is_empty() {
+            archived.extend(provider.archived_sessions(&ids));
+        }
+    }
+    archived
+}
+
+/// The daemon rows of the merged list: the `want` last active chats, as many workflow sessions whose
+/// ticket is not merged yet (see `open_ticket_since`), plus every live session of the asked origins.
 pub(super) fn unified_records(app: &App, origin: Option<&str>, want: usize) -> Vec<SessionRecord> {
-    let origins = Some(crate::unified_sessions::daemon_origins(origin));
-    let mut records: Vec<SessionRecord> = Vec::new();
-    for status in [
-        None,
-        Some(SessionStatus::Running),
-        Some(SessionStatus::WaitingUser),
-        Some(SessionStatus::Idle),
-    ] {
-        let query = crate::models::SessionQuery {
-            status,
-            origins: origins.clone(),
+    let origins = crate::unified_sessions::daemon_origins(origin);
+    let live = [
+        SessionStatus::Running,
+        SessionStatus::WaitingUser,
+        SessionStatus::Idle,
+    ]
+    .map(|status| crate::models::SessionQuery {
+        status: Some(status),
+        origins: Some(origins.clone()),
+        ..Default::default()
+    });
+    let (workflows, chats) = crate::unified_sessions::split_workflows(origins);
+    let since = crate::unified_sessions::idle_limit(chrono::Utc::now());
+    let recent = [(chats, None), (workflows, Some(since))]
+        .into_iter()
+        .filter(|(kinds, _)| !kinds.is_empty())
+        .map(|(kinds, open_ticket_since)| crate::models::SessionQuery {
+            origins: Some(kinds),
+            open_ticket_since,
+            by_activity: true,
             ..Default::default()
-        };
+        });
+    let mut records: Vec<SessionRecord> = Vec::new();
+    for query in recent.chain(live) {
         for record in visible_sessions(app, &query, want) {
             if !records.iter().any(|known| known.id == record.id) {
                 records.push(record);
