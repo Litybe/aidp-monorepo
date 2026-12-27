@@ -2,7 +2,8 @@
 """Hermes pre_tool_call guard for AIDP worker profiles and runs.
 
 Enforces two layers that `--yolo` cannot enforce natively:
-1. Autonomous safety rules across all `aidp-*` worker profiles (and any process with `AIDP_RUN`):
+1. Autonomous safety rules across all `aidp-*` worker profiles and every unattended AIDP session
+   (see `_is_unattended_session`); a conversation with the user is never restricted:
    - No `git push --force` / `-f` / `--force-with-lease` or force refspecs (`+...`)
    - No `git push` targeting `main` or `master`
    - No `gh pr merge` or `gh pr close`
@@ -19,7 +20,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +32,21 @@ VAULT_ROOT = os.environ.get("AIDP_GUARD_VAULT", "D:/AIDP/Vault")
 WORKTREE_ROOT = os.environ.get("AIDP_GUARD_WORKTREE_ROOT", "W:/wt")
 EDITOR_ROOT = os.environ.get("AIDP_GUARD_EDITOR_ROOT", "W:/PixelHood")
 RO_ART_STAGES = {"review", "verify", "brief", "prepare", "verdict", "report", "diagnose", "plan"}
+
+# What AIDP writes in the first message of a session nobody attends: the stage variables, the autonomy preamble.
+UNATTENDED_PROMPT_RE = re.compile(r"^AIDP_RUN=\S+\s*$|\AYou run autonomously: never ask a question\.", re.MULTILINE)
+# Source AIDP gives its background `hermes chat --oneshot` launches.
+UNATTENDED_SOURCE = "tool"
+ROOT_SESSION_SQL = """
+WITH RECURSIVE chain(id, parent, source, depth) AS (
+    SELECT id, parent_session_id, source, 0 FROM sessions WHERE id = ?
+    UNION ALL
+    SELECT s.id, s.parent_session_id, s.source, depth + 1 FROM sessions s JOIN chain ON s.id = chain.parent
+    WHERE depth < 50
+)
+SELECT source, (SELECT content FROM messages WHERE session_id = chain.id AND role = 'user' ORDER BY id LIMIT 1)
+FROM chain ORDER BY depth DESC LIMIT 1
+"""
 
 ASEPRITE_RO_TOOLS = {
     "health",
@@ -67,6 +85,26 @@ def block(reason: str) -> None:
     sys.stdout.write(json.dumps({"action": "block", "message": f"[aidp_guard] {reason}"}, ensure_ascii=False))
     sys.stdout.flush()
     sys.exit(2)
+
+
+def _is_unattended_session(session_id: str) -> bool:
+    """Whether AIDP runs this session, or the one that delegated to it, without the user.
+
+    Hermes serves every session from one gateway and hooks inherit that gateway's environment, frozen when it
+    started: `AIDP_RUN` there belongs to whichever stage started the gateway, not to the calling session.
+    The environment only decides when the session cannot be read.
+    """
+    home = os.environ.get("HERMES_HOME") or os.path.join(os.path.expanduser("~"), "AppData", "Local", "hermes")
+    try:
+        with closing(sqlite3.connect(f"{Path(home, 'state.db').as_uri()}?mode=ro", uri=True, timeout=5)) as db:
+            row = db.execute(ROOT_SESSION_SQL, (session_id,)).fetchone()
+    except (sqlite3.Error, ValueError):
+        row = None
+    if row and row[0] == UNATTENDED_SOURCE:
+        return True
+    if row and row[1]:
+        return bool(UNATTENDED_PROMPT_RE.search(str(row[1])))
+    return bool(os.environ.get("AIDP_RUN"))
 
 
 def _norm_path(raw: str, cwd: str) -> str:
@@ -220,12 +258,10 @@ def main() -> None:
     tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
     cwd = str(payload.get("cwd") or os.getcwd())
 
-    aidp_run = bool(os.environ.get("AIDP_RUN"))
     aidp_stage = str(os.environ.get("AIDP_STAGE") or "").strip().lower()
     force_ro = str(os.environ.get("AIDP_READ_ONLY") or "").strip().lower() in {"1", "true", "yes"}
 
-    is_worker = profile in WORKER_PROFILES or aidp_run
-    if not is_worker:
+    if profile not in WORKER_PROFILES and not _is_unattended_session(str(payload.get("session_id") or "")):
         sys.exit(0)
 
     read_only = (

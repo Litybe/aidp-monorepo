@@ -35,7 +35,9 @@ Puis, par profil : `model`, `mcp_servers` filtrés, bloc `delegation` (`model_ma
 
 ## Garde-fou `aidp_guard.py`
 
-Actif pour les profils `aidp-*` ou tout process avec `AIDP_RUN` ; `default` passe sans contrôle.
+Actif pour les profils `aidp-*` et pour toute session qu'AIDP mène sans l'utilisateur : stage de workflow, session autonome, tâche de fond (`--source tool`), et leurs sous-agents. Une conversation avec l'utilisateur passe sans contrôle, `gh pr merge` compris.
+
+La session se reconnaît à son premier message dans `state.db`, pas à `AIDP_RUN` : toutes les sessions partagent une gateway Hermes, et le hook hérite de l'environnement du stage qui l'a démarrée. `AIDP_RUN` ne sert que si la session est illisible.
 
 - Toujours : pas de `git push --force` / `-f` / `+refspec`, pas de push vers `main`/`master`, pas de `gh pr merge|close`, pas d'écriture dans `~/.aidp`, `.env*`, `auth.json`, pas d'écriture dans le checkout Éditeur depuis un worktree.
 - Lecture seule (`aidp-ro`, `AIDP_READ_ONLY=1`, ou `aidp-art` avec `AIDP_STAGE` ∈ review/verify/brief/prepare/verdict/report/diagnose/plan) : écriture limitée au Vault, `AIDP_STAGE_DIR` et dossiers temporaires ; `git`/`gh` mutants, `sed -i`, écriture via `execute_code` et MCP mutants (Aseprite hors inspection, Pixellab hors `get_*`/`list_*`, Unity) bloqués.
