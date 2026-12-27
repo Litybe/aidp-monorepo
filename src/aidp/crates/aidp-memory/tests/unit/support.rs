@@ -137,3 +137,115 @@ impl crate::embedder::Embedder for HashEmbedder {
         Ok(texts.iter().map(|text| Self::vector(text)).collect())
     }
 }
+
+pub const SCIP_UPDATE: &str = "scip-dotnet nuget . . Game/Player#Update().";
+pub const SCIP_JUMP: &str = "scip-dotnet nuget . . Game/Player#Jump().";
+pub const SCIP_PLAYER: &str = "scip-dotnet nuget . . Game/Player#";
+pub const SCIP_ACTOR: &str = "scip-dotnet nuget . . Game/Actor#";
+pub const SCIP_HEALTH: &str = "scip-dotnet nuget . . Game/Health#";
+pub const SCIP_DAMAGEABLE: &str = "scip-dotnet nuget . . Game/IDamageable#";
+pub const SCIP_APPLY: &str = "scip-dotnet nuget . . Game/Health#ApplyDamage().";
+pub const SCIP_SIGNATURE: &str = "public void Jump()";
+
+fn push_varint(out: &mut Vec<u8>, mut value: u64) {
+    while value >= 0x80 {
+        out.push((value & 0x7f) as u8 | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+fn number(field: u64, value: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_varint(&mut out, field << 3);
+    push_varint(&mut out, value);
+    out
+}
+
+fn message(field: u64, parts: &[Vec<u8>]) -> Vec<u8> {
+    let body = parts.concat();
+    let mut out = Vec::new();
+    push_varint(&mut out, field << 3 | 2);
+    push_varint(&mut out, body.len() as u64);
+    out.extend(body);
+    out
+}
+
+fn string(field: u64, value: &str) -> Vec<u8> {
+    message(field, &[value.as_bytes().to_vec()])
+}
+
+fn packed(field: u64, values: &[u64]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for value in values {
+        push_varint(&mut body, *value);
+    }
+    message(field, &[body])
+}
+
+fn definition(symbol: &str, range: Vec<u8>, enclosing: Vec<u8>) -> Vec<u8> {
+    message(2, &[range, string(2, symbol), number(3, 1), enclosing])
+}
+
+fn reference(symbol: &str, line: u64) -> Vec<u8> {
+    message(2, &[packed(1, &[line, 0, 4]), string(2, symbol)])
+}
+
+fn information(symbol: &str, kind: u64, extra: &[Vec<u8>]) -> Vec<u8> {
+    let mut parts = vec![string(1, symbol), number(5, kind)];
+    parts.extend_from_slice(extra);
+    message(3, &parts)
+}
+
+fn implementation(symbol: &str) -> Vec<u8> {
+    message(4, &[string(1, symbol), number(3, 1)])
+}
+
+/// A two-document index covering every range encoding.
+pub fn scip_index() -> Vec<u8> {
+    let player = message(
+        2,
+        &[
+            string(1, "Assets\\Scripts\\Player.cs"),
+            definition(
+                SCIP_PLAYER,
+                packed(1, &[0, 0, 6]),
+                packed(7, &[0, 0, 20, 1]),
+            ),
+            definition(
+                SCIP_UPDATE,
+                message(8, &[number(1, 2)]),
+                message(11, &[number(1, 2), number(3, 6)]),
+            ),
+            reference(SCIP_JUMP, 4),
+            definition(
+                SCIP_JUMP,
+                [number(1, 8), number(1, 0), number(1, 4)].concat(),
+                packed(7, &[8, 0, 12, 1]),
+            ),
+            reference(SCIP_APPLY, 10),
+            reference("local 3", 10),
+            reference("scip-dotnet nuget . . UnityEngine/Input#", 4),
+            information(SCIP_PLAYER, 7, &[implementation(SCIP_ACTOR)]),
+            information(SCIP_JUMP, 26, &[message(7, &[string(5, SCIP_SIGNATURE)])]),
+        ],
+    );
+    let health = message(
+        2,
+        &[
+            string(1, "Assets/Scripts/Health.cs"),
+            definition(
+                SCIP_HEALTH,
+                message(9, &[number(3, 0)]),
+                message(11, &[number(3, 8)]),
+            ),
+            definition(SCIP_APPLY, packed(1, &[2, 0, 4]), packed(7, &[2, 0, 6, 1])),
+            definition(SCIP_ACTOR, packed(1, &[10, 0, 4]), Vec::new()),
+            definition(SCIP_DAMAGEABLE, packed(1, &[12, 0, 4]), Vec::new()),
+            information(SCIP_HEALTH, 7, &[implementation(SCIP_DAMAGEABLE)]),
+            information(SCIP_ACTOR, 7, &[]),
+            information(SCIP_DAMAGEABLE, 21, &[string(6, "IDamageable")]),
+        ],
+    );
+    [player, health].concat()
+}

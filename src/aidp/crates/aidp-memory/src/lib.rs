@@ -9,6 +9,7 @@
 pub mod agent_knowledge;
 pub mod agent_roles;
 pub mod chunking;
+pub mod code_graph;
 pub mod context;
 pub mod distill;
 pub mod embedder;
@@ -40,6 +41,7 @@ pub mod proposals;
 pub mod remote_embedder;
 pub mod retriever;
 pub mod retriever_factory;
+pub mod scip;
 pub mod session_journal;
 pub mod stage_context;
 pub mod store;
@@ -49,6 +51,7 @@ pub mod vault_notes;
 pub mod vector_cache;
 pub mod vectors;
 
+pub use code_graph::{format_skeleton, import_graphify, import_scip};
 pub use embedder::{Embedder, Model2VecEmbedder};
 pub use error::{MemoryError, Result};
 pub use hybrid::HybridRetriever;
@@ -60,9 +63,17 @@ pub use model_resolver::{
     load_default_embedder, model_dir, model_status, model_weights_bytes, resolve_model,
 };
 pub use models::add_outcome::AddOutcome;
+pub use models::code_edge::CodeEdge;
+pub use models::code_node::CodeNode;
 pub use models::context_block::ContextBlock;
 pub use models::context_request::ContextRequest;
-pub use models::enums::{Domain, MemoryKind, MemoryStatus, NoteStatus, RefType, Route, Source};
+pub use models::enums::{
+    Domain, GraphAction, GraphEdgeKind, MemoryKind, MemoryStatus, NoteStatus, RefType, Route,
+    Source,
+};
+pub use models::graph_import_report::GraphImportReport;
+pub use models::graph_query::GraphQuery;
+pub use models::graph_result::GraphResult;
 pub use models::hit::Hit;
 pub use models::index_options::IndexOptions;
 pub use models::index_report::IndexReport;
