@@ -223,7 +223,7 @@ def _parse_mcp_name(tool_name: str) -> tuple[str, str] | None:
     m = re.match(r"^mcp__([a-zA-Z0-9_-]+)__([a-zA-Z0-9_-]+)$", tool_name)
     if m:
         return m.group(1).lower().replace("-", "_"), m.group(2).lower()
-    m = re.match(r"^mcp_(aseprite|pixellab|unity_mcp|unity|aidp_rag|procmon)_(.+)$", tool_name, re.IGNORECASE)
+    m = re.match(r"^mcp_(aseprite|pixellab|unity_mcp|unity|aidp_rag|rag|procmon)_(.+)$", tool_name, re.IGNORECASE)
     if m:
         return m.group(1).lower().replace("-", "_"), m.group(2).lower()
     return None

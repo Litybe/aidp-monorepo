@@ -44,7 +44,7 @@ fn kg_ensure_with_scripted_runner_reports_fresh_without_graphify_on_path() {
     let ws = TempWorkspace::new("kg-ensure-with-scripted");
     std::fs::write(ws.path().join("a.rs"), "fn main() {}").unwrap();
 
-    let cache_dir = ws.path().join(".cursor/graphify-out");
+    let cache_dir = ws.path().join("graphify-out");
     std::fs::create_dir_all(&cache_dir).unwrap();
     std::fs::write(
         cache_dir.join("graph.json"),

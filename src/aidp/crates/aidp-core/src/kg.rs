@@ -58,7 +58,7 @@ impl Refresh {
 pub fn default_exclude() -> Vec<String> {
     vec![
         ".aidp/**".to_string(),
-        ".cursor/graphify-out/**".to_string(),
+        "graphify-out/**".to_string(),
         "node_modules/**".to_string(),
         ".git/**".to_string(),
         "dist/**".to_string(),
@@ -73,7 +73,7 @@ pub fn default_exclude() -> Vec<String> {
 }
 
 fn default_cache_dir() -> String {
-    ".cursor/graphify-out".to_string()
+    "graphify-out".to_string()
 }
 
 fn default_graphify_bin() -> String {
@@ -870,7 +870,7 @@ mod tests {
     fn defaults_match_schema() {
         let s = KnowledgeGraphSettings::default();
         assert!(!s.enabled);
-        assert_eq!(s.cache_dir, ".cursor/graphify-out");
+        assert_eq!(s.cache_dir, "graphify-out");
         assert_eq!(s.refresh, Refresh::Never);
         assert!(s.include.is_empty());
         assert!(s.code_only);
@@ -878,7 +878,7 @@ mod tests {
         // v4 run artefacts live under .aidp/, not .cursor/pipelines/.
         assert!(s.exclude.iter().any(|p| p == ".aidp/**"));
         assert!(s.exclude.iter().any(|p| p == ".git/**"));
-        assert!(s.exclude.iter().any(|p| p == ".cursor/graphify-out/**"));
+        assert!(s.exclude.iter().any(|p| p == "graphify-out/**"));
     }
 
     // WI-P2-9: a graph is usable only if it parses and has nodes.
@@ -1008,7 +1008,7 @@ mod tests {
     #[test]
     fn ensure_never_with_cache_reuses_paths() {
         let ws = tmp_ws("never-with-cache");
-        let cache = ws.path().join(".cursor/graphify-out");
+        let cache = ws.path().join("graphify-out");
         std::fs::create_dir_all(&cache).unwrap();
         // A non-trivial graph (has nodes) → usable → paths injected (WI-P2-9).
         std::fs::write(cache.join("graph.json"), r#"{"node_count":3}"#).unwrap();
