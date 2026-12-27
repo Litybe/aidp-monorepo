@@ -1,5 +1,15 @@
 //! Bounds of the event log a running session keeps in memory, and how it is paged out.
 
+use crate::models::enums::SessionEventKind;
+
+/// Events in which the user or the agent says something: they date the last activity of a session.
+pub const ACTIVITY_KINDS: [SessionEventKind; 5] = [
+    SessionEventKind::UserMessage,
+    SessionEventKind::UserReply,
+    SessionEventKind::Text,
+    SessionEventKind::Question,
+    SessionEventKind::TurnEnd,
+];
 /// Most recent events of a running session kept in RAM; older ones are read from the JSONL log.
 pub const MAX_LIVE_EVENTS: usize = 1000;
 /// Serialized size above which the oldest in-memory events of a session are dropped (4 MiB).

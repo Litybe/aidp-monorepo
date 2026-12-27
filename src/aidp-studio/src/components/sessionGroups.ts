@@ -11,7 +11,7 @@ const FAILED = new Set(['failed', 'cancelled', 'orphaned', 'exited'])
 
 const sessionStatus = (item: SessionItem): string => (item.kind === 'chat' ? item.chat.status : item.remote.status)
 
-/** Date mode: Aujourd'hui / Hier / Plus ancien by start time (local days). */
+/** Date mode: Aujourd'hui / Hier / Plus ancien by last activity (local days). */
 export function groupByDate(items: readonly SessionItem[], nowMs: number): SessionSectionData[] {
   const d = new Date(nowMs)
   const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()

@@ -194,7 +194,7 @@ describe('Sidebar', () => {
   })
 
   it('shows formatted model and branch instead of provider on chat rows, keeps remote, and shows gitBranch for past sessions', async () => {
-    localStorage.setItem('aidp-studio.uiPrefs', JSON.stringify({ sessionGroupMode: 'status', collapsedSections: { external: false } }))
+    localStorage.setItem('aidp-studio.uiPrefs', JSON.stringify({ sessionGroupMode: 'status', collapsedSections: { external: false }, externalSources: ['hermes'] }))
     resetUiPrefs()
     mockApi({
       'GET /projects': { body: projects },

@@ -311,7 +311,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const allChats = useAllSessions()
   const remotes = useRemoteSessions().data ?? EMPTY
   const daemonTerminals = useDaemonTerminals().data ?? EMPTY
-  const providerSessions = useProviderSessions()
+  const { externalSources } = prefs
+  const providerSessions = useProviderSessions(externalSources)
   const metas = useMemo(() => loadMetas(), [])
 
   useEffect(() => {
@@ -367,11 +368,12 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     const matchesFilter = (item: SessionItem) =>
       !q || nameOf(item).toLowerCase().includes(q) || providerOf(item).toLowerCase().includes(q) || item.projectName.toLowerCase().includes(q)
     const external = (kind === 'workflows' ? [] : (providerSessions.data ?? []))
+      .filter((p) => externalSources.includes(p.provider))
       .filter((p) => !q || [p.firstPrompt, p.provider, p.cwd].some((v) => v.toLowerCase().includes(q)))
       .sort((a, b) => b.modified.localeCompare(a.modified))
       .slice(0, PAST_LIMIT)
     return { allItems: unified.filter(matchesFilter), pastExternal: external }
-  }, [allChats, remotes, projectNames, metas, q, kind, providerSessions.data])
+  }, [allChats, remotes, projectNames, metas, q, kind, providerSessions.data, externalSources])
 
   const filteredTerminals = useMemo(() => {
     if (!IS_DESK || kind === 'workflows') return []

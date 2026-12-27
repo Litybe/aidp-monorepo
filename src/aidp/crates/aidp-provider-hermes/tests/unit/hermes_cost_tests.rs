@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use aidp_agents::ModelPrice;
 use rusqlite::Connection;
 
-use super::{session_tree_cost, state_db_path};
+use super::{archived_sessions, session_tree_cost, state_db_path};
 
 const SCHEMA: &str =
     "CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, model TEXT, \
@@ -83,4 +83,22 @@ fn the_database_follows_hermes_home_then_the_local_app_data() {
             .join("hermes")
             .join("state.db")
     );
+}
+
+#[test]
+fn archived_sessions_tells_kept_archived_and_unknown_apart() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let database = directory.path().join("state.db");
+    Connection::open(&database)
+        .expect("open")
+        .execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, archived INTEGER NOT NULL); \
+            INSERT INTO sessions VALUES ('kept', 0), ('archived', 1)",
+        )
+        .expect("rows");
+    let ids = ["kept", "archived", "unknown"].map(str::to_string);
+    let found = archived_sessions(&database, &ids).expect("read");
+    assert_eq!(found.len(), 2);
+    assert!(!found["kept"]);
+    assert!(found["archived"]);
 }

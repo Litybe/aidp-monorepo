@@ -32,6 +32,8 @@ export interface UiPrefs {
   sessionGroupMode: SessionGroupMode
   /** Which sessions the sidebar and the sessions page list. */
   sessionKind: SessionKindFilter
+  /** Providers whose sessions started outside AIDP are listed too; none by default. */
+  externalSources: string[]
   sessionAppearance: Record<string, SessionAppearance>
   /** Colour and icon per project id (header of the « Par projet » groups). */
   projectAppearance: Record<string, SessionAppearance>
@@ -52,7 +54,7 @@ export interface UiPrefs {
 }
 
 /** The prefs the daemon keeps (`GET`/`PATCH /api/ui-prefs`); `localStorage` is the optimistic cache. */
-const SYNCED_KEYS = ['projectOrder', 'sessionGroupMode', 'sessionKind', 'favoriteModels', 'projectAppearance', 'sessionPanelWidth'] as const
+const SYNCED_KEYS = ['projectOrder', 'sessionGroupMode', 'sessionKind', 'externalSources', 'favoriteModels', 'projectAppearance', 'sessionPanelWidth'] as const
 
 /** Where the local copy lives; swap it with `setUiPrefsStorage` (tests). */
 export interface UiPrefsStorage {
@@ -67,7 +69,7 @@ export const localUiPrefsStorage: UiPrefsStorage = {
   save: (prefs) => writeStored(KEY, JSON.stringify(prefs)),
 }
 
-const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'date', sessionKind: 'all', sessionAppearance: {}, projectAppearance: {}, favoriteModels: [], sidebarWidth: SIDEBAR_DEFAULT, sessionPanelWidth: null, collapsedSections: {}, hideCodeDiffs: false, hideToolProgress: false, showDiffLineNumbers: false }
+const DEFAULTS: UiPrefs = { projectOrder: [], sessionGroupMode: 'date', sessionKind: 'all', externalSources: [], sessionAppearance: {}, projectAppearance: {}, favoriteModels: [], sidebarWidth: SIDEBAR_DEFAULT, sessionPanelWidth: null, collapsedSections: {}, hideCodeDiffs: false, hideToolProgress: false, showDiffLineNumbers: false }
 
 let storage: UiPrefsStorage = localUiPrefsStorage
 let current: UiPrefs | null = null
@@ -79,6 +81,7 @@ function normalize(raw: Partial<UiPrefs>): UiPrefs {
     projectOrder: strings(raw.projectOrder),
     sessionGroupMode: raw.sessionGroupMode === 'project' || raw.sessionGroupMode === 'status' ? raw.sessionGroupMode : 'date',
     sessionKind: raw.sessionKind === 'chats' || raw.sessionKind === 'workflows' ? raw.sessionKind : 'all',
+    externalSources: strings(raw.externalSources),
     sessionAppearance: raw.sessionAppearance && typeof raw.sessionAppearance === 'object' ? raw.sessionAppearance : {},
     favoriteModels: strings(raw.favoriteModels),
     projectAppearance: raw.projectAppearance && typeof raw.projectAppearance === 'object' ? raw.projectAppearance : {},
@@ -159,6 +162,11 @@ export const useUiPrefs = (): UiPrefs => useSyncExternalStore(subscribeUiPrefs, 
 export const setSessionGroupMode = (mode: SessionGroupMode): void => update({ sessionGroupMode: mode })
 
 export const setSessionKind = (kind: SessionKindFilter): void => update({ sessionKind: kind })
+
+export function setExternalSource(provider: string, shown: boolean): void {
+  const others = getUiPrefs().externalSources.filter((id) => id !== provider)
+  update({ externalSources: shown ? [...others, provider] : others })
+}
 
 export const setHideCodeDiffs = (value: boolean): void => update({ hideCodeDiffs: value })
 

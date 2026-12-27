@@ -40,6 +40,9 @@ pub struct SessionRecord {
     pub started_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
+    /// When the user or the agent last said something; the end of the process does not move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
     /// Legacy mirror of `providerSessionId`, still serialized for older clients and read from old rows.
@@ -126,6 +129,14 @@ impl SessionRecord {
         self.provider_session_id
             .clone()
             .or_else(|| self.claude_session_id.clone())
+    }
+
+    /// The instant the session lists sort and group by; same rule as the `activity_at` column.
+    pub fn activity_at(&self) -> &str {
+        self.last_activity_at
+            .as_deref()
+            .or(self.ended_at.as_deref())
+            .unwrap_or(&self.started_at)
     }
 
     /// Rewrites `cwd` and the workspace path in their plain form, never `\\?\...`.

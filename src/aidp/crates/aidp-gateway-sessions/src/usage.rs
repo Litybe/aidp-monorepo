@@ -299,6 +299,7 @@ mod tests {
             status: crate::models::enums::SessionStatus::Done,
             started_at: args.started_at.to_string(),
             ended_at: None,
+            last_activity_at: None,
             start_sha: None,
             exit_code: None,
             claude_session_id: None,

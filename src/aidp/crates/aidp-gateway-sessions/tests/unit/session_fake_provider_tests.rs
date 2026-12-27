@@ -560,6 +560,9 @@ fn full_stream_produces_the_frozen_record_events_and_bus() {
     );
     let harness = Harness { manager, ..session };
     let (session_id, bus, record) = run_session_with_record(&harness);
+    let time = |key: &str| record[key].as_str().expect("a stored time").to_string();
+    assert!(time("startedAt") <= time("lastActivityAt"));
+    assert!(time("lastActivityAt") <= time("endedAt"));
     let bus: Vec<Value> = bus
         .into_iter()
         .filter(|event| event["type"] != CHANGES_EVENT)

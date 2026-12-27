@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { clearToken } from '../../api/auth'
 import { IS_ANDROID, IS_DESK } from '../../api/base'
 import { PERMISSION_MODES, type GeneralSettings } from '../../api/types/general'
+import { setExternalSource, useUiPrefs } from '../../api/uiPrefs'
 import { Async } from '../../components/Async'
 import {
   getWebNotificationPermission,
@@ -162,6 +163,25 @@ function NotificationsGroup() {
   )
 }
 
+/** Provider ids that can list the sessions started outside AIDP. */
+const EXTERNAL_SOURCES = [['claude', 'Claude'], ['agy', 'Antigravity']] as const
+
+function SessionSourcesGroup() {
+  const { externalSources } = useUiPrefs()
+  return (
+    <Group title="Sources de la liste des sessions" hint="Les conversations lancées depuis AIDP sont toujours affichées. Cochez un outil pour lister aussi les sessions ouvertes en dehors d’AIDP ; la page Recherche les trouve dans tous les cas.">
+      <div className="flex flex-col gap-2">
+        {EXTERNAL_SOURCES.map(([id, label]) => (
+          <label key={id} className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-ink md:min-h-0">
+            <input type="checkbox" className="accent-accent" checked={externalSources.includes(id)} onChange={(event) => setExternalSource(id, event.target.checked)} />
+            {label}
+          </label>
+        ))}
+      </div>
+    </Group>
+  )
+}
+
 /** « Général »: theme, notifications, connection and the daemon / sessions defaults. */
 export function GeneralSection() {
   const query = useGeneral()
@@ -186,6 +206,7 @@ export function GeneralSection() {
           ))}
         </div>
       </Group>
+      <SessionSourcesGroup />
       <NotificationsGroup />
       <Group title="Connexion">
         <div>

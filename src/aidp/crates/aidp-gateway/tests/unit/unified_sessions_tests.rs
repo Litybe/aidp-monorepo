@@ -125,3 +125,45 @@ fn rows_carry_the_branch_of_the_session() {
     assert_eq!(branch(&checkout, false, None), None);
     assert_eq!(branch(&worktree, false, None).as_deref(), Some("feat/GH-1"));
 }
+
+#[test]
+fn chats_and_workflows_are_split() {
+    let (workflows, chats) = split_workflows(daemon_origins(Some("studio-chat,run,flow,pr-fix")));
+    assert_eq!(workflows, ["run", "flow", "pr-fix"]);
+    assert_eq!(chats, ["studio-chat"]);
+}
+
+/// The CLI decides for the chats it knows, the age for the others; pinned, live and workflow sessions stay.
+#[test]
+fn ended_chats_follow_the_archives_of_their_cli() {
+    let recent = "2026-01-09T00:00:00.000Z";
+    let old = "2026-01-02T00:00:00.000Z";
+    let chat = |id: &str, started: &str| record(id, "studio-chat", Some(id), "C:/a", started);
+    let mut pinned = chat("pinned", old);
+    pinned.pinned = true;
+    let mut live = chat("live", old);
+    live.status = crate::models::enums::SessionStatus::Idle;
+    let mut records = vec![
+        chat("archived", recent),
+        chat("kept", old),
+        chat("unknown-recent", recent),
+        chat("unknown-old", old),
+        pinned,
+        live,
+        record("workflow", "run", Some("workflow"), "C:/a", old),
+    ];
+    let archived = HashMap::from([
+        ("archived".to_string(), true),
+        ("kept".to_string(), false),
+        ("pinned".to_string(), true),
+        ("live".to_string(), true),
+    ]);
+    let now = "2026-01-10T00:00:00Z".parse().unwrap();
+    follow_cli_archives(&mut records, &archived, now);
+    let hidden: Vec<_> = records
+        .iter()
+        .filter(|record| record.archived)
+        .map(|record| record.id.as_str())
+        .collect();
+    assert_eq!(hidden, ["archived", "unknown-old"]);
+}
