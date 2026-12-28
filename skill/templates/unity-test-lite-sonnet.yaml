@@ -69,7 +69,7 @@ stages:
   - 'No computer use, no screenshot-driven play: the scenarios, the probes and the result files are the only source
     of truth. The file bridge is used to call the C1 and C2 entry points and to read the console.'
   - 'The Unity Editor stays open: never run Unity in batchmode, never close it, never change branch. The only GitHub
-    write allowed is ONE `gh pr comment` per run.'
+    write allowed is ONE `aidp gh pr-comment <owner/name> <pr> --body-file <file>` per run.'
   inputs:
     issue: '{{ inputs.issue }}'
     pr: '{{ inputs.pr }}'

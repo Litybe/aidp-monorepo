@@ -68,7 +68,7 @@ stages:
 
         IF fix_from is test:
         Findings are ONLY failed rows from latest `art-headless` report (`../../*/executor/test.json` or `report.md`
-        or PR/issue test comment), unresolved PR threads, and red PR checks (`gh pr checks <pr>`). Fix blocking asset defects (never edit `.meta` or Unity
+        or PR/issue test comment), unresolved PR threads, and red PR checks (`aidp gh pr-checks <pr>`). Fix blocking asset defects (never edit `.meta` or Unity
         scenes), run `pixellab_fidelity.py`, commit (`fix(art): ...`), push, post `art-fix-summary` PR comment.
         Verdict: `fixed` if pushed, else `blocked` (never `clean`).
 

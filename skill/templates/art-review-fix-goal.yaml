@@ -60,7 +60,7 @@ stages:
 
         SUCCESS when `fix_from` is test
         The findings are ONLY the failed rows of the latest `art-headless` report (`../../*/executor/test.json` or
-        `report.md`, or the test comment), the unresolved PR threads and the red PR checks (`gh pr checks <pr>`). Each
+        `report.md`, or the test comment), the unresolved PR threads and the red PR checks (`aidp gh pr-checks <pr>`). Each
         blocking asset defect is fixed, never by editing `.meta` or Unity scenes.
 
         WHAT A FIX LEAVES

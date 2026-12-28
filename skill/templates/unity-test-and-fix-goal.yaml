@@ -68,9 +68,10 @@ stages:
         fast-forward, reply `blocked: branch-diverged`).
 
         SUCCESS
-        - The CI results are explained: `<ci_dir>/unity-tests-EditMode.json`, `<ci_dir>/unity-tests-PlayMode.json`
-          and `gh pr checks <pr>`, waited for 45 minutes at most (then `blocked: checks-pending`). When
-          `ci_head_sha` is not the PR head, say it and rely on the local run.
+        - The CI results are explained: `aidp gh pr-tests <pr> --issue <issue>` (failed and flaky tests with their
+          message, result of each scenario of the issue; raw files in `ci_dir`) and `aidp gh pr-checks <pr> --watch
+          --timeout-minutes 45` (past it, `blocked: checks-pending`). When `run.up_to_date` is false, the CI ran on
+          another commit than the PR head: say it and rely on the local run.
         - Each criterion `CA-n` has a proof that passes on the head you leave: a test, or a scenario
           `Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json` for what is seen in play (format:
           templates/recipes/unity-verify.md §3). A result the CI already gives on this head is not played again.
@@ -89,7 +90,8 @@ stages:
 
         PR COMMENT
         One comment, in French, starting with `<!-- unity-test round=<round> -->` then « ## Test Unity — tour <round> :
-        passed | failed » (round = 1 + the earlier comments with that marker): the CI result with `ci_url`, each
+        passed | failed » (round = 1 + `test_rounds` of `aidp gh pr-tests`), posted with
+        `aidp gh pr-comment <owner/name> <pr> --body-file <file>`: the CI result with `ci_url`, each
         criterion with its proof and result, what you corrected (`file:line`), what stays open and why, the failures
         already on main, the flaky ones.
 

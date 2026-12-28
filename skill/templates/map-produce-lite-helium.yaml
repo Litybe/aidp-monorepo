@@ -70,7 +70,7 @@ stages:
         `validate_graph.py <graph_file> --ldtk <ldtk_file>`, and `ldtk.py validate`; save outputs in `metrics.txt`.
         Render `ldtk.py render --world` and one PNG per room (`render <room> --grid`) into `Docs/MapDesign/renders/`.
         Commit only map files (`.ldtk`, graph, briefs, renders) with `feat(map): ...` and push.
-        Open a DRAFT PR (`gh pr create --draft`) or update the existing one: room table, script outputs,
+        Open a DRAFT PR (`aidp gh pr-create --draft --body-file <file>`) or update the existing one: room table, script outputs,
         PNG paths, « À câbler dans Unity » (rules U1-U6, doors, BoundsCam, PlayerSpawn), reminder to close
         LDtk without saving, reopen and press Ctrl+S, and `Closes #<issue>` when `issue` is set.
 
