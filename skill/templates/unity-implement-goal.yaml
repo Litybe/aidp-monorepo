@@ -50,9 +50,9 @@ stages:
         - What the change touches has no real bug left, even one that no criterion mentions.
         - The code follows the `unity-csharp-dev` skill and looks like the code around it.
         - On the commit you push, `python D:/AIDP/skill/scripts/unity_lane.py verify --lane <dev|bug> --source
-          <checkout> --tests EditMode` exits 0, or its only failures are listed in
-          W:/aidp-cache/unity-baseline/PixelHood/latest.json. It tests committed files only. Exit 2 is an
-          infrastructure fault: retry once, then reply `blocked: unity-lane`.
+          <checkout> --tests EditMode` exits 0: failures listed in `.github/unity-known-failures.txt` do not count.
+          It tests committed files; `--working-tree` tries uncommitted ones and is never the final proof. Exit 2 is
+          an infrastructure fault: retry once, then reply `blocked: unity-lane`.
         - Before the review, on the commit to review, these PlayMode tests pass too: those of the issue, and the
           tests common to all enemies or to the player for what the change touches (every enemy when shared code
           changes). The whole PlayMode suite is left to the test stage.

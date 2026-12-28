@@ -3,6 +3,7 @@
 use crate::models::enums::code_review_arg::CodeReviewArg;
 use crate::models::gh_args::{BOTS, DIFF_SIDE, REVIEW_EVENT};
 use aidp_core::models::enums::diff_side::DiffSide;
+use aidp_integrations::models::constants::pr_tests::DEFAULT_TEST_WORKFLOW;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use clap::Subcommand;
@@ -16,8 +17,15 @@ pub enum Op {
         #[arg(long)]
         title: String,
         /// Body of the pull request.
+        #[arg(
+            long,
+            required_unless_present = "body_file",
+            conflicts_with = "body_file"
+        )]
+        body: Option<String>,
+        /// File holding the body; `-` reads standard input.
         #[arg(long)]
-        body: String,
+        body_file: Option<String>,
         /// Base branch; the repository default when omitted.
         #[arg(long)]
         base: Option<String>,
@@ -178,6 +186,30 @@ pub enum Op {
         /// Repository as `owner/name`; defaults to the current repository.
         #[arg(long)]
         repo: Option<String>,
+        /// Wait until no check is pending or one has failed.
+        #[arg(long)]
+        watch: bool,
+        /// Minutes `--watch` waits before failing.
+        #[arg(long, default_value_t = 90, requires = "watch")]
+        timeout_minutes: u64,
+        /// Seconds between two polls of `--watch`.
+        #[arg(long, default_value_t = 20, requires = "watch")]
+        poll_seconds: u64,
+    },
+    /// CI test verdict of a PR, read from the artifacts of its newest test run.
+    /// Emits {pr, head_sha, run, passed, platforms[], scenarios[], logs_available, test_rounds}; the exit code is 0 whatever the verdict.
+    PrTests {
+        /// Pull request number.
+        pr: u64,
+        /// Repository as `owner/name`; defaults to the current repository.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Issue whose criterion scenarios are listed; repeatable.
+        #[arg(long = "issue")]
+        issues: Vec<u64>,
+        /// Test workflow file name.
+        #[arg(long, default_value = DEFAULT_TEST_WORKFLOW)]
+        workflow: String,
     },
     /// Merge readiness of a PR: checks, review, threads and a gate verdict.
     /// Emits the status document; the exit code is 0 whatever the verdict.

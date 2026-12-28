@@ -1,7 +1,7 @@
 //! Pure parser of an NUnit3 result file: counts and the full names of the failed test cases.
 
 use crate::models::constants::nunit::*;
-use crate::models::NunitReport;
+use crate::models::{NunitCase, NunitReport};
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -20,29 +20,70 @@ fn attribute_regex() -> &'static Regex {
 pub fn parse_nunit(xml: &str) -> NunitReport {
     let mut report = NunitReport::default();
     for case in test_case_regex().captures_iter(xml) {
-        let attributes: HashMap<&str, &str> = attribute_regex()
-            .captures_iter(&case[1])
-            .map(|attribute| {
-                let (_, [name, value]) = attribute.extract();
-                (name, value)
-            })
-            .collect();
+        let attributes = attributes_of(&case[1]);
         report.total += 1;
         match attributes.get(ATTRIBUTE_RESULT).copied() {
             Some(RESULT_PASSED) => report.passed += 1,
             Some(RESULT_SKIPPED) => report.skipped += 1,
-            Some(RESULT_FAILED) => {
-                let name = attributes
-                    .get(ATTRIBUTE_FULL_NAME)
-                    .or_else(|| attributes.get(ATTRIBUTE_NAME))
-                    .copied()
-                    .unwrap_or_default();
-                report.failed.push(unescape_xml(name));
-            }
+            Some(RESULT_FAILED) => report.failed.push(full_name_of(&attributes)),
             _ => {}
         }
     }
     report
+}
+
+/// Every `test-case` with its unescaped `fullname`, result and failure message.
+pub fn parse_nunit_cases(xml: &str) -> Vec<NunitCase> {
+    test_case_regex()
+        .captures_iter(xml)
+        .map(|case| {
+            let attributes = attributes_of(&case[1]);
+            let end = case.get(0).map_or(xml.len(), |tag| tag.end());
+            let body = if case[0].ends_with(SELF_CLOSING_TAG_END) {
+                ""
+            } else {
+                xml[end..].split(TEST_CASE_END).next().unwrap_or_default()
+            };
+            NunitCase {
+                full_name: full_name_of(&attributes),
+                result: attributes
+                    .get(ATTRIBUTE_RESULT)
+                    .map(|result| result.to_string())
+                    .unwrap_or_default(),
+                message: failure_message(body),
+            }
+        })
+        .collect()
+}
+
+fn attributes_of(tag: &str) -> HashMap<&str, &str> {
+    attribute_regex()
+        .captures_iter(tag)
+        .map(|attribute| {
+            let (_, [name, value]) = attribute.extract();
+            (name, value)
+        })
+        .collect()
+}
+
+fn full_name_of(attributes: &HashMap<&str, &str>) -> String {
+    let name = attributes
+        .get(ATTRIBUTE_FULL_NAME)
+        .or_else(|| attributes.get(ATTRIBUTE_NAME))
+        .copied()
+        .unwrap_or_default();
+    unescape_xml(name)
+}
+
+fn failure_message(body: &str) -> Option<String> {
+    let (_, failure) = body.split_once(FAILURE_START)?;
+    let (_, message) = failure.split_once(MESSAGE_START)?;
+    match message.trim_start().strip_prefix(CDATA_START) {
+        Some(data) => data.split_once(CDATA_END).map(|(text, _)| text.to_string()),
+        None => message
+            .split_once(MESSAGE_END)
+            .map(|(text, _)| unescape_xml(text)),
+    }
 }
 
 /// Replaces the five XML entities and the numeric references; anything else stays as written.

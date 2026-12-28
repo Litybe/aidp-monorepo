@@ -20,15 +20,17 @@ use aidp_integrations::models::enums::bots_filter::BotsFilter;
 use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
 use aidp_integrations::models::pr_created::PrCreated;
+use aidp_integrations::models::pr_tests_fetch::PrTestsFetch;
 use aidp_integrations::models::review_draft::ReviewDraft;
 use aidp_integrations::models::squad_config::SquadConfig;
 use aidp_integrations::models::squad_degraded::SquadDegraded;
 use aidp_integrations::models::thread_result::ThreadResult;
 use aidp_integrations::models::workflow_run_request::WorkflowRunRequest;
 use aidp_integrations::{
-    gh, github_labels, pr, pr_actions, pr_comments, pr_detail, pr_policy, pr_writes, review_post,
-    squad, workflow_run, IntegrationError,
+    gh, github_labels, pr, pr_actions, pr_comments, pr_detail, pr_policy, pr_tests, pr_writes,
+    review_post, squad, workflow_run, IntegrationError,
 };
+use aidp_unity::models::{PrTestRun, PrTestsInput};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -202,6 +204,27 @@ fn read_body(body_file: &str) -> anyhow::Result<String> {
     Ok(std::fs::read_to_string(body_file)?)
 }
 
+/// The assembly input of what GitHub returned; a run is up to date on the head of the PR.
+fn pr_tests_input(pr: u64, issues: Vec<u64>, fetch: PrTestsFetch) -> PrTestsInput {
+    let run = fetch.run.map(|run| PrTestRun {
+        up_to_date: run.head_sha == fetch.head_sha,
+        run_id: run.database_id,
+        url: run.url,
+        status: run.status,
+        conclusion: run.conclusion,
+        head_sha: run.head_sha,
+    });
+    PrTestsInput {
+        pr,
+        head_sha: fetch.head_sha,
+        run,
+        reports: fetch.reports,
+        logs: fetch.logs,
+        issues,
+        test_rounds: fetch.test_rounds,
+    }
+}
+
 /// Head sha given by the caller, else the one GitHub reports for the PR.
 fn head_sha_of(given: Option<String>, repo: &str, number: u64) -> anyhow::Result<String> {
     if let Some(sha) = given {
@@ -338,11 +361,18 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
         Op::PrCreate {
             title,
             body,
+            body_file,
             base,
             draft,
-        } => compact(serde_json::to_value(PrCreated {
-            url: gh::pr_create_draft(&title, &body, base.as_deref(), draft)?,
-        })?),
+        } => {
+            let body = match body_file {
+                Some(file) => read_body(&file)?,
+                None => body.unwrap_or_default(),
+            };
+            compact(serde_json::to_value(PrCreated {
+                url: gh::pr_create_draft(&title, &body, base.as_deref(), draft)?,
+            })?)
+        }
         Op::PrReady { pr, repo, undo } => compact(serde_json::to_value(pr_actions::pr_ready(
             pr,
             repo.as_deref(),
@@ -460,7 +490,32 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
         Op::PrResolve { pr, repo } => {
             compact(gh::pr_resolve_or_missing(pr.as_deref(), repo.as_deref()))
         }
-        Op::PrChecks { pr, repo } => compact(gh::pr_checks(pr.as_deref(), repo.as_deref())?),
+        Op::PrChecks {
+            pr,
+            repo,
+            watch,
+            timeout_minutes,
+            poll_seconds,
+        } => compact(if watch {
+            gh::pr_checks_watch(
+                pr.as_deref(),
+                repo.as_deref(),
+                Duration::from_secs(timeout_minutes.saturating_mul(SECONDS_PER_MINUTE)),
+                Duration::from_secs(poll_seconds),
+            )?
+        } else {
+            gh::pr_checks(pr.as_deref(), repo.as_deref())?
+        }),
+        Op::PrTests {
+            pr,
+            repo,
+            issues,
+            workflow,
+        } => {
+            let fetch = pr_tests::pr_tests(pr, repo.as_deref(), &workflow)?;
+            let report = aidp_unity::pr_tests::assemble(pr_tests_input(pr, issues, fetch))?;
+            compact(serde_json::to_value(report)?)
+        }
         Op::PrStatus { pr: number, repo } => compact(serde_json::to_value(pr::pr_status(
             repo.as_deref(),
             number,

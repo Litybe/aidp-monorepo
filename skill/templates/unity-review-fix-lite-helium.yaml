@@ -63,7 +63,7 @@ stages:
         PHASE 3 (verify and publish). Commit, then `python D:/AIDP/skill/scripts/unity_lane.py verify --lane dev
         --source <checkout> --tests EditMode`. Exit 0 ok, 1 not ok (fix and rerun), 2 infrastructure (twice:
         `blocked: unity-lane`). Compare every failing test line by line with
-        W:/aidp-cache/unity-baseline/PixelHood/latest.json (`failing` or `flaky`): a failure listed there
+        `.github/unity-known-failures.txt` (`known_on_base` in the JSON): a failure listed there
         pre-exists on main, report it, do not fix it; any other failure is yours. Push on the same branch, never
         force. Post ONE PR comment starting with `<!-- unity-fix-summary -->` listing each finding with its
         `file:line` and what was changed, the unity_lane result and the baseline comparison.
@@ -85,8 +85,8 @@ stages:
         no Unity run of any kind, no PlayMode):
         The findings are ONLY (1) the NEW failures of the test report and (2) the red CI checks of the PR. (1) Read the newest
         `../../*/executor/playtest.json` and `test-report.md` (the test run of this flow iteration, never an older one), else the last
-        `unity-test` comment of the PR; a failure listed as `known_on_main` (or in W:/aidp-cache/unity-baseline/PixelHood/latest.json
-        `failing` or `flaky`) is reported, never fixed. (2) `gh pr checks <pr>` at the head: for each red check read `gh run view <id>
+        `unity-test` comment of the PR; a failure listed as `known_on_main` (or in
+        `.github/unity-known-failures.txt`) is reported, never fixed. (2) `gh pr checks <pr>` at the head: for each red check read `gh run view <id>
         --log-failed`; a failure outside the diff (infrastructure, already on the base branch) goes to `open`. Each finding has id, test or
         check, `file:line`, expected, actual, suggested fix, kind code|editor|spec. Do not review the rest of the diff. Fix each finding of
         kind code (and spec when `fix_spec` is true) with the smallest change that closes it, following unity-csharp-dev; look for the same
