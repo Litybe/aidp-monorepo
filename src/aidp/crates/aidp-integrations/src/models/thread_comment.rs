@@ -2,6 +2,7 @@ use serde::Serialize;
 
 /// One comment of a review thread, with whether the viewer wrote it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ThreadComment {
     pub id: Option<String>,
     #[serde(rename = "databaseId")]

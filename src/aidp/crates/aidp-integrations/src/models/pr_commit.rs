@@ -2,6 +2,7 @@ use serde::Serialize;
 
 /// One commit of a pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrCommit {
     pub sha: String,

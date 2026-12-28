@@ -7,6 +7,7 @@ use serde::Serialize;
 
 /// Everything a pull request page shows, read in one logical request.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrDetail {
     pub status: PrStatus,

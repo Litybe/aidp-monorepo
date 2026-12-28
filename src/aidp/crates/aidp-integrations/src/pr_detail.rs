@@ -32,7 +32,7 @@ query($owner:String!,$name:String!,$number:Int!,$cursor:String){
       comments(first:100,after:$cursor){ pageInfo{ hasNextPage endCursor } nodes{ databaseId author{ login } body createdAt url } }
       reviewThreads(first:100){ nodes{
         id isResolved isOutdated path line startLine
-        comments(first:50){ totalCount nodes{ id databaseId author{ login } body createdAt url } }
+        comments(first:50){ totalCount nodes{ id databaseId author{ login } body createdAt url diffHunk } }
       } }
     }
   }

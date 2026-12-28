@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// A conversation comment or review body of a PR, split into points.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalComment {
     pub id: u64,

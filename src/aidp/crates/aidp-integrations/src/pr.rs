@@ -64,6 +64,7 @@ mod wire {
 
 /// Verdict over the checks of a PR head commit.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ChecksVerdict {
     None,
@@ -74,6 +75,7 @@ pub enum ChecksVerdict {
 
 /// Review decision, as GitHub reports it or as derived from the latest reviews.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewDecision {
     Approved,
@@ -86,6 +88,7 @@ pub enum ReviewDecision {
 
 /// Where a review decision came from.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewSource {
     Github,
@@ -94,6 +97,7 @@ pub enum ReviewSource {
 
 /// Lifecycle state of a pull request; `Unknown` when it could not be read.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PrState {
     #[serde(alias = "OPEN")]
@@ -109,6 +113,7 @@ pub enum PrState {
 
 /// Whether the PR merges cleanly into its base.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Mergeable {
     Mergeable,
@@ -121,6 +126,7 @@ pub enum Mergeable {
 /// GitHub's `mergeStateStatus`: why a PR can or cannot merge right now (`dirty` is a conflict,
 /// `behind` means the base moved on). `unknown` also covers a value GitHub adds later.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MergeStateStatus {
     Clean,
@@ -137,6 +143,7 @@ pub enum MergeStateStatus {
 
 /// A part of the status document that could not be read.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DegradedRead {
     Checks,
@@ -147,6 +154,7 @@ pub enum DegradedRead {
 
 /// Identifier of one merge gate condition.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum GateItemId {
     Open,
@@ -160,6 +168,7 @@ pub enum GateItemId {
 
 /// Status of a check run as GitHub reports it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CheckRunStatus {
     Queued,
@@ -174,6 +183,7 @@ pub enum CheckRunStatus {
 
 /// Conclusion of a completed check run as GitHub reports it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CheckConclusion {
     Success,
@@ -191,6 +201,7 @@ pub enum CheckConclusion {
 
 /// State of a commit status context as GitHub reports it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum StatusContextState {
     Success,
@@ -204,6 +215,7 @@ pub enum StatusContextState {
 
 /// State of one review as GitHub reports it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReviewState {
     Approved,
@@ -217,6 +229,7 @@ pub enum ReviewState {
 
 /// Status of a check entry: a check run status or a status context state.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(untagged)]
 pub enum CheckStatus {
     Run(CheckRunStatus),
@@ -271,6 +284,7 @@ const PR_STATUS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$
 
 /// A check run or status context, reduced to what the verdict needs.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CheckEntry {
     pub name: String,
     pub status: CheckStatus,
@@ -282,6 +296,7 @@ pub struct CheckEntry {
 
 /// Verdict over the deduplicated checks of a PR head commit.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChecksReport {
     pub verdict: ChecksVerdict,
     pub runs: Vec<CheckEntry>,
@@ -436,6 +451,7 @@ pub fn checks_verdict(rollup: &Value) -> ChecksReport {
 
 /// One reviewer's latest opinionated review.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Reviewer {
     pub login: String,
     pub state: ReviewState,
@@ -446,6 +462,7 @@ pub struct Reviewer {
 
 /// Review decision, where it came from and who is involved.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReviewReport {
     pub decision: ReviewDecision,
     pub source: ReviewSource,
@@ -577,15 +594,18 @@ pub struct GateFacts {
 
 /// One gate condition and its result.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GateItem {
     pub id: GateItemId,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub reason: Option<String>,
 }
 
 /// The merge verdict: `reason` is the first failing item's sentence.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Gate {
     pub ok: bool,
     pub reason: Option<String>,
@@ -795,14 +815,17 @@ pub fn needs_compare(state: PrState) -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Branch {
     #[serde(rename = "ref")]
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub sha: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadsReport {
     pub unresolved: u64,
@@ -813,6 +836,7 @@ pub struct ThreadsReport {
 
 /// The status document served by `aidp gh pr-status` and the daemon.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrStatus {
     pub repo: String,
@@ -830,6 +854,7 @@ pub struct PrStatus {
     pub mergeable: Mergeable,
     pub merge_state_status: MergeStateStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub behind_by: Option<u64>,
     pub threads: ThreadsReport,
     pub gate: Gate,

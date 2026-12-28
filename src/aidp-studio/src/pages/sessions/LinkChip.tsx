@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { PrDetail } from '../../api/generated/PrDetail'
 import { apiGet } from '../../api/http'
 
 export type RefLink =
@@ -32,8 +33,8 @@ export function LinkChip({ refLink }: { refLink: RefLink }) {
     setOpen(true)
     if (asked || refLink.kind !== 'pr') return
     setAsked(true)
-    apiGet<{ title?: string; body?: string }>(`/prs/detail?repo=${encodeURIComponent(`${refLink.owner}/${refLink.repo}`)}&number=${refLink.number}`)
-      .then((d) => setTitle(d.title ?? d.body?.split('\n')[0] ?? null))
+    apiGet<PrDetail>(`/prs/detail?repo=${encodeURIComponent(`${refLink.owner}/${refLink.repo}`)}&number=${refLink.number}`)
+      .then((d) => setTitle(d.status.title))
       .catch(() => undefined)
   }
   const where = refLink.kind === 'linear' ? refLink.workspace : `${refLink.owner}/${refLink.repo}`
