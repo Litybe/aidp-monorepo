@@ -216,7 +216,10 @@ impl AgentProvider for AntigravityProvider {
         })
     }
 
-    fn quota(&self) -> Option<aidp_agents::QuotaReport> {
+    fn quota(
+        &self,
+        _known: Option<&aidp_agents::QuotaSubscription>,
+    ) -> Option<aidp_agents::QuotaReport> {
         let read = || -> Result<_, AgentError> {
             let program = self.executable()?;
             let env: Vec<_> = self.provider_env()?.into_iter().collect();

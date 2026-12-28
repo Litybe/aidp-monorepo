@@ -2750,6 +2750,19 @@ fn a_rate_limit_without_a_window_keeps_the_current_one_until_it_resets() {
 }
 
 #[test]
+fn the_known_subscription_survives_a_restart_after_the_session_window_reset() {
+    let (_workspace, manager, _project_id, _runner) = held_manager("gateway-known-subscription");
+    assert!(manager.known_subscription().is_none());
+    crate::usage::append_rate_limit(
+        &manager.state_dir,
+        &window_info(Some(0.5), Some(1.0), 4_000),
+    );
+    assert!(manager.rate_limit().is_none());
+    let known = manager.known_subscription().expect("from the history");
+    assert_eq!(known.seven_day.expect("seven day").utilization, 1.0);
+}
+
+#[test]
 fn patch_sets_and_clears_color_and_icon() {
     let (_workspace, manager, project_id, runner) = held_manager("gw-patch-look");
     scratch_session(&manager, &runner.git, &project_id, "sess-look");

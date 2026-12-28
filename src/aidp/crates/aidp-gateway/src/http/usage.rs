@@ -69,7 +69,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok(config) => config,
                 Err(error) => return Ok(err(STATUS_INTERNAL, error)),
             };
-            let providers = crate::provider_quotas::provider_quotas(&config);
+            let providers = crate::provider_quotas::provider_quotas(
+                &config,
+                app.sessions.known_subscription().as_ref(),
+            );
             let subscriptions = crate::subscription_quotas::subscription_quotas(&providers);
             Reply::Json(
                 STATUS_OK,
@@ -81,7 +84,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok(config) => config,
                 Err(error) => return Ok(err(STATUS_INTERNAL, error)),
             };
-            let providers = crate::provider_quotas::refresh_provider_quotas(&config);
+            let providers = crate::provider_quotas::refresh_provider_quotas(
+                &config,
+                app.sessions.known_subscription().as_ref(),
+            );
             app.dispatcher
                 .apply_provider_quotas(&config, &providers, true);
             let subscriptions = crate::subscription_quotas::subscription_quotas(&providers);

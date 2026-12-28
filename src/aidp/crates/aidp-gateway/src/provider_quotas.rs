@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use aidp_agents::{
     AgentProvider, ProviderEntry, ProviderQuota, ProviderRunner, ProvidersConfig, QuotaReport,
-    QuotaUsage,
+    QuotaSubscription, QuotaUsage,
 };
 use serde_json::Value;
 
@@ -78,18 +78,26 @@ fn distinct_sources<'a>(
 }
 
 /// The quota entries of every configured provider that has a source, queried concurrently.
-pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
-    collect_provider_quotas(config, None)
+/// `known` is the last subscription usage held (see `AgentProvider::quota`).
+pub fn provider_quotas(
+    config: &ProvidersConfig,
+    known: Option<&QuotaSubscription>,
+) -> Vec<ProviderQuota> {
+    collect_provider_quotas(config, known, None)
 }
 
 /// Re-reads every provider quota source now, whatever `CACHE_TTL` says. Only a read that began
 /// after this call is shared: an older one may carry the values from before a reset.
-pub fn refresh_provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
-    collect_provider_quotas(config, Some(Instant::now()))
+pub fn refresh_provider_quotas(
+    config: &ProvidersConfig,
+    known: Option<&QuotaSubscription>,
+) -> Vec<ProviderQuota> {
+    collect_provider_quotas(config, known, Some(Instant::now()))
 }
 
 fn collect_provider_quotas(
     config: &ProvidersConfig,
+    known: Option<&QuotaSubscription>,
     newer_than: Option<Instant>,
 ) -> Vec<ProviderQuota> {
     let all = builtin_providers(production_runner(), config);
@@ -103,7 +111,7 @@ fn collect_provider_quotas(
             .map(|(id, provider)| {
                 (
                     id,
-                    scope.spawn(move || cached_quota(config, id, provider, newer_than)),
+                    scope.spawn(move || cached_quota(config, id, provider, known, newer_than)),
                 )
             })
             .collect();
@@ -201,11 +209,12 @@ fn cached_quota(
     config: &ProvidersConfig,
     id: &str,
     provider: &Arc<dyn AgentProvider>,
+    known: Option<&QuotaSubscription>,
     newer_than: Option<Instant>,
 ) -> Option<ProviderQuota> {
     let key = cache_key(config, id);
     cached_quota_for_key(&key, newer_than, || {
-        fetch_quota(config, id, provider.as_ref())
+        fetch_quota(config, id, provider.as_ref(), known)
     })
 }
 
@@ -235,9 +244,10 @@ fn fetch_quota(
     config: &ProvidersConfig,
     id: &str,
     provider: &dyn AgentProvider,
+    known: Option<&QuotaSubscription>,
 ) -> Option<ProviderQuota> {
     let runner = config.runner_of(id)?;
-    let report = match provider.quota() {
+    let report = match provider.quota(known) {
         Some(report) => report,
         None if runner == ProviderRunner::Claude => free_llm_report(id, config.entries.get(id)?)?,
         None => return None,
