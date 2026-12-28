@@ -82,6 +82,18 @@ liste « À câbler dans Unity » (règles U1 à U6 de `unity-import.md`) et rap
 sauver (Ctrl+S). Entrées : `issue`, `prompt`, `ldtk_file`, `graph_file`. Sorties : `graph.json`,
 `rooms.json`, `metrics.txt`, `pr.json`, `result.json`.
 
+## Contrôle des variantes `map-*-goal` : `scripts/map_gate.py`
+
+`map-produce-goal`, `map-headless-goal` et `map-review-fix-goal` partagent un même verdict :
+`validate_graph.py` et `room_metrics.py --all --graph` sont comparés entre la base de la PR et la branche,
+et seul un FAIL ajouté bloque ; une erreur de `ldtk.py validate` sur la branche bloque toujours. Un FAIL qu'un ticket ne peut pas fermer (lot partiel)
+se déclare dans le corps de l'issue, une ligne par FAIL, code puis salle ou région :
+
+```markdown
+## FAIL attendus
+- `R-MONDE-06` `region R2` : fermé par #12.
+```
+
 ## map-review-fix-lite-sonnet (legacy : templates/legacy/map-review.yaml, map-fix.yaml)
 
 Trois axes calculés par script, pas déclarés : solvabilité (`validate_graph.py --ldtk`, pas de
