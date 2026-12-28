@@ -300,6 +300,19 @@ fn an_action_effect_spawns_nothing_and_is_listed() {
 }
 
 #[test]
+fn a_step_read_back_from_the_run_has_its_placeholders_filled() {
+    let rig = Rig::new("ext_action_rendered");
+    let mut step = action(STEP_WORK, COUNT_ACTION);
+    step.with
+        .insert("ref".to_string(), json!("feat/{{ ticket.key }}"));
+    rig.start(vec![step], FlowExecutorMode::External);
+
+    let jobs = rig.engine.external_jobs(TICKET).unwrap();
+
+    assert_eq!(jobs[0].with["ref"], json!(format!("feat/{TICKET}")));
+}
+
+#[test]
 fn an_internal_run_lists_nothing_and_still_runs_its_actions() {
     let rig = Rig::new("ext_internal_unchanged");
     rig.start(

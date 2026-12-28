@@ -47,6 +47,35 @@ const CTX_OUTPUTS: &str = "outputs";
 const CTX_ITERATION: &str = "iteration";
 const TICKET_SOURCE: &str = "source";
 
+fn context_of(state: &FlowState, prefix: &str) -> Context {
+    let mut steps = Map::new();
+    for (rid, step_state) in &state.steps {
+        let entry = json!({
+            CTX_STATUS: step_state.status.as_wire(),
+            CTX_OUTPUTS: step_state.outputs,
+            CTX_ITERATION: step_state.iteration,
+        });
+        if let Some(short) = rid.strip_prefix(prefix).filter(|_| !prefix.is_empty()) {
+            steps.insert(short.to_string(), entry.clone());
+        }
+        steps.insert(rid.clone(), entry);
+    }
+    Context::new(json!({
+        CTX_STEPS: steps,
+        CTX_SETTINGS: state.settings,
+        CTX_INPUTS: state.inputs,
+        CTX_TICKET: state.ticket,
+    }))
+}
+
+/// The step the run stands on, its `with` filled as in the effect that started it.
+pub fn step_at_cursor(state: &FlowState) -> Option<Step> {
+    let frame = state.stack.last()?;
+    let mut step = frame.steps.get(frame.index)?.clone();
+    step.with = render_with(&step.with, &context_of(state, &frame.prefix));
+    Some(step)
+}
+
 /// Builds the deterministic id of a step effect.
 pub fn effect_id(step: &str, iteration: u32, kind: &str) -> String {
     format!("{step}:{iteration}:{kind}")
@@ -277,24 +306,7 @@ impl Run<'_> {
     }
 
     fn context(&self, prefix: &str) -> Context {
-        let mut steps = Map::new();
-        for (rid, step_state) in &self.state.steps {
-            let entry = json!({
-                CTX_STATUS: step_state.status.as_wire(),
-                CTX_OUTPUTS: step_state.outputs,
-                CTX_ITERATION: step_state.iteration,
-            });
-            if let Some(short) = rid.strip_prefix(prefix).filter(|_| !prefix.is_empty()) {
-                steps.insert(short.to_string(), entry.clone());
-            }
-            steps.insert(rid.clone(), entry);
-        }
-        Context::new(json!({
-            CTX_STEPS: steps,
-            CTX_SETTINGS: self.state.settings,
-            CTX_INPUTS: self.state.inputs,
-            CTX_TICKET: self.state.ticket,
-        }))
+        context_of(&self.state, prefix)
     }
 
     fn rendered_with(&self, step: &Step) -> BTreeMap<String, Value> {
