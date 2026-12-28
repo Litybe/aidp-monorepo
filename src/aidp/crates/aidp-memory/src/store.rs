@@ -1,6 +1,7 @@
 //! The SQLite database: one writer connection, WAL, versioned migrations.
 
 use crate::error::{MemoryError, Result};
+use crate::models::constants::code_graph::GRAPH_FILES_SOURCE;
 use crate::models::constants::limits::{PRUNE_BATCH, RETIRED_RUN_SOURCE};
 use crate::models::constants::paths::{DB_FILE, MEMORY_DIR};
 use crate::models::constants::schema::MIGRATIONS;
@@ -187,7 +188,7 @@ impl MemoryStore {
 
     /// Deletes the index of a key that holds no memory, then compacts the database.
     pub fn purge_index(&self, project: &str) -> Result<PurgeReport> {
-        let (chunks, files) = self.write(|transaction| {
+        let (chunks, files, graph_rows) = self.write(|transaction| {
             let memories: i64 = transaction.query_row(
                 "SELECT COUNT(*) FROM memories WHERE project = ?1",
                 params![project],
@@ -198,13 +199,25 @@ impl MemoryStore {
                     "`{project}` holds {memories} memories; its index is not purged"
                 )));
             }
+            let mut graph_rows = transaction.execute(
+                "DELETE FROM files WHERE project = ?1 AND source = ?2",
+                params![project, GRAPH_FILES_SOURCE],
+            )?;
+            graph_rows += transaction.execute(
+                "DELETE FROM code_nodes WHERE project = ?1",
+                params![project],
+            )?;
+            graph_rows += transaction.execute(
+                "DELETE FROM code_edges WHERE project = ?1",
+                params![project],
+            )?;
             let chunks =
                 transaction.execute("DELETE FROM chunks WHERE project = ?1", params![project])?;
             let files =
                 transaction.execute("DELETE FROM files WHERE project = ?1", params![project])?;
-            Ok((chunks, files))
+            Ok((chunks, files, graph_rows))
         })?;
-        if chunks + files == 0 {
+        if chunks + files + graph_rows == 0 {
             return Err(MemoryError::NotFound(format!(
                 "no index for the key `{project}`"
             )));
@@ -274,7 +287,12 @@ impl MemoryStore {
                     |row| row.get(0),
                 )?)
             };
-            Ok((count("chunks")?, count("files")?, count("memories")?))
+            let files: usize = connection.query_row(
+                "SELECT COUNT(*) FROM files WHERE project = ?1 AND source != ?2",
+                params![project, GRAPH_FILES_SOURCE],
+                |row| row.get(0),
+            )?;
+            Ok((count("chunks")?, files, count("memories")?))
         })?;
         Ok(StoreStats {
             chunks,

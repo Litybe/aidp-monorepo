@@ -5,6 +5,7 @@ pub use aidp_gateway_flows::models::constants::*;
 pub mod automation_command;
 pub mod automation_runs;
 pub mod catalog;
+pub mod code_graph_routes;
 pub mod daemon_lock;
 pub mod dictation;
 pub mod dispatcher_pause;

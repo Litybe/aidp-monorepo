@@ -9,18 +9,18 @@ const FOLLOWED_RELATIONS: [&str; 4] = ["calls", "inherits", "implements", "refer
 const LINE_PREFIX: char = 'L';
 
 #[derive(Deserialize)]
-struct RawGraph {
+pub(crate) struct RawGraph {
     #[serde(default)]
-    nodes: Vec<RawNode>,
+    pub(crate) nodes: Vec<RawNode>,
     #[serde(default)]
-    links: Vec<RawLink>,
+    pub(crate) links: Vec<RawLink>,
 }
 
 #[derive(Deserialize)]
-struct RawNode {
-    id: String,
+pub(crate) struct RawNode {
+    pub(crate) id: String,
     #[serde(default)]
-    label: String,
+    pub(crate) label: String,
     #[serde(default)]
     source_file: Option<String>,
     #[serde(default)]
@@ -28,11 +28,23 @@ struct RawNode {
 }
 
 #[derive(Deserialize)]
-struct RawLink {
-    source: String,
-    target: String,
+pub(crate) struct RawLink {
+    pub(crate) source: String,
+    pub(crate) target: String,
     #[serde(default)]
-    relation: String,
+    pub(crate) relation: String,
+}
+
+impl RawNode {
+    /// File with `/` separators and line of a located node.
+    pub(crate) fn location(&self) -> Option<(String, u32)> {
+        let (file, location) = self
+            .source_file
+            .as_ref()
+            .zip(self.source_location.as_ref())?;
+        let line = location.trim_start_matches(LINE_PREFIX).parse().ok()?;
+        Some((file.replace(BACKSLASH, &SEPARATOR.to_string()), line))
+    }
 }
 
 /// A symbol of the graph with its location in the project.
@@ -67,17 +79,10 @@ impl CodeGraph {
         for node in &raw.nodes {
             let position = graph.symbols.len();
             index_of.insert(node.id.as_str(), position);
-            let located = node.source_file.as_ref().zip(node.source_location.as_ref());
-            let symbol = located.and_then(|(file, location)| {
-                let line = location
-                    .trim_start_matches(LINE_PREFIX)
-                    .parse::<u32>()
-                    .ok()?;
-                Some(Symbol {
-                    label: node.label.clone(),
-                    file: file.replace(BACKSLASH, &SEPARATOR.to_string()),
-                    line,
-                })
+            let symbol = node.location().map(|(file, line)| Symbol {
+                label: node.label.clone(),
+                file,
+                line,
             });
             if let Some(symbol) = &symbol {
                 graph

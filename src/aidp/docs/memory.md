@@ -78,7 +78,8 @@ Hybrid retrieval, used automatically when the daemon model is running (`--lexica
 ### The `rag_search` tool
 
 `aidp mcp rag [--project P] [--daemon-url U]` is a stdio MCP server (JSON-RPC 2.0, one message per line,
-logs on stderr) with one tool, `rag_search`, so an agent can query the index at any time without a shell.
+logs on stderr) with two tools: `rag_search` (below) and [`code_graph`](#the-code_graph-tool-and-cli), so an agent can
+query the index at any time without a shell.
 
 | Argument | Meaning |
 |---|---|
@@ -96,6 +97,19 @@ of `aidp rag search --lexical` on the local index and says `lexical only (daemon
 A search error is returned as a tool result with `isError`, never as a crash. Claude Code sessions of a
 run get it automatically when the pipeline sets `settings.knowledge`; see
 [native-execution.md](native-execution.md#the-rag-tool).
+
+### The `code_graph` tool and CLI
+
+Structural questions on the code graph (SCIP index or graphify), answered without source code.
+
+```
+aidp rag import-scip <path> [--project P]
+aidp rag graph callers|callees|impact|path|symbol <symbol> [<target>] [--project P] [--depth 2] [--limit 40]
+```
+
+`import-scip` replaces the graph of the project. The `code_graph` MCP tool takes `action`, `symbol`
+(both required), `target` (for `path`), `project`, `depth` and `limit`; it calls `GET /api/rag/graph`,
+falls back on the local store, and returns a compact skeleton (symbols, `file:lines`, links).
 
 ## Knowledge notes
 

@@ -1,4 +1,5 @@
 pub mod approved_gates_args;
+pub mod code_graph_arguments;
 pub mod constants;
 pub mod control_arguments;
 pub mod control_request;

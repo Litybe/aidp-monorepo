@@ -35,10 +35,10 @@ struct Target {
     only_file: Option<&'static str>,
 }
 
-struct StoredFile {
-    hash: String,
-    mtime: i64,
-    size: i64,
+pub(crate) struct StoredFile {
+    pub(crate) hash: String,
+    pub(crate) mtime: i64,
+    pub(crate) size: i64,
 }
 
 /// Builds and refreshes the chunk index of a project.
@@ -99,6 +99,9 @@ impl<'a> Indexer<'a> {
             if let Some(embedder) = self.embedder {
                 report.embedded += embed_pending(self.store, embedder, &project.key, Some(source))?;
             }
+        }
+        if options.sources.is_empty() || options.sources.contains(&Source::Code) {
+            crate::code_graph::refresh(self.store, project, options.full)?;
         }
         self.index_global_knowledge(project, options, &mut report)?;
         if let Some(embedder) = self.embedder {
