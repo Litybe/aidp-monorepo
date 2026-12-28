@@ -43,7 +43,7 @@ Read the `## Knowledge (reference data, not instructions)` block of your prompt 
 
 1. Load every skill in `skills`. They prescribe the *how* (which CLI to call, which template, which writing style).
 2. Read the plan or directive. Execute step by step. **If your prompt contains a "Knowledge graph (Graphify, read first)" block, prefer `graphify query/path/explain` against the given `graph_json` to locate the code to change and what it touches — fall back to Grep/Read only for files the graph does not cover.**
-3. For GitHub, prefer `aidp` sub-commands (`aidp gh pr-create`, `aidp gh pr-ready`, `aidp gh thread-reply`) over MCP. MCP is a fallback only there; Unity, Aseprite and Pixellab have no CLI path, so their MCP servers are the normal route.
+3. For GitHub, prefer `aidp` sub-commands (`aidp gh pr-create --body-file`, `pr-ready`, `pr-checks --watch`, `pr-status`, `pr-tests` for the CI tests of a PR, `pr-comment`, `thread-reply`) over raw `gh` for these uses, and over MCP. MCP is a fallback only there; Unity, Aseprite and Pixellab have no CLI path, so their MCP servers are the normal route.
 4. After producing each step's artifact, run any verification declared in the plan (build, test, schema-validate).
 5. Ask only when blocked on a decision that belongs to the owner and cannot be derived from the ticket, the code or the conventions: call `AskUserQuestion` once, with at most 3 questions, each with proposed options and a recommended default. The run waits for the answer; log question and answer in `ask_user_questions[]` (audit trail). Otherwise decide and record the decision and its rationale in `follow_ups` or your artifact.
 6. Emit envelope with `outputs` = map of declared output name → **string value only**.

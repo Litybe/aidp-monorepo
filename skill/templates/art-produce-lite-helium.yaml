@@ -74,7 +74,7 @@ stages:
         calls in `pixellab-usage.json`.
 
         PHASE 4 (report & PR). Commit asset files (`feat(art): ...`, French, no `.meta`) and push branch. Open or
-        update DRAFT PR (`gh pr create --draft`) against baseBranch, title `feat(art): <subject>`, body listing
+        update DRAFT PR (`aidp gh pr-create --draft --body-file <file>`) against baseBranch, title `feat(art): <subject>`, body listing
         produced files, size, palette, frame/ms timings, Pixellab generations spent out of `max_cost`, and `Closes #<issue>`.
         Write `pr.json`, `result.json` (`{"pr": <number>, "branch": "<branch>", "summary": "<1-2 sentences>"}`), and
         `knowledge-proposals.json` (`{"proposals": []}` if none). Mirror `pr`, `branch`, `summary` as signals.

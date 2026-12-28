@@ -82,7 +82,7 @@ stages:
         and `pixellab-usage.json` in stage dir.
 
         (4) REPORT: commit only the audio files (and `.loop.json`) on working branch (`feat(audio): ...`,
-        French), push branch. Open DRAFT PR (`gh pr create --draft`) against baseBranch (or update
+        French), push branch. Open DRAFT PR (`aidp gh pr-create --draft --body-file <file>`) against baseBranch (or update
         existing PR of branch); title `feat(audio): <subject>`. Body: files, kind, duration, bpm,
         loop points if any, instruments/layers, note that agents cannot listen and human validates by
         ear at merge approval, Pixellab generations `0 / <max_cost>`, then `Closes #<issue>` if set.
