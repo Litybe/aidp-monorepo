@@ -46,6 +46,10 @@ describe('parseCriteria', () => {
   it('falls back to the whole body when there is no such section', () => {
     expect(parseCriteria('- [ ] **CA-1** — seul')).toEqual([{ id: 'CA-1', label: 'seul' }])
     expect(parseCriteria('rien ici')).toEqual([])
+    expect(parseCriteria('## Critères d\'acceptation\n\n**CA-1 — Elle se lève**\n- Étant donné la Louve couchée\n\n**CA-2 — Ils fuient**')).toEqual([
+      { id: 'CA-1', label: 'Elle se lève' },
+      { id: 'CA-2', label: 'Ils fuient' },
+    ])
   })
 
   it('normalizes ids', () => {

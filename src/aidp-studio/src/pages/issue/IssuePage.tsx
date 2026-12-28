@@ -35,10 +35,11 @@ import { GateCard, Timeline } from './Timeline'
 import { UnblockBlock, useRecovery } from './Unblock'
 import { Skeleton } from '../../components/ui/Skeleton'
 
-export type IssueTabId = 'resume' | 'deroule' | 'activite' | 'artefacts' | 'preuves' | 'hypotheses' | 'journal' | 'couts'
+export type IssueTabId = 'resume' | 'pr' | 'deroule' | 'activite' | 'artefacts' | 'preuves' | 'hypotheses' | 'journal' | 'couts'
 
 const TAB_LABEL: Record<IssueTabId, string> = {
   resume: 'Résumé',
+  pr: 'PR',
   deroule: 'Déroulé',
   activite: 'Activité',
   artefacts: 'Artefacts',
@@ -47,8 +48,8 @@ const TAB_LABEL: Record<IssueTabId, string> = {
   journal: 'Journal',
   couts: 'Coûts',
 }
-const FLOW_TABS: readonly IssueTabId[] = ['resume', 'deroule', 'activite', 'artefacts', 'preuves', 'hypotheses', 'journal', 'couts']
-const NO_FLOW_TABS: readonly IssueTabId[] = ['resume', 'couts']
+const FLOW_TABS: readonly IssueTabId[] = ['resume', 'pr', 'deroule', 'activite', 'artefacts', 'preuves', 'hypotheses', 'journal', 'couts']
+const NO_FLOW_TABS: readonly IssueTabId[] = ['resume', 'pr', 'couts']
 const PANEL_PREFIX = 'issue'
 
 const isTabId = (value: unknown): value is IssueTabId => typeof value === 'string' && value in TAB_LABEL
@@ -170,7 +171,6 @@ function Summary({ ticket, body, flow, onFix }: { ticket: Ticket; body: string |
       </div>
       <UnblockBlock ticket={ticket} flow={flow} onFix={canFix ? () => onFix(MERGE_STEP) : undefined} />
       <ForceMove ticket={ticket} />
-      {flow && (isMergePending(flow) || columnOf(ticket) === 'merge') ? <MergeOverview ticket={ticket} flow={flow} body={body ?? ""} /> : null}
       {body ? (
         <section aria-label="Description de l'issue" className="rounded-card border border-line bg-card text-sm text-ink-muted">
           <h2 className="px-4 pt-2 text-sm font-medium text-ink">Description de l'issue</h2>
@@ -204,8 +204,10 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
   const search = useSearch({ strict: false }) as { tab?: unknown }
   const navigate = useNavigate()
 
-  const available = flow ? FLOW_TABS : NO_FLOW_TABS
-  const fallback: IssueTabId = flow && isLive(activity.info?.status) ? 'activite' : 'resume'
+  const mergeWaiting = isMergePending(flow) || columnOf(ticket) === 'merge'
+  const hasPr = mergeWaiting || Boolean(prData?.number ?? flow?.pr?.number)
+  const available = (flow ? FLOW_TABS : NO_FLOW_TABS).filter((id) => id !== 'pr' || hasPr)
+  const fallback: IssueTabId = flow && isLive(activity.info?.status) ? 'activite' : mergeWaiting ? 'pr' : 'resume'
   const selected = isTabId(search.tab) && available.includes(search.tab) ? search.tab : fallback
   const select = (tab: IssueTabId) => {
     void navigate({ to: '.', search: ((previous: Record<string, unknown>) => ({ ...previous, tab })) as never, replace: true })
@@ -225,6 +227,7 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
       <Tabs tabs={tabs} selected={selected} onSelect={select} label="Sections de l'issue" idPrefix={PANEL_PREFIX} />
       <TabPanel idPrefix={PANEL_PREFIX} id={selected}>
         {selected === 'resume' ? <Summary ticket={ticket} body={body} flow={flow} onFix={(step) => setRejectDialog({ step, resume: true })} /> : null}
+        {selected === 'pr' ? <MergeOverview ticket={ticket} flow={flow} body={body ?? ''} /> : null}
         {flow && selected === 'deroule' ? (
           <>
             <Timeline key={flow.key} flow={flow} />

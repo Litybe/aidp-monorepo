@@ -1,6 +1,8 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
+import { f1Keys } from '../../../api/f1queries'
 import { apiGet, apiGetText } from '../../../api/http'
+import type { PrDetail } from '../../../api/generated/PrDetail'
 import type { FlowRun, PrFileDiff, PrFilesPage } from '../../../api/types'
 import { runIdsOf } from '../flowTimeline'
 import { useAllRunFiles } from '../tabs'
@@ -22,6 +24,8 @@ export const mergeKeys = {
   files: (repo: string, number: number, sha: string) => ['merge', 'files', repo, number, sha] as const,
   diff: (repo: string, number: number, sha: string, path: string) => ['merge', 'diff', repo, number, sha, path] as const,
   json: (runId: string, path: string) => ['merge', 'json', runId, path] as const,
+  /** Under the ticket's PR key, so whatever refreshes the PR of a ticket refreshes its detail too. */
+  detail: (ticket: string, sha: string) => [...f1Keys.pr(ticket), 'detail', sha] as const,
 }
 
 const prQuery = (repo: string, number: number) => `repo=${encodeURIComponent(repo)}&number=${number}`
@@ -33,6 +37,17 @@ export function usePrFiles(repo: string | undefined, number: number | undefined,
     queryKey: mergeKeys.files(repo ?? '', number ?? 0, sha ?? ''),
     queryFn: ({ signal }) => apiGet<PrFilesPage>(`/prs/files?${prQuery(repo ?? '', number ?? 0)}`, signal),
     enabled: ready,
+    ...NO_RETRY,
+  })
+}
+
+/** Description, reports, gate and checks of the PR, read again each time the tab opens. */
+export function usePrDetail(ticket: string, repo: string | undefined, number: number | undefined, sha: string | undefined) {
+  return useQuery({
+    queryKey: mergeKeys.detail(ticket, sha ?? ''),
+    queryFn: ({ signal }) => apiGet<PrDetail>(`/prs/detail?${prQuery(repo ?? '', number ?? 0)}`, signal),
+    enabled: Boolean(repo && number),
+    refetchOnMount: 'always',
     ...NO_RETRY,
   })
 }
@@ -55,9 +70,9 @@ export function usePrFileDiff(
 }
 
 /** Name of the step that started each run (`review:0:start_pipeline` gives `review`). */
-function stepOfRuns(flow: FlowRun): Map<string, string> {
+function stepOfRuns(flow: FlowRun | undefined): Map<string, string> {
   const out = new Map<string, string>()
-  for (const [effect, runId] of Object.entries(flow.sessions ?? {})) {
+  for (const [effect, runId] of Object.entries(flow?.sessions ?? {})) {
     if (typeof runId === 'string' && !out.has(runId)) out.set(runId, effect.split(':')[0] ?? effect)
   }
   return out
@@ -74,7 +89,7 @@ export interface CriteriaResults {
  * Criterion results of the whole flow: every `findings.json`, `review.json` and `playtest.json` of
  * its runs, read through the run files route, folded oldest run first (the latest answer wins).
  */
-export function useCriteriaResults(flow: FlowRun): CriteriaResults {
+export function useCriteriaResults(flow: FlowRun | undefined): CriteriaResults {
   const runIds = useMemo(() => [...runIdsOf(flow)].sort(), [flow])
   const steps = useMemo(() => stepOfRuns(flow), [flow])
   const listing = useAllRunFiles(runIds, true)

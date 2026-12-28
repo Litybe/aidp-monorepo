@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { StatusIcon } from '../../../components/StatusIcon'
 import type { IconStatus } from '../../../lib/status'
 import { Pill } from '../../../components/ui/Pill'
@@ -101,7 +102,7 @@ function Proof({ row }: { row: CriterionRow }) {
 const GRID = 'md:grid md:grid-cols-[4.5rem_minmax(0,1fr)_11rem] md:gap-x-4 md:gap-y-2'
 
 /** The criteria with their result, each followed by its proofs: a table on a wide screen, one card per criterion on a phone. */
-export function CriteriaTable({ rows }: { rows: readonly CriterionRow[] }) {
+export function CriteriaTable({ rows, media }: { rows: readonly CriterionRow[]; media?: (id: string) => ReactNode }) {
   if (rows.length === 0) return <p className="text-sm text-ink-muted">Aucun critère d'acceptation trouvé dans l'issue.</p>
   return (
     <div role="table" aria-label="Critères d'acceptation" className="text-sm">
@@ -135,6 +136,7 @@ export function CriteriaTable({ rows }: { rows: readonly CriterionRow[] }) {
             </p>
             <div role="cell" className="md:order-4 md:col-span-2 md:col-start-2">
               <Proof row={row} />
+              {media?.(row.id)}
             </div>
           </div>
         ))}
