@@ -1,0 +1,1 @@
+{"schema":1,"platform":"PlayMode","ok":false,"total":3,"passed":2,"skipped":0,"ko":["Game.Playtest.Tests.ScenarioPlayModeTests.RunScenario(\"Assets/Tests/Playtest/Scenarios/issue-677-ca1.json\")"],"flaky":[],"known_failures":[],"infra_error":null,"seconds":584}

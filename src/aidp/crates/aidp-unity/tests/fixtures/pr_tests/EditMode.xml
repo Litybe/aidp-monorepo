@@ -1,0 +1,5 @@
+<test-run id="2">
+<test-case id="2587" fullname="Tests.Editor.Issue459SpikeScenariosTests.Scenario_HasNoInvincibleStep(&quot;issue-459-ca4.json&quot;)" result="Passed" />
+<test-case id="2588" fullname="Tests.Editor.ProbeTests.Unsure" result="Inconclusive"><reason><message><![CDATA[no verdict]]></message></reason></test-case>
+<test-case id="2589" fullname="Tests.Editor.ProbeTests.Fine" result="Passed"></test-case>
+</test-run>

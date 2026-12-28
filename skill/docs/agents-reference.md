@@ -157,6 +157,19 @@ excluded) and `aidp gh pr-review-threads --all` (adds `comments[]`, `lastBy`, `a
 (read a PR in full), `aidp gh comment-create|comment-edit|comment-delete|review-comment-create|review-comment-edit|review-comment-delete|review-submit`
 and `aidp gh run-rerun --failed` (PR write actions), `aidp gh pr-ready|pr-update-branch|pr-merge|thread-reply|thread-resolve`
 and `pr-create --draft` (PR actions, `docs/gateway-api.md` "PR actions — Lot 13a").
+`pr-create` takes exactly one of `--body <text>` or `--body-file <path|->` (`-` reads stdin).
+`aidp gh pr-checks [pr] --watch [--timeout-minutes 90] [--poll-seconds 20]` waits until no check is pending,
+returns at the first failed or cancelled one and fails past the timeout; a PR with no reported check returns
+`conclusion: "none"` (with `--watch`, after one minute without any). A failing `gh` is an error, never an empty check list.
+`aidp gh pr-tests <pr> [--repo o/n] [--issue N]... [--workflow unity-tests.yml]` gives the CI test verdict
+(exit 0 whatever it is; a failing `gh` is an error): `{pr, head_sha, run, passed, platforms[], scenarios[],
+logs_available, test_rounds}`. `run` is `null` or `{run_id, url, status, conclusion, head_sha, up_to_date}`, the
+newest run of the workflow on the PR branch; `passed` needs it up to date, completed in `success`, and every
+platform report `ok`. `platforms[]` is `{platform, ok, total, passed, skipped, infra_error, failures[], flaky[],
+known_failures[], inconclusive[]}`, the three failure lists as `{name, message}` (first pass, 2000 characters).
+`scenarios[]` is `{issue, criterion, scenario, result}` (first pass) for the `--issue` numbers only.
+`logs_available: false` (artifact `unity-tests-logs`, kept 7 days): no message, scenario nor inconclusive name.
+`test_rounds` counts the PR comments starting with `<!-- unity-test round=`.
 
 **Gateway daemon** (`aidp gateway`) — not part of a v7 run: a separate resident process, started and
 queried directly, not one the driver invokes. Its HTTP contract is `docs/gateway-api.md`. The

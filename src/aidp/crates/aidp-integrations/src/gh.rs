@@ -9,6 +9,9 @@
 //! failed, not the 40 000-line raw log.
 
 use crate::models::constants::gh_flow as flow;
+use crate::models::constants::pr_checks::{
+    CONCLUSION_NONE, CONCLUSION_PENDING, NO_CHECKS_GRACE, NO_CHECKS_REPORTED, WATCH_TIMEOUT,
+};
 use crate::models::constants::process::{GH_NOT_FOUND, GH_PROGRAM, GIT_NOT_FOUND, GIT_PROGRAM};
 use crate::models::enums::addressed::Addressed;
 use crate::models::enums::last_by::LastBy;
@@ -24,6 +27,7 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
 
 const VIEWER_LOGIN_POINTER: &str = "/data/viewer/login";
@@ -139,7 +143,7 @@ fn run_process(program: String, args: Vec<String>) -> std::io::Result<std::proce
 
 // ----------------------------------------------------------------- shell ----
 
-pub(crate) fn gh(args: &[&str], repo: Option<&str>) -> anyhow::Result<String> {
+fn gh_output(args: &[&str], repo: Option<&str>) -> anyhow::Result<std::process::Output> {
     ensure_reachable()?;
     let program = resolve_program_for_run(GH_PROGRAM, GH_NOT_FOUND)?;
     let mut full_args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
@@ -147,13 +151,21 @@ pub(crate) fn gh(args: &[&str], repo: Option<&str>) -> anyhow::Result<String> {
         full_args.push("--repo".to_string());
         full_args.push(r.to_string());
     }
-    let out = run_process(program, full_args).map_err(|e| anyhow::anyhow!("spawn gh: {e}"))?;
+    run_process(program, full_args).map_err(|e| anyhow::anyhow!("spawn gh: {e}"))
+}
+
+fn gh_failure(args: &[&str], out: &std::process::Output) -> anyhow::Error {
+    anyhow::anyhow!(
+        "gh {}: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr).trim()
+    )
+}
+
+pub(crate) fn gh(args: &[&str], repo: Option<&str>) -> anyhow::Result<String> {
+    let out = gh_output(args, repo)?;
     if !out.status.success() {
-        anyhow::bail!(
-            "gh {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        return Err(gh_failure(args, &out));
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
@@ -352,8 +364,8 @@ pub fn pr_resolve_checked(
 
 // ---------------------------------------------------------------- checks ----
 
-/// Every check run on the PR, bucketed by `gh pr checks`.
-/// `bucket` is one of pass | fail | pending | skipping | cancel.
+/// Every check run on the PR, bucketed by `gh pr checks` (pass | fail | pending | skipping | cancel).
+/// A non-zero exit with a JSON array on stdout is data.
 pub fn pr_checks(pr: Option<&str>, repo: Option<&str>) -> anyhow::Result<Value> {
     let mut args: Vec<String> = vec!["pr".into(), "checks".into()];
     if let Some(p) = pr.filter(|s| !s.is_empty()) {
@@ -362,12 +374,13 @@ pub fn pr_checks(pr: Option<&str>, repo: Option<&str>) -> anyhow::Result<Value> 
     args.push("--json".into());
     args.push("name,state,bucket,link,workflow,event,description,completedAt".into());
     let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    // `gh pr checks` exits non-zero when any check failed - that is data, not
-    // an error, so read stdout regardless.
-    let text =
-        gh(&refs, repo).unwrap_or_else(|_| gh_opt(&refs, repo).unwrap_or_else(|| "[]".to_string()));
-    let arr = json_of(&text);
-    let all: Vec<Value> = arr.as_array().cloned().unwrap_or_default();
+    let out = gh_output(&refs, repo)?;
+    let all: Vec<Value> = match serde_json::from_slice(&out.stdout) {
+        Ok(all) => all,
+        Err(_) if String::from_utf8_lossy(&out.stderr).contains(NO_CHECKS_REPORTED) => Vec::new(),
+        Err(error) if out.status.success() => anyhow::bail!("gh pr checks: {error}"),
+        Err(_) => return Err(gh_failure(&refs, &out)),
+    };
     let pick = |bucket: &str| -> Vec<Value> {
         all.iter()
             .filter(|c| c.get("bucket").and_then(|b| b.as_str()) == Some(bucket))
@@ -396,6 +409,29 @@ pub fn pr_checks(pr: Option<&str>, repo: Option<&str>) -> anyhow::Result<Value> 
         "pending": pending,
         "all": all,
     }))
+}
+
+/// [`pr_checks`] polled until no check is pending or one has failed; an error past `timeout`.
+pub fn pr_checks_watch(
+    pr: Option<&str>,
+    repo: Option<&str>,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> anyhow::Result<Value> {
+    let started = Instant::now();
+    loop {
+        let checks = pr_checks(pr, repo)?;
+        let unregistered =
+            checks["conclusion"] == CONCLUSION_NONE && started.elapsed() < NO_CHECKS_GRACE;
+        if checks["conclusion"] != CONCLUSION_PENDING && !unregistered {
+            return Ok(checks);
+        }
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(crate::IntegrationError::upstream(WATCH_TIMEOUT).into());
+        }
+        std::thread::sleep(poll_interval.min(remaining));
+    }
 }
 
 // ----------------------------------------------------------- review threads ----

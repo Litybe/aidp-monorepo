@@ -16,6 +16,7 @@ pub mod known_failures;
 pub mod lock;
 pub mod models;
 pub mod nunit;
+pub mod pr_tests;
 pub mod process;
 pub mod project;
 pub mod ready;
