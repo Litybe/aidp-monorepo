@@ -34,6 +34,7 @@ OUT_DIR = "W:/aidp-cache/unity-lane"
 BASELINE_DIR = "W:/aidp-cache/unity-baseline/PixelHood"
 KNOWN_FAILURES = ".github/unity-known-failures.txt"
 NO_TEST = "no test ran: --filter matches nothing"
+COMPILE_FAILED = "Scripts have compiler errors"
 STACK_MAX = 2000
 LOCK_WAIT = 900
 FILM_ENV = "AIDP_PLAYTEST_FILM"
@@ -58,7 +59,6 @@ def parse_compile_errors(text):
     return out
 
 
-CRASH_RE = re.compile(r"error|exception|crash|fatal", re.I)
 LOG_KINDS = {"shader": re.compile(r"Shader error in "),
              "import": re.compile(r"Failed to import|Asset import failed|Error importing|ImportError", re.I)}
 
@@ -175,9 +175,9 @@ def checkout(project, source, ref):
     return git(project, "rev-parse", "HEAD")
 
 
-def crash_lines(log_text):
+def log_tail(log_text):
     lines = [l.strip()[:200] for l in log_text.splitlines() if l.strip()]
-    return " | ".join(([l for l in lines if CRASH_RE.search(l)] or lines)[-5:])
+    return " | ".join(lines[-8:]) or "aucun journal"
 
 
 def run_unity(cmd, log, deadline):
@@ -209,10 +209,12 @@ def unity_pass(editor, project, out, mode, filt, deadline):
         cmd += ["-quit"]
     text = run_unity(cmd, log, deadline)
     errors = parse_compile_errors(text)
+    if not errors and COMPILE_FAILED in text:  # .asmdef en double, reference absente : aucun `error CS`
+        errors = [{"file": None, "line": None, "message": log_tail(text[:text.index(COMPILE_FAILED)])}]
     if not mode or errors:
         return errors, None
     if not os.path.isfile(xml):
-        raise Infra("Unity arrete sans resultat, voir %s : %s" % (log.replace("\\", "/"), crash_lines(text) or "aucun journal"))
+        raise Infra("Unity arrete sans resultat, voir %s : %s" % (log.replace("\\", "/"), log_tail(text)))
     return errors, parse_nunit(open(xml, encoding="utf-8", errors="replace").read())
 
 
@@ -280,6 +282,8 @@ def baseline(a):
     def go():
         git(project, "fetch", "--quiet", "origin")
         r = verify_locked(a.lane, project, project, ref, MODES[a.tests], None, a.timeout)
+        if r.get("error"):
+            raise Infra(r["error"])  # une reference vide masquerait tout
         failing, flaky = [], []
         for mode, t in r["tests"].items():
             names = [f["name"] for f in t["failures"]]
@@ -331,7 +335,7 @@ def main(argv=None):
     try:
         validate_args(a)
         res = verify(a) if a.cmd == "verify" else baseline(a)
-    except Infra as e:
+    except (Infra, OSError) as e:
         log_call(a, started, 2, {"error": str(e)})
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2

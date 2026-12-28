@@ -59,6 +59,12 @@ class Parts(unittest.TestCase):
             with self.assertRaisesRegex(ul.Infra, "Internal build system error"):
                 ul.unity_pass("Unity.exe", "p", out, "EditMode", None, 0)
 
+    def test_compile_failure_without_cs_code_is_not_infra(self):
+        log = "Assembly with name 'A' already exists (B.asmdef)\n%s.\n" % ul.COMPILE_FAILED
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(ul, "run_unity", return_value=log):
+            errors, _ = ul.unity_pass("Unity.exe", "p", out, "EditMode", None, 0)
+        self.assertIn("already exists", errors[0]["message"])
+
     def test_log_of_the_previous_run_is_never_read(self):
         with tempfile.TemporaryDirectory() as out, mock.patch.object(ul.ub, "start_unity") as start:
             start.return_value.poll.return_value = 0
