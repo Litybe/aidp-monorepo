@@ -4,6 +4,7 @@ use crate::error::UnityError;
 use crate::models::constants::nunit::RESULT_INCONCLUSIVE;
 use crate::models::constants::pr_tests::{MESSAGE_MAX_CHARS, SCENARIO_PATTERN};
 use crate::models::constants::workflow::{CONCLUSION_SUCCESS, STATUS_COMPLETED};
+use crate::models::enums::TestPlatform;
 use crate::models::{
     NunitCase, PlatformReport, PrPlatformReport, PrScenarioResult, PrTestFailure, PrTestsInput,
     PrTestsReport,
@@ -44,8 +45,12 @@ pub fn assemble(input: PrTestsInput) -> Result<PrTestsReport, UnityError> {
     }
     let passed = input.run.as_ref().is_some_and(|run| {
         run.up_to_date && run.status == STATUS_COMPLETED && run.conclusion == CONCLUSION_SUCCESS
-    }) && !platforms.is_empty()
-        && platforms.iter().all(|platform| platform.ok);
+    }) && platforms.iter().all(|platform| platform.ok)
+        && TestPlatform::All.expand().iter().all(|wanted| {
+            platforms
+                .iter()
+                .any(|found| found.platform == wanted.as_str() && found.total > 0)
+        });
     Ok(PrTestsReport {
         pr: input.pr,
         head_sha: input.head_sha,
@@ -53,7 +58,7 @@ pub fn assemble(input: PrTestsInput) -> Result<PrTestsReport, UnityError> {
         passed,
         platforms,
         scenarios,
-        logs_available: input.logs.is_some(),
+        logs_available: input.logs.is_some_and(|logs| !logs.is_empty()),
         test_rounds: input.test_rounds,
     })
 }

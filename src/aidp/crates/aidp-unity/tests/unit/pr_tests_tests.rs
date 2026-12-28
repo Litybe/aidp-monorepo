@@ -70,12 +70,16 @@ fn without_logs_the_names_come_from_the_json_without_message() {
 
 #[test]
 fn passed_needs_an_up_to_date_successful_run_and_every_report_ok() {
-    let green = || input(files(EDIT_JSON, EDIT_JSON));
+    let play_green = EDIT_JSON.replace(EDIT, PLAY);
+    let green = || input(files(EDIT_JSON, &play_green));
     assert!(assemble(green()).unwrap().passed);
     let mut stale = green();
     stale.run.as_mut().unwrap().up_to_date = false;
     assert!(!assemble(stale).unwrap().passed);
     assert!(!assemble(input(BTreeMap::new())).unwrap().passed);
+    let mut one_platform = green();
+    one_platform.reports.remove(PLAY);
+    assert!(!assemble(one_platform).unwrap().passed);
 }
 
 #[test]

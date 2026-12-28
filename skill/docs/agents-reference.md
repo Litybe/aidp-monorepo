@@ -164,8 +164,8 @@ returns at the first failed or cancelled one and fails past the timeout; a PR wi
 `aidp gh pr-tests <pr> [--repo o/n] [--issue N]... [--workflow unity-tests.yml]` gives the CI test verdict
 (exit 0 whatever it is; a failing `gh` is an error): `{pr, head_sha, run, passed, platforms[], scenarios[],
 logs_available, test_rounds}`. `run` is `null` or `{run_id, url, status, conclusion, head_sha, up_to_date}`, the
-newest run of the workflow on the PR branch; `passed` needs it up to date, completed in `success`, and every
-platform report `ok`. `platforms[]` is `{platform, ok, total, passed, skipped, infra_error, failures[], flaky[],
+newest run of the workflow on the PR branch; `passed` needs it up to date, completed in `success`, and both
+platforms `ok` with at least one test. `platforms[]` is `{platform, ok, total, passed, skipped, infra_error, failures[], flaky[],
 known_failures[], inconclusive[]}`, the three failure lists as `{name, message}` (first pass, 2000 characters).
 `scenarios[]` is `{issue, criterion, scenario, result}` (first pass) for the `--issue` numbers only.
 `logs_available: false` (artifact `unity-tests-logs`, kept 7 days): no message, scenario nor inconclusive name.
