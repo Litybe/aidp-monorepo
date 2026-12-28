@@ -106,6 +106,25 @@ pub fn pr_comments(
     parse_comments(&conversation, &reviews, bot_authors)
 }
 
+/// How many conversation comments of the PR have a body starting with `prefix`.
+pub fn count_conversation_comments(
+    slug: &str,
+    number: u64,
+    prefix: &str,
+) -> Result<u64, IntegrationError> {
+    let conversation = fetch(&pr_path(slug, ISSUES_SEGMENT, number, COMMENTS_SEGMENT))?;
+    let found = parse_raw(&conversation)?
+        .into_iter()
+        .filter(|comment| {
+            comment
+                .body
+                .as_deref()
+                .is_some_and(|body| body.starts_with(prefix))
+        })
+        .count();
+    Ok(found as u64)
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/pr_comments_tests.rs"]
 mod tests;

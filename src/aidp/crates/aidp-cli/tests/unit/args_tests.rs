@@ -8,6 +8,22 @@ fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
 }
 
 #[test]
+fn pr_create_takes_exactly_one_of_body_and_body_file() {
+    let create = |extra: &[&str]| {
+        let mut args = vec!["gh", "pr-create", "--title", "t"];
+        args.extend_from_slice(extra);
+        parse(&args).map(|_| ()).map_err(|error| error.kind())
+    };
+    assert_eq!(create(&["--body", "b"]), Ok(()));
+    assert_eq!(create(&["--body-file", "-"]), Ok(()));
+    assert_eq!(create(&[]), Err(ErrorKind::MissingRequiredArgument));
+    assert_eq!(
+        create(&["--body", "b", "--body-file", "-"]),
+        Err(ErrorKind::ArgumentConflict)
+    );
+}
+
+#[test]
 fn overlap_accepts_the_closed_unit_interval() {
     assert_eq!(parse_overlap("0"), Ok(0.0));
     assert_eq!(parse_overlap("0.5"), Ok(0.5));

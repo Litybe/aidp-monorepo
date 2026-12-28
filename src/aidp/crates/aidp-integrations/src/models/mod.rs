@@ -57,6 +57,7 @@ pub mod pr_files_page;
 pub mod pr_mark;
 pub mod pr_policy_inputs;
 pub mod pr_review_summary;
+pub mod pr_tests_fetch;
 pub mod pr_thread_mark;
 pub mod pr_view_fields;
 pub mod publish_context;

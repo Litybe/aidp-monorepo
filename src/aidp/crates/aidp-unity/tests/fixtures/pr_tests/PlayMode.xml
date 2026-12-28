@@ -1,0 +1,11 @@
+<test-run id="2">
+<test-case id="2898" fullname="Game.Playtest.Tests.ScenarioPlayModeTests.RunScenario(&quot;Assets/Tests/Playtest/Scenarios/issue-227-ca4.json&quot;)" result="Passed"></test-case>
+<test-case id="2899" fullname="Game.Playtest.Tests.ScenarioPlayModeTests.RunScenario(&quot;Assets/Tests/Playtest/Scenarios/issue-22-ca2-wall.json&quot;)" result="Passed"></test-case>
+<test-case id="3213" fullname="Game.Playtest.Tests.ScenarioPlayModeTests.RunScenario(&quot;Assets/Tests/Playtest/Scenarios/issue-677-ca1.json&quot;)" result="Failed">
+<failure>
+<message><![CDATA[  scenario issue-677-ca1:
+step 3 failed]]></message>
+<stack-trace><![CDATA[at Game.Playtest]]></stack-trace>
+</failure>
+</test-case>
+</test-run>

@@ -64,6 +64,66 @@ fn pr_create_passes_body_file_not_body_arg() {
     );
 }
 
+const CHECKS_PENDING: &str = r#"[{"name":"build","bucket":"pending"}]"#;
+const CHECKS_FAILED: &str =
+    r#"[{"name":"build","bucket":"fail"},{"name":"test","bucket":"pending"}]"#;
+const GH_FAILURE_EXIT: i32 = 1;
+const AUTH_FAILURE: &str = "HTTP 401: Bad credentials";
+const NO_CHECKS: &str = "no checks reported on the 'feat/x' branch";
+
+/// Answers every call with the same exit code, stdout and stderr.
+struct FixedGh(i32, &'static str, &'static str);
+
+impl ProcessRunner for FixedGh {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        ScriptedProcessRunner::new()
+            .with_output(ScriptedOutput {
+                status_code: self.0,
+                stdout: self.1.as_bytes().to_vec(),
+                stderr: self.2.as_bytes().to_vec(),
+            })
+            .output(spec)
+    }
+
+    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::Error::other("spawn is not scripted"))
+    }
+}
+
+fn checks_from(runner: FixedGh) -> anyhow::Result<Value> {
+    with_runner(Arc::new(runner), || pr_checks(None, None))
+}
+
+#[test]
+fn pr_checks_reads_json_of_a_failing_exit() {
+    let checks = checks_from(FixedGh(GH_FAILURE_EXIT, CHECKS_FAILED, "")).unwrap();
+    assert_eq!(checks["conclusion"], "failure");
+}
+
+#[test]
+fn pr_checks_reports_a_gh_failure() {
+    let error = checks_from(FixedGh(GH_FAILURE_EXIT, "", AUTH_FAILURE)).unwrap_err();
+    assert!(error.to_string().contains(AUTH_FAILURE), "{error}");
+}
+
+#[test]
+fn pr_checks_without_any_check_is_empty() {
+    let checks = checks_from(FixedGh(GH_FAILURE_EXIT, "", NO_CHECKS)).unwrap();
+    assert_eq!(checks["total"], 0);
+}
+
+#[test]
+fn watch_stops_at_the_first_failure_and_times_out_while_pending() {
+    let watch = |stdout| {
+        with_runner(Arc::new(FixedGh(GH_FAILURE_EXIT, stdout, "")), || {
+            pr_checks_watch(None, None, Duration::ZERO, Duration::ZERO)
+        })
+    };
+    assert_eq!(watch(CHECKS_FAILED).unwrap()["conclusion"], "failure");
+    let error = watch(CHECKS_PENDING).unwrap_err();
+    assert!(error.to_string().contains(WATCH_TIMEOUT), "{error}");
+}
+
 /// `programs.gh` wins over the `gh` found on `PATH`.
 #[test]
 fn gh_resolves_to_the_configured_program() {
