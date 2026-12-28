@@ -23,7 +23,7 @@ utilisé en batchmode, sans éditeur ouvert. `implement`, `repro` et `fix` en mo
 push**, plus jamais en mode différé :
 
 ```
-python D:/AIDP/skill/scripts/unity_lane.py verify --lane dev|bug --source <checkout ou worktree> [--ref <branche|sha>] [--tests none|EditMode|PlayMode|all] [--filter "Nom.Complet;Autre.Nom"] [--timeout 1800]
+python D:/AIDP/skill/scripts/unity_lane.py verify --lane dev|bug --source <checkout ou worktree> [--ref <branche|sha>] [--tests none|EditMode|PlayMode|all] [--filter "Nom.Complet;Autre.Nom"] [--timeout 1800] [--working-tree]
 python D:/AIDP/skill/scripts/unity_lane.py baseline --lane dev [--ref origin/main] [--tests EditMode|PlayMode|all]
 ```
 
@@ -31,9 +31,12 @@ python D:/AIDP/skill/scripts/unity_lane.py baseline --lane dev [--ref origin/mai
 `clean -fd`, sans toucher `Library`), compile, lance les tests (défaut `EditMode`) et affiche un JSON :
 `{ok, lane, project, ref, sha, compile:{ok, errors:[{file,line,message}]}, tests:{EditMode:{total, passed, failed,
 skipped, failures:[{name,message,stack}]}}, seconds, log}`. Code 0 ok, 1 compilation ou test KO, 2 infrastructure
-(verrou, Unity ou projet absent) : le 2 n'est pas un échec du code, rapporte-le tel quel. Corrige jusqu'à `ok: true`.
+(verrou, Unity ou projet absent, Unity arrêté sans résultat) : le 2 n'est pas un échec du code, rapporte-le tel quel.
+Un filtre qui ne retient aucun test sort en 1 avec `error`. `--working-tree` teste les fichiers non commités de `--source`
+sans toucher à sa branche : pour essayer un correctif ou jouer un test sans lui, jamais comme preuve finale. Corrige jusqu'à `ok: true`.
 `baseline` (lance par l'orchestrateur) écrit `W:/aidp-cache/unity-baseline/PixelHood/latest.json` : `failing` (rouges
-deux fois sur main) et `flaky`. `verify` marque ces échecs `known_on_base: true`, les exclut de `ok` et du code de sortie, et donne `new_failed` par mode : seuls les nouveaux échecs sont à corriger.
+deux fois sur main) et `flaky`, pour information. `verify` lit les échecs connus dans `.github/unity-known-failures.txt` du
+commit testé, comme la CI : il les marque `known_on_base: true`, les exclut de `ok` et du code de sortie, et donne `new_failed` par mode : seuls les nouveaux échecs sont à corriger.
 
 Le pont de l'éditeur ouvert (sections suivantes) ne sert plus qu'à la lane test.
 
