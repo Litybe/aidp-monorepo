@@ -2,12 +2,15 @@
 """Verification Unity en batchmode sur un projet permanent par lane (dev, bug).
 
     unity_lane.py verify --lane dev|bug --source <checkout> [--ref R] [--tests none|EditMode|PlayMode|all] [--filter "A;B"] [--timeout 1800] [--film]
+                         [--working-tree]
     unity_lane.py baseline --lane dev|bug [--ref origin/main]
     unity_lane.py editor-log --path <projectRoot>/Logs/Editor.log [--max 20]   # erreurs compile/shader/import en JSON plafonne
 
+--working-tree : teste les fichiers non commites de --source (nouveaux compris) sans toucher a sa branche ni a son index.
 --film (PlayMode) : filme chaque scenario joue ; `films` donne une planche de 6 images et un GIF par scenario.
 
-Un JSON sur stdout. Code 0 ok, 1 pas ok, 2 erreur d'infrastructure (verrou, Unity ou projet absent, git).
+Un JSON sur stdout. Code 0 ok, 1 pas ok (aucun test joue compris), 2 erreur d'infrastructure (verrou, Unity ou projet
+absent, Unity arrete sans resultat, git). Echecs connus : .github/unity-known-failures.txt du commit teste, comme la CI.
 Lane dev/bug : AIDP_UNITY_LANE_DEV / AIDP_UNITY_LANE_BUG. Jamais le projet de la lane test. Library et paquets ignores
 restent (git clean sans -x). Logs et XML : W:/aidp-cache/unity-lane/<lane>/. Lanes : worktrees uwt du depot W:/PixelHood.
 """
@@ -15,8 +18,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 
@@ -27,6 +32,8 @@ LANES = {"dev": ("AIDP_UNITY_LANE_DEV", "W:/wt/PixelHood/lane-dev"),
          "bug": ("AIDP_UNITY_LANE_BUG", "W:/wt/PixelHood/lane-bug")}
 OUT_DIR = "W:/aidp-cache/unity-lane"
 BASELINE_DIR = "W:/aidp-cache/unity-baseline/PixelHood"
+KNOWN_FAILURES = ".github/unity-known-failures.txt"
+NO_TEST = "no test ran: --filter matches nothing"
 STACK_MAX = 2000
 LOCK_WAIT = 900
 FILM_ENV = "AIDP_PLAYTEST_FILM"
@@ -51,6 +58,7 @@ def parse_compile_errors(text):
     return out
 
 
+CRASH_RE = re.compile(r"error|exception|crash|fatal", re.I)
 LOG_KINDS = {"shader": re.compile(r"Shader error in "),
              "import": re.compile(r"Failed to import|Asset import failed|Error importing|ImportError", re.I)}
 
@@ -89,26 +97,29 @@ def parse_nunit(xml_text):
 
 
 def build_result(lane, project, ref, sha, errors, tests, seconds, log):
-    ok = not errors and all(t["failed"] == 0 and not t.get("error") for t in tests.values())
-    return {"ok": ok, "lane": lane, "project": project, "ref": ref, "sha": sha,
-            "compile": {"ok": not errors, "errors": errors}, "tests": tests, "seconds": seconds, "log": log}
+    # un filtre peut ne viser qu'un des deux modes : seul un total nul sur tous les modes est une erreur
+    empty = not errors and bool(tests) and not any(t["total"] for t in tests.values())
+    ok = not errors and not empty and all(t["failed"] == 0 for t in tests.values())
+    res = {"ok": ok, "lane": lane, "project": project, "ref": ref, "sha": sha,
+           "compile": {"ok": not errors, "errors": errors}, "tests": tests, "seconds": seconds, "log": log}
+    return dict(res, error=NO_TEST) if empty else res
 
 
 def apply_baseline(res, known):
-    """Les echecs deja presents sur main (reference) ne comptent pas dans `ok` : known_on_base, new_failed."""
+    """Les echecs connus du depot ne comptent pas dans `ok` : known_on_base, new_failed."""
     for t in res["tests"].values():
         for f in t.get("failures", []):
             f["known_on_base"] = f["name"] in known
         t["new_failed"] = sum(1 for f in t.get("failures", []) if not f["known_on_base"])
-    res["ok"] = res["compile"]["ok"] and all(t["new_failed"] == 0 and not t.get("error") for t in res["tests"].values())
+    res["ok"] = res["compile"]["ok"] and not res.get("error") and all(t["new_failed"] == 0 for t in res["tests"].values())
     return res
 
 
-def load_known():
+def load_known(project):
     try:
-        b = json.load(open(os.path.join(BASELINE_DIR, "latest.json")))
-        return set(b.get("failing", [])) | set(b.get("flaky", []))
-    except (OSError, ValueError):
+        with open(os.path.join(project, KNOWN_FAILURES), encoding="utf-8-sig") as f:
+            return {l.strip() for l in f if l.strip() and not l.lstrip().startswith("#")}
+    except FileNotFoundError:
         return set()
 
 
@@ -138,11 +149,21 @@ def unity_running(project):
         return True
 
 
-def git(project, *args):
-    r = subprocess.run(["git", "-C", project] + list(args), capture_output=True, text=True)
+def git(project, *args, env=None):
+    r = subprocess.run(["git", "-C", project] + list(args), capture_output=True, text=True, env=env)
     if r.returncode:
         raise Infra("git %s: %s" % (" ".join(args[:2]), (r.stderr or r.stdout).strip()[:300]))
     return r.stdout.strip()
+
+
+def snapshot(source):
+    """Commit sans reference des fichiers de `source` tels quels ; copie de l'index, donc branche et index intacts."""
+    with tempfile.TemporaryDirectory() as tmp:
+        index = os.path.join(tmp, "index")
+        shutil.copy2(os.path.join(source, git(source, "rev-parse", "--git-path", "index")), index)
+        env = dict(os.environ, GIT_INDEX_FILE=index)
+        git(source, "add", "-A", env=env)
+        return git(source, "commit-tree", git(source, "write-tree", env=env), "-p", "HEAD", "-m", "unity_lane: working tree")
 
 
 def checkout(project, source, ref):
@@ -152,6 +173,11 @@ def checkout(project, source, ref):
     git(project, "clean", "-fd", "--quiet")  # pas -x : Library et paquets ignores restent
     git(project, "checkout", "--quiet", "--detach", "FETCH_HEAD")
     return git(project, "rev-parse", "HEAD")
+
+
+def crash_lines(log_text):
+    lines = [l.strip()[:200] for l in log_text.splitlines() if l.strip()]
+    return " | ".join(([l for l in lines if CRASH_RE.search(l)] or lines)[-5:])
 
 
 def run_unity(cmd, log, deadline):
@@ -169,8 +195,9 @@ def unity_pass(editor, project, out, mode, filt, deadline):
     """mode None = compilation seule. -> (erreurs de compilation, resultat NUnit ou None)."""
     tag = mode or "compile"
     log, xml = os.path.join(out, tag + ".log"), os.path.join(out, tag + ".xml")
-    if os.path.isfile(xml):
-        os.remove(xml)
+    for old in (log, xml):  # un Unity qui n'ecrit rien ferait lire ceux du run precedent
+        if os.path.isfile(old):
+            os.remove(old)
     # PlayMode garde le rendu : avec -nographics les Animator ne jouent pas et les tests de scene ne finissent pas
     # le serveur du compilateur Burst occupe 1 Go et les tests s'en passent
     cmd = [editor, "-batchmode", "--burst-disable-compilation"] + ([] if mode == "PlayMode" else ["-nographics"]) + ["-projectPath", project, "-logFile", log]
@@ -180,11 +207,12 @@ def unity_pass(editor, project, out, mode, filt, deadline):
             cmd += ["-testFilter", filt]
     else:
         cmd += ["-quit"]
-    errors = parse_compile_errors(run_unity(cmd, log, deadline))
+    text = run_unity(cmd, log, deadline)
+    errors = parse_compile_errors(text)
     if not mode or errors:
         return errors, None
     if not os.path.isfile(xml):
-        return errors, {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "failures": [], "error": "no result xml, see log"}
+        raise Infra("Unity arrete sans resultat, voir %s : %s" % (log.replace("\\", "/"), crash_lines(text) or "aucun journal"))
     return errors, parse_nunit(open(xml, encoding="utf-8", errors="replace").read())
 
 
@@ -199,6 +227,7 @@ def verify_locked(lane, project, source, ref, modes, filt, timeout):
     if unity_running(project):
         raise Infra("Unity deja ouvert sur " + project)
     sha = checkout(project, source, ref)
+    known = load_known(project)
     errors, tests = [], {}
     for mode in modes or [None]:
         errs, res = unity_pass(editor, project, out, mode, filt, deadline)
@@ -207,7 +236,8 @@ def verify_locked(lane, project, source, ref, modes, filt, timeout):
             tests[mode] = res
         if errs:
             break
-    return build_result(lane, project, ref, sha, errors, tests, round(time.time() - start), out.replace("\\", "/") + "/<compile|EditMode|PlayMode>.log")
+    res = build_result(lane, project, ref, sha, errors, tests, round(time.time() - start), out.replace("\\", "/") + "/<compile|EditMode|PlayMode>.log")
+    return apply_baseline(res, known)
 
 
 LOCK_WAITED = [0.0]
@@ -227,7 +257,8 @@ def with_lock(fn):
 
 def verify(a):
     project = lane_project(a.lane)
-    ref = a.ref or git(a.source, "rev-parse", "HEAD")
+    # sha complet : `git fetch` refuse un sha court
+    ref = snapshot(a.source) if a.working_tree else git(a.source, "rev-parse", "--verify", (a.ref or "HEAD") + "^{commit}")
 
     def go():
         if not a.film:
@@ -239,7 +270,7 @@ def verify(a):
         res["films"] = film.collect(project, os.path.join(OUT_DIR, a.lane, "film"))
         return res
 
-    return apply_baseline(with_lock(go), load_known())
+    return dict(with_lock(go), working_tree=a.working_tree)
 
 
 def baseline(a):
@@ -278,13 +309,15 @@ def main(argv=None):
     for name in ("verify", "baseline"):
         p = sub.add_parser(name)
         p.add_argument("--lane", required=True, choices=sorted(LANES))
-        p.add_argument("--ref")
+        commit = p.add_mutually_exclusive_group()
+        commit.add_argument("--ref")
         p.add_argument("--timeout", type=int, default=ub.DEFAULT_TIMEOUT)
         p.add_argument("--tests", choices=sorted(MODES), default="EditMode")
         if name == "verify":
             p.add_argument("--source", required=True)
             p.add_argument("--filter")
             p.add_argument("--film", action="store_true")
+            commit.add_argument("--working-tree", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "editor-log":
         try:
