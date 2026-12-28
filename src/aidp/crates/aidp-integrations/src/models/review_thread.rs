@@ -5,6 +5,7 @@ use serde::Serialize;
 
 /// A pull request review thread: the first-comment fields plus the full conversation.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReviewThread {
     pub thread_id: Option<String>,
     pub reply_to_id: Option<String>,
@@ -22,6 +23,7 @@ pub struct ReviewThread {
         rename = "commentsTruncated",
         skip_serializing_if = "std::ops::Not::not"
     )]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub comments_truncated: bool,
     #[serde(rename = "lastBy")]
     pub last_by: LastBy,

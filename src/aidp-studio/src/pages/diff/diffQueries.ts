@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiGet, apiSend } from '../../api/http'
+import type { PrDetail } from '../../api/generated/PrDetail'
 import type { StructuredDiff } from '../../api/generated/StructuredDiff'
-import type { DiffScope, PrDetailSummary } from './diffModel'
+import type { DiffScope } from './diffModel'
 
 const NO_RETRY = { retry: false } as const
 
@@ -29,7 +30,7 @@ export function usePrThreads(repo: string | undefined, number: number | undefine
   const enabled = Boolean(repo && number)
   return useQuery({
     queryKey: diffKeys.detail(repo ?? '', number ?? 0),
-    queryFn: ({ signal }) => apiGet<PrDetailSummary>(`/prs/detail?repo=${encodeURIComponent(repo ?? '')}&number=${number ?? 0}`, signal),
+    queryFn: ({ signal }) => apiGet<PrDetail>(`/prs/detail?repo=${encodeURIComponent(repo ?? '')}&number=${number ?? 0}`, signal),
     enabled,
     ...NO_RETRY,
   })

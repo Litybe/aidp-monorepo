@@ -1,6 +1,7 @@
 import type { DiffAlert } from '../../api/generated/DiffAlert'
 import type { DiffFile } from '../../api/generated/DiffFile'
 import type { DiffLine } from '../../api/generated/DiffLine'
+import type { ReviewThread } from '../../api/generated/ReviewThread'
 
 export interface DiffTarget {
   repo?: string | undefined
@@ -8,30 +9,6 @@ export interface DiffTarget {
   sessionId?: string | undefined
   key?: string | undefined
   file?: string | undefined
-}
-
-export interface PrThreadComment {
-  id: string
-  databaseId?: number | null
-  author: string
-  body: string
-  createdAt: string
-  url?: string | null
-}
-
-export interface PrThread {
-  id: string
-  isResolved: boolean
-  isOutdated: boolean
-  path: string
-  line: number | null
-  startLine?: number | null
-  comments: PrThreadComment[]
-}
-
-export interface PrDetailSummary {
-  body?: string
-  reviewThreads?: PrThread[]
 }
 
 export interface FileGroup {
@@ -124,6 +101,13 @@ export function commentTargetOfLine(line: DiffLine): InlineCommentTarget | null 
   if (line.kind === 'del' && line.oldLine !== null) return { line: line.oldLine, side: 'LEFT' }
   if ((line.kind === 'add' || line.kind === 'context') && line.newLine !== null) return { line: line.newLine, side: 'RIGHT' }
   return null
+}
+
+/** A thread's line number counts in the old file when its hunk ends on a deletion, in the new file otherwise. */
+export function isThreadOnLine(thread: ReviewThread, line: DiffLine): boolean {
+  if (thread.line === null) return false
+  const onDeletion = thread.comments[0]?.diff_hunk?.split('\n').findLast((row) => row !== '' && !row.startsWith('\\'))?.startsWith('-') ?? false
+  return onDeletion ? line.kind === 'del' && line.oldLine === thread.line : line.newLine === thread.line
 }
 
 /** Pairs consecutive deletions and additions into side-by-side rows for split view. */

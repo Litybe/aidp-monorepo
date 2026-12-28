@@ -1,4 +1,6 @@
 import { Button } from '../../components/ui/Button'
+import { AuthImage } from '../../components/AuthImage'
+import { githubFileSrc } from '../../lib/githubAsset'
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { useCopy } from '../../lib/clipboard'
 import { IS_DESK } from '../../api/base'
@@ -162,7 +164,7 @@ function LocalFile({ path, label }: { path: string; label: ReactNode }) {
 }
 
 /** An http(s) image: a lazy thumbnail that opens full screen; a blocked or broken one falls back to a discreet link. */
-function RemoteImage({ alt, src }: { alt: string; src: string }) {
+export function RemoteImage({ alt, src }: { alt: string; src: string }) {
   const [state, setState] = useState<'ok' | 'failed' | 'open'>('ok')
   if (state === 'failed') {
     return (
@@ -179,7 +181,11 @@ function RemoteImage({ alt, src }: { alt: string; src: string }) {
     a.rel = 'noreferrer noopener'
     a.click()
   }
-  const image = (className: string) => <img src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" className={className} onError={() => setState('failed')} />
+  const proxied = githubFileSrc(src)
+  const image = (className: string) => {
+    const props = { alt, loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer', className, onError: () => setState('failed') } as const
+    return proxied ? <AuthImage src={proxied} {...props} /> : <img src={src} {...props} />
+  }
   return (
     <>
       <Button variant="bare" title={alt || src} className="my-1 block max-w-full rounded-sm border border-line bg-card p-0.5" onClick={() => setState('open')}>

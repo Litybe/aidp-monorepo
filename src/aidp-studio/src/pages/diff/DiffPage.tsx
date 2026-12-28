@@ -7,13 +7,14 @@ import { useApiAction } from '../../api/actions'
 import { useTicketPr } from '../../api/f1queries'
 import type { DiffFile } from '../../api/generated/DiffFile'
 import type { DiffLine } from '../../api/generated/DiffLine'
+import type { ReviewThread } from '../../api/generated/ReviewThread'
 import { FeedbackLine } from '../../components/ActionControls'
 import { BUTTON } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { isEditable } from '../../lib/shortcuts'
-import { alertsByPath, ALERT_LABELS, baseName, buildFileTree, commentTargetOfLine, groupFilesByDir, parseDiffSearch, prRepoFromUrl, toSplitRows, type DiffScope, type InlineCommentTarget, type PrThread } from './diffModel'
+import { alertsByPath, ALERT_LABELS, baseName, buildFileTree, commentTargetOfLine, groupFilesByDir, isThreadOnLine, parseDiffSearch, prRepoFromUrl, toSplitRows, type DiffScope, type InlineCommentTarget } from './diffModel'
 import { diffKeys, usePrThreads, useStructuredDiff } from './diffQueries'
 import { DiffCaptures } from './DiffCaptures'
 import { CommitForm, FileRowActions, FileTree, ListModeSwitch, ScopeSwitch, type ListMode } from './SessionReviewControls'
@@ -41,7 +42,7 @@ const MARK_CHAR: Record<DiffLine['kind'], string> = {
   note: '',
 }
 
-function ThreadCard({ thread }: { thread: PrThread }) {
+function ThreadCard({ thread }: { thread: ReviewThread }) {
   const first = thread.comments[0]
   const rest = thread.comments.slice(1)
   if (!first) return null
@@ -51,7 +52,7 @@ function ThreadCard({ thread }: { thread: PrThread }) {
         <span className="font-semibold text-ink">{first.author}</span>
         {thread.line ? <span className="text-ink-faint">ligne {thread.line}</span> : null}
         <span className="ml-auto">
-          <Pill tone={thread.isResolved ? 'ok' : 'warn'}>{thread.isResolved ? 'Résolu' : 'Ouvert'}</Pill>
+          <Pill tone={thread.is_resolved ? 'ok' : 'warn'}>{thread.is_resolved ? 'Résolu' : 'Ouvert'}</Pill>
         </span>
       </div>
       <div className="space-y-2 px-2.5 py-2 text-ink-soft">
@@ -146,7 +147,7 @@ function UnifiedHunks({
   composer,
 }: {
   file: DiffFile
-  threads: readonly PrThread[]
+  threads: readonly ReviewThread[]
   selectedTarget: InlineCommentTarget | null
   onSelectLine: (target: InlineCommentTarget) => void
   composer: (target: InlineCommentTarget) => React.ReactNode
@@ -162,7 +163,7 @@ function UnifiedHunks({
             const target = commentTargetOfLine(line)
             const isSelected =
               selectedTarget !== null && target !== null && selectedTarget.line === target.line && selectedTarget.side === target.side
-            const lineThreads = threads.filter((t) => t.line !== null && (t.line === line.newLine || t.line === line.oldLine))
+            const lineThreads = threads.filter((t) => isThreadOnLine(t, line))
             return (
               <Fragment key={lIdx}>
                 <div
@@ -191,7 +192,7 @@ function UnifiedHunks({
                   <span className="min-w-0 overflow-x-auto px-1.5 text-ink">{line.text === '' ? ' ' : line.text}</span>
                 </div>
                 {lineThreads.map((t) => (
-                  <ThreadCard key={t.id} thread={t} />
+                  <ThreadCard key={t.thread_id ?? t.reply_to_id} thread={t} />
                 ))}
                 {isSelected && target ? composer(target) : null}
               </Fragment>
@@ -211,7 +212,7 @@ function SplitHunks({
   composer,
 }: {
   file: DiffFile
-  threads: readonly PrThread[]
+  threads: readonly ReviewThread[]
   selectedTarget: InlineCommentTarget | null
   onSelectLine: (target: InlineCommentTarget) => void
   composer: (target: InlineCommentTarget) => React.ReactNode
@@ -231,9 +232,7 @@ function SplitHunks({
               const rightSelected =
                 selectedTarget !== null && rightTarget !== null && selectedTarget.line === rightTarget.line && selectedTarget.side === rightTarget.side
               const composerTarget = leftSelected ? leftTarget : rightSelected ? rightTarget : null
-              const rowThreads = threads.filter(
-                (t) => t.line !== null && (t.line === row.left?.oldLine || t.line === row.right?.newLine || t.line === row.right?.oldLine),
-              )
+              const rowThreads = threads.filter((t) => [row.left, row.right].some((line) => line && isThreadOnLine(t, line)))
               return (
                 <Fragment key={rIdx}>
                   <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x divide-line whitespace-pre">
@@ -295,7 +294,7 @@ function SplitHunks({
                     </div>
                   </div>
                   {rowThreads.map((t) => (
-                    <ThreadCard key={t.id} thread={t} />
+                    <ThreadCard key={t.thread_id ?? t.reply_to_id} thread={t} />
                   ))}
                   {composerTarget ? composer(composerTarget) : null}
                 </Fragment>
@@ -346,9 +345,9 @@ export default function DiffPage() {
   const rowActions = (path: string) => (reviewActions && sessionId ? <FileRowActions sessionId={sessionId} path={path} onDone={refreshSession} /> : null)
   const alertMap = useMemo(() => alertsByPath(diffQuery.data?.alerts), [diffQuery.data])
   const viewedCount = useMemo(() => files.filter((f) => f.viewed).length, [files])
-  const openThreads = useMemo(() => (detailQuery.data?.reviewThreads ?? []).filter((t) => !t.isResolved), [detailQuery.data])
+  const openThreads = useMemo(() => (detailQuery.data?.threads ?? []).filter((t) => !t.is_resolved), [detailQuery.data])
   const activeThreads = useMemo(
-    () => (activeFile ? (detailQuery.data?.reviewThreads ?? []).filter((t) => t.path === activeFile.path) : []),
+    () => (activeFile ? (detailQuery.data?.threads ?? []).filter((t) => t.path === activeFile.path) : []),
     [detailQuery.data, activeFile],
   )
 

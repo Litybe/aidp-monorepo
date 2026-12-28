@@ -62,11 +62,30 @@ const art = {
   'GET /runs/run-c/files/test/playtest.json': { text: JSON.stringify({ scenarios: [{ id: 'issue-9-ca3', criterion: 'CA-3', result: 'pass', asserts: ['ppu = 16'] }] }) },
 }
 
+const BLOB = 'https://github.com/Litybe/PixelHood/blob/playtest-media/pr-7'
+const DETAIL = {
+  body: {
+    status: {
+      head: { ref: 'feat/GH-9', sha: SHA },
+      gate: { ok: false, reason: 'the CI checks failed', items: [{ id: 'open', ok: true }, { id: 'checks', ok: false, reason: 'the CI checks failed' }] },
+      degraded: ['rules'],
+      checks: { verdict: 'failed', runs: [{ name: 'Unity .meta', status: 'COMPLETED', conclusion: 'FAILURE', url: 'https://github.com/Litybe/PixelHood/actions/runs/1' }] },
+    },
+    description: `## Ce qui change\nLe cadre.\n\n## Images\nLe tag :\n![a](${BLOB}/issue-9-ca2.gif?raw=true)\nUn autre ticket :\n![b](${BLOB}/issue-3-ca1.gif?raw=true)\n## Exemple\n\`\`\`\n![dans le code](https://example.com/x.png)\n\`\`\`\n`,
+    commits: [{ sha: SHA, authoredDate: '2026-12-02T00:00:00Z' }],
+    comments: [
+      { author: 'x', createdAt: '2026-12-01T00:00:00Z', points: [{ body: '<!-- unity-test round=1 -->' }, { body: '## Test Unity : passed' }] },
+      { author: 'x', createdAt: '2026-12-03T00:00:00Z', points: [{ body: '<!-- aidp:merge-review head=0000000fff -->' }, { body: '## Revue de merge : done' }] },
+    ],
+    reviews: [{ author: 'x', state: 'DISMISSED', commitSha: SHA, submittedAt: '2026-12-04T00:00:00Z', points: [{ body: '<!-- aidp:merge-review -->\n## Revue annulée' }] }],
+  },
+}
+
 const render9 = () => renderPage(IssuePage, { pattern: '/issue/$key', url: '/issue/GH-9' })
 
 describe('merge overview', () => {
   it('shows the criteria with their result and tests, then the final image and the files of the PR', async () => {
-    mockApi(art)
+    mockApi({ ...art, 'GET /prs/detail?repo=Litybe%2FPixelHood&number=7': DETAIL })
     render9()
     const overview = await screen.findByTestId('merge-overview')
     expect(screen.getByRole('button', { name: 'Approuver' })).toBeInTheDocument()
@@ -90,8 +109,22 @@ describe('merge overview', () => {
     expect(tests).toHaveTextContent('réussi')
     expect(row('CA-4')).toHaveTextContent('non vérifié')
     expect(row('CA-4')).not.toHaveTextContent('réussi')
-    expect(within(overview).getAllByRole('heading', { level: 2 }).map((title) => title.firstChild?.textContent)).toEqual([
+    const proxied = (name: string) => `/api/github/asset?url=${encodeURIComponent(`https://raw.githubusercontent.com/Litybe/PixelHood/playtest-media/pr-7/${name}`)}`
+    expect(await within(row('CA-2')).findByRole('img', { name: 'Le tag' })).toHaveAttribute('src', proxied('issue-9-ca2.gif'))
+    expect(within(overview).getByRole('img', { name: 'Un autre ticket' })).toHaveAttribute('src', proxied('issue-3-ca1.gif'))
+    expect(within(overview).getByRole('list', { name: 'Résultats de la CI' })).toHaveTextContent('Unity .metafailure')
+    expect(within(overview).getByRole('list', { name: 'Conditions de merge' })).toHaveTextContent('the CI checks failed')
+    expect(within(overview).getByText('Test Unity : passed', { selector: 'summary span' }).closest('summary')).toHaveTextContent('publié avant le dernier commit')
+    expect(within(overview).getByText('Revue de merge : done', { selector: 'summary span' }).closest('summary')).toHaveTextContent('porte sur 0000000')
+    expect(within(overview).getByRole('alert')).toHaveTextContent('les règles de merge')
+    expect(within(overview).queryByText('Revue annulée')).toBeNull()
+    expect(within(overview).queryByRole('img', { name: 'dans le code' })).toBeNull()
+    const titles = within(overview).getAllByRole('heading', { level: 2 }).map((title) => title.firstChild?.textContent)
+    expect(titles.filter((title) => ['Verdict', "Critères d'acceptation", 'Autres images de la PR', 'Description de la PR', 'Résultat final', 'Fichiers modifiés'].includes(title ?? ''))).toEqual([
+      'Verdict',
       "Critères d'acceptation",
+      'Autres images de la PR',
+      'Description de la PR',
       'Résultat final',
       'Fichiers modifiés',
     ])
@@ -133,6 +166,7 @@ describe('merge overview', () => {
     render9()
     expect(await screen.findByRole('button', { name: 'Approuver' })).toBeInTheDocument()
     expect(screen.queryByTestId('merge-overview')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Résumé' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Artefacts' })).toBeInTheDocument()
   })
 

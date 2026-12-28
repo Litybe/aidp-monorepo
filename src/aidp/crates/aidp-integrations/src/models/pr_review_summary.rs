@@ -4,6 +4,7 @@ use serde::Serialize;
 
 /// One submitted review: its state, the commit it was made on and its body split into points.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrReviewSummary {
     pub id: Option<u64>,

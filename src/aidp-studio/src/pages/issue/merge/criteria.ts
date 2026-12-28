@@ -67,6 +67,9 @@ const SECTION_HEADING = /^#{1,6}\s*crit[èe]res?\s+d['’]acceptation/i
 const ANY_HEADING = /^#{1,6}\s/
 const ITEM = /^\s*[-*+]\s*\[[ xX]\]\s*\*{0,2}([A-Za-z]{1,6}[\s-]?\d+)\*{0,2}\s*(?:[—–:-]+\s*)?(.*)$/
 
+/** The Gherkin form: the criterion is a bold title, `**CA-1 — label**`, followed by its steps. */
+const TITLE = /^\s*\*\*([A-Za-z]{1,6}[\s-]?\d+)\s*[—–:-]+\s*(.*?)\*\*\s*$/
+
 function plain(text: string): string {
   return text.replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ').trim()
 }
@@ -84,7 +87,7 @@ export function parseCriteria(body: string): Criterion[] {
   const seen = new Set<string>()
   const out: Criterion[] = []
   for (const line of scope) {
-    const match = ITEM.exec(line)
+    const match = ITEM.exec(line) ?? TITLE.exec(line)
     if (!match) continue
     const id = normalizeId(match[1] ?? '')
     if (seen.has(id)) continue

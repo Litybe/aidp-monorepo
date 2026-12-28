@@ -237,20 +237,19 @@ describe('IssuePage', () => {
 describe('ticket tabs', () => {
   const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
 
-  it('lists the tabs, opens Résumé by default and keeps the gate above them', async () => {
+  it('lists the tabs, opens PR by default when the ticket waits for the merge and keeps the gate above them', async () => {
     mockApi(ROUTES)
     render12('')
     expect(await screen.findByRole('group', { name: 'Validation requise' })).toBeInTheDocument()
-    expect(tabNames().map((name) => name?.replace(/\(.*\)/, ''))).toEqual(['Résumé', 'Déroulé', 'Activité', 'Artefacts', 'Preuves', 'Hypothèses', 'Journal', 'Coûts'])
-    expect(screen.getByRole('tab', { name: 'Résumé' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('combobox', { name: 'Forcer #12 vers' })).toBeInTheDocument()
+    expect(tabNames().map((name) => name?.replace(/\(.*\)/, ''))).toEqual(['Résumé', 'PR', 'Déroulé', 'Activité', 'Artefacts', 'Preuves', 'Hypothèses', 'Journal', 'Coûts'])
+    expect(screen.getByRole('tab', { name: 'PR' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: /Déroulé/ })).toHaveAccessibleName(/Étape bloquée ou en attente de décision/)
   })
 
   it('moves with the arrow keys and writes the tab in the URL', async () => {
     mockApi(ROUTES)
     render12('')
-    const first = await screen.findByRole('tab', { name: 'Résumé' })
+    const first = await screen.findByRole('tab', { name: 'PR' })
     first.focus()
     fireEvent.keyDown(first, { key: 'ArrowRight' })
     await waitFor(() => expect(screen.getByRole('tab', { name: /Déroulé/ })).toHaveAttribute('aria-selected', 'true'))
