@@ -217,7 +217,10 @@ impl AgentProvider for HermesProvider {
         hermes_program(&self.program, self.entry.program.is_some())
     }
 
-    fn quota(&self) -> Option<aidp_agents::QuotaReport> {
+    fn quota(
+        &self,
+        known: Option<&aidp_agents::QuotaSubscription>,
+    ) -> Option<aidp_agents::QuotaReport> {
         let program = match self.executable() {
             Ok(program) => program,
             Err(error) => return Some(aidp_agents::QuotaReport::failed(error.to_string())),
@@ -227,7 +230,7 @@ impl AgentProvider for HermesProvider {
             Err(error) => return Some(aidp_agents::QuotaReport::failed(error.to_string())),
         };
         let provider = crate::hermes_usage::provider_flag(&self.entry.args);
-        crate::hermes_usage::read_usage(&program, provider, &env)
+        crate::hermes_usage::read_usage(&program, provider, &env, known)
     }
 
     fn interactive_command(

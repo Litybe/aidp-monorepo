@@ -16,6 +16,7 @@ use crate::models::owned_session::OwnedSession;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
 use crate::models::provider_quota::QuotaReport;
+use crate::models::quota_subscription::QuotaSubscription;
 use crate::models::token_usage::TokenUsage;
 use crate::models::voice_support::{VoiceSetupReport, VoiceSupport};
 use crate::routing::has_quota_marker;
@@ -168,7 +169,8 @@ pub trait AgentProvider: Send + Sync {
     }
 
     /// The quota this provider reports about itself, read now (blocking); `None` when it has no quota source.
-    fn quota(&self) -> Option<QuotaReport> {
+    /// `known` is the last subscription usage held, for a source whose values are ambiguous alone.
+    fn quota(&self, _known: Option<&QuotaSubscription>) -> Option<QuotaReport> {
         None
     }
 

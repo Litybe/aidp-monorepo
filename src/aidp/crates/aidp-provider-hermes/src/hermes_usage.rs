@@ -12,8 +12,9 @@ use serde_json::Value;
 
 use crate::models::constants::hermes_usage::{
     ANTHROPIC_PROVIDER, DEFAULT_GROUP_NAME, EMPTY_MESSAGE, JSON_FLAG, MAX_ERROR_CHARS,
-    PERCENT_SCALE, PROVIDER_FLAG, PROVIDER_FLAG_PREFIX, SESSION_WINDOW_LABEL, SESSION_WINDOW_SECS,
-    TIMEOUT_MESSAGE, USAGE_SUBCOMMAND, USAGE_TIMEOUT, WEEK_WINDOW_LABEL, WEEK_WINDOW_SECS,
+    PAST_ONE_PERCENT, PERCENT_SCALE, PROVIDER_FLAG, PROVIDER_FLAG_PREFIX,
+    SAME_WINDOW_TOLERANCE_SECS, SESSION_WINDOW_LABEL, SESSION_WINDOW_SECS, TIMEOUT_MESSAGE,
+    USAGE_SUBCOMMAND, USAGE_TIMEOUT, WEEK_WINDOW_LABEL, WEEK_WINDOW_SECS,
 };
 
 /// The value of `--provider` (or `--provider=`) in the entry's fixed arguments.
@@ -36,9 +37,31 @@ fn epoch_seconds(value: &Value) -> Option<i64> {
         .map(|instant| instant.timestamp())
 }
 
+/// The used percent of an Anthropic window. Hermes prints a real 1 % as 100 %, and usage only grows
+/// within a window: 100 % is kept only when `known` already put this same window past 1 %.
+fn anthropic_used_percent(window: &Value, known: Option<&QuotaSubscription>) -> Option<f64> {
+    let used = window["used_percent"].as_f64()?;
+    let known_window = match window["label"].as_str() {
+        Some(SESSION_WINDOW_LABEL) => known.and_then(|known| known.five_hour.as_ref()),
+        Some(WEEK_WINDOW_LABEL) => known.and_then(|known| known.seven_day.as_ref()),
+        _ => return Some(used),
+    };
+    let past_one_percent = known_window.is_some_and(|known| {
+        known.utilization >= PAST_ONE_PERCENT
+            && epoch_seconds(&window["resets_at"]).is_some_and(|resets_at| {
+                resets_at.abs_diff(known.resets_at) <= SAME_WINDOW_TOLERANCE_SECS
+            })
+    });
+    Some(if used == PERCENT_SCALE && !past_one_percent {
+        1.0
+    } else {
+        used
+    })
+}
+
 /// Parses the JSON `hermes usage --json` prints; `None` when it printed nothing. A subscription
 /// window just reset has no `resets_at`: it is given its full length from `fetched_at`.
-pub fn parse_usage(output: &str) -> Option<QuotaReport> {
+pub fn parse_usage(output: &str, known: Option<&QuotaSubscription>) -> Option<QuotaReport> {
     if output.trim().is_empty() {
         return None;
     }
@@ -47,10 +70,16 @@ pub fn parse_usage(output: &str) -> Option<QuotaReport> {
     };
     let windows = root["windows"].as_array().cloned().unwrap_or_default();
     let reset = |window: &Value| window["resets_at"].as_str().and_then(parse_reset_time);
+    let is_anthropic = root["provider"] == ANTHROPIC_PROVIDER;
+    let used_percent = |window: &Value| {
+        if is_anthropic {
+            anthropic_used_percent(window, known)
+        } else {
+            window["used_percent"].as_f64()
+        }
+    };
     let remaining = |window: &Value| {
-        window["used_percent"]
-            .as_f64()
-            .map(|used| (1.0 - used / PERCENT_SCALE).clamp(0.0, 1.0))
+        used_percent(window).map(|used| (1.0 - used / PERCENT_SCALE).clamp(0.0, 1.0))
     };
     let quota_windows = windows
         .iter()
@@ -70,12 +99,12 @@ pub fn parse_usage(output: &str) -> Option<QuotaReport> {
     let claude_window = |label: &str, length_secs: i64| {
         let window = windows.iter().find(|window| window["label"] == label)?;
         Some(RateLimitWindow {
-            utilization: window["used_percent"].as_f64()? / PERCENT_SCALE,
+            utilization: used_percent(window)? / PERCENT_SCALE,
             resets_at: epoch_seconds(&window["resets_at"])
                 .or_else(|| Some(epoch_seconds(&root["fetched_at"])? + length_secs))?,
         })
     };
-    let subscription = (root["provider"] == ANTHROPIC_PROVIDER).then(|| QuotaSubscription {
+    let subscription = is_anthropic.then(|| QuotaSubscription {
         five_hour: claude_window(SESSION_WINDOW_LABEL, SESSION_WINDOW_SECS),
         seven_day: claude_window(WEEK_WINDOW_LABEL, WEEK_WINDOW_SECS),
     });
@@ -95,6 +124,7 @@ pub fn read_usage(
     program: &Path,
     provider: Option<&str>,
     env: &[(String, String)],
+    known: Option<&QuotaSubscription>,
 ) -> Option<QuotaReport> {
     let mut command = Command::new(program);
     command.arg(USAGE_SUBCOMMAND);
@@ -107,7 +137,7 @@ pub fn read_usage(
     match run_bounded(&mut command, USAGE_TIMEOUT) {
         Err(error) => Some(QuotaReport::failed(format!("hermes usage: {error}"))),
         Ok(output) if output.timed_out() => Some(QuotaReport::failed(TIMEOUT_MESSAGE)),
-        Ok(output) if output.success() => parse_usage(&output.stdout_text()),
+        Ok(output) if output.success() => parse_usage(&output.stdout_text(), known),
         Ok(_) => None,
     }
 }

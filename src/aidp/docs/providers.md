@@ -740,6 +740,9 @@ headless, under its own id.
   provider, `Current session` and `Current week` also become the 5 h and 7 d windows of the
   subscription snapshot (`subscription` in the report); the gateway refreshes that snapshot every
   minute from it, and the Budget gauges and routing read it like a Claude-runner `rate_limit_event`.
+  Hermes prints a real 1 % of these two windows as 100 % (NousResearch/hermes-agent issue 149828).
+  Usage only grows within a window, so 100 % is read as 1 % unless the last known value of the same
+  window was already 2 % or more.
 - Verified against Hermes Agent 0.23.5 (Microsoft Store build) through FreeLLMAPI: a one-shot turn
   with a tool call, then a resumed turn.
 

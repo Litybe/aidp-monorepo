@@ -18,5 +18,9 @@ pub const SESSION_WINDOW_SECS: i64 = 5 * 3600;
 pub const WEEK_WINDOW_SECS: i64 = 7 * 86_400;
 pub const DEFAULT_GROUP_NAME: &str = "Account limits";
 pub const PERCENT_SCALE: f64 = 100.0;
+/// Smallest known utilization that proves a window is past 1 %.
+pub const PAST_ONE_PERCENT: f64 = 0.02;
+/// Gap in seconds under which two reset times name the same window.
+pub const SAME_WINDOW_TOLERANCE_SECS: u64 = 60;
 pub const EMPTY_MESSAGE: &str = "hermes usage returned nothing";
 pub const TIMEOUT_MESSAGE: &str = "hermes usage timed out";

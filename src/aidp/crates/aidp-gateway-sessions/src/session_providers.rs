@@ -183,6 +183,17 @@ impl SessionManager {
         lock(&self.rate_limit).clone()
     }
 
+    /// The last subscription usage held, read from the history when a restart left none in memory.
+    pub fn known_subscription(&self) -> Option<aidp_agents::QuotaSubscription> {
+        let info = self
+            .rate_limit()
+            .or_else(|| self.rate_limit_history(1).pop())?;
+        Some(aidp_agents::QuotaSubscription {
+            five_hour: info.five_hour,
+            seven_day: info.seven_day,
+        })
+    }
+
     /// Stores `next`, keeping the current window a window-less `next` does not carry until it resets.
     pub fn on_rate_limit(&self, mut next: RateLimitInfo) {
         if let Some(current) = lock(&self.rate_limit).as_ref() {

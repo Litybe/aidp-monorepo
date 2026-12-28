@@ -985,7 +985,10 @@ impl Dispatcher {
         let Ok(config) = aidp_agents::ProvidersConfig::load(&home) else {
             return;
         };
-        let quotas = crate::provider_quotas::provider_quotas(&config);
+        let quotas = crate::provider_quotas::provider_quotas(
+            &config,
+            self.sessions.known_subscription().as_ref(),
+        );
         self.apply_provider_quotas(&config, &quotas, false);
     }
 
