@@ -27,7 +27,7 @@ stages:
       - "Headless: never start the Unity Editor, never call Unity MCP, no computer use, no PlaytestDriver scenario."
       - "Allowed repo writes: `git fetch`, `git merge --ff-only` of PR branch, and committing/pushing `.meta` created by `unity_meta.py` by name (never `git add -A`, never force-push)."
       - "Never edit `.ldtk`, `world_graph.json`, scenes, prefabs or scripts; `ldtk.py` is used only for `validate`, `summary`, `show` and `render`."
-      - "Read skills' scripts before running: `~/.claude/skills/ldtk`, `map-world-design/scripts/validate_graph.py`, `map-room-design/scripts/room_metrics.py`. FAIL = finding, WARN = note."
+      - "Read skills' scripts before running: `~/.claude/skills/ldtk`, `scripts/map_gate.py` of the AIDP skill. Only its `new` FAILs are findings; WARN = note."
       - "Findings are a result, not a stop: reply `completed` with `passed: false` once checks ran; `blocked` only when checks could not run (e.g. `branch-diverged`)."
       - "A criterion only Unity can verify (scene import, Play Mode crossing, camera) is `deferred` with reason; it never fails. Never weaken a criterion."
     inputs:
@@ -47,11 +47,12 @@ stages:
         - These ran and their results are reported:
           `python -c "import json;json.load(open('<ldtk_file>'))"` and `python ~/.claude/skills/ldtk/scripts/ldtk.py --file
           <ldtk_file> validate` (error = blocking finding);
-          when `graph_file` exists, `python ~/.claude/skills/map-world-design/scripts/validate_graph.py <graph_file> --ldtk
-          <ldtk_file>` (exit 1 = major finding);
-          per touched room, `python ~/.claude/skills/map-room-design/scripts/room_metrics.py --file <ldtk_file> --level
-          <room> [--role <role>] --graph <graph_file>` (FAIL = major, WARN = note) and `Docs/MapDesign/tools/r1lint.py
-          <ldtk_file> <rooms>` when present.
+          `python D:/AIDP/skill/scripts/map_gate.py --base origin/<base> --ldtk <ldtk_file> --graph
+          <graph_file> --issue <issue> --out <stage_dir>/gate.json` (no `--issue` without one). Only its `new` FAILs are
+          findings (major); `preexisting` and `expected` are listed, never fail; exit 2: blocked, the check did not run.
+          A criterion about these scripts is judged on `new`. Per touched room, `python
+          ~/.claude/skills/map-room-design/scripts/room_metrics.py --file <ldtk_file> --level <room> [--role <role>]
+          --graph <graph_file>` for its WARN notes, and `Docs/MapDesign/tools/r1lint.py <ldtk_file> <rooms>` when present.
         - The touched rooms were looked at: `ldtk.py --file <ldtk_file> render <room> --grid --out <stage_dir>/<room>.png`
           and `show <room>`; five pictures at most, visible defects and softlocks reported.
         - Each `CA-n` is `ok`, `ko`, `deferred` (needs Unity) or `minor`.
@@ -61,7 +62,7 @@ stages:
         HAND BACK
         - test.json, meta.json
         - report.md: headless notice, JSON/graph/room tables, criteria table, `.meta` commit, deferred items
-        - result.json {"passed": <true only when .ldtk valid, graph passes, no room FAIL, no criterion ko, unity_meta.py has
+        - result.json {"passed": <true only when map_gate.py exits 0, r1lint passes, no criterion ko, unity_meta.py has
           no errors and push worked>, "pr": <n>, "rooms": <n>, "failed": [], "deferred": [], "criteria": [{"id": "CA-n",
           "status": "pass|fail|deferred", "proof": "<one sentence: check or reason>", "tests": [{"name": "<check that ran>",
           "kind": "script|visuel", "status": "pass|fail|skipped", "checks": ["<in French: what is checked, expected and

@@ -37,7 +37,7 @@ steps:
   - { id: test_unknown_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
   - { id: test_unknown_stop, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test sans verdict : issue bloquée" }, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
   - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.test.outputs.passed == false" }
-  - { id: test_failed_escalate, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test encore en échec après corrections : issue bloquée" }, when: "steps.test.outputs.passed == false" }
+  - { id: test_failed_escalate, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test encore en échec : issue bloquée. {{ steps.fix.outputs.summary }}" }, when: "steps.test.outputs.passed == false" }
   - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
   - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Checks PR non verts après corrections : issue bloquée" }, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
