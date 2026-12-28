@@ -36,7 +36,7 @@
           "description": "Workspace knowledge-graph (Graphify) config. When enabled, a usable graph is injected into every sub-agent prompt so analysis stages query the graph instead of bulk Grep+Read. The default `refresh: never` builds NOTHING — a graph is used only if already present, otherwise the run falls back to Grep/Read; set `refresh: lazy|always` to have `aidp run init` build/refresh it. Non-blocking: with no usable graph (or the graphify CLI absent) the run proceeds with Grep/Read fallback.",
           "properties": {
             "enabled":      { "type": "boolean", "default": false },
-            "cache_dir":    { "type": "string", "default": ".cursor/graphify-out" },
+            "cache_dir":    { "type": "string", "default": "graphify-out" },
             "refresh":      { "type": "string", "enum": ["lazy", "always", "never"], "default": "never" },
             "include":      { "type": "array", "items": { "type": "string" }, "default": [] },
             "exclude":      { "type": "array", "items": { "type": "string" } },
