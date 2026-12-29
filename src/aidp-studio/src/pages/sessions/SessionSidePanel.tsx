@@ -133,7 +133,7 @@ export function SessionSidePanel({
     <>
       {session && stream ? <AgentCard session={session} stream={stream} busy={busy} /> : null}
       <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} {...controls} />
-      {session ? <McpSection provider={session.provider || 'claude'} cwd={cwd} projectId={session.projectId} /> : null}
+      {session ? <McpSection provider={session.provider || 'claude'} cwd={cwd} projectId={session.projectId} sessionId={sessionId} /> : null}
       <ElementsSection elements={elements.data ?? []} onOpen={openElement} sessionId={sessionId} />
       {todos && todos.length > 0 ? (
         <Section title="Plan" count={`${todos.filter((t) => t.status === 'completed').length}/${todos.length}`}>

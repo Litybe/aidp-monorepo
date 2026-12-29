@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
-use crate::models::constants::mcp_hub::{INVALID_ENABLE, INVALID_LIST, SESSION_MCP_SEGMENT};
+use crate::models::constants::mcp_hub::{
+    INVALID_ENABLE, INVALID_LIST, SESSION_MCP_EVENT, SESSION_MCP_SEGMENT,
+};
 use crate::models::constants::session_checkpoints as ckpt;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
 use crate::models::constants::session_reject::UNKNOWN_SESSION_STATUS;
@@ -39,7 +41,12 @@ fn session_mcp(app: &Arc<App>, method: &Method, id: &str, cwd: &Path, body: Valu
         _ => Ok(crate::mcp_hub_catalog::session(store, id, &definitions)),
     };
     match outcome {
-        Ok(view) => Reply::Json(STATUS_OK, json!(view)),
+        Ok(view) => {
+            if *method != Method::Get {
+                app.bus.emit(SESSION_MCP_EVENT, json!({ "id": id }));
+            }
+            Reply::Json(STATUS_OK, json!(view))
+        }
         Err(error) => api_err(&error),
     }
 }

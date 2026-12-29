@@ -55,8 +55,33 @@ describe('SessionSidePanel overview', () => {
     expect(await screen.findByText('sprites')).toBeInTheDocument()
     expect(screen.getByText('2 outils')).toBeInTheDocument()
     expect(screen.queryByText('control')).toBeNull()
+    expect(screen.queryByRole('switch')).toBeNull()
     expect(screen.queryByText('Automations')).toBeNull()
     expect(screen.getByRole('link', { name: 'Tout voir →' }).getAttribute('href')).toContain('agent=hermes')
+  })
+
+  it('switches the hub servers of the session, keeps a forbidden one off and follows the agent', async () => {
+    const view = (sprites: boolean, control = false) => ({
+      servers: [
+        { name: 'sprites', transport: 'stdio', active: sprites, denied: false },
+        { name: 'control', transport: 'stdio', active: control, denied: false },
+        { name: 'unity-mcp', transport: 'stdio', active: false, denied: true },
+      ],
+      deniedTools: {},
+      hub: true,
+    })
+    let current = view(false)
+    const calls = mockApi({ ...routes, 'GET /sessions/s1/mcp': () => ({ body: current }), 'POST /sessions/s1/mcp': () => ({ body: (current = view(true)) }) })
+    const { queryClient } = show({ session: { id: 's1', status: 'running', provider: 'claude' }, stream: { model: null, skills: [], agents: 0 } })
+    const sprites = await screen.findByRole('switch', { name: 'sprites pour cette session' })
+    expect(screen.getByRole('switch', { name: 'unity-mcp pour cette session' })).toBeDisabled()
+    expect(screen.getByText('Interdit dans les lanes (worktrees)')).toBeInTheDocument()
+    fireEvent.click(sprites)
+    await waitFor(() => expect(sprites).toBeChecked())
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({ server: 'sprites' })
+    current = view(true, true)
+    await queryClient.invalidateQueries({ queryKey: ['sessions'] })
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'control pour cette session' })).toBeChecked())
   })
 
   it('filters the elements Tout / Fichiers / Web', async () => {

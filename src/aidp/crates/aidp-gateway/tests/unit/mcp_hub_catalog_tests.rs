@@ -49,3 +49,15 @@ fn a_forbidden_server_is_shown_as_such_and_cannot_be_enabled() {
         .iter()
         .any(|server| server.name == UNITY && server.denied && !server.active));
 }
+
+#[test]
+fn a_session_says_whether_it_was_launched_with_the_hub() {
+    let workspace = tempfile::tempdir().expect("temp dir");
+    let store = McpHubStore::new(workspace.path());
+    let before = session(&store, SESSION, &known()).hub;
+
+    store.mark_hub(SESSION).expect("mark");
+
+    assert!(!before);
+    assert!(session(&store, SESSION, &known()).hub);
+}

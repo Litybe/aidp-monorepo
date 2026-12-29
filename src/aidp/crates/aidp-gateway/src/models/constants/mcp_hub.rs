@@ -47,6 +47,8 @@ pub const INVALID_REPLY: &str = "invalid reply";
 
 pub const MCP_HUB_SEGMENT: &str = "mcp-hub";
 pub const SESSION_MCP_SEGMENT: &str = "mcp";
+/// Bus event of a session whose switches changed.
+pub const SESSION_MCP_EVENT: &str = "session.mcp";
 pub const DENIED_SERVER: &str = "MCP server forbidden in this session";
 pub const DENIED_TOOL: &str = "MCP tool forbidden in this session";
 pub const INVALID_LIST: &str = "enabled (list of server names) is required";

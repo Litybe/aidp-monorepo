@@ -8,4 +8,8 @@ export type McpHubView = { servers: Array<McpCatalogServer>,
 /**
  * Forbidden tools by server; `*` or an empty list forbids the whole server.
  */
-deniedTools: { [key in string]: Array<string> }, };
+deniedTools: { [key in string]: Array<string> }, 
+/**
+ * The session was launched with the hub; false for the defaults.
+ */
+hub: boolean, };

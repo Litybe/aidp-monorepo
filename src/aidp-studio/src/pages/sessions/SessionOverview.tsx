@@ -4,12 +4,16 @@ import { useState, type ReactNode } from 'react'
 import { downloadAuthUrl, sessionFileUrl } from '../../api/actions'
 import { useAgentTools } from '../../api/f1queries'
 import type { SessionElement } from '../../api/generated/SessionElement'
+import { isMissing } from '../../api/http'
+import { useSessionMcp, useToggleSessionMcp } from '../../api/mcpServers'
 import { useProjects } from '../../api/queries'
 import type { SessionInfo } from '../../api/types'
 import { Icon, type IconName } from '../../components/ui/Icon'
 import { selectProject } from '../../components/ProjectSelector'
 import { TOUCH_LINK } from '../../components/ui/classes'
+import { Switch } from '../../components/ui/Switch'
 import { agentOfProvider } from '../../lib/agents'
+import { mcpDeniedReason } from '../../lib/mcp'
 import { providerName } from '../../lib/providerLabel'
 import { IS_DESK } from '../../api/base'
 import { openLocalFile, revealInExplorer } from '../../desk/native'
@@ -77,13 +81,20 @@ export function SubagentsSection({ subagents, background, sessionId, now, onStee
   )
 }
 
-/** The MCP servers the agent of the session reads from its folder; « Tout voir » opens the Atelier on that agent. */
-export function McpSection({ provider, cwd, projectId }: { provider: string; cwd: string | undefined; projectId: string | undefined }) {
+/**
+ * The hub switches of the session; without the hub, the MCP servers its agent reads from its folder, read only.
+ * « Tout voir » opens the Atelier on that agent.
+ */
+export function McpSection({ provider, cwd, projectId, sessionId }: { provider: string; cwd: string | undefined; projectId: string | undefined; sessionId: string }) {
   const agent = agentOfProvider(provider)
   const projects = useProjects()
   const folder = cwd ?? projects.data?.find((project) => project.id === projectId)?.path
   const tools = useAgentTools(agent ? folder : undefined)
   const [open, setOpen] = useState<string | null>(null)
+  const session = useSessionMcp(sessionId)
+  const toggle = useToggleSessionMcp(sessionId)
+  // A provider with no known agent (Antigravity run directly) does not load the hub.
+  const hub = session.data?.hub && agent ? session.data : undefined
   const servers = (tools.data?.mcpServers ?? []).flatMap((server) => {
     const status = server.agents.find((entry) => entry.agent === agent)
     return status ? [{ ...server, status }] : []
@@ -92,14 +103,34 @@ export function McpSection({ provider, cwd, projectId }: { provider: string; cwd
   return (
     <OverviewSection
       title="Serveurs MCP"
-      {...(tools.data ? { count: servers.length } : {})}
+      {...(hub ? { count: hub.servers.length } : tools.data ? { count: servers.length } : {})}
       action={
         <Link to="/atelier" search={{ tab: 'mcp', ...(agent ? { agent } : {}) }} onClick={() => projectId && selectProject(projectId)} className={`${TOUCH_LINK} ml-auto font-normal text-ink-muted hover:text-accent`}>
           Tout voir →
         </Link>
       }
     >
-      {tools.isError || (agent && !folder && projects.isError) ? (
+      {session.isError && !isMissing(session.error) ? <p role="alert" className="text-xs text-err">Interrupteurs MCP illisibles : {session.error.message}</p> : null}
+      {toggle.isError ? <p role="alert" className="text-xs text-err">Réglage non enregistré : {toggle.error.message}</p> : null}
+      {hub ? (
+        <ul className="rounded-card bg-card py-1">
+          {hub.servers.map(({ name, active, denied }) => (
+            <li key={name} className="flex items-center gap-2 px-3 text-xs">
+              <span className="min-w-0 flex-1 py-1">
+                <span className={`block truncate font-mono ${denied ? 'text-ink-faint' : 'text-ink-soft'}`}>{name}</span>
+                {denied ? <span className="block text-[11px] text-warn">{mcpDeniedReason(name)}</span> : null}
+              </span>
+              <Switch
+                label={`${name} pour cette session`}
+                checked={toggle.isPending && toggle.variables.server === name ? toggle.variables.on : active}
+                disabled={denied || toggle.isPending}
+                onChange={(on) => toggle.mutate({ server: name, on, view: hub })}
+              />
+            </li>
+          ))}
+          {hub.servers.length === 0 ? <li className="px-3 py-1 text-xs text-ink-faint">Aucun serveur configuré</li> : null}
+        </ul>
+      ) : tools.isError || (agent && !folder && projects.isError) ? (
         <p role="alert" className="text-xs text-err">Serveurs MCP illisibles : {(tools.error ?? projects.error)?.message}</p>
       ) : note ? (
         <p className="text-xs text-ink-faint">{note}</p>

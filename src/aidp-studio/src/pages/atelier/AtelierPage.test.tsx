@@ -69,4 +69,37 @@ describe('AtelierPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Crons Hermes illisibles : cassé')
     expect(screen.queryByText('Aucune tâche planifiée.')).toBeNull()
   })
+
+  it('switches a default server, and puts the switch back when the write fails', async () => {
+    const hub = { servers: [{ name: 'sprites', transport: 'stdio', active: false, denied: false }], deniedTools: {}, hub: false }
+    const calls = mockApi({ ...routes, 'GET /mcp-hub': { body: hub }, 'PUT /mcp-hub': { status: 500, body: { error: 'disque plein' } } })
+    show()
+    const toggle = await screen.findByRole('switch', { name: 'sprites actif par défaut' })
+    fireEvent.click(toggle)
+    expect(await screen.findByRole('alert')).toHaveTextContent('disque plein')
+    expect(toggle).not.toBeChecked()
+    expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ enabled: ['sprites'] })
+  })
+
+  it('shows where the servers of a workflow come from, forbids some, and overrides or resets', async () => {
+    const row = { kind: 'flow', id: 'art-goal', rules: ['pixellab'], declared: ['aseprite'], override: null, effective: ['aseprite', 'pixellab'], denied: ['unity-mcp'] }
+    const calls = mockApi({
+      ...routes,
+      'GET /mcp-hub/workflows': { body: { workflows: [row] } },
+      'PUT /mcp-hub/workflows/flow/art-goal': (call) => {
+        const { enabled } = call.body as { enabled: string[] | null }
+        return { body: { ...row, override: enabled, effective: enabled ?? row.effective } }
+      },
+    })
+    show()
+    expect(await screen.findByText('pixellab · règle')).toBeInTheDocument()
+    expect(screen.getByText('aseprite · YAML')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /art-goal/ }))
+    expect(screen.getByRole('switch', { name: 'unity-mcp pour art-goal' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('switch', { name: 'aseprite pour art-goal' }))
+    expect(await screen.findByText('pixellab · surcharge')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Rétablir art-goal' }))
+    expect(await screen.findByText('aseprite · YAML')).toBeInTheDocument()
+    expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([{ enabled: ['pixellab'] }, { enabled: null }])
+  })
 })

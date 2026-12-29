@@ -97,6 +97,17 @@ impl McpHubStore {
         })
     }
 
+    /// Records that `session` got the hub, so that its switches mean something.
+    pub fn mark_hub(&self, session: &str) -> anyhow::Result<()> {
+        self.document.update(|document| {
+            document
+                .sessions
+                .entry(session.to_string())
+                .or_default()
+                .hub = true;
+        })
+    }
+
     pub fn enable(&self, session: &str, server: &str) -> anyhow::Result<()> {
         self.document.update(|document| {
             let defaults = defaults_of(document);

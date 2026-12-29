@@ -11,4 +11,7 @@ pub struct McpHubView {
     /// Forbidden tools by server; `*` or an empty list forbids the whole server.
     #[serde(default)]
     pub denied_tools: BTreeMap<String, Vec<String>>,
+    /// The session was launched with the hub; false for the defaults.
+    #[serde(default)]
+    pub hub: bool,
 }

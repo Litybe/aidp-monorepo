@@ -179,6 +179,9 @@ impl SessionManager {
             agent_spec.mcp_hub =
                 crate::mcp_hub_launch::configuration(&extra_env, &id, &workspace.path)
                     .map(Arc::new);
+            if agent_spec.mcp_hub.is_some() {
+                self.mcp_hub.mark_hub(&id)?;
+            }
             let unattended = req.headless || profile == SessionProfile::Autonomous;
             if agent_spec.mcp_hub.is_some() && unattended {
                 agent_spec

@@ -34,6 +34,7 @@ fn view(
     definitions: &BTreeMap<String, McpHubDefinition>,
     active: &BTreeSet<String>,
     denied_tools: BTreeMap<String, Vec<String>>,
+    hub: bool,
 ) -> McpHubView {
     let servers = definitions
         .iter()
@@ -50,6 +51,7 @@ fn view(
     McpHubView {
         servers,
         denied_tools,
+        hub,
     }
 }
 
@@ -81,7 +83,7 @@ pub fn defaults(
     store: &McpHubStore,
     definitions: &BTreeMap<String, McpHubDefinition>,
 ) -> McpHubView {
-    view(definitions, &store.defaults(), BTreeMap::new())
+    view(definitions, &store.defaults(), BTreeMap::new(), false)
 }
 
 pub fn set_defaults(
@@ -106,6 +108,7 @@ pub fn session(
         definitions,
         &choice.enabled.unwrap_or_default(),
         choice.denied_tools,
+        choice.hub,
     )
 }
 

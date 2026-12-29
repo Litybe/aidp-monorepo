@@ -1093,7 +1093,8 @@ hub reads them at every call.
 |---|---|---|
 | `GET /api/mcp-hub` | | defaults: `{ "servers": [{ "name", "transport", "active", "denied" }], "deniedTools": {} }` |
 | `PUT /api/mcp-hub` | `{ "enabled": [name] }` | the same; `404` unknown name |
-| `GET /api/sessions/:id/mcp` | | that view for the session, `deniedTools` by server |
+| `GET /api/sessions/:id/mcp` | | that view for the session, `deniedTools` by server, `hub: true` when it was launched with the hub |
+| | | a `PUT` or `POST` raises the bus event `session.mcp` `{ "id" }` |
 | `PUT /api/sessions/:id/mcp` | `{ "enabled": [name] }` | replaces the active list; `404` unknown, `409` forbidden |
 | `POST /api/sessions/:id/mcp` | `{ "server": name }` | activates one server (`mcp_enable`); `404` unknown, `409` forbidden |
 
