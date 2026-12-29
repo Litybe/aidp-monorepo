@@ -1064,7 +1064,7 @@ not this allowlist; do not describe `strict` as preventing an out-of-scope write
 
 ### 10.0 Flow-owned tickets
 
-`dispatcher.launch` is `session` (default) or `flow`. With `flow`, the daemon delivers a ticket through its default flow `ticket-delivery` (`docs/flows.md`), which this skill no longer ships: keep `session`, and start a flow by name (`POST /api/tickets/:key/flow` with `{"flow": "game-full-goal"}`; `perso-delivery` is archived under `templates/legacy/flows/`). A PR whose ticket has an active flow is never handled by a session; the driver may see the skip reason `owned-by-flow` in the dispatcher's `lastPlan.skipped`, and it is not an error. With `flow` and no flow engine attached, the dispatcher reports `flow-unavailable` instead.
+`dispatcher.launch` is `session` (default) or `flow`. With `flow`, the daemon delivers a ticket through the flow its route names in `routing.yaml` (`docs/flows.md`). There is no default flow: a ticket naming none is skipped as `no-flow`, and a manual start names it (`POST /api/tickets/:key/flow` with `{"flow": "game-full-goal"}`, else `400`). A PR whose ticket has an active flow is never handled by a session; the driver may see the skip reason `owned-by-flow` in the dispatcher's `lastPlan.skipped`, and it is not an error. With `flow` and no flow engine attached, the dispatcher reports `flow-unavailable` instead.
 
 ### 10.2 Logging and stderr
 

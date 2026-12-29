@@ -694,7 +694,7 @@ Le système applique une défense en profondeur :
 
 ### Livraison par flow
 
-Les flows `-goal` (voir `templates/flows/README.md`) enchaînent worktree, branche, implémentation/production, revue, test et merge : `POST /api/tickets/:key/flow` avec par exemple `{"flow": "game-full-goal"}`. Nommez toujours le flow : celui que le daemon démarre quand la requête n'en nomme aucun (`ticket-delivery`, aussi utilisé par `dispatcher.launch: flow`) n'est plus dans ce skill. Détail dans `docs/flows.md` du dépôt aidp.
+Les flows `-goal` (voir `templates/flows/README.md`) enchaînent worktree, branche, implémentation/production, revue, test et merge : `POST /api/tickets/:key/flow` avec par exemple `{"flow": "game-full-goal"}`. Nommez toujours le flow : il n'y a pas de flow par défaut. Une requête sans nom est refusée (`400`) ; avec `dispatcher.launch: flow`, un ticket dont la route ne nomme pas de `flow` est ignoré (`no-flow`). Détail dans `docs/flows.md` du dépôt aidp.
 
 ---
 

@@ -142,6 +142,30 @@ fn flow_route_launches_without_template() {
     assert_eq!(launch.demand, Demand::Issue { number: 12 });
 }
 
+/// With `launch: flow`, a ticket naming no flow is skipped with the reason, never launched.
+#[test]
+fn flow_mode_skips_a_ticket_naming_no_flow() {
+    let cfg = DispatcherConfig {
+        slots: SLOTS,
+        launch: DispatcherLaunch::Flow,
+        ..Default::default()
+    };
+    let result = plan_with_blockers(
+        &[blocked_ticket(BLOCKED_KEY, Vec::new(), false)],
+        &[],
+        &Verdict::unconstrained(),
+        &catalog(),
+        &cfg,
+        &HashMap::new(),
+    );
+    assert!(result.launches.is_empty());
+    assert_eq!(
+        result.skipped,
+        vec![(BLOCKED_KEY.to_string(), SkipReason::NoFlow)]
+    );
+    assert_eq!(result.skipped[0].1.as_str(), SKIP_NO_FLOW);
+}
+
 /// The waiting-on wire form joins the blocker keys with commas.
 #[test]
 fn waiting_on_wire_form_joins_keys_with_commas() {

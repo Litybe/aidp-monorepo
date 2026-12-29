@@ -6,7 +6,7 @@ use crate::flows::lock::LocalLock;
 use crate::flows::registry::{
     BudgetGuard, PipelineLaunch, ProjectRef, Registry, SessionPort, SessionStart, SessionState,
 };
-use crate::flows::{FlowEngineConfig, DEFAULT_FLOW};
+use crate::flows::FlowEngineConfig;
 use aidp_core::id::SystemIdGen;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::TempWorkspace;
@@ -21,6 +21,7 @@ const FLOW_FIXTURE_DIR: &str = "tests/fixtures/dispatcher_launch";
 const SERVICE: &str = "svc";
 const REPO: &str = "launch-repo";
 const KEY: &str = "FLOW-1";
+const ROUTED_FLOW: &str = "perso-delivery";
 const OTHER_KEY: &str = "FLOW-2";
 const FIX_PREFIX: &str = "fix/";
 const FEAT_PREFIX: &str = "feat/";
@@ -188,7 +189,7 @@ fn launch_of(key: &str) -> plan::Launch {
         demand: plan::Demand::Issue { number: 0 },
         manual: false,
         detail: None,
-        flow: None,
+        flow: Some(ROUTED_FLOW.to_string()),
         test: false,
     }
 }
@@ -237,8 +238,25 @@ fn flow_launch_starts_a_flow_run_and_no_session() {
     assert!(rig.dispatcher.sessions.list(None, None, 0).is_empty());
     let ticket = reload(&rig.store, KEY);
     assert_eq!(ticket.status, Status::InProgress);
-    assert_eq!(ticket.autopilot.flow.as_deref(), Some(DEFAULT_FLOW));
+    assert_eq!(ticket.autopilot.flow.as_deref(), Some(ROUTED_FLOW));
     assert_eq!(ticket.autopilot.session_id, None);
+}
+
+#[test]
+fn flow_launch_without_a_flow_name_is_skipped_with_the_reason() {
+    let rig = rig("unnamed", CONFIG_FLOW);
+    rig.dispatcher.attach_flows(rig.engine.clone());
+    seed_ticket(&rig.store, KEY);
+    let launch = plan::Launch {
+        flow: None,
+        ..launch_of(KEY)
+    };
+
+    let outcome = rig.dispatcher.start_delivery_flow(&rig.store, &launch);
+
+    assert_eq!(skip_reason(outcome), plan::SKIP_NO_FLOW);
+    assert!(rig.engine.list(None, None).is_empty());
+    assert_eq!(reload(&rig.store, KEY).status, Status::Todo);
 }
 
 #[test]

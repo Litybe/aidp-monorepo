@@ -129,7 +129,7 @@ pub enum Op {
     Start {
         #[arg(value_name = "TICKET")]
         ticket: String,
-        /// Flow id (default: the daemon's default flow).
+        /// Flow id, required: the daemon refuses a start that names none.
         #[arg(long)]
         flow: Option<String>,
         /// Setting override as `key=value`; the value is JSON when it parses, else a string.

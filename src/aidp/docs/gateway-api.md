@@ -1618,7 +1618,7 @@ Gains `sessions.queued` — the total queue depth across every project — along
 | `POST /api/tickets/:key/status` | `{ status, phase?, reason?, force? }` — a manual transition, journaled with actor `human`. `phase` (`dev`, `to-test`, `testing`) also sets the ticket phase and, for a GitHub mirror, the label (`aidp:to-test`, `aidp:testing`): "send to test". A `status` equal to the current one with a `phase` only sets the phase. `400` an unknown `phase`. `200 {key, from, to, path, phase?}`. `409` when the transition is not allowed from the current status (the message lists the allowed targets), or when it leaves `in-progress` without `force`. |
 | `POST /api/tickets/:key/force` | `{ target, reason? }` — a forced move to any board column, whatever the current status: see [tickets.md](tickets.md#forced-move). `target` is `ready`, `review`, `to-test`, `testing`, `merge`, `blocked` or `done`. Aborts the active flow, writes status, phase and state label, then for `review`, `testing` and `merge` restarts the flow of the route that declares that entry. `200 {key, target, from, to, phase?, aborted, flow?, entry?}`. `400` an unknown target, `404` an unknown ticket, `409` no flow of the route declares the entry, `503` no flow engine. |
 | `POST /api/tickets/:key/adopt` | `{ pr }` (URL or number) — attaches an existing PR to a `todo` or `queued` ticket and moves it to `in-review` without a session. `200` with the updated ticket, `404` unknown ticket, `409` ticket in another status. |
-| `POST /api/tickets/:key/flow` | `{ flow?, settings? }` — starts the default flow `perso-delivery` (or the named flow) for the ticket, through the same start as `POST /api/flows`. It does not read the dispatcher pause state. `201` with the run, `404` unknown ticket, `409` the ticket already has a flow run that is not finished (the body carries it under `existing`), `503` flows unavailable. |
+| `POST /api/tickets/:key/flow` | `{ flow?, settings? }` — starts the named flow for the ticket, through the same start as `POST /api/flows`. `400` when no `flow` is named: there is no default. It does not read the dispatcher pause state. `201` with the run, `404` unknown ticket, `409` the ticket already has a flow run that is not finished (the body carries it under `existing`), `503` flows unavailable. |
 | `GET /api/tickets/:key/flow` | `200` the run of the ticket, as `GET /api/flows/:key`. `404` no run. |
 
 Each ticket of `GET /api/tickets` (and `ticket` of the detail) carries `flowSummary`: the most recent
@@ -1721,7 +1721,7 @@ until the dispatcher's first budget-aware tick:
 ```
 
 `lastPlan.skipped[].reason` is one of the following wire strings: `project-busy`, `no-slot`,
-`needs-routing`, `no-template`, `template-without-demand-mode`, `budget:<detail>`, `paused`,
+`needs-routing`, `no-flow`, `no-template`, `template-without-demand-mode`, `budget:<detail>`, `paused`,
 `start-failed`, `waiting-on:<KEY>[,<KEY>...]` (unfinished blockers listed by a GitHub mirror, in its body or in GitHub's dependencies;
 the ticket stays `todo` and a manual start bypasses it). Each entry also carries an optional `detail` string with the reason's specifics —
 populated for `start-failed` with the launch error, and left empty for reasons the wire string

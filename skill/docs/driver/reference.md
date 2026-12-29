@@ -34,7 +34,7 @@ Moved from `SKILL.md` ("What v7 changes vs v6", "How it differs from v4", "Files
 - `templates/` — v7 pipelines (`version: 5`). Stages may add `isolation: worktree`, `fan_out:` (shard
   labels) or `plan_tasks:` (compiled from the planner's `plan.json`). Extend via `/pipeline-new-v7`.
   Archived templates are in `templates/legacy/`, ignored by discovery. `dev-aidp` and `dev-studio` (archived) were **plan-driven**. `templates/flows/` holds the flow definitions
-  (`perso-delivery`); `templates/recipes/` the autonomous-session recipes the daemon reads and the shared
+  (the `-goal` family); `templates/recipes/` the autonomous-session recipes the daemon reads and the shared
   `unity-verify.md` (compile gate C1, EditMode/PlayMode, PlaytestDriver scenarios C2) that the `unity-*` pipelines (`unity-implement-goal`, `unity-test-and-fix-goal`) point their agents at.
 - `agents/` — the 4 generic sub-agents (analyzer / planner / executor / reviewer). Extend via
   `/agent-new-v7`.
