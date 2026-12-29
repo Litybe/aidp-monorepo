@@ -1,60 +1,70 @@
-# Art TEST lane: `art-test-goal` tests, fixes and tests again in one session. It runs again only when
-# the PR checks are red. A person validates before every merge.
+# Art TEST lane, in a worktree. The flow plays the whole CI, `art-test-goal` reads it, fixes and replays only what failed.
+# The agent never starts the whole CI. A person validates before every merge.
 id: game-test-art-goal
 version: 1
 inputs:
   ticket: { required: true }
 settings:
   max_merge_rounds: 2
-  max_test_rounds: 3
+# Forced moves (POST /api/tickets/:key/force): each entry lands on `step` and runs only the `keep` steps before it.
 entries:
   testing: { step: test_label, keep: [worktree, branch] }
-  merge: { step: merge_review, keep: [worktree, branch], outputs: { test: { passed: true }, checks: { passed: true } } }
+  merge: { step: ready, keep: [worktree, branch] }
 steps:
   - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
   - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing }, phase: Test }
+  # Three passes, two corrections at most. Each pass plays the whole CI on the branch, then waits for the PR checks.
+  # Pass 1: the agent always runs. Pass 2: only when something is red. Pass 3: never, it only checks the second correction.
+  # The loop goes on when the agent passed and either pushed or left a red CI (a flaky test: nothing to push, the CI replays).
+  # A skipped agent has no output, so a pass without it always ends the loop.
   - id: verify_loop
     kind: loop
     phase: Test
     max: 3
-    until: "steps.test.outputs.passed != true || steps.checks.outputs.passed != false || !(steps.verify_loop.iteration < settings.max_test_rounds)"
+    until: "steps.test.outputs.passed != true || (steps.test.outputs.pushed != true && steps.checks.outputs.passed == true && (steps.ci.outputs.passed == true || steps.ci_fix.outputs.passed == true))"
     body:
-      - { id: test, kind: pipeline, use: art-test-goal, pushes: true }
+      - id: ci
+        kind: action
+        use: gh.workflow_run
+        when: "!ticket.github.base_branch"
+        with: { workflow: unity-tests.yml, ref: "feat/{{ ticket.key }}", artifact: unity-tests, timeout_minutes: 120 }
+      - id: ci_fix
+        kind: action
+        use: gh.workflow_run
+        when: "ticket.github.base_branch"
+        with: { workflow: unity-tests.yml, ref: "fix/{{ ticket.key }}", artifact: unity-tests, timeout_minutes: 120 }
+      - { id: checks, kind: wait, use: pr.checks, on_error: warn }
+      - id: test
+        kind: pipeline
+        use: art-test-goal
+        pushes: true
+        when: "steps.verify_loop.iteration == 1 || (steps.verify_loop.iteration == 2 && (steps.checks.outputs.passed != true || (steps.ci.outputs.passed != true && steps.ci_fix.outputs.passed != true)))"
+        with: { ci_dir: "{{ steps.ci.outputs.artifact_dir }}{{ steps.ci_fix.outputs.artifact_dir }}", ci_head_sha: "{{ steps.ci.outputs.head_sha }}{{ steps.ci_fix.outputs.head_sha }}", ci_url: "{{ steps.ci.outputs.url }}{{ steps.ci_fix.outputs.url }}" }
       - id: test_comment
         kind: action
         use: gh.issue_comment
-        with: { body: "Test art-test : verdict={{ steps.test.outputs.verdict }} passed={{ steps.test.outputs.passed }} pushed={{ steps.test.outputs.pushed }}", cost_footer: true }
+        when: "steps.test.outputs.passed == true || steps.test.outputs.passed == false"
+        with: { body: "Test art-test-goal : verdict={{ steps.test.outputs.verdict }} passed={{ steps.test.outputs.passed }} pushed={{ steps.test.outputs.pushed }}", cost_footer: true }
         on_error: warn
-      - { id: ready, kind: action, use: gh.pr_ready, when: "steps.test.outputs.passed == true" }
-      - { id: checks, kind: wait, use: pr.checks, when: "steps.test.outputs.passed == true", on_error: warn }
-  - { id: test_unknown_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
-  - { id: test_unknown_stop, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test sans verdict : issue bloquée" }, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
-  - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.test.outputs.passed == false" }
-  - { id: test_failed_escalate, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test art encore en échec après corrections : issue bloquée. {{ steps.test.outputs.summary }}" }, when: "steps.test.outputs.passed == false" }
-  - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
-  - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Checks PR non verts après les tours de correction : issue bloquée" }, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
-  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
-  - { id: merge_review, kind: pipeline, use: merge-review-lite-helium, phase: Merge, pushes: false, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true", on_error: warn }
-  - id: merge_review_comment
-    kind: action
-    use: gh.pr_comment
-    phase: Merge
-    with: { body: "merge-review.md", body_dir: "{{ steps.merge_review.outputs.runDir }}" }
-    when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true && (steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'not-ready')"
-    on_error: warn
-  # A person validates before every merge: no approvals policy here.
-  - { id: merge_approval, kind: human, phase: Merge, prompt: "Regarder l'art (images et GIF de la PR) puis merger la PR ?", choices: [approve], when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
+  # Stops: `blocked`, then `fail` ends the run escalated, so every step below runs only on a green result.
+  - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.test.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test.outputs.passed != true)" }
+  - { id: test_failed_escalate, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test en échec ou sans verdict : issue bloquée. {{ steps.test.outputs.summary }}" }, when: "steps.test.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test.outputs.passed != true)" }
+  - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.checks.outputs.passed != true || (steps.ci.outputs.passed != true && steps.ci_fix.outputs.passed != true)" }
+  - { id: checks_failed_escalate, kind: action, use: fail, phase: Test, with: { kind: business, message: "CI Unity ou checks de la PR encore rouges après les corrections : issue bloquée. {{ steps.ci.outputs.url }}{{ steps.ci_fix.outputs.url }}" }, when: "steps.checks.outputs.passed != true || (steps.ci.outputs.passed != true && steps.ci_fix.outputs.passed != true)" }
+  - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
+  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Regarder l'art (images et GIF de la PR) puis merger la PR ?", choices: [approve] }
+  # `gh.merge` reports `conflict: true` instead of failing: `merge-conflict` merges the base into the branch, then it merges again.
   - id: merge_loop
     kind: loop
     phase: Merge
-    when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true"
     max: 2
     until: "steps.merge.outputs.merged == true || !(steps.merge_loop.iteration < settings.max_merge_rounds)"
     body:
       - { id: merge_fix, kind: pipeline, use: merge-conflict, pushes: true, when: "steps.merge.outputs.conflict == true" }
       - { id: merge, kind: action, use: gh.merge }
-  - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true && steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
-  - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true && steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
-  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
+  - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true" }
+  - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true" }
+  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge }
   - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }

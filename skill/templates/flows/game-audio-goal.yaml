@@ -29,14 +29,6 @@ steps:
   - { id: checks, kind: wait, use: pr.checks, phase: Merge, on_error: warn }
   - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.checks.outputs.passed != true" }
   - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Checks PR non verts : issue bloquée" }, when: "steps.checks.outputs.passed != true" }
-  - { id: merge_review, kind: pipeline, use: merge-review-lite-helium, phase: Merge, pushes: false, when: "steps.checks.outputs.passed == true", on_error: warn }
-  - id: merge_review_comment
-    kind: action
-    use: gh.pr_comment
-    phase: Merge
-    with: { body: "merge-review.md", body_dir: "{{ steps.merge_review.outputs.runDir }}" }
-    when: "steps.checks.outputs.passed == true && (steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'not-ready')"
-    on_error: warn
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.checks.outputs.passed == true" }
   # A person validates before every merge: no approvals policy here.
   - { id: merge_approval, kind: human, phase: Merge, prompt: "Écouter l'audio (fichiers de la PR) puis merger la PR ?", choices: [approve], when: "steps.checks.outputs.passed == true" }

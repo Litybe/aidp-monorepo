@@ -126,7 +126,7 @@ fragilités d'origine : voir le plan de conception.)
 | `art-produce-goal`, `art-test-goal`, `art-meta` | route art (`game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`) : production, puis test sans éditeur Unity qui corrige et reteste dans la même session (`art-test-goal`), sur Sonnet ; `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`) |
 | `map-produce-goal`, `map-test-goal` | route map (`game-map-goal`, `game-bug-map-goal`, `game-test-map-goal`) : production LDtk, puis test sans éditeur Unity qui corrige et reteste dans la même session (`map-test-goal`), sur Sonnet |
 | `audio-produce-goal` | route audio (`game-audio-goal`) : composition locale (`audio/aidp_audio.py`) sur Sonnet, revue comprise (par un agent qui n'a pas composé) ; l'humain écoute au merge |
-| `merge-review-lite-helium` | avis seul avant merge (`prepare`/`verdict` sur Haiku `hermes-claude` `low`) : revue sur Helium pour code, art, map et audio |
+| `merge-review-lite-helium` | avis seul avant merge (`prepare`/`verdict` sur Haiku `hermes-claude` `low`) : revue sur Helium, pour `game-bug-code-goal` seulement (merge possible sans humain) |
 | `merge-conflict` | résolution de conflit PR en worktree temporaire (Sonnet `low`) |
 | `flow-doctor` | lancé par le daemon quand un flow ou un run casse : diagnostic `diagnosis.json` et rapport ; le daemon valide et exécute l'action (liste blanche) |
 

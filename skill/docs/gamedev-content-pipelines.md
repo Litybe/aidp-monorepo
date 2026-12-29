@@ -61,8 +61,8 @@ Entrées : `issue`, `pr`, `palette`. Sorties : `findings.json`, `review.md`, `ve
 
 ## art-test-goal (legacy : templates/legacy/art-import.yaml)
 
-Un seul stage `executor`, sans éditeur Unity : il contrôle, corrige ce qui bloque, relance les contrôles et
-recommence (trois tentatives par défaut constaté), puis rend `passed`. Il n'assouplit aucun critère. Avant :
+Un seul stage `executor`, sans éditeur Unity : il lit la CI, contrôle, corrige ce qui bloque et relance les contrôles et
+les tests KO (trois tentatives par défaut constaté), puis rend `passed`. Il ne pousse rien si un défaut reste. Il n'assouplit aucun critère. Avant :
 
 Test Unity d'un asset. `prepare` (haiku) → `import` (sonnet : compile gate C1, `.meta` vérifiés et
 corrigés par le MCP Unity si l'importeur ne les applique pas, sprite placé dans une scène de test
@@ -107,8 +107,8 @@ cellules), cohérence BIBLE (règle `04_regle_de_conflit`). Puis les critères d
 
 ## map-test-goal (legacy : templates/legacy/map-test.yaml)
 
-Un seul stage `executor`, sans éditeur Unity : il contrôle, corrige ce qui bloque, relance les contrôles et
-recommence (trois tentatives par défaut constaté), puis rend `passed`. Il n'assouplit aucun critère. Avant :
+Un seul stage `executor`, sans éditeur Unity : il lit la CI, contrôle, corrige ce qui bloque et relance les contrôles et
+les tests KO (trois tentatives par défaut constaté), puis rend `passed`. Il ne pousse rien si un défaut reste. Il n'assouplit aucun critère. Avant :
 
 `prepare` (haiku : salles touchées, chemins critiques calculés depuis `world_graph.json` en
 respectant `requiert`, sondes et commandes du jeu) → `import` (sonnet : compile gate C1, réimport du
@@ -174,8 +174,8 @@ finit `done`. Les stages de dev ne lancent ni compile gate C1 ni tests C8 (`veri
 "deferred"`, `unity-verify.md` §0.0).
 
 **Voie de test**, une issue à la fois par projet : le dispatcher lance le `test_flow` de la route
-(`routing.yaml`) quand la voie est libre (`dispatcher.test_slots`, 1). `game-test-code-goal`, `game-test-art-goal` et `game-test-map-goal` tournent en worktree (les deux derniers sans éditeur). Dans `workspace: project`, `git.checkout` (`checkout`) exige un checkout propre, sinon `blocked: dirty-checkout`. Ensuite : boucle test (`aidp:testing`, test, commentaire, correction avec `fix_from: test` si `passed == false` ou checks PR rouges) → `gh.pr_ready`
-→ `aidp:awaiting-merge` → `merge-review-lite-helium` → `merge_approval` humain → `gh.merge` → `aidp:done`.
+(`routing.yaml`) quand la voie est libre (`dispatcher.test_slots`, 1). `game-test-code-goal`, `game-test-art-goal` et `game-test-map-goal` tournent en worktree (les deux derniers sans éditeur). Dans `workspace: project`, `git.checkout` (`checkout`) exige un checkout propre, sinon `blocked: dirty-checkout`. Ensuite (`aidp:testing`), trois passes et deux corrections au maximum : le flow lance la CI complète et attend les checks de la PR, l'agent lit les résultats, corrige, relance seulement les tests KO et pousse. L'agent tourne toujours en passe 1, en passe 2 seulement si c'est rouge, jamais en passe 3 ; il ne lance jamais la CI complète. Puis `gh.pr_ready`
+→ `aidp:awaiting-merge` → `merge_approval` humain → `gh.merge` → `aidp:done`.
 
 **Verrou** : un run `workspace: project` tient la ressource `unity-editor:<projet>` de sa première
 étape (`git.checkout`) jusqu'au retour (`git.restore`, ou fin du run). Un second flow de test reste en
@@ -255,4 +255,4 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
 
 ## Bugs levés par un test en échec
 
-Les flows `game-test-code-goal`, `game-test-art-goal`, `game-test-map-goal` confient test et correction à un seul agent (`unity-test-and-fix-goal`, `art-test-goal`, `map-test-goal`), relancé si les checks de la PR sont rouges, avant de bloquer. L'ancien modèle à création d'issue bug (`bug-write`, archivé dans `templates/legacy/bug-write.yaml`, flows `game-bug-*-lite*` archivés) : branche `fix/GH-<bug>` depuis `feat/GH-<n>`, PR vers `feat/GH-<n>`, merge auto si `clean`/`fixed`. Patch `routing.yaml` : voir `templates/flows/README.md`.
+Les flows `game-test-code-goal`, `game-test-art-goal`, `game-test-map-goal` confient test et correction à un seul agent (`unity-test-and-fix-goal`, `art-test-goal`, `map-test-goal`), relancé une seule fois si la CI ou les checks de la PR sont encore rouges, avant de bloquer. L'ancien modèle à création d'issue bug (`bug-write`, archivé dans `templates/legacy/bug-write.yaml`, flows `game-bug-*-lite*` archivés) : branche `fix/GH-<bug>` depuis `feat/GH-<n>`, PR vers `feat/GH-<n>`, merge auto si `clean`/`fixed`. Patch `routing.yaml` : voir `templates/flows/README.md`.
