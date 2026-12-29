@@ -334,7 +334,7 @@ When `dispatcher.launch` is `flow`, or a delivery is started with `POST /api/tic
 | The step `merge` is done (PR merged) | `in-review` to `done` |
 | A step escalates | any active status to `blocked` |
 
-The ticket frontmatter carries `autopilot.flow: <flow id>` (`perso-delivery` by default) for the life of the run. A Bug ticket works on `fix/<KEY>`; every other ticket on `feat/<KEY>`. A ticket with an active flow is never launched as a session. `dispatcher.launch: flow` in `config.yaml` (default `session`) makes the dispatcher start the default flow (`perso-delivery`) instead of a session. See [flows.md](flows.md#ticket-delivery-definition).
+The ticket frontmatter carries `autopilot.flow: <flow id>` for the life of the run. A Bug ticket works on `fix/<KEY>`; every other ticket on `feat/<KEY>`. A ticket with an active flow is never launched as a session. `dispatcher.launch: flow` in `config.yaml` (default `session`) makes the dispatcher start the flow the ticket's route names instead of a session; there is no default flow. See [flows.md](flows.md#ticket-delivery-definition).
 
 ## Dequeue order
 
@@ -759,7 +759,7 @@ manual start bypasses it. If the blockers form a cycle, the ticket is launched a
 
 ### Launch mode
 
-`dispatcher.launch` selects what the dispatcher starts for a ticket: `session` (default) or `flow`, which runs the default flow (`perso-delivery`). A ticket whose flow is active is skipped as `owned-by-flow` in `lastPlan.skipped`. With `flow` set and no flow engine attached, every ticket is skipped as `flow-unavailable`. The branch recorded for a flow-delivered ticket is `fix/<KEY>` for a Bug and `feat/<KEY>` for any other type. A manual start through `POST /api/tickets/:key/flow` ignores the dispatcher pause.
+`dispatcher.launch` selects what the dispatcher starts for a ticket: `session` (default) or `flow`, which runs the flow the ticket's route names in `routing.yaml`; a ticket naming none is skipped as `no-flow`. A ticket whose flow is active is skipped as `owned-by-flow` in `lastPlan.skipped`. With `flow` set and no flow engine attached, every ticket is skipped as `flow-unavailable`. The branch recorded for a flow-delivered ticket is `fix/<KEY>` for a Bug and `feat/<KEY>` for any other type. A manual start through `POST /api/tickets/:key/flow` ignores the dispatcher pause.
 
 ### Native runs
 

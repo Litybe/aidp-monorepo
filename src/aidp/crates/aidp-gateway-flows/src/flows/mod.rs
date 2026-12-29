@@ -55,7 +55,7 @@ use std::sync::{Arc, Mutex};
 use store::{is_active, FlowStore, IndexEntry, JournalLine};
 use tiny_http::Method;
 
-pub use crate::models::constants::ticket_flow::DEFAULT_FLOW;
+pub use crate::models::constants::ticket_flow::FLOW_NOT_NAMED;
 /// Folder of the skill root holding the flow definitions.
 pub const FLOW_TEMPLATES_DIR: &str = "templates/flows";
 /// Longest a writing action waits for its workspace before the step retries later.
@@ -87,7 +87,6 @@ pub fn start_ticket_flow(
     mut request: TicketFlowRequest,
 ) -> FlowReply {
     request.ticket = ticket;
-    request.flow.get_or_insert_with(|| DEFAULT_FLOW.to_string());
     let body = serde_json::to_value(&request).unwrap_or_default();
     http_routes::handle(engine, &Method::Post, FLOWS, &HashMap::new(), &body)
         .unwrap_or_else(route_missing_reply)
@@ -200,7 +199,7 @@ impl FlowEngine {
         Err(FlowEngineError::NotFound(format!("unknown flow `{name}`")).into())
     }
 
-    /// Starts the run of `ticket` on the named flow, or the default one.
+    /// Starts the run of `ticket` on the named flow; no name is an error.
     /// Answers `Conflict` with the existing run when the ticket already has one.
     pub fn start(
         self: &Arc<Self>,
@@ -219,18 +218,19 @@ impl FlowEngine {
     /// Starts an execution, returning its persisted state when the same request is retried.
     pub fn start_request(
         self: &Arc<Self>,
-        mut request: TicketFlowRequest,
+        request: TicketFlowRequest,
     ) -> anyhow::Result<FlowState> {
-        request
+        let name = request
             .flow
-            .get_or_insert_with(|| self.config.default_flow.clone());
+            .clone()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| anyhow::anyhow!(FLOW_NOT_NAMED))?;
         let _guard = mutex_lock(&self.start_guard);
         self.executor.require_running()?;
         if let Some(existing) = self.replayed_request(&request)? {
             return Ok(existing);
         }
-        let def =
-            self.load_definition(request.flow.as_deref().unwrap_or(&self.config.default_flow))?;
+        let def = self.load_definition(&name)?;
         self.start_request_locked(request, def)
     }
 

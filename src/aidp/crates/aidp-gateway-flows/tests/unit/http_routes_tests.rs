@@ -320,6 +320,9 @@ fn it_unknown_run_unknown_flow_and_bad_bodies_map_to_typed_errors() {
         json!({ "ticket": { "key": "LOC-6" }, "flow": "missing" }),
     );
     assert_eq!(unknown_flow.status, STATUS_NOT_FOUND);
+    let unnamed = api.post(FLOWS_PATH, json!({ "ticket": { "key": "LOC-6" } }));
+    assert_eq!(unnamed.status, STATUS_BAD_REQUEST);
+    assert_eq!(unnamed.body["error"], crate::flows::FLOW_NOT_NAMED);
 }
 
 #[test]

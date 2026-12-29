@@ -1616,12 +1616,15 @@ impl Dispatcher {
         let built = if ticket.autopilot.phase() == model::Phase::ToTest {
             plan::build_test_launch(&ticket, Some(store.routing()))
         } else {
-            plan::build_launch(&ticket, &catalog)
+            plan::build_dispatch_launch(&ticket, &catalog, store.config().dispatcher.launch)
         };
         let launch = match built {
             Ok(launch) => launch,
             Err(skip_reason) => {
-                return ForcedLaunch::without_session(skipped(skip_reason.as_str()));
+                return ForcedLaunch::without_session(LaunchAttemptOutcome::Skipped {
+                    reason: (&skip_reason).into(),
+                    detail: skip_reason.detail(),
+                });
             }
         };
         let warning = self.forced_cap_warning(store, &ticket);
@@ -2227,11 +2230,18 @@ impl Dispatcher {
         }
     }
 
-    /// Starts the default flow of the ticket instead of a session, then moves it to `in-progress`.
+    /// Starts the routed flow of the ticket instead of a session, then moves it to `in-progress`.
     /// A ticket with an active flow run is skipped, never started twice.
     fn start_delivery_flow(&self, store: &TicketStore, l: &plan::Launch) -> LaunchAttemptOutcome {
         let Some(engine) = lock(&self.flows).clone() else {
             return skipped(aidp_tickets::SkipReason::FlowUnavailable);
+        };
+        let Some(flow) = l.flow.as_deref() else {
+            let reason = plan::SkipReason::NoFlow;
+            return LaunchAttemptOutcome::Skipped {
+                reason: (&reason).into(),
+                detail: reason.detail(),
+            };
         };
         let Ok((ticket, _, _)) = store.get(&l.key) else {
             return skipped(aidp_tickets::SkipReason::Vanished);
@@ -2240,7 +2250,7 @@ impl Dispatcher {
             Ok(value) => value,
             Err(e) => return start_failure_outcome(&e.into()),
         };
-        match engine.start(ticket_value, l.flow.as_deref(), None) {
+        match engine.start(ticket_value, Some(flow), None) {
             Ok(state) => self.record_flow_started(store, l, &state.def.id),
             Err(e) => match e.downcast_ref::<FlowEngineError>() {
                 Some(FlowEngineError::Conflict { .. }) => {

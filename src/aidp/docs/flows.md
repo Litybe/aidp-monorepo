@@ -373,9 +373,11 @@ repository.
 
 ## Ticket delivery definition
 
-The flow the daemon starts when a request names none is `perso-delivery`: the dispatcher with
-`dispatcher.launch: flow`, `POST /api/tickets/:key/flow` without `flow`, and `aidp flow start KEY`
-without `--flow`. The skill's `templates/flows/perso-delivery.yaml` holds it: worktree, branch,
+There is no default flow. `POST /api/flows` and `POST /api/tickets/:key/flow` without `flow`, and
+`aidp flow start KEY` without `--flow`, answer `400` asking for the flow name. With
+`dispatcher.launch: flow`, a ticket whose route names no flow is skipped as `no-flow` in
+`lastPlan.skipped`. The archived `templates/legacy/flows/perso-delivery.yaml` holds the former
+ticket delivery: worktree, branch,
 `dev-unity` (pushes), `review-unity`, `fix-review-unity`, PR ready, human merge
 (`merge_approval`, then `gh.merge` pinned on the head sha), worktree cleanup.
 

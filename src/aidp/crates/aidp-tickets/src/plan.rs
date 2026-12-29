@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::blockers;
 use crate::model::{Source, Status, Ticket};
-use crate::models::enums::LaunchDetail;
+use crate::models::enums::{DispatcherLaunch, LaunchDetail};
 use crate::models::track::Track;
 
 /// Template input carrying a GitHub issue number (issue mode of `dev-unity` and its siblings).
@@ -141,7 +141,16 @@ pub enum SkipReason {
     NoTestSlot,
     /// A flow run still owns the ticket: it takes no slot from the next candidates.
     FlowOwned,
+    /// `dispatcher.launch` is `flow` and the ticket names no flow.
+    NoFlow,
 }
+
+/// Wire slug of [`SkipReason::NoFlow`].
+pub const SKIP_NO_FLOW: &str = "no-flow";
+
+/// Detail of [`SkipReason::NoFlow`].
+pub const NO_FLOW_DETAIL: &str =
+    "no flow named: set `flow` for the service in routing.yaml, or start a flow by name";
 
 /// Wire slug of [`SkipReason::WorktreeCap`].
 pub const SKIP_WORKTREE_CAP: &str = "worktree-cap";
@@ -184,6 +193,7 @@ impl SkipReason {
             SkipReason::NoSlot => "no-slot".to_string(),
             SkipReason::NoTestSlot => "no-test-slot".to_string(),
             SkipReason::FlowOwned => "owned-by-flow".to_string(),
+            SkipReason::NoFlow => SKIP_NO_FLOW.to_string(),
             SkipReason::NeedsRouting => "needs-routing".to_string(),
             SkipReason::NoTemplate => "no-template".to_string(),
             SkipReason::TemplateWithoutDemandMode => "template-without-demand-mode".to_string(),
@@ -204,6 +214,7 @@ impl SkipReason {
     pub fn detail(&self) -> Option<String> {
         match self {
             SkipReason::WorktreeCap(holders) => Some(holders.join(", ")),
+            SkipReason::NoFlow => Some(NO_FLOW_DETAIL.to_string()),
             _ => None,
         }
     }
@@ -494,6 +505,21 @@ pub fn build_launch(t: &Ticket, templates: &TemplateCatalog) -> Result<Launch, S
     })
 }
 
+/// [`build_launch`] under `mode`: with `flow`, a routed ticket naming no flow is refused.
+pub fn build_dispatch_launch(
+    t: &Ticket,
+    templates: &TemplateCatalog,
+    mode: DispatcherLaunch,
+) -> Result<Launch, SkipReason> {
+    let built = build_launch(t, templates);
+    let unnamed = mode == DispatcherLaunch::Flow && t.flow.as_deref().is_none_or(str::is_empty);
+    match built {
+        Err(SkipReason::NeedsRouting) => Err(SkipReason::NeedsRouting),
+        _ if unnamed => Err(SkipReason::NoFlow),
+        other => other,
+    }
+}
+
 /// The launch of a `to-test` ticket: its route's `test_flow`, in the test lane.
 pub fn build_test_launch(
     t: &Ticket,
@@ -758,7 +784,7 @@ pub fn plan_with_lanes(
             skipped.push((t.key.clone(), SkipReason::Paused));
             continue;
         }
-        let mut launch = match build_launch(t, templates) {
+        let mut launch = match build_dispatch_launch(t, templates, cfg.launch) {
             Ok(launch) => launch,
             Err(skip_reason) => {
                 skipped.push((t.key.clone(), skip_reason));
