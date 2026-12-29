@@ -29,4 +29,7 @@ pub struct PipelineLaunch {
     pub agent_executor: AgentExecutor,
     /// True when the run works in the project's main checkout (flow `workspace: project`): no worktree.
     pub project_checkout: bool,
+    /// Id of the flow and the `mcp:` it declares.
+    pub flow: String,
+    pub flow_mcp: Vec<String>,
 }

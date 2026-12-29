@@ -89,6 +89,7 @@ pub mod setting_field;
 pub mod setting_issue;
 pub mod start_request;
 pub mod token_totals;
+pub mod workflow_mcp;
 pub mod worktree_create_request;
 pub mod worktree_create_response;
 pub mod worktree_pr_target;

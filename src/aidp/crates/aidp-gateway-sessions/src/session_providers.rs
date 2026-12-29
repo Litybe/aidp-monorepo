@@ -13,6 +13,10 @@ impl SessionManager {
     }
 
     /// Ephemeral MCP definitions shared by every launch path of this runtime.
+    pub fn mcp_hub(&self) -> &crate::mcp_hub_store::McpHubStore {
+        &self.mcp_hub
+    }
+
     pub fn mcp_configurations(
         &self,
     ) -> &Arc<crate::models::mcp_configuration_registry::McpConfigurationRegistry> {

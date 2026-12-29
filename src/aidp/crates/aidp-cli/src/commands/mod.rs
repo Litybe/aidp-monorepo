@@ -11,6 +11,8 @@ pub mod gh;
 pub mod git;
 pub mod knowledge;
 pub mod mcp_control;
+pub mod mcp_hub;
+pub mod mcp_hub_daemon;
 pub mod mcp_rag;
 pub mod memory;
 pub mod memory_hook;

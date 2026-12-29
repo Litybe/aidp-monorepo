@@ -88,8 +88,31 @@ export function reviewDetail(summary: string): string {
     .join(' · ')
 }
 
+/** The `mcp_call` of the AIDP hub under any harness prefix (`mcp__hub__`, `mcp__editor_hub_<hash>__`, `mcp_hub_`). */
+const HUB_CALL = /^mcp_{1,2}(?:editor_)?hub(?:_[0-9a-f]+)?_{1,2}mcp_call$/i
+
+/** Hermes ACP records the arguments of a call as JSON text in its content block. */
+function acpArguments(input: Record<string, unknown> | null): Record<string, unknown> | null {
+  const content = input?.['content']
+  if (!Array.isArray(content)) return input
+  try {
+    return asRecord(JSON.parse(stringOf(asRecord(asRecord(content[0])?.['content'])?.['text'])))
+  } catch {
+    return null
+  }
+}
+
+/** A hub call as the direct one it stands for, so the views keyed on a tool name keep working. */
+export function unwrapHubCall(name: string, input: unknown): { name: string; input: unknown } {
+  const args = HUB_CALL.test(name) ? acpArguments(asRecord(input)) : null
+  const server = stringOf(args?.['server'])
+  const tool = stringOf(args?.['tool'])
+  return server && tool ? { name: `mcp__${server}__${tool}`, input: args?.['arguments'] ?? {} } : { name, input }
+}
+
 /** A `tool` line: the one-line summary and what the expanded view shows. */
-export function toolLine(name: string, input: unknown, id?: string, parent?: string): Omit<StreamLine, 'id'> {
+export function toolLine(called: string, raw: unknown, id?: string, parent?: string): Omit<StreamLine, 'id'> {
+  const { name, input } = unwrapHubCall(called, raw)
   if (name === REVIEW_TOOL) return { kind: 'review', text: reviewDetail(stringOf(asRecord(input)?.['summary'])), parent }
   const { role, label } = describeTool(name, input)
   const text = role === 'tool' ? summariseTool(name, input) : `${name} · ${label}`

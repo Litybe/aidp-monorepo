@@ -1,0 +1,5 @@
+id: game-art-goal
+version: 1
+mcp: [unity-mcp]
+steps:
+  - { id: implement, kind: pipeline, use: art-produce-goal }

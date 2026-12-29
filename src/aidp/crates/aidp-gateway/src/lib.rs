@@ -19,10 +19,11 @@ pub use aidp_gateway_runs::{
 };
 pub use aidp_gateway_sessions::{
     aidp_bin, attachments, builtin_providers, changes, cost_routes, diff_parser, general_settings,
-    issue_cost, mcp_configurations, multi_budget, pixellab_usage, projects, provider_config_file,
-    provider_quota_eval, queue, routing, run_costs, runs, session_activity, session_checkpoints,
-    session_context, session_db, session_images, session_machine, session_recost, session_resume,
-    sessions, ticket_ceiling, ticket_cost, usage, workflow_progress, workspace_resolver, worktrees,
+    issue_cost, mcp_configurations, mcp_hub_store, mcp_workflow, multi_budget, pixellab_usage,
+    projects, provider_config_file, provider_quota_eval, queue, routing, run_costs, runs,
+    session_activity, session_checkpoints, session_context, session_db, session_images,
+    session_machine, session_recost, session_resume, sessions, ticket_ceiling, ticket_cost, usage,
+    workflow_progress, workspace_resolver, worktrees,
 };
 
 pub mod agent_tools;
@@ -51,7 +52,13 @@ pub mod launch_gates;
 pub mod legacy_archive;
 pub mod local_view;
 pub mod manual_run;
+pub mod mcp_hub;
+pub mod mcp_hub_catalog;
+pub mod mcp_hub_config;
+pub mod mcp_hub_session;
 pub mod mcp_servers;
+pub mod mcp_upstream;
+pub mod mcp_workflows;
 pub mod memory_ingest;
 pub mod memory_routes;
 pub mod model_routes;

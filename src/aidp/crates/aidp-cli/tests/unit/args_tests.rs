@@ -263,3 +263,24 @@ fn stage_tokens_accepts_the_transcripts_dir_flag_and_its_legacy_alias() {
         assert_eq!(transcripts_dir, Some(PathBuf::from("/t")));
     }
 }
+
+#[test]
+fn the_mcp_hub_needs_a_session_and_takes_no_server_list() {
+    let parse = |extra: &[&str]| {
+        let mut arguments = vec!["aidp", "mcp", "hub"];
+        arguments.extend_from_slice(extra);
+        Cli::try_parse_from(arguments)
+            .map(|_| ())
+            .map_err(|error| error.kind())
+    };
+
+    assert_eq!(
+        parse(&[]),
+        Err(clap::error::ErrorKind::MissingRequiredArgument)
+    );
+    assert_eq!(
+        parse(&["--session", "session", "--enable", "server"]),
+        Err(clap::error::ErrorKind::UnknownArgument)
+    );
+    assert_eq!(parse(&["--session", "session"]), Ok(()));
+}

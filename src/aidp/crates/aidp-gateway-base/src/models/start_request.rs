@@ -100,6 +100,9 @@ pub struct StartRequest {
     /// Who launches the agent sessions of a native run. Set in process by a flow launch, never read from a request body.
     #[serde(skip)]
     pub agent_executor: crate::models::enums::AgentExecutor,
+    /// The MCP servers of the flow launching the session. Never read from a request body.
+    #[serde(skip)]
+    pub workflow_mcp: Option<super::workflow_mcp::WorkflowMcp>,
 }
 
 impl StartRequest {

@@ -2424,6 +2424,7 @@ fn route(
             | crate::models::constants::dictation::DICTATION_SEGMENT
             | crate::models::constants::mcp_configuration::RUNTIME_SEGMENT
             | crate::models::constants::mcp_servers::MCP_SEGMENT
+            | crate::models::constants::mcp_hub::MCP_HUB_SEGMENT
             | "providers",
         ) => system::route(request),
         _ => Ok(err(STATUS_NOT_FOUND, ROUTE_NOT_FOUND)),

@@ -785,6 +785,7 @@ fn validate_tool_enforcement_refuses_strict_when_registry_is_incomplete() {
     review.agent = Some("reviewer".into());
     let pipe = Pipeline {
         version: 5,
+        mcp: Vec::new(),
         id: "toolenf-validate".to_string(),
         name: String::new(),
         description: String::new(),

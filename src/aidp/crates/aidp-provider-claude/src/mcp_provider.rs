@@ -5,12 +5,14 @@ use aidp_agents::{AgentError, McpConfiguration, McpTransport};
 use crate::models::constants::mcp::*;
 use crate::models::mcp_provider_server::McpProviderServer;
 
+/// `first_index` numbers the variables after those of the previous `--mcp-config` of the launch.
 pub(crate) fn claude_configuration(
     configuration: &McpConfiguration,
+    first_index: usize,
 ) -> Result<(String, BTreeMap<String, String>), AgentError> {
     let mut servers = servers(configuration)?;
     let mut environment = BTreeMap::new();
-    let mut index = 0usize;
+    let mut index = first_index;
     let mut substitute = |value: &mut String| {
         let name = format!("{CLAUDE_VALUE_PREFIX}{index}");
         index += 1;

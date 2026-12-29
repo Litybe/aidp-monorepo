@@ -10,7 +10,10 @@
     "--permission-mode",
     "auto",
     "--add-dir",
-    "run-dir"
+    "run-dir",
+    "--strict-mcp-config",
+    "--mcp-config",
+    "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
   ],
   "cwd": "<project>",
   "piped_stdin": true,
@@ -18,6 +21,13 @@
   "piped_stderr": true,
   "envs": {
     "AIDP_BIN": "<aidp-bin>",
+    "AIDP_MCP_VALUE_0": "<aidp-bin>",
+    "AIDP_MCP_VALUE_1": "mcp",
+    "AIDP_MCP_VALUE_2": "hub",
+    "AIDP_MCP_VALUE_3": "--session",
+    "AIDP_MCP_VALUE_4": "<session>",
+    "AIDP_MCP_VALUE_5": "--cwd",
+    "AIDP_MCP_VALUE_6": "<project>",
     "PATH": "<path>"
   }
 }

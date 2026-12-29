@@ -248,6 +248,7 @@ mod validate_inputs {
     fn pipe_with_inputs(inputs: BTreeMap<String, InputSpec>) -> Pipeline {
         Pipeline {
             version: 5,
+            mcp: Vec::new(),
             id: "test-pipe".into(),
             name: String::new(),
             description: String::new(),

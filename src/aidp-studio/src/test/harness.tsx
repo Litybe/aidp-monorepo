@@ -20,6 +20,8 @@ export interface MockReply {
   status?: number
   body?: unknown
   text?: string
+  /** The request never answers. */
+  pending?: boolean
 }
 
 export interface RecordedCall {
@@ -55,6 +57,7 @@ export function mockApi(routes: Record<string, Handler>) {
       )
     }
     const reply = typeof handler === 'function' ? handler(call) : handler
+    if (reply.pending) return new Promise<Response>(() => {})
     const status = reply.status ?? 200
     if (reply.text !== undefined) {
       return Promise.resolve(new Response(reply.text, { status, headers: { 'content-type': 'text/markdown' } }))

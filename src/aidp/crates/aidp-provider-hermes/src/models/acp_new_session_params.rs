@@ -1,9 +1,9 @@
+use super::acp_mcp_server::AcpMcpServer;
 use serde::Serialize;
-use serde_json::Value;
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpNewSessionParams {
     pub cwd: String,
-    pub mcp_servers: Vec<Value>,
+    pub mcp_servers: Vec<AcpMcpServer>,
 }

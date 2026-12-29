@@ -73,6 +73,7 @@ fn flat_pipeline_strategy() -> impl Strategy<Value = Pipeline> {
 
         Pipeline {
             version: 1,
+            mcp: Vec::new(),
             id: "flat_pipeline".to_string(),
             name: String::new(),
             description: String::new(),
@@ -204,6 +205,7 @@ fn fixture_eval_ctx() -> (RunState, Pipeline) {
 
     let pipe = Pipeline {
         version: 1,
+        mcp: Vec::new(),
         id: "test".to_string(),
         name: String::new(),
         description: String::new(),

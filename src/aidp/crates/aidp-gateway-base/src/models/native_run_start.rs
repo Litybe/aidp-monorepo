@@ -71,4 +71,7 @@ pub struct StartNativeRun {
     /// Who launches the agent sessions: the gateway, or a host that claims one job per session.
     #[serde(default, skip_serializing_if = "AgentExecutor::is_internal")]
     pub agent_executor: AgentExecutor,
+    /// The MCP servers of the flow launching the run; the daemon's to set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_mcp: Option<crate::models::workflow_mcp::WorkflowMcp>,
 }

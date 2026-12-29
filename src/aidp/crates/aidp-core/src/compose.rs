@@ -93,8 +93,10 @@ fn under_roots(path: &Path, roots: &[&Path]) -> bool {
 /// every referenced pipeline inlined and namespaced.
 pub fn expand(pipe: &Pipeline, roots: &[&Path]) -> anyhow::Result<Pipeline> {
     let mut visited = vec![pipe.id.clone()];
-    let (stages, _entries) = expand_inner(pipe, roots, &mut visited, 0)?;
+    let mut mcp = pipe.mcp.clone();
+    let (stages, _entries) = expand_inner(pipe, roots, &mut visited, 0, &mut mcp)?;
     let mut out = pipe.clone();
+    out.mcp = mcp;
     out.stages = stages;
     check_duplicate_names(&out)?;
 
@@ -133,6 +135,7 @@ fn expand_inner(
     roots: &[&Path],
     visited: &mut Vec<String>,
     depth: usize,
+    mcp: &mut Vec<String>,
 ) -> anyhow::Result<(Vec<Stage>, HashSet<String>)> {
     // Reject composites AND nested loops inside loop bodies (unsupported in v1).
     // A nested loop would be silently flattened by the emitter into one-shot
@@ -229,8 +232,13 @@ fn expand_inner(
 
         visited.push(child.id.clone());
         let (child_flat, child_entries) =
-            expand_inner(&child, &child_root_refs, visited, depth + 1)?;
+            expand_inner(&child, &child_root_refs, visited, depth + 1, mcp)?;
         visited.pop();
+        for server in &child.mcp {
+            if !mcp.contains(server) {
+                mcp.push(server.clone());
+            }
+        }
 
         // Validate required child inputs are satisfied by the composite mapping.
         let input_map = build_input_map(s);

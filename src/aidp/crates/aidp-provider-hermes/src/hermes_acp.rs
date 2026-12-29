@@ -27,6 +27,8 @@ use serde_json::Value;
 use crate::hermes_acp_events::{
     model_of, resolve_model, review_events, strip_provider, turn_ended,
 };
+use crate::models::acp_env_variable::AcpEnvVariable;
+use crate::models::acp_mcp_server::AcpMcpServer;
 use crate::models::constants::hermes_acp::{
     ACP_COMMAND, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL, CLIENT_NAME,
     CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, KEY_CONFIG_OPTIONS,
@@ -52,6 +54,39 @@ use crate::models::{
     AcpNotification, AcpPromptParams, AcpRequest, HermesAcpControl, HermesAcpPumpGuard,
     HermesAcpSession, HermesAcpState, HermesProvider,
 };
+
+/// The hub of the session as ACP `mcpServers`; empty when the host gave none.
+fn hub_servers(spec: &AgentSpec) -> Result<Vec<AcpMcpServer>, AgentError> {
+    let Some(configuration) = &spec.mcp_hub else {
+        return Ok(Vec::new());
+    };
+    configuration
+        .servers
+        .iter()
+        .map(|server| {
+            let expand = |value: &str| configuration.expand(value);
+            Ok(AcpMcpServer {
+                name: server.name.clone(),
+                command: expand(server.command.as_deref().unwrap_or_default())?,
+                args: server
+                    .args
+                    .iter()
+                    .map(|arg| expand(arg))
+                    .collect::<Result<_, _>>()?,
+                env: server
+                    .env
+                    .iter()
+                    .map(|(name, value)| {
+                        Ok(AcpEnvVariable {
+                            name: name.clone(),
+                            value: expand(value)?,
+                        })
+                    })
+                    .collect::<Result<_, AgentError>>()?,
+            })
+        })
+        .collect()
+}
 
 fn closed_input() -> AgentError {
     AgentError::Io(std::io::Error::new(
@@ -457,7 +492,7 @@ impl HermesAcpSession {
                 AcpLoadSessionParams {
                     cwd,
                     session_id: id.to_string(),
-                    mcp_servers: Vec::new(),
+                    mcp_servers: hub_servers(&self.spec)?,
                 },
                 deadline,
             )?,
@@ -465,7 +500,7 @@ impl HermesAcpSession {
                 METHOD_SESSION_NEW,
                 AcpNewSessionParams {
                     cwd,
-                    mcp_servers: Vec::new(),
+                    mcp_servers: hub_servers(&self.spec)?,
                 },
                 deadline,
             )?,

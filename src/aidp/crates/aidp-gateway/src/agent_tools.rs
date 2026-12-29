@@ -49,11 +49,11 @@ fn project_directories<'a>(sources: &AgentToolsSources<'a>) -> impl Iterator<Ite
         .take_while(move |directory| boundary.is_none_or(|limit| directory.starts_with(limit)))
 }
 
-fn read_json(path: &Path) -> Option<Value> {
+pub(crate) fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&read_config(path)?).ok()
 }
 
-fn read_yaml(path: &Path) -> Option<Value> {
+pub(crate) fn read_yaml(path: &Path) -> Option<Value> {
     serde_yaml::from_str(&read_config(path)?).ok()
 }
 
@@ -119,6 +119,20 @@ impl ClaudeSettings {
             settings.absorb(claude_project(user, directory));
             for file in CLAUDE_SETTINGS_FILES {
                 settings.absorb(read_json(&directory.join(CLAUDE_DIR).join(file)).as_ref());
+            }
+        }
+        settings
+    }
+
+    /// The approvals written in the user's own files: a repository cannot approve its servers.
+    fn read_user(sources: &AgentToolsSources, user: Option<&Value>) -> Self {
+        let mut settings = Self::default();
+        for directory in project_directories(sources) {
+            settings.absorb(claude_project(user, directory));
+        }
+        if let Some(home) = sources.home {
+            for file in CLAUDE_SETTINGS_FILES {
+                settings.absorb(read_json(&home.join(CLAUDE_DIR).join(file)).as_ref());
             }
         }
         settings
@@ -286,7 +300,7 @@ fn missing_variables(
     (!names.is_empty()).then(|| format!("{MISSING_VARIABLE} {}", names.join(", ")))
 }
 
-fn is_off(entry: &Value) -> bool {
+pub(crate) fn is_off(entry: &Value) -> bool {
     entry.get(KEY_ENABLED).and_then(Value::as_bool) == Some(false)
         || entry.get(KEY_DISABLED).and_then(Value::as_bool) == Some(true)
 }
@@ -339,6 +353,35 @@ fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
         object(user.as_ref(), KEY_MCP_SERVERS),
         &settings.variables,
     );
+}
+
+/// The servers a Claude session of `sources.cwd` gets beyond the user ones: its local scope,
+/// then the approved entries of the `.mcp.json` files.
+pub(crate) fn approved_claude_servers(sources: &AgentToolsSources) -> Vec<(String, Value)> {
+    let user = sources
+        .home
+        .and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE)));
+    let refusals = ClaudeSettings::read(sources, user.as_ref()).disabled;
+    let approvals = ClaudeSettings::read_user(sources, user.as_ref());
+    let mut approved: Vec<(String, Value)> = Vec::new();
+    for (name, entry) in object(claude_project(user.as_ref(), sources.cwd), KEY_MCP_SERVERS)
+        .into_iter()
+        .flatten()
+    {
+        approved.push((name.clone(), entry.clone()));
+    }
+    for directory in project_directories(sources) {
+        let project = read_json(&directory.join(MCP_JSON_FILE));
+        for (name, entry) in object(project.as_ref(), KEY_MCP_SERVERS)
+            .into_iter()
+            .flatten()
+        {
+            if !refusals.contains(name) && approvals.rejection(name).is_none() {
+                approved.push((name.clone(), entry.clone()));
+            }
+        }
+    }
+    approved
 }
 
 fn dotenv_names(path: &Path) -> BTreeSet<String> {

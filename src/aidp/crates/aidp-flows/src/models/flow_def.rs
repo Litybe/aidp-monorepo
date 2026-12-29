@@ -14,6 +14,9 @@ pub struct FlowDef {
     pub inputs: BTreeMap<String, Value>,
     #[serde(default)]
     pub settings: BTreeMap<String, Value>,
+    /// MCP servers switched on in the sessions of the flow.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
     #[serde(default)]
     pub blocks: BTreeMap<String, Vec<Step>>,
     #[serde(default)]

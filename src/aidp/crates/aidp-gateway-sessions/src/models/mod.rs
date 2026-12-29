@@ -14,6 +14,8 @@ pub mod hosted_permission_wording;
 pub mod launch_provider;
 pub mod log_session_event;
 pub mod mcp_configuration_registry;
+pub mod mcp_hub_document;
+pub mod mcp_session_choice;
 pub mod multi_budget_evaluation;
 pub mod provider_budget_input;
 pub mod provider_cooldowns;

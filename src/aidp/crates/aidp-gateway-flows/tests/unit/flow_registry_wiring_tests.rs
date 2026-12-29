@@ -163,6 +163,8 @@ fn pipeline_launch(autonomous: bool) -> PipelineLaunch {
         effort: None,
         agent_executor: AgentExecutor::Internal,
         project_checkout: false,
+        flow: Default::default(),
+        flow_mcp: Vec::new(),
     }
 }
 

@@ -64,9 +64,15 @@
     "Bash(pnpm *)",
     "Bash(yarn *)",
     "Bash(make *)",
+    "mcp__hub__mcp_search",
+    "mcp__hub__mcp_call",
+    "mcp__hub__mcp_enable",
     "Bash(git push)",
     "Bash(git push origin fix/pr-7)",
-    "Bash(git push origin HEAD:fix/pr-7)"
+    "Bash(git push origin HEAD:fix/pr-7)",
+    "--strict-mcp-config",
+    "--mcp-config",
+    "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
   ],
   "cwd": "<project>",
   "piped_stdin": true,
@@ -76,6 +82,13 @@
     "AIDP_ALLOWED_PUSH_BRANCH": "fix/pr-7",
     "AIDP_AUTONOMOUS": "1",
     "AIDP_BIN": "<aidp-bin>",
+    "AIDP_MCP_VALUE_0": "<aidp-bin>",
+    "AIDP_MCP_VALUE_1": "mcp",
+    "AIDP_MCP_VALUE_2": "hub",
+    "AIDP_MCP_VALUE_3": "--session",
+    "AIDP_MCP_VALUE_4": "<session>",
+    "AIDP_MCP_VALUE_5": "--cwd",
+    "AIDP_MCP_VALUE_6": "<project>",
     "PATH": "<path>"
   }
 }

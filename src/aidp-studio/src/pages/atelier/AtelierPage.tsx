@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { useAgentTools, useAutomations, useHermesCron } from '../../api/f1queries'
 import type { AgentKind } from '../../api/generated/AgentKind'
 import type { Automation } from '../../api/generated/Automation'
+import { isMissing } from '../../api/http'
+import { useMcpHubDefaults } from '../../api/mcpServers'
 import { useProjects } from '../../api/queries'
 import { useCurrentProject } from '../../components/ProjectSelector'
 import { Button } from '../../components/ui/Button'
@@ -15,6 +17,7 @@ import { AGENT_KINDS, AGENT_LABELS } from '../../lib/agents'
 import { AutomationDrawer } from './AutomationDrawer'
 import { scheduleLabel, triggerLabel } from './automationForm'
 import { ScheduledTable } from './ScheduledTable'
+import { McpWorkflows } from './McpWorkflows'
 import type { AtelierSearch, AtelierTab } from './search'
 import { CommandTable, McpTable, SkillTable } from './ToolTabs'
 
@@ -30,6 +33,7 @@ export default function AtelierPage() {
   const current = useCurrentProject()
   const cwd = projects.data?.find((project) => project.id === current)?.path
   const tools = useAgentTools(cwd)
+  const hub = useMcpHubDefaults()
   const automations = useAutomations()
   const cron = useHermesCron()
   const [query, setQuery] = useState('')
@@ -52,7 +56,17 @@ export default function AtelierPage() {
     if (projects.isError) return <Failure what="Projets illisibles" error={projects.error} />
     if (tools.isError) return <Failure what="Outils des agents illisibles" error={tools.error} />
     if (!data) return projects.isPending || cwd ? <Skeleton label="Lecture des outils…" /> : <p className="text-xs text-ink-faint">{projects.data?.length ? 'Choisissez un projet.' : 'Aucun projet enregistré.'}</p>
-    if (tab === 'mcp') return <McpTable servers={data.mcpServers.filter((server) => match(server.name, server.target) && (!agent || server.agents.some((entry) => entry.agent === agent)))} />
+    if (tab === 'mcp') {
+      const unread = (hub.data?.servers ?? []).filter((entry) => !data.mcpServers.some((server) => server.name === entry.name))
+      const servers = [...data.mcpServers, ...unread.map(({ name, transport }) => ({ name, transport, target: '', agents: [] }))]
+      return (
+        <div className="space-y-3">
+          {hub.isError && !isMissing(hub.error) ? <Failure what="Réglages par défaut illisibles" error={hub.error} /> : null}
+          <McpTable hub={hub.data} servers={servers.filter((server) => match(server.name, server.target) && (!agent || server.agents.some((entry) => entry.agent === agent)))} />
+          <McpWorkflows servers={hub.data?.servers.map((server) => server.name) ?? []} match={match} />
+        </div>
+      )
+    }
     if (tab === 'skills') return <SkillTable skills={data.skills.filter((skill) => match(skill.name, skill.description) && (!agent || skill.agents.includes(agent)))} />
     return <CommandTable commands={data.commands.filter((command) => match(command.name, command.description))} />
   }

@@ -91,6 +91,29 @@ class GuardTests(GuardCase):
     def test_ro_tool_call_wrapper_checked(self):
         self.assertBlocked("aidp-art", "tool_call", {"calls": [{"name": "mcp__aseprite__draw"}]}, AIDP_STAGE="brief")
 
+    def test_hub_mcp_call_is_guarded_like_the_direct_call(self):
+        draw = {"server": "aseprite", "tool": "draw", "arguments": {}}
+        for name in ("mcp__hub__mcp_call", "mcp__editor_hub_1a2b3c__mcp_call", "mcp_hub_mcp_call"):
+            self.assertBlocked("aidp-art", name, draw, AIDP_STAGE="review")
+            self.assertAllowed("aidp-art", name, {"server": "aseprite", "tool": "lint"}, AIDP_STAGE="review")
+        unity = {"server": "unity-mcp", "tool": "Unity_RunCommand"}
+        self.assertBlocked("aidp-ro", "mcp__hub__mcp_call", unity)
+        wrapped = {"calls": [{"name": "mcp__hub__mcp_call", "arguments": draw}]}
+        self.assertBlocked("aidp-art", "tool_call", wrapped, AIDP_STAGE="brief")
+
+    def test_unreadable_hub_call_is_refused_in_read_only(self):
+        for call in (
+            {"server": "aseprite", "tool": "draw.all"},
+            {"server": "ase prite", "tool": "draw"},
+            {"server": "aseprite", "tool": "draw__lint"},
+            {"server": "aseprite"},
+            "aseprite",
+        ):
+            self.assertBlocked("aidp-art", "mcp__hub__mcp_call", call, AIDP_STAGE="review")
+            wrapped = {"calls": [{"name": "mcp__hub__mcp_call", "arguments": call}]}
+            self.assertBlocked("aidp-art", "tool_call", wrapped, AIDP_STAGE="review")
+            self.assertAllowed("aidp-art", "mcp__hub__mcp_call", call, AIDP_STAGE="generate")
+
     def test_read_only_env_forces_ro(self):
         self.assertBlocked("aidp-worktree", "write_file", {"path": "W:/wt/GH-1/a.cs"}, AIDP_READ_ONLY="1")
 

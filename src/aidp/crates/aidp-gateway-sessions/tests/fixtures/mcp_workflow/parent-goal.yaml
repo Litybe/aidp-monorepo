@@ -1,0 +1,5 @@
+version: 5
+id: parent-goal
+mcp: [chosen]
+stages:
+  - { name: child, type: pipeline, uses: child-goal }

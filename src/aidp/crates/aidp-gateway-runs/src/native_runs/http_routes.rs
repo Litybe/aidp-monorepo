@@ -87,6 +87,7 @@ fn parse_request(body: &Value) -> Result<StartNativeRun, FlowReply> {
         origin: None,
         ticket: None,
         agent_executor: Default::default(),
+        workflow_mcp: None,
         ..request
     })
 }

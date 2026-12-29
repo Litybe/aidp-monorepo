@@ -25,7 +25,7 @@ fn configuration() -> McpConfiguration {
 
 #[test]
 fn claude_configuration_keeps_every_literal_out_of_argv() {
-    let (json, environment) = claude_configuration(&configuration()).unwrap();
+    let (json, environment) = claude_configuration(&configuration(), 0).unwrap();
     assert!(!json.contains(SECRET));
     assert!(!json.contains(EXPECTED_HEADER));
     assert!(environment.values().any(|value| value == EXPECTED_HEADER));

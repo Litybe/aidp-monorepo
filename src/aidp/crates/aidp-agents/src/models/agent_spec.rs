@@ -40,6 +40,8 @@ pub struct AgentSpec {
     pub mcp_configuration: Option<Arc<super::mcp_configuration::McpConfiguration>>,
     /// Servers added next to the user's own: unlike `mcp_configuration`, never makes the config strict.
     pub additional_mcp_configuration: Option<Arc<super::mcp_configuration::McpConfiguration>>,
+    /// The session's `hub` server; a provider that cannot inject it ignores it.
+    pub mcp_hub: Option<Arc<super::mcp_configuration::McpConfiguration>>,
     /// The agent may ask its owner questions: the provider must relay them, in any mode.
     pub ask_questions: bool,
     /// The provider applies its own deny rules for an unattended session.

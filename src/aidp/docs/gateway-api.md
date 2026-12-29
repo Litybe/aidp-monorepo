@@ -1075,6 +1075,49 @@ Read-only list of the Hermes scheduled jobs, read from `%LOCALAPPDATA%/hermes/cr
 
 Body `{ "enabled": bool }`. Runs `hermes cron resume <id>` (`true`) or `hermes cron pause <id>` (`false`) without a shell, 15 s timeout; the binary is `AIDP_HERMES_BIN` (absolute path) else `hermes` from `PATH`. Reply: the job reread from the store (same shape as the list). `400` invalid id (only `[A-Za-z0-9_.-]`, at most 128, never starting with `-`) or `enabled` not a boolean; `404` unknown job; `502` the command failed (stderr as message); `503` no `hermes` binary; `504` timeout.
 
+### MCP hub — `/api/mcp-hub` and `/api/sessions/:id/mcp`
+
+Every Claude Code and Hermes ACP session gets one stdio server, `hub` (`aidp mcp hub --session ID --cwd DIR
+--daemon-url URL`), with three tools: `mcp_search`, `mcp_call(server, tool, arguments)`, `mcp_enable(server)`.
+It is not injected when the launch sets `strictMcpConfig: true`, `mcpConfigId` or `mcpServers`. Claude sessions
+with it are launched with `--strict-mcp-config`; unattended ones get the three tools in `--allowedTools`.
+For Hermes, the servers of its own `config.yaml` stay loaded unless the harness sets `no_mcp` for `acp`.
+
+The catalog is Hermes `config.yaml` `mcp_servers`, then (sessions) the Claude local scope and the approved
+`.mcp.json` servers of the session folder, then the Claude user `mcpServers`. Only the
+user's own files approve a `.mcp.json` server (`~/.claude/settings*.json`, `~/.claude.json`); a
+`disabledMcpjsonServers` of any file refuses it. No `url`, `env` or header leaves
+the daemon. Only `aidp-rag` is active by default. The switches and the interdictions (`deniedMcpTools` of the
+launch, inherited by a resume, matched without case, `_` as `-`) are stored in `<state_dir>/mcp-hub.json`; the
+hub reads them at every call.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/mcp-hub` | | defaults: `{ "servers": [{ "name", "transport", "active", "denied" }], "deniedTools": {} }` |
+| `PUT /api/mcp-hub` | `{ "enabled": [name] }` | the same; `404` unknown name |
+| `GET /api/sessions/:id/mcp` | | that view for the session, `deniedTools` by server, `hub: true` when it was launched with the hub |
+| | | a `PUT` or `POST` raises the bus event `session.mcp` `{ "id" }` |
+| `PUT /api/sessions/:id/mcp` | `{ "enabled": [name] }` | replaces the active list; `404` unknown, `409` forbidden |
+| `POST /api/sessions/:id/mcp` | `{ "server": name }` | activates one server (`mcp_enable`); `404` unknown, `409` forbidden |
+
+#### MCP servers per flow and pipeline
+
+`mcp: [name]` in a flow or pipeline definition switches servers on in its sessions, on top of the defaults.
+Built-in rules need no template: a flow with `workspace: project` gets `unity-mcp`; an id with an `art` segment
+(`game-art-goal`, `art-test-goal`) gets `aseprite` and `pixellab`; an `audio` segment gets `pixellab`.
+
+Each workflow gets `override ?? (rules ∪ mcp)`. A session of a flow step gets the flow list plus its pipeline
+list; a flow override replaces both. A pipeline includes the `mcp:` of the pipelines it composes. The lane
+interdiction of `unity-mcp` always wins. The lists apply when a session starts; a resume keeps those of its
+parent. A plan-mode session only gets `mcp_search` in `--allowedTools`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/mcp-hub/workflows` | | `{ "workflows": [{ "kind": "flow"\|"pipeline", "id", "rules": [], "declared": [], "override": [name]\|null, "effective": [], "denied": [] }] }` |
+| `PUT /api/mcp-hub/workflows/:kind/:id` | `{ "enabled": [name] \| null }` | that row; `null` resets; `404` unknown workflow or server, `409` forbidden |
+
+`effective` of a flow is the union over its pipeline steps.
+
 ### `GET /api/agent-tools?cwd=<dir>`
 
 MCP servers, skills and slash commands of the coding agents of the host, read from their files: nothing is started. `400` without `cwd`. A missing or unreadable source is left out.

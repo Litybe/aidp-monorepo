@@ -37,6 +37,8 @@ pub use settings_section::SettingsSection;
 pub mod agent_kind;
 pub mod agent_mcp_state;
 pub mod hermes_cron_error;
+pub mod mcp_hub_state;
+pub mod mcp_upstream_error;
 pub mod model_update_decision;
 pub mod model_update_error;
 pub mod model_update_status;

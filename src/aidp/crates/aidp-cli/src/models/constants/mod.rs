@@ -13,5 +13,6 @@ pub mod embedded_command;
 pub mod flow_git;
 pub mod flow_pr;
 pub mod mcp_control;
+pub mod mcp_hub;
 pub mod mcp_rag;
 pub mod memory_hook;

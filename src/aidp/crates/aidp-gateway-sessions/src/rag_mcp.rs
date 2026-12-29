@@ -9,7 +9,7 @@ use aidp_core::models::knowledge_settings::KnowledgeSettings;
 use aidp_core::models::pipeline::Settings;
 use std::collections::BTreeMap;
 
-fn variable<'a>(environment: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(crate) fn variable<'a>(environment: &'a [(String, String)], name: &str) -> Option<&'a str> {
     environment
         .iter()
         .rev()

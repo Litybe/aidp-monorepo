@@ -32,6 +32,7 @@ pub mod subscription_quotas;
 
 pub mod hermes_cron;
 pub mod launch_defaults;
+pub mod mcp_hub;
 pub mod model_update;
 pub mod session_files;
 pub mod session_media;

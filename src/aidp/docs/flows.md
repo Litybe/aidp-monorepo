@@ -206,6 +206,9 @@ At daemon start the executor reloads active runs and then:
 
 Wake-ups: the `session.ended` and `run.ended` bus events (the flow owning that session or run is reconciled first), the GitHub webhook and a 60 second timer.
 
+A flow (and a pipeline) may declare `mcp: [server]`, the MCP servers on in its sessions; see
+[gateway-api.md](gateway-api.md#mcp-servers-per-flow-and-pipeline).
+
 ## One writer per workspace
 
 A flow step and a session share one admission lock per workspace. A manual session on the same worktree waits for the step to end. Runs for different tickets use distinct worktrees, so their `pipeline` steps run in parallel. Only one run per ticket can be active.

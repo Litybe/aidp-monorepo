@@ -473,6 +473,8 @@ fn flow_pipeline_step_awaits_a_native_run_and_reads_its_outputs() {
         effort: None,
         agent_executor: AgentExecutor::Internal,
         project_checkout: false,
+        flow: Default::default(),
+        flow_mcp: Vec::new(),
     };
 
     let SessionStart::Started(run_id) = port.start(&launch).unwrap() else {

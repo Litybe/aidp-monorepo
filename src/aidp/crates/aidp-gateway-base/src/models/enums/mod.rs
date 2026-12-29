@@ -51,3 +51,4 @@ pub use settings_failure::SettingsFailure;
 #[cfg(test)]
 #[path = "../../../tests/unit/api_status_tests.rs"]
 mod api_status_tests;
+pub mod mcp_workflow_kind;

@@ -203,6 +203,7 @@ pub struct SessionManager {
     routing: Mutex<RoutingState>,
     runtime_environment: Mutex<Option<BTreeMap<String, String>>>,
     mcp_configurations: Arc<crate::models::mcp_configuration_registry::McpConfigurationRegistry>,
+    mcp_hub: crate::mcp_hub_store::McpHubStore,
 }
 
 #[path = "session_routing.rs"]
@@ -431,6 +432,7 @@ impl SessionManager {
             }),
             runtime_environment: Mutex::new(None),
             mcp_configurations: Arc::new(Default::default()),
+            mcp_hub: crate::mcp_hub_store::McpHubStore::new(state_dir),
         });
         Ok(manager)
     }

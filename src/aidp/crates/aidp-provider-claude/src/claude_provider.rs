@@ -180,6 +180,7 @@ fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     if spec.strict_mcp_config == Some(true)
         || spec.mcp_servers.is_some()
         || spec.mcp_configuration.is_some()
+        || spec.mcp_hub.is_some()
     {
         args.push(crate::models::constants::launch_policy::STRICT_MCP_FLAG.to_string());
     }
@@ -993,13 +994,16 @@ impl AgentProvider for ClaudeCodeProvider {
         let mut environment = spec.env.clone();
         environment.retain(|name, _| !crate::claude_credentials::is_reserved(name));
         environment.extend(provider_env.clone());
-        if let Some(configuration) = &spec.mcp_configuration {
-            let (json, variables) = crate::mcp_provider::claude_configuration(configuration)?;
-            args.extend([crate::models::constants::mcp::CONFIG_FLAG.to_string(), json]);
-            environment.extend(variables);
-        }
-        if let Some(configuration) = &spec.additional_mcp_configuration {
-            let (json, variables) = crate::mcp_provider::claude_configuration(configuration)?;
+        let configurations = [
+            &spec.mcp_configuration,
+            &spec.additional_mcp_configuration,
+            &spec.mcp_hub,
+        ];
+        let mut mcp_values = 0;
+        for configuration in configurations.into_iter().flatten() {
+            let (json, variables) =
+                crate::mcp_provider::claude_configuration(configuration, mcp_values)?;
+            mcp_values += variables.len();
             args.extend([crate::models::constants::mcp::CONFIG_FLAG.to_string(), json]);
             environment.extend(variables);
         }

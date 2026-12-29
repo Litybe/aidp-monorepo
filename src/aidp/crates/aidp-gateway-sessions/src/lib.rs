@@ -2,8 +2,8 @@
 //! projects, git worktrees, run states and costs.
 
 use aidp_gateway_base::{
-    bus, hermes_home, ids, observability, paths, purge_paths, retention, shutdown, store, sync,
-    threads, time,
+    bus, hermes_home, ids, json_store, observability, paths, purge_paths, retention, shutdown,
+    store, sync, threads, time,
 };
 
 pub mod models;
@@ -17,6 +17,9 @@ pub mod diff_parser;
 pub mod general_settings;
 pub mod issue_cost;
 pub mod mcp_configurations;
+pub mod mcp_hub_launch;
+pub mod mcp_hub_store;
+pub mod mcp_workflow;
 pub mod multi_budget;
 pub mod pixellab_usage;
 pub mod projects;
