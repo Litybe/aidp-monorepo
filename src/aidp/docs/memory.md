@@ -501,7 +501,7 @@ and prints nothing on failure, inside a pipeline agent (`AIDP_RUN`) or in an ext
 
 | Event | Effect |
 |---|---|
-| `session-start` | injects the titles of the active memories (project and `_global`), preferences and conventions first, 500 tokens at most |
+| `session-start` | injects the titles of the active memories (project and `_global`), preferences and conventions first, 900 tokens at most |
 | `prompt` | injects the 3 active memories sharing the most words with the prompt, at least 2 words, 400 tokens at most; injected memories count as used |
 | `stop` | rewrites the session journal; starts an extraction every 5 new prompts |
 | `pre-compact`, `session-end` | rewrites the journal; starts an extraction when a session of 2 prompts or more has new prompts |

@@ -1,7 +1,7 @@
 /// Folder of the session journals under `<vault>/Knowledge/<repo>`.
 pub const JOURNAL_DIR: &str = "_journal";
 /// Token budget of the digest injected when a session starts.
-pub const SESSION_DIGEST_BUDGET: usize = 500;
+pub const SESSION_DIGEST_BUDGET: usize = 900;
 /// Score of one kind rank step in the session digest.
 pub const DIGEST_KIND_WEIGHT: f64 = 1.0;
 /// Score of a memory touched just now in the session digest.
