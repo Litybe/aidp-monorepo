@@ -29,7 +29,7 @@ steps:
   - { id: checks, kind: wait, use: pr.checks, phase: Merge, on_error: warn }
   - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.checks.outputs.passed != true" }
   - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Checks PR non verts : issue bloquée" }, when: "steps.checks.outputs.passed != true" }
-  - { id: merge_review, kind: pipeline, use: merge-review-lite-sonnet, phase: Merge, pushes: false, when: "steps.checks.outputs.passed == true", on_error: warn }
+  - { id: merge_review, kind: pipeline, use: merge-review-lite-helium, phase: Merge, pushes: false, when: "steps.checks.outputs.passed == true", on_error: warn }
   - id: merge_review_comment
     kind: action
     use: gh.pr_comment

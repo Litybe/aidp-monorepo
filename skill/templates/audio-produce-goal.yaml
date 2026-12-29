@@ -26,7 +26,7 @@ stages:
   - name: executor
     agent: audio-producer
     model: medium
-    provider: hermes-agy
+    provider: hermes-claude
     effort: medium
     scope: { mode: repo_wide }
     policy:

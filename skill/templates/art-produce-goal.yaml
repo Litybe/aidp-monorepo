@@ -27,7 +27,7 @@ stages:
   - name: executor
     agent: pixel-artist
     model: medium
-    provider: hermes-agy
+    provider: hermes-claude
     effort: medium
     skills: [pixellab-pip, pixel-art, pixel-palette, pixel-character, pixel-animation, pixel-tileset, pixel-review]
     scope: { mode: repo_wide }

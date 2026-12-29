@@ -22,7 +22,7 @@ stages:
   - name: executor
     agent: executor
     model: medium
-    provider: hermes-agy
+    provider: hermes-claude
     effort: medium
     skills: [map-create, map-world-design, map-room-design, ldtk, ldtk-delete]
     scope: { mode: repo_wide }

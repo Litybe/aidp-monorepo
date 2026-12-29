@@ -1,5 +1,5 @@
 version: 5
-id: art-headless-goal
+id: art-test-goal
 description: >
   Goal-first variant of `art-headless-lite-helium`: same inputs, same outputs read by the flow (`passed`, `report`),
   same limits. Headless art test without Unity Editor on the PR branch; it commits the missing `.meta`.
@@ -17,7 +17,7 @@ stages:
   - name: executor
     agent: executor
     model: medium
-    provider: hermes-agy
+    provider: hermes-claude
     effort: medium
     skills: [pixel-review, pixel-animation, pixel-palette]
     scope: { mode: repo_wide }
