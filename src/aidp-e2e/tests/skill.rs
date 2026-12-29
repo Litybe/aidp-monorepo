@@ -15,7 +15,6 @@ const KEY_MAP: &str = "map";
 const KEY_DEFAULT: &str = "default";
 const KEY_PLAN_TASKS: &str = "plan_tasks";
 const KEY_SKILLS_BY_KIND: &str = "skills_by_kind";
-const KEY_POLICY: &str = "policy";
 const PLANNER: &str = "planner";
 /// Skills that carry no rule for a stage deliverable, and the agent role they are banned on
 /// (`None`: every stage).
@@ -27,11 +26,6 @@ const OFF_TOPIC_SKILLS: &[(&str, Option<&str>)] = &[
     ("rust-testing-aidp", Some(PLANNER)),
     ("feature-testing-aidp", Some(PLANNER)),
 ];
-const DEV_AIDP: &str = "dev-aidp";
-const CLIPPY_GATE: &str = "-D warnings";
-const CARGO_TARGET_DIR_VAR: &str = "CARGO_TARGET_DIR";
-const DEV_TARGET_DIR_NAME: &str = ".cargo-dev-aidp";
-const RELEASE_BUILD_COMMAND: &str = "cargo build --release";
 const SKILL_CHECKS: &[&str] = &["skill_root", "skill_compat", "templates", "agents"];
 const KEY_CHECKS: &str = "checks";
 const KEY_CHECK_NAME: &str = "name";
@@ -126,45 +120,4 @@ fn no_template_declares_an_off_topic_skill() {
         }
     }
     assert!(offenders.is_empty(), "{}", offenders.join("\n"));
-}
-
-fn dev_aidp() -> (String, Yaml) {
-    let path = templates()
-        .into_iter()
-        .find(|(id, _)| id == DEV_AIDP)
-        .map(|(_, path)| path)
-        .expect("the skill ships dev-aidp");
-    let text = std::fs::read_to_string(path).unwrap();
-    let parsed = serde_yaml::from_str(&text).expect("dev-aidp is YAML");
-    (text, parsed)
-}
-
-/// `dev-aidp` develops aidp itself: its verify stage must hold the aidp CI's clippy gate.
-#[test]
-fn dev_aidp_verifies_with_the_aidp_clippy_gate() {
-    let (text, _) = dev_aidp();
-    assert!(text.contains(CLIPPY_GATE), "dev-aidp must run clippy with `{CLIPPY_GATE}`");
-}
-
-/// A `dev-aidp` run pins cargo to its own target directory and only names a release build to
-/// forbid it.
-#[test]
-fn dev_aidp_isolates_the_cargo_target_dir() {
-    let (text, parsed) = dev_aidp();
-    let rules = strings(parsed.get(KEY_POLICY));
-    assert!(
-        rules
-            .iter()
-            .any(|rule| rule.contains(CARGO_TARGET_DIR_VAR) && rule.contains(DEV_TARGET_DIR_NAME)),
-        "policy must pin {CARGO_TARGET_DIR_VAR} to {DEV_TARGET_DIR_NAME}"
-    );
-    let forbidding = rules
-        .iter()
-        .filter(|rule| rule.contains(RELEASE_BUILD_COMMAND))
-        .count();
-    assert_eq!(
-        text.matches(RELEASE_BUILD_COMMAND).count(),
-        forbidding,
-        "'{RELEASE_BUILD_COMMAND}' may only appear inside a policy rule"
-    );
 }

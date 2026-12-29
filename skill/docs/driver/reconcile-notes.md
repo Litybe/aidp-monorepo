@@ -32,7 +32,7 @@ Moved from `SKILL.md` step 6.
    information, the same way as `scope_violations`.
 
    A review stage's `has_blocking_findings` is no longer a model's word alone: the synthesis stage of
-   `templates/review.yaml` calls `aidp findings merge --input <p> --input <p> ... --out <p>` **itself**,
+   `templates/legacy/review.yaml` calls `aidp findings merge --input <p> --input <p> ... --out <p>` **itself**,
    which recomputes `severity_counts` and derives `has_blocking_findings` from the merged findings
    instead of trusting a summary. You never call `aidp findings merge` yourself — it is the stage's own
    work, same as any other `aidp` subcommand a sub-agent runs.

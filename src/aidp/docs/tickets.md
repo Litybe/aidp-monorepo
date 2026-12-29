@@ -490,10 +490,9 @@ rules:                                   # evaluated in order, first match wins
     service: pixelhood
 
 repos:
-  pixelhood:      { template: dev-unity }
-  pixelhood-art:  { template: pixelart, track: standard }
-  pixelhood-map:  { template: dev-unity }
-  aidp:           { template: dev-aidp }
+  pixelhood:      { template: unity-implement-goal }
+  pixelhood-art:  { template: art-produce-goal, track: standard }
+  pixelhood-map:  { template: map-produce-goal }
 ```
 
 **`defaults:`** currently holds one key, `track` — the fallback used when a matched rule's `repos:`
@@ -620,8 +619,8 @@ dispatched again). The label the sync wrote itself never overrides the local sta
 | `aidp:skip` | `blocked: skip` (never dispatched) |
 
 **Refining.** An issue whose body has no `CA-n` acceptance criterion parks on `aidp:triage`
-(`blocked: needs-refine`). The pipeline template `issue-refine` (skill `github-issue-ticket`)
-rewrites the body, publishes it and puts `aidp:ready` back; the next sync makes the ticket `todo`.
+(`blocked: needs-refine`). Rewrite the body with the skill `github-issue-ticket`, publish it and put `aidp:ready` back
+(the `issue-refine` template that did it is archived in `templates/legacy/`); the next sync makes the ticket `todo`.
 
 **Blockers.** A sentence « Dépend de #n » / « Dépend du #n », « Depends on #n », « Blocked by #n »,
 « Bloquée par #n » in the body, and GitHub's native dependencies

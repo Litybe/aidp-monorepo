@@ -50,7 +50,7 @@ un binaire trop ancien par le check `skill_compat`.
 
 Les règles sont dans [`AGENTS.md`](AGENTS.md), la référence de développement (structure, vérification
 locale, boucle de test rapide, niveaux de test, versions) dans [`docs/development.md`](docs/development.md).
-Le template `dev-aidp` du skill se lance depuis ce dépôt.
+Le template `dev-aidp` du skill est archivé (`templates/legacy/`) : aucun template actif ne cible ce dépôt.
 
 ```
 cargo check -p <crate>

@@ -22,8 +22,7 @@ Les artefacts deviennent une base de connaissance navigable ; le repo reste prop
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File D:\AIDP\skill\setup-gamedev.ps1 -Project D:\CLAUDE_UNITY\<projet>
                                    # variables, hook Stop, config, agents et commandes du projet, doctor
-/run-pipeline-v7 unity-implement-lite-sonnet 42   # implémentation code Unity sur l'issue 42
-/run-pipeline-v7 dev-aidp                         # faire évoluer aidp
+/run-pipeline-v7 unity-implement-goal 42   # implémentation code Unity sur l'issue 42
 ```
 
 ---
@@ -36,8 +35,8 @@ Ce skill est réduit au développement de jeu Unity en solo.
 |---|---|
 | Outils | Unity (+ MCP Unity), Aseprite (MCP), Pixellab (MCP), GitHub (issues, PR) via `gh`, `aidp`, graphify (graphe de connaissance) |
 | Absents | Jira, Confluence, Sonar, GitHub Actions et toute CI, Teams, Mongo, SQS, Datadog, déploiements, Codex, Copilot |
-| Templates | Familles lite : code (`unity-implement-lite-sonnet`, `unity-review-fix-lite-{helium,sonnet}`, `unity-test-lite-sonnet`), doc (`doc-write-lite-sonnet`, `doc-review-fix-lite-helium`), art (`art-produce-lite-helium`, `art-review-fix-lite-sonnet`, `art-headless-lite-helium`, `art-meta`), map (`map-produce-lite-helium`, `map-review-fix-lite-sonnet`, `map-headless-lite-helium`), audio (`audio-produce-lite-helium`, `audio-review-fix-lite-sonnet`), merge (`merge-review-lite-{helium,sonnet}`, `merge-conflict`) ; hors jeu : `issue-refine`, `flow-doctor`, `dev-aidp`, `dev-studio`, `knowledge-init` et fragments `knowledge-read` / `knowledge-update` / `review`. Archive : `templates/legacy/` (non chargée). |
-| Flows | `game-full-lite-sonnet`, `game-bug-code-lite-sonnet`, `game-test-code-lite-sonnet`, `game-doc-lite`, `game-art-lite`, `game-bug-art-lite`, `game-test-art-lite`, `game-map-lite`, `game-bug-map-lite`, `game-test-map-lite`, `game-audio-lite`. Archive : `templates/legacy/flows/`. |
+| Templates | Famille `-goal` : code (`unity-implement-goal`, `unity-test-and-fix-goal`), doc (`doc-write-goal`), art (`art-produce-goal`, `art-review-fix-goal`, `art-headless-goal`, `art-meta`), map (`map-produce-goal`, `map-review-fix-goal`, `map-headless-goal`), audio (`audio-produce-goal`), merge (`merge-review-lite-{helium,sonnet}`, `merge-conflict`) ; hors jeu : `flow-doctor`. Archive : `templates/legacy/` (non chargée). |
+| Flows | `game-full-goal`, `game-bug-code-goal`, `game-test-code-goal`, `game-doc-goal`, `game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`, `game-map-goal`, `game-bug-map-goal`, `game-test-map-goal`, `game-audio-goal`. Archive : `templates/legacy/flows/`. |
 | Disque | **rien sur C:**. Skill `D:\AIDP\skill`, binaire `D:\AIDP\bin`, sources `D:\AIDP\src`, vault `D:\AIDP\Vault`, état du daemon `D:\AIDP\gateway`, agents et commandes dans `<projet>\.claude\`. Seuls `~/.claude/settings.json` (hook Stop) et `~/.aidp/config.json` (vault, CI coupée) restent sur C:, parce que Claude Code et aidp ne les lisent que là. |
 | Installation | `setup-gamedev.ps1` (`/pipeline-setup-gamedev-v7`) : ne compile ni n'installe rien, voir l'en-tête du script |
 
@@ -86,7 +85,7 @@ Les runs d'avant la v7 restent dans `.aidp/pipelines/` et restent lisibles/resum
 4. **L'outil `Workflow`** exécute le script en arrière-plan, de façon déterministe.
 5. **Gates** — sur `awaiting_gate`, l'agent fait `AskUserQuestion`, puis **reprend** le même script
    avec `resumeFromRunId` + `args.approved_gates` (le préfixe déjà exécuté est servi par le cache).
-6. **Plan exécutable** (pipelines `dev-aidp` / `dev-studio`) — le planner n'écrit plus une prose à
+6. **Plan exécutable** (mécanisme des pipelines `dev-aidp` / `dev-studio`, archivées ; aucun template actif n'est plan-driven) — le planner n'écrit plus une prose à
    interpréter mais **`plan.json` : un objet par tâche à réaliser** (son prompt, ses `needs`, et surtout
    ses `files` = les fichiers qu'elle écrit). `aidp` relit ce graphe et **génère la fin du workflow** :
    un sub-agent par tâche, en parallèle quand les fichiers sont disjoints, **sérialisé automatiquement**
@@ -122,21 +121,18 @@ fragilités d'origine : voir le plan de conception.)
 
 | Template | Rôle |
 |---|---|
-| `unity-implement-lite-sonnet`, `unity-review-fix-lite-{helium,sonnet}`, `unity-test-lite-sonnet` | route code/bug (`game-full-lite-sonnet`, `game-bug-code-lite-sonnet`, `game-test-code-lite-sonnet`) : implémentation et test Unity sur Sonnet (`hermes-claude` `medium`), revue+fix dev/bug sur Gemini 4 Helium (`hermes-agy` `medium`), fix de test sur Sonnet |
-| `doc-write-lite-sonnet`, `doc-review-fix-lite-helium` | route doc (`game-doc-lite`) : rédaction sur Sonnet, revue+fix sur Gemini 4 Helium |
-| `art-produce-lite-helium`, `art-review-fix-lite-sonnet`, `art-headless-lite-helium`, `art-meta` | route art (`game-art-lite`, `game-bug-art-lite`, `game-test-art-lite`) : production et test headless sur Gemini 4 Helium, revue+fix sur Sonnet, `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`) |
-| `map-produce-lite-helium`, `map-review-fix-lite-sonnet`, `map-headless-lite-helium` | route map (`game-map-lite`, `game-bug-map-lite`, `game-test-map-lite`) : production LDtk et test headless sur Gemini 4 Helium, revue+fix sur Sonnet |
-| `audio-produce-lite-helium`, `audio-review-fix-lite-sonnet` | route audio (`game-audio-lite`) : composition locale (`audio/aidp_audio.py`) sur Gemini 4 Helium, revue+fix sur Sonnet ; l'humain écoute au merge |
+| `unity-implement-goal`, `unity-test-and-fix-goal` | route code/bug (`game-full-goal`, `game-bug-code-goal`, `game-test-code-goal`) : implémentation Unity sur Sonnet (`hermes-claude` `medium`), test et fix Unity sur Sonnet ; la revue est faite par quelqu'un qui n'a pas écrit le changement, hors pipeline |
+| `doc-write-goal` | route doc (`game-doc-goal`) : rédaction sur Sonnet (`hermes-claude` `medium`) ; la revue est faite hors pipeline |
+| `art-produce-goal`, `art-review-fix-goal`, `art-headless-goal`, `art-meta` | route art (`game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`) : production et test headless sur Gemini 4 Helium, fix de test (`art-review-fix-goal`, `fix_from: test`) sur Sonnet, `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`) |
+| `map-produce-goal`, `map-review-fix-goal`, `map-headless-goal` | route map (`game-map-goal`, `game-bug-map-goal`, `game-test-map-goal`) : production LDtk et test headless sur Gemini 4 Helium, fix de test (`map-review-fix-goal`, `fix_from: test`) sur Sonnet |
+| `audio-produce-goal` | route audio (`game-audio-goal`) : composition locale (`audio/aidp_audio.py`) sur Gemini 4 Helium ; la revue est faite hors pipeline et l'humain écoute au merge |
 | `merge-review-lite-helium`, `merge-review-lite-sonnet` | avis seul avant merge (`prepare`/`verdict` sur Haiku `hermes-claude` `low`) : Helium pour code, Sonnet pour art/map/audio |
 | `merge-conflict` | résolution de conflit PR en worktree temporaire (Sonnet `low`) |
-| `issue-refine` | réécrit le corps d'une issue `aidp:triage` (skill `github-issue-ticket`, critères `CA-n`), puis remet `aidp:ready` |
 | `flow-doctor` | lancé par le daemon quand un flow ou un run casse : diagnostic `diagnosis.json` et rapport ; le daemon valide et exécute l'action (liste blanche) |
-| `dev-aidp` | fait évoluer `aidp` lui-même (workspace Rust, règles de son `AGENTS.md`) |
-| `dev-studio` | fait évoluer `aidp-studio`, le front du daemon (Vite, React, TypeScript strict) |
-| `knowledge-init` | construit la base de connaissance d'un projet dans le vault |
-| `knowledge-read`, `knowledge-update`, `review` | fragments composés par `dev-aidp` et `dev-studio` |
 
-- **`dev-aidp` et `dev-studio` sont plan-driven** : le stage d'implémentation déclare
+Archivés (dans `templates/legacy/`, non découverts) : `dev-aidp`, `dev-studio`, `issue-refine`, `knowledge-init`, `knowledge-read`, `knowledge-update`, `review`, et les `*-lite-*`.
+
+- **Mécanisme plan-driven** (`dev-aidp` et `dev-studio`, archivés ; aucun template actif ne l'utilise) : le stage d'implémentation déclare
   `plan_tasks: { from: "{{ stages.plan.outputs.plan }}", max: 5 }` et n'a aucun travail propre — il est
   compilé depuis `plan.json`. Le code de production **et** les tests sont des tâches du même plan.
 - Un stage peut déclarer **`isolation: worktree`** (pour des executors qui écrivent en parallèle sans
@@ -149,7 +145,7 @@ fragilités d'origine : voir le plan de conception.)
 
 ## Mémoire et RAG
 
-Les pipelines `*-lite-*` utilisent le gestionnaire de mémoire et le RAG
+Les pipelines `*-lite-*` (archivés) utilisaient le gestionnaire de mémoire et le RAG
 du binaire (`aidp memory ...`, `aidp rag ...`, contrat C10) :
 
 - `prepare` lit les mémoires actives pertinentes (`memory-context.md`, 2000 tokens au plus) et les passe
@@ -157,7 +153,7 @@ du binaire (`aidp memory ...`, `aidp rag ...`, contrat C10) :
 - les derniers stages de revue, correction et test écrivent `memory-proposals.json` (5 leçons au plus) ;
   le daemon les ingère, l'humain approuve ;
 - si les commandes échouent, le run continue sans mémoire et le signale ;
-- `knowledge-read` / `knowledge-update` restent (notes longues par feature) ; la mémoire porte les leçons
+- `knowledge-read` / `knowledge-update` (archivés) étaient les notes longues par feature ; la mémoire porte les leçons
   courtes et ciblées.
 
 Recette : `templates/recipes/memory.md`. Détail : `docs/gamedev-content-pipelines.md`.

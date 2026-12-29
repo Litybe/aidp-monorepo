@@ -14,7 +14,7 @@ no fixture template and nothing compiled from the aidp sources.
 | Test file | Checks |
 |---|---|
 | `tests/templates.rs` | The skill ships the expected templates; `aidp validate --all` accepts them all; every template goes through `run init` and `workflow emit`, and the emitted script parses with `node --check` when `node` is installed. |
-| `tests/skill.rs` | Every flow definition validates; `aidp doctor` finds the skill, its templates and agents, and the binary meets the skill's `min_aidp_version`; no template declares an off-topic skill; `dev-aidp` holds the aidp clippy gate and its own cargo target directory. |
+| `tests/skill.rs` | Every flow definition validates; `aidp doctor` finds the skill, its templates and agents, and the binary meets the skill's `min_aidp_version`; no template declares an off-topic skill. |
 | `tests/live.rs` | **Opt-in.** A real `dev-exemple` run (`aidp run exec --foreground`) on a fresh copy of `benchmark/fixtures/sample-service`, with real agent sessions and a scratch vault. Skipped unless `AIDP_E2E_LIVE=1`: it costs tokens and minutes. Known failure: in `--foreground` no one answers the permission prompts of the stage sessions, so their writes into the vault are denied and the run pauses at the first stage. |
 
 `benchmark/` holds the benchmark scenarios, the sample service and the `emit-ab` scripts, run

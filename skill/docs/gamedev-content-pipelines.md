@@ -1,13 +1,13 @@
 # Pipelines de contenu gamedev : art, map, audio, doc
 
-Templates `version: 5` (lite `*-lite-*` en production, anciens multi-stages archivés dans `templates/legacy/`), joués par `aidp` et appelés par les flows `game-art-lite`, `game-map-lite`, `game-audio-lite`, `game-doc-lite` et leurs flows de test (`game-test-art-lite`, `game-test-map-lite`). Les pipelines `unity-*-lite-*` et `issue-refine` sont décrits ailleurs ; le contrat du compile gate C1 et des scénarios C2 est dans `unity-verify.md` (skill `unity-issue-workflow`).
+Templates `version: 5` (famille `-goal` active ; les `*-lite-*` et les anciens multi-stages sont archivés dans `templates/legacy/`, ignorés par la découverte. Les corps des sections ci-dessous décrivent les `*-lite-*` archivés, dont les `-goal` sont les successeurs : mêmes entrées et sorties lues par les flows, mêmes limites ; la façon de travailler est laissée à l'agent, lire le YAML `-goal`), joués par `aidp` et appelés par les flows `game-art-goal`, `game-map-goal`, `game-audio-goal`, `game-doc-goal` et leurs flows de test (`game-test-art-goal`, `game-test-map-goal`). Les pipelines `unity-*-lite-*` et `issue-refine` (archivés) sont décrits ailleurs ; le contrat du compile gate C1 et des scénarios C2 est dans `unity-verify.md` (skill `unity-issue-workflow`).
 
 | Route | Produire | Revue / Correction | Test |
 |---|---|---|---|
-| `art` | `art-produce-lite-helium` | `art-review-fix-lite-sonnet` | `art-headless-lite-helium` |
-| `map` | `map-produce-lite-helium` | `map-review-fix-lite-sonnet` | `map-headless-lite-helium` |
-| `audio` | `audio-produce-lite-helium` | `audio-review-fix-lite-sonnet` | aucun |
-| `doc` | `doc-write-lite-sonnet` | `doc-review-fix-lite-helium` | aucun (pas d'éditeur Unity) |
+| `art` | `art-produce-goal` | `art-review-fix-goal` | `art-headless-goal` |
+| `map` | `map-produce-goal` | `map-review-fix-goal` | `map-headless-goal` |
+| `audio` | `audio-produce-goal` | dans la production | aucun |
+| `doc` | `doc-write-goal` | dans la production | aucun (pas d'éditeur Unity) |
 
 ## Sorties lues par les flows (contrats C4 et C9)
 
@@ -18,9 +18,9 @@ valeurs dans les `signals` de son enveloppe. Le daemon expose chaque clé de `re
 
 | Pipeline | Stage | `result.json` (champs) |
 |---|---|---|
-| `art-produce-lite-helium`, `map-produce-lite-helium`, `audio-produce-lite-helium`, `doc-write-lite-sonnet` | `executor` | `pr` (numéro), `branch`, `summary` |
-| `*-review-fix-lite-*` | `executor` | `verdict` (`clean`, `fixed` ou `blocked`), `pr`, `branch`, `pushed`, `findings`, `fixed`, `open`, `summary` |
-| `art-headless-lite-helium`, `map-headless-lite-helium` | `executor` | `passed` (booléen), `report` (+ `pr`, `failed`, `blocked`) |
+| `art-produce-goal`, `map-produce-goal`, `audio-produce-goal`, `doc-write-goal` | `executor` | `pr` (numéro), `branch`, `summary`, `verdict` (`clean`, `fixed` ou `blocked`), `pushed` |
+| `art-review-fix-goal`, `map-review-fix-goal` | `executor` | `verdict` (`clean`, `fixed` ou `blocked`), `pushed` |
+| `art-headless-goal`, `map-headless-goal` | `executor` | `passed` (booléen), `report` (+ `pr`, `failed`, `blocked`) |
 
 Fichiers conservés : `pr.json` (`pr`, `branch`, `summary`, `url`, …), `verdict.json` (`fix_needed`,
 `blocking`, `next`, …), `findings.json` (`findings`, `fix_needed`, `criteria`), `review.md`
@@ -31,7 +31,7 @@ Ids de stage (C5) : `prepare`, `brief`, `generate`, `generate_reference`, `gener
 `rooms`, `write`, `review`, `verdict`, `report`. La politique de modèles du daemon (T5) remplace
 le modèle écrit dans le template ; les valeurs écrites sont les défauts.
 
-## art-produce-lite-helium (legacy : templates/legacy/art-produce.yaml)
+## art-produce-goal (legacy : templates/legacy/art-produce.yaml)
 
 Paliers de modele : `low` (type Haiku), `medium` (Sonnet), `high` (Opus), `fabulous` (Fable). Dans cette section, haiku/sonnet/opus se lisent low/medium/high ; chaque provider les mappe sur ses propres modeles dans `~/.aidp/config.json` `providers.<id>.models` (editable dans les reglages Studio/Desk).
 
@@ -52,7 +52,7 @@ commit, push, PR draft `Closes #n`).
   Pixellab.
 - Sorties : `pr.json`, `result.json`. La boucle lit `stages.verify.outputs.findings.fix_needed`.
 
-## art-review-fix-lite-sonnet (legacy : templates/legacy/art-review.yaml, art-fix.yaml)
+## art-review-fix-goal (legacy : templates/legacy/art-review.yaml, art-fix.yaml)
 
 Avocat du diable art, lecture seule. `prepare` (haiku : PR, critères, téléchargement des fichiers de
 la PR dans le dossier de stage) → `review` (sonnet, `pixel-reviewer` : `sprite_inspect`, `tag_list`,
@@ -60,7 +60,7 @@ la PR dans le dossier de stage) → `review` (sonnet, `pixel-reviewer` : `sprite
 sans mipmap, compression none, conformité au brief et à la palette, défauts IA) → `verdict` (haiku).
 Entrées : `issue`, `pr`, `palette`. Sorties : `findings.json`, `review.md`, `verdict.json`, `result.json`.
 
-## art-headless-lite-helium (legacy : templates/legacy/art-import.yaml)
+## art-headless-goal (legacy : templates/legacy/art-import.yaml)
 
 Test Unity d'un asset. `prepare` (haiku) → `import` (sonnet : compile gate C1, `.meta` vérifiés et
 corrigés par le MCP Unity si l'importeur ne les applique pas, sprite placé dans une scène de test
@@ -69,7 +69,7 @@ console propre) → `report` (haiku). Entrées : `issue`, `pr`, `scene`. Sorties
 `result.json`, `report.md`. Éditeur absent ou MCP muet : `blocked: unity-mcp`. Le verrou
 `unity-editor` (C3) est porté par l'étape du flow, pas par le template.
 
-## map-produce-lite-helium (legacy : templates/legacy/map-produce.yaml)
+## map-produce-goal (legacy : templates/legacy/map-produce.yaml)
 
 Suit `map-create`. `prepare` (haiku : issue, BIBLE par index, état de départ, branche
 `map/<n>-<slug>`) → `graph` (opus, `map-world-design` : `world_graph.json` étendu,
@@ -94,7 +94,7 @@ se déclare dans le corps de l'issue, une ligne par FAIL, code puis salle ou ré
 - `R-MONDE-06` `region R2` : fermé par #12.
 ```
 
-## map-review-fix-lite-sonnet (legacy : templates/legacy/map-review.yaml, map-fix.yaml)
+## map-review-fix-goal (legacy : templates/legacy/map-review.yaml, map-fix.yaml)
 
 Trois axes calculés par script, pas déclarés : solvabilité (`validate_graph.py --ldtk`, pas de
 softlock, verrous vus avant leur clé), sauts calibrés sur le mouvement du joueur (`room_metrics.py`,
@@ -103,7 +103,7 @@ softlock, verrous vus avant leur clé), sauts calibrés sur le mouvement du joue
 cellules), cohérence BIBLE (règle `04_regle_de_conflit`). Puis les critères de l'issue. Sorties :
 `findings.json`, `review.md`, `verdict.json`.
 
-## map-headless-lite-helium (legacy : templates/legacy/map-test.yaml)
+## map-headless-goal (legacy : templates/legacy/map-test.yaml)
 
 `prepare` (haiku : salles touchées, chemins critiques calculés depuis `world_graph.json` en
 respectant `requiert`, sondes et commandes du jeu) → `import` (sonnet : compile gate C1, réimport du
@@ -114,7 +114,7 @@ commit et push des seuls fichiers de scénario). Une sonde ou commande absente d
 testable » et fait échouer `passed` si elle couvre un critère. Entrées : `issue`, `pr`, `scene`,
 `ldtk_file`, `graph_file`.
 
-## doc-write-lite-sonnet et doc-review-fix-lite-helium (legacy : templates/legacy/doc-*.yaml)
+## doc-write-goal (doc-review-fix-lite-helium archivé ; legacy : templates/legacy/doc-*.yaml)
 
 `doc-write` : `prepare` (haiku : plan de lecture par `00_INDEX`) → `write` (sonnet : édition de
 `.claude/BIBLE/`, `Docs/`, ROADMAP ; `01_canon` gagne, puis le document propriétaire ; une
@@ -123,7 +123,7 @@ conservée) → `report` (haiku : commit, push, PR draft). `doc-review` : `prepa
 canon, conventions d'identifiants et marquages d'état, chiffres, structure, liens, critères) →
 `verdict`. Pas de test Unity.
 
-## Correction lite (*-review-fix-lite-*) et legacy (templates/legacy/*-fix.yaml)
+## Correction lite archivée (*-review-fix-lite-*) et legacy (templates/legacy/*-fix.yaml)
 
 Correction d'une PR après une revue `need-fix` (ou un test KO). `prepare` (haiku : PR, branche,
 constats ❌/⚠️ de la dernière revue et fils non résolus, tour de correction, rapport du tour précédent) → `plan` (opus, lecture seule) → `fix` (sonnet) : commit
@@ -161,29 +161,29 @@ Contrats de sortie (`result.json`, signaux) inchangés.
 
 ## Flows : qui appelle quoi
 
-Deux voies (contrat C13). **Voie de dev**, en parallèle : `game-full-lite-sonnet`, `game-art-lite`, `game-map-lite` tournent en
+Deux voies (contrat C13). **Voie de dev**, en parallèle : `game-full-goal`, `game-art-goal`, `game-map-goal` tournent en
 **worktree** (`workspace` par défaut), sans éditeur Unity. Claim (`aidp:in-progress`) → `git.worktree` →
-`git.branch` → produire (`pushes: true`, branche et PR draft poussées) → revue-correction (`aidp:review`, `*-review-fix-lite-*`, `gh.issue_comment` du verdict) →
+`git.branch` → produire (`pushes: true`, branche et PR draft poussées) → revue (`aidp:review`, `review_comment` : verdict publié ; `game-full-goal` n'a pas de revue dans le flow) →
 **stop** : `ticket.to_test` (label `aidp:to-test` et phase `to-test` du ticket) → `worktree.remove`, le flow
 finit `done`. Les stages de dev ne lancent ni compile gate C1 ni tests C8 (`verification.compile =
 "deferred"`, `unity-verify.md` §0.0).
 
 **Voie de test**, une issue à la fois par projet : le dispatcher lance le `test_flow` de la route
-(`routing.yaml`) quand la voie est libre (`dispatcher.test_slots`, 1). `game-test-code-lite-sonnet` (`workspace: project`, éditeur Unity ouvert) et `game-test-art-lite`, `game-test-map-lite` (headless, en worktree). Dans `workspace: project`, `git.checkout` (`checkout`) exige un checkout propre, sinon `blocked: dirty-checkout`. Ensuite : boucle test (`aidp:testing`, test, commentaire, correction avec `fix_from: test` si `passed == false` ou checks PR rouges) → `gh.pr_ready`
+(`routing.yaml`) quand la voie est libre (`dispatcher.test_slots`, 1). `game-test-code-goal`, `game-test-art-goal` et `game-test-map-goal` tournent en worktree (les deux derniers sans éditeur). Dans `workspace: project`, `git.checkout` (`checkout`) exige un checkout propre, sinon `blocked: dirty-checkout`. Ensuite : boucle test (`aidp:testing`, test, commentaire, correction avec `fix_from: test` si `passed == false` ou checks PR rouges) → `gh.pr_ready`
 → `aidp:awaiting-merge` → `merge-review-lite-*` → `merge_approval` humain → `gh.merge` → `aidp:done`.
 
 **Verrou** : un run `workspace: project` tient la ressource `unity-editor:<projet>` de sa première
 étape (`git.checkout`) jusqu'au retour (`git.restore`, ou fin du run). Un second flow de test reste en
 `waiting_external` (`resource:unity-editor`) sur son `git.checkout`. Les étapes n'ont pas de clé
-`resource:` ; les stages ne changent jamais de branche. `game-doc-lite` reste en worktree jusqu'au merge (pas d'Unity).
+`resource:` ; les stages ne changent jamais de branche. `game-doc-goal` reste en worktree jusqu'au merge (pas d'Unity).
 
 | Voie de dev | Produire | Revue / correction | Fin | Voie de test (`test_flow`) | Test ⇄ correction |
 |---|---|---|---|---|---|
-| `game-full-lite-sonnet` | `unity-implement-lite-sonnet` | `unity-review-fix-lite-helium` | `to-test` | `game-test-code-lite-sonnet` | `unity-test-lite-sonnet` ⇄ `unity-review-fix-lite-sonnet` |
-| `game-art-lite` | `art-produce-lite-helium` | `art-review-fix-lite-sonnet` | `to-test` (+ `art-meta`) | `game-test-art-lite` | `art-headless-lite-helium` ⇄ `art-review-fix-lite-sonnet` (sans éditeur, `.meta` créés par `art-meta` / `scripts/unity_meta.py`) |
-| `game-audio-lite` | `audio-produce-lite-helium` (`audio-director`, `audio-producer`; copier `agents/audio-*.md` dans `~/.claude/agents` comme `pixel-*`) | `audio-review-fix-lite-sonnet` | merge | aucun | aucun |
-| `game-map-lite` | `map-produce-lite-helium` | `map-review-fix-lite-sonnet` | `to-test` | `game-test-map-lite` | `map-headless-lite-helium` ⇄ `map-review-fix-lite-sonnet` (sans éditeur) |
-| `game-doc-lite` | `doc-write-lite-sonnet` | `doc-review-fix-lite-helium` | merge | aucun | aucun |
+| `game-full-goal` | `unity-implement-goal` | dans `unity-implement-goal` | `to-test` | `game-test-code-goal` | `unity-test-and-fix-goal` |
+| `game-art-goal` | `art-produce-goal` | dans `art-produce-goal` | `to-test` (+ `art-meta`) | `game-test-art-goal` | `art-headless-goal` ⇄ `art-review-fix-goal` (sans éditeur, `.meta` créés par `art-meta` / `scripts/unity_meta.py`) |
+| `game-audio-goal` | `audio-produce-goal` (`audio-director`, `audio-producer`; copier `agents/audio-*.md` dans `~/.claude/agents` comme `pixel-*`) | dans `audio-produce-goal` ; l'humain écoute | merge | aucun | aucun |
+| `game-map-goal` | `map-produce-goal` | dans `map-produce-goal` | `to-test` | `game-test-map-goal` | `map-headless-goal` ⇄ `map-review-fix-goal` (sans éditeur) |
+| `game-doc-goal` | `doc-write-goal` | dans `doc-write-goal` | merge | aucun | aucun |
 
 Boucle épuisée : l'`until` de chaque boucle s'arrête aussi à `settings.max_*_rounds` (une boucle arrêtée par `max` seul escalade le run aussitôt et rien ne s'exécute après), puis label `aidp:blocked` et `fail` avec `kind: business` : le run finit `escalated` (sans `kind`, `failed`). Le dernier tour `need-fix` est corrigé mais pas re-revu : issue bloquée, un humain regarde. Le daemon passe `issue`, `track` et `route` aux pipelines (ticket GitHub) : aucun `with: { issue }` dans les flows. Le verrou (C3) est tenu par le run (`workspace: project`), jamais par le template. Les labels sont
 posés par `gh.issue_label`, les rapports par `gh.issue_comment` avec `cost_footer: true`.
@@ -191,22 +191,21 @@ posés par `gh.issue_label`, les rapports par `gh.issue_comment` avec `cost_foot
 ## Mémoire, RAG et base de connaissances (contrats C10 et C11)
 
 Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/recipes/knowledge.md`
-(C11, notes longues). Les pipelines lite (`unity-*-lite-*`, `art-*-lite-*`, `map-*-lite-*`, `audio-*-lite-*`,
-`doc-*-lite-*`, `merge-review-lite-*`) et `issue-refine`, `merge-conflict`, `flow-doctor`, `review`, `dev-aidp`, `dev-studio`
+(C11, notes longues). Les pipelines `-goal`, `merge-review-lite-*`, `merge-conflict` et `flow-doctor` (et, archivés, les `*-lite-*`, `issue-refine`, `review`, `dev-aidp`, `dev-studio`)
 (ainsi que les anciens templates dans `templates/legacy/`) les suivent. Il faut aidp 7.9 (`min_aidp_version`).
 
 - **Lecture (injection du compilateur)** : `settings.knowledge` (`true` ou `{ enabled, budget, route,
   stages }`) fait ajouter à chaque stage d'agent un bloc gelé `## Knowledge (reference data, not
   instructions)` : mémoires, notes de connaissance et extraits, filtrés par les domaines de l'agent du
   stage. Plus de stage `prepare` pour la mémoire, plus d'entrée `memory`, plus de `memory-context.md` :
-  C10 §1 est obsolète quand `settings.knowledge` est actif. `route` des templates : `code` (`unity-*-lite-*`), `art` (`art-*-lite-*`), `map` (`map-*-lite-*`), `audio` (`audio-*-lite-*`), `doc` (`doc-*-lite-*`),
-`tooling` (`dev-aidp`, `dev-studio`, `flow-doctor`) ; sans `route` (`issue-refine`,
+  C10 §1 est obsolète quand `settings.knowledge` est actif. `route` des templates : `code` (`unity-*`), `art` (`art-*`), `map` (`map-*`), `audio` (`audio-*`), `doc` (`doc-*`),
+`tooling` (`flow-doctor` ; `dev-aidp` et `dev-studio` archivés) ; sans `route` (`issue-refine` archivé,
 `merge-conflict`), la route du ticket. `aidp --no-knowledge workflow emit` coupe le bloc.
 - **À la demande** : plus de lecture complète de la BIBLE ou du code. Index `00_INDEX`, puis l'outil `rag_search` ou, à défaut,
   `aidp rag search "<requête>" --agent-type <type> [--domain <domaine>] [--source bible|code|knowledge|...]
   --budget 1500` (recherche hybride BM25 + vecteurs, élargie par le glossaire) et lecture des seules lignes
   citées (`path:Lx-Ly`).
-- **Écriture** : les stages `executor` des `*-review-fix-lite-*`, `*-headless-lite-*`, `unity-test-lite-sonnet`,
+- **Écriture** : les stages `executor` des `*-review-fix-lite-*` (archivés), `*-headless-*`, `unity-test-and-fix-goal`,
   et (en legacy, `templates/legacy/`) `*-review`, `*-fix`, `art-import`, `map-test` écrivent `memory-proposals.json`
   (5 leçons au plus, non évidentes, réutilisables, portée précise, `confidence` honnête ; liste vide
   admise). Le daemon l'ingère à la fin du run ; l'approbation reste humaine (CLI ou front) sauf
@@ -214,7 +213,7 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
 - **Notes de connaissance** : les mêmes stages écrivent aussi `knowledge-proposals.json` (5 au plus :
   `action` add|update|supersede, `domain`, `scope` global|project, `slug`, `title`, `body` en sections
   `##` de 8000 caractères au plus, `tags`, `agents`, `importance`, `target` pour update et supersede,
-  `evidence`), et les stages de production (`unity-implement-lite-sonnet`, `art-produce-lite-helium`, `map-produce-lite-helium`, `audio-produce-lite-helium`, `doc-write-lite-sonnet`)
+  `evidence`), et les stages de production (`unity-implement-goal`, `art-produce-goal`, `map-produce-goal`, `audio-produce-goal`, `doc-write-goal`)
   seulement si le run a établi quelque chose de nouveau (sinon liste vide). À proposer : un patron
   Unity/C# adopté, une règle de pixel art ou d'animation validée en revue, une règle de level design ou
   de salle, une décision de mécanique, un piège d'outil. À ne pas proposer : ce que le code ou git
@@ -237,8 +236,8 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
   Jamais de `blocked` pour cela.
 - **Dépend du binaire** : aidp 7.8 pour `settings.knowledge`, `knowledge-proposals.json` et le hook ; sur
   un binaire plus ancien le champ est ignoré et les stages travaillent sans bloc.
-- **Cohabitation avec `knowledge-read` / `knowledge-update`** (fragments inchangés, utilisés par
-  `dev-aidp`, `dev-studio`, `knowledge-init`) : la base de connaissance (`<vault>/Knowledge/<repo>/`) garde
+- **Cohabitation avec `knowledge-read` / `knowledge-update`** (fragments archivés, utilisés par
+  `dev-aidp`, `dev-studio`, `knowledge-init`, tous archivés) : la base de connaissance (`<vault>/Knowledge/<repo>/`) garde
   des notes longues par feature (règles, flux, carte du code) ; la mémoire garde des leçons courtes
   (600 caractères) et ciblées par route et chemin. Les deux ne se remplacent pas : `knowledge-read`
   résume une feature avant une découverte, `memory context` rappelle des pièges et décisions précis. Le
@@ -247,8 +246,8 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
 
 ## Écarts connus
 
-- `resource: unity-editor` (C3) n'est pas un champ de stage : les flows de test `game-test-*` le tiennent pour tout le run (`workspace: project`).
+- `resource: unity-editor` (C3) n'est pas un champ de stage : le flow de test `game-test-code-lite-sonnet` (archivé) le tenait pour tout le run (`workspace: project`) ; les `-goal` travaillent en worktree.
 
 ## Bugs levés par un test en échec
 
-Les flows `game-test-code-lite-sonnet`, `game-test-art-lite`, `game-test-map-lite` bouclent sur `*-review-fix-lite-*` (`fix_from: test`) avant de bloquer. L'ancien modèle à création d'issue bug (`bug-write` dans `templates/legacy/bug-write.yaml`, flows `game-bug-code-lite-sonnet`, `game-bug-art-lite`, `game-bug-map-lite`) est conservé pour la voie bug : branche `fix/GH-<bug>` depuis `feat/GH-<n>`, PR vers `feat/GH-<n>`, merge auto si `clean`/`fixed`. Patch `routing.yaml` : voir `templates/flows/README.md`.
+Les flows `game-test-code-goal`, `game-test-art-goal`, `game-test-map-goal` bouclent sur `unity-test-and-fix-goal` (code) ou `art-review-fix-goal` / `map-review-fix-goal` (`fix_from: test`) avant de bloquer. L'ancien modèle à création d'issue bug (`bug-write`, archivé dans `templates/legacy/bug-write.yaml`, flows `game-bug-*-lite*` archivés) : branche `fix/GH-<bug>` depuis `feat/GH-<n>`, PR vers `feat/GH-<n>`, merge auto si `clean`/`fixed`. Patch `routing.yaml` : voir `templates/flows/README.md`.

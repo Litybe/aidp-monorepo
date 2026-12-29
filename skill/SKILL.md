@@ -26,17 +26,12 @@ This copy of the skill serves solo Unity game development. Tools: Unity (and its
 Pixellab (MCP), GitHub issues and PRs through `gh`, `aidp`, and graphify for the knowledge graph. No
 Jira, Confluence, Sonar, CI, Teams, Mongo, SQS, Datadog, deployment, Codex or Copilot.
 
-- Templates: `unity-implement-lite-sonnet`, `unity-review-fix-lite-helium`, `unity-review-fix-lite-sonnet`,
-  `unity-test-lite-sonnet` (shared recipe `templates/recipes/unity-verify.md`), `merge-review-lite-helium`,
-  `merge-review-lite-sonnet`, `merge-conflict`, `doc-write-lite-sonnet`, `doc-review-fix-lite-helium`,
-  `art-produce-lite-helium`, `art-review-fix-lite-sonnet`, `art-headless-lite-helium`, `art-meta`,
-  `map-produce-lite-helium`, `map-review-fix-lite-sonnet`, `map-headless-lite-helium`,
-  `audio-produce-lite-helium`, `audio-review-fix-lite-sonnet` (see `docs/gamedev-content-pipelines.md`),
-  `dev-aidp` (aidp itself), `dev-studio` (the `aidp-studio` front), `flow-doctor`, `issue-refine`,
-  `knowledge-init`, and fragments `knowledge-read`, `knowledge-update`, `review`.
-  Flows: `game-full-lite-sonnet`, `game-test-code-lite-sonnet`, `game-bug-code-lite-sonnet`, `game-doc-lite`,
-  `game-art-lite`, `game-bug-art-lite`, `game-test-art-lite`, `game-map-lite`, `game-bug-map-lite`,
-  `game-test-map-lite`, `game-audio-lite`.
+- Templates: `unity-implement-goal`, `unity-test-and-fix-goal` (shared recipe `templates/recipes/unity-verify.md`), `merge-review-lite-helium`,
+  `merge-review-lite-sonnet`, `merge-conflict`, `doc-write-goal`, `art-produce-goal`, `art-review-fix-goal`, `art-headless-goal`, `art-meta`,
+  `map-produce-goal`, `map-review-fix-goal`, `map-headless-goal`, `audio-produce-goal` (see `docs/gamedev-content-pipelines.md`), `flow-doctor`.
+  Flows: `game-full-goal`, `game-test-code-goal`, `game-bug-code-goal`, `game-doc-goal`,
+  `game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`, `game-map-goal`, `game-bug-map-goal`,
+  `game-test-map-goal`, `game-audio-goal`.
   Archived templates and flows live in `templates/legacy/` (and `templates/legacy/flows/`, excluded from discovery).
 
 - Memory, RAG and the game knowledge base (contracts C10, C11): read `docs/driver/vault-knowledge.md` BEFORE acting on any question about them.
@@ -129,7 +124,7 @@ Read `docs/driver/recovery.md` BEFORE acting on any exit 127.
    also declares an optional `feature` string, pass it when the user names one — it becomes the run's
    grouping folder and the `feat/<feature>` branch.
 
-   **Dual-mode demand (`issue` + `prompt`).** A template declaring BOTH (`unity-implement-lite-sonnet`) takes its demand
+   **Dual-mode demand (`issue` + `prompt`).** A template declaring BOTH (`unity-implement-goal`) takes its demand
    either way, and you must pass exactly one:
    - the user named a GitHub issue → `--input issue=42`;
    - the user described the work in prose, with no issue → `--input prompt="<their request, verbatim>"
@@ -335,9 +330,9 @@ envelope literally from the stage prompt's field list:
 - To correct a file written earlier in the same stage, `patch` the region: the overwrite guard can
   refuse `write_file` even after a fresh full read.
 
-### unity-review-fix executor stage (review mode)
+### unity-review-fix executor stage (review mode, archived)
 
-When you are the single `executor` of a `unity-review(-fix)-lite-*` pipeline with `fix_from: review`:
+When you are the single `executor` of a `unity-review(-fix)-lite-*` pipeline with `fix_from: review` (archived under `templates/legacy/`; no active template runs it):
 
 1. Setup in one shell call: `ls -d Assets ProjectSettings`, `git status --short`, `git branch --show-current`,
    `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName`.

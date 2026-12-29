@@ -115,7 +115,7 @@ the state database, not in notes of the vault, so there is nothing to regenerate
 model's summary — `templates/review.yaml`'s synthesis stage runs it as part of its own work (§9.2).
 You never invoke it yourself.
 
-**Skill rules check** (called by the `review` synthesis stage and dev-aidp's `rereview`, not by you):
+**Skill rules check** (called by the `review` synthesis stage and dev-aidp's `rereview` (archived), not by you):
 `aidp skill-rules check [--base <ref>] [--repo <dir>] [--diff-file <path>] [--skill <name>]... --out <path> [--run-id <id>]`
 scans the **added lines** of the branch diff (merge-base of `--base`, default `master`, and HEAD; or a
 unified diff read from `--diff-file`) against the mechanical rules each skill declares. Today
@@ -530,7 +530,7 @@ A sub-agent returned `blocked`/`failed`, or asked questions — or, for a **non-
 > - **Engine, stages a correction loop repairs** (`workflow_emit::loop_reviewed_stages`): when a
 >   loop's body re-produces the output its `when:` reads, two kinds of stage get the soft check too.
 >   The first is every stage a reviewer of that loop's source reads directly, reached through the
->   composed review's axes: `implement` in `dev-aidp`, `verify` in `dev-studio`. A stage further up
+>   composed review's axes: `implement` in `dev-aidp` (archived), `verify` in `dev-studio` (archived). A stage further up
 >   keeps its hard checkpoint. The second is every non-reviewer body stage:
 >   `replan`, `refix`. A red `cargo nextest run` or `npm run typecheck` reported as `needs_review` is exactly what
 >   the review and the loop exist to fix, so the run goes on. The emitted `__REVIEWED` set names these
@@ -575,9 +575,9 @@ Templates live in `templates/*.yaml`, validated against `schema/pipeline.schema.
 | Key | Meaning |
 |---|---|
 | `version` | `5` for this skill. |
-| `id` | Template id (e.g. `unity-implement-lite-sonnet`). |
+| `id` | Template id (e.g. `unity-implement-goal`). |
 | `description` | One-line purpose. |
-| `kind` | **Lot T.** `pipeline` (the default when omitted) = runnable on its own via `run init`/`/run-pipeline-v7`. `fragment` = a composition brick meant only for another template's `uses:` — never launched standalone (today: `review`, `knowledge-read`, `knowledge-update`, §12). |
+| `kind` | **Lot T.** `pipeline` (the default when omitted) = runnable on its own via `run init`/`/run-pipeline-v7`. `fragment` = a composition brick meant only for another template's `uses:` — never launched standalone (today: `review`, `knowledge-read` (archived), `knowledge-update` (archived), §12). |
 | `policy` | **Lot T.** Imperative/prohibitive rules for the pipeline as a whole, injected into **every** stage's prompt under "## Règles non négociables (pipeline)" (`prompt.rs`). Doctrine belongs here, not stuffed into `description:` or a YAML comment. The schema caps it at 10 rules of 300 characters each. See the composition trap in "Composite stages" below before putting `policy:` on a `kind: fragment` template. |
 | `inputs` | Map of input name → spec (see below). |
 | `settings` | Run-wide settings (see below). |
@@ -709,7 +709,7 @@ Per-task envelopes are recorded under `results["<stage>#<task_id>"]`; `aidp run 
 - **`type: pipeline`** + **`uses: <id|path>`** — inline another pipeline as one stage
   (composition/reuse). Child inputs fed via `with:`; child outputs re-exposed via
   `outputs: [{ name: findings, from: review.findings }]`. Inner stages are namespaced
-  (e.g. `review__review_correctness`). See `templates/dev-aidp.yaml`. **LOC-48:** its entry stage forces its
+  (e.g. `review__review_correctness`). See `templates/legacy/dev-aidp.yaml`. **LOC-48:** its entry stage forces its
   own Workflow pass (`workflow_emit`'s `awaiting_composite`) only if crossing it without stopping
   would push the current pass's accumulated stage count over `settings.max_stages_per_pass`
   (default 10) — a composite small enough to fit is merged straight into the surrounding pass
@@ -722,7 +722,7 @@ by the flattened stage list. `expand_inner` recurses into a `uses:`-referenced c
 **stages** (`child_flat`, namespaced and inlined) — it never reads the child `Pipeline` value's own
 top-level `policy`/`kind`/`description` at all, so a fragment's pipeline-level `policy:` is silently
 discarded the instant something composes it. A template meant to be pulled in via `uses:` (any `kind:
-fragment`, e.g. `review` or `knowledge-read`) must therefore put its non-negotiable rules on the
+fragment`, e.g. `review` or `knowledge-read` (archived)) must therefore put its non-negotiable rules on the
 **stage's** `policy:`, which IS namespaced and inlined with the rest of the stage — never on the
 fragment's own top-level `policy:`.
 
@@ -793,16 +793,16 @@ Reusable sub-pipelines close the loop, composed with `type: pipeline` / `uses:`:
 
 | Template | Position | Does |
 |---|---|---|
-| `knowledge-init` | **standalone pipeline**, once per project | bootstraps a base from nothing: 6 parallel read-only scans (structure ‖ events ‖ data ‖ domain ‖ operations ‖ business features) → gated `write_knowledge` (transverse, `knowledge: service`) → `write_features` (`knowledge: feature`, `fan_out` one sub-agent per feature) → `verify` audits every claim against the code → `correct` applies it (`knowledge: true`, both layers) |
-| `knowledge-read` | first stage of discovery | distils the base into `knowledge_context.md` for this run — starting with the feature note of the work at hand — ending with what the base does **not** answer, which is the question list the other discovery stages must close |
-| `knowledge-update` | last stage of discovery | **two** stages: `knowledge_update` (`knowledge: service`) folds service-level findings into the transverse notes, then `knowledge_feature_update` (`knowledge: feature`) creates or updates the note of the feature the run worked on. Both `scope: stage_dir_only` ⇒ each can write its own layer and nothing else |
+| `knowledge-init` (archived) | **standalone pipeline**, once per project | bootstraps a base from nothing: 6 parallel read-only scans (structure ‖ events ‖ data ‖ domain ‖ operations ‖ business features) → gated `write_knowledge` (transverse, `knowledge: service`) → `write_features` (`knowledge: feature`, `fan_out` one sub-agent per feature) → `verify` audits every claim against the code → `correct` applies it (`knowledge: true`, both layers) |
+| `knowledge-read` (archived) | first stage of discovery | distils the base into `knowledge_context.md` for this run — starting with the feature note of the work at hand — ending with what the base does **not** answer, which is the question list the other discovery stages must close |
+| `knowledge-update` (archived) | last stage of discovery | **two** stages: `knowledge_update` (`knowledge: service`) folds service-level findings into the transverse notes, then `knowledge_feature_update` (`knowledge: feature`) creates or updates the note of the feature the run worked on. Both `scope: stage_dir_only` ⇒ each can write its own layer and nothing else |
 
-`knowledge-read` / `knowledge-update` are wired into `dev-aidp` and `dev-studio`. `knowledge-init` is
+`knowledge-read` (archived) / `knowledge-update` (archived) are wired into `dev-aidp` (archived) and `dev-studio` (archived). `knowledge-init` (archived) is
 run by hand on a project that has no base yet — `/run-pipeline-v7 knowledge-init .` — and is safe to re-run: it reads the existing notes
 first and updates them in place. It declares `feature: { default: knowledge-init }` because it has no
 ticket; `run::init` honours a template's declared `feature` default so such a run gets its own folder
 instead of the shared `_no-ticket` bucket.
-`knowledge-update` declares **no outputs** on purpose: its product is the updated base, and a report
+`knowledge-update` (archived) declares **no outputs** on purpose: its product is the updated base, and a report
 file would be run residue sitting permanently in it. What changed goes in the agent summary.
 
 #### 10.1 Create-or-update: resolved by `aidp`, not by the agent
@@ -1064,7 +1064,7 @@ not this allowlist; do not describe `strict` as preventing an out-of-scope write
 
 ### 10.0 Flow-owned tickets
 
-`dispatcher.launch` is `session` (default) or `flow`. With `flow`, the daemon delivers a ticket through its default flow `ticket-delivery` (`docs/flows.md`), which this skill no longer ships: keep `session`, and start a flow by name (`POST /api/tickets/:key/flow` with `{"flow": "game-full-lite-sonnet"}`; `perso-delivery` is archived under `templates/legacy/flows/`). A PR whose ticket has an active flow is never handled by a session; the driver may see the skip reason `owned-by-flow` in the dispatcher's `lastPlan.skipped`, and it is not an error. With `flow` and no flow engine attached, the dispatcher reports `flow-unavailable` instead.
+`dispatcher.launch` is `session` (default) or `flow`. With `flow`, the daemon delivers a ticket through its default flow `ticket-delivery` (`docs/flows.md`), which this skill no longer ships: keep `session`, and start a flow by name (`POST /api/tickets/:key/flow` with `{"flow": "game-full-goal"}`; `perso-delivery` is archived under `templates/legacy/flows/`). A PR whose ticket has an active flow is never handled by a session; the driver may see the skip reason `owned-by-flow` in the dispatcher's `lastPlan.skipped`, and it is not an error. With `flow` and no flow engine attached, the dispatcher reports `flow-unavailable` instead.
 
 ### 10.2 Logging and stderr
 
@@ -1110,30 +1110,23 @@ All `version: 5`. `target` semantics depend on the template. Legacy templates li
 
 | id | target / key inputs | Flow (gates **bold**) | Notes |
 |---|---|---|---|
-| `unity-implement-lite-sonnet` | `issue?`, `prompt?`, `track?` (standard \| bug), `base_branch?`, `feature?` | executor (one stage) | Single-stage Sonnet (`hermes-claude`, `medium`) implementation for `game-full-lite-sonnet` and `game-bug-code-lite-sonnet`, no playtest. Draft PR `Closes #n`, `result.json` (`pr`, `branch`, `summary`). |
-| `unity-review-fix-lite-helium` | `issue?`, `pr?`, `fix_from?` (review \| test), `fix_spec?`, `base_branch?`, `feature?` | executor (review → fix → verify, one stage) | Gemini 4 helium (`hermes-agy`, `medium`): fixes ONLY blocking findings (`clean` \| `fixed` \| `blocked`). Used by `game-full-lite-sonnet` and `game-bug-code-lite-sonnet` (`fix_from: review`). |
-| `unity-review-fix-lite-sonnet` | `issue?`, `pr?`, `fix_from?` (review \| test), `fix_spec?`, `base_branch?`, `feature?` | executor (review → fix → verify, one stage) | Sonnet (`hermes-claude`, `medium`): same contract as `-helium`, used by `game-test-code-lite-sonnet` (`fix_from: test` in verify loop). |
-| `unity-test-lite-sonnet` | `issue?`, `pr?`, `ci_dir?`, `ci_head_sha?`, `ci_url?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) Unity test stage for `game-test-code-lite-sonnet`: EditMode + PlayMode scenarios, `result.json` (`passed`, `fixable`, `report`). |
-| `merge-review-lite-helium`, `merge-review-lite-sonnet` | `issue?`, `pr?`, `base_branch?`, `feature?` | prepare → review → verdict | Advice before the merge (`merge-reviewer`, skill `merge-review`, `prepare`/`verdict` on Haiku `hermes-claude` `low`): `verdict` (`done` \| `not-ready`), `head_sha`, `reasons`, `findings`. `merge-review-lite-helium` (`hermes-agy` `medium`) for code (`game-test-code-lite-sonnet`), `merge-review-lite-sonnet` (`hermes-claude` `medium`) for art/map (`game-test-art-lite`, `game-test-map-lite`). |
-| `doc-write-lite-sonnet` | `issue?`, `prompt?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) doc produce stage for `game-doc-lite`: BIBLE by index, docs/ROADMAP, draft PR `Closes #n`. |
-| `doc-review-fix-lite-helium` | `issue?`, `pr?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) doc review+fix stage for `game-doc-lite`: fixes blocking findings only (`clean` \| `fixed` \| `blocked`). |
-| `art-produce-lite-helium` | `issue?`, `prompt?`, `base_branch?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) art produce stage for `game-art-lite` and `game-bug-art-lite`: brief, Pixellab/Aseprite, draft PR. |
-| `art-review-fix-lite-sonnet` | `issue?`, `pr?` (`base_branch?`), `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) art review+fix stage for `game-art-lite` and `game-bug-art-lite`: fixes blocking findings only (`clean` \| `fixed` \| `blocked`). |
-| `art-headless-lite-helium` | `issue?`, `pr?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) headless art test for `game-test-art-lite` (no Unity Editor, PNG/Aseprite checks, `.meta` sync). |
-| `art-meta` | `issue?`, `pr?`, `base_branch?`, `feature?` | meta (`hermes-claude` `low`) | Creates the missing Unity `.meta` of the PR of an art ticket (`scripts/unity_meta.py`, import values read from the issue), commits only those files and pushes them; no test, no review, never edits an asset. Step `meta` of `game-art-lite` and `game-bug-art-lite`, before `ready`. `result.json`: `created`, `pushed`, `errors`, `skipped`. |
-| `map-produce-lite-helium` | `issue?`, `prompt?`, `base_branch?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) LDtk map produce stage for `game-map-lite` and `game-bug-map-lite`. |
-| `map-review-fix-lite-sonnet` | `issue?`, `pr?`, `base_branch?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) map review+fix stage for `game-map-lite` and `game-bug-map-lite`: fixes blocking findings only (`clean` \| `fixed` \| `blocked`). |
-| `map-headless-lite-helium` | `issue?`, `pr?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) headless map test for `game-test-map-lite` (no Unity Editor, LDtk/reachability checks). |
-| `audio-produce-lite-helium` | `issue`, `prompt`, `audio_kind?` (music, music_loop, sfx), `style?`, `bpm?`, `length_s?`, `seconds?`, `max_cost?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) audio compose stage for `game-audio-lite` (`audio/aidp_audio.py`, draft PR). |
-| `audio-review-fix-lite-sonnet` | `issue?`, `pr?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) audio review+fix stage for `game-audio-lite`: technical/metadata review+fix (`clean` \| `fixed` \| `blocked`); human listens at merge. |
+| `unity-implement-goal` | `issue?`, `prompt?`, `track?` (standard \| bug), `base_branch?`, `feature?` | executor (one stage) | Single-stage Sonnet (`hermes-claude`, `medium`) implementation for `game-full-goal` and `game-bug-code-goal`; played, filmed and reviewed by an agent that did not write it. Draft PR `Closes #n`, `result.json` (`pr`, `branch`, `summary`). |
+| `unity-test-and-fix-goal` | `issue?`, `pr?`, `ci_dir?`, `ci_head_sha?`, `ci_url?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) Unity test stage for `game-test-code-goal`: EditMode + PlayMode scenarios, `result.json` (`passed`, `fixable`, `report`). |
+| `merge-review-lite-helium`, `merge-review-lite-sonnet` | `issue?`, `pr?`, `base_branch?`, `feature?` | prepare → review → verdict | Advice before the merge (`merge-reviewer`, skill `merge-review`, `prepare`/`verdict` on Haiku `hermes-claude` `low`): `verdict` (`done` \| `not-ready`), `head_sha`, `reasons`, `findings`. `merge-review-lite-helium` (`hermes-agy` `medium`) for code (`game-test-code-goal`), `merge-review-lite-sonnet` (`hermes-claude` `medium`) for art/map (`game-test-art-goal`, `game-test-map-goal`). |
+| `doc-write-goal` | `issue?`, `prompt?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) doc produce stage for `game-doc-goal`: BIBLE by index, docs/ROADMAP, draft PR `Closes #n`. |
+| `art-produce-goal` | `issue?`, `prompt?`, `base_branch?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) art produce stage for `game-art-goal` and `game-bug-art-goal`: brief, Pixellab/Aseprite, draft PR. |
+| `art-review-fix-goal` | `issue?`, `pr?` (`base_branch?`), `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) art fix stage of `game-test-art-goal` (`fix_from: test`): fixes blocking findings only (`clean` \| `fixed` \| `blocked`). |
+| `art-headless-goal` | `issue?`, `pr?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) headless art test for `game-test-art-goal` (no Unity Editor, PNG/Aseprite checks, `.meta` sync). |
+| `art-meta` | `issue?`, `pr?`, `base_branch?`, `feature?` | meta (`hermes-claude` `low`) | Creates the missing Unity `.meta` of the PR of an art ticket (`scripts/unity_meta.py`, import values read from the issue), commits only those files and pushes them; no test, no review, never edits an asset. Step `meta` of `game-art-goal` and `game-bug-art-goal`, before `ready`. `result.json`: `created`, `pushed`, `errors`, `skipped`. |
+| `map-produce-goal` | `issue?`, `prompt?`, `base_branch?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) LDtk map produce stage for `game-map-goal` and `game-bug-map-goal`. |
+| `map-review-fix-goal` | `issue?`, `pr?`, `base_branch?`, `feature?` | executor (one stage) | Sonnet (`hermes-claude`, `medium`) map fix stage of `game-test-map-goal` (`fix_from: test`): fixes blocking findings only (`clean` \| `fixed` \| `blocked`). |
+| `map-headless-goal` | `issue?`, `pr?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) headless map test for `game-test-map-goal` (no Unity Editor, LDtk/reachability checks). |
+| `audio-produce-goal` | `issue`, `prompt`, `audio_kind?` (music, music_loop, sfx), `style?`, `bpm?`, `length_s?`, `seconds?`, `max_cost?`, `feature?` | executor (one stage) | Gemini 4 helium (`hermes-agy`, `medium`) audio compose stage for `game-audio-goal` (`audio/aidp_audio.py`, draft PR). |
 | `merge-conflict` | `pr`, `base_branch` | resolve | Resolves PR merge conflicts in a temporary worktree (Sonnet `hermes-claude` `low`). |
-| `issue-refine` | `issue`, `repo?`, `feature?` | refine | Rewrites an `aidp:triage` issue with `CA-n` criteria and switches label to `aidp:ready`. |
 | `flow-doctor` | `incident`, `bundle`, `feature?` | diagnose | Daemon-only diagnostic on broken flow/run (`diagnosis.json` + `report.md`). |
-| `dev-aidp` | `prompt`, `feature`, `track` | prepare_branch → [knowledge ‖ read_rust] → discover → study* → plan → **implement** (`plan_tasks`) → knowledge_sync → review* → correction_loop → pr | Meta: develops `aidp` itself from its repository, following its `AGENTS.md`; cargo targets on D:; `validate --all` against this skill in the gauntlet; opens a PR only when the repository has a remote. |
-| `dev-studio` | `prompt`, `feature`, `workspace?`, `track` | prepare_branch → [knowledge ‖ read_front] → discover → plan → **implement** (`plan_tasks`) → verify → review* → correction_loop → pr | Develops the `aidp-studio` front (Vite, React, TypeScript strict, Tailwind, TanStack Query and Router): client of the daemon API and of `GET /api/events`. The front displays, the daemon decides: a missing daemon capability becomes `daemon-request.md`. |
-| `knowledge-init` | `.` (repo root) or a project path | [scan_structure ‖ scan_events ‖ scan_data ‖ scan_domain ‖ scan_ops ‖ scan_features] → **write_knowledge** (gate) → write_features (`fan_out`, one sub-agent per feature) → verify → correct | Bootstraps the knowledge base of a project (§8). |
+| `knowledge-init` (archived) | `.` (repo root) or a project path | [scan_structure ‖ scan_events ‖ scan_data ‖ scan_domain ‖ scan_ops ‖ scan_features] → **write_knowledge** (gate) → write_features (`fan_out`, one sub-agent per feature) → verify → correct | Bootstraps the knowledge base of a project (§8). |
 
-`*` = conditional stage (`when:`): `study` is skipped on `quick`, `review` and the loop run on `deep`.
+`*` = conditional stage (`when:`): `study` is skipped on `quick`, `review` and the loop run on `deep` (dev-aidp, archived).
 Extend the catalog with `/pipeline-new-v7`.
 
 ### Fragments (`kind: fragment`) — composition bricks, never launched alone
@@ -1143,9 +1136,9 @@ stages exist only to be `uses:`-inlined into something else.
 
 | id | Composed by | Does |
 |---|---|---|
-| `review` | `dev-aidp`, `dev-studio` | The 4 rubric dimensions (correctness ‖ security ‖ performance ‖ maintainability) in parallel, then the synthesis stage that runs `aidp skill-rules check` and `aidp findings merge` (§9.2). |
-| `knowledge-read` | `dev-aidp`, `dev-studio`, `knowledge-init` | First stage of discovery: distils the project knowledge base into `knowledge_context.md`, ending with the question list the rest of discovery must close. |
-| `knowledge-update` | `dev-aidp` | Last stage of discovery: folds the run's findings back into the transverse notes (`knowledge_update`) and the feature note (`knowledge_feature_update`). Declares no outputs on purpose — its product IS the updated base. |
+| `review` (archived) | `dev-aidp` (archived), `dev-studio` (archived) | The 4 rubric dimensions (correctness ‖ security ‖ performance ‖ maintainability) in parallel, then the synthesis stage that runs `aidp skill-rules check` and `aidp findings merge` (§9.2). |
+| `knowledge-read` (archived) | `dev-aidp` (archived), `dev-studio` (archived), `knowledge-init` (archived) | First stage of discovery: distils the project knowledge base into `knowledge_context.md`, ending with the question list the rest of discovery must close. |
+| `knowledge-update` (archived) | `dev-aidp` (archived) | Last stage of discovery: folds the run's findings back into the transverse notes (`knowledge_update`) and the feature note (`knowledge_feature_update`). Declares no outputs on purpose — its product IS the updated base. |
 
 **One composite output reference per expression.** `aidp pipeline expand` rewrites
 `stages.<composite>.outputs.<alias>` to the namespaced inner stage, but only the **first** such
@@ -1197,7 +1190,7 @@ and listed by `aidp status`; with no vault configured, v7 behaves exactly like v
 
 Rust formatting (`rustfmt.toml`), reproducing the CI gate, the fast build and test loop, and branch
 protection are concerns of the aidp repository: they moved with the code to its
-[`docs/development.md`](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/development.md). To change `aidp`, launch `dev-aidp`
+[`docs/development.md`](https://github.com/Litybe/aidp-monorepo/blob/main/src/aidp/docs/development.md). To change `aidp`, the archived `dev-aidp` template was launched
 from a checkout of the aidp repository (`D:\AIDP\src\aidp`), with `AIDP_SKILL_ROOT` pointing at this skill (§12). Its
 checks run `cargo run -p aidp-cli -- validate --all` against this skill, so an emitter change that
 breaks a real template is caught there. The end-to-end suite, which runs the installed binary
