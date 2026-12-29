@@ -35,7 +35,7 @@ stages:
       - "Pixellab render is deliverable: criteria imposing exact pixels, colour lists, grids or hand drawing are at most `minor`, never fail `passed`."
       - "Unity-only criteria (scene, Play Mode, clip played, import result) are `deferred` (« reporté, nécessite Unity »), never fail `passed`."
       - "A failure left after your attempts is a result, not a stop: reply `completed` with `passed: false`."
-      - "`.meta` only via `scripts/unity_meta.py`; never edit Unity scenes. GitHub writes: the PR branch (files added by name, never `git add -A` nor force-push; refused push: `failed`), the threads you fixed, one PR comment. No other PR, no merge, never mark the PR ready."
+      - "`.meta` only via `scripts/unity_meta.py`; never edit Unity scenes or game code. GitHub writes: the PR branch (files added by name, never `git add -A` nor force-push; refused push: `failed`), the threads you fixed, one PR comment. No other PR, no merge, never mark the PR ready."
       - "Tool outage (MCP silent, timeout, Pixellab 5xx, rate limit): reply `failed` with `signals.tool_unavailable: true`, never `needs_review` or `blocked`."
     inputs:
       issue: "{{ inputs.issue }}"
@@ -73,6 +73,9 @@ stages:
         - No `.meta` is missing: `python D:/AIDP/skill/scripts/unity_meta.py --repo . --base origin/<base> [--sprite-mode ...]
           [--pivot ...] [--slice ...]`, its output saved as meta.json; the files it created are committed (`chore(art): .meta
           générés sans éditeur`).
+        - A test that contradicts a written criterion of the issue is out of date: only the assertion concerned changes, to
+          check what the criterion asks, in its own commit (`test: ...`). The PR comment quotes the criterion, the old and
+          the new assertion. When no written criterion contradicts the test, the test is right. Game code is never edited.
         - Each test red in the CI, known failures apart, passes on your last commit: `python
           D:/AIDP/skill/scripts/unity_lane.py verify --lane <dev|bug> --source <checkout> --tests <EditMode|PlayMode>
           --filter "<names joined by ;>"` (`bug` for a `fix/` branch; it reads committed files only, so commit first, `.meta`
