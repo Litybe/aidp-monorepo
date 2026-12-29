@@ -13,4 +13,7 @@ pub struct McpHubServer {
     pub problem: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<McpHubTool>>,
+    /// Matching tools left out of `tools`: the query has to be narrowed to see them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omitted_tools: Option<usize>,
 }

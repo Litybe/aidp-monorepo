@@ -223,15 +223,22 @@ def _check_ro_shell(cmd: str) -> None:
 _HUB_CALL_RE = re.compile(r"^mcp_{1,2}(?:editor_)?hub(?:_[0-9a-f]+)?_{1,2}mcp_call$", re.IGNORECASE)
 
 
+# Stands for a hub call whose target cannot be classified: refused wherever MCP calls are checked.
+_HUB_UNREADABLE = "mcp__hub_unreadable"
+
+
 def _unwrap_hub(tool_name: str, tool_input: Any) -> tuple[str, Any]:
     """`mcp_call(server, tool, arguments)` of the hub as the direct call it stands for."""
-    if not _HUB_CALL_RE.match(tool_name) or not isinstance(tool_input, dict):
+    if not _HUB_CALL_RE.match(tool_name):
         return tool_name, tool_input
-    server, tool = tool_input.get("server"), tool_input.get("tool")
-    if not server or not tool:
-        return tool_name, tool_input
-    arguments = tool_input.get("arguments")
-    return f"mcp__{server}__{tool}", arguments if isinstance(arguments, dict) else {}
+    call = tool_input if isinstance(tool_input, dict) else {}
+    server, tool = str(call.get("server") or ""), str(call.get("tool") or "")
+    direct = f"mcp__{server}__{tool}"
+    # The direct name must read back as the same server and tool, or a `__` would shift the split.
+    if _parse_mcp_name(direct) != (server.lower().replace("-", "_"), tool.lower()):
+        return _HUB_UNREADABLE, {}
+    arguments = call.get("arguments")
+    return direct, arguments if isinstance(arguments, dict) else {}
 
 
 def _parse_mcp_name(tool_name: str) -> tuple[str, str] | None:
@@ -245,6 +252,8 @@ def _parse_mcp_name(tool_name: str) -> tuple[str, str] | None:
 
 
 def _check_ro_mcp(tool_name: str) -> None:
+    if tool_name == _HUB_UNREADABLE:
+        block("Stage lecture seule : `mcp_call` du hub avec un server/tool illisible, refusé.")
     parsed = _parse_mcp_name(tool_name)
     if not parsed:
         return

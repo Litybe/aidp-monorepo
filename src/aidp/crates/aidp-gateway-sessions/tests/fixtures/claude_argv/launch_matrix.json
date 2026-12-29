@@ -830,7 +830,7 @@
       "--mcp-config",
       "{\"mcpServers\":{\"rag\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\"]}}}",
       "--mcp-config",
-      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_5}\",\"args\":[\"${AIDP_MCP_VALUE_6}\",\"${AIDP_MCP_VALUE_7}\",\"${AIDP_MCP_VALUE_8}\",\"${AIDP_MCP_VALUE_9}\",\"${AIDP_MCP_VALUE_10}\",\"${AIDP_MCP_VALUE_11}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -840,11 +840,16 @@
       "AIDP_BIN": "<aidp-bin>",
       "AIDP_MCP_VALUE_0": "<aidp-bin>",
       "AIDP_MCP_VALUE_1": "mcp",
-      "AIDP_MCP_VALUE_2": "hub",
-      "AIDP_MCP_VALUE_3": "--session",
-      "AIDP_MCP_VALUE_4": "<session>",
-      "AIDP_MCP_VALUE_5": "--cwd",
-      "AIDP_MCP_VALUE_6": "<project>",
+      "AIDP_MCP_VALUE_10": "--cwd",
+      "AIDP_MCP_VALUE_11": "<project>",
+      "AIDP_MCP_VALUE_2": "rag",
+      "AIDP_MCP_VALUE_3": "<project>",
+      "AIDP_MCP_VALUE_4": "game",
+      "AIDP_MCP_VALUE_5": "<aidp-bin>",
+      "AIDP_MCP_VALUE_6": "mcp",
+      "AIDP_MCP_VALUE_7": "hub",
+      "AIDP_MCP_VALUE_8": "--session",
+      "AIDP_MCP_VALUE_9": "<session>",
       "PATH": "<path>"
     }
   },
@@ -867,7 +872,7 @@
       "--mcp-config",
       "{\"mcpServers\":{\"private-http\":{\"type\":\"http\",\"url\":\"${AIDP_MCP_VALUE_0}\",\"headers\":{\"Authorization\":\"${AIDP_MCP_VALUE_1}\"}},\"private-stdio\":{\"command\":\"${AIDP_MCP_VALUE_2}\",\"args\":[\"${AIDP_MCP_VALUE_3}\"],\"env\":{\"WORKER_TOKEN\":\"${AIDP_MCP_VALUE_4}\"}}}}",
       "--mcp-config",
-      "{\"mcpServers\":{\"rag\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\"]}}}"
+      "{\"mcpServers\":{\"rag\":{\"command\":\"${AIDP_MCP_VALUE_5}\",\"args\":[\"${AIDP_MCP_VALUE_6}\",\"${AIDP_MCP_VALUE_7}\",\"${AIDP_MCP_VALUE_8}\",\"${AIDP_MCP_VALUE_9}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -875,11 +880,16 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
-      "AIDP_MCP_VALUE_0": "<aidp-bin>",
-      "AIDP_MCP_VALUE_1": "mcp",
-      "AIDP_MCP_VALUE_2": "rag",
-      "AIDP_MCP_VALUE_3": "<project>",
-      "AIDP_MCP_VALUE_4": "game",
+      "AIDP_MCP_VALUE_0": "https://example.invalid/confidential-fixture-value",
+      "AIDP_MCP_VALUE_1": "Bearer confidential-fixture-value",
+      "AIDP_MCP_VALUE_2": "mcp-worker",
+      "AIDP_MCP_VALUE_3": "confidential-fixture-value",
+      "AIDP_MCP_VALUE_4": "confidential-fixture-value",
+      "AIDP_MCP_VALUE_5": "<aidp-bin>",
+      "AIDP_MCP_VALUE_6": "mcp",
+      "AIDP_MCP_VALUE_7": "rag",
+      "AIDP_MCP_VALUE_8": "<project>",
+      "AIDP_MCP_VALUE_9": "game",
       "PATH": "<path>"
     }
   },

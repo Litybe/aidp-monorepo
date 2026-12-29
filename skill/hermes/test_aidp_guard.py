@@ -101,6 +101,19 @@ class GuardTests(GuardCase):
         wrapped = {"calls": [{"name": "mcp__hub__mcp_call", "arguments": draw}]}
         self.assertBlocked("aidp-art", "tool_call", wrapped, AIDP_STAGE="brief")
 
+    def test_unreadable_hub_call_is_refused_in_read_only(self):
+        for call in (
+            {"server": "aseprite", "tool": "draw.all"},
+            {"server": "ase prite", "tool": "draw"},
+            {"server": "aseprite", "tool": "draw__lint"},
+            {"server": "aseprite"},
+            "aseprite",
+        ):
+            self.assertBlocked("aidp-art", "mcp__hub__mcp_call", call, AIDP_STAGE="review")
+            wrapped = {"calls": [{"name": "mcp__hub__mcp_call", "arguments": call}]}
+            self.assertBlocked("aidp-art", "tool_call", wrapped, AIDP_STAGE="review")
+            self.assertAllowed("aidp-art", "mcp__hub__mcp_call", call, AIDP_STAGE="generate")
+
     def test_read_only_env_forces_ro(self):
         self.assertBlocked("aidp-worktree", "write_file", {"path": "W:/wt/GH-1/a.cs"}, AIDP_READ_ONLY="1")
 

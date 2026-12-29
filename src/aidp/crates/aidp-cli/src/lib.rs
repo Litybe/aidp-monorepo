@@ -416,11 +416,10 @@ fn dispatch(ctx: &Ctx, cmd: Cmd) -> anyhow::Result<CommandOutput> {
                 daemon_url,
             } => commands::mcp_rag::run(ctx, project, daemon_url),
             args::mcp::McpOp::Hub {
-                enable,
                 session,
                 daemon_url,
                 cwd,
-            } => commands::mcp_hub::run(enable, session, daemon_url, cwd),
+            } => commands::mcp_hub::run(session, daemon_url, cwd),
             args::mcp::McpOp::Control { daemon_url } => commands::mcp_control::run(daemon_url),
         },
         Cmd::Memory { op } => commands::memory::run_memory(ctx, op),

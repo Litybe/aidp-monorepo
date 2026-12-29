@@ -4,10 +4,12 @@ use aidp_gateway::mcp_hub_session::McpHubSession;
 use aidp_gateway::models::mcp_hub_enable_input::McpHubEnableInput;
 use aidp_gateway::models::mcp_hub_grants::McpHubGrants;
 use aidp_gateway::models::mcp_hub_view::McpHubView;
+use aidp_integrations::github_issues::encode_segment;
 use aidp_memory::models::constants::remote::BEARER_PREFIX;
 
 use crate::models::constants::mcp_hub::{
-    DAEMON_TIMEOUT, DAEMON_UNAVAILABLE, HEADER_AUTHORIZATION, SESSIONS_PATH, SESSION_MCP_PATH,
+    DAEMON_ERROR_CHARS, DAEMON_TIMEOUT, DAEMON_UNAVAILABLE, HEADER_AUTHORIZATION, SESSIONS_PATH,
+    SESSION_MCP_PATH,
 };
 
 pub struct DaemonHubSession {
@@ -17,11 +19,16 @@ pub struct DaemonHubSession {
 }
 
 impl DaemonHubSession {
-    fn request(&self, method: &str) -> ureq::Request {
-        let url = format!(
+    fn url(&self) -> String {
+        format!(
             "{}{SESSIONS_PATH}/{}{SESSION_MCP_PATH}",
-            self.base_url, self.session
-        );
+            self.base_url,
+            encode_segment(&self.session)
+        )
+    }
+
+    fn request(&self, method: &str) -> ureq::Request {
+        let url = self.url();
         let request = ureq::AgentBuilder::new()
             .timeout(DAEMON_TIMEOUT)
             .build()
@@ -37,7 +44,10 @@ fn failure(error: ureq::Error) -> String {
     match error {
         ureq::Error::Status(code, response) => format!(
             "{DAEMON_UNAVAILABLE}: {code} {}",
-            response.into_string().unwrap_or_default()
+            aidp_util::text::head(
+                &response.into_string().unwrap_or_default(),
+                DAEMON_ERROR_CHARS
+            )
         ),
         transport => format!("{DAEMON_UNAVAILABLE}: {transport}"),
     }
@@ -71,3 +81,7 @@ impl McpHubSession for DaemonHubSession {
             .map_err(failure)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/mcp_hub_daemon_tests.rs"]
+mod tests;

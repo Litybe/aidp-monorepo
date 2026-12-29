@@ -15,13 +15,15 @@ pub const UNSUPPORTED_REQUEST: &str = "unsupported by the hub";
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long a killed server is waited for.
+pub const REAP_TIMEOUT: Duration = Duration::from_secs(2);
+pub const REAP_POLL: Duration = Duration::from_millis(20);
 pub const MAX_MESSAGE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_TOOL_PAGES: usize = 50;
 /// Past this many tools, a listing without query leaves the schemas out.
 pub const MAX_SCHEMAS: usize = 20;
 
 pub const STDIO_TYPE: &str = "stdio";
-pub use aidp_gateway_sessions::models::constants::mcp_hub::DEFAULT_ACTIVE_SERVER;
 /// Arguments that start the hub itself: such an entry is never offered as an upstream.
 pub const HUB_ARGS: [&str; 2] = aidp_gateway_sessions::models::constants::mcp_hub::SUBCOMMAND_ARGS;
 

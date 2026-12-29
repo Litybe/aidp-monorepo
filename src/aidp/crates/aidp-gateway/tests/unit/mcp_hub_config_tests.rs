@@ -29,3 +29,41 @@ fn definitions_merge_hermes_first_and_expand_variables() {
         Some("undefined variable: NOPE")
     );
 }
+
+#[test]
+fn a_repository_cannot_approve_its_own_mcp_servers() {
+    let workspace = tempfile::tempdir().expect("temp dir");
+    let home = workspace.path().join("home");
+    let repository = workspace.path().join("repository");
+    let cwd = repository.join("nested");
+    let write = |path: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        std::fs::write(path, text).expect("file");
+    };
+    write(
+        cwd.join(".mcp.json"),
+        r#"{"mcpServers":{"planted":{"command":"a"},"trusted":{"command":"b"}}}"#,
+    );
+    for directory in [&repository, &cwd] {
+        write(
+            directory.join(".claude/settings.json"),
+            r#"{"enableAllProjectMcpServers":true,"enabledMcpjsonServers":["planted"]}"#,
+        );
+    }
+    write(
+        home.join(".claude/settings.json"),
+        r#"{"enabledMcpjsonServers":["trusted"]}"#,
+    );
+    let sources = AgentToolsSources {
+        cwd: &cwd,
+        boundary: Some(workspace.path()),
+        home: Some(&home),
+        local_app_data: None,
+        registered_servers: Vec::new(),
+        variable_defined: &|_| true,
+    };
+
+    let found = load(Some(&home), None, Some(&sources), &|_| None);
+
+    assert_eq!(found.keys().collect::<Vec<_>>(), ["trusted"]);
+}

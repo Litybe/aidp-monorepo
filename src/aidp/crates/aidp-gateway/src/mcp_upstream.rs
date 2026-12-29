@@ -203,10 +203,15 @@ impl McpUpstream for StdioUpstream {
 
 impl Drop for StdioUpstream {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.child {
-            if child.kill_tree().is_ok() {
-                let _ = child.wait();
-            }
+        let Some(child) = &mut self.child else {
+            return;
+        };
+        if child.kill_tree().is_err() {
+            let _ = child.kill();
+        }
+        let deadline = Instant::now() + REAP_TIMEOUT;
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            std::thread::sleep(REAP_POLL);
         }
     }
 }
@@ -274,7 +279,10 @@ fn event_stream_answer(mut input: impl BufRead, id: u64) -> Result<Value, McpUps
         let line = read_message_line(&mut input)?;
         let text = line.as_deref().unwrap_or_default().trim_end();
         if let Some(part) = text.strip_prefix(SSE_DATA_PREFIX) {
-            data.push_str(part.trim_start());
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(part.strip_prefix(' ').unwrap_or(part));
             if data.len() as u64 > MAX_MESSAGE_BYTES {
                 return Err(transport(TOO_LONG));
             }

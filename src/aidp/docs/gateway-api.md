@@ -1084,7 +1084,9 @@ with it are launched with `--strict-mcp-config`; unattended ones get the three t
 For Hermes, the servers of its own `config.yaml` stay loaded unless the harness sets `no_mcp` for `acp`.
 
 The catalog is Hermes `config.yaml` `mcp_servers`, then (sessions) the Claude local scope and the approved
-`.mcp.json` servers of the session folder, then the Claude user `mcpServers`. No `url`, `env` or header leaves
+`.mcp.json` servers of the session folder, then the Claude user `mcpServers`. Only the
+user's own files approve a `.mcp.json` server (`~/.claude/settings*.json`, `~/.claude.json`); a
+`disabledMcpjsonServers` of any file refuses it. No `url`, `env` or header leaves
 the daemon. Only `aidp-rag` is active by default. The switches and the interdictions (`deniedMcpTools` of the
 launch, inherited by a resume, matched without case, `_` as `-`) are stored in `<state_dir>/mcp-hub.json`; the
 hub reads them at every call.

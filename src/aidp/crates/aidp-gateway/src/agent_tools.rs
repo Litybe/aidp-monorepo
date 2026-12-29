@@ -124,6 +124,20 @@ impl ClaudeSettings {
         settings
     }
 
+    /// The approvals written in the user's own files: a repository cannot approve its servers.
+    fn read_user(sources: &AgentToolsSources, user: Option<&Value>) -> Self {
+        let mut settings = Self::default();
+        for directory in project_directories(sources) {
+            settings.absorb(claude_project(user, directory));
+        }
+        if let Some(home) = sources.home {
+            for file in CLAUDE_SETTINGS_FILES {
+                settings.absorb(read_json(&home.join(CLAUDE_DIR).join(file)).as_ref());
+            }
+        }
+        settings
+    }
+
     fn rejection(&self, name: &str) -> Option<String> {
         if self.disabled.contains(name) {
             Some(REFUSED_SERVER.to_string())
@@ -347,7 +361,8 @@ pub(crate) fn approved_claude_servers(sources: &AgentToolsSources) -> Vec<(Strin
     let user = sources
         .home
         .and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE)));
-    let settings = ClaudeSettings::read(sources, user.as_ref());
+    let refusals = ClaudeSettings::read(sources, user.as_ref()).disabled;
+    let approvals = ClaudeSettings::read_user(sources, user.as_ref());
     let mut approved: Vec<(String, Value)> = Vec::new();
     for (name, entry) in object(claude_project(user.as_ref(), sources.cwd), KEY_MCP_SERVERS)
         .into_iter()
@@ -361,7 +376,7 @@ pub(crate) fn approved_claude_servers(sources: &AgentToolsSources) -> Vec<(Strin
             .into_iter()
             .flatten()
         {
-            if settings.rejection(name).is_none() {
+            if !refusals.contains(name) && approvals.rejection(name).is_none() {
                 approved.push((name.clone(), entry.clone()));
             }
         }

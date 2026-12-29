@@ -81,6 +81,18 @@ describe('AtelierPage', () => {
     expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ enabled: ['sprites'] })
   })
 
+  it('shows a saving override on the folded row too', async () => {
+    const row = { kind: 'flow', id: 'art-goal', rules: ['pixellab'], declared: [], override: null, effective: ['pixellab'], denied: [] }
+    mockApi({ ...routes, 'GET /mcp-hub/workflows': { body: { workflows: [row] } }, 'PUT /mcp-hub/workflows/flow/art-goal': { pending: true } })
+    show()
+    const opener = await screen.findByRole('button', { name: /art-goal/ })
+    fireEvent.click(opener)
+    fireEvent.click(screen.getByRole('switch', { name: 'pixellab pour art-goal' }))
+    fireEvent.click(opener)
+    expect(await screen.findByText('aucun (surcharge)')).toBeInTheDocument()
+    expect(screen.queryByText('pixellab · règle')).toBeNull()
+  })
+
   it('shows where the servers of a workflow come from, forbids some, and overrides or resets', async () => {
     const row = { kind: 'flow', id: 'art-goal', rules: ['pixellab'], declared: ['aseprite'], override: null, effective: ['aseprite', 'pixellab'], denied: ['unity-mcp'] }
     const calls = mockApi({

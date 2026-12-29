@@ -150,7 +150,24 @@ pub(super) fn record_launch(
     }
     let specs = runner.specs.lock().unwrap();
     assert_eq!(specs.len(), 1);
+    assert_mcp_values_are_not_shared(&specs[0]);
     normalize(&specs[0])
+}
+
+/// Each MCP variable is referenced by exactly one value of one `--mcp-config`.
+fn assert_mcp_values_are_not_shared(spec: &ProcessSpec) {
+    let placeholder = format!("${{{MCP_VALUE_PREFIX}");
+    let references: usize = spec
+        .args
+        .iter()
+        .map(|argument| argument.matches(&placeholder).count())
+        .sum();
+    let variables = spec
+        .envs
+        .keys()
+        .filter(|name| name.starts_with(MCP_VALUE_PREFIX))
+        .count();
+    assert_eq!(references, variables);
 }
 
 pub(super) fn assert_matches_fixture(recorded: &RecordedLaunch, fixture: &str) {

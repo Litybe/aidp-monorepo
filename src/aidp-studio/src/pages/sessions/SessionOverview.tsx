@@ -95,6 +95,8 @@ export function McpSection({ provider, cwd, projectId, sessionId }: { provider: 
   const toggle = useToggleSessionMcp(sessionId)
   // A provider with no known agent (Antigravity run directly) does not load the hub.
   const hub = session.data?.hub && agent ? session.data : undefined
+  /* Until the switches are read, the raw list could show as active what the hub keeps off. */
+  const unread = Boolean(agent) && !session.data && !isMissing(session.error)
   const servers = (tools.data?.mcpServers ?? []).flatMap((server) => {
     const status = server.agents.find((entry) => entry.agent === agent)
     return status ? [{ ...server, status }] : []
@@ -103,7 +105,7 @@ export function McpSection({ provider, cwd, projectId, sessionId }: { provider: 
   return (
     <OverviewSection
       title="Serveurs MCP"
-      {...(hub ? { count: hub.servers.length } : tools.data ? { count: servers.length } : {})}
+      {...(hub ? { count: hub.servers.length } : !unread && tools.data ? { count: servers.length } : {})}
       action={
         <Link to="/atelier" search={{ tab: 'mcp', ...(agent ? { agent } : {}) }} onClick={() => projectId && selectProject(projectId)} className={`${TOUCH_LINK} ml-auto font-normal text-ink-muted hover:text-accent`}>
           Tout voir →
@@ -130,6 +132,8 @@ export function McpSection({ provider, cwd, projectId, sessionId }: { provider: 
           ))}
           {hub.servers.length === 0 ? <li className="px-3 py-1 text-xs text-ink-faint">Aucun serveur configuré</li> : null}
         </ul>
+      ) : unread ? (
+        session.isError ? null : <p className="text-xs text-ink-faint">Chargement…</p>
       ) : tools.isError || (agent && !folder && projects.isError) ? (
         <p role="alert" className="text-xs text-err">Serveurs MCP illisibles : {(tools.error ?? projects.error)?.message}</p>
       ) : note ? (

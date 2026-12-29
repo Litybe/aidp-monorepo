@@ -60,6 +60,21 @@ describe('SessionSidePanel overview', () => {
     expect(screen.getByRole('link', { name: 'Tout voir →' }).getAttribute('href')).toContain('agent=hermes')
   })
 
+  it.each([
+    ['loading', { pending: true }, 'Chargement…'],
+    ['unreadable', { status: 500, body: { error: 'cassé' } }, 'Interrupteurs MCP illisibles : cassé'],
+  ])('does not show the raw servers as active while the switches are %s', async (_, switches, said) => {
+    mockApi({
+      ...routes,
+      'GET /sessions/s1/mcp': switches,
+      'GET /agent-tools?cwd=W%3A%2Fp': { body: { mcpServers: [{ name: 'sprites', transport: 'stdio', target: 't', agents: [{ agent: 'claude', state: 'active' }] }], skills: [], commands: [] } },
+    })
+    const { queryClient } = show({ cwd: 'W:/p', session: { id: 's1', status: 'running', provider: 'claude' }, stream: { model: null, skills: [], agents: 0 } })
+    expect(await screen.findByText(said)).toBeInTheDocument()
+    await waitFor(() => expect(queryClient.getQueryCache().findAll().some((query) => query.queryKey.includes('W:/p') && query.state.data)).toBe(true))
+    expect(screen.queryByText('sprites')).toBeNull()
+  })
+
   it('switches the hub servers of the session, keeps a forbidden one off and follows the agent', async () => {
     const view = (sprites: boolean, control = false) => ({
       servers: [

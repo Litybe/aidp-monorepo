@@ -14,7 +14,6 @@ use crate::models::json_rpc_response::JsonRpcResponse;
 use crate::models::tool_call_params::ToolCallParams;
 use aidp_core::process_runner::OsProcessRunner;
 use aidp_gateway::mcp_hub::McpHub;
-use aidp_gateway::mcp_hub_session::{LocalHubSession, McpHubSession};
 use aidp_gateway::mcp_upstream::SystemConnector;
 use aidp_memory::models::constants::remote::ENV_UI_TOKEN;
 use serde::Serialize;
@@ -88,10 +87,9 @@ fn tools_list_result() -> Value {
     serde_json::to_value(HubToolsList { tools }).unwrap_or(Value::Null)
 }
 
-/// Runs `aidp mcp hub` until stdin closes; with a session, the daemon decides what is usable.
+/// Runs `aidp mcp hub` until stdin closes; the daemon decides what the session may use.
 pub fn run(
-    enabled: Vec<String>,
-    session: Option<String>,
+    session: String,
     daemon_url: Option<String>,
     cwd: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
@@ -100,19 +98,16 @@ pub fn run(
         None => std::env::current_dir()?,
     };
     let definitions = aidp_gateway::mcp_hub_catalog::definitions(Some(&cwd));
-    let grants: Box<dyn McpHubSession> = match session {
-        Some(session) => Box::new(DaemonHubSession {
-            base_url: daemon_base_url(daemon_url),
-            token: non_empty_env(ENV_UI_TOKEN),
-            session,
-        }),
-        None => Box::new(LocalHubSession::new(&enabled)),
+    let grants = DaemonHubSession {
+        base_url: daemon_base_url(daemon_url),
+        token: non_empty_env(ENV_UI_TOKEN),
+        session,
     };
     let connector = SystemConnector {
         runner: &OsProcessRunner,
     };
     let server = McpHubMcpServer {
-        hub: RefCell::new(McpHub::new(definitions, grants.as_ref(), &connector)),
+        hub: RefCell::new(McpHub::new(definitions, &grants, &connector)),
     };
     serve(std::io::stdin().lock(), std::io::stdout().lock(), &server)?;
     Ok(CommandOutput::empty())

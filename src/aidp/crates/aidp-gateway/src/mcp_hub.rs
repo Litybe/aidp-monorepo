@@ -18,7 +18,7 @@ use crate::models::mcp_initialize_params::McpInitializeParams;
 use crate::models::mcp_tools_page::McpToolsPage;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct McpHub<'a> {
     definitions: BTreeMap<String, McpHubDefinition>,
@@ -58,6 +58,7 @@ fn list_tools(connection: &mut McpHubConnection) -> Result<Vec<McpHubTool>, McpU
     }
     let mut tools = Vec::new();
     let mut cursor = None;
+    let mut seen = BTreeSet::new();
     for _ in 0..MAX_TOOL_PAGES {
         let reply = connection.upstream.request(
             METHOD_TOOLS_LIST,
@@ -68,7 +69,10 @@ fn list_tools(connection: &mut McpHubConnection) -> Result<Vec<McpHubTool>, McpU
             .map_err(|_| McpUpstreamError::Rpc(INVALID_REPLY.to_string()))?;
         tools.extend(page.tools);
         cursor = page.next_cursor;
-        if cursor.is_none() {
+        if cursor
+            .as_ref()
+            .is_none_or(|next| !seen.insert(next.clone()))
+        {
             break;
         }
     }
@@ -138,6 +142,7 @@ impl<'a> McpHub<'a> {
             state,
             problem: definition.problem.clone(),
             tools: None,
+            omitted_tools: None,
         }
     }
 
@@ -229,6 +234,7 @@ impl<'a> McpHub<'a> {
         for name in names {
             let mut tools = None;
             let mut failure = None;
+            let mut omitted_tools = None;
             let wanted = server.is_some() || !words.is_empty();
             let usable =
                 grants.active.contains(&name) && !server_denied(&grants.denied_tools, &name);
@@ -242,6 +248,10 @@ impl<'a> McpHub<'a> {
                         if words.is_empty() && listed.len() > MAX_SCHEMAS {
                             listed.iter_mut().for_each(|tool| tool.input_schema = None);
                         } else {
+                            omitted_tools = listed
+                                .len()
+                                .checked_sub(MAX_SCHEMAS)
+                                .filter(|omitted| *omitted > 0);
                             listed.truncate(MAX_SCHEMAS);
                         }
                         tools = Some(listed);
@@ -251,6 +261,7 @@ impl<'a> McpHub<'a> {
             }
             let mut entry = self.describe(&name, self.check(&name)?, &grants);
             entry.tools = tools;
+            entry.omitted_tools = omitted_tools;
             if failure.is_some() {
                 entry.problem = failure;
             }
