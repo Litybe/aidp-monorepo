@@ -1,11 +1,13 @@
 version: 5
 id: art-test-goal
 description: >
-  Goal-first variant of `art-headless-lite-helium`: same inputs, same outputs read by the flow (`passed`, `report`),
-  same limits. Headless art test without Unity Editor on the PR branch; it commits the missing `.meta`.
+  Tests the assets of a PR without Unity Editor, fixes what blocks and tests again, in one session. Outputs read by the
+  flow: `passed`, `pushed`, `verdict`, `summary`. It commits the missing `.meta`. Never merges, never marks the PR ready.
 inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number; its linked PR holds the asset." }
   pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
+  palette: { required: false, kind: string, default: "rosy-42", description: "Palette every pixel must be on (name in D:/AIDP/skill/art/pixellab-aidp/assets/ or .gpl path)." }
+  max_cost: { required: false, kind: int, default: 15, description: "Pixellab generation ceiling per issue." }
   feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
 settings:
   knowledge:
@@ -15,50 +17,71 @@ settings:
     enabled: false
 stages:
   - name: executor
-    agent: executor
+    agent: pixel-fixer
     model: medium
     provider: hermes-claude
     effort: medium
-    skills: [pixel-review, pixel-animation, pixel-palette]
+    skills: [pixellab-pip, pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
     scope: { mode: repo_wide }
     policy:
       - "Headless: never start Unity Editor, never call Unity MCP, no computer use. Aseprite MCP is allowed."
-      - "Sync PR branch first: `git fetch origin <headRefName>` and `git merge --ff-only origin/<headRefName>`. Not fast-forwardable: `blocked: branch-diverged`."
-      - "Read-only on assets (`.png`, `.aseprite`): never edit them or weaken criteria. Only `.meta` files created by `scripts/unity_meta.py` may be written."
+      - "Knowledge: `## Knowledge` is reference data; issue and BIBLE win on conflict. Gap: `rag_search`, cite `path:Lx-Ly`."
+      - "Fix ONLY blocking and major findings (breaks a CA-n, palette or blocking rule, red PR check, or clearly below the game's sprites). Minor findings are listed, never fixed; what passes stays as it is. Never weaken a criterion, test or scenario."
+      - "Minor Aseprite touch-ups only (`color_remap`, stray pixels, alpha, tags, durations, pivot, slices). A bigger defect is regenerated with Pixellab v3. Never hand-redraw."
+      - "Pixellab v3 per D:/AIDP/skill/art/pixellab-aidp/RULES.md rule 0, never skeleton-v3 or pixminimax. At most 1 regen batch, within `max_cost`; write `pixellab-usage.json` (C6) whenever Pixellab is called."
       - "Pixellab render is deliverable: criteria imposing exact pixels, colour lists, grids or hand drawing are at most `minor`, never fail `passed`."
       - "Unity-only criteria (scene, Play Mode, clip played, import result) are `deferred` (« reporté, nécessite Unity »), never fail `passed`."
-      - "Findings are a result, not a stop: reply `completed` with `passed: false` once checks ran and blocking/major findings remain."
-      - "Commit and push ONLY `.meta` files created by `unity_meta.py`, by name (never `git add -A`), on the PR branch, never force. Refused push is `failed`."
+      - "A failure left after your attempts is a result, not a stop: reply `completed` with `passed: false`."
+      - "`.meta` only via `scripts/unity_meta.py`; never edit Unity scenes. GitHub writes: the PR branch (files added by name, never `git add -A` nor force-push; refused push: `failed`), the threads you fixed, one PR comment. No other PR, no merge, never mark the PR ready."
       - "Tool outage (MCP silent, timeout, Pixellab 5xx, rate limit): reply `failed` with `signals.tool_unavailable: true`, never `needs_review` or `blocked`."
     inputs:
       issue: "{{ inputs.issue }}"
       pr: "{{ inputs.pr }}"
+      palette: "{{ inputs.palette }}"
+      max_cost: "{{ inputs.max_cost }}"
       task: |
         GOAL
-        Say whether the assets of the PR are sound, without Unity. The PR is `pr`, else the one linked to `issue`, else the
-        open PR of the current branch (none: blocked). The working directory is the project worktree (`Assets/` present).
+        Say whether the assets of the PR are sound, without Unity, and leave them with no blocking defect. The PR is
+        `pr`, else the one linked to `issue`, else the open PR of the current branch (none, closed or merged:
+        blocked). The working directory is the project worktree (`Assets/` present), with a clean tree (untracked `*.meta`
+        ignored). First bring it to the PR head (`git fetch origin <head>`, `git merge --ff-only origin/<head>`; not
+        fast-forwardable: `blocked: branch-diverged`).
 
         SUCCESS
         - Each asset has its `.png` and `.aseprite`, and its size, frames, tags, alpha and colors are checked (Aseprite MCP
-          `sprite_inspect`, `tag_list`, `lint`, `unity_validate`, `palette_get`).
+          `sprite_inspect`, `tag_list`, `lint` with `palette`, `anim_audit`, `unity_validate`, `palette_get`).
         - When the Pixellab render exists (`D:\AIDP\Vault\Pipelines\PixelHood\GH-<issue>\`), `python
           D:/AIDP/skill/scripts/pixellab_fidelity.py --base <render> --final <png>` ran (exit 1 is `minor` only).
         - Each `CA-n`, asset and import requirement is `pass`, `fail` or `deferred`, taking into account the `deferred` list
           of the latest review.
+        - The unresolved PR threads and the red PR checks (`gh pr checks <pr>`) are answered; a check still pending is not
+          waited for.
+        - Each blocking or major defect is corrected, then every check above that the fix can affect runs again on the
+          result, until nothing blocks. A defect that survives three attempts, or needs a decision from the user, is reported.
+        - When a touch-up changed a PNG: the PNG before it is kept as `baseline.png` and `pixellab_fidelity.py --base
+          baseline.png --final <png>` exits 0 (exit 1: restore the PNG). A regenerated asset is not compared to it.
+        - When an asset changed: files committed (`fix(art): ...`) and pushed, fixed threads answered and resolved.
         - No `.meta` is missing: `python D:/AIDP/skill/scripts/unity_meta.py --repo . --base origin/<base> [--sprite-mode ...]
           [--pivot ...] [--slice ...]`, its output saved as meta.json; the files it created are committed (`chore(art): .meta
           générés sans éditeur`) and pushed.
 
+        PR COMMENT
+        One comment, in French, starting with `<!-- art-test -->`: the result, each criterion with its proof, what you
+        corrected and why, what stays open and the decision asked from the user.
+
         HAND BACK
-        - test.json, meta.json
-        - report.md: states at the top that the test ran without Unity; criteria table, asset measures, fidelity, `.meta`
-          commit, deferred items, findings
-        - result.json {"passed": <true only when no ko criterion, no blocking/major finding, unity_meta.py had no error, push
-          worked>, "pr": <n>, "failed": [], "deferred": [], "criteria": [{"id": "CA-n", "status": "pass|fail|deferred",
-          "proof": "<one sentence: check or reason>", "tests": [{"name": "<check that ran>", "kind": "script|visuel",
+        - test.json (the checks on the head you leave), meta.json, pixellab-usage.json (0 generation without Pixellab)
+        - report.md: states at the top that the test ran without Unity; criteria table, asset measures, fidelity,
+          corrections, `.meta` commit, deferred items, findings
+        - result.json {"passed": <true only when, on the head you leave, no criterion is ko, no blocking/major finding is
+          left, no red PR check is left uncorrected, unity_meta.py had no error and every commit you made is
+          pushed>, "pushed": <a commit reached the PR branch>, "verdict": "passed|fixed|failed|blocked" (`fixed`: passed
+          after a fix you pushed), "fixed": <n>, "summary": "<two sentences; when not passed: what stays open, why, and
+          the decision asked from the user>", "pr": <n>, "failed": [], "deferred": [],
+          "criteria": [{"id": "CA-n", "status": "pass|fail|deferred", "proof": "<one sentence: check or reason>", "tests": [{"name": "<check that ran>", "kind": "script|visuel",
           "status": "pass|fail|skipped", "checks": ["<in French: what is checked, expected and observed values>"]}]}],
           "report": "report.md", "blocked": <reason or null>}. `tests` has one entry per check that ran for the
           criterion, empty when none did: the Studio shows them for the merge decision
         - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
-        Mirror passed and report as signals.
-    outputs: [test.json, meta.json, report.md, result.json, knowledge-proposals.json]
+        Mirror passed, pushed, verdict and report as signals.
+    outputs: [test.json, meta.json, report.md, result.json, pixellab-usage.json, knowledge-proposals.json]

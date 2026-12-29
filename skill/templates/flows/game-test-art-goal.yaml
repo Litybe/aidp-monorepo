@@ -1,12 +1,12 @@
-# Goal-first art TEST lane: `game-test-art-lite` with `art-test-goal` and `art-fix-goal`. A person
-# validates before every merge.
+# Art TEST lane: `art-test-goal` tests, fixes and tests again in one session. It runs again only when
+# the PR checks are red. A person validates before every merge.
 id: game-test-art-goal
 version: 1
 inputs:
   ticket: { required: true }
 settings:
   max_merge_rounds: 2
-  max_fix_rounds: 4
+  max_test_rounds: 3
 entries:
   testing: { step: test_label, keep: [worktree, branch] }
   merge: { step: merge_review, keep: [worktree, branch], outputs: { test: { passed: true }, checks: { passed: true } } }
@@ -17,27 +17,21 @@ steps:
   - id: verify_loop
     kind: loop
     phase: Test
-    max: 5
-    until: "(steps.test.outputs.passed == true && steps.checks.outputs.passed == true) || (steps.test.outputs.passed != true && (steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true)) || (steps.test.outputs.passed == true && steps.checks.outputs.passed != true && (steps.checks.outputs.passed != false || steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true))"
+    max: 3
+    until: "steps.test.outputs.passed != true || steps.checks.outputs.passed != false || !(steps.verify_loop.iteration < settings.max_test_rounds)"
     body:
       - { id: test, kind: pipeline, use: art-test-goal, pushes: true }
       - id: test_comment
         kind: action
         use: gh.issue_comment
-        with: { body: "Test art-test : passed={{ steps.test.outputs.passed }}", cost_footer: true }
+        with: { body: "Test art-test : verdict={{ steps.test.outputs.verdict }} passed={{ steps.test.outputs.passed }} pushed={{ steps.test.outputs.pushed }}", cost_footer: true }
         on_error: warn
       - { id: ready, kind: action, use: gh.pr_ready, when: "steps.test.outputs.passed == true" }
       - { id: checks, kind: wait, use: pr.checks, when: "steps.test.outputs.passed == true", on_error: warn }
-      - id: fix
-        kind: pipeline
-        use: art-fix-goal
-        pushes: true
-        when: "(steps.test.outputs.passed == false || (steps.test.outputs.passed == true && steps.checks.outputs.passed == false)) && steps.verify_loop.iteration <= settings.max_fix_rounds"
-        with: { fix_from: test }
   - { id: test_unknown_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
   - { id: test_unknown_stop, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test sans verdict : issue bloquée" }, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
   - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.test.outputs.passed == false" }
-  - { id: test_failed_escalate, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test art encore en échec après les tours de correction : issue bloquée" }, when: "steps.test.outputs.passed == false" }
+  - { id: test_failed_escalate, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test art encore en échec après corrections : issue bloquée. {{ steps.test.outputs.summary }}" }, when: "steps.test.outputs.passed == false" }
   - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
   - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Checks PR non verts après les tours de correction : issue bloquée" }, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
