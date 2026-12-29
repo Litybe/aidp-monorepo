@@ -13,14 +13,14 @@ entries:
 steps:
   - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
   - { id: branch, kind: action, use: git.branch, phase: Préparation }
-  - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing }, phase: Test }
+  - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing }, phase: Test Unity }
   # Three passes, two corrections at most. Each pass plays the whole CI on the branch, then waits for the PR checks.
   # Pass 1: the agent always runs. Pass 2: only when something is red. Pass 3: never, it only checks the second correction.
   # The loop goes on when the agent passed and either pushed or left a red CI (a flaky test: nothing to push, the CI replays).
   # A skipped agent has no output, so a pass without it always ends the loop.
   - id: verify_loop
     kind: loop
-    phase: Test
+    phase: Test Unity
     max: 3
     until: "steps.test.outputs.passed != true || (steps.test.outputs.pushed != true && steps.checks.outputs.passed == true && (steps.ci.outputs.passed == true || steps.ci_fix.outputs.passed == true))"
     body:
@@ -48,10 +48,10 @@ steps:
         with: { body: "Test art-test-goal : verdict={{ steps.test.outputs.verdict }} passed={{ steps.test.outputs.passed }} pushed={{ steps.test.outputs.pushed }}", cost_footer: true }
         on_error: warn
   # Stops: `blocked`, then `fail` ends the run escalated, so every step below runs only on a green result.
-  - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.test.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test.outputs.passed != true)" }
-  - { id: test_failed_escalate, kind: action, use: fail, phase: Test, with: { kind: business, message: "Test en échec ou sans verdict : issue bloquée. {{ steps.test.outputs.summary }}" }, when: "steps.test.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test.outputs.passed != true)" }
-  - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test, when: "steps.checks.outputs.passed != true || (steps.ci.outputs.passed != true && steps.ci_fix.outputs.passed != true)" }
-  - { id: checks_failed_escalate, kind: action, use: fail, phase: Test, with: { kind: business, message: "CI Unity ou checks de la PR encore rouges après les corrections : issue bloquée. {{ steps.ci.outputs.url }}{{ steps.ci_fix.outputs.url }}" }, when: "steps.checks.outputs.passed != true || (steps.ci.outputs.passed != true && steps.ci_fix.outputs.passed != true)" }
+  - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.test.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test.outputs.passed != true)" }
+  - { id: test_failed_escalate, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Test en échec ou sans verdict : issue bloquée. {{ steps.test.outputs.summary }}" }, when: "steps.test.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test.outputs.passed != true)" }
+  - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.checks.outputs.passed != true || (steps.ci.outputs.passed != true && steps.ci_fix.outputs.passed != true)" }
+  - { id: checks_failed_escalate, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "CI Unity ou checks de la PR encore rouges après les corrections : issue bloquée. {{ steps.ci.outputs.url }}{{ steps.ci_fix.outputs.url }}" }, when: "steps.checks.outputs.passed != true || (steps.ci.outputs.passed != true && steps.ci_fix.outputs.passed != true)" }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
   - { id: merge_approval, kind: human, phase: Merge, prompt: "Regarder l'art (images et GIF de la PR) puis merger la PR ?", choices: [approve] }

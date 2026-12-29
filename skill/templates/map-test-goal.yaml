@@ -69,8 +69,9 @@ stages:
           and `show <room>`; five pictures at most, visible defects and softlocks reported.
         - Each `CA-n` is `ok`, `ko`, `deferred` (needs Unity) or `minor`.
         - The CI results are explained: `<ci_dir>/unity-tests-EditMode.json`, `<ci_dir>/unity-tests-PlayMode.json` (failures
-          of `.github/unity-known-failures.txt` are only listed), the red PR checks (`gh pr checks <pr>`) and the
-          unresolved PR threads.
+          of `.github/unity-known-failures.txt` are only listed), the red PR checks (`gh pr checks <pr>`), the
+          unresolved PR threads and the blocking findings left open in the review comment (`<!-- map-review`): each is
+          corrected or proved wrong.
         - Each blocking defect is corrected at its cause, then every check above that the fix can affect runs again on the
           result, until nothing blocks. A defect that survives three attempts, or needs a decision from the user, is reported.
         - When the map changed: renders updated in `Docs/MapDesign/renders/`, map files committed (`fix(map): ...`), and

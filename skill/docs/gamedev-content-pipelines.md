@@ -168,7 +168,7 @@ Contrats de sortie (`result.json`, signaux) inchangés.
 
 Deux voies (contrat C13). **Voie de dev**, en parallèle : `game-full-goal`, `game-art-goal`, `game-map-goal` tournent en
 **worktree** (`workspace` par défaut), sans éditeur Unity. Claim (`aidp:in-progress`) → `git.worktree` →
-`git.branch` → produire (`pushes: true`, branche et PR draft poussées) → revue (`aidp:review`, `review_comment` : verdict publié ; `game-full-goal` n'a pas de revue dans le flow) →
+`git.branch` → produire (`pushes: true`, branche et PR draft poussées), revue par un sous-agent et corrections dans la même session, sans étape de revue dans le flow) →
 **stop** : `ticket.to_test` (label `aidp:to-test` et phase `to-test` du ticket) → `worktree.remove`, le flow
 finit `done`. Les stages de dev ne lancent ni compile gate C1 ni tests C8 (`verification.compile =
 "deferred"`, `unity-verify.md` §0.0).
@@ -185,7 +185,7 @@ finit `done`. Les stages de dev ne lancent ni compile gate C1 ni tests C8 (`veri
 | Voie de dev | Produire | Revue / correction | Fin | Voie de test (`test_flow`) | Test ⇄ correction |
 |---|---|---|---|---|---|
 | `game-full-goal` | `unity-implement-goal` | dans `unity-implement-goal` | `to-test` | `game-test-code-goal` | `unity-test-and-fix-goal` |
-| `game-art-goal` | `art-produce-goal` | dans `art-produce-goal` | `to-test` (+ `art-meta`) | `game-test-art-goal` | `art-test-goal`, teste et corrige (sans éditeur, `.meta` créés par `art-meta` / `scripts/unity_meta.py`) |
+| `game-art-goal` | `art-produce-goal` | dans `art-produce-goal` | `to-test` | `game-test-art-goal` | `art-test-goal`, teste et corrige (sans éditeur, `.meta` créés par `scripts/unity_meta.py`) |
 | `game-audio-goal` | `audio-produce-goal` (`audio-director`, `audio-producer`; copier `agents/audio-*.md` dans `~/.claude/agents` comme `pixel-*`) | dans `audio-produce-goal` ; l'humain écoute | merge | aucun | aucun |
 | `game-map-goal` | `map-produce-goal` | dans `map-produce-goal` | `to-test` | `game-test-map-goal` | `map-test-goal`, teste et corrige (sans éditeur) |
 | `game-doc-goal` | `doc-write-goal` | dans `doc-write-goal` | merge | aucun | aucun |

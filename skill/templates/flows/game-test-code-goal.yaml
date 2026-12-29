@@ -22,7 +22,7 @@ steps:
     kind: loop
     phase: Test Unity
     max: 3
-    until: "steps.test_and_fix.outputs.passed != true || (steps.test_and_fix.outputs.pushed != true && steps.checks.outputs.passed == true && (steps.ci.outputs.passed == true || steps.ci_fix.outputs.passed == true))"
+    until: "steps.test.outputs.passed != true || (steps.test.outputs.pushed != true && steps.checks.outputs.passed == true && (steps.ci.outputs.passed == true || steps.ci_fix.outputs.passed == true))"
     body:
       - id: ci
         kind: action
@@ -35,7 +35,7 @@ steps:
         when: "ticket.github.base_branch"
         with: { workflow: unity-tests.yml, ref: "fix/{{ ticket.key }}", artifact: unity-tests, timeout_minutes: 120 }
       - { id: checks, kind: wait, use: pr.checks, on_error: warn }
-      - id: test_and_fix
+      - id: test
         kind: pipeline
         use: unity-test-and-fix-goal
         pushes: true
@@ -44,12 +44,12 @@ steps:
       - id: test_comment
         kind: action
         use: gh.issue_comment
-        when: "steps.test_and_fix.outputs.passed == true || steps.test_and_fix.outputs.passed == false"
-        with: { body: "Test unity-test-and-fix-goal : verdict={{ steps.test_and_fix.outputs.verdict }} passed={{ steps.test_and_fix.outputs.passed }} pushed={{ steps.test_and_fix.outputs.pushed }}", cost_footer: true }
+        when: "steps.test.outputs.passed == true || steps.test.outputs.passed == false"
+        with: { body: "Test unity-test-and-fix-goal : verdict={{ steps.test.outputs.verdict }} passed={{ steps.test.outputs.passed }} pushed={{ steps.test.outputs.pushed }}", cost_footer: true }
         on_error: warn
   # Stops: `blocked`, then `fail` ends the run escalated, so every step below runs only on a green result.
-  - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.test_and_fix.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test_and_fix.outputs.passed != true)" }
-  - { id: test_failed_escalate, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Test en échec ou sans verdict : issue bloquée. {{ steps.test_and_fix.outputs.summary }}" }, when: "steps.test_and_fix.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test_and_fix.outputs.passed != true)" }
+  - { id: test_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.test.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test.outputs.passed != true)" }
+  - { id: test_failed_escalate, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Test en échec ou sans verdict : issue bloquée. {{ steps.test.outputs.summary }}" }, when: "steps.test.outputs.passed == false || (steps.verify_loop.iteration == 1 && steps.test.outputs.passed != true)" }
   - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.checks.outputs.passed != true || (steps.ci.outputs.passed != true && steps.ci_fix.outputs.passed != true)" }
   - { id: checks_failed_escalate, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "CI Unity ou checks de la PR encore rouges après les corrections : issue bloquée. {{ steps.ci.outputs.url }}{{ steps.ci_fix.outputs.url }}" }, when: "steps.checks.outputs.passed != true || (steps.ci.outputs.passed != true && steps.ci_fix.outputs.passed != true)" }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
