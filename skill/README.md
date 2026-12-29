@@ -115,11 +115,11 @@ fragilités d'origine : voir le plan de conception.)
 
 ---
 
-## Templates
+## Pipelines : à quoi sert chaque pipeline (templates)
 
-`version: 5`. Les templates actifs du profil gamedev (anciens templates archivés dans `templates/legacy/`, ignorés par la découverte) :
+`version: 5`. Les pipelines (templates) actifs du profil gamedev (anciens templates archivés dans `templates/legacy/`, ignorés par la découverte) :
 
-| Template | Rôle |
+| Pipeline | À quoi il sert |
 |---|---|
 | `unity-implement-goal`, `unity-test-and-fix-goal` | route code/bug (`game-full-goal`, `game-bug-code-goal`, `game-test-code-goal`) : implémentation Unity sur Sonnet (`hermes-claude` `medium`), test et fix Unity sur Sonnet ; la revue est faite par quelqu'un qui n'a pas écrit le changement, hors pipeline |
 | `doc-write-goal` | route doc (`game-doc-goal`) : rédaction sur Sonnet (`hermes-claude` `medium`) ; la revue est faite hors pipeline |

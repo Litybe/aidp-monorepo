@@ -19,7 +19,7 @@ checkout.
 | Source | Files | Cut |
 |---|---|---|
 | `bible` | `<project>/.claude/BIBLE/**/*.md` | by heading, title is the heading path (`A > B`) |
-| `doc` | `<project>/Docs/**/*.md`, `README.md` | same |
+| `doc` | `<project>/Docs/**/*.md`, `README.md`; for the aidp repository, `skill/**/*.md` and `src/aidp/docs/**/*.md` too | same |
 | `code` | `<project>/Assets/**/*.cs` | one chunk per method; a type keeps its fields and properties in `Type` / `Type (members)` chunks |
 | `ticket` | the summary and body of each ticket of the state database, path `tickets/<KEY>.md` (see [Ticket texts](#ticket-texts)) | headings |
 | `knowledge` | `<vault>/Knowledge/<repo>/**/*.md`, and `<vault>/Knowledge/_global/**/*.md` under the project `_global` | headings, note title first (see [Knowledge notes](#knowledge-notes)) |
@@ -84,7 +84,7 @@ query the index at any time without a shell.
 | Argument | Meaning |
 |---|---|
 | `query` (required) | The question or keywords. |
-| `project` | Project id, name or path; defaults to the `--project` the launcher passed (the run's project). |
+| `project` | Registered project name or id, not a path; defaults to the `--project` the launcher passed (the run's project). Without either, and with several projects registered, the tool answers an error that lists the names. |
 | `sources` | Subset of `bible`, `doc`, `code`, `knowledge`, `ticket`, `memory` (the curated memories are the `memory` source, so there is no separate `memory_search`). |
 | `path` | Glob on the indexed path. |
 | `k`, `budget` | Hits before packing (10) and token budget of the excerpts (1500). |
@@ -92,7 +92,7 @@ query the index at any time without a shell.
 The reply is text: a first line `rag_search: <n> hit(s) | hybrid` (or `lexical only`), then per hit
 `path:Lstart-Lend | title | source | score` and the excerpt. The server calls `GET /api/rag/search` of the
 daemon (`--daemon-url`, else `AIDP_GATEWAY_URL`, else `http://127.0.0.1:3001`; `AIDP_UI_TOKEN` as bearer),
-so it uses the daemon's loaded embedding model. When the daemon does not answer it runs the lexical search
+so it uses the daemon's loaded embedding model. An error the daemon answers (unknown project, bad request) is returned as is. When the daemon does not answer it runs the lexical search
 of `aidp rag search --lexical` on the local index and says `lexical only (daemon unreachable...)`.
 A search error is returned as a tool result with `isError`, never as a crash. Claude Code sessions of a
 run get it automatically when the pipeline sets `settings.knowledge`; see

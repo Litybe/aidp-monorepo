@@ -8,7 +8,7 @@ Diagrammes visuels des 11 flows archivés (`legacy/`) : [docs/flows/index.html](
 They are not v7 pipelines: they carry no `stages:` and must not be run with
 `aidp run`. `aidp pipeline list` must not discover them.
 
-## Definitions
+## Active flows: what each flow does
 
 Archived (`*-lite-*`, `dev-aidp`, `dev-studio`, `issue-refine`, `knowledge-init` / `knowledge-read` / `knowledge-update`, `review`, `game-code`, `game-bug-code`, `game-test-code`, `game-doc`, `game-art`, `game-bug-art`, `game-test-art`, `game-map`, `game-bug-map`, `game-test-map`, `game-audio`, `perso-delivery`, `*-opus`, `*-free`, `*-helium` code flows, `game-code-lite-*`): flows under `templates/legacy/flows/`, pipelines under `templates/legacy/` (ignored by discovery and `validate --all`). The active family is `-goal`, listed below. The `game-*-lite*` pages are in `docs/flows/legacy/`.
 
