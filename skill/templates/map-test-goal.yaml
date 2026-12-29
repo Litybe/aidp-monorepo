@@ -1,5 +1,5 @@
 version: 5
-id: map-headless-goal
+id: map-test-goal
 description: >
   Goal-first variant of `map-headless-lite-helium`: same inputs, same outputs read by the flow (`passed`, `report`),
   same limits. Headless map test without Unity Editor on the PR branch; it commits the missing `.meta`.
@@ -19,7 +19,7 @@ stages:
   - name: executor
     agent: executor
     model: medium
-    provider: hermes-agy
+    provider: hermes-claude
     effort: medium
     skills: [map-world-design, map-room-design, ldtk]
     scope: { mode: repo_wide }

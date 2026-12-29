@@ -3,7 +3,7 @@ id: art-meta
 description: >
   Gamedev route `art`, step before the PR is marked ready: creates the Unity `.meta` files
   that the PR of an art ticket lacks, nothing else. The art route has no test lane
-  (`art-headless` runs in `game-test-art` only), so without this step an art PR reached the
+  (`art-test` runs in `game-test-art` only), so without this step an art PR reached the
   merge with no `.meta` for its files nor its new folders. One stage, no test, no review, no
   fidelity check; it never edits an asset nor an existing `.meta`.
 
@@ -11,7 +11,7 @@ description: >
   scripts/unity_meta.py (copy of a real .meta of the base branch, new GUID, project import
   settings), with the sprite mode, pivot and slice that the issue states (none stated: no
   flag, the model's values stay). Only the created `.meta` files are committed, by name, and
-  pushed on the branch of the PR, as art-headless does. A .meta already there is left alone.
+  pushed on the branch of the PR, as art-test does. A .meta already there is left alone.
 
   Outputs read by the flow (contract C9): result.json {created, pushed, errors, skipped}
   in the stage dir, mirrored as signals. `errors` not empty: the stage still completes and

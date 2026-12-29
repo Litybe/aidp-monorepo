@@ -27,8 +27,8 @@ Pixellab (MCP), GitHub issues and PRs through `gh`, `aidp`, and graphify for the
 Jira, Confluence, Sonar, CI, Teams, Mongo, SQS, Datadog, deployment, Codex or Copilot.
 
 - Templates: `unity-implement-goal`, `unity-test-and-fix-goal` (shared recipe `templates/recipes/unity-verify.md`), `merge-review-lite-helium`,
-  `merge-review-lite-sonnet`, `merge-conflict`, `doc-write-goal`, `art-produce-goal`, `art-review-fix-goal`, `art-headless-goal`, `art-meta`,
-  `map-produce-goal`, `map-review-fix-goal`, `map-headless-goal`, `audio-produce-goal` (see `docs/gamedev-content-pipelines.md`), `flow-doctor`.
+  `merge-conflict`, `doc-write-goal`, `art-produce-goal`, `art-fix-goal`, `art-test-goal`, `art-meta`,
+  `map-produce-goal`, `map-fix-goal`, `map-test-goal`, `audio-produce-goal` (see `docs/gamedev-content-pipelines.md`), `flow-doctor`.
   Flows: `game-full-goal`, `game-test-code-goal`, `game-bug-code-goal`, `game-doc-goal`,
   `game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`, `game-map-goal`, `game-bug-map-goal`,
   `game-test-map-goal`, `game-audio-goal`.

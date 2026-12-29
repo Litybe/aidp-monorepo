@@ -1,5 +1,5 @@
 version: 5
-id: art-review-fix-goal
+id: art-fix-goal
 description: >
   Goal-first variant of `art-review-fix-lite-sonnet`: same inputs, same outputs read by the flow (`verdict`, `pushed`),
   same limits. The test flow uses `fix_from: test`; `review` stays for a manual run on a PR. Never merges, never marks
@@ -7,7 +7,7 @@ description: >
 inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number; its linked PR is reviewed/fixed." }
   pr: { required: false, kind: string, default: "", description: "PR number. Empty: PR linked to `issue`, else open PR of current branch." }
-  fix_from: { required: false, kind: enum, values: [review, test], default: review, description: "review: review PR assets and fix blocking items. test: fix failures of latest art-headless report and red PR checks." }
+  fix_from: { required: false, kind: enum, values: [review, test], default: review, description: "review: review PR assets and fix blocking items. test: fix failures of latest art-test report and red PR checks." }
   palette: { required: false, kind: string, default: "rosy-42", description: "Palette every pixel must be on (name in D:/AIDP/skill/art/pixellab-aidp/assets/ or .gpl path)." }
   base_branch: { required: false, kind: string, default: "", description: "Branch the PR targets when not default." }
   max_cost: { required: false, kind: int, default: 15, description: "Pixellab generation ceiling per issue." }
@@ -59,7 +59,7 @@ stages:
           frames, ms, files, AI defects), and the asset compared at game scale with the neighbouring sprites.
 
         SUCCESS when `fix_from` is test
-        The findings are ONLY the failed rows of the latest `art-headless` report (`../../*/executor/test.json` or
+        The findings are ONLY the failed rows of the latest `art-test` report (`../../*/executor/test.json` or
         `report.md`, or the test comment), the unresolved PR threads and the red PR checks (`gh pr checks <pr>`). Each
         blocking asset defect is fixed, never by editing `.meta` or Unity scenes.
 
