@@ -32,7 +32,9 @@ fn a_forbidden_server_is_shown_as_such_and_cannot_be_enabled() {
     let workspace = tempfile::tempdir().expect("temp dir");
     let store = McpHubStore::new(workspace.path());
     let denied = BTreeMap::from([(UNITY.to_string(), vec!["*".to_string()])]);
-    store.open(SESSION, None, &denied).expect("open");
+    store
+        .open(SESSION, None, &denied, &Default::default())
+        .expect("open");
 
     let refused = enable(&store, SESSION, &known(), UNITY).expect_err("denied");
     let shown = enable(&store, SESSION, &known(), ART).expect("enable");

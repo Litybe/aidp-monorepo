@@ -26,6 +26,9 @@ pub struct Pipeline {
     /// Capped at 10 rules by the schema.
     #[serde(default)]
     pub policy: Vec<String>,
+    /// MCP servers switched on in the sessions of the pipeline.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
     #[serde(default)]
     pub inputs: BTreeMap<String, InputSpec>,
     #[serde(default)]

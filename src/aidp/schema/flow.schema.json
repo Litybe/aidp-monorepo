@@ -11,6 +11,7 @@
     "version": { "type": "integer", "minimum": 0 },
     "inputs": { "type": "object" },
     "settings": { "type": "object" },
+    "mcp": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "description": "MCP servers switched on in the sessions of the flow, by their name in the harness configuration." },
     "blocks": {
       "type": "object",
       "description": "Named step lists, referenced by an action step whose `use` names the block.",

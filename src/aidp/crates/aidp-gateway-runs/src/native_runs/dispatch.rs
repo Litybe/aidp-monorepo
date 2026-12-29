@@ -567,6 +567,7 @@ impl Dispatcher {
             mcp_servers: view.request.mcp_servers.clone(),
             denied_shell_commands: view.request.denied_shell_commands.clone(),
             denied_mcp_tools: view.request.denied_mcp_tools.clone(),
+            workflow_mcp: view.request.workflow_mcp.clone(),
             rag_project: crate::rag_mcp::project_of(&self.pipe.settings, &view.request.project_id),
             provider: resume_from.is_none().then(|| provider.to_string()),
             route_role: Some(job.stage.agent.as_str().to_string()),

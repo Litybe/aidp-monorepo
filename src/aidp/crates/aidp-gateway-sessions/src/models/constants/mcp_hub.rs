@@ -14,5 +14,18 @@ pub const ALLOWED_TOOLS: [&str; 3] = [
     "mcp__hub__mcp_call",
     "mcp__hub__mcp_enable",
 ];
+/// The one tool that changes nothing: all a plan-mode session gets without asking.
+pub const SEARCH_TOOL: &str = ALLOWED_TOOLS[0];
+/// The editor of the project checkout: never in a lane.
+pub const UNITY_SERVER: &str = "unity-mcp";
+/// A flow or pipeline id with this `-` segment is art work.
+pub const ART_KIND: &str = "art";
+pub const ART_SERVERS: [&str; 2] = ["aseprite", "pixellab"];
+/// A flow or pipeline id with this `-` segment is audio work.
+pub const AUDIO_KIND: &str = "audio";
+pub const AUDIO_SERVERS: [&str; 1] = ["pixellab"];
+pub const ID_SEPARATOR: char = '-';
+pub const PIPELINE_TEMPLATES_DIR: &str = "templates";
+pub const PROJECT_PIPELINES_DIR: &str = ".aidp/pipeline/flow";
 /// In a deny list, every tool of the server.
 pub const ALL_TOOLS: &str = "*";

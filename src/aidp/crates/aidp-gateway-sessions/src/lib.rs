@@ -19,6 +19,7 @@ pub mod issue_cost;
 pub mod mcp_configurations;
 pub mod mcp_hub_launch;
 pub mod mcp_hub_store;
+pub mod mcp_workflow;
 pub mod multi_budget;
 pub mod pixellab_usage;
 pub mod projects;

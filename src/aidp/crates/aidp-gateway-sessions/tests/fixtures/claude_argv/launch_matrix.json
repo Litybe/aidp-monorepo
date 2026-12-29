@@ -535,8 +535,6 @@
       "plan",
       "--allowedTools",
       "mcp__hub__mcp_search",
-      "mcp__hub__mcp_call",
-      "mcp__hub__mcp_enable",
       "--strict-mcp-config",
       "--mcp-config",
       "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"

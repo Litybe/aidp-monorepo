@@ -29,3 +29,9 @@ fn a_launch_with_its_own_mcp_settings_gets_no_hub() {
         ..StartRequest::default()
     }));
 }
+
+#[test]
+fn a_plan_session_only_searches_without_asking() {
+    assert_eq!(allowed_tools(PermissionMode::Plan), [SEARCH_TOOL]);
+    assert_eq!(allowed_tools(PermissionMode::AcceptEdits), ALLOWED_TOOLS);
+}

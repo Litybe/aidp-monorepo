@@ -388,6 +388,7 @@ mod tests {
     fn fixture_pipeline(stages: Vec<Stage>) -> Pipeline {
         Pipeline {
             version: 5,
+            mcp: Vec::new(),
             id: "toolset-test".to_string(),
             name: String::new(),
             description: String::new(),

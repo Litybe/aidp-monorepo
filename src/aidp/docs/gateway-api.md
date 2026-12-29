@@ -1097,6 +1097,24 @@ hub reads them at every call.
 | `PUT /api/sessions/:id/mcp` | `{ "enabled": [name] }` | replaces the active list; `404` unknown, `409` forbidden |
 | `POST /api/sessions/:id/mcp` | `{ "server": name }` | activates one server (`mcp_enable`); `404` unknown, `409` forbidden |
 
+#### MCP servers per flow and pipeline
+
+`mcp: [name]` in a flow or pipeline definition switches servers on in its sessions, on top of the defaults.
+Built-in rules need no template: a flow with `workspace: project` gets `unity-mcp`; an id with an `art` segment
+(`game-art-goal`, `art-test-goal`) gets `aseprite` and `pixellab`; an `audio` segment gets `pixellab`.
+
+Each workflow gets `override ?? (rules ∪ mcp)`. A session of a flow step gets the flow list plus its pipeline
+list; a flow override replaces both. A pipeline includes the `mcp:` of the pipelines it composes. The lane
+interdiction of `unity-mcp` always wins. The lists apply when a session starts; a resume keeps those of its
+parent. A plan-mode session only gets `mcp_search` in `--allowedTools`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/mcp-hub/workflows` | | `{ "workflows": [{ "kind": "flow"\|"pipeline", "id", "rules": [], "declared": [], "override": [name]\|null, "effective": [], "denied": [] }] }` |
+| `PUT /api/mcp-hub/workflows/:kind/:id` | `{ "enabled": [name] \| null }` | that row; `null` resets; `404` unknown workflow or server, `409` forbidden |
+
+`effective` of a flow is the union over its pipeline steps.
+
 ### `GET /api/agent-tools?cwd=<dir>`
 
 MCP servers, skills and slash commands of the coding agents of the host, read from their files: nothing is started. `400` without `cwd`. A missing or unreadable source is left out.

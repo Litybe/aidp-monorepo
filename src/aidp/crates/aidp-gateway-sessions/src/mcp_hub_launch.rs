@@ -4,7 +4,7 @@ use crate::models::constants::flow_execution::{AIDP_BIN_ENV, GATEWAY_URL_ENV, UI
 use crate::models::constants::mcp_hub::*;
 use crate::rag_mcp::variable;
 use crate::sessions::StartRequest;
-use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport};
+use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport, PermissionMode};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -13,6 +13,16 @@ pub(crate) fn wanted(request: &StartRequest) -> bool {
     request.mcp_config_id.is_none()
         && request.mcp_servers.is_none()
         && request.strict_mcp_config != Some(true)
+}
+
+/// The hub tools an unattended session runs without asking; a plan-mode one only searches.
+pub(crate) fn allowed_tools(mode: PermissionMode) -> Vec<String> {
+    let tools: &[&str] = if mode == PermissionMode::Plan {
+        &[SEARCH_TOOL]
+    } else {
+        &ALLOWED_TOOLS
+    };
+    tools.iter().map(|tool| tool.to_string()).collect()
 }
 
 /// The stdio hub of session `session`; `None` without an aidp binary.

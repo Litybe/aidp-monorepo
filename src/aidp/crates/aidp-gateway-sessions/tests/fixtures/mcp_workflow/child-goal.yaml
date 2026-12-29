@@ -1,0 +1,5 @@
+version: 5
+id: child-goal
+mcp: [blender]
+stages:
+  - { name: work, agent: executor }

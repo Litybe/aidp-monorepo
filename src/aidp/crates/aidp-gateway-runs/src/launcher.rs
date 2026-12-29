@@ -79,6 +79,7 @@ fn native_request(
         effort: request.effort,
         ticket,
         agent_executor: request.agent_executor,
+        workflow_mcp: request.workflow_mcp,
         ..StartNativeRun::default()
     })
 }

@@ -8,7 +8,9 @@ use aidp_gateway_base::{
 use aidp_gateway_runs::{launcher, native_runs, pr_workspace_holder};
 #[cfg(test)]
 use aidp_gateway_sessions::usage;
-use aidp_gateway_sessions::{changes, projects, runs, sessions, ticket_ceiling, worktrees};
+use aidp_gateway_sessions::{
+    changes, mcp_workflow, projects, runs, sessions, ticket_ceiling, worktrees,
+};
 
 pub mod models;
 

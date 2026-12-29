@@ -2,8 +2,13 @@
 
 use super::*;
 use crate::models::constants::dictation::{DICTATION_SEGMENT, NOT_CONFIGURED, SESSION_SEGMENT};
-use crate::models::constants::mcp_hub::{INVALID_LIST, MCP_HUB_SEGMENT};
+use crate::models::constants::mcp_hub::{
+    INVALID_LIST, INVALID_OVERRIDE, MCP_HUB_SEGMENT, NO_SKILL_ROOT, UNKNOWN_WORKFLOW,
+    WORKFLOWS_SEGMENT,
+};
 use crate::models::mcp_hub_list_input::McpHubListInput;
+use crate::models::mcp_workflow_override_input::McpWorkflowOverrideInput;
+use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
 
 pub(super) const QUERY_SINCE: &str = "since";
 /// `stream` value of an overflow event raised by `GET /api/events`.
@@ -265,6 +270,37 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Err(error) => api_err(&error),
             },
         },
+        (Method::Get, [MCP_HUB_SEGMENT, WORKFLOWS_SEGMENT]) => {
+            match app.sessions.configured_skill_root() {
+                None => err(STATUS_NOT_FOUND, NO_SKILL_ROOT),
+                Some(root) => match crate::mcp_workflows::list(app.sessions.mcp_hub(), &root) {
+                    Ok(view) => Reply::Json(STATUS_OK, json!(view)),
+                    Err(error) => api_err(&error),
+                },
+            }
+        }
+        (Method::Put, [MCP_HUB_SEGMENT, WORKFLOWS_SEGMENT, kind, id]) => {
+            match (
+                serde_json::from_value::<McpWorkflowKind>(json!(kind)),
+                serde_json::from_value::<McpWorkflowOverrideInput>(body),
+                app.sessions.configured_skill_root(),
+            ) {
+                (Err(_), _, _) => err(STATUS_NOT_FOUND, UNKNOWN_WORKFLOW),
+                (_, Err(_), _) => err(STATUS_BAD_REQUEST, INVALID_OVERRIDE),
+                (_, _, None) => err(STATUS_NOT_FOUND, NO_SKILL_ROOT),
+                (Ok(kind), Ok(input), Some(root)) => match crate::mcp_workflows::set_override(
+                    app.sessions.mcp_hub(),
+                    &root,
+                    &crate::mcp_hub_catalog::definitions(None),
+                    kind,
+                    id,
+                    input.enabled,
+                ) {
+                    Ok(row) => Reply::Json(STATUS_OK, json!(row)),
+                    Err(error) => api_err(&error),
+                },
+            }
+        }
         (Method::Get, ["hermes", "cron"]) => Reply::Json(
             STATUS_OK,
             serde_json::to_value(crate::hermes_cron::list_jobs())?,

@@ -742,10 +742,14 @@ impl SessionPort for ManagerSessions {
                 return Ok(SessionStart::Busy);
             }
         }
-        match self
-            .launcher
-            .launch(pipeline_start_request(launch), launch.autonomous)?
-        {
+        let mut request = pipeline_start_request(launch);
+        request.workflow_mcp = Some(crate::mcp_workflow::flow_servers(
+            self.manager.mcp_hub(),
+            &launch.flow,
+            launch.project_checkout,
+            &launch.flow_mcp,
+        ));
+        match self.launcher.launch(request, launch.autonomous)? {
             LaunchedRun::Native { run_id } => Ok(SessionStart::Started(run_id)),
             LaunchedRun::Session(Launch::Started(record)) => Ok(SessionStart::Started(record.id)),
             LaunchedRun::Session(Launch::Queued(queued)) => {

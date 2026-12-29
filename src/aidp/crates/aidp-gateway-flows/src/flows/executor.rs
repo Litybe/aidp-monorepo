@@ -92,7 +92,6 @@ pub struct Executor {
 }
 
 /// MCP server of the Unity editor, denied to the pipeline steps of worktree flows.
-const UNITY_MCP_SERVER: &str = "unity-mcp";
 const UNITY_MCP_ALL_TOOLS: &str = "*";
 
 /// True for the effects that need no later step: a journal line and a bus event.
@@ -901,6 +900,8 @@ impl Executor {
             effort: effort.map(str::to_string),
             agent_executor: AgentExecutor::Internal,
             project_checkout: project_checkout::is_project_flow(state),
+            flow: state.def.id.clone(),
+            flow_mcp: state.def.mcp.clone(),
         };
         let mut launch = launch;
         if let Some(policy) = policy {
@@ -923,7 +924,7 @@ impl Executor {
             // (dev or bug lane) must not touch it.
             let tools = launch
                 .denied_mcp_tools
-                .entry(UNITY_MCP_SERVER.to_string())
+                .entry(crate::models::constants::mcp_hub::UNITY_SERVER.to_string())
                 .or_default();
             if !tools.iter().any(|tool| tool == UNITY_MCP_ALL_TOOLS) {
                 tools.push(UNITY_MCP_ALL_TOOLS.to_string());

@@ -1639,6 +1639,8 @@ fn manager_sessions_start_a_flow_origin_session_in_the_ticket_workspace() {
         effort: None,
         agent_executor: crate::models::enums::agent_executor::AgentExecutor::Internal,
         project_checkout: false,
+        flow: Default::default(),
+        flow_mcp: Vec::new(),
     };
     let SessionStart::Started(session_id) = port.start(&launch).unwrap() else {
         panic!("expected a started session");
@@ -1727,6 +1729,8 @@ fn project_flow_session_cwd(tag: &str, with_test_checkout: bool) -> (String, Pat
         effort: None,
         agent_executor: crate::models::enums::agent_executor::AgentExecutor::Internal,
         project_checkout: true,
+        flow: Default::default(),
+        flow_mcp: Vec::new(),
     };
     let SessionStart::Started(session_id) = port.start(&launch).unwrap() else {
         panic!("expected a started session");

@@ -32,10 +32,12 @@ fn a_resumed_session_keeps_the_interdictions_of_its_parent() {
     let workspace = TempWorkspace::new("mcp-hub-denied");
     let store = McpHubStore::new(workspace.path());
     let denied = BTreeMap::from([(UNITY.to_string(), vec![ALL_TOOLS.to_string()])]);
-    store.open(SESSION, None, &denied).expect("open");
+    store
+        .open(SESSION, None, &denied, &BTreeSet::new())
+        .expect("open");
 
     store
-        .open(RESUMED, Some(SESSION), &BTreeMap::new())
+        .open(RESUMED, Some(SESSION), &BTreeMap::new(), &BTreeSet::new())
         .expect("resume");
 
     let kept = store.session(RESUMED).denied_tools;

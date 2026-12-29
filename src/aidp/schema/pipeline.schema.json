@@ -20,6 +20,12 @@
       "items": { "type": "string", "maxLength": 300 },
       "maxItems": 10
     },
+    "mcp": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true,
+      "description": "MCP servers switched on in the sessions of the pipeline, by their name in the harness configuration."
+    },
     "inputs": {
       "type": "object",
       "additionalProperties": { "$ref": "#/definitions/inputSpec" }
