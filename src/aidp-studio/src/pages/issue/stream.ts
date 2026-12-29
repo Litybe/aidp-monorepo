@@ -88,8 +88,20 @@ export function reviewDetail(summary: string): string {
     .join(' · ')
 }
 
+/** The `mcp_call` of the AIDP hub under any harness prefix (`mcp__hub__`, `mcp__editor_hub_<hash>__`, `mcp_hub_`). */
+const HUB_CALL = /^mcp_{1,2}(?:editor_)?hub(?:_[0-9a-f]+)?_{1,2}mcp_call$/i
+
+/** A hub call as the direct one it stands for, so the views keyed on a tool name keep working. */
+export function unwrapHubCall(name: string, input: unknown): { name: string; input: unknown } {
+  const args = HUB_CALL.test(name) ? asRecord(input) : null
+  const server = stringOf(args?.['server'])
+  const tool = stringOf(args?.['tool'])
+  return server && tool ? { name: `mcp__${server}__${tool}`, input: args?.['arguments'] ?? {} } : { name, input }
+}
+
 /** A `tool` line: the one-line summary and what the expanded view shows. */
-export function toolLine(name: string, input: unknown, id?: string, parent?: string): Omit<StreamLine, 'id'> {
+export function toolLine(called: string, raw: unknown, id?: string, parent?: string): Omit<StreamLine, 'id'> {
+  const { name, input } = unwrapHubCall(called, raw)
   if (name === REVIEW_TOOL) return { kind: 'review', text: reviewDetail(stringOf(asRecord(input)?.['summary'])), parent }
   const { role, label } = describeTool(name, input)
   const text = role === 'tool' ? summariseTool(name, input) : `${name} · ${label}`

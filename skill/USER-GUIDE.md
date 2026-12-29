@@ -698,6 +698,10 @@ Les flows `-goal` (voir `templates/flows/README.md`) enchaînent worktree, branc
 
 ---
 
+### MCP des sessions : le hub
+
+Les sessions Claude Code et Hermes ACP lancées par le daemon reçoivent le serveur MCP `hub` : seul `aidp-rag` est actif, l'agent active les autres avec `mcp_enable` puis les appelle avec `mcp_call(server, tool)` (un nom `mcp__<serveur>__<outil>` d'une consigne se lit ainsi). Unity reste interdit dans les lanes (worktrees). Routes : `docs/gateway-api.md` du binaire.
+
 ## 12. Créer ou modifier un template
 
 Le plus simple : `/pipeline-new-v7` (Q&A interactif — génère directement du `version: 5`).

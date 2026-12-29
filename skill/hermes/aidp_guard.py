@@ -219,6 +219,21 @@ def _check_ro_shell(cmd: str) -> None:
         block("Profil/stage lecture seule : édition in-place (`sed -i` / `perl -i`) interdite.")
 
 
+# The `mcp_call` of the AIDP hub, under the prefix of any harness.
+_HUB_CALL_RE = re.compile(r"^mcp_{1,2}(?:editor_)?hub(?:_[0-9a-f]+)?_{1,2}mcp_call$", re.IGNORECASE)
+
+
+def _unwrap_hub(tool_name: str, tool_input: Any) -> tuple[str, Any]:
+    """`mcp_call(server, tool, arguments)` of the hub as the direct call it stands for."""
+    if not _HUB_CALL_RE.match(tool_name) or not isinstance(tool_input, dict):
+        return tool_name, tool_input
+    server, tool = tool_input.get("server"), tool_input.get("tool")
+    if not server or not tool:
+        return tool_name, tool_input
+    arguments = tool_input.get("arguments")
+    return f"mcp__{server}__{tool}", arguments if isinstance(arguments, dict) else {}
+
+
 def _parse_mcp_name(tool_name: str) -> tuple[str, str] | None:
     m = re.match(r"^mcp__([a-zA-Z0-9_-]+)__([a-zA-Z0-9_-]+)$", tool_name)
     if m:
@@ -257,6 +272,7 @@ def main() -> None:
     tool_name = str(payload.get("tool_name") or "").strip()
     tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
     cwd = str(payload.get("cwd") or os.getcwd())
+    tool_name, tool_input = _unwrap_hub(tool_name, tool_input)
 
     aidp_stage = str(os.environ.get("AIDP_STAGE") or "").strip().lower()
     force_ro = str(os.environ.get("AIDP_READ_ONLY") or "").strip().lower() in {"1", "true", "yes"}
@@ -286,7 +302,7 @@ def main() -> None:
         if isinstance(calls, list):
             for entry in calls:
                 if isinstance(entry, dict) and entry.get("name"):
-                    _check_ro_mcp(str(entry["name"]))
+                    _check_ro_mcp(_unwrap_hub(str(entry["name"]), entry.get("arguments"))[0])
     elif read_only and tool_name.startswith("mcp"):
         _check_ro_mcp(tool_name)
 

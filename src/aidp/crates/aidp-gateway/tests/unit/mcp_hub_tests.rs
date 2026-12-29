@@ -1,4 +1,5 @@
 use super::*;
+use crate::mcp_hub_session::LocalHubSession;
 use crate::mcp_upstream::McpUpstream;
 use aidp_agents::{McpServerConfig, McpTransport};
 use std::cell::Cell;
@@ -65,7 +66,8 @@ fn definitions() -> BTreeMap<String, McpHubDefinition> {
 #[test]
 fn an_inactive_server_is_refused_and_never_started() {
     let connector = FakeConnector::default();
-    let mut hub = McpHub::new(definitions(), &[], &connector);
+    let session = LocalHubSession::new(&[]);
+    let mut hub = McpHub::new(definitions(), &session, &connector);
 
     let refused = hub.call(SERVER, TOOL, Value::Null).expect_err("inactive");
     let listed = hub.search(Some(TOOL), None).expect("search");
@@ -79,7 +81,8 @@ fn an_inactive_server_is_refused_and_never_started() {
 #[test]
 fn an_enabled_server_starts_once_and_relays_content_as_is() {
     let connector = FakeConnector::default();
-    let mut hub = McpHub::new(definitions(), &[], &connector);
+    let session = LocalHubSession::new(&[]);
+    let mut hub = McpHub::new(definitions(), &session, &connector);
     assert_eq!(
         hub.enable(SERVER).expect("enable").state,
         McpHubState::Active
@@ -94,4 +97,31 @@ fn an_enabled_server_starts_once_and_relays_content_as_is() {
         serde_json::from_str::<Value>(CALL_REPLY).expect("fixture")
     );
     assert_eq!(connector.started.get(), 1);
+}
+
+struct LaneSession;
+
+impl McpHubSession for LaneSession {
+    fn grants(&self) -> Result<McpHubGrants, String> {
+        Ok(McpHubGrants {
+            active: [SERVER.to_string()].into(),
+            denied_tools: BTreeMap::from([(SERVER.to_string(), vec![TOOL.to_string()])]),
+        })
+    }
+
+    fn enable(&self, _server: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_forbidden_tool_is_neither_listed_nor_called() {
+    let connector = FakeConnector::default();
+    let mut hub = McpHub::new(definitions(), &LaneSession, &connector);
+
+    let listed = hub.search(None, Some(SERVER)).expect("search");
+    let refused = hub.call(SERVER, TOOL, Value::Null).expect_err("denied");
+
+    assert!(listed[0].tools.as_ref().expect("tools").is_empty());
+    assert_eq!(refused, format!("{DENIED_TOOL}: {SERVER}/{TOOL}"));
 }

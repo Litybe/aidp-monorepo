@@ -162,6 +162,19 @@ impl SessionManager {
             workspace.branch = aidp_core::vault::checked_out_branch(&workspace.path);
         }
         agent_spec.work_dir.clone_from(&workspace.path);
+        self.mcp_hub
+            .open(&id, req.resume_from.as_deref(), &req.denied_mcp_tools)?;
+        if crate::mcp_hub_launch::wanted(&req) {
+            agent_spec.mcp_hub =
+                crate::mcp_hub_launch::configuration(&extra_env, &id, &workspace.path)
+                    .map(Arc::new);
+            let unattended = req.headless || profile == SessionProfile::Autonomous;
+            if agent_spec.mcp_hub.is_some() && unattended {
+                agent_spec
+                    .additional_allowed_tools
+                    .extend(crate::models::constants::mcp_hub::ALLOWED_TOOLS.map(str::to_string));
+            }
+        }
         if resuming.is_some() && !workspace.path.is_dir() {
             bail!(crate::models::constants::session_resume::RESUME_WORKSPACE_GONE);
         }

@@ -13,7 +13,12 @@ fn definitions_merge_hermes_first_and_expand_variables() {
     std::fs::write(hermes.join(HERMES_ENV_FILE), HERMES_ENV).expect("env");
     std::fs::write(workspace.path().join(CLAUDE_JSON_FILE), CLAUDE_CONFIG).expect("claude");
 
-    let found = load(Some(workspace.path()), Some(workspace.path()), &|_| None);
+    let found = load(
+        Some(workspace.path()),
+        Some(workspace.path()),
+        None,
+        &|_| None,
+    );
 
     assert_eq!(found.keys().collect::<Vec<_>>(), ["broken", "local", "web"]);
     assert_eq!(found["web"].config.transport, McpTransport::Http);

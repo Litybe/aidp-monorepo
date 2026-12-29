@@ -1,5 +1,7 @@
 //! The MCP hub of one session: which upstream servers are active, started on first use.
 
+use crate::mcp_hub_session::McpHubSession;
+use crate::mcp_hub_store::{server_denied, tool_denied};
 use crate::mcp_upstream::McpConnector;
 use crate::models::constants::mcp_hub::*;
 use crate::models::enums::mcp_hub_state::McpHubState;
@@ -9,17 +11,18 @@ use crate::models::mcp_client_info::McpClientInfo;
 use crate::models::mcp_cursor_params::McpCursorParams;
 use crate::models::mcp_hub_connection::McpHubConnection;
 use crate::models::mcp_hub_definition::McpHubDefinition;
+use crate::models::mcp_hub_grants::McpHubGrants;
 use crate::models::mcp_hub_server::McpHubServer;
 use crate::models::mcp_hub_tool::McpHubTool;
 use crate::models::mcp_initialize_params::McpInitializeParams;
 use crate::models::mcp_tools_page::McpToolsPage;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub struct McpHub<'a> {
     definitions: BTreeMap<String, McpHubDefinition>,
-    active: BTreeSet<String>,
+    session: &'a dyn McpHubSession,
     open: BTreeMap<String, McpHubConnection>,
     connector: &'a dyn McpConnector,
 }
@@ -84,25 +87,26 @@ fn matches(tool: &McpHubTool, words: &[String]) -> bool {
 }
 
 impl<'a> McpHub<'a> {
-    /// The default server plus `enabled`; an unknown name in `enabled` is ignored.
     pub fn new(
         definitions: BTreeMap<String, McpHubDefinition>,
-        enabled: &[String],
+        session: &'a dyn McpHubSession,
         connector: &'a dyn McpConnector,
     ) -> Self {
-        let active = enabled
-            .iter()
-            .map(String::as_str)
-            .chain([DEFAULT_ACTIVE_SERVER])
-            .filter(|name| definitions.contains_key(*name))
-            .map(str::to_string)
-            .collect();
         Self {
             definitions,
-            active,
+            session,
             open: BTreeMap::new(),
             connector,
         }
+    }
+
+    /// The current grants; a server no longer usable is stopped.
+    fn grants(&mut self) -> Result<McpHubGrants, String> {
+        let grants = self.session.grants()?;
+        self.open.retain(|name, _| {
+            grants.active.contains(name) && !server_denied(&grants.denied_tools, name)
+        });
+        Ok(grants)
     }
 
     fn check(&self, server: &str) -> Result<&McpHubDefinition, String> {
@@ -111,8 +115,15 @@ impl<'a> McpHub<'a> {
             .ok_or_else(|| format!("{UNKNOWN_SERVER}: {server}"))
     }
 
-    fn describe(&self, name: &str, definition: &McpHubDefinition) -> McpHubServer {
-        let state = if !self.active.contains(name) {
+    fn describe(
+        &self,
+        name: &str,
+        definition: &McpHubDefinition,
+        grants: &McpHubGrants,
+    ) -> McpHubServer {
+        let state = if server_denied(&grants.denied_tools, name) {
+            McpHubState::Denied
+        } else if !grants.active.contains(name) {
             McpHubState::Inactive
         } else if definition.problem.is_some() {
             McpHubState::ToFix
@@ -132,19 +143,27 @@ impl<'a> McpHub<'a> {
 
     pub fn enable(&mut self, server: &str) -> Result<McpHubServer, String> {
         self.check(server)?;
-        self.active.insert(server.to_string());
-        Ok(self.describe(server, self.check(server)?))
+        if server_denied(&self.grants()?.denied_tools, server) {
+            return Err(format!("{DENIED_SERVER}: {server}"));
+        }
+        self.session.enable(server)?;
+        let grants = self.grants()?;
+        Ok(self.describe(server, self.check(server)?, &grants))
     }
 
     /// Runs `action` on the started connection of an active server; a broken one is dropped.
     fn with_connection<T>(
         &mut self,
         server: &str,
+        grants: &McpHubGrants,
         action: impl FnOnce(&mut McpHubConnection) -> Result<T, McpUpstreamError>,
     ) -> Result<T, String> {
         let held = self.open.remove(server);
         let definition = self.check(server)?;
-        if !self.active.contains(server) {
+        if server_denied(&grants.denied_tools, server) {
+            return Err(format!("{DENIED_SERVER}: {server}"));
+        }
+        if !grants.active.contains(server) {
             return Err(format!("{INACTIVE_SERVER}: {server}"));
         }
         if let Some(problem) = &definition.problem {
@@ -169,7 +188,11 @@ impl<'a> McpHub<'a> {
             Value::Null => Value::Object(serde_json::Map::new()),
             other => other,
         };
-        self.with_connection(server, |connection| {
+        let grants = self.grants()?;
+        if tool_denied(&grants.denied_tools, server, tool) {
+            return Err(format!("{DENIED_TOOL}: {server}/{tool}"));
+        }
+        self.with_connection(server, &grants, |connection| {
             connection.upstream.request(
                 METHOD_TOOLS_CALL,
                 params(McpCallParams {
@@ -201,15 +224,21 @@ impl<'a> McpHub<'a> {
             .filter(|name| server.is_none_or(|wanted| wanted == name.as_str()))
             .cloned()
             .collect();
+        let grants = self.grants()?;
         let mut found = Vec::new();
         for name in names {
             let mut tools = None;
             let mut failure = None;
             let wanted = server.is_some() || !words.is_empty();
-            if wanted && self.active.contains(&name) {
-                match self.with_connection(&name, list_tools) {
+            let usable =
+                grants.active.contains(&name) && !server_denied(&grants.denied_tools, &name);
+            if wanted && usable {
+                match self.with_connection(&name, &grants, list_tools) {
                     Ok(mut listed) => {
-                        listed.retain(|tool| matches(tool, &words));
+                        listed.retain(|tool| {
+                            matches(tool, &words)
+                                && !tool_denied(&grants.denied_tools, &name, &tool.name)
+                        });
                         if words.is_empty() && listed.len() > MAX_SCHEMAS {
                             listed.iter_mut().for_each(|tool| tool.input_schema = None);
                         } else {
@@ -220,7 +249,7 @@ impl<'a> McpHub<'a> {
                     Err(message) => failure = Some(message),
                 }
             }
-            let mut entry = self.describe(&name, self.check(&name)?);
+            let mut entry = self.describe(&name, self.check(&name)?, &grants);
             entry.tools = tools;
             if failure.is_some() {
                 entry.problem = failure;

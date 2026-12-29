@@ -1,6 +1,9 @@
 //! `aidp mcp hub`: one stdio MCP server in front of the MCP servers of the harness configs.
 
-use super::mcp_rag::{non_empty_env, respond_line, serve, text_result, LineHandler};
+use super::mcp_hub_daemon::DaemonHubSession;
+use super::mcp_rag::{
+    daemon_base_url, non_empty_env, respond_line, serve, text_result, LineHandler,
+};
 use super::CommandOutput;
 use crate::models::constants::mcp_hub::*;
 use crate::models::constants::mcp_rag::{CODE_INVALID_PARAMS, UNKNOWN_TOOL};
@@ -11,10 +14,13 @@ use crate::models::json_rpc_response::JsonRpcResponse;
 use crate::models::tool_call_params::ToolCallParams;
 use aidp_core::process_runner::OsProcessRunner;
 use aidp_gateway::mcp_hub::McpHub;
+use aidp_gateway::mcp_hub_session::{LocalHubSession, McpHubSession};
 use aidp_gateway::mcp_upstream::SystemConnector;
+use aidp_memory::models::constants::remote::ENV_UI_TOKEN;
 use serde::Serialize;
 use serde_json::Value;
 use std::cell::RefCell;
+use std::path::PathBuf;
 
 struct McpHubMcpServer<'a> {
     hub: RefCell<McpHub<'a>>,
@@ -82,17 +88,31 @@ fn tools_list_result() -> Value {
     serde_json::to_value(HubToolsList { tools }).unwrap_or(Value::Null)
 }
 
-/// Runs `aidp mcp hub` until stdin closes.
-pub fn run(enabled: Vec<String>) -> anyhow::Result<CommandOutput> {
-    let home = aidp_util::paths::home_dir();
-    let local = aidp_gateway::slash_commands::local_app_data();
-    let definitions =
-        aidp_gateway::mcp_hub_config::load(home.as_deref(), local.as_deref(), &non_empty_env);
+/// Runs `aidp mcp hub` until stdin closes; with a session, the daemon decides what is usable.
+pub fn run(
+    enabled: Vec<String>,
+    session: Option<String>,
+    daemon_url: Option<String>,
+    cwd: Option<PathBuf>,
+) -> anyhow::Result<CommandOutput> {
+    let cwd = match cwd {
+        Some(cwd) => cwd,
+        None => std::env::current_dir()?,
+    };
+    let definitions = aidp_gateway::mcp_hub_catalog::definitions(Some(&cwd));
+    let grants: Box<dyn McpHubSession> = match session {
+        Some(session) => Box::new(DaemonHubSession {
+            base_url: daemon_base_url(daemon_url),
+            token: non_empty_env(ENV_UI_TOKEN),
+            session,
+        }),
+        None => Box::new(LocalHubSession::new(&enabled)),
+    };
     let connector = SystemConnector {
         runner: &OsProcessRunner,
     };
     let server = McpHubMcpServer {
-        hub: RefCell::new(McpHub::new(definitions, &enabled, &connector)),
+        hub: RefCell::new(McpHub::new(definitions, grants.as_ref(), &connector)),
     };
     serve(std::io::stdin().lock(), std::io::stdout().lock(), &server)?;
     Ok(CommandOutput::empty())

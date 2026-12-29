@@ -10,8 +10,11 @@
       "--verbose",
       "--permission-mode",
       "default",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -19,6 +22,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "AIDP_RUN": "run-1",
       "PATH": "<path>"
     }
@@ -54,8 +64,15 @@
       "Read(**/Library/**)",
       "Read(**/Temp/**)",
       "Read(**/obj/**)",
+      "--allowedTools",
+      "mcp__hub__mcp_search",
+      "mcp__hub__mcp_call",
+      "mcp__hub__mcp_enable",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -64,6 +81,13 @@
     "envs": {
       "AIDP_AUTONOMOUS": "1",
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -97,8 +121,15 @@
       "Read(**/Library/**)",
       "Read(**/Temp/**)",
       "Read(**/obj/**)",
+      "--allowedTools",
+      "mcp__hub__mcp_search",
+      "mcp__hub__mcp_call",
+      "mcp__hub__mcp_enable",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -107,6 +138,13 @@
     "envs": {
       "AIDP_AUTONOMOUS": "1",
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "AIDP_RUN": "run-1",
       "PATH": "<path>"
     }
@@ -151,8 +189,18 @@
       "Bash(git push)",
       "Bash(git push origin fix/pr-7)",
       "Bash(git push origin HEAD:fix/pr-7)",
+      "--allowedTools",
+      "mcp__hub__mcp_search",
+      "mcp__hub__mcp_call",
+      "mcp__hub__mcp_enable",
+      "Bash(git push)",
+      "Bash(git push origin fix/pr-7)",
+      "Bash(git push origin HEAD:fix/pr-7)",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -162,6 +210,13 @@
       "AIDP_ALLOWED_PUSH_BRANCH": "fix/pr-7",
       "AIDP_AUTONOMOUS": "1",
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -214,10 +269,16 @@
       "Bash(rtk aidp gh pr-fix:*)",
       "--allowedTools",
       "Read",
+      "mcp__hub__mcp_search",
+      "mcp__hub__mcp_call",
+      "mcp__hub__mcp_enable",
       "--add-dir",
       "dir-a",
       "--append-system-prompt",
-      "This session runs unattended in dontAsk mode: only the tool calls the operator's allowlist permits run, anything else is denied at once, and nobody can approve it.\nA denial applies to that exact call, never to the whole Bash tool, even when the message says \"Permission to use Bash has been denied\": keep using Bash for the commands the allowlist permits.\nRun one simple command per call from the workspace root: never chain with &&, ||, ; or |, and never start with cd; use paths relative to the workspace instead. Your shell instructions may add an \"rtk\" prefix that the allowlist does not name: when an rtk-prefixed command is denied, run the same plain command once. Prefer the dedicated tools (Read, Grep, Glob, Edit, Write) for files.\nBefore reporting that code was not built or tested, run each build and test command alone (for example dotnet build, dotnet test, cargo test, npm test); only a denial of that plain command is blocking.\nNever try to obtain a denied capability another way. When the work needs a command the allowlist does not permit, stop that part, report it as blocking and name the command so the operator can allow it; do not report the stage blocked while it can still be done with permitted calls."
+      "This session runs unattended in dontAsk mode: only the tool calls the operator's allowlist permits run, anything else is denied at once, and nobody can approve it.\nA denial applies to that exact call, never to the whole Bash tool, even when the message says \"Permission to use Bash has been denied\": keep using Bash for the commands the allowlist permits.\nRun one simple command per call from the workspace root: never chain with &&, ||, ; or |, and never start with cd; use paths relative to the workspace instead. Your shell instructions may add an \"rtk\" prefix that the allowlist does not name: when an rtk-prefixed command is denied, run the same plain command once. Prefer the dedicated tools (Read, Grep, Glob, Edit, Write) for files.\nBefore reporting that code was not built or tested, run each build and test command alone (for example dotnet build, dotnet test, cargo test, npm test); only a denial of that plain command is blocking.\nNever try to obtain a denied capability another way. When the work needs a command the allowlist does not permit, stop that part, report it as blocking and name the command so the operator can allow it; do not report the stage blocked while it can still be done with permitted calls.",
+      "--strict-mcp-config",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -227,6 +288,13 @@
       "AIDP_AUTONOMOUS": "1",
       "AIDP_BIN": "<aidp-bin>",
       "AIDP_HEADLESS_SESSION": "1",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -242,8 +310,11 @@
       "--verbose",
       "--permission-mode",
       "default",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -251,6 +322,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -265,8 +343,11 @@
       "--verbose",
       "--permission-mode",
       "default",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -274,6 +355,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -290,8 +378,11 @@
       "default",
       "--max-budget-usd",
       "3",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -299,6 +390,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -313,8 +411,11 @@
       "--verbose",
       "--permission-mode",
       "default",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -322,6 +423,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -335,7 +443,14 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "bypassPermissions"
+      "bypassPermissions",
+      "--allowedTools",
+      "mcp__hub__mcp_search",
+      "mcp__hub__mcp_call",
+      "mcp__hub__mcp_enable",
+      "--strict-mcp-config",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -344,6 +459,13 @@
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
       "AIDP_HEADLESS_SESSION": "1",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -358,8 +480,13 @@
       "--verbose",
       "--permission-mode",
       "dontAsk",
+      "--allowedTools",
+      "mcp__hub__mcp_search",
+      "mcp__hub__mcp_call",
+      "mcp__hub__mcp_enable",
       "--append-system-prompt",
       "This session runs unattended in dontAsk mode: only the tool calls the operator's allowlist permits run, anything else is denied at once, and nobody can approve it.\nA denial applies to that exact call, never to the whole Bash tool, even when the message says \"Permission to use Bash has been denied\": keep using Bash for the commands the allowlist permits.\nRun one simple command per call from the workspace root: never chain with &&, ||, ; or |, and never start with cd; use paths relative to the workspace instead. Your shell instructions may add an \"rtk\" prefix that the allowlist does not name: when an rtk-prefixed command is denied, run the same plain command once. Prefer the dedicated tools (Read, Grep, Glob, Edit, Write) for files.\nBefore reporting that code was not built or tested, run each build and test command alone (for example dotnet build, dotnet test, cargo test, npm test); only a denial of that plain command is blocking.\nNever try to obtain a denied capability another way. When the work needs a command the allowlist does not permit, stop that part, report it as blocking and name the command so the operator can allow it; do not report the stage blocked while it can still be done with permitted calls.",
+      "--strict-mcp-config",
       "--disallowedTools",
       "Bash(aidp flow:*)",
       "Bash(rtk aidp flow:*)",
@@ -374,7 +501,9 @@
       "Bash(aidp gh pr-merge:*)",
       "Bash(rtk aidp gh pr-merge:*)",
       "Bash(aidp gh pr-fix:*)",
-      "Bash(rtk aidp gh pr-fix:*)"
+      "Bash(rtk aidp gh pr-fix:*)",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -383,6 +512,13 @@
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
       "AIDP_HEADLESS_SESSION": "1",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -396,7 +532,14 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "plan"
+      "plan",
+      "--allowedTools",
+      "mcp__hub__mcp_search",
+      "mcp__hub__mcp_call",
+      "mcp__hub__mcp_enable",
+      "--strict-mcp-config",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -405,6 +548,13 @@
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
       "AIDP_HEADLESS_SESSION": "1",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -450,8 +600,11 @@
       "--verbose",
       "--permission-mode",
       "acceptEdits",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -459,6 +612,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -472,7 +632,10 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "auto"
+      "auto",
+      "--strict-mcp-config",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -480,6 +643,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -493,7 +663,10 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "bypassPermissions"
+      "bypassPermissions",
+      "--strict-mcp-config",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -501,6 +674,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -515,8 +695,11 @@
       "--verbose",
       "--permission-mode",
       "default",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -524,6 +707,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -537,7 +727,10 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "dontAsk"
+      "dontAsk",
+      "--strict-mcp-config",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -545,6 +738,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -558,7 +758,10 @@
       "stream-json",
       "--verbose",
       "--permission-mode",
-      "plan"
+      "plan",
+      "--strict-mcp-config",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -566,6 +769,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -580,8 +790,11 @@
       "--verbose",
       "--permission-mode",
       "default",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -590,6 +803,13 @@
     "envs": {
       "AIDP_ALLOWED_PUSH_BRANCH": "fix/pr-7",
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -606,10 +826,13 @@
       "default",
       "--allowedTools",
       "mcp__rag__rag_search",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
       "stdio",
       "--mcp-config",
-      "{\"mcpServers\":{\"rag\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\"]}}}"
+      "{\"mcpServers\":{\"rag\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\"]}}}",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -619,9 +842,11 @@
       "AIDP_BIN": "<aidp-bin>",
       "AIDP_MCP_VALUE_0": "<aidp-bin>",
       "AIDP_MCP_VALUE_1": "mcp",
-      "AIDP_MCP_VALUE_2": "rag",
-      "AIDP_MCP_VALUE_3": "--project",
-      "AIDP_MCP_VALUE_4": "game",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -655,7 +880,7 @@
       "AIDP_MCP_VALUE_0": "<aidp-bin>",
       "AIDP_MCP_VALUE_1": "mcp",
       "AIDP_MCP_VALUE_2": "rag",
-      "AIDP_MCP_VALUE_3": "--project",
+      "AIDP_MCP_VALUE_3": "<project>",
       "AIDP_MCP_VALUE_4": "game",
       "PATH": "<path>"
     }
@@ -673,8 +898,11 @@
       "default",
       "--resume",
       "11111111-2222-3333-4444-555555555555",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -682,6 +910,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -698,8 +933,11 @@
       "default",
       "--resume",
       "99999999-aaaa-bbbb-cccc-dddddddddddd",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -707,6 +945,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -751,8 +996,11 @@
       "max",
       "--max-budget-usd",
       "2.5",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -760,6 +1008,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -776,8 +1031,11 @@
       "default",
       "--model",
       "claude-opus-test",
+      "--strict-mcp-config",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -785,6 +1043,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   },
@@ -805,6 +1070,7 @@
       "--add-dir",
       "dir-a",
       "dir-b",
+      "--strict-mcp-config",
       "--disallowedTools",
       "Bash(git push:*)",
       "Bash(rtk git push:*)",
@@ -814,7 +1080,9 @@
       "mcp__alpha__two",
       "mcp__beta__*",
       "--permission-prompt-tool",
-      "stdio"
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -822,6 +1090,13 @@
     "piped_stderr": true,
     "envs": {
       "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "hub",
+      "AIDP_MCP_VALUE_3": "--session",
+      "AIDP_MCP_VALUE_4": "<session>",
+      "AIDP_MCP_VALUE_5": "--cwd",
+      "AIDP_MCP_VALUE_6": "<project>",
       "PATH": "<path>"
     }
   }

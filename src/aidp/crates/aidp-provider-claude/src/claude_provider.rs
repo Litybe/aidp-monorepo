@@ -180,6 +180,7 @@ fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     if spec.strict_mcp_config == Some(true)
         || spec.mcp_servers.is_some()
         || spec.mcp_configuration.is_some()
+        || spec.mcp_hub.is_some()
     {
         args.push(crate::models::constants::launch_policy::STRICT_MCP_FLAG.to_string());
     }
@@ -998,7 +999,8 @@ impl AgentProvider for ClaudeCodeProvider {
             args.extend([crate::models::constants::mcp::CONFIG_FLAG.to_string(), json]);
             environment.extend(variables);
         }
-        if let Some(configuration) = &spec.additional_mcp_configuration {
+        let added = [&spec.additional_mcp_configuration, &spec.mcp_hub];
+        for configuration in added.into_iter().flatten() {
             let (json, variables) = crate::mcp_provider::claude_configuration(configuration)?;
             args.extend([crate::models::constants::mcp::CONFIG_FLAG.to_string(), json]);
             environment.extend(variables);

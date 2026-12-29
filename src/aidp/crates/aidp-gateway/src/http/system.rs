@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::models::constants::dictation::{DICTATION_SEGMENT, NOT_CONFIGURED, SESSION_SEGMENT};
+use crate::models::constants::mcp_hub::{INVALID_LIST, MCP_HUB_SEGMENT};
+use crate::models::mcp_hub_list_input::McpHubListInput;
 
 pub(super) const QUERY_SINCE: &str = "since";
 /// `stream` value of an overflow event raised by `GET /api/events`.
@@ -245,6 +247,24 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 }
             }
         }
+        (Method::Get, [MCP_HUB_SEGMENT]) => Reply::Json(
+            STATUS_OK,
+            json!(crate::mcp_hub_catalog::defaults(
+                app.sessions.mcp_hub(),
+                &crate::mcp_hub_catalog::definitions(None)
+            )),
+        ),
+        (Method::Put, [MCP_HUB_SEGMENT]) => match serde_json::from_value::<McpHubListInput>(body) {
+            Err(_) => err(STATUS_BAD_REQUEST, INVALID_LIST),
+            Ok(input) => match crate::mcp_hub_catalog::set_defaults(
+                app.sessions.mcp_hub(),
+                &crate::mcp_hub_catalog::definitions(None),
+                input.enabled,
+            ) {
+                Ok(view) => Reply::Json(STATUS_OK, json!(view)),
+                Err(error) => api_err(&error),
+            },
+        },
         (Method::Get, ["hermes", "cron"]) => Reply::Json(
             STATUS_OK,
             serde_json::to_value(crate::hermes_cron::list_jobs())?,

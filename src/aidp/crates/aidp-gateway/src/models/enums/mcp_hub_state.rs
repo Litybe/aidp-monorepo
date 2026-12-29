@@ -8,4 +8,6 @@ pub enum McpHubState {
     Active,
     Running,
     ToFix,
+    /// Forbidden by the launch of the session.
+    Denied,
 }

@@ -21,10 +21,9 @@ pub const MAX_TOOL_PAGES: usize = 50;
 pub const MAX_SCHEMAS: usize = 20;
 
 pub const STDIO_TYPE: &str = "stdio";
-/// The only server active without being asked for.
-pub const DEFAULT_ACTIVE_SERVER: &str = "aidp-rag";
+pub use aidp_gateway_sessions::models::constants::mcp_hub::DEFAULT_ACTIVE_SERVER;
 /// Arguments that start the hub itself: such an entry is never offered as an upstream.
-pub const HUB_ARGS: [&str; 2] = ["mcp", "hub"];
+pub const HUB_ARGS: [&str; 2] = aidp_gateway_sessions::models::constants::mcp_hub::SUBCOMMAND_ARGS;
 
 pub const HEADER_ACCEPT: &str = "Accept";
 pub const ACCEPT_BOTH: &str = "application/json, text/event-stream";
@@ -45,3 +44,10 @@ pub const TOO_LONG: &str = "reply too long";
 pub const HTTP_STATUS: &str = "HTTP status";
 pub const HTTP_UNREACHABLE: &str = "server unreachable";
 pub const INVALID_REPLY: &str = "invalid reply";
+
+pub const MCP_HUB_SEGMENT: &str = "mcp-hub";
+pub const SESSION_MCP_SEGMENT: &str = "mcp";
+pub const DENIED_SERVER: &str = "MCP server forbidden in this session";
+pub const DENIED_TOOL: &str = "MCP tool forbidden in this session";
+pub const INVALID_LIST: &str = "enabled (list of server names) is required";
+pub const INVALID_ENABLE: &str = "server is required";

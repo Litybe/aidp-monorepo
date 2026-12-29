@@ -15,8 +15,11 @@
     "high",
     "--max-budget-usd",
     "5",
+    "--strict-mcp-config",
     "--permission-prompt-tool",
-    "stdio"
+    "stdio",
+    "--mcp-config",
+    "{\"mcpServers\":{\"hub\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\",\"${AIDP_MCP_VALUE_5}\",\"${AIDP_MCP_VALUE_6}\"]}}}"
   ],
   "cwd": "<project>",
   "piped_stdin": true,
@@ -25,6 +28,13 @@
   "envs": {
     "AIDP_AUTO_APPROVE_GATES": "plan",
     "AIDP_BIN": "<aidp-bin>",
+    "AIDP_MCP_VALUE_0": "<aidp-bin>",
+    "AIDP_MCP_VALUE_1": "mcp",
+    "AIDP_MCP_VALUE_2": "hub",
+    "AIDP_MCP_VALUE_3": "--session",
+    "AIDP_MCP_VALUE_4": "<session>",
+    "AIDP_MCP_VALUE_5": "--cwd",
+    "AIDP_MCP_VALUE_6": "<project>",
     "PATH": "<path>"
   }
 }

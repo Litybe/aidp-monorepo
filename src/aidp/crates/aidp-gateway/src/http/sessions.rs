@@ -2,9 +2,12 @@
 
 use super::*;
 use crate::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
+use crate::models::constants::mcp_hub::{INVALID_ENABLE, INVALID_LIST, SESSION_MCP_SEGMENT};
 use crate::models::constants::session_checkpoints as ckpt;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
 use crate::models::constants::session_reject::UNKNOWN_SESSION_STATUS;
+use crate::models::mcp_hub_enable_input::McpHubEnableInput;
+use crate::models::mcp_hub_list_input::McpHubListInput;
 
 pub(super) const CONTENT_TYPE_MARKDOWN: &str = "text/markdown; charset=utf-8";
 pub(super) const CONTENT_TYPE_TEXT: &str = "text/plain; charset=utf-8";
@@ -17,6 +20,29 @@ pub(super) const NO_DIFF_MESSAGE: &str = "no diff for that file";
 pub(super) const NO_RUN_LINKED_MESSAGE: &str = "no vault run linked to this session";
 /// `stream` value of an overflow event raised by a session stream.
 pub(super) const SSE_STREAM_SESSION: &str = "session";
+
+/// `GET`, `PUT` and `POST /api/sessions/:id/mcp`.
+fn session_mcp(app: &Arc<App>, method: &Method, id: &str, cwd: &Path, body: Value) -> Reply {
+    let store = app.sessions.mcp_hub();
+    let definitions = crate::mcp_hub_catalog::definitions(Some(cwd));
+    let outcome = match method {
+        Method::Put => match serde_json::from_value::<McpHubListInput>(body) {
+            Ok(input) => {
+                crate::mcp_hub_catalog::set_session(store, id, &definitions, input.enabled)
+            }
+            Err(_) => return err(STATUS_BAD_REQUEST, INVALID_LIST),
+        },
+        Method::Post => match serde_json::from_value::<McpHubEnableInput>(body) {
+            Ok(input) => crate::mcp_hub_catalog::enable(store, id, &definitions, &input.server),
+            Err(_) => return err(STATUS_BAD_REQUEST, INVALID_ENABLE),
+        },
+        _ => Ok(crate::mcp_hub_catalog::session(store, id, &definitions)),
+    };
+    match outcome {
+        Ok(view) => Reply::Json(STATUS_OK, json!(view)),
+        Err(error) => api_err(&error),
+    }
+}
 
 pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
     let ApiRequest {
@@ -216,6 +242,14 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Some(s) => Reply::Json(STATUS_OK, json!(s)),
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
         },
+        (method, ["sessions", id, SESSION_MCP_SEGMENT])
+            if matches!(method, Method::Get | Method::Put | Method::Post) =>
+        {
+            match app.sessions.get(id) {
+                None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
+                Some(record) => session_mcp(app, &method, id, Path::new(&record.cwd), body),
+            }
+        }
         (Method::Get, ["sessions", id, "events"]) => {
             if app.sessions.get(id).is_none() {
                 err(STATUS_NOT_FOUND, SESSION_NOT_FOUND)

@@ -1,6 +1,8 @@
 //! Upstream MCP definitions of the user's Hermes and Claude Code configs. Values never leave the process.
 
-use crate::agent_tools::{is_off, read_json, read_yaml};
+use crate::agent_tools::{
+    approved_claude_servers, is_off, read_json, read_yaml, AgentToolsSources,
+};
 use crate::models::constants::agent_tools::{
     HERMES_ENV_FILE, KEY_SERVER_URL, VARIABLE_CLOSE, VARIABLE_DEFAULT, VARIABLE_OPEN,
 };
@@ -21,10 +23,12 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Hermes entries first, then the Claude user ones: the first definition of a name wins.
+/// Hermes entries first, then the approved Claude ones of `project`, then the Claude user ones:
+/// the first definition of a name wins.
 pub fn load(
     home: Option<&Path>,
     local_app_data: Option<&Path>,
+    project: Option<&AgentToolsSources>,
     variable: &dyn Fn(&str) -> Option<String>,
 ) -> BTreeMap<String, McpHubDefinition> {
     let hermes = local_app_data.map(|local| local.join(HERMES_DIR));
@@ -34,30 +38,36 @@ pub fn load(
         .map(|text| dotenv_values(&text))
         .unwrap_or_default();
     let lookup = |name: &str| variable(name).or_else(|| dotenv.get(name).cloned());
-    let documents = [
-        (
-            hermes.and_then(|directory| read_yaml(&directory.join(HERMES_CONFIG_FILE))),
-            KEY_MCP_SERVERS_YAML,
-        ),
-        (
-            home.and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE))),
-            KEY_MCP_SERVERS,
-        ),
-    ];
     let mut definitions = BTreeMap::new();
-    for (document, key) in &documents {
-        let servers = document
-            .as_ref()
-            .and_then(|document| document.get(key)?.as_object());
-        for (name, entry) in servers.into_iter().flatten() {
-            if !is_off(entry) && !is_hub(entry) {
-                definitions
-                    .entry(name.clone())
-                    .or_insert_with(|| definition(name, entry, &lookup));
-            }
+    let mut add = |name: &str, entry: &Value| {
+        if !is_off(entry) && !is_hub(entry) {
+            definitions
+                .entry(name.to_string())
+                .or_insert_with(|| definition(name, entry, &lookup));
         }
+    };
+    let hermes = hermes.and_then(|directory| read_yaml(&directory.join(HERMES_CONFIG_FILE)));
+    for (name, entry) in servers(hermes.as_ref(), KEY_MCP_SERVERS_YAML) {
+        add(name, entry);
+    }
+    for (name, entry) in project.map(approved_claude_servers).unwrap_or_default() {
+        add(&name, &entry);
+    }
+    let user = home.and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE)));
+    for (name, entry) in servers(user.as_ref(), KEY_MCP_SERVERS) {
+        add(name, entry);
     }
     definitions
+}
+
+fn servers<'a>(
+    document: Option<&'a Value>,
+    key: &str,
+) -> impl Iterator<Item = (&'a String, &'a Value)> {
+    document
+        .and_then(|document| document.get(key)?.as_object())
+        .into_iter()
+        .flatten()
 }
 
 fn dotenv_values(text: &str) -> BTreeMap<String, String> {

@@ -4,6 +4,7 @@
 pub mod bus;
 pub mod hermes_home;
 pub mod ids;
+pub mod json_store;
 pub mod models;
 pub mod observability;
 pub mod path_segments;

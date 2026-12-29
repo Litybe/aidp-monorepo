@@ -341,6 +341,34 @@ fn claude_servers(merged: &mut Merged, sources: &AgentToolsSources) {
     );
 }
 
+/// The servers a Claude session of `sources.cwd` gets beyond the user ones: its local scope,
+/// then the approved entries of the `.mcp.json` files.
+pub(crate) fn approved_claude_servers(sources: &AgentToolsSources) -> Vec<(String, Value)> {
+    let user = sources
+        .home
+        .and_then(|home| read_json(&home.join(CLAUDE_JSON_FILE)));
+    let settings = ClaudeSettings::read(sources, user.as_ref());
+    let mut approved: Vec<(String, Value)> = Vec::new();
+    for (name, entry) in object(claude_project(user.as_ref(), sources.cwd), KEY_MCP_SERVERS)
+        .into_iter()
+        .flatten()
+    {
+        approved.push((name.clone(), entry.clone()));
+    }
+    for directory in project_directories(sources) {
+        let project = read_json(&directory.join(MCP_JSON_FILE));
+        for (name, entry) in object(project.as_ref(), KEY_MCP_SERVERS)
+            .into_iter()
+            .flatten()
+        {
+            if settings.rejection(name).is_none() {
+                approved.push((name.clone(), entry.clone()));
+            }
+        }
+    }
+    approved
+}
+
 fn dotenv_names(path: &Path) -> BTreeSet<String> {
     read_config(path)
         .unwrap_or_default()

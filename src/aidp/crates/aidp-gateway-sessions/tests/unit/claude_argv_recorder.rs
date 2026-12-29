@@ -20,6 +20,9 @@ pub(super) const PATH_PLACEHOLDER: &str = "<path>";
 pub(super) const PROJECT_DIR_NAME: &str = "project";
 pub(super) const PROJECT_PLACEHOLDER: &str = "<project>";
 pub(super) const ENGINE_PROMPT: &str = "prompt";
+pub(super) const MCP_VALUE_PREFIX: &str = "AIDP_MCP_VALUE_";
+pub(super) const SESSION_FLAG: &str = "--session";
+pub(super) const SESSION_PLACEHOLDER: &str = "<session>";
 pub(super) const AUTONOMOUS_ENV: &str = "AIDP_AUTONOMOUS";
 pub(super) const ALLOWED_PUSH_BRANCH_ENV: &str = "AIDP_ALLOWED_PUSH_BRANCH";
 
@@ -89,6 +92,14 @@ pub(super) fn normalize(spec: &ProcessSpec) -> RecordedLaunch {
         .unwrap()
         .to_string_lossy()
         .to_string();
+    let session_key = spec
+        .envs
+        .iter()
+        .find(|(_, value)| value.as_str() == SESSION_FLAG)
+        .and_then(|(key, _)| {
+            let index: usize = key.strip_prefix(MCP_VALUE_PREFIX)?.parse().ok()?;
+            Some(format!("{MCP_VALUE_PREFIX}{}", index + 1))
+        });
     let envs = spec
         .envs
         .iter()
@@ -97,6 +108,10 @@ pub(super) fn normalize(spec: &ProcessSpec) -> RecordedLaunch {
                 AIDP_BIN_KEY => AIDP_BIN_PLACEHOLDER.to_string(),
                 PATH_KEY => PATH_PLACEHOLDER.to_string(),
                 _ if *value == current_exe => AIDP_BIN_PLACEHOLDER.to_string(),
+                _ if Some(key) == session_key.as_ref() => SESSION_PLACEHOLDER.to_string(),
+                _ if key.starts_with(MCP_VALUE_PREFIX) && value.ends_with(PROJECT_DIR_NAME) => {
+                    PROJECT_PLACEHOLDER.to_string()
+                }
                 _ => value.clone(),
             };
             (key.clone(), value)
