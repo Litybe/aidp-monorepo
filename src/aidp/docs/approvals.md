@@ -12,6 +12,9 @@ Two parts:
   facts of a pull request. `aidp-flows/src/approval.rs` turns a decision into a merge authorization.
 - `aidp-integrations/src/pr_policy.rs`: gathers the facts and the policy file through `gh`.
 
+The policy is read from the default branch, so it must be committed. A `.gitignore` that ignores `.aidp/` as a whole
+leaves it untracked: ignore `.aidp/*` and add `!.aidp/approvals.yml`.
+
 ## The decision
 
 ```bash

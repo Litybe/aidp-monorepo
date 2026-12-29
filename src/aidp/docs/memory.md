@@ -44,6 +44,9 @@ chunks, all in one transaction per source. Files are read one at a time.
 `{chunks, files, bytesBefore, bytesAfter, vacuumed}`. It never runs on open or in a migration. `--vacuum`
 compacts the file afterwards: stop the daemon first and keep about twice the file size free on disk.
 
+Purging is manual, never part of a startup script. Before a prune or a `VACUUM`: find out, read-only, why the file
+is large, then copy it to `memory.db.bak-YYYY-MM-DD`. Delete the copy once the result is checked.
+
 ## Search
 
 `unicode61 remove_diacritics 2` tokenizer with prefix indexes (2 to 4). A query is folded (accents,

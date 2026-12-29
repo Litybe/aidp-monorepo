@@ -12,6 +12,9 @@ How an agent drives AIDP, and how it develops and tests it.
 - **HTTP API**: `src/aidp/docs/gateway-api.md`. Prod daemon `http://127.0.0.1:3001` (`AIDP_GATEWAY_URL`,
   `AIDP_UI_TOKEN` as Bearer). Never write to prod while testing: use the dev instance.
 
+If `gh pr merge` is blocked (the `aidp_guard` hook of an unattended session, or the permission check of the agent's
+own tool), do not work around it: ask the user to merge, or to allow the command.
+
 ## Developing and testing
 
 1. `scripts/dev.ps1 -Name NAME` (or `-Path WORKTREE`) starts an isolated instance from the worktree: daemon
