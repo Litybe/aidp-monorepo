@@ -265,7 +265,7 @@ aidp flow list              # daemon
 aidp flow start KEY [--flow ID]
 aidp flow status KEY
 aidp flow approve KEY STEP
-aidp flow verdict KEY STEP --ok|--no [--report FILE]
+aidp flow verdict KEY STEP [--ok] [--report TEXT]    # without --ok the verdict is negative
 aidp flow retry KEY STEP
 aidp flow skip KEY STEP
 aidp flow pause KEY
