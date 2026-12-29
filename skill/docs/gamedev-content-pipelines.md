@@ -2,10 +2,10 @@
 
 Templates `version: 5` (famille `-goal` active ; les `*-lite-*` et les anciens multi-stages sont archivés dans `templates/legacy/`, ignorés par la découverte. Les corps des sections ci-dessous décrivent les `*-lite-*` archivés, dont les `-goal` sont les successeurs : mêmes entrées et sorties lues par les flows, mêmes limites ; la façon de travailler est laissée à l'agent, lire le YAML `-goal`), joués par `aidp` et appelés par les flows `game-art-goal`, `game-map-goal`, `game-audio-goal`, `game-doc-goal` et leurs flows de test (`game-test-art-goal`, `game-test-map-goal`). Les pipelines `unity-*-lite-*` et `issue-refine` (archivés) sont décrits ailleurs ; le contrat du compile gate C1 et des scénarios C2 est dans `unity-verify.md` (skill `unity-issue-workflow`).
 
-| Route | Produire | Revue / Correction | Test |
+| Route | Produire | Revue | Test et correction |
 |---|---|---|---|
-| `art` | `art-produce-goal` | `art-fix-goal` | `art-test-goal` |
-| `map` | `map-produce-goal` | `map-fix-goal` | `map-test-goal` |
+| `art` | `art-produce-goal` | dans la production | `art-test-goal` |
+| `map` | `map-produce-goal` | dans la production | `map-test-goal` |
 | `audio` | `audio-produce-goal` | dans la production | aucun |
 | `doc` | `doc-write-goal` | dans la production | aucun (pas d'éditeur Unity) |
 
@@ -19,8 +19,7 @@ valeurs dans les `signals` de son enveloppe. Le daemon expose chaque clé de `re
 | Pipeline | Stage | `result.json` (champs) |
 |---|---|---|
 | `art-produce-goal`, `map-produce-goal`, `audio-produce-goal`, `doc-write-goal` | `executor` | `pr` (numéro), `branch`, `summary`, `verdict` (`clean`, `fixed` ou `blocked`), `pushed` |
-| `art-fix-goal`, `map-fix-goal` | `executor` | `verdict` (`clean`, `fixed` ou `blocked`), `pushed` |
-| `art-test-goal`, `map-test-goal` | `executor` | `passed` (booléen), `report` (+ `pr`, `failed`, `blocked`) |
+| `art-test-goal`, `map-test-goal` | `executor` | `passed` (booléen), `pushed`, `verdict` (`passed`, `fixed`, `failed` ou `blocked`), `summary`, `report` (+ `pr`, `fixed`, `failed`, `blocked`) |
 
 Fichiers conservés : `pr.json` (`pr`, `branch`, `summary`, `url`, …), `verdict.json` (`fix_needed`,
 `blocking`, `next`, …), `findings.json` (`findings`, `fix_needed`, `criteria`), `review.md`
@@ -52,7 +51,7 @@ commit, push, PR draft `Closes #n`).
   Pixellab.
 - Sorties : `pr.json`, `result.json`. La boucle lit `stages.verify.outputs.findings.fix_needed`.
 
-## art-fix-goal (legacy : templates/legacy/art-review.yaml, art-fix.yaml)
+## Ancienne revue art (templates/legacy/art-review.yaml, art-fix.yaml)
 
 Avocat du diable art, lecture seule. `prepare` (haiku : PR, critères, téléchargement des fichiers de
 la PR dans le dossier de stage) → `review` (sonnet, `pixel-reviewer` : `sprite_inspect`, `tag_list`,
@@ -61,6 +60,9 @@ sans mipmap, compression none, conformité au brief et à la palette, défauts I
 Entrées : `issue`, `pr`, `palette`. Sorties : `findings.json`, `review.md`, `verdict.json`, `result.json`.
 
 ## art-test-goal (legacy : templates/legacy/art-import.yaml)
+
+Un seul stage `executor`, sans éditeur Unity : il contrôle, corrige ce qui bloque, relance les contrôles et
+recommence (trois tentatives par défaut constaté), puis rend `passed`. Il n'assouplit aucun critère. Avant :
 
 Test Unity d'un asset. `prepare` (haiku) → `import` (sonnet : compile gate C1, `.meta` vérifiés et
 corrigés par le MCP Unity si l'importeur ne les applique pas, sprite placé dans une scène de test
@@ -84,7 +86,7 @@ sauver (Ctrl+S). Entrées : `issue`, `prompt`, `ldtk_file`, `graph_file`. Sortie
 
 ## Contrôle des variantes `map-*-goal` : `scripts/map_gate.py`
 
-`map-produce-goal`, `map-test-goal` et `map-fix-goal` partagent un même verdict :
+`map-produce-goal` et `map-test-goal` partagent un même verdict :
 `validate_graph.py` et `room_metrics.py --all --graph` sont comparés entre la base de la PR et la branche,
 et seul un FAIL ajouté bloque ; une erreur de `ldtk.py validate` sur la branche bloque toujours. Un FAIL qu'un ticket ne peut pas fermer (lot partiel)
 se déclare dans le corps de l'issue, une ligne par FAIL, code puis salle ou région :
@@ -94,7 +96,7 @@ se déclare dans le corps de l'issue, une ligne par FAIL, code puis salle ou ré
 - `R-MONDE-06` `region R2` : fermé par #12.
 ```
 
-## map-fix-goal (legacy : templates/legacy/map-review.yaml, map-fix.yaml)
+## Ancienne revue map (templates/legacy/map-review.yaml, map-fix.yaml)
 
 Trois axes calculés par script, pas déclarés : solvabilité (`validate_graph.py --ldtk`, pas de
 softlock, verrous vus avant leur clé), sauts calibrés sur le mouvement du joueur (`room_metrics.py`,
@@ -104,6 +106,9 @@ cellules), cohérence BIBLE (règle `04_regle_de_conflit`). Puis les critères d
 `findings.json`, `review.md`, `verdict.json`.
 
 ## map-test-goal (legacy : templates/legacy/map-test.yaml)
+
+Un seul stage `executor`, sans éditeur Unity : il contrôle, corrige ce qui bloque, relance les contrôles et
+recommence (trois tentatives par défaut constaté), puis rend `passed`. Il n'assouplit aucun critère. Avant :
 
 `prepare` (haiku : salles touchées, chemins critiques calculés depuis `world_graph.json` en
 respectant `requiert`, sondes et commandes du jeu) → `import` (sonnet : compile gate C1, réimport du
@@ -180,9 +185,9 @@ finit `done`. Les stages de dev ne lancent ni compile gate C1 ni tests C8 (`veri
 | Voie de dev | Produire | Revue / correction | Fin | Voie de test (`test_flow`) | Test ⇄ correction |
 |---|---|---|---|---|---|
 | `game-full-goal` | `unity-implement-goal` | dans `unity-implement-goal` | `to-test` | `game-test-code-goal` | `unity-test-and-fix-goal` |
-| `game-art-goal` | `art-produce-goal` | dans `art-produce-goal` | `to-test` (+ `art-meta`) | `game-test-art-goal` | `art-test-goal` ⇄ `art-fix-goal` (sans éditeur, `.meta` créés par `art-meta` / `scripts/unity_meta.py`) |
+| `game-art-goal` | `art-produce-goal` | dans `art-produce-goal` | `to-test` (+ `art-meta`) | `game-test-art-goal` | `art-test-goal`, teste et corrige (sans éditeur, `.meta` créés par `art-meta` / `scripts/unity_meta.py`) |
 | `game-audio-goal` | `audio-produce-goal` (`audio-director`, `audio-producer`; copier `agents/audio-*.md` dans `~/.claude/agents` comme `pixel-*`) | dans `audio-produce-goal` ; l'humain écoute | merge | aucun | aucun |
-| `game-map-goal` | `map-produce-goal` | dans `map-produce-goal` | `to-test` | `game-test-map-goal` | `map-test-goal` ⇄ `map-fix-goal` (sans éditeur) |
+| `game-map-goal` | `map-produce-goal` | dans `map-produce-goal` | `to-test` | `game-test-map-goal` | `map-test-goal`, teste et corrige (sans éditeur) |
 | `game-doc-goal` | `doc-write-goal` | dans `doc-write-goal` | merge | aucun | aucun |
 
 Boucle épuisée : l'`until` de chaque boucle s'arrête aussi à `settings.max_*_rounds` (une boucle arrêtée par `max` seul escalade le run aussitôt et rien ne s'exécute après), puis label `aidp:blocked` et `fail` avec `kind: business` : le run finit `escalated` (sans `kind`, `failed`). Le dernier tour `need-fix` est corrigé mais pas re-revu : issue bloquée, un humain regarde. Le daemon passe `issue`, `track` et `route` aux pipelines (ticket GitHub) : aucun `with: { issue }` dans les flows. Le verrou (C3) est tenu par le run (`workspace: project`), jamais par le template. Les labels sont
@@ -250,4 +255,4 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
 
 ## Bugs levés par un test en échec
 
-Les flows `game-test-code-goal`, `game-test-art-goal`, `game-test-map-goal` bouclent sur `unity-test-and-fix-goal` (code) ou `art-fix-goal` / `map-fix-goal` (`fix_from: test`) avant de bloquer. L'ancien modèle à création d'issue bug (`bug-write`, archivé dans `templates/legacy/bug-write.yaml`, flows `game-bug-*-lite*` archivés) : branche `fix/GH-<bug>` depuis `feat/GH-<n>`, PR vers `feat/GH-<n>`, merge auto si `clean`/`fixed`. Patch `routing.yaml` : voir `templates/flows/README.md`.
+Les flows `game-test-code-goal`, `game-test-art-goal`, `game-test-map-goal` confient test et correction à un seul agent (`unity-test-and-fix-goal`, `art-test-goal`, `map-test-goal`), relancé si les checks de la PR sont rouges, avant de bloquer. L'ancien modèle à création d'issue bug (`bug-write`, archivé dans `templates/legacy/bug-write.yaml`, flows `game-bug-*-lite*` archivés) : branche `fix/GH-<bug>` depuis `feat/GH-<n>`, PR vers `feat/GH-<n>`, merge auto si `clean`/`fixed`. Patch `routing.yaml` : voir `templates/flows/README.md`.

@@ -35,7 +35,7 @@ Ce skill est réduit au développement de jeu Unity en solo.
 |---|---|
 | Outils | Unity (+ MCP Unity), Aseprite (MCP), Pixellab (MCP), GitHub (issues, PR) via `gh`, `aidp`, graphify (graphe de connaissance) |
 | Absents | Jira, Confluence, Sonar, GitHub Actions et toute CI, Teams, Mongo, SQS, Datadog, déploiements, Codex, Copilot |
-| Templates | Famille `-goal` : code (`unity-implement-goal`, `unity-test-and-fix-goal`), doc (`doc-write-goal`), art (`art-produce-goal`, `art-fix-goal`, `art-test-goal`, `art-meta`), map (`map-produce-goal`, `map-fix-goal`, `map-test-goal`), audio (`audio-produce-goal`), merge (`merge-review-lite-helium`, `merge-conflict`) ; hors jeu : `flow-doctor`. Archive : `templates/legacy/` (non chargée). |
+| Templates | Famille `-goal` : code (`unity-implement-goal`, `unity-test-and-fix-goal`), doc (`doc-write-goal`), art (`art-produce-goal`, `art-test-goal`, `art-meta`), map (`map-produce-goal`, `map-test-goal`), audio (`audio-produce-goal`), merge (`merge-review-lite-helium`, `merge-conflict`) ; hors jeu : `flow-doctor`. Archive : `templates/legacy/` (non chargée). |
 | Flows | `game-full-goal`, `game-bug-code-goal`, `game-test-code-goal`, `game-doc-goal`, `game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`, `game-map-goal`, `game-bug-map-goal`, `game-test-map-goal`, `game-audio-goal`. Archive : `templates/legacy/flows/`. |
 | Disque | **rien sur C:**. Skill `D:\AIDP\skill`, binaire `D:\AIDP\bin`, sources `D:\AIDP\src`, vault `D:\AIDP\Vault`, état du daemon `D:\AIDP\gateway`, agents et commandes dans `<projet>\.claude\`. Seuls `~/.claude/settings.json` (hook Stop) et `~/.aidp/config.json` (vault, CI coupée) restent sur C:, parce que Claude Code et aidp ne les lisent que là. |
 | Installation | `setup-gamedev.ps1` (`/pipeline-setup-gamedev-v7`) : ne compile ni n'installe rien, voir l'en-tête du script |
@@ -123,8 +123,8 @@ fragilités d'origine : voir le plan de conception.)
 |---|---|
 | `unity-implement-goal`, `unity-test-and-fix-goal` | route code/bug (`game-full-goal`, `game-bug-code-goal`, `game-test-code-goal`) : implémentation Unity sur Sonnet (`hermes-claude` `medium`), test et fix Unity sur Sonnet ; la revue est faite par quelqu'un qui n'a pas écrit le changement, hors pipeline |
 | `doc-write-goal` | route doc (`game-doc-goal`) : rédaction sur Sonnet (`hermes-claude` `medium`) ; la revue est faite hors pipeline |
-| `art-produce-goal`, `art-fix-goal`, `art-test-goal`, `art-meta` | route art (`game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`) : production, test sans éditeur Unity et correction (`art-fix-goal`, `fix_from: test`) sur Sonnet, `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`) |
-| `map-produce-goal`, `map-fix-goal`, `map-test-goal` | route map (`game-map-goal`, `game-bug-map-goal`, `game-test-map-goal`) : production LDtk, test sans éditeur Unity et correction (`map-fix-goal`, `fix_from: test`) sur Sonnet |
+| `art-produce-goal`, `art-test-goal`, `art-meta` | route art (`game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`) : production, puis test sans éditeur Unity qui corrige et reteste dans la même session (`art-test-goal`), sur Sonnet ; `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`) |
+| `map-produce-goal`, `map-test-goal` | route map (`game-map-goal`, `game-bug-map-goal`, `game-test-map-goal`) : production LDtk, puis test sans éditeur Unity qui corrige et reteste dans la même session (`map-test-goal`), sur Sonnet |
 | `audio-produce-goal` | route audio (`game-audio-goal`) : composition locale (`audio/aidp_audio.py`) sur Sonnet, revue comprise (par un agent qui n'a pas composé) ; l'humain écoute au merge |
 | `merge-review-lite-helium` | avis seul avant merge (`prepare`/`verdict` sur Haiku `hermes-claude` `low`) : revue sur Helium pour code, art, map et audio |
 | `merge-conflict` | résolution de conflit PR en worktree temporaire (Sonnet `low`) |
