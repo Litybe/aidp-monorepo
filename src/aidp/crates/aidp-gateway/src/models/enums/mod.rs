@@ -34,6 +34,8 @@ pub use pr_reference::PrReference;
 pub mod settings_section;
 pub use force_target::ForceTarget;
 pub use settings_section::SettingsSection;
+pub mod agent_kind;
+pub mod agent_mcp_state;
 pub mod hermes_cron_error;
 pub mod model_update_decision;
 pub mod model_update_error;

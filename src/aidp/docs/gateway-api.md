@@ -1075,6 +1075,26 @@ Read-only list of the Hermes scheduled jobs, read from `%LOCALAPPDATA%/hermes/cr
 
 Body `{ "enabled": bool }`. Runs `hermes cron resume <id>` (`true`) or `hermes cron pause <id>` (`false`) without a shell, 15 s timeout; the binary is `AIDP_HERMES_BIN` (absolute path) else `hermes` from `PATH`. Reply: the job reread from the store (same shape as the list). `400` invalid id (only `[A-Za-z0-9_.-]`, at most 128, never starting with `-`) or `enabled` not a boolean; `404` unknown job; `502` the command failed (stderr as message); `503` no `hermes` binary; `504` timeout.
 
+### `GET /api/agent-tools?cwd=<dir>`
+
+MCP servers, skills and slash commands of the coding agents of the host, read from their files: nothing is started. `400` without `cwd`. A missing or unreadable source is left out.
+
+```json
+{
+  "mcpServers": [{ "name": "…", "transport": "stdio" | "http", "target": "…",
+                   "agents": [{ "agent": "claude" | "hermes" | "agy", "state": "active" | "toFix", "reason"?: "…" }],
+                   "tools"?: ["…"] }],
+  "skills":   [{ "name": "…", "description"?: "…", "agents": ["claude" | "hermes" | "agy"] }],
+  "commands": [{ "name": "…", "description"?: "…" }]
+}
+```
+
+- Servers, merged by name: Claude (`~/.claude.json` `projects[<cwd>].mcpServers`, then `.mcp.json` of `cwd` or a parent, then user `mcpServers`), Hermes (`%LOCALAPPDATA%/hermes/config.yaml` `mcp_servers`), Antigravity (`~/.gemini/config/mcp_config.json`), and the daemon MCP registry (`agents: []` when nothing else declares it). `target` and `transport` come from the first of these. Disabled entries are not listed for their agent.
+- `toFix`: a `${NAME}` (without default) absent from the daemon environment (also Claude settings `env`, Hermes `.env` names), or a `.mcp.json` server not approved, or refused, in Claude.
+- `tools`: from `%LOCALAPPDATA%/hermes/cache/mcp_schema_cache.json`; absent means unknown.
+- Skills: Claude (`.claude/skills` of `cwd`, parents and home), Hermes (`hermes/skills` and `skills.external_dirs`, minus `skills.disabled`), Antigravity (`~/.gemini/config/skills`, `~/.gemini/skills`). Commands: `.claude/commands` of `cwd` and home.
+- No `env` or `headers` value is returned. A stdio `target` is the program file name, then the script or package it runs; every other argument is left out. An HTTP `target` is the scheme, host and port, then the path only when it is made of usual endpoint segments (`mcp`, `sse`, `api`, `v1`, `v2`). `…` stands for what is kept in the daemon.
+
 ### `GET /api/sessions/:id/changes — Lot 2a`
 
 Git/GitHub state for the session's `cwd` (`changes.rs`). `404` on an unknown id.

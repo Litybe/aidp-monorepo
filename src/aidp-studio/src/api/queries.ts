@@ -22,6 +22,7 @@ export const queryKeys = {
   providerQuotas: ['usage', 'provider-quotas'] as const,
   prs: ['prs'] as const,
   automations: ['automations'] as const,
+  agentTools: (cwd: string) => ['agent-tools', cwd] as const,
   runs: ['runs'] as const,
   worktrees: ['worktrees'] as const,
   presets: ['presets'] as const,

@@ -2,6 +2,7 @@
 
 pub use aidp_gateway_flows::models::constants::*;
 
+pub mod agent_tools;
 pub mod automation_command;
 pub mod automation_runs;
 pub mod catalog;

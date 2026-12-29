@@ -92,6 +92,22 @@ fn merges_events_and_disk_deduplicated_and_sorted() {
 }
 
 #[test]
+fn a_user_config_larger_than_a_skill_file_still_lists_its_servers() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let filler = "x".repeat(MAX_FILE_BYTES as usize);
+    let user_json = format!(r#"{{"history":"{filler}","mcpServers":{{"large":{{}}}}}}"#);
+    write(home.path(), CLAUDE_JSON_FILE, &user_json);
+    let sources = SlashCommandSources {
+        cwd: cwd.path(),
+        home: Some(home.path()),
+        local_app_data: None,
+        registered_servers: Vec::new(),
+    };
+    find(&collect(&[], &sources), SlashCommandKind::Mcp, "large");
+}
+
+#[test]
 fn missing_directories_yield_only_events() {
     let cwd = tempfile::tempdir().unwrap();
     let sources = SlashCommandSources {

@@ -12,8 +12,6 @@ const ELEMENTS = [
 ]
 const routes = {
   'GET /sessions/s1/elements': { body: ELEMENTS },
-  'GET /automations': { body: [{ id: 'a1', name: 'nightly', enabled: true }, { id: 'a2', name: 'weekly', enabled: false }] },
-  'GET /hermes/cron': { body: [{ id: 'c1', name: 'watchdog', schedule: 'every 20m', enabled: true, state: 'scheduled' }] },
 }
 const show = (props: Partial<Parameters<typeof SessionSidePanel>[0]> = {}) => renderPage(() => <SessionSidePanel {...base} tab="details" onTab={() => {}} {...props} />)
 
@@ -39,15 +37,26 @@ describe('SessionSidePanel tabs', () => {
 })
 
 describe('SessionSidePanel overview', () => {
-  it('toggles an automation, and lists the Hermes cron jobs with their own switch', async () => {
-    const calls = mockApi({ ...routes, 'PUT /automations/a1': { body: {} } })
-    show()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Désactiver nightly' }))
-    await waitFor(() => expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ enabled: false }))
-    expect(screen.getByRole('switch', { name: 'Activer weekly' })).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getByText('watchdog')).toBeInTheDocument()
-    expect(screen.getAllByRole('switch')).toHaveLength(3)
-    expect(screen.getByText('Hermes · actif')).toBeInTheDocument()
+  it('lists the MCP servers of the session agent, without any automation', async () => {
+    mockApi({
+      ...routes,
+      'GET /agent-tools?cwd=W%3A%2Fp': {
+        body: {
+          mcpServers: [
+            { name: 'sprites', transport: 'stdio', target: 't', agents: [{ agent: 'hermes', state: 'active' }], tools: ['draw', 'export'] },
+            { name: 'control', transport: 'stdio', target: 't', agents: [{ agent: 'claude', state: 'active' }] },
+          ],
+          skills: [],
+          commands: [],
+        },
+      },
+    })
+    show({ cwd: 'W:/p', session: { id: 's1', status: 'running', provider: 'hermes-claude' }, stream: { model: null, skills: [], agents: 0 } })
+    expect(await screen.findByText('sprites')).toBeInTheDocument()
+    expect(screen.getByText('2 outils')).toBeInTheDocument()
+    expect(screen.queryByText('control')).toBeNull()
+    expect(screen.queryByText('Automations')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Tout voir →' }).getAttribute('href')).toContain('agent=hermes')
   })
 
   it('filters the elements Tout / Fichiers / Web', async () => {

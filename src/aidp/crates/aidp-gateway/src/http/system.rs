@@ -218,6 +218,33 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         }
 
+        (Method::Get, [crate::models::constants::agent_tools::AGENT_TOOLS_SEGMENT]) => {
+            match qs(crate::models::constants::agent_tools::CWD_QUERY) {
+                None => err(
+                    STATUS_BAD_REQUEST,
+                    crate::models::constants::slash_commands::CWD_REQUIRED,
+                ),
+                Some(cwd) => {
+                    let registered_servers =
+                        crate::sync::lock(&app.sessions.mcp_configurations().configurations)
+                            .values()
+                            .flat_map(|configuration| configuration.servers.clone())
+                            .collect();
+                    let home = aidp_util::paths::home_dir();
+                    let local = crate::slash_commands::local_app_data();
+                    let tools =
+                        crate::agent_tools::collect(&crate::agent_tools::AgentToolsSources {
+                            cwd: std::path::Path::new(&cwd),
+                            boundary: None,
+                            home: home.as_deref(),
+                            local_app_data: local.as_deref(),
+                            registered_servers,
+                            variable_defined: &|name| std::env::var_os(name).is_some(),
+                        });
+                    Reply::Json(STATUS_OK, serde_json::to_value(tools)?)
+                }
+            }
+        }
         (Method::Get, ["hermes", "cron"]) => Reply::Json(
             STATUS_OK,
             serde_json::to_value(crate::hermes_cron::list_jobs())?,

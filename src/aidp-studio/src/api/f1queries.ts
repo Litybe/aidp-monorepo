@@ -5,6 +5,8 @@ import { useCallback, useMemo } from 'react'
 import { ApiError, apiGet, isMissing, retryOptional } from './http'
 import { authFetch } from './auth'
 import { apiBase } from './base'
+import type { AgentTools } from './generated/AgentTools'
+import type { Automation } from './generated/Automation'
 import type { HermesCronJob } from './generated/HermesCronJob'
 import type { SessionElement } from './generated/SessionElement'
 import type { LaunchDefaults } from './generated/LaunchDefaults'
@@ -522,18 +524,11 @@ export function useSessionFileText(id: string, path: string, enabled: boolean) {
   })
 }
 
-export interface AutomationItem {
-  id: string
-  name: string
-  enabled: boolean
-  nextRunAt?: string | null
-}
-
 /** The daemon automations (`GET /automations`); an SSE `automation.*` event refreshes them. */
 export function useAutomations() {
   return useQuery({
     queryKey: queryKeys.automations,
-    queryFn: ({ signal }) => apiGet<AutomationItem[]>('/automations', signal),
+    queryFn: ({ signal }) => apiGet<Automation[]>('/automations', signal),
     ...NO_RETRY,
   })
 }
@@ -545,6 +540,34 @@ export function useHermesCron() {
   return useQuery({
     queryKey: HERMES_CRON_KEY,
     queryFn: ({ signal }) => apiGet<HermesCronJob[]>('/hermes/cron', signal),
+    ...NO_RETRY,
+  })
+}
+
+/** MCP servers, skills and commands the agents of this machine read from `cwd` (`GET /agent-tools`). */
+export function useAgentTools(cwd: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.agentTools(cwd ?? ''),
+    queryFn: ({ signal }) => apiGet<AgentTools>(`/agent-tools?cwd=${encodeURIComponent(cwd ?? '')}`, signal),
+    enabled: Boolean(cwd),
+    ...NO_RETRY,
+  })
+}
+
+/** A passage of an automation (`GET /automations/:id/runs`), the fields shown; the daemon generates no type for it. */
+export interface AutomationRunLine {
+  id: string
+  startedAt: string
+  status: string
+  error?: string
+  note?: string
+}
+
+/** Under the automations key: an `automation.*` event refreshes it too. */
+export function useAutomationRuns(id: string) {
+  return useQuery({
+    queryKey: [...queryKeys.automations, id, 'runs'] as const,
+    queryFn: ({ signal }) => apiGet<AutomationRunLine[]>(`/automations/${encodeURIComponent(id)}/runs`, signal),
     ...NO_RETRY,
   })
 }
