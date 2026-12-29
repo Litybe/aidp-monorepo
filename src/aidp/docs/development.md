@@ -203,8 +203,14 @@ What makes it fast, and what must stay true:
 | Level | What it is | Where |
 |---|---|---|
 | Unit | One unit of code, inputs given by the test, no real I/O outside its own temp workspace | `tests/unit/<file>_tests.rs`, run by `cargo nextest run` |
-| Integration | A whole path with every external input mocked: the frozen skill of `fixtures/skill`, a temp vault, `fixtures/mocks`, scripted processes | each crate's `tests/*.rs` and every test named `it_<name>`, run by `cargo nextest run -P integration` |
+| Integration | A whole path with every external input mocked: the frozen skill of `fixtures/skill`, a temp vault, `fixtures/mocks`, in-code fakes | each crate's `tests/*.rs` and every test named `it_<name>`, run by `cargo nextest run -P integration` |
 | End to end | The same paths with no mock: the installed binary, the real skill, real tools | `D:\AIDP\src\aidp-e2e` |
+
+No cargo test starts an external program, real or fake (`git`, `gh`, `claude`, `node`, Unity): it is slow and not
+deterministic. The mock is written in Rust in the test, behind the port (`Git`, `ProcessRunner`...). There is no
+exception and no separate test of the real tool: that is checked by running the application. A test with no other
+purpose is deleted; tests that still start a program are to be migrated. Fix a flaky test at its cause, never by
+lengthening a delay.
 
 `AIDP_TEST_LAN=1` lets `crates/aidp-gateway/tests/access_guard.rs` bind the daemon to the machine's LAN IP. Off by default: each new test binary would otherwise trigger a Windows firewall prompt. Without it those tests skip with a message.
 

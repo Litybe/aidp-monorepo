@@ -120,7 +120,7 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
       "runner": "claude",
       "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
       "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREE_LLM_KEY" },
-      "models": { "opus": "auto:smart", "sonnet": "auto:coding", "haiku": "auto:fast" }
+      "models": { "opus": "auto:smart", "sonnet": "auto:smart", "haiku": "auto:smart" }
     }
   }
 }
@@ -174,10 +174,19 @@ sits in `$FREE_LLM_HOME/config.json` (default `~/.free-llm`). Export it in the d
       "runner": "claude",
       "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
       "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREE_LLM_KEY" },
-      "models": { "fable": "auto:smart", "opus": "auto:smart", "sonnet": "auto:coding", "haiku": "auto:fast" }
+      "models": { "fable": "auto:smart", "opus": "auto:smart", "sonnet": "auto:smart", "haiku": "auto:smart" }
     }
   }
 }
+```
+
+To run Claude Code by hand against a local router, set the variables in a dedicated PowerShell window; they apply
+to that window only. The key goes in `ANTHROPIC_AUTH_TOKEN`, not in `ANTHROPIC_API_KEY`. For FreeLLMAPI:
+
+```powershell
+$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:31415"
+$env:ANTHROPIC_AUTH_TOKEN = "<key copied from FreeLLMAPI>"
+claude
 ```
 
 Never run `free-llm setup claude`: it rewrites the Claude Code login settings, and `claude` would stop
@@ -780,7 +789,7 @@ rules keep choosing a vendor per stage:
     "hermes-agy": { "runner": "hermes", "args": ["--provider", "antigravity"],
       "models": { "low": "claude-sonnet-5-5-medium", "medium": "gemini-helium-medium", "high": "gemini-4-neon-high", "fabulous": "gemini-4-carbon-high" } },
     "hermes-free": { "runner": "hermes", "args": ["--provider", "freellm"],
-      "models": { "low": "auto:fast", "medium": "auto:smart", "high": "auto:smart", "fabulous": "auto:smart" } }
+      "models": { "low": "auto:smart", "medium": "auto:smart", "high": "auto:smart", "fabulous": "auto:smart" } }
   },
   "routing": { "default": ["hermes-agy", "hermes-free", "hermes-claude", "gemini", "free", "claude"] }
 }

@@ -24,6 +24,8 @@ Monorepo-level rules only. Each sub-project has its own AGENTS.md, loaded when y
   sources directly when it finds nothing, or to check the exact current code.
 - `src/aidp` is about 100k lines of Rust: navigate it with the `graphify` skill before any broad search.
 - Search with `rg` or the Grep tool, never `grep -r`: it walks `target/`.
+- Workflows, failed flow, operating the daemon: `docs/workflows.md`, `docs/flow-recovery.md`,
+  `docs/operations.md`.
 
 ## Skills
 
@@ -34,7 +36,7 @@ Monorepo-level rules only. Each sub-project has its own AGENTS.md, loaded when y
 
 ## Git
 
-- Work on a branch in a worktree (`D:\AIDP\.worktrees\<name>` for sessions, `W:/wt/aidp/...` for
+- Work on a branch in a worktree (`W:\aidp-monorepo\.aidp\worktrees\<name>` for sessions, `W:/wt/aidp/...` for
   flows); never commit to `main` directly, never edit `D:\AIDP` directly for code or templates.
 - The daemon reads `D:\AIDP\skill` after a merge plus `git pull --ff-only` there.
 - On this Windows host, prefix `gh` with `PATH="/d/Program Files/Git/cmd:$PATH"` (otherwise
