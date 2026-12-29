@@ -6,8 +6,8 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 
-const MIN_TEMPLATES: usize = 39;
-const REQUIRED_TEMPLATES: &[&str] = &["dev", "study", "audit", "dev-composed", "dev-exemple", "dev-aidp"];
+const MIN_TEMPLATES: usize = 16;
+const REQUIRED_TEMPLATES: &[&str] = &["unity-implement-goal", "art-produce-goal", "map-produce-goal", "flow-doctor"];
 const MAX_WORKERS: usize = 4;
 const SCRIPT_MARKER: &str = "export const meta";
 const NODE: &str = "node";

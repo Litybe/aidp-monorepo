@@ -24,12 +24,12 @@ Moved from `SKILL.md` step 6 and the sections on plan-driven and composite stage
         `args.approved_gates` if a gate was approved earlier in this run). The cached prefix replays
         instantly; only the newly-compiled tasks and tail actually run. Then repeat from step 6.
    - **`{ status: "awaiting_composite", at: "<stage>", composite: "<name>" }`** — the run reached the
-     entry of a composite (`type: pipeline`) stage, e.g. `review` in `dev-aidp`, and stopping here was
+     entry of a composite (`type: pipeline`) stage, e.g. `review` in `dev-aidp` (archived), and stopping here was
      actually necessary: crossing it without stopping would have pushed the current Workflow pass over
      `settings.max_stages_per_pass` (LOC-48, default 10 — see "Composite stages" below). A composite
      small enough to fit under the budget alongside what the pass already accumulated is instead merged
      straight into the surrounding pass and never produces this status at all — so how many separate
-     `Workflow` invocations a pipeline like `dev-aidp` needs depends on the budget, not on how many
+     `Workflow` invocations a pipeline like `dev-aidp` (archived) needs depends on the budget, not on how many
      `type: pipeline` stages it declares. Unlike `awaiting_plan`, there is nothing to wait for — the
      composite's stages are already fully known — so this is purely a deliberate size/organisation
      boundary. This is a normal, expected stop — not an error, and **never** a gate: no human is
@@ -43,7 +43,7 @@ Moved from `SKILL.md` step 6 and the sections on plan-driven and composite stage
         `args.approved_gates` if a gate was approved earlier in this run). Then repeat from step 6.
 ## Plan-driven stages — how the plan decides the parallelism
 
-In the `dev-aidp` and `dev-studio` templates the planner does not write prose for a human to interpret:
+In the `dev-aidp` (archived) and `dev-studio` (archived) templates the planner does not write prose for a human to interpret:
 it writes **`plan.json`** (`schema/plan.schema.json`), *one object per task to realize*, each carrying its
 own `prompt`/`instructions`, its `needs` (real data dependencies) and its `files` (the task's write set).
 The `implement` stage then declares `plan_tasks: { from: "{{ stages.plan.outputs.plan }}", max: N }` and
@@ -63,8 +63,8 @@ extra `emit` + resume round-trip (the `awaiting_plan` branch above). Nothing els
 
 ## Composite stages — one Workflow pass per `type: pipeline`, *unless it fits the budget* (LOC-48)
 
-A stage declared `type: pipeline, uses: <other pipeline>` (e.g. `dev-aidp`'s `review`, which reuses
-`templates/review.yaml`) is inlined by `aidp` at `run init` — by the time a script is compiled, its
+A stage declared `type: pipeline, uses: <other pipeline>` (e.g. `dev-aidp` (archived)'s `review`, which reuses
+`templates/legacy/review.yaml`) is inlined by `aidp` at `run init` — by the time a script is compiled, its
 axes/synthesis stages already exist as plain, namespaced stages (`review__review_correctness`, …).
 
 Whether composition folds a composite into whichever pass happens to be compiling depends on
@@ -74,7 +74,7 @@ crossing it *without* stopping would push the current pass's accumulated stage c
 exactly like `plan_tasks:` already does unconditionally for `plan`→`implement` (see the
 `awaiting_composite` branch above, which is unaffected by this budget). A composite that fits under the
 budget alongside what the pass already holds is merged straight through instead: it never produces
-`awaiting_composite`, and the driver never learns it was even a `type: pipeline` stage. For `dev-aidp`
+`awaiting_composite`, and the driver never learns it was even a `type: pipeline` stage. For `dev-aidp` (archived)
 this means small composites like `knowledge` (1 stage) and `knowledge_sync` (2 stages) merge into the
 neighbouring pass, while `implement` (a `plan_tasks:` stage, unconditional boundary) still stops on its
 own, and `review` (5 stages) still gets its own pass if the accumulated total at that point would

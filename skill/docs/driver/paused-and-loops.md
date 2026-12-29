@@ -8,14 +8,14 @@ Moved from `SKILL.md` step 6, `paused` branch. The first part of the branch (rec
      that the code has problems. `at: "<loop name>"` means the correction loop **exhausted its
      iterations** with blocking findings still open; the envelope is that reviewer's. A loop body must
      end with a stage re-declaring the output its `when:` reads (for convergence detection), which
-     `templates/dev-aidp.yaml` does like `dev-studio`; a reviewer stage feeding
+     `templates/legacy/dev-aidp.yaml` does like `dev-studio` (archived); a reviewer stage feeding
      a correction loop no longer hard-pauses on a skipped control alone.
      
      **Authoring `type: loop` templates:** A correction loop's body MUST end with a stage that 
      re-declares the output its `when:` clause reads — conventionally `rereview` with `agent: reviewer` 
      and `outputs: [findings.json, summary.md]`. Without it, the loop cannot converge: the condition 
-     never changes and the review stage is not linked back for the emitter to track. `dev-aidp` and
-     `dev-studio` follow this pattern; see docs/agents-reference.md 
+     never changes and the review stage is not linked back for the emitter to track. `dev-aidp` (archived) and
+     `dev-studio` (archived) follow this pattern; see docs/agents-reference.md 
      for the full field-level contract.
      
      **Nor does a single plan task** — a task deferring shared-file work to `follow_ups`, or flagging a
@@ -26,8 +26,8 @@ Moved from `SKILL.md` step 6, `paused` branch. The first part of the branch (rec
      **Nor does a skills downgrade.** An executor that did not load its declared skills keeps its reply,
      capped at `needs_review` with `signals.skills_not_loaded`; the run continues, reconcile records the
      list per stage and `aidp run summary` prints it as a warning. Read-only roles still fail after one retry.
-     **Nor does a stage a correction loop repairs.** Examples: `implement` in `dev-aidp` (the stage
-     the review axes read), `verify` in `dev-studio`, and the in-loop `refix`. When such a stage replies
+     **Nor does a stage a correction loop repairs.** Examples: `implement` in `dev-aidp` (archived) (the stage
+     the review axes read), `verify` in `dev-studio` (archived), and the in-loop `refix`. When such a stage replies
      `needs_review` (red tests it could not fix, even ones that also fail on the default branch), the run
      continues. The review receives the report and files it as a blocking finding, and the first
      correction loop iteration fixes it. The emitted `__REVIEWED` set lists these stages. If the loop

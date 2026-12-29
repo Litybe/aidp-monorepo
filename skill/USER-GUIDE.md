@@ -54,13 +54,13 @@ démarrer le Workflow, et vous relayer les questions.
 
 | Terme | Définition |
 |---|---|
-| **Template** | Un fichier YAML dans `templates/` qui décrit une pipeline : ses inputs, ses stages, ses gates. Ex. `unity-implement-lite-sonnet`, `art-produce-lite-helium`, `dev-aidp`. |
+| **Template** | Un fichier YAML dans `templates/` qui décrit une pipeline : ses inputs, ses stages, ses gates. Ex. `unity-implement-goal`, `art-produce-goal`. |
 | **Run** | Une exécution d'un template sur une cible donnée. Identifiée par un `run_id` (`YYYYMMDD-HHMMSS-xxxx`). Ses artefacts vivent dans le vault Obsidian, sous `<vault>/Pipelines/<repo>/<feature>/<run_id>/` — tous les runs d'une même feature sont regroupés sous `<feature>`. |
 | **Vault** | Le vault Obsidian où atterrit **tout** ce que les pipelines produisent (`D:/AIDP/Vault` dans le profil gamedev). Voir §9. |
 | **Stage** | Une étape de la pipeline, exécutée par un sous-agent. Produit des artefacts déclarés (ex. `plan.md`, `findings.json`). |
 | **Sous-agent** | Un des 4 agents génériques (analyzer / planner / executor / reviewer), spécialisé par la liste de `skills` qu'il charge. C'est lui qui fait le vrai travail. |
 | **Gate** | Point de validation humaine. Le run se met en pause et Claude vous demande d'approuver ou d'abandonner avant de continuer. |
-| **Track** | Niveau de profondeur de `dev-aidp` / `dev-studio` : `quick` (pas d'étude), `standard` (défaut), `deep` (+ revue quatre axes et boucle de correction). |
+| **Track** | Niveau de profondeur de `dev-aidp` / `dev-studio` (archivés) : `quick` (pas d'étude), `standard` (défaut), `deep` (+ revue quatre axes et boucle de correction). |
 | **Scope** | Périmètre d'écriture autorisé pour un executor (ex. `production` = code applicatif seulement, `tests` = tests seulement). |
 | **Workflow** | L'outil natif de Claude Code qui exécute le script JS émis par `aidp`. Gère la parallélisation, la validation par schéma, les tokens et la reprise. |
 | **Knowledge graph (Graphify)** | Graphe de connaissance du workspace construit au `run init`. Les stages d'analyse interrogent le graphe au lieu de faire du Grep/Read massif. Non bloquant : sans le CLI `graphify`, la pipeline fonctionne quand même (les stages se rabattent sur Grep/Read). |
@@ -109,12 +109,11 @@ attendu (pas de CI dans ce profil).
 La commande principale est **`/run-pipeline-v7 [template] [cible]`** :
 
 ```
-/run-pipeline-v7 unity-implement-lite-sonnet 42   # implémentation code Unity sur l'issue 42
-/run-pipeline-v7 knowledge-init .                  # amorcer la base de connaissance du projet
-/run-pipeline-v7 dev-aidp                          # faire évoluer aidp (depuis D:\AIDP\src\aidp)
+/run-pipeline-v7 unity-implement-goal 42   # implémentation code Unity sur l'issue 42
+/run-pipeline-v7 map-produce-goal 42       # création de salles LDtk sur l'issue 42
 ```
 
-Les phrases naturelles fonctionnent aussi : *« lance la pipeline v7 unity-implement-lite-sonnet sur l'issue 42 »*.
+Les phrases naturelles fonctionnent aussi : *« lance la pipeline v7 unity-implement-goal sur l'issue 42 »*.
 
 Si vous omettez le template ou la cible, Claude vous les demandera (il ne les devine **jamais**).
 Il vous demandera aussi la valeur des inputs à choix multiples (ex. le `track`), avec le défaut
@@ -136,12 +135,12 @@ Voici ce qui se passe, étape par étape, du point de vue utilisateur :
 5. **Exécution** — le Workflow tourne en arrière-plan. Vous voyez la progression par stage ;
    les stages indépendants tournent en parallèle. Chaque sous-agent rend une réponse structurée
    validée par schéma.
-6. **Plan exécutable** (pipelines `dev-aidp` / `dev-studio`) — quand le planner a écrit son
+6. **Plan exécutable** (pipelines `dev-aidp` / `dev-studio`, archivées) — quand le planner a écrit son
    `plan.json` (un objet par tâche), le run s'arrête une fois sur `awaiting_plan` : `aidp` relit le
    plan, **génère la fin du workflow** en parallélisant les tâches, puis le run reprend
    automatiquement. Vous ne validez rien à ce moment-là (ce n'est pas un gate) ; Claude peut vous
    montrer l'ordonnancement retenu (`aidp workflow plan-status`).
-7. **Gates** — quand un stage gated se termine (ex. `write_knowledge` dans `knowledge-init`), le run
+7. **Gates** — quand un stage gated se termine (ex. `write_knowledge` dans `knowledge-init`, archivé), le run
    se met en pause et Claude vous demande : *« Approuver le stage `write_knowledge` ? »* → **approve** continue,
    **abort** arrête proprement avec un résumé.
 8. **Blocages** — si un sous-agent est bloqué (info manquante, prérequis absent), le run se met en
@@ -164,36 +163,31 @@ Les anciens templates et flows archivés vivent dans `templates/legacy/` et `tem
 
 | id | Cible / inputs clés | À utiliser pour | Gates |
 |---|---|---|---|
-| `unity-implement-lite-sonnet` | `issue?` + `prompt?` + `track?` (`standard` / `bug`) + `base_branch?` + `feature?` | Route code/bug (`game-full-lite-sonnet`, `game-bug-code-lite-sonnet`), Sonnet (`hermes-claude` `medium`), sans playtest : prepare → plan → implement + tests EditMode + compile gate → PR draft. | — |
-| `unity-review-fix-lite-helium` / `-sonnet` | `issue?` + `pr?` + `fix_from?` (`review` / `test`) + `base_branch?` + `feature?` | Revue + correction des points bloquants en un stage (`clean` \| `fixed` \| `blocked`) : Gemini 4 Helium (`hermes-agy` `medium`) en dev/bug, Sonnet en boucle test. | — |
-| `unity-test-lite-sonnet` | `issue?` + `pr?` + `feature?` | Route test code (`game-test-code-lite-sonnet`), Sonnet : compile gate, EditMode + PlayMode, scénarios PlaytestDriver, `passed` / `fixable`. | — |
-| `doc-write-lite-sonnet`, `doc-review-fix-lite-helium` | `issue?` + `prompt?` / `pr?` + `feature?` | Route doc (`game-doc-lite`) : rédaction sur Sonnet, revue+fix des bloquants sur Gemini 4 Helium. | — |
-| `art-produce-lite-helium`, `art-review-fix-lite-sonnet`, `art-headless-lite-helium`, `art-meta` | `issue?` + `pr?` + `base_branch?` + `feature?` | Route art (`game-art-lite`, `game-bug-art-lite`, `game-test-art-lite`) : production et test headless sur Gemini 4 Helium, revue+fix sur Sonnet, `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`). | — |
-| `map-produce-lite-helium`, `map-review-fix-lite-sonnet`, `map-headless-lite-helium` | `issue?` + `pr?` + `base_branch?` + `feature?` | Route map (`game-map-lite`, `game-bug-map-lite`, `game-test-map-lite`) : production LDtk et test headless sur Gemini 4 Helium, revue+fix sur Sonnet. | — |
-| `audio-produce-lite-helium`, `audio-review-fix-lite-sonnet` | `issue?` + `pr?` + `feature?` | Route audio (`game-audio-lite`) : composition locale (`audio/aidp_audio.py`) sur Gemini 4 Helium, revue+fix sur Sonnet ; l'humain écoute au merge. | — |
+| `unity-implement-goal` | `issue?` + `prompt?` + `track?` (`standard` / `bug`) + `base_branch?` + `feature?` | Route code/bug (`game-full-goal`, `game-bug-code-goal`), Sonnet (`hermes-claude` `medium`), un seul stage : code, tests, jeu filmé et revue par un agent qui n'a pas écrit le code → PR draft. | — |
+| `unity-test-and-fix-goal` | `issue?` + `pr?` + `feature?` | Route test code (`game-test-code-goal`), Sonnet : compile gate, EditMode + PlayMode, scénarios PlaytestDriver, `passed` / `fixable`. | — |
+| `doc-write-goal` | `issue?` + `prompt?` / `pr?` + `feature?` | Route doc (`game-doc-goal`) : rédaction sur Sonnet, revue comprise (par un agent qui n'a pas rédigé). | — |
+| `art-produce-goal`, `art-review-fix-goal`, `art-headless-goal`, `art-meta` | `issue?` + `pr?` + `base_branch?` + `feature?` | Route art (`game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`) : production et test headless sur Gemini 4 Helium, fix de test (`art-review-fix-goal`, `fix_from: test`) sur Sonnet, `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`). | — |
+| `map-produce-goal`, `map-review-fix-goal`, `map-headless-goal` | `issue?` + `pr?` + `base_branch?` + `feature?` | Route map (`game-map-goal`, `game-bug-map-goal`, `game-test-map-goal`) : production LDtk et test headless sur Gemini 4 Helium, fix de test (`map-review-fix-goal`, `fix_from: test`) sur Sonnet. | — |
+| `audio-produce-goal` | `issue?` + `pr?` + `feature?` | Route audio (`game-audio-goal`) : composition locale (`audio/aidp_audio.py`) sur Gemini 4 Helium, revue comprise (par un agent qui n'a pas composé) ; l'humain écoute au merge. | — |
 | `merge-review-lite-helium`, `merge-review-lite-sonnet` | `issue?` + `pr?` + `base_branch?` + `feature?` | Avis seul avant merge (`prepare`/`verdict` sur Haiku `hermes-claude` `low`) : Helium pour code, Sonnet pour art/map/audio. | — |
 | `merge-conflict` | `pr` + `base_branch` | Résolution de conflit PR en worktree temporaire (Sonnet `low`). | — |
-| `issue-refine` | `issue` + `repo?` + `feature?` | Affine une issue étiquetée `aidp:triage` (sans critères `CA-n`) : réécrit son corps avec le skill `github-issue-ticket`, le publie avec `gh issue edit`, remplace le label `aidp:triage` par `aidp:ready` et commente. Lancé par le bouton « Affiner » d'aidp-studio. | — |
 | `flow-doctor` | `incident` + `bundle` + `feature?` | Lancé par le daemon seul (docteur de pipelines, jamais à la main) : lit le bundle de preuves d'un flow ou d'un run cassé, écrit `diagnosis.json` (catégorie, cause, preuves, confiance, action proposée parmi la liste blanche) et `report.md`. Le daemon valide l'action, l'exécute au plus une fois et commente l'issue. Aucune écriture GitHub, Unity, jeu ou harness. | — |
-| `dev-aidp` | `prompt` + `feature` + `track` | Développe `aidp` lui-même (workspace Rust, schémas, docs), selon l'`AGENTS.md` du dépôt. La demande est toujours en texte libre. **Plan-driven.** | — |
-| `dev-studio` | `prompt` + `feature` + `workspace?` + `track` | Développe `aidp-studio`, le front du daemon (Vite, React, TypeScript strict, Tailwind, TanStack Query/Router). Le front affiche, le daemon décide. **Plan-driven.** | — |
-| `knowledge-init` | `.` ou un chemin de projet | Amorce la base de connaissance d'un projet depuis zéro (6 balayages en parallèle) — à lancer une fois. | write_knowledge |
 
 > Pour corriger seulement quelques threads choisis, sans pipeline : `aidp gh pr-fix <repo> <n> --threads <ids> [--points <ids>] [--note-file -]` lance une session autonome libre via le daemon. Elle corrige, répond sur chaque thread et pousse sur la branche de la PR.
 
 **Fragments (`kind: fragment`) — jamais lancés seuls.** `review` (les 4 dimensions de rubrique en
-parallèle, puis la synthèse), `knowledge-read` et `knowledge-update` (lecture puis mise à jour de la
+parallèle, puis la synthèse), `knowledge-read` et `knowledge-update` (archivés ; lecture puis mise à jour de la
 base de connaissance, §9) n'existent que pour être composés via `uses:` dans `dev-aidp` et
-`dev-studio`. Détail : docs/agents-reference.md §12.
+`dev-studio` (archivés). Détail : docs/agents-reference.md §12.
 
-### `dev-aidp` et `dev-studio`
+### `dev-aidp` et `dev-studio` (archivés)
 
 ```
 prepare_branch → knowledge ‖ read_* → discover → study* → plan → implement (plan-driven)
      → [dev-studio : verify] → review** → correction_loop** → pr
 ```
 
-`*` sauté en track `quick` (`dev-aidp` seulement) ; `**` en track `deep` seulement.
+`*` sauté en track `quick` (`dev-aidp` seulement, archivé) ; `**` en track `deep` seulement.
 
 `implement` n'est pas un stage écrit à la main : il est **compilé depuis `plan.json`** (une tâche =
 un sous-agent). Les tâches dont les fichiers sont disjoints tournent en parallèle ; celles qui
@@ -203,7 +197,7 @@ n'ouvre une PR que si le dépôt a un remote.
 
 ### Choisir son track
 
-| Track | Étude (`dev-aidp`) | Revue quatre axes + boucle de correction | Quand |
+| Track | Étude (`dev-aidp`, archivé) | Revue quatre axes + boucle de correction | Quand |
 |---|---|---|---|
 | `quick` | non | non | petit fix bien cadré |
 | `standard` | oui | non | cas nominal (défaut) |
@@ -257,7 +251,7 @@ tokens, jamais 0/N.
 
 ### L'arrêt `awaiting_plan` (ce n'est pas un gate)
 
-Sur une pipeline plan-driven (`dev-aidp`, `dev-studio`), le run s'arrête une fois juste après le
+Sur une pipeline plan-driven (`dev-aidp`, `dev-studio`, archivées), le run s'arrête une fois juste après le
 planner : la suite du workflow **n'existe pas encore**, puisqu'elle est générée depuis `plan.json`.
 Claude relance simplement `aidp workflow emit` — qui valide le graphe de tâches, insère les
 dépendances nécessaires pour éviter deux écritures concurrentes du même fichier — puis reprend le
@@ -332,7 +326,7 @@ propriétés — au lieu de fichiers enfouis dans l'arbre de build.
             └── dash.md
 ```
 
-**Amorcer un projet** (à faire une fois, avant tout le reste) :
+**Amorcer un projet** (template `knowledge-init` archivé : le remettre de `templates/legacy/` dans `templates/`, avec `knowledge-read`, avant de le lancer) :
 
 ```bash
 aidp run init --pipeline knowledge-init --inputs '{"service_path":"."}'
@@ -365,9 +359,9 @@ Un stage choisit sa couche : `knowledge: service`, `knowledge: feature`, ou `kno
 deux). Le `stage_dir` d'un stage `feature` **est** `Features/`, donc `scope: stage_dir_only` l'empêche
 de réécrire les notes transverses.
 
-### La boucle, câblée dans `dev-aidp` et `dev-studio`
+### La boucle, câblée dans `dev-aidp` et `dev-studio` (archivées)
 
-1. **Lecture** — `knowledge-read` est le premier stage de la discovery. Il commence par la **note de la
+1. **Lecture** — `knowledge-read` (archivé) est le premier stage de la discovery. Il commence par la **note de la
    feature concernée**, complète avec les notes transverses, résume tout en `knowledge_context.md`, et
    termine par la liste de ce que le socle **ne dit pas** : c'est exactement ce que les lectures du
    code doivent aller chercher.
@@ -375,7 +369,7 @@ de réécrire les notes transverses.
    prompt : la liste des notes transverses, la liste des notes de feature **avec leurs noms et leurs
    alias**, et le nom de la note de feature qui correspond à ce run. Consigne : lire ça avant d'ouvrir
    le code.
-3. **Mise à jour** — `knowledge-update` est le dernier stage de la discovery, et c'est **deux** stages :
+3. **Mise à jour** — `knowledge-update` (archivé) est le dernier stage de la discovery, et c'est **deux** stages :
    `knowledge_update` (`knowledge: service`) reverse dans les notes transverses ce que le run a appris
    **du service**, puis `knowledge_feature_update` (`knowledge: feature`) crée ou met à jour la note de
    la feature sur laquelle le run a réellement travaillé. Les deux ne touchent à rien si le run n'a
@@ -700,7 +694,7 @@ Le système applique une défense en profondeur :
 
 ### Livraison par flow
 
-Les flows `game-*-lite*` (voir `templates/flows/README.md`) enchaînent worktree, branche, implémentation/production, revue+fix, test et merge : `POST /api/tickets/:key/flow` avec par exemple `{"flow": "game-full-lite-sonnet"}`. Nommez toujours le flow : celui que le daemon démarre quand la requête n'en nomme aucun (`ticket-delivery`, aussi utilisé par `dispatcher.launch: flow`) n'est plus dans ce skill. Détail dans `docs/flows.md` du dépôt aidp.
+Les flows `-goal` (voir `templates/flows/README.md`) enchaînent worktree, branche, implémentation/production, revue, test et merge : `POST /api/tickets/:key/flow` avec par exemple `{"flow": "game-full-goal"}`. Nommez toujours le flow : celui que le daemon démarre quand la requête n'en nomme aucun (`ticket-delivery`, aussi utilisé par `dispatcher.launch: flow`) n'est plus dans ce skill. Détail dans `docs/flows.md` du dépôt aidp.
 
 ---
 
@@ -811,7 +805,7 @@ Toutes optionnelles ; un template qui n'en déclare aucune garde exactement le c
 
 - **Parallélisme** : deux stages sans `needs` entre eux (mais avec le même amont) fusionnent en un
   bloc `parallel()`. Pattern recommandé : fan-out de lecteurs indépendants + un stage de synthèse
-  en aval qui garde le nom canonique (voir `dev-aidp.yaml` : `knowledge` ‖ `read_rust` → `discover`).
+  en aval qui garde le nom canonique (voir `legacy/dev-aidp.yaml`, archivé : `knowledge` ‖ `read_rust` → `discover`).
 - **Fan-out intra-stage (`fan_out:`)** : un stage seul peut lancer N sous-agents en parallèle, puis
   un sous-agent de merge qui produit l'enveloppe canonique du stage. Deux sources de shards :
   `items:` (liste statique, ex. catégories de tests) ou `from: "{{ stages.<s>.signals.<prop> }}"`
@@ -819,7 +813,7 @@ Toutes optionnelles ; un template qui n'en déclare aucune garde exactement le c
   signal comme lots de travail **disjoints en fichiers**). Les shards partagent le working tree :
   chaque shard ne touche que ses fichiers et défère les fichiers partagés (DI, asmdef, manifestes)
   au merge via `follow_ups`. Source vide → dégradation en 1 seul sous-agent. Utilisé par
-  `knowledge-init` sur `write_features` (dynamique).
+  `knowledge-init` (archivé) sur `write_features` (dynamique).
 - **Expressions** : `when:` et `gate:` acceptent `in`, `==`, `not` / `and` / `or`,
   `>` `<` `>=` `<=`, `default()` sur `inputs` / `stages` / `settings`.
 - **`when` ≠ `gate`** : `when` décide si le stage s'exécute (conditionnel) ; `gate` met le run en
@@ -889,4 +883,4 @@ pipelines), `schema/` (les schémas JSON), `agents/` (les 4 sous-agents).*
 
 ## Bugs automatiques après un test en échec
 
-Quand un test de jeu (`game-test-code-lite-sonnet`, `game-test-art-lite`, `game-test-map-lite`) échoue, aidp ouvre lui-même une issue `fix(GH-n): ...` (label `bug`, sous-issue du ticket) et le ticket attend sa correction en phase `to-test`. Le bug est corrigé sur `fix/GH-<bug>` depuis `feat/GH-<n>` et fusionné automatiquement dans `feat/GH-<n>` si la revue valide ; sinon il reste `blocked`. Le ticket repasse en test à la fermeture du bug. Maximum 3 bugs par ticket, puis `blocked`. La PR vers `main` reste à fusionner par vous.
+Quand un test de jeu (`game-test-code-goal`, `game-test-art-goal`, `game-test-map-goal`) échoue, aidp ouvre lui-même une issue `fix(GH-n): ...` (label `bug`, sous-issue du ticket) et le ticket attend sa correction en phase `to-test`. Le bug est corrigé sur `fix/GH-<bug>` depuis `feat/GH-<n>` et fusionné automatiquement dans `feat/GH-<n>` si la revue valide ; sinon il reste `blocked`. Le ticket repasse en test à la fermeture du bug. Maximum 3 bugs par ticket, puis `blocked`. La PR vers `main` reste à fusionner par vous.

@@ -103,7 +103,7 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
 ## 2. Formatting (`rustfmt.toml`)
 
 `rustfmt.toml` exists and must not be deleted or "simplified away" — without it the `cargo
-fmt --all -- --check` step of the local gate (§3) and of the `dev-aidp` template fails permanently
+fmt --all -- --check` step of the local gate (§3) and of the archived `dev-aidp` template fails permanently
 on style drift that has nothing to do with the change under review, defeating the gate's purpose
 (a real regression becomes invisible in a wall of expected failures). It pins `edition = "2021"`
 to match the workspace `Cargo.toml`; measuring the actual line-width distribution across

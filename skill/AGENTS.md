@@ -70,8 +70,8 @@ Follow `SKILL.md`. The rules that must never bend:
 - A behavior change the driver can see needs its doc update in the same change: `SKILL.md`,
   `docs/agents-reference.md`, `USER-GUIDE.md`.
 - No ticket or PR references (`LOC-xx`, `#nn`) in new template text or docs.
-- A change to the stage vocabulary, the schemas or the emitter is an aidp change: launch `dev-aidp`
-  from the aidp repository (reference §13.5).
+- A change to the stage vocabulary, the schemas or the emitter is an aidp change, made in
+  `src/aidp` (reference §13.5).
 
 ## Git and pull requests
 

@@ -13,7 +13,7 @@ Moved from `SKILL.md` ("Where the output goes (v7)" and the memory/RAG bullet of
   game) and `<vault>/Knowledge/<repo>/notes/<domain>/` (one game); `Knowledge/_glossary.md` holds the
   French/English synonyms. Vector search needs the embedding model, else BM25 only (see
   `docs/gamedev-content-pipelines.md`). Recipes `templates/recipes/memory.md` (C10) and
-  `templates/recipes/knowledge.md` (C11). The fragments `knowledge-read` / `knowledge-update` stay: they keep
+  `templates/recipes/knowledge.md` (C11). The fragments `knowledge-read` (archived) / `knowledge-update` (archived) kept
   the per-feature notes of `Knowledge/<repo>/`. Hooks: `aidp memory hook subagent-start` serves agents
   launched outside a pipeline (`hooks/settings.example.json`). If a command fails, the run goes on without
   and says so in its report.
@@ -79,20 +79,20 @@ The gateway daemon resolves the vault with `aidp_core::vault::resolve_global` (`
   note named by that note's `superseded_by`. Every `knowledge: feature` stage gets that decision
   **already computed** in its prompt. A run identified only by a ticket key is reported as `weak`:
   the agent is told to resolve again with the business name rather than assume the feature is new.
-- **Bootstrapping a service**: `knowledge-init` (`/run-pipeline-v7 knowledge-init .`) creates a base
+- **Bootstrapping a service**: `knowledge-init` (archived) (`/run-pipeline-v7 knowledge-init .`) creates a base
   from nothing — 6 parallel read-only scans (structure ‖ events ‖ data ‖ domain ‖ operations ‖
   business features), a gated `write_knowledge` for the transverse notes, `write_features` fanned out
   one sub-agent per feature, then `verify` (audits every claim against the code) → `correct`. Run it
   once per service; re-running it is safe.
-- **The loop that keeps it true afterwards**, wired into `dev-aidp` and `dev-studio`:
-  1. `knowledge-read` (sub-pipeline, `uses: knowledge-read`) runs *first* in discovery and distils the
+- **The loop that keeps it true afterwards**, wired into the archived `dev-aidp` and `dev-studio` (no active template runs it):
+  1. `knowledge-read` (archived) (sub-pipeline, `uses: knowledge-read`) runs *first* in discovery and distils the
      base into the run's `knowledge_context.md` — starting with the **feature note** of the work at
      hand — and ends with an explicit "what the base does NOT answer" list, which is what the code
      reads then go and find.
   2. every research and planning stage also gets the base injected into its prompt: the transverse
      notes as a file list, the feature notes with their names and aliases, and the one feature note
      matching this run named outright — "read this FIRST, investigate only what it does not answer".
-  3. `knowledge-update` (`uses: knowledge-update`) runs *last* in discovery, as **two** stages:
+  3. `knowledge-update` (archived) (`uses: knowledge-update`) runs *last* in discovery, as **two** stages:
      `knowledge_update` (`knowledge: service`) folds service-level findings into the transverse notes,
      then `knowledge_feature_update` (`knowledge: feature`) creates or updates the note of the feature
      the run actually worked on. Both leave the base unchanged when the run uncovered nothing new.
