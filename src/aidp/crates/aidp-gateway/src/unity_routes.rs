@@ -30,19 +30,28 @@ fn failure(code: u16, message: impl ToString) -> (u16, Value) {
 /// The project asked for (id or name), else the only registered one; several registered and none asked is a 400.
 /// Shared with `memory_routes`.
 pub(crate) fn resolve_project(app: &App, requested: Option<&str>) -> Result<Project, (u16, Value)> {
-    if let Some(name) = requested {
-        return app
-            .projects
-            .get(name)
-            .ok_or_else(|| failure(STATUS_NOT_FOUND, format!("unknown project `{name}`")));
-    }
     let mut all = app.projects.list();
+    let names = || {
+        let names: Vec<&str> = all.iter().map(|project| project.name.as_str()).collect();
+        names.join(", ")
+    };
+    if let Some(name) = requested {
+        return app.projects.get(name).ok_or_else(|| {
+            failure(
+                STATUS_NOT_FOUND,
+                format!("unknown project `{name}`; registered: {}", names()),
+            )
+        });
+    }
     match all.len() {
         1 => Ok(all.remove(0)),
         0 => Err(failure(STATUS_NOT_FOUND, "no project registered")),
         _ => Err(failure(
             STATUS_BAD_REQUEST,
-            "several projects registered: pass `?project=<id or name>`",
+            format!(
+                "several projects registered: pass `project` (one of: {})",
+                names()
+            ),
         )),
     }
 }

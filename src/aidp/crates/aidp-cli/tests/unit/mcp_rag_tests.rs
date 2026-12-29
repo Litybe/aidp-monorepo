@@ -10,6 +10,8 @@ const INITIALIZED_NOTIFICATION: &str = r#"{"jsonrpc":"2.0","method":"notificatio
 
 const GRAPH_CALL: &str = r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"code_graph","arguments":{"action":"callers","symbol":"Jump"}}}"#;
 
+const SEVERAL_PROJECTS: &str = "several projects registered";
+
 type FakeHits = Vec<(&'static str, &'static str)>;
 
 struct FakeBackend {
@@ -169,6 +171,17 @@ fn tools_call_says_lexical_only_without_a_vector_hit_and_after_a_fallback() {
     let fallback = answer(&fake(vec![], true), TOOLS_CALL);
     let text = fallback["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.starts_with("rag_search: no hit | lexical only (daemon unreachable"));
+}
+
+#[test]
+fn an_error_the_daemon_answers_is_not_hidden_by_the_local_index() {
+    let refused = ureq::Response::new(400, "Bad Request", SEVERAL_PROJECTS).unwrap();
+    let outcome: Result<Value, String> =
+        daemon_or_local(Err(ureq::Error::Status(400, refused)), || Ok(Value::Null));
+    assert_eq!(
+        outcome.unwrap_err(),
+        format!("daemon answered 400: {SEVERAL_PROJECTS}")
+    );
 }
 
 #[test]

@@ -4,8 +4,8 @@ pub use aidp_util::names::PROJECTS_FILE;
 
 /// Folder of the BIBLE under a project.
 pub const BIBLE_DIR: &str = ".claude/BIBLE";
-/// Folder of the design documents under a project.
-pub const DOC_DIR: &str = "Docs";
+/// Folders of the documents under a project: a game keeps `Docs`, the aidp repository also documents `skill` and `src/aidp/docs`.
+pub const DOC_DIRS: [&str; 3] = ["Docs", "skill", "src/aidp/docs"];
 /// Readme indexed with the documents.
 pub const README_FILE: &str = "README.md";
 /// Folder of the C# code under a project.

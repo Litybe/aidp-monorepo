@@ -3,8 +3,8 @@ id: art-produce-goal
 description: >
   Goal-first variant of `art-produce-lite-helium`: same inputs, same limits, same outputs read by the flows (`pr`,
   `branch`, `summary`), plus `verdict` (clean|fixed|blocked) and `pushed`. It states what to deliver and how success is
-  judged. The asset is reviewed by someone who did not make it before the hand back, so the dev flows run no review
-  pipeline after it. Never merges, never marks the PR ready.
+  judged. The asset is reviewed by someone who did not make it before the hand back, so the flows run no review
+  after it. Never merges, never marks the PR ready.
 inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number describing the asset; the PR will close it (`Closes #<n>`)." }
   prompt: { required: false, kind: string, default: "", description: "What to produce: subject, style, pose, mood, motion. Empty: taken from the issue body." }
@@ -38,7 +38,7 @@ stages:
       - "Use Pixellab v3 tools per D:/AIDP/skill/art/pixellab-aidp/RULES.md rule 0 and `validated-workflow.md` (`create_character` / `animate_character` v3, never skeleton-v3 or pixminimax)."
       - "Pixellab makes the final render; Aseprite only touches up format, tags, timing, anchor and minor defects. Never hand-redraw or write a pixel grid."
       - "Budget: `max_cost` total generations for the issue, 5 of them kept when possible for the fixes after the review. Write `pixellab-usage.json` (C6: balanceBefore/After, generations, jobs, recordedAt)."
-      - "Commit only asset files (`.aseprite`, exported sheet/PNG/JSON, previews) on the working branch. No Unity `.meta` in a worktree; never edit/create prefabs/scenes without `unity_batch.py`."
+      - "Commit only asset files (`.aseprite`, exported sheet/PNG/JSON, previews) and the `.meta` created by `scripts/unity_meta.py`, never written by hand; an existing `.meta` stays as it is. Never edit/create prefabs/scenes without `unity_batch.py`."
       - "Tool outage (MCP silent, timeout, Pixellab 5xx, rate limit): reply `failed` with `signals.tool_unavailable: true`, never `needs_review` or `blocked`."
       - "Never merge, never mark the PR ready, never force-push."
     inputs:
@@ -72,12 +72,15 @@ stages:
           artefact. The raw render is kept as `pixellab.png` in the stage dir.
         - An `*_animation` kind also has its tags, ms timings, holds, a stable anchor without boiling, a clean loop, and the
           exported sheet/PNG/JSON.
+        - No `.meta` is missing, new folders included: `python D:/AIDP/skill/scripts/unity_meta.py --repo . --base
+          origin/<base> [--sprite-mode <mode>] [--pivot <x,y>] [--slice WxH]`, flags only when the issue states them.
+          The files it created are committed with the asset; its `errors` are said in the PR.
 
         REVIEW
         Someone who did not produce the work reviews it and writes the report; you never write or edit it.
         Give them the demand, the diff, the raw render, the comparison images, the `references` / `style_ref` and your measures of the exact commit they read, never your opinion of the result.
         They measure with Aseprite MCP (`sprite_inspect`, `tag_list`, `lint` with the palette, `anim_audit`,
-        `unity_validate`) and compare the images with the neighbouring sprites. Unity import and `.meta` criteria are
+        `unity_validate`) and compare the images with the neighbouring sprites. Unity import criteria are
         deferred (« reporté au test Unity »), never blocking.
         They try to prove wrong each criterion said to be met before accepting it, and list what could not be checked.
         Blocking: less good than the neighbouring sprites (coherence, readability, expression), a broken CA-n, a wrong palette, size,

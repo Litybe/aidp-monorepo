@@ -1,6 +1,5 @@
-# Goal-first code DEV lane: like `game-full-lite-sonnet`, without the review pipeline. `unity-implement-goal` plays its
-# scenarios, has the change reviewed by someone who did not write it and publishes that review on the PR. The Unity test
-# is the separate flow `game-test-code-goal`, whose merge review refuses a PR that carries no such review.
+# Code DEV lane. `unity-implement-goal` does the work and has it reviewed by a sub-agent in the same session.
+# No merge here: `game-test-code-goal` tests and merges. The three DEV lanes have the same steps.
 id: game-full-goal
 version: 1
 inputs:

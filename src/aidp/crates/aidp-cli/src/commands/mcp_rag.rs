@@ -39,6 +39,16 @@ pub struct DaemonBackend {
 
 impl RagBackend for DaemonBackend {
     fn search(&self, arguments: &RagSearchArguments) -> Result<RagSearchReply, String> {
+        decode_reply(self.search_request(arguments).call())
+    }
+
+    fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
+        decode_reply(self.graph_request(query).call())
+    }
+}
+
+impl DaemonBackend {
+    fn search_request(&self, arguments: &RagSearchArguments) -> ureq::Request {
         let mut request = self
             .get(SEARCH_PATH)
             .query("q", &arguments.query)
@@ -53,15 +63,9 @@ impl RagBackend for DaemonBackend {
         if let Some(path) = &arguments.path {
             request = request.query("path", path);
         }
-        read_reply(request)
+        request
     }
 
-    fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
-        decode_reply(self.graph_request(query).call())
-    }
-}
-
-impl DaemonBackend {
     fn graph_request(&self, query: &GraphQuery) -> ureq::Request {
         let mut request = self
             .get(GRAPH_PATH)
@@ -91,10 +95,6 @@ impl DaemonBackend {
     }
 }
 
-fn read_reply<T: serde::de::DeserializeOwned>(request: ureq::Request) -> Result<T, String> {
-    decode_reply(request.call())
-}
-
 /// The body of a daemon answer; an HTTP error keeps the message the daemon sent.
 fn decode_reply<T: serde::de::DeserializeOwned>(
     outcome: Result<ureq::Response, ureq::Error>,
@@ -115,6 +115,20 @@ fn decode_reply<T: serde::de::DeserializeOwned>(
     })?;
     let reader = response.into_reader().take(MAX_REPLY_BYTES);
     serde_json::from_reader(reader).map_err(|error| error.to_string())
+}
+
+/// The local answer only when the daemon cannot be reached: an error it answers must reach the agent.
+fn daemon_or_local<T: serde::de::DeserializeOwned>(
+    outcome: Result<ureq::Response, ureq::Error>,
+    local: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    match outcome {
+        Err(ureq::Error::Transport(error)) => {
+            tracing::warn!(%error, "rag daemon unreachable, using the local index");
+            local()
+        }
+        answered => decode_reply(answered),
+    }
 }
 
 /// The same lexical search as `aidp rag search --lexical`, on the local index.
@@ -169,20 +183,15 @@ pub struct DaemonThenLocal<'a> {
 
 impl RagBackend for DaemonThenLocal<'_> {
     fn search(&self, arguments: &RagSearchArguments) -> Result<RagSearchReply, String> {
-        self.daemon.search(arguments).or_else(|error| {
-            tracing::warn!(%error, "rag daemon search failed, using the local index");
+        daemon_or_local(self.daemon.search_request(arguments).call(), || {
             self.local.search(arguments)
         })
     }
 
     fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
-        match self.daemon.graph_request(query).call() {
-            Err(ureq::Error::Transport(error)) => {
-                tracing::warn!(%error, "code graph daemon unreachable, using the local store");
-                self.local.graph(query)
-            }
-            outcome => decode_reply(outcome),
-        }
+        daemon_or_local(self.daemon.graph_request(query).call(), || {
+            self.local.graph(query)
+        })
     }
 }
 

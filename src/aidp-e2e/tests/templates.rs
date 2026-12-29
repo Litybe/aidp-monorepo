@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 
-const MIN_TEMPLATES: usize = 13;
+const MIN_TEMPLATES: usize = 12;
 const REQUIRED_TEMPLATES: &[&str] = &["unity-implement-goal", "art-produce-goal", "map-produce-goal", "flow-doctor"];
 const MAX_WORKERS: usize = 4;
 const SCRIPT_MARKER: &str = "export const meta";

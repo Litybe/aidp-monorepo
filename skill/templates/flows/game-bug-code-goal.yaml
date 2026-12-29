@@ -1,6 +1,6 @@
-# Goal-first code BUG lane: like `game-bug-code-lite-sonnet`, without the review pipeline. `unity-implement-goal` has the
-# fix reviewed and publishes that review; the Unity tests and the checks must be green, then `merge-review-lite-helium`
-# reads the PR. Merge into a parent branch is automatic only when it says `done`; otherwise a person decides.
+# Code BUG lane: `unity-implement-goal` fixes and has the fix reviewed by a sub-agent in the same session, the Unity CI and
+# the PR checks must be green. The one exception to the common merge: `merge-review-lite-helium` reads the PR, and a merge
+# into a parent branch is automatic when it says `done`; otherwise a person decides.
 id: game-bug-code-goal
 version: 1
 inputs:
@@ -42,10 +42,7 @@ steps:
   # that does not approve, or a failed read (`on_error: warn`): the human approves as before.
   - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.merge_review.outputs.verdict }}", reviewed_sha: "{{ steps.merge_review.outputs.head_sha }}" }, on_error: warn }
   - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ? (branche par défaut, ou contrôle avant merge non validé)", choices: [approve], when: "steps.policy.outputs.auto_merge != true && (!ticket.github.base_branch || ticket.github.base_branch == 'main' || ticket.github.base_branch == 'master' || steps.merge_review.outputs.verdict != 'done')" }
-  # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
-  # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR
-  # branch in its own worktree, pushes) and merges again. Still not merged after settings.max_merge_rounds: label `blocked`,
-  # run escalated. Loop `max` is a literal: keep it equal to settings.max_merge_rounds.
+  # `gh.merge` reports `conflict: true` instead of failing: `merge-conflict` merges the base into the branch, then it merges again.
   - id: merge_loop
     kind: loop
     phase: Merge
@@ -56,6 +53,6 @@ steps:
       - { id: merge, kind: action, use: gh.merge }
   - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true" }
   - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true" }
-  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge, when: "steps.merge.outputs.merged == true" }
-  - { id: close, kind: action, use: gh.issue_close, phase: Merge, when: "steps.merge.outputs.merged == true" }
+  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge }
+  - { id: close, kind: action, use: gh.issue_close, phase: Merge }
   - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }
