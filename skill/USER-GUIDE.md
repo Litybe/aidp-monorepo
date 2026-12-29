@@ -164,12 +164,12 @@ Les anciens templates et flows archivés vivent dans `templates/legacy/` et `tem
 | id | Cible / inputs clés | À utiliser pour | Gates |
 |---|---|---|---|
 | `unity-implement-goal` | `issue?` + `prompt?` + `track?` (`standard` / `bug`) + `base_branch?` + `feature?` | Route code/bug (`game-full-goal`, `game-bug-code-goal`), Sonnet (`hermes-claude` `medium`), un seul stage : code, tests, jeu filmé et revue par un agent qui n'a pas écrit le code → PR draft. | — |
-| `unity-test-and-fix-goal` | `issue?` + `pr?` + `feature?` | Route test code (`game-test-code-goal`), Sonnet : compile gate, EditMode + PlayMode, scénarios PlaytestDriver, `passed` / `fixable`. | — |
+| `unity-test-and-fix-goal` | `issue?` + `pr?` + `feature?` | Route test code (`game-test-code-goal`), Sonnet : lit la CI, vérifie les critères, corrige et relance seulement les tests KO. | — |
 | `doc-write-goal` | `issue?` + `prompt?` / `pr?` + `feature?` | Route doc (`game-doc-goal`) : rédaction sur Sonnet, revue comprise (par un agent qui n'a pas rédigé). | — |
-| `art-produce-goal`, `art-test-goal`, `art-meta` | `issue?` + `pr?` + `base_branch?` + `feature?` | Route art (`game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`) : production, puis test sans éditeur Unity qui corrige et reteste dans la même session (`art-test-goal`), sur Sonnet ; `.meta` Unity (`art-meta`) sur Haiku (`hermes-claude` `low`). | — |
+| `art-produce-goal`, `art-test-goal` | `issue?` + `pr?` + `base_branch?` + `feature?` | Route art (`game-art-goal`, `game-bug-art-goal`, `game-test-art-goal`) : production, puis test sans éditeur Unity qui corrige et reteste dans la même session (`art-test-goal`), sur Sonnet ; `.meta` créés par la production. | — |
 | `map-produce-goal`, `map-test-goal` | `issue?` + `pr?` + `base_branch?` + `feature?` | Route map (`game-map-goal`, `game-bug-map-goal`, `game-test-map-goal`) : production LDtk, puis test sans éditeur Unity qui corrige et reteste dans la même session (`map-test-goal`), sur Sonnet. | — |
 | `audio-produce-goal` | `issue?` + `pr?` + `feature?` | Route audio (`game-audio-goal`) : composition locale (`audio/aidp_audio.py`) sur Sonnet, revue comprise (par un agent qui n'a pas composé) ; l'humain écoute au merge. | — |
-| `merge-review-lite-helium` | `issue?` + `pr?` + `base_branch?` + `feature?` | Avis seul avant merge (`prepare`/`verdict` sur Haiku `hermes-claude` `low`) : revue sur Helium pour code, art, map et audio. | — |
+| `merge-review-lite-helium` | `issue?` + `pr?` + `base_branch?` + `feature?` | Avis seul avant merge (`prepare`/`verdict` sur Haiku `hermes-claude` `low`) : revue sur Helium, pour `game-bug-code-goal` seulement (merge possible sans humain). | — |
 | `merge-conflict` | `pr` + `base_branch` | Résolution de conflit PR en worktree temporaire (Sonnet `low`). | — |
 | `flow-doctor` | `incident` + `bundle` + `feature?` | Lancé par le daemon seul (docteur de pipelines, jamais à la main) : lit le bundle de preuves d'un flow ou d'un run cassé, écrit `diagnosis.json` (catégorie, cause, preuves, confiance, action proposée parmi la liste blanche) et `report.md`. Le daemon valide l'action, l'exécute au plus une fois et commente l'issue. Aucune écriture GitHub, Unity, jeu ou harness. | — |
 
@@ -881,6 +881,6 @@ de ce qui a été fait s'affiche. Les artefacts déjà produits restent dans le 
 (référence complète : contrats de données, schémas, catalogue détaillé), `templates/` (les
 pipelines), `schema/` (les schémas JSON), `agents/` (les 4 sous-agents).*
 
-## Bugs automatiques après un test en échec
+## Quand un test de jeu échoue
 
-Quand un test de jeu (`game-test-code-goal`, `game-test-art-goal`, `game-test-map-goal`) échoue, aidp ouvre lui-même une issue `fix(GH-n): ...` (label `bug`, sous-issue du ticket) et le ticket attend sa correction en phase `to-test`. Le bug est corrigé sur `fix/GH-<bug>` depuis `feat/GH-<n>` et fusionné automatiquement dans `feat/GH-<n>` si la revue valide ; sinon il reste `blocked`. Le ticket repasse en test à la fermeture du bug. Maximum 3 bugs par ticket, puis `blocked`. La PR vers `main` reste à fusionner par vous.
+Dans `game-test-code-goal`, `game-test-art-goal` et `game-test-map-goal`, le flow lance la CI complète, puis un agent lit les résultats, corrige, relance seulement les tests KO et pousse. Trois passes et deux corrections au maximum : la troisième passe ne fait que contrôler. Si l'agent ne peut pas corriger, il ne pousse rien. Dans ce cas, ou si la CI reste rouge à la troisième passe, l'issue passe en `blocked` avec ce qui reste KO. La PR vers `main` reste à fusionner par vous.

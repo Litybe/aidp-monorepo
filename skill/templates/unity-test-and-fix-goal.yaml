@@ -1,9 +1,9 @@
 version: 5
 id: unity-test-and-fix-goal
 description: >
-  Goal-first variant of `unity-test-and-fix-lite-sonnet`: same inputs, same outputs read by the flow (`passed`,
-  `pushed`, `fixable`, `verdict`, `criteria`), same limits. It needs no open Unity Editor.
-  The flow runs it in a worktree and again while it pushes. Never merges, never marks the PR ready.
+  Reads the CI of a PR, checks each criterion, fixes what fails and replays only that, in one session, without an open
+  Unity Editor. Outputs read by the flow: `passed`, `pushed`, `verdict`, `summary`, `criteria`. The flow plays the whole
+  CI again after a push. Never merges, never marks the PR ready.
 inputs:
   issue:
     required: false
@@ -49,6 +49,7 @@ stages:
     policy:
       - "The user's Unity Editor and the main project stay untouched: no Unity run, no branch change there, no computer use."
       - "Local tests: `python D:/AIDP/skill/scripts/unity_lane.py verify --lane <dev|bug> --source <checkout> --tests <EditMode|PlayMode> --filter \"<names joined by ;>\"`. It runs Unity without a window, in its own project, on committed files only. Exit 2 is an infrastructure fault: retry once."
+      - "Never start the whole CI (`gh workflow run`) nor a whole suite: always pass `--filter` with the tests that failed and those of the criteria. The flow plays the whole CI after your push."
       - "Prefabs, scenes and .meta files are generated, never written by hand: `python D:/AIDP/skill/scripts/unity_batch.py --project <worktree> --method Game.Cli.Editor.CliCommands.<CreatePrefab|EditScene|BuildScene|Reimport>`."
       - "A test is never weakened, skipped or deleted, and the expected value of a criterion never changes."
       - "Play goes through the scenario files, never through computer use. A scenario places its own objects and never depends on or changes a Level_* scene."
@@ -69,8 +70,8 @@ stages:
 
         SUCCESS
         - The CI results are explained: `<ci_dir>/unity-tests-EditMode.json`, `<ci_dir>/unity-tests-PlayMode.json`
-          and `gh pr checks <pr>`, waited for 45 minutes at most (then `blocked: checks-pending`). When
-          `ci_head_sha` is not the PR head, say it and rely on the local run.
+          and `gh pr checks <pr>`, already finished. When `ci_head_sha` is not the PR head, say it and
+          replay what the criteria need on the head.
         - Each criterion `CA-n` has a proof that passes on the head you leave: a test, or a scenario
           `Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json` for what is seen in play (format:
           templates/recipes/unity-verify.md §3). A result the CI already gives on this head is not played again.
@@ -78,7 +79,9 @@ stages:
           criterion fails, the code does not compile, an exception is thrown or something that worked is broken; else
           `minor`. A scenario that fails, then passes when replayed once, is `flaky`, not a failure.
         - Each major failure of cause product, asset or fixture is corrected at its cause with the smallest change,
-          and its test passes afterwards. After three attempts it is reported.
+          and its test passes afterwards on your commit. After three attempts it is reported.
+        - Push last, once: only when no major failure is left. Otherwise push nothing and say in the report what the local
+          commits hold.
         - A failure listed in `.github/unity-known-failures.txt`, an `env` or a `spec` failure is reported, not
           fixed. This is not a second code review: what is green stays as it is.
 
@@ -96,7 +99,8 @@ stages:
         HAND BACK
         - test-report.md: the comment, plus expected, actual and evidence for each failure
         - result.json {"passed": <bool>, "pushed": <bool>, "fixable": <bool>, "verdict":
-          "passed|fixed|failed|blocked", "round": <n>, "report": "test-report.md", "failed": <major failures left>,
+          "passed|fixed|failed|blocked", "round": <n>, "report": "test-report.md",
+          "summary": "<two sentences; when not passed: what stays open, why, and the decision asked from the user>", "failed": <major failures left>,
           "failed_ids": [], "known_on_main": [], "minor": [], "flaky": [], "feel_check": [], "comment_url": "<url>",
           "criteria": [{"id": "CA-n", "status": "pass|fail|deferred", "proof": "<one sentence: what proves it>", "tests":
           [{"name": "<full test name or scenario id>", "kind": "EditMode|PlayMode|scénario|script", "status":
@@ -105,7 +109,7 @@ stages:
           `tests` has one entry per test, scenario or check that ran for the criterion: the Studio shows them for the
           merge decision. An observed value you did not read is left out, never guessed.
         - knowledge-proposals.json {"proposals": []}, filled only with something new and durable
-        `passed`: no major failure left and checks green, or corrected by your push and green locally. `pushed`: a
+        `passed`: no major failure left, and every red CI test or PR check is corrected by your push, flaky, or a known failure of main. `pushed`: a
         commit reached the PR branch. `fixable`: a major failure left has cause product, asset or fixture. Mirror
         passed, pushed, fixable and verdict as signals.
     outputs: [test-report.md, result.json, knowledge-proposals.json]
