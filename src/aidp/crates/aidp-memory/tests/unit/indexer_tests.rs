@@ -1,6 +1,8 @@
 use super::*;
 use crate::test_support::{fixture_project, write, PROJECT};
 
+const AIDP_DOCUMENTS: [&str; 2] = ["skill/docs/agents-reference.md", "src/aidp/docs/flows.md"];
+
 fn run(store: &MemoryStore, project: &ProjectRef, full: bool) -> IndexReport {
     Indexer::new(store)
         .index(
@@ -32,6 +34,29 @@ fn first_pass_indexes_sources_and_ignores_library() {
         })
         .unwrap();
     assert_eq!(junk, 0);
+}
+
+#[test]
+fn the_documents_of_the_aidp_repository_are_indexed() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = fixture_project(dir.path());
+    for path in AIDP_DOCUMENTS {
+        write(dir.path(), path, "# Pipelines\nCatalogue des pipelines.\n");
+    }
+    let store = MemoryStore::open_in_memory().unwrap();
+    run(&store, &project, false);
+    for path in AIDP_DOCUMENTS {
+        let chunks: i64 = store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM chunks WHERE source = 'doc' AND path = ?1",
+                    [path],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(chunks, 1, "{path}");
+    }
 }
 
 #[test]

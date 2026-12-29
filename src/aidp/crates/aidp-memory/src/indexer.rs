@@ -7,7 +7,7 @@ use crate::error::{MemoryError, Result};
 use crate::knowledge_note::parse_knowledge;
 use crate::models::chunk_meta::ChunkMeta;
 use crate::models::constants::paths::{
-    BACKSLASH, BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIR, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE,
+    BACKSLASH, BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIRS, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE,
     SEPARATOR,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
@@ -168,20 +168,21 @@ fn targets_for(source: Source, project: &ProjectRef, extra: &[IndexRoot]) -> Vec
             extensions: &[MARKDOWN_EXT],
             only_file: None,
         }],
-        Source::Doc => vec![
-            Target {
-                dir: root.join(DOC_DIR),
-                prefix: DOC_DIR.to_string(),
+        Source::Doc => DOC_DIRS
+            .iter()
+            .map(|folder| Target {
+                dir: root.join(folder),
+                prefix: folder.to_string(),
                 extensions: &[MARKDOWN_EXT],
                 only_file: None,
-            },
-            Target {
+            })
+            .chain([Target {
                 dir: root.clone(),
                 prefix: String::new(),
                 extensions: &[MARKDOWN_EXT],
                 only_file: Some(README_FILE),
-            },
-        ],
+            }])
+            .collect(),
         Source::Code => vec![Target {
             dir: root.join(CODE_DIR),
             prefix: CODE_DIR.to_string(),

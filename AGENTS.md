@@ -19,6 +19,9 @@ Monorepo-level rules only. Each sub-project has its own AGENTS.md, loaded when y
 
 ## Navigation
 
+- Question on how AIDP works (what a pipeline or flow does, a command, a setting, a rule): call the MCP tool
+  `rag_search` (server `aidp-rag`) with `project: "aidp-monorepo"` first, then open only the cited lines. Read the
+  sources directly when it finds nothing, or to check the exact current code.
 - `src/aidp` is about 100k lines of Rust: navigate it with the `graphify` skill before any broad search.
 - Search with `rg` or the Grep tool, never `grep -r`: it walks `target/`.
 

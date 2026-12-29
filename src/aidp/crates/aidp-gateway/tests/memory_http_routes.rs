@@ -230,9 +230,17 @@ fn project_rule_and_read_only_mode() {
         ],
         false,
     );
-    let (ambiguous, _) = get(booted.port, "/api/memory");
+    let (ambiguous, listed) = get(booted.port, "/api/memory");
     let (by_name, _) = get(booted.port, "/api/memory?project=second");
     assert_eq!((ambiguous, by_name), (400, 200));
+    let (unknown, refused) = get(booted.port, "/api/rag/search?q=dash&project=third");
+    assert_eq!(unknown, 404);
+    for body in [listed, refused] {
+        assert!(
+            body["error"].as_str().unwrap().contains("first, second"),
+            "{body}"
+        );
+    }
     booted.handle.stop();
 
     let read_only = boot(
