@@ -49,11 +49,11 @@ fn project_directories<'a>(sources: &AgentToolsSources<'a>) -> impl Iterator<Ite
         .take_while(move |directory| boundary.is_none_or(|limit| directory.starts_with(limit)))
 }
 
-fn read_json(path: &Path) -> Option<Value> {
+pub(crate) fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&read_config(path)?).ok()
 }
 
-fn read_yaml(path: &Path) -> Option<Value> {
+pub(crate) fn read_yaml(path: &Path) -> Option<Value> {
     serde_yaml::from_str(&read_config(path)?).ok()
 }
 
@@ -286,7 +286,7 @@ fn missing_variables(
     (!names.is_empty()).then(|| format!("{MISSING_VARIABLE} {}", names.join(", ")))
 }
 
-fn is_off(entry: &Value) -> bool {
+pub(crate) fn is_off(entry: &Value) -> bool {
     entry.get(KEY_ENABLED).and_then(Value::as_bool) == Some(false)
         || entry.get(KEY_DISABLED).and_then(Value::as_bool) == Some(true)
 }

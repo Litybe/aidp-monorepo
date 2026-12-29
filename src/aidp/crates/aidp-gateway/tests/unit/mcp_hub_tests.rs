@@ -1,0 +1,97 @@
+use super::*;
+use crate::mcp_upstream::McpUpstream;
+use aidp_agents::{McpServerConfig, McpTransport};
+use std::cell::Cell;
+use std::time::Duration;
+
+const SERVER: &str = "art";
+const TOOL: &str = "health";
+const TOOLS_REPLY: &str = r#"{"tools":[{"name":"health","description":"Server state"}]}"#;
+const CALL_REPLY: &str = r#"{"content":[{"type":"image","data":"AA==","mimeType":"image/png"}]}"#;
+
+struct FakeUpstream;
+
+impl McpUpstream for FakeUpstream {
+    fn request(
+        &mut self,
+        method: &str,
+        _params: Value,
+        _limit: Duration,
+    ) -> Result<Value, McpUpstreamError> {
+        let reply = match method {
+            METHOD_TOOLS_LIST => TOOLS_REPLY,
+            METHOD_TOOLS_CALL => CALL_REPLY,
+            _ => "{}",
+        };
+        Ok(serde_json::from_str(reply).expect("fixture"))
+    }
+
+    fn notify(&mut self, _method: &str) -> Result<(), McpUpstreamError> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct FakeConnector {
+    started: Cell<usize>,
+}
+
+impl McpConnector for FakeConnector {
+    fn connect(&self, _config: &McpServerConfig) -> Result<Box<dyn McpUpstream>, McpUpstreamError> {
+        self.started.set(self.started.get() + 1);
+        Ok(Box::new(FakeUpstream))
+    }
+}
+
+fn definitions() -> BTreeMap<String, McpHubDefinition> {
+    let config = McpServerConfig {
+        name: SERVER.to_string(),
+        transport: McpTransport::Stdio,
+        url: None,
+        headers: BTreeMap::new(),
+        command: Some("node".to_string()),
+        args: Vec::new(),
+        env: BTreeMap::new(),
+    };
+    BTreeMap::from([(
+        SERVER.to_string(),
+        McpHubDefinition {
+            config,
+            problem: None,
+        },
+    )])
+}
+
+#[test]
+fn an_inactive_server_is_refused_and_never_started() {
+    let connector = FakeConnector::default();
+    let mut hub = McpHub::new(definitions(), &[], &connector);
+
+    let refused = hub.call(SERVER, TOOL, Value::Null).expect_err("inactive");
+    let listed = hub.search(Some(TOOL), None).expect("search");
+
+    assert_eq!(refused, format!("{INACTIVE_SERVER}: {SERVER}"));
+    assert_eq!(listed[0].state, McpHubState::Inactive);
+    assert!(listed[0].tools.is_none());
+    assert_eq!(connector.started.get(), 0);
+}
+
+#[test]
+fn an_enabled_server_starts_once_and_relays_content_as_is() {
+    let connector = FakeConnector::default();
+    let mut hub = McpHub::new(definitions(), &[], &connector);
+    assert_eq!(
+        hub.enable(SERVER).expect("enable").state,
+        McpHubState::Active
+    );
+
+    let found = hub.search(Some("state"), None).expect("search");
+    let reply = hub.call(SERVER, TOOL, Value::Null).expect("call");
+
+    assert_eq!(found[0].tools.as_ref().expect("tools")[0].name, TOOL);
+    assert_eq!(
+        reply,
+        serde_json::from_str::<Value>(CALL_REPLY).expect("fixture")
+    );
+    assert_eq!(connector.started.get(), 1);
+}

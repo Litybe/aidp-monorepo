@@ -13,6 +13,12 @@ pub enum McpOp {
         #[arg(long, value_name = "URL")]
         daemon_url: Option<String>,
     },
+    /// Serve every MCP server of the Hermes and Claude configs behind three tools, over MCP on stdio.
+    Hub {
+        /// Servers active from the start, besides `aidp-rag`.
+        #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+        enable: Vec<String>,
+    },
     /// Serve the AIDP control tools (health, update, sessions, runs, tickets, flows) over MCP on stdio.
     Control {
         /// Daemon base URL; `AIDP_GATEWAY_URL`, then the local default, when omitted.
