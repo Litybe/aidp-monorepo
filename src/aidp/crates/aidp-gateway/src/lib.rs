@@ -25,6 +25,7 @@ pub use aidp_gateway_sessions::{
     sessions, ticket_ceiling, ticket_cost, usage, workflow_progress, workspace_resolver, worktrees,
 };
 
+pub mod agent_tools;
 pub mod art_assets;
 pub mod attention;
 pub mod automation_command;

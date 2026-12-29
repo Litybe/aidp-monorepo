@@ -21,6 +21,7 @@ export const PAGE_LOADERS = {
   '/budget': () => import('./budget/BudgetPage'),
   '/memory': () => import('./memory/MemoryPage'),
   '/art': () => import('./art/ArtPage'),
+  '/atelier': () => import('./atelier/AtelierPage'),
   '/settings': () => import('./settings/SettingsPage'),
 } as const
 

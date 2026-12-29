@@ -33,6 +33,7 @@ import { animate, conversationSlide, hideSplash, reducedMotion } from './lib/mot
 import { ContextMenu } from './components/ContextMenu'
 import { useGlobalShortcuts } from './lib/shortcuts'
 import { redoLast, undoLast } from './lib/undo'
+import { atelierSearch } from './pages/atelier/search'
 import { PAGE_LOADERS, prefetchMainPagesWhenIdle } from './pages/loaders'
 import { useConnection, useRealtime } from './realtime/context'
 import type { ConnectionState } from './realtime/events'
@@ -179,6 +180,12 @@ const pages = [
   createRoute({ getParentRoute: () => rootRoute, path: '/budget', component: lazyRouteComponent(PAGE_LOADERS['/budget']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/memory', component: lazyRouteComponent(PAGE_LOADERS['/memory']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/art', component: lazyRouteComponent(PAGE_LOADERS['/art']) }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/atelier',
+    validateSearch: atelierSearch,
+    component: lazyRouteComponent(PAGE_LOADERS['/atelier']),
+  }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: '/settings',

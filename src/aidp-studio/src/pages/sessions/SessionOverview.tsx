@@ -1,14 +1,15 @@
 import { Button } from '../../components/ui/Button'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
-import { apiPut } from '../../api/http'
 import { downloadAuthUrl, sessionFileUrl } from '../../api/actions'
-import { HERMES_CRON_KEY, useAutomations, useHermesCron } from '../../api/f1queries'
+import { useAgentTools } from '../../api/f1queries'
 import type { SessionElement } from '../../api/generated/SessionElement'
-import { queryKeys } from '../../api/queries'
+import { useProjects } from '../../api/queries'
 import type { SessionInfo } from '../../api/types'
 import { Icon, type IconName } from '../../components/ui/Icon'
-import { Switch } from '../../components/ui/Switch'
+import { selectProject } from '../../components/ProjectSelector'
+import { TOUCH_LINK } from '../../components/ui/classes'
+import { agentOfProvider } from '../../lib/agents'
 import { providerName } from '../../lib/providerLabel'
 import { IS_DESK } from '../../api/base'
 import { openLocalFile, revealInExplorer } from '../../desk/native'
@@ -23,12 +24,13 @@ const ROW = 'flex min-h-9 w-full items-center gap-2 px-3 py-1.5 text-left text-x
 const BADGE = 'shrink-0 font-mono text-[11px] text-ink-faint uppercase'
 
 /** A titled block of the overview. */
-export function OverviewSection({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+export function OverviewSection({ title, count, action, children }: { title: string; count?: number; action?: ReactNode; children: ReactNode }) {
   return (
     <section aria-label={title} className="px-3 py-2">
       <h3 className="mb-1.5 flex items-center gap-2 text-xs font-medium text-accent">
         {title}
         {count === undefined ? null : <span className="tabular-nums text-ink-faint">{count}</span>}
+        {action}
       </h3>
       {children}
     </section>
@@ -75,46 +77,51 @@ export function SubagentsSection({ subagents, background, sessionId, now, onStee
   )
 }
 
-/** AIDP automations with a switch each, then the Hermes cron jobs (paused or resumed through `hermes cron`). */
-export function AutomationsSection() {
-  const automations = useAutomations()
-  const cron = useHermesCron()
-  const queryClient = useQueryClient()
-  const toggle = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => apiPut(`/automations/${encodeURIComponent(id)}`, { enabled }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.automations }),
+/** The MCP servers the agent of the session reads from its folder; « Tout voir » opens the Atelier on that agent. */
+export function McpSection({ provider, cwd, projectId }: { provider: string; cwd: string | undefined; projectId: string | undefined }) {
+  const agent = agentOfProvider(provider)
+  const projects = useProjects()
+  const folder = cwd ?? projects.data?.find((project) => project.id === projectId)?.path
+  const tools = useAgentTools(agent ? folder : undefined)
+  const [open, setOpen] = useState<string | null>(null)
+  const servers = (tools.data?.mcpServers ?? []).flatMap((server) => {
+    const status = server.agents.find((entry) => entry.agent === agent)
+    return status ? [{ ...server, status }] : []
   })
-  const toggleCron = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => apiPut(`/hermes/cron/${encodeURIComponent(id)}`, { enabled }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: HERMES_CRON_KEY }),
-  })
-  const aidp = automations.data ?? []
-  const hermes = cron.data ?? []
+  const note = !agent ? `Serveurs MCP non lus pour ${providerName(provider)}` : tools.isError || (!folder && projects.isError) ? null : !folder && !projects.isPending ? 'Dossier de la session inconnu' : !tools.data ? 'Chargement…' : servers.length === 0 ? 'Aucun serveur configuré' : null
   return (
-    <OverviewSection title="Automations" count={aidp.length + hermes.length}>
-      {aidp.length + hermes.length === 0 ? (
-        <p className="text-xs text-ink-faint">Aucune automation</p>
+    <OverviewSection
+      title="Serveurs MCP"
+      {...(tools.data ? { count: servers.length } : {})}
+      action={
+        <Link to="/atelier" search={{ tab: 'mcp', ...(agent ? { agent } : {}) }} onClick={() => projectId && selectProject(projectId)} className={`${TOUCH_LINK} ml-auto font-normal text-ink-muted hover:text-accent`}>
+          Tout voir →
+        </Link>
+      }
+    >
+      {tools.isError || (agent && !folder && projects.isError) ? (
+        <p role="alert" className="text-xs text-err">Serveurs MCP illisibles : {(tools.error ?? projects.error)?.message}</p>
+      ) : note ? (
+        <p className="text-xs text-ink-faint">{note}</p>
       ) : (
         <ul className="rounded-card bg-card py-1">
-          {aidp.map((item) => (
-            <li key={item.id} className={ROW}>
-              <Icon name="clock" size={14} className="shrink-0 text-ink-faint" />
-              <span className="min-w-0 flex-1 truncate" title={item.name}>{item.name}</span>
-              <Switch checked={item.enabled} label={`${item.enabled ? 'Désactiver' : 'Activer'} ${item.name}`} disabled={toggle.isPending} onChange={(enabled) => toggle.mutate({ id: item.id, enabled })} />
-            </li>
-          ))}
-          {hermes.map((job) => (
-            <li key={job.id} className={ROW} title={job.schedule}>
-              <Icon name="clock" size={14} className="shrink-0 text-ink-faint" />
-              <span className="min-w-0 flex-1 truncate">{job.name}</span>
-              <span className={`${BADGE} normal-case`}>Hermes · {job.enabled ? 'actif' : 'en pause'}</span>
-              <Switch checked={job.enabled} label={`${job.enabled ? 'Mettre en pause' : 'Reprendre'} ${job.name}`} disabled={toggleCron.isPending} onChange={(enabled) => toggleCron.mutate({ id: job.id, enabled })} />
+          {servers.map(({ name, tools: names, status }) => (
+            <li key={name}>
+              <Button variant="bare" className={`${ROW} hover:bg-raised`} aria-expanded={open === name} onClick={() => setOpen(open === name ? null : name)}>
+                <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${status.state === 'toFix' ? 'border border-warn' : 'bg-accent'}`} />
+                <span className="min-w-0 flex-1 truncate font-mono">{name}</span>
+                <span className={status.state === 'toFix' ? 'text-warn' : 'text-ink-faint'}>{status.state === 'toFix' ? 'à corriger' : names ? `${names.length} outils` : 'outils inconnus'}</span>
+              </Button>
+              {open === name ? (
+                <div className="max-h-48 overflow-auto px-3 pb-2 pl-7 font-mono text-[11px] break-words text-ink-faint">
+                  {status.reason ? <p className="text-warn">{status.reason}</p> : null}
+                  <p>{names ? names.join(' · ') || 'Aucun outil' : 'Outils inconnus'}</p>
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>
       )}
-      {toggle.isError ? <p role="alert" className="mt-1 text-xs text-err">Modification impossible : {toggle.error.message}</p> : null}
-      {toggleCron.isError ? <p role="alert" className="mt-1 text-xs text-err">Modification impossible : {toggleCron.error.message}</p> : null}
     </OverviewSection>
   )
 }

@@ -39,7 +39,7 @@ describe('Sidebar', () => {
     expect(within(nav).queryByRole('link', { name: 'Inbox' })).toBeNull()
     const more = within(nav).getByRole('button', { name: "Plus d'options" })
     fireEvent.click(more)
-    for (const label of ['Inbox', 'Agents', 'Unity', 'Art', 'Mémoire', 'Budget', 'Sessions', 'Recherche', 'Réglages']) {
+    for (const label of ['Inbox', 'Agents', 'Unity', 'Art', 'Mémoire', 'Budget', 'Atelier', 'Sessions', 'Recherche', 'Réglages']) {
       expect(within(nav).getAllByRole('link', { name: new RegExp(label) }).length).toBeGreaterThan(0)
     }
     fireEvent.click(more)

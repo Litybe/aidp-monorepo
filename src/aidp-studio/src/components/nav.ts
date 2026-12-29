@@ -2,7 +2,7 @@ import { IS_DESK } from '../api/base'
 import type { IconName } from './ui/Icon'
 
 export interface NavItem {
-  to: '/' | '/board' | '/inbox' | '/agents' | '/sessions' | '/search' | '/terminals' | '/dev' | '/unity' | '/budget' | '/memory' | '/art' | '/settings'
+  to: '/' | '/board' | '/inbox' | '/agents' | '/sessions' | '/search' | '/terminals' | '/dev' | '/unity' | '/budget' | '/memory' | '/art' | '/atelier' | '/settings'
   label: string
   icon: IconName
   /** Second key of the `g` chord (`g b` opens the board). */
@@ -34,6 +34,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { to: '/art', label: 'Art', icon: 'art', key: 'a' },
       { to: '/memory', label: 'Mémoire', icon: 'memory', key: 'm', badge: 'memory' },
       { to: '/budget', label: 'Budget', icon: 'budget', key: '$' },
+      { to: '/atelier', label: 'Atelier', icon: 'plug', key: 'l' },
     ],
   },
 ]

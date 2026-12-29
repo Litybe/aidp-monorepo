@@ -13,7 +13,7 @@ import { clampPanelWidth, PANEL_MAX, PANEL_MIN, setSessionPanelWidth, useUiPrefs
 import type { StreamState } from '../issue/stream'
 import { ElementPreview, openLink } from './ElementPreview'
 import { SessionBrowserPane } from './SessionBrowserPane'
-import { AgentCard, AutomationsSection, ElementsSection, SubagentsSection } from './SessionOverview'
+import { AgentCard, ElementsSection, McpSection, SubagentsSection } from './SessionOverview'
 import { SessionTerminalPane } from './SessionTerminalPane'
 import { readStored, writeStored } from '../../lib/storage'
 import { prRepoFromUrl } from '../diff/diffModel'
@@ -64,7 +64,7 @@ const NONE = <p className="text-ink-faint">Rien</p>
 
 const sign = (value: number | undefined, mark: string) => (value ? `${mark}${value}` : null)
 
-/** Right panel of a session: overview (agent, sub-agents, automations, elements), terminal, browser. Inline >= 1280px, drawer below. */
+/** Right panel of a session: overview (agent, sub-agents, MCP servers, elements), terminal, browser. Inline >= 1280px, drawer below. */
 export function SessionSidePanel({
   git,
   now,
@@ -133,7 +133,7 @@ export function SessionSidePanel({
     <>
       {session && stream ? <AgentCard session={session} stream={stream} busy={busy} /> : null}
       <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} {...controls} />
-      <AutomationsSection />
+      {session ? <McpSection provider={session.provider || 'claude'} cwd={cwd} projectId={session.projectId} /> : null}
       <ElementsSection elements={elements.data ?? []} onOpen={openElement} sessionId={sessionId} />
       {todos && todos.length > 0 ? (
         <Section title="Plan" count={`${todos.filter((t) => t.status === 'completed').length}/${todos.length}`}>

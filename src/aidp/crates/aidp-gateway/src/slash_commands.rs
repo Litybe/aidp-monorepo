@@ -152,7 +152,7 @@ fn walk(root: &Path) -> Vec<(PathBuf, usize)> {
     found
 }
 
-fn read_bounded(path: &Path) -> Option<String> {
+pub(crate) fn read_bounded(path: &Path) -> Option<String> {
     let size = std::fs::metadata(path).ok()?.len();
     if size > MAX_FILE_BYTES {
         return None;
@@ -160,7 +160,16 @@ fn read_bounded(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-fn frontmatter(content: &str) -> Option<serde_yaml::Value> {
+/// An agent configuration file: `~/.claude.json` alone outgrows the cap of a skill file.
+pub(crate) fn read_config(path: &Path) -> Option<String> {
+    let size = std::fs::metadata(path).ok()?.len();
+    if size > MAX_CONFIG_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+pub(crate) fn frontmatter(content: &str) -> Option<serde_yaml::Value> {
     serde_yaml::from_str(aidp_util::text::split_frontmatter(content)?.0).ok()
 }
 
@@ -194,7 +203,9 @@ fn disk_skills(root: &Path, merged: &mut Merged) {
     }
 }
 
-fn disk_commands(root: &Path, merged: &mut Merged) {
+/// The command files under `root`, named `namespace:stem` below a sub-folder.
+pub(crate) fn command_files(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut found = Vec::new();
     for (path, _) in walk(root) {
         let is_markdown =
             path.is_file() && path.extension().and_then(|e| e.to_str()) == Some(MARKDOWN_EXTENSION);
@@ -214,6 +225,13 @@ fn disk_commands(root: &Path, merged: &mut Merged) {
             Some(namespace) => format!("{namespace}{COMMAND_NAMESPACE_SEPARATOR}{stem}"),
             None => stem.to_string(),
         };
+        found.push((name, path));
+    }
+    found
+}
+
+fn disk_commands(root: &Path, merged: &mut Merged) {
+    for (name, _) in command_files(root) {
         add(merged, SlashCommandKind::Command, &name, None);
     }
 }
@@ -227,12 +245,12 @@ fn json_servers(value: &Value, merged: &mut Merged) {
 }
 
 fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&read_bounded(path)?).ok()
+    serde_json::from_str(&read_config(path)?).ok()
 }
 
 fn yaml_servers(path: &Path, merged: &mut Merged) {
     let Some(document) =
-        read_bounded(path).and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok())
+        read_config(path).and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok())
     else {
         return;
     };

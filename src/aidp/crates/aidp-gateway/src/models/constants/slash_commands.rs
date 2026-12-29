@@ -7,6 +7,7 @@ pub const COMMAND_NAMESPACE_SEPARATOR: &str = ":";
 pub const MAX_DEPTH: usize = 2;
 pub const MAX_ENTRIES: usize = 2000;
 pub const MAX_FILE_BYTES: u64 = 262_144;
+pub const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
 pub const CLAUDE_DIR: &str = ".claude";
 pub const AGENTS_DIR: &str = ".agents";
 pub const SKILLS_DIR: &str = "skills";

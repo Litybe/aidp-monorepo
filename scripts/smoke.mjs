@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ROUTES = ['/', '/board', '/diff', '/inbox', '/agents', '/terminals', '/dev', '/sessions', '/search', '/unity', '/budget', '/memory', '/art', '/settings']
+const ROUTES = ['/', '/board', '/diff', '/inbox', '/agents', '/terminals', '/dev', '/sessions', '/search', '/unity', '/budget', '/memory', '/art', '/atelier', '/settings']
 const SETTLE_MS = 1500
 const LOAD_TIMEOUT_MS = 20000
 const CALL_TIMEOUT_MS = 15000
