@@ -175,6 +175,9 @@ def main() -> int:
     ap.add_argument("--status")
     ap.add_argument("--dry-run", action="store_true", help="affiche le prompt sans lancer Hermes")
     args = ap.parse_args()
+    # Lancé par le daemon, la sortie est en cp1252 sous Windows : un seul « → » ferait échouer le run.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
 
     payload = read_context(args)
     key, flow, status = payload.get("key"), payload.get("flow") or "?", payload.get("status") or "?"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests de aidp_flow_learn.py : `python skill/hermes/test_aidp_flow_learn.py`. Vault temporaire, Hermes simulé."""
 import importlib
+import io
 import json
 import os
 import subprocess
@@ -86,6 +87,14 @@ class FlowLearnTests(unittest.TestCase):
         self.assertEqual(providers, ["freellm", "nous", "anthropic"])
         ledger = (m.REPORT_DIR / "_ledger.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.loads(l)["ok"] for l in ledger], [False, False, True])
+
+    def test_output_survives_a_cp1252_console(self):
+        m = load(self.vault)
+        ok = '{"skills_changed": [], "lessons": 0, "note": "a → b"}'
+        console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        with mock.patch.object(sys, "stdout", console):
+            rc, _ = self._main(m, [fake_proc(0, ok)], "--key", "GH-9", "--flow", "game-full-lite-sonnet", "--status", "done")
+        self.assertEqual(rc, 0)
 
     def test_all_routes_fail(self):
         m = load(self.vault, AIDP_LEARN_ROUTES="freellm:auto:smart")
