@@ -5,7 +5,7 @@ import { backoffDelay, DEFAULT_BACKOFF, EventStream, type ResyncReason } from '.
 const BOOT = Date.parse('2026-11-06T12:00:00.000Z')
 const STARTED_AT = '2026-11-06T08:00:00.000Z'
 
-function setup(options: { visibility?: FakeVisibility } = {}) {
+function setup(options: { visibility?: FakeVisibility; keepWhenHidden?: () => boolean } = {}) {
   const sources: FakeSource[] = []
   const events: BusEvent[] = []
   const resyncs: ResyncReason[] = []
@@ -18,6 +18,7 @@ function setup(options: { visibility?: FakeVisibility } = {}) {
     onResync: (reason) => resyncs.push(reason),
     onOpen: () => opens.push(Date.now()),
     visibility,
+    keepWhenHidden: options.keepWhenHidden ?? (() => true),
     createSource: (url) => {
       const source = new FakeSource(url)
       sources.push(source)
@@ -67,6 +68,39 @@ describe('EventStream', () => {
     expect(events.map((event) => event.id)).toEqual([8])
     expect(stream.lastEventId).toBe(8)
     expect(stream.recent.toArray().map((event) => event.id)).toEqual([7, 8])
+  })
+
+  it('closes the stream of a hidden tab and replays what it missed once shown', async () => {
+    const { stream, sources, last, events, opens, resyncs, visibility } = setup({ keepWhenHidden: () => false })
+    stream.start()
+    await settle()
+    last().open()
+    last().emit({ id: 3, type: 'ticket.status', ts: BOOT + 1 })
+    visibility.set(true)
+    expect(last().closed).toBe(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sources).toHaveLength(1)
+    visibility.set(false)
+    await settle()
+    expect(last().url).toBe('/api/events?since=3')
+    last().open()
+    expect(opens).toHaveLength(2)
+    last().emit({ id: 4, type: 'ticket.status', ts: BOOT + 2 })
+    expect(events.map((event) => event.id)).toEqual([3, 4])
+    expect(resyncs).toEqual([])
+  })
+
+  it('opens no stream in a tab born hidden, then refetches everything when shown', async () => {
+    const visibility = new FakeVisibility()
+    visibility.set(true)
+    const { stream, sources, last, resyncs } = setup({ visibility, keepWhenHidden: () => false })
+    stream.start()
+    await settle()
+    expect(sources).toHaveLength(0)
+    visibility.set(false)
+    await settle()
+    last().open()
+    expect(resyncs).toEqual(['gap'])
   })
 
   it('asks a fresh single-use token before every (re)connection', async () => {

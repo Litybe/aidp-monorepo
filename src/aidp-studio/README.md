@@ -111,3 +111,7 @@ used: the stream remembers the last bus id and reconnects to `?since=<id>`, whic
 daemon's `Bus::recent` ring (up to 100 events). Before each attempt it probes
 `GET /api/gateway/status`; a changed `startedAt` (daemon restart) or a replay starting after a gap
 refetches the whole cache, through the batcher. Backoff: 1 s, doubling, capped at 30 s.
+
+A browser allows 6 connections per daemon over HTTP/1.1, so a hidden tab closes its stream and
+replays what it missed once shown. One tab per origin (`electNotifier`, a Web Lock) keeps it when
+notifications can be shown.

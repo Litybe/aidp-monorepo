@@ -15,6 +15,8 @@ use serde_json::Value;
 use crate::builtin_providers::{builtin_providers, production_runner};
 
 const CACHE_TTL: Duration = Duration::from_secs(60);
+/// The oldest value a screen is answered at once while the daemon reads a new one.
+const STALE_LIMIT: Duration = Duration::from_secs(300);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const BASE_URL_ENV: &str = "ANTHROPIC_BASE_URL";
 const KEY_ENVS: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
@@ -83,7 +85,16 @@ pub fn provider_quotas(
     config: &ProvidersConfig,
     known: Option<&QuotaSubscription>,
 ) -> Vec<ProviderQuota> {
-    collect_provider_quotas(config, known, None)
+    collect_provider_quotas(config, known, None, false)
+}
+
+/// [`provider_quotas`] for the screens, which must not wait for a provider CLI: an expired value is
+/// answered at once and read again in the background. The dispatcher stamps what it reads, so it waits.
+pub fn shown_provider_quotas(
+    config: &ProvidersConfig,
+    known: Option<&QuotaSubscription>,
+) -> Vec<ProviderQuota> {
+    collect_provider_quotas(config, known, None, true)
 }
 
 /// Re-reads every provider quota source now, whatever `CACHE_TTL` says. Only a read that began
@@ -92,13 +103,14 @@ pub fn refresh_provider_quotas(
     config: &ProvidersConfig,
     known: Option<&QuotaSubscription>,
 ) -> Vec<ProviderQuota> {
-    collect_provider_quotas(config, known, Some(Instant::now()))
+    collect_provider_quotas(config, known, Some(Instant::now()), false)
 }
 
 fn collect_provider_quotas(
     config: &ProvidersConfig,
     known: Option<&QuotaSubscription>,
     newer_than: Option<Instant>,
+    stale_ok: bool,
 ) -> Vec<ProviderQuota> {
     let all = builtin_providers(production_runner(), config);
     let providers: Vec<_> = distinct_sources(config, all.keys())
@@ -111,7 +123,13 @@ fn collect_provider_quotas(
             .map(|(id, provider)| {
                 (
                     id,
-                    scope.spawn(move || cached_quota(config, id, provider, known, newer_than)),
+                    scope.spawn(move || {
+                        if stale_ok {
+                            shown_quota(config, id, provider, known)
+                        } else {
+                            cached_quota(config, id, provider, known, newer_than)
+                        }
+                    }),
                 )
             })
             .collect();
@@ -216,6 +234,43 @@ fn cached_quota(
     cached_quota_for_key(&key, newer_than, || {
         fetch_quota(config, id, provider.as_ref(), known)
     })
+}
+
+fn shown_quota(
+    config: &ProvidersConfig,
+    id: &str,
+    provider: &Arc<dyn AgentProvider>,
+    known: Option<&QuotaSubscription>,
+) -> Option<ProviderQuota> {
+    let (config, id, provider) = (config.clone(), id.to_string(), Arc::clone(provider));
+    let known = known.cloned();
+    shown_quota_for_key(cache_key(&config, &id), move || {
+        fetch_quota(&config, &id, provider.as_ref(), known.as_ref())
+    })
+}
+
+/// The value of `key` younger than `STALE_LIMIT` at once, `fetch` running behind it when it has
+/// expired; otherwise the caller waits for `fetch`.
+fn shown_quota_for_key(
+    key: String,
+    fetch: impl FnOnce() -> Option<ProviderQuota> + Send + 'static,
+) -> Option<ProviderQuota> {
+    let stale = locked(cache())
+        .get(&key)
+        .filter(|(at, _)| (CACHE_TTL..STALE_LIMIT).contains(&at.elapsed()))
+        .map(|(_, quota)| quota.clone());
+    let Some(quota) = stale else {
+        return cached_quota_for_key(&key, None, fetch);
+    };
+    let idle = locked(flights())
+        .entry(key.clone())
+        .or_default()
+        .try_lock()
+        .is_ok();
+    if idle {
+        let _ = std::thread::Builder::new().spawn(move || cached_quota_for_key(&key, None, fetch));
+    }
+    quota
 }
 
 fn cached_quota_for_key(

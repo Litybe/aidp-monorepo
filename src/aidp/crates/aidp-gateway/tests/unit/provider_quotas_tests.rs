@@ -264,3 +264,28 @@ fn a_forced_read_shares_only_a_read_that_began_after_it_was_asked() {
     .expect("renewed quota");
     assert_eq!(renewed.fetched_at, FETCHED_AT_SECOND);
 }
+
+#[test]
+fn an_expired_quota_is_shown_at_once_and_read_again_behind() {
+    let key = "shown_quota_key";
+    let old = sample_quota(0.8, "2026-01-01T00:00:00Z");
+    let expired = std::time::Instant::now()
+        .checked_sub(super::CACHE_TTL)
+        .expect("uptime over the cache TTL");
+    super::locked(super::cache()).insert(key.to_string(), (expired, Some(old.clone())));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (done, read) = std::sync::mpsc::channel();
+    let new = sample_quota(0.2, "2026-01-01T00:01:00Z");
+    let fetched = new.clone();
+    let shown = super::shown_quota_for_key(key.to_string(), move || {
+        held.recv().expect("released");
+        done.send(()).expect("reported");
+        Some(fetched)
+    });
+    assert_eq!(shown, Some(old));
+    release.send(()).expect("reader waiting");
+    read.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("read behind");
+    let renewed = super::cached_quota_for_key(key, None, || panic!("already read"));
+    assert_eq!(renewed, Some(new));
+}

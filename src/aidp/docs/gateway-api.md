@@ -1450,7 +1450,8 @@ nothing.
 
 ### `GET /api/usage/provider-quotas`
 
-Cached 60 s; if a refresh fails or returns no data, the entry keeps its last known data and original
+Cached 60 s. A value expired for less than 5 minutes is answered at once and read again in the
+background; only a first read, or an older value, waits for the provider. If a refresh fails or returns no data, the entry keeps its last known data and original
 `fetchedAt` with `error` set. Returns `{ providers, subscriptions }`. `providers` is one entry per quota source (a
 provider's `groups` of windows, `usage`, `error`, `fetchedAt`), one per account (Hermes profiles on the
 same `--provider` count once). `subscriptions` is the aggregate per plan, already computed: `claude` (from
