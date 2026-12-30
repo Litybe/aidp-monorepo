@@ -120,4 +120,15 @@ describe('Unity', () => {
     expect(navigate).toHaveBeenCalledWith({ to: '/sessions/$id', params: { id: 's-live' } })
     expect(calls.some((c) => c.method === 'POST' && c.path.includes('/reply'))).toBe(false)
   })
+
+  it('draws the health issues 100 at a time', async () => {
+    search.value = { tab: 'health' }
+    const issues = Array.from({ length: 130 }, (_, i) => ({ kind: 'unused_asset', severity: 'info', path: `Assets/a${i}.png`, guid: `g${i}`, message: 'orphelin', size_bytes: 0 }))
+    mockFetch({ 'GET /unity/health': { body: { project_root: 'p', total_assets: 130, summary: { errors: 0, warnings: 0, unused_total: 130, unused_bytes: 0 }, issues } } })
+    renderPage(<UnityPage />)
+    expect(await screen.findByText('Assets/a99.png')).toBeInTheDocument()
+    expect(screen.queryByText('Assets/a100.png')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Afficher 30 de plus (30 restants)' }))
+    expect(screen.getByText('Assets/a129.png')).toBeInTheDocument()
+  })
 })

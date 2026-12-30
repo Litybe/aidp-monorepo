@@ -1,13 +1,39 @@
 import { Button } from '../../components/ui/Button'
 import { Link } from '@tanstack/react-router'
-import { Component, createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
+import { Component, createContext, useContext, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
 import { useProjects } from '../../api/queries'
 import { ProjectOverrideContext, selectProject } from '../../components/ProjectSelector'
 import { CARD_ACTION, CARD_BODY, ChatCard, folderOf } from './ChatCard'
 import { projectOfPath, UNITY_TOOL_LABELS, UNITY_TOOL_TABS, type UnityRef } from './unityRefs'
 
-/** The Unity page's tools, in their own chunk: nothing loads until a card is opened. */
-const UnityToolView = lazy(() => import('../unity/UnityToolView'))
+let loadedToolView: ComponentType<{ unityRef: UnityRef }> | null = null
+
+/**
+ * The Unity page's tools, in their own chunk: nothing loads until a card is opened.
+ * Not `lazy`: React holds the reveal of a Suspense fallback back by 300 ms, on every card.
+ */
+function ToolView({ unityRef }: { unityRef: UnityRef }) {
+  const [View, setView] = useState(() => loadedToolView)
+  const [failure, setFailure] = useState<unknown>(null)
+  useEffect(() => {
+    if (View) return
+    let live = true
+    import('../unity/UnityToolView').then(
+      (module) => {
+        loadedToolView = module.default
+        if (live) setView(() => module.default)
+      },
+      (error: unknown) => {
+        if (live) setFailure(error)
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [View])
+  if (failure) throw failure
+  return View ? <View unityRef={unityRef} /> : <p className="text-xs text-ink-faint">Chargement…</p>
+}
 
 /** Set by a session page: its working directory, so a Unity card reads the session's project. */
 export const SessionCwdContext = createContext<string | null>(null)
@@ -58,9 +84,7 @@ export function UnityChatCard({ unityRef, initiallyOpen = false }: { unityRef: U
         <div className={`${CARD_BODY} @container max-h-[40rem] overflow-auto p-2 text-sm`}>
           <ProjectOverrideContext.Provider value={project}>
             <CardBoundary>
-              <Suspense fallback={<p className="text-xs text-ink-faint">Chargement…</p>}>
-                <UnityToolView unityRef={unityRef} />
-              </Suspense>
+              <ToolView unityRef={unityRef} />
             </CardBoundary>
           </ProjectOverrideContext.Provider>
         </div>

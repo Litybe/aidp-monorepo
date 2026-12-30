@@ -1,14 +1,20 @@
 //! Lookup of the web UI build: index fallback, MIME types, cache policy and traversal refusal.
 
-use super::{accepted_encodings, cache_control, decode_segments, is_api_path, mime_for, StaticUi};
+use super::{
+    accepted_encodings, cache_control, decode_segments, encode_json, is_api_path, mime_for,
+    StaticUi,
+};
 use crate::models::constants::static_ui::{
-    ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, INDEX_FILE, MIME_DEFAULT, MIME_HTML,
+    ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT,
+    MIME_HTML,
 };
 use crate::models::enums::content_encoding::ContentEncoding;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::static_file::StaticFile;
 use aidp_testkit::TempWorkspace;
+use flate2::read::GzDecoder;
 use std::fs;
+use std::io::Read;
 use tiny_http::Method;
 
 const UI_DIR: &str = "dist";
@@ -315,4 +321,21 @@ fn accept_encoding_is_parsed_in_server_preference_order() {
     assert!(accepted_encodings(BOTH_REFUSED).is_empty());
     assert!(accepted_encodings(WILDCARD).is_empty());
     assert!(accepted_encodings(NO_ENCODING).is_empty());
+}
+
+#[test]
+fn big_json_is_gzipped_only_when_accepted() {
+    let body = "a".repeat(GZIP_MIN_BYTES);
+    let (packed, encoding) = encode_json(body.clone(), "gzip, deflate, br");
+    assert_eq!(encoding, Some(ContentEncoding::Gzip));
+    let mut unpacked = String::new();
+    GzDecoder::new(packed.as_slice())
+        .read_to_string(&mut unpacked)
+        .expect("gzip body");
+    assert_eq!(unpacked, body);
+    for accept in ["", "br", "gzip;q=0"] {
+        assert_eq!(encode_json(body.clone(), accept).1, None, "{accept}");
+    }
+    let small = "a".repeat(GZIP_MIN_BYTES - 1);
+    assert_eq!(encode_json(small.clone(), "gzip").0, small.into_bytes());
 }

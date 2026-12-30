@@ -6,6 +6,7 @@ mod anims;
 mod audio;
 mod build;
 mod health;
+mod index_cache;
 mod kinds;
 mod palette;
 mod prefab_patch;
@@ -34,6 +35,7 @@ pub use health::{
     inspect_health_with_index, HealthIssue, HealthSummary, IssueKind, Severity, UnityAssetDeps,
     UnityHealthReport,
 };
+pub use index_cache::IndexCache;
 pub use kinds::{
     AnimatorIssueKind, AnimatorMode, AnimatorParamKind, PaletteMode, PrefabFieldKind,
     PrefabGizmoKind, ScriptableColumnKind,
@@ -61,12 +63,12 @@ pub use sprites::{
 };
 
 use crate::UnityError;
+use index_cache::{Entry, Listing, Parsed};
 use regex::Regex;
 use serde_yaml::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::sync::LazyLock;
-use walkdir::WalkDir;
+use std::sync::{Arc, LazyLock};
 
 const ASSETS_DIR: &str = "Assets";
 const META_EXT: &str = ".meta";
@@ -116,6 +118,27 @@ pub struct AudioMeta {
     pub load_type: Option<i64>,
     pub force_to_mono: Option<bool>,
     pub compression_format: Option<i64>,
+}
+
+/// What one asset `.meta` declares.
+struct Meta {
+    guid: String,
+    texture: Option<TextureMeta>,
+    audio: Option<AudioMeta>,
+}
+
+/// The GUIDs one Unity YAML file points to.
+struct TextRefs {
+    guids: Vec<String>,
+    missing_script: bool,
+}
+
+/// What was read from disk, by file.
+#[derive(Default)]
+struct ParsedFiles {
+    metas: Parsed<Option<Arc<Meta>>>,
+    texts: Parsed<Option<Arc<TextRefs>>>,
+    external: Parsed<Option<String>>,
 }
 
 /// One asset under `Assets/` (a file or a folder with a `.meta`).
@@ -207,60 +230,66 @@ fn audio_meta(importer: &Value) -> AudioMeta {
 
 impl ProjectIndex {
     pub fn build(project_root: &Path) -> Result<Self, UnityError> {
-        let assets_root = project_root.join(ASSETS_DIR);
-        if !assets_root.is_dir() {
-            return Err(UnityError::InvalidValue {
-                name: "project",
-                value: format!("no Assets folder in {}", project_root.display()),
-            });
-        }
+        let listing = Listing::read(project_root)?;
+        Ok(Self::assemble(
+            project_root,
+            &listing,
+            &mut ParsedFiles::default(),
+        ))
+    }
+
+    fn assemble(project_root: &Path, listing: &Listing, files: &mut ParsedFiles) -> Self {
+        let by_path: HashMap<&Path, &Entry> = listing
+            .assets
+            .iter()
+            .map(|entry| (entry.path.as_path(), entry))
+            .collect();
+        let (metas, sources): (Vec<&Entry>, Vec<&Entry>) = listing
+            .assets
+            .iter()
+            .filter(|entry| entry.is_file() && is_meta(&entry.path))
+            .filter_map(|meta| {
+                let source = *by_path.get(meta.path.with_extension("").as_path())?;
+                (!source.is_symlink).then_some((meta, source))
+            })
+            .unzip();
+        let parsed = files.metas.refresh(&metas, read_meta);
         let mut assets = Vec::new();
-        let mut texts: Vec<(usize, String, String)> = Vec::new();
-        let walk = WalkDir::new(&assets_root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| e.depth() == 0 || !skipped(&e.file_name().to_string_lossy()));
-        for entry in walk.filter_map(Result::ok) {
-            let name = entry.file_name().to_string_lossy();
-            if entry.path_is_symlink() || !entry.file_type().is_file() || !name.ends_with(META_EXT)
-            {
-                continue;
-            }
-            let asset_file = entry.path().with_extension("");
-            let Ok(file_meta) = std::fs::symlink_metadata(&asset_file) else {
+        let mut texts: Vec<&Entry> = Vec::new();
+        let mut text_owners = Vec::new();
+        for (source, meta) in sources.into_iter().zip(parsed) {
+            let Some(meta) = meta else {
                 continue;
             };
-            if file_meta.file_type().is_symlink() {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(entry.path()) else {
-                continue;
-            };
-            let Some(guid) = GUID_RE.captures(&text).map(|c| c[1].to_string()) else {
-                continue;
-            };
-            let quoted = GUID_RE.replace_all(&text, r#"guid: "$1""#);
-            let doc: Value = serde_yaml::from_str(&quoted).unwrap_or(Value::Null);
-            let rel = asset_file
+            let rel = source
+                .path
                 .strip_prefix(project_root)
-                .unwrap_or(&asset_file)
+                .unwrap_or(&source.path)
                 .to_string_lossy()
                 .replace('\\', "/");
-            let index = assets.len();
             let ext = extension(&rel);
-            let is_dir = file_meta.is_dir();
-            if !is_dir && TEXT_EXTS.iter().any(|t| t.eq_ignore_ascii_case(&ext)) {
-                texts.push((index, ext, asset_file.to_string_lossy().into_owned()));
+            if !source.is_dir
+                && source.stamp.0 <= MAX_TEXT_BYTES
+                && TEXT_EXTS.iter().any(|t| t.eq_ignore_ascii_case(&ext))
+            {
+                texts.push(source);
+                text_owners.push(assets.len());
             }
             assets.push(Asset {
                 path: rel,
-                guid,
-                size: if is_dir { 0 } else { file_meta.len() },
-                is_dir,
-                texture: doc.get("TextureImporter").map(texture_meta),
-                audio: doc.get("AudioImporter").map(audio_meta),
+                guid: meta.guid.clone(),
+                size: if source.is_dir { 0 } else { source.stamp.0 },
+                is_dir: source.is_dir,
+                texture: meta.texture.clone(),
+                audio: meta.audio.clone(),
             });
         }
+        let references = files.texts.refresh(&texts, read_text_refs);
+        let packages: Vec<&Entry> = listing
+            .external
+            .iter()
+            .filter(|entry| entry.is_file() && is_meta(&entry.path))
+            .collect();
         let by_guid: HashMap<String, usize> = assets
             .iter()
             .enumerate()
@@ -269,14 +298,28 @@ impl ProjectIndex {
         let mut index = Self {
             references: vec![BTreeSet::new(); assets.len()],
             referenced_by: vec![BTreeSet::new(); assets.len()],
-            external: external_guids(project_root),
+            external: files
+                .external
+                .refresh(&packages, read_guid)
+                .into_iter()
+                .flatten()
+                .collect(),
             assets,
             by_guid,
             broken: Vec::new(),
             missing_scripts: Vec::new(),
         };
-        for (i, ext, file) in texts {
-            index.scan_text(i, &ext, &file);
+        for (from, found) in text_owners.into_iter().zip(references) {
+            let Some(found) = found else {
+                continue;
+            };
+            if found.missing_script {
+                index.missing_scripts.push(from);
+            }
+            let own = index.assets[from].guid.clone();
+            for guid in found.guids.iter().filter(|g| **g != own) {
+                index.link(from, guid, true);
+            }
         }
         for i in 0..index.assets.len() {
             let secondary = index.assets[i]
@@ -288,35 +331,7 @@ impl ProjectIndex {
                 index.link(i, &guid, false);
             }
         }
-        Ok(index)
-    }
-
-    fn scan_text(&mut self, from: usize, ext: &str, file: &str) {
-        let Ok(meta) = std::fs::metadata(file) else {
-            return;
-        };
-        if meta.len() > MAX_TEXT_BYTES {
-            return;
-        }
-        let Ok(bytes) = std::fs::read(file) else {
-            return;
-        };
-        if !bytes.starts_with(YAML_HEADER) {
-            return;
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        if SCRIPT_HOLDER_EXTS.contains(&ext) && text.contains(MISSING_SCRIPT) {
-            self.missing_scripts.push(from);
-        }
-        let own = self.assets[from].guid.clone();
-        let guids: BTreeSet<&str> = GUID_RE
-            .captures_iter(&text)
-            .filter_map(|c| c.get(1).map(|m| m.as_str()))
-            .filter(|g| *g != own)
-            .collect();
-        for guid in guids {
-            self.link(from, guid, true);
-        }
+        index
     }
 
     fn link(&mut self, from: usize, guid: &str, report_broken: bool) {
@@ -340,25 +355,45 @@ impl ProjectIndex {
     }
 }
 
-fn external_guids(project_root: &Path) -> HashSet<String> {
-    let mut guids = HashSet::new();
-    for dir in EXTERNAL_DIRS {
-        for entry in WalkDir::new(project_root.join(dir))
-            .follow_links(false)
-            .into_iter()
-            .filter_map(Result::ok)
-            .filter(|e| {
-                e.file_type().is_file() && e.file_name().to_string_lossy().ends_with(META_EXT)
-            })
-        {
-            if let Ok(text) = std::fs::read_to_string(entry.path()) {
-                if let Some(c) = GUID_RE.captures(&text) {
-                    guids.insert(c[1].to_string());
-                }
-            }
-        }
+fn is_meta(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(META_EXT)
+}
+
+fn guid_in(text: &str) -> Option<String> {
+    GUID_RE.captures(text).map(|c| c[1].to_string())
+}
+
+fn read_guid(path: &Path) -> Option<String> {
+    guid_in(&std::fs::read_to_string(path).ok()?)
+}
+
+fn read_meta(path: &Path) -> Option<Arc<Meta>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let guid = guid_in(&text)?;
+    let quoted = GUID_RE.replace_all(&text, r#"guid: "$1""#);
+    let doc: Value = serde_yaml::from_str(&quoted).unwrap_or(Value::Null);
+    Some(Arc::new(Meta {
+        guid,
+        texture: doc.get("TextureImporter").map(texture_meta),
+        audio: doc.get("AudioImporter").map(audio_meta),
+    }))
+}
+
+fn read_text_refs(file: &Path) -> Option<Arc<TextRefs>> {
+    let bytes = std::fs::read(file).ok()?;
+    if !bytes.starts_with(YAML_HEADER) {
+        return None;
     }
-    guids
+    let text = String::from_utf8_lossy(&bytes);
+    let ext = extension(&file.to_string_lossy());
+    let guids: BTreeSet<&str> = GUID_RE
+        .captures_iter(&text)
+        .filter_map(|c| c.get(1).map(|m| m.as_str()))
+        .collect();
+    Some(Arc::new(TextRefs {
+        guids: guids.into_iter().map(str::to_string).collect(),
+        missing_script: SCRIPT_HOLDER_EXTS.contains(&ext.as_str()) && text.contains(MISSING_SCRIPT),
+    }))
 }
 
 #[cfg(test)]

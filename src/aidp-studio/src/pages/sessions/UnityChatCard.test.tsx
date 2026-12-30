@@ -56,6 +56,9 @@ describe('Unity cards in a session chat', () => {
     await waitFor(() => expect(calls.some((call) => call.path === '/unity/audio?project=game')).toBe(true))
     fireEvent.click(screen.getByRole('button', { name: 'Replier' }))
     expect(screen.queryByText(/Clip introuvable/)).toBeNull()
+    // The tool's chunk is loaded: opening again shows it at once, with no loading line in between.
+    fireEvent.click(screen.getByRole('button', { name: 'Afficher ici' }))
+    expect(screen.getByText(/Clip introuvable/)).toBeInTheDocument()
   })
 
   it('shows a ::unity line open, once, without a duplicate card', async () => {

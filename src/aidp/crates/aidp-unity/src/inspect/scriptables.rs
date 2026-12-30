@@ -2,6 +2,7 @@ use super::kinds::ScriptableColumnKind;
 use super::prefab_patch::{patch_file, PrefabFieldPatch, PrefabPatchResult};
 use super::units::{guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of};
 use super::{ProjectIndex, UnityError};
+use rayon::prelude::*;
 use serde::Serialize;
 use serde_yaml::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -277,13 +278,15 @@ struct Group {
 
 fn groups(root: &Path, index: &ProjectIndex) -> Vec<Group> {
     let mut by_script: BTreeMap<String, Vec<Loaded>> = BTreeMap::new();
-    for at in 0..index.assets.len() {
-        if let Some(loaded) = load_asset(root, index, at) {
-            by_script
-                .entry(loaded.script_guid.clone())
-                .or_default()
-                .push(loaded);
-        }
+    let all: Vec<Loaded> = (0..index.assets.len())
+        .into_par_iter()
+        .filter_map(|at| load_asset(root, index, at))
+        .collect();
+    for loaded in all {
+        by_script
+            .entry(loaded.script_guid.clone())
+            .or_default()
+            .push(loaded);
     }
     by_script
         .into_iter()

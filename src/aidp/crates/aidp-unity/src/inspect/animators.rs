@@ -3,6 +3,7 @@ use super::units::{
     file_id, guid_of, id_of, invalid, parse_doc, read_yaml_asset, split_docs, text_of, vec3,
 };
 use super::{ProjectIndex, UnityError};
+use rayon::prelude::*;
 use serde::Serialize;
 use serde_yaml::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -393,7 +394,7 @@ fn load(root: &Path, index: &ProjectIndex, rel_path: &str) -> Result<AnimatorDet
 pub fn list_animators_with_index(root: &Path, index: &ProjectIndex) -> Vec<AnimatorSummary> {
     index
         .assets
-        .iter()
+        .par_iter()
         .filter(|a| !a.is_dir && a.path.ends_with(CONTROLLER_EXT))
         .filter_map(|asset| {
             let detail = load(root, index, &asset.path).ok()?;

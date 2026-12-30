@@ -94,6 +94,10 @@ These guards narrow the risk without removing it: a build or test command the al
 - Errors are `{"error": "<message>", "code": "<slug>"}` at the matching HTTP status code — see [Error responses](#error-responses) for the status table.
 - CORS is restricted to `AIDP_ALLOWED_ORIGINS` since **LOC-26**: the exact `Origin` is echoed only when allowed, never `*` (see [Access policy — LOC-26](#access-policy--loc-26)). `Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS` is unchanged. Since **Lot 5a** every route also passes one auth gate before dispatch — see [Auth and read-only mode](#auth-and-read-only-mode--lot-5a) below. This Lot is the revisit the earlier localhost-only posture called for.
 - `OPTIONS` on any path returns `204` with no body and the CORS headers the LOC-26 rules allow (preflight), and always passes the auth gate.
+- A JSON body of 1024 bytes or more is sent with `Content-Encoding: gzip` when `Accept-Encoding` names `gzip`.
+- The `GET /api/unity/*` inspections read a per-project index kept in memory and built at daemon start. The
+  files are listed again when the last check is over a second old, and only the changed ones are read;
+  `?refresh=true` reads every file again.
 
 ## Error responses
 
@@ -242,7 +246,7 @@ reach the API routes, and other methods keep their API behaviour. For those requ
 `Cache-Control: public, max-age=31536000, immutable`; `index.html` and every other file get
 `no-cache`. Every answer carries `X-Content-Type-Options: nosniff` and `Vary: Accept-Encoding`.
 
-**Precompressed files.** The daemon never compresses on the fly. When the build wrote
+**Precompressed files.** The daemon never compresses these files on the fly. When the build wrote
 `<file>.br` or `<file>.gz` next to a file and `Accept-Encoding` names `br` or `gzip` (not with
 `q=0`; `*` is ignored), it sends that variant with `Content-Encoding`, Brotli first. The content type
 and cache policy stay those of the original file, which must exist.

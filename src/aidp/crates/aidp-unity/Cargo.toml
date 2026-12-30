@@ -20,6 +20,7 @@ chrono.workspace = true
 regex.workspace = true
 serde_yaml.workspace = true
 walkdir.workspace = true
+rayon = "1"
 png.workspace = true
 thiserror.workspace = true
 ts-rs = { version = "12", optional = true }

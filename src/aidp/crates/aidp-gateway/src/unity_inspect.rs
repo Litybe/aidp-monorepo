@@ -20,15 +20,15 @@ use aidp_unity::inspect::{
     inspect_palette_with_index, inspect_prefab, inspect_scenes_with_index,
     inspect_scriptable_table_with_index, inspect_sprites_with_index, list_animators_with_index,
     list_anims, list_prefabs, list_scriptable_types_with_index, load_profiler_snapshots,
-    parse_palette_colors, patch_prefab, patch_scriptable, BuildResponse, PaletteOptions,
-    PrefabFieldPatch, PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
+    parse_palette_colors, patch_prefab, patch_scriptable, BuildResponse, IndexCache,
+    PaletteOptions, PrefabFieldPatch, PrefabPatchResult, ProfilerSnapshot, ProjectIndex,
 };
 use aidp_unity::UnityError;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tiny_http::Method;
 
@@ -43,7 +43,7 @@ const QUERY_TOLERANCE: &str = "tolerance";
 const QUERY_MAX_SPRITES: &str = "max_sprites";
 const PROFILER_DIR: &str = "unity-profiler";
 const QUERY_REFRESH: &str = "refresh";
-const INDEX_TTL: Duration = Duration::from_secs(15);
+const REVALIDATE_AFTER: Duration = Duration::from_secs(1);
 const NO_FILE: &str = "file not found";
 const TOO_LARGE: &str = "file too large";
 const MIME_TYPES: [(&str, &str); 7] = [
@@ -66,35 +66,63 @@ fn mime_of(path: &Path) -> Option<&'static str> {
         .map(|(_, mime)| *mime)
 }
 
-type IndexCache = Mutex<HashMap<PathBuf, (Instant, Arc<ProjectIndex>)>>;
-
-fn index_cache() -> &'static IndexCache {
-    static CACHE: OnceLock<IndexCache> = OnceLock::new();
-    CACHE.get_or_init(Mutex::default)
+#[derive(Default)]
+struct IndexSlot {
+    cache: IndexCache,
+    fresh: Option<(Instant, Arc<ProjectIndex>)>,
 }
 
-/// The `ProjectIndex` of `root`, rebuilt when older than 15 s or when `refresh` is set.
-pub(crate) fn cached_index(root: &Path, refresh: bool) -> Result<Arc<ProjectIndex>, UnityError> {
-    let key = root.to_path_buf();
-    let fresh = index_cache()
+type IndexSlots = Mutex<HashMap<PathBuf, Arc<Mutex<IndexSlot>>>>;
+
+fn index_slot(root: &Path) -> Arc<Mutex<IndexSlot>> {
+    static SLOTS: OnceLock<IndexSlots> = OnceLock::new();
+    let mut slots = SLOTS
+        .get_or_init(Mutex::default)
         .lock()
-        .ok()
-        .and_then(|cache| cache.get(&key).cloned())
-        .filter(|(built, _)| !refresh && built.elapsed() < INDEX_TTL);
-    if let Some((_, index)) = fresh {
-        return Ok(index);
+        .unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(slots.entry(root.to_path_buf()).or_default())
+}
+
+/// The `ProjectIndex` of `root`, checked against the files at most once a second; `refresh` reads
+/// every file again. Concurrent requests wait for one build.
+pub(crate) fn cached_index(root: &Path, refresh: bool) -> Result<Arc<ProjectIndex>, UnityError> {
+    let slot = index_slot(root);
+    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if refresh {
+        *slot = IndexSlot::default();
     }
-    let index = Arc::new(ProjectIndex::build(root)?);
-    if let Ok(mut cache) = index_cache().lock() {
-        cache.insert(key, (Instant::now(), Arc::clone(&index)));
+    if let Some((checked, index)) = &slot.fresh {
+        if checked.elapsed() < REVALIDATE_AFTER {
+            return Ok(Arc::clone(index));
+        }
     }
+    let index = slot.cache.load(root)?;
+    slot.fresh = Some((Instant::now(), Arc::clone(&index)));
     Ok(index)
 }
 
-/// Drops the cached index of `root`, after a change under its `Assets/`.
+/// Makes the next request check `root` again, after a change under its `Assets/`.
 pub fn invalidate_index(root: &Path) {
-    if let Ok(mut cache) = index_cache().lock() {
-        cache.remove(root);
+    index_slot(root)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .fresh = None;
+}
+
+/// Indexes the Unity projects among `roots` and lists their editors, so their first request finds
+/// the files already read.
+pub(crate) fn warm_indexes(roots: &[PathBuf]) {
+    let mut unity = roots
+        .iter()
+        .filter(|root| root.join(ASSETS_DIR).is_dir())
+        .peekable();
+    if unity.peek().is_some() {
+        crate::unity_routes::warm_processes();
+    }
+    for root in unity {
+        if let Err(error) = cached_index(root, false) {
+            tracing::warn!(%error, root = %root.display(), "unity index warm-up failed");
+        }
     }
 }
 

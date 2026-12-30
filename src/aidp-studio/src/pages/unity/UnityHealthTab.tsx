@@ -16,6 +16,8 @@ const KIND_LABELS: Record<IssueKind, string> = {
   audio_import: 'Import audio',
   unused_asset: 'Asset orphelin',
 }
+/** Rows drawn at once: a whole project's issues take seconds to lay out on a phone. */
+const ROWS_STEP = 100
 const SEVERITY_TONE: Record<IssueSeverity, string> = { error: 'text-err', warning: 'text-warn', info: 'text-ink-muted' }
 
 function PathButton({ path, onPick }: { path: string; onPick: (path: string) => void }) {
@@ -63,35 +65,44 @@ function DepsPanel({ path, onPick }: { path: string; onPick: (path: string) => v
 }
 
 function IssueTable({ issues, onPick }: { issues: HealthIssue[]; onPick: (path: string) => void }) {
+  const [limit, setLimit] = useState(ROWS_STEP)
   if (issues.length === 0) return <p className="text-ink-muted">Aucun résultat.</p>
+  const rest = issues.length - limit
   return (
-    <table className="w-full text-left text-xs">
-      <thead className="text-ink-muted">
-        <tr>
-          <th className="py-1 pr-2">Type</th>
-          <th className="py-1 pr-2">Asset</th>
-          <th className="py-1 pr-2">Détail</th>
-          <th className="py-1" />
-        </tr>
-      </thead>
-      <tbody>
-        {issues.map((issue, index) => (
-          <tr key={`${issue.kind}:${issue.path}:${index}`} className="border-t border-line align-top">
-            <td className={`py-1 pr-2 whitespace-nowrap ${SEVERITY_TONE[issue.severity]}`}>{KIND_LABELS[issue.kind]}</td>
-            <td className="py-1 pr-2">
-              <PathButton path={issue.path} onPick={onPick} />
-              {issue.size_bytes > 0 ? <span className="ml-1 text-ink-faint">{formatBytes(issue.size_bytes)}</span> : null}
-            </td>
-            <td className="py-1 pr-2 text-ink-soft">{issue.message}</td>
-            <td className="py-1 whitespace-nowrap">
-              <AgentRefActions
-                reference={{ path: issue.path, guid: issue.guid, detail: `${KIND_LABELS[issue.kind]} (${issue.severity}): ${issue.message}`, command: 'aidp unity health --project .' }}
-              />
-            </td>
+    <>
+      <table className="w-full text-left text-xs">
+        <thead className="text-ink-muted">
+          <tr>
+            <th className="py-1 pr-2">Type</th>
+            <th className="py-1 pr-2">Asset</th>
+            <th className="py-1 pr-2">Détail</th>
+            <th className="py-1" />
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {issues.slice(0, limit).map((issue, index) => (
+            <tr key={`${issue.kind}:${issue.path}:${index}`} className="border-t border-line align-top">
+              <td className={`py-1 pr-2 whitespace-nowrap ${SEVERITY_TONE[issue.severity]}`}>{KIND_LABELS[issue.kind]}</td>
+              <td className="py-1 pr-2">
+                <PathButton path={issue.path} onPick={onPick} />
+                {issue.size_bytes > 0 ? <span className="ml-1 text-ink-faint">{formatBytes(issue.size_bytes)}</span> : null}
+              </td>
+              <td className="py-1 pr-2 text-ink-soft">{issue.message}</td>
+              <td className="py-1 whitespace-nowrap">
+                <AgentRefActions
+                  reference={{ path: issue.path, guid: issue.guid, detail: `${KIND_LABELS[issue.kind]} (${issue.severity}): ${issue.message}`, command: 'aidp unity health --project .' }}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rest > 0 ? (
+        <Button size="sm" className="mt-2 min-h-11" onClick={() => setLimit(limit + ROWS_STEP)}>
+          Afficher {Math.min(ROWS_STEP, rest)} de plus ({rest} restants)
+        </Button>
+      ) : null}
+    </>
   )
 }
 

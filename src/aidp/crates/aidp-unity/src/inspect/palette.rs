@@ -5,6 +5,7 @@ use super::sprites::is_normal_map;
 use super::{extension, ProjectIndex};
 use crate::UnityError;
 use png::{ColorType, Decoder, Transformations};
+use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs::File;
@@ -199,7 +200,7 @@ fn discover_sources(root: &Path) -> Vec<PaletteSource> {
     );
     let mut sources: Vec<PaletteSource> = files
         .into_iter()
-        .filter(|p| p.is_file() && is_palette_file(&p.to_string_lossy()))
+        .filter(|p| is_palette_file(&p.to_string_lossy()) && p.is_file())
         .filter_map(|p| {
             let colors = read_palette_file(&p)?;
             let path = p
@@ -302,6 +303,64 @@ fn is_albedo_png(asset: &super::Asset) -> bool {
         && asset.texture.as_ref().and_then(|t| t.texture_type) != Some(TEXTURE_TYPE_NORMAL_MAP)
 }
 
+struct Scan {
+    sprite: SpritePalette,
+    colors: HashMap<u32, u64>,
+}
+
+/// The colors of one sprite; `guard` holds the canonical colors and the squared tolerance.
+fn scan_sprite(
+    root: &Path,
+    asset: &super::Asset,
+    guard: Option<(&Vec<[u8; 3]>, u32)>,
+) -> Option<Scan> {
+    if asset.size > MAX_PNG_BYTES {
+        return None;
+    }
+    let image = decode_png(&root.join(&asset.path))?;
+    let mut colors: HashMap<u32, u64> = HashMap::new();
+    let mut partial = 0u64;
+    for pixel in image.rgba.chunks_exact(4) {
+        match pixel[3] {
+            0 => {}
+            255 => {
+                *colors
+                    .entry(pack([pixel[0], pixel[1], pixel[2]]))
+                    .or_default() += 1
+            }
+            _ => partial += 1,
+        }
+    }
+    let mut off: Vec<(u32, u64)> = Vec::new();
+    if let Some((canon_rgb, limit_sq)) = guard {
+        off = colors
+            .iter()
+            .filter(|(&key, _)| {
+                let rgb = unpack(key);
+                !canon_rgb.iter().any(|&c| distance_sq(c, rgb) <= limit_sq)
+            })
+            .map(|(&k, &n)| (k, n))
+            .collect();
+        off.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    }
+    let sprite = SpritePalette {
+        path: asset.path.clone(),
+        guid: asset.guid.clone(),
+        width: image.width,
+        height: image.height,
+        unique_colors: colors.len(),
+        opaque_pixels: colors.values().sum(),
+        partial_alpha_pixels: partial,
+        off_palette_pixels: off.iter().map(|(_, n)| n).sum(),
+        off_palette_samples: off
+            .iter()
+            .take(TOP_SAMPLES)
+            .map(|&(k, _)| hex_of(unpack(k)))
+            .collect(),
+    };
+    Some(Scan { sprite, colors })
+}
+
 pub fn inspect_palette(
     project_root: &Path,
     options: &PaletteOptions,
@@ -335,66 +394,34 @@ pub fn inspect_palette_with_index(
     let mut summary = PaletteSummary::default();
     let mut project_colors: HashMap<u32, (u64, usize)> = HashMap::new();
     let mut sprites = Vec::new();
-    for asset in candidates {
-        let decoded = (asset.size <= MAX_PNG_BYTES && sprites.len() < max)
-            .then(|| decode_png(&root.join(&asset.path)))
-            .flatten();
-        let Some(image) = decoded else {
-            summary.sprites_skipped += 1;
-            continue;
-        };
-        let mut colors: HashMap<u32, u64> = HashMap::new();
-        let mut partial = 0u64;
-        for pixel in image.rgba.chunks_exact(4) {
-            match pixel[3] {
-                0 => {}
-                255 => {
-                    *colors
-                        .entry(pack([pixel[0], pixel[1], pixel[2]]))
-                        .or_default() += 1
-                }
-                _ => partial += 1,
+    let mut next = 0;
+    while next < candidates.len() && sprites.len() < max {
+        let end = candidates.len().min(next + (max - sprites.len()));
+        let scans: Vec<Option<Scan>> = candidates[next..end]
+            .par_iter()
+            .map(|asset| scan_sprite(root, asset, guard.then_some((&canon_rgb, limit_sq))))
+            .collect();
+        next = end;
+        for scan in scans {
+            let Some(scan) = scan else {
+                summary.sprites_skipped += 1;
+                continue;
+            };
+            for (&key, &count) in &scan.colors {
+                let entry = project_colors.entry(key).or_default();
+                entry.0 += count;
+                entry.1 += 1;
             }
+            let sprite = scan.sprite;
+            summary.sprites_scanned += 1;
+            summary.total_partial_alpha_pixels += sprite.partial_alpha_pixels;
+            summary.total_off_palette_pixels += sprite.off_palette_pixels;
+            summary.sprites_with_partial_alpha += usize::from(sprite.partial_alpha_pixels > 0);
+            summary.sprites_with_off_palette += usize::from(sprite.off_palette_pixels > 0);
+            sprites.push(sprite);
         }
-        let mut off: Vec<(u32, u64)> = Vec::new();
-        if guard {
-            off = colors
-                .iter()
-                .filter(|(&key, _)| {
-                    let rgb = unpack(key);
-                    !canon_rgb.iter().any(|&c| distance_sq(c, rgb) <= limit_sq)
-                })
-                .map(|(&k, &n)| (k, n))
-                .collect();
-            off.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        }
-        for (&key, &count) in &colors {
-            let entry = project_colors.entry(key).or_default();
-            entry.0 += count;
-            entry.1 += 1;
-        }
-        let off_pixels: u64 = off.iter().map(|(_, n)| n).sum();
-        summary.sprites_scanned += 1;
-        summary.total_partial_alpha_pixels += partial;
-        summary.total_off_palette_pixels += off_pixels;
-        summary.sprites_with_partial_alpha += usize::from(partial > 0);
-        summary.sprites_with_off_palette += usize::from(off_pixels > 0);
-        sprites.push(SpritePalette {
-            path: asset.path.clone(),
-            guid: asset.guid.clone(),
-            width: image.width,
-            height: image.height,
-            unique_colors: colors.len(),
-            opaque_pixels: colors.values().sum(),
-            partial_alpha_pixels: partial,
-            off_palette_pixels: off_pixels,
-            off_palette_samples: off
-                .iter()
-                .take(TOP_SAMPLES)
-                .map(|&(k, _)| hex_of(unpack(k)))
-                .collect(),
-        });
     }
+    summary.sprites_skipped += candidates.len() - next;
     summary.total_unique_colors = project_colors.len();
     let mut dominant: Vec<PaletteColor> = project_colors
         .into_iter()

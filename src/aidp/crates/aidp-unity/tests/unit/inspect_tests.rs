@@ -918,3 +918,30 @@ fn profiler_snapshots_round_trip_and_cap_at_one_hundred() {
     assert_eq!(all[0].timestamp, "t5");
     assert_eq!(all[99].timestamp, "t104");
 }
+
+#[test]
+fn index_cache_keeps_the_index_until_a_file_changes() {
+    let dir = fixture();
+    let root = dir.path();
+    let mut cache = IndexCache::default();
+    let first = cache.load(root).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &cache.load(root).unwrap()));
+    put(
+        root,
+        "Assets/Prefabs/Hero.prefab",
+        format!(
+            "%YAML 1.1
+--- !u!1 &1
+  sfx: {{fileID: 1, guid: {G_SFX}, type: 3}}
+"
+        )
+        .as_bytes(),
+    );
+    fs::remove_file(root.join("Packages/com.x/Thing.mat.meta")).unwrap();
+    let second = cache.load(root).unwrap();
+    let fresh = ProjectIndex::build(root).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(second.references, fresh.references);
+    assert_eq!(second.broken, fresh.broken);
+    assert_eq!(second.missing_scripts, fresh.missing_scripts);
+}
