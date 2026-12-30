@@ -39,6 +39,7 @@ use crate::threads;
 use crate::time::now_iso_with;
 use crate::unity_lock::{self, Acquire, Change, ResourceHolder, ResourceManager};
 use aidp_flows::models::constants::resource;
+pub use aidp_flows::step_at_cursor;
 use aidp_flows::{
     effect_id, ActionOutcome, Effect, EffectKind, EffectName, Event, FlowMachine, FlowState,
     FlowStatus, HumanDecision, PipelineRunStatus, Step, StepKind, StepReason, StepStatus,
@@ -192,11 +193,6 @@ pub(crate) fn ticket_status_of(state: &FlowState) -> Option<Status> {
 }
 
 /// The step the machine is positioned on: the top frame's step at its index.
-pub fn step_at_cursor(state: &FlowState) -> Option<Step> {
-    let frame = state.stack.last()?;
-    frame.steps.get(frame.index).cloned()
-}
-
 fn gates_of(with: &BTreeMap<String, Value>) -> Option<Vec<String>> {
     let list = with.get(WITH_AUTO_APPROVE_GATES)?.as_array()?;
     Some(

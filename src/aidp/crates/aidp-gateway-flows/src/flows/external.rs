@@ -1,7 +1,7 @@
 //! External executor: the jobs a run hands to its caller and the results the caller posts back.
 //! A job is derived from the persisted state, never stored, except manual actions.
 
-use super::executor::{step_at_cursor, Executor};
+use super::executor::Executor;
 use super::lock::workspace_key;
 use super::store::{Runtime, WaitRecord};
 use super::FlowEngineError;
@@ -18,8 +18,8 @@ use crate::models::enums::{
 use crate::models::{ActionJob, ExternalDigest, ExternalJob, ExternalManualEntry, ExternalResult};
 use crate::sync::lock;
 use aidp_flows::{
-    effect_id, ActionOutcome, EffectName, Event, FlowState, FlowStatus, StepKind, StepReason,
-    StepStatus, MANUAL_PREFIX,
+    effect_id, step_at_cursor, ActionOutcome, EffectName, Event, FlowState, FlowStatus, StepKind,
+    StepReason, StepStatus, MANUAL_PREFIX,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
