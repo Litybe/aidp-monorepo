@@ -36,6 +36,29 @@ class FilmTests(unittest.TestCase):
             with Image.open(films[0]["sheet"]) as sheet, Image.open(films[0]["gif"]) as gif:
                 self.assertGreater(sheet.width, 1000)
                 self.assertEqual(8, gif.n_frames)
+                self.assertEqual(film.GIF_WIDTH, gif.width)
+                for i in range(gif.n_frames):
+                    gif.seek(i)
+                    self.assertEqual(120, gif.info.get("duration"))
+
+    def test_write_gif_pillow_fallback(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for i in range(4):
+                p = os.path.join(d, "%04d.png" % i)
+                frame(300 + 10 * i).save(p)
+                paths.append(p)
+            out = os.path.join(d, "out.gif")
+            orig = film.find_ffmpeg
+            film.find_ffmpeg = lambda: None
+            try:
+                film.write_gif(paths, out)
+            finally:
+                film.find_ffmpeg = orig
+            with Image.open(out) as gif:
+                self.assertEqual(4, gif.n_frames)
+                self.assertEqual(film.GIF_WIDTH, gif.width)
+                self.assertEqual(2, gif.disposal_method)
 
 
 if __name__ == "__main__":

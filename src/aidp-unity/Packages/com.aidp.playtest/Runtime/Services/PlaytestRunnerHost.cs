@@ -40,13 +40,15 @@ namespace Aidp.Playtest
                 gifFramesDir = Path.Combine(_options.ProjectRoot, PlaytestPaths.RelativeCaptureDir(_scenario.Id), PlaytestConstants.FramesDirectory);
                 if (Directory.Exists(gifFramesDir))
                     Directory.Delete(gifFramesDir, true);
-                _recording = true;
-                StartCoroutine(RecordFrames(gifFramesDir));
             }
 
             PlaytestRegistry registry = PlaytestRegistry.FromLoadedAssemblies();
             var runner = new PlaytestRunner(registry, _options);
-            yield return runner.Run(_scenario, result);
+            yield return runner.Run(_scenario, result, gifFramesDir == null ? (Action)null : () =>
+            {
+                _recording = true;
+                StartCoroutine(RecordFrames(gifFramesDir));
+            });
 
             _recording = false;
             yield return null;
