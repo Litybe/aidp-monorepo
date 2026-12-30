@@ -100,7 +100,8 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
     const queued = readComposerDraft(draftKey)
     if (!queued) return
     clearComposerDraft(draftKey)
-    setText((current) => (current && queued.startsWith('/') ? queued + current : appendText(current, queued)))
+    // A queued command goes in front and takes the place of the one already there.
+    setText((current) => (queued.startsWith('/') ? appendText(queued, current.replace(/^\/\S+\s*/, '')) : appendText(current, queued)))
   }, [draftKey, setText])
   const box = useRef<HTMLTextAreaElement>(null)
   const arrow = useRef<HTMLSpanElement>(null)

@@ -238,8 +238,12 @@ describe('NewSessionPage', () => {
     expect(screen.getByRole('button', { name: 'Retirer capture.png' })).toBeInTheDocument()
     second.unmount()
     queueComposerDraft(NEW_SESSION_DRAFT, '/revue ')
-    open()
+    const third = open()
     expect(await screen.findByLabelText('Premier message')).toHaveValue('/revue à finir')
+    third.unmount()
+    queueComposerDraft(NEW_SESSION_DRAFT, '/plan ')
+    open()
+    expect(await screen.findByLabelText('Premier message')).toHaveValue('/plan à finir')
   })
 
   it('names the branch after the second of the launch', () => {
