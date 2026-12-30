@@ -21,7 +21,7 @@ stages:
     model: medium
     provider: hermes-agy
     effort: medium
-    skills: [pixel-review, pixel-animation, pixel-palette]
+    skills: [pixel-review]
     scope: { mode: repo_wide }
     policy:
       - "Headless: never start Unity Editor, never call Unity MCP, no computer use. Aseprite MCP is allowed."

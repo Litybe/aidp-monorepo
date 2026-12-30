@@ -222,7 +222,7 @@ Tous sont **génériques** ; c'est la liste de `skills` chargée par le stage qu
 Exemples de spécialisation d'un executor :
 
 - `unity-csharp-dev` + `unity-shader-hlsl` → développeur Unity C# / shaders ;
-- `pixellab` + `pixel-art` + `pixel-animation` → pixel artist ;
+- `pixellab-pip` (création) + `pixel-review` (contrôle, retouches) → pixel artist ;
 - `map-room-design` + `ldtk` → level designer sur les maps LDtk ;
 - `github-issue-ticket` → rédacteur d'issues GitHub.
 

@@ -23,8 +23,8 @@ description: >
   written here.
 
   Needs the MCP servers `pixellab` and `aseprite`, the skill `pixellab-pip` (~/.claude/skills/pixellab-pip) with
-  D:/AIDP/skill/art/pixellab-aidp/, the skills `pixel-art`, `pixel-palette`, `pixel-character`, `pixel-animation` and
-  `pixel-tileset`, and the agents pixel-art-director, pixel-artist and
+  D:/AIDP/skill/art/pixellab-aidp/, the skill `pixel-review`,
+  and the agents pixel-art-director, pixel-artist and
   pixel-animator under ~/.claude/agents. Palette Rosy 42 by default.
   A tool outage is a retryable `failed` (signals.tool_unavailable).
 inputs:
@@ -101,7 +101,7 @@ stages:
     model: medium
     provider: auto
     needs: [prepare]
-    skills: [pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
+    skills: [pixellab-pip, pixel-review]
     scope: { mode: stage_dir_only }
     policy:
       - "Rédiger les champs description/action destinés à PixelLab directement en anglais exact (ils seront envoyés tels quels)."
@@ -173,7 +173,7 @@ stages:
     model: medium
     provider: auto
     needs: [brief]
-    skills: [pixellab-pip, pixel-art, pixel-palette, pixel-character, pixel-tileset]
+    skills: [pixellab-pip, pixel-review]
     scope: { mode: production }
     policy:
       - "Tool outage (MCP silent, connection refused, timeout, Pixellab 5xx, rate limit) is no art verdict: reply failed with signals.tool_unavailable true, never needs_review or blocked. The engine resumes it."
@@ -214,7 +214,7 @@ stages:
     model: high
     provider: auto
     needs: [generate_pixellab]
-    skills: [pixellab-pip, pixel-animation, pixel-art, pixel-palette]
+    skills: [pixellab-pip, pixel-review]
     scope: { mode: production }
     policy:
       - "Charger le skill `pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage."
