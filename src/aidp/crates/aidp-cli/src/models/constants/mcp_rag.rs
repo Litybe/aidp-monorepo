@@ -25,8 +25,10 @@ pub const HYBRID_VIAS: [&str; 2] = ["hybrid", "vector"];
 pub const MODE_HYBRID: &str = "hybrid";
 pub const MODE_LEXICAL: &str = "lexical only";
 pub const MODE_LEXICAL_FALLBACK: &str =
-    "lexical only (daemon unreachable, searched the local index)";
+    "lexical only (daemon did not answer, searched the local index)";
 pub const NO_HIT: &str = "no hit";
+pub const LOCAL_INDEX_EMPTY: &str =
+    "rag unavailable, this is not an empty result: the daemon did not answer and the local index holds nothing for";
 pub const UNKNOWN_TOOL: &str = "unknown tool";
 pub const TOOL_DESCRIPTION: &str = "Search the project's RAG index (BIBLE, docs, code, knowledge notes, curated memories, tickets). Call it first for any question on how the project works (pipelines, flows, commands, rules, game design), before opening files. Returns cited excerpts as `path:Lstart-Lend`, ranked, within a token budget.";
 pub const TOOL_INPUT_SCHEMA: &str = r#"{"type":"object","properties":{"query":{"type":"string","description":"The question or keywords."},"project":{"type":"string","description":"Registered project name or id, not a path; needed outside a pipeline run (an error lists the names)."},"sources":{"type":"array","items":{"type":"string","enum":["bible","doc","code","knowledge","ticket","memory"]},"description":"Restrict to these sources; all when omitted."},"path":{"type":"string","description":"Restrict to paths matching this glob."},"k":{"type":"integer","description":"Hits before packing (default 10)."},"budget":{"type":"integer","description":"Token budget of the excerpts (default 1500)."}},"required":["query"]}"#;
