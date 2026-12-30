@@ -26,6 +26,8 @@ export function isCiRunning(report: CiTestsReport, atCiStep: boolean): boolean {
 
 /** Seconds left from the previous run's durations; null when an unfinished platform has none. */
 export function secondsLeft(platforms: readonly CiPlatformProgress[], sinceReport: number): number | null {
+  // PlayMode is played last and takes the longest: before it starts, any figure would be far too low.
+  if (!platforms.some((platform) => platform.platform === 'PlayMode')) return null
   let left = 0
   for (const platform of platforms) {
     if (platform.finished) continue
