@@ -42,3 +42,5 @@ pub const RELOAD_WAIT_SECS: u64 = 60;
 pub const RELOAD_POLL_MILLIS: u64 = 50;
 /// Thread that unloads the model once it has been idle.
 pub const IDLE_THREAD: &str = "memory-model-idle";
+/// Thread that preloads the vector matrices at daemon start.
+pub const WARM_UP_THREAD: &str = "memory-vector-warm-up";

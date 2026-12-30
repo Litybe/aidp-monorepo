@@ -98,6 +98,11 @@ pub const BOUND_MINUTES: Whole = Whole {
     min: SETTINGS_MIN_VALUE,
     max: MAX_MINUTES,
 };
+/// Idle minutes before a cache is dropped; `0` keeps it.
+pub const BOUND_KEEP_MINUTES: Whole = Whole {
+    min: MIN_ZERO,
+    max: MAX_MINUTES,
+};
 pub const BOUND_DAYS: Whole = Whole {
     min: SETTINGS_MIN_VALUE,
     max: MAX_DAYS,
@@ -245,7 +250,7 @@ pub const LIMITS: &[SettingLimit] = &[
     whole(&["memory", "busy_timeout_ms"], BOUND_BUSY_MILLIS),
     whole(&["memory", "vector_cache_max_bytes"], BOUND_CACHE_BYTES),
     whole(&["memory", "vector_cache_max_matrices"], BOUND_COUNT),
-    whole(&["memory", "vector_cache_idle_minutes"], BOUND_MINUTES),
+    whole(&["memory", "vector_cache_idle_minutes"], BOUND_KEEP_MINUTES),
     whole(&["memory", "hook_max_chars"], BOUND_CHARS),
     whole(&["memory", "hook_k"], BOUND_COUNT),
     weight_limit(&["memory", "source_weights", "memory"]),
