@@ -36,6 +36,8 @@ pub const HEADER_VARY: &str = "Vary";
 pub const BROTLI_TOKEN: &str = "br";
 /// Gzip token of `Accept-Encoding` and `Content-Encoding`.
 pub const GZIP_TOKEN: &str = "gzip";
+/// A JSON body under this many bytes is sent as is.
+pub const GZIP_MIN_BYTES: usize = 1024;
 /// File name suffix of a Brotli variant.
 pub const BROTLI_SUFFIX: &str = ".br";
 /// File name suffix of a gzip variant.

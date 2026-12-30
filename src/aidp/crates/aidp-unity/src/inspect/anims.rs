@@ -2,6 +2,7 @@ use super::sprites::{Rect, SpriteResolver};
 use super::units::{id_of, invalid, parse_yaml, read_yaml_asset, text_of};
 use super::ProjectIndex;
 use crate::UnityError;
+use rayon::prelude::*;
 use serde::Serialize;
 use serde_yaml::Value;
 use std::path::Path;
@@ -182,7 +183,7 @@ fn last_time(keys: &[(f64, String, String)]) -> f64 {
 pub fn list_anims(root: &Path, index: &ProjectIndex) -> Vec<AnimSummary> {
     index
         .assets
-        .iter()
+        .par_iter()
         .filter(|a| !a.is_dir && a.path.ends_with(ANIM_EXT))
         .filter_map(|asset| {
             let text = read_yaml_asset(root, &asset.path, ANIM_EXT).ok()?;

@@ -864,6 +864,12 @@ fn serve_locked(
             provider.list_all_external_sessions(&[]);
         }
     });
+    let unity_roots: Vec<std::path::PathBuf> = projects
+        .list()
+        .iter()
+        .map(|project| project.checkout_path().into())
+        .collect();
+    std::thread::spawn(move || crate::unity_inspect::warm_indexes(&unity_roots));
     let presets = Arc::new(Presets::load(&config.state_dir, bus.clone()));
     let dispatcher = crate::dispatcher::Dispatcher::new_with_launcher(
         config.vault_root.clone(),
@@ -1809,8 +1815,19 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
     }
     match reply {
         Reply::Json(code, v) => {
-            let mut r = Response::from_string(v.to_string()).with_status_code(StatusCode(code));
+            let (body, encoding) = crate::static_ui::encode_json(v.to_string(), &accept_encoding);
+            let mut r = Response::from_data(body).with_status_code(StatusCode(code));
             r.add_header(hdr(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON));
+            r.add_header(hdr(
+                HEADER_VARY,
+                crate::models::constants::static_ui::HEADER_ACCEPT_ENCODING,
+            ));
+            if let Some(encoding) = encoding {
+                r.add_header(hdr(
+                    crate::models::constants::static_ui::HEADER_CONTENT_ENCODING,
+                    encoding.token(),
+                ));
+            }
             for h in cors {
                 r.add_header(h);
             }

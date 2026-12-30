@@ -19,6 +19,11 @@ fn processes() -> &'static CachedProcesses {
     PROCESSES.get_or_init(|| CachedProcesses::new(Box::new(SystemProcesses), PROCESS_CACHE_TTL))
 }
 
+/// Lists the processes once, so the first status answer finds them.
+pub(crate) fn warm_processes() {
+    processes().list();
+}
+
 fn failure(code: u16, message: impl ToString) -> (u16, Value) {
     let status = ApiStatus::from_status(code);
     (

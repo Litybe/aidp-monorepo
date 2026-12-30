@@ -6,6 +6,7 @@ use super::units::{
 };
 use super::{ProjectIndex, SpriteRef};
 use crate::UnityError;
+use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 use serde_yaml::Value;
@@ -438,7 +439,7 @@ fn names(
 pub fn list_prefabs(root: &Path, index: &ProjectIndex) -> Vec<PrefabSummary> {
     index
         .assets
-        .iter()
+        .par_iter()
         .filter(|a| !a.is_dir && a.path.ends_with(PREFAB_EXT))
         .filter_map(|asset| {
             let docs = load_docs(root, &asset.path).ok()?;

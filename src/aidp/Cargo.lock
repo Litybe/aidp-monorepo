@@ -167,6 +167,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "ctrlc",
+ "flate2",
  "insta",
  "portable-pty",
  "rusqlite",
@@ -512,6 +513,7 @@ dependencies = [
  "aidp-workspace-hack",
  "chrono",
  "png",
+ "rayon",
  "regex",
  "serde",
  "serde_json",
@@ -537,8 +539,8 @@ name = "aidp-workspace-hack"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
- "crossbeam-utils",
  "ctrlc",
+ "either",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
  "hashbrown",

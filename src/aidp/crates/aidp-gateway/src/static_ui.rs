@@ -4,13 +4,15 @@
 use crate::models::constants::static_ui::{
     API_PREFIX, ASSETS_SEGMENT, CACHE_IMMUTABLE, CACHE_REVALIDATE, CURRENT_SEGMENT,
     ENCODING_LIST_SEPARATOR, ENCODING_PARAM_SEPARATOR, EXTENSION_SEPARATOR,
-    FORBIDDEN_SEGMENT_CHARS, INDEX_FILE, MIME_DEFAULT, MIME_TYPES, PARENT_SEGMENT, QUALITY_PREFIX,
-    SEGMENT_SEPARATOR, UI_DIR_ENV, UI_DIR_NOT_A_DIRECTORY, UI_INDEX_MISSING,
+    FORBIDDEN_SEGMENT_CHARS, GZIP_MIN_BYTES, INDEX_FILE, MIME_DEFAULT, MIME_TYPES, PARENT_SEGMENT,
+    QUALITY_PREFIX, SEGMENT_SEPARATOR, UI_DIR_ENV, UI_DIR_NOT_A_DIRECTORY, UI_INDEX_MISSING,
 };
 use crate::models::enums::content_encoding::ContentEncoding;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::static_file::StaticFile;
+use flate2::{write::GzEncoder, Compression};
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use tiny_http::Method;
 use tracing::{info, warn};
@@ -180,6 +182,23 @@ fn read_file(root: &Path, segments: &[String], accepted: &[ContentEncoding]) -> 
         content_disposition: None,
         content_security_policy: None,
     })
+}
+
+/// A JSON body, gzipped when the client accepts it and it is big enough to gain from it.
+pub fn encode_json(body: String, accept_encoding: &str) -> (Vec<u8>, Option<ContentEncoding>) {
+    if body.len() < GZIP_MIN_BYTES
+        || !accepted_encodings(accept_encoding).contains(&ContentEncoding::Gzip)
+    {
+        return (body.into_bytes(), None);
+    }
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    match encoder
+        .write_all(body.as_bytes())
+        .and_then(|()| encoder.finish())
+    {
+        Ok(packed) => (packed, Some(ContentEncoding::Gzip)),
+        Err(_) => (body.into_bytes(), None),
+    }
 }
 
 /// The canonical path of `candidate` when it is a regular file inside `root`.
