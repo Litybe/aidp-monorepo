@@ -16,8 +16,8 @@ description: >
   itself belongs to the map-create skill). Palette Rosy 42 by default.
 
   Needs the MCP servers `pixellab` and `aseprite`, the skill `pixellab-pip` (~/.claude/skills/pixellab-pip) with
-  D:/AIDP/skill/art/pixellab-aidp/, the skills `pixel-art`, `pixel-palette`, `pixel-character`, `pixel-animation`,
-  `pixel-tileset` and `pixel-review`, and the agents pixel-art-director,
+  D:/AIDP/skill/art/pixellab-aidp/, the skill `pixel-review`,
+  and the agents pixel-art-director,
   pixel-artist, pixel-animator, pixel-reviewer and pixel-fixer under
   ~/.claude/agents. max_cost is the user's spending approval for the run. If
   Pixellab refuses for lack of generations, the run reports blocked: check
@@ -45,7 +45,7 @@ stages:
     description: Art direction - production brief, palette ramps, animation plan, priced Pixellab plan, acceptance criteria.
     agent: pixel-art-director
     model: high
-    skills: [pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
+    skills: [pixellab-pip, pixel-review]
     scope: { mode: stage_dir_only }
     policy:
       - "Rédiger les champs description/action destinés à PixelLab directement en anglais exact (ils seront envoyés tels quels)."
@@ -78,7 +78,7 @@ stages:
     agent: pixel-artist
     model: high
     needs: [brief]
-    skills: [pixellab-pip, pixel-art, pixel-palette, pixel-character, pixel-tileset]
+    skills: [pixellab-pip, pixel-review]
     scope: { mode: production }
     policy:
       - "Charger le skill `pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage."
@@ -110,7 +110,7 @@ stages:
     agent: pixel-animator
     model: high
     needs: [generate]
-    skills: [pixellab-pip, pixel-animation, pixel-art, pixel-palette]
+    skills: [pixellab-pip, pixel-review]
     scope: { mode: production }
     policy:
       - "Charger le skill `pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage."
@@ -136,7 +136,7 @@ stages:
     agent: pixel-reviewer
     model: medium
     needs: [animate]
-    skills: [pixel-review, pixel-animation, pixel-palette]
+    skills: [pixel-review]
     scope: { mode: stage_dir_only }
     policy:
       - "Read only: never modify the sprite, never call a paid Pixellab tool."
@@ -166,7 +166,7 @@ stages:
         effort: medium
         agent: pixel-fixer
         model: high
-        skills: [pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
+        skills: [pixellab-pip, pixel-review]
         scope: { mode: production }
         policy:
           - "Correct by hand with the Aseprite MCP, in the existing style, on the palette; never rescale, blur or filter."
@@ -188,7 +188,7 @@ stages:
         agent: pixel-reviewer
         model: medium
         needs: [fix]
-        skills: [pixel-review, pixel-animation]
+        skills: [pixel-review]
         scope: { mode: stage_dir_only }
         policy:
           - "Read only. Re-run the measures and the 1x look on the corrected asset; report what is still open."
