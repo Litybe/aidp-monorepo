@@ -23,6 +23,7 @@ pub mod session_search_hit;
 pub mod session_search_response;
 pub mod set_mode_response;
 pub mod structured_diff;
+pub mod subagent_usage;
 pub mod subscription_quota;
 pub mod subscription_window;
 pub mod unity_console_entry;

@@ -20,3 +20,7 @@ pub const SESSION_TREE_QUERY: &str = "WITH RECURSIVE tree(id) AS (\
     COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cache_read_tokens, 0), \
     COALESCE(cache_write_tokens, 0), COALESCE(estimated_cost_usd, 0.0) \
     FROM sessions WHERE id IN (SELECT id FROM tree)";
+pub const SUBAGENT_USAGES_QUERY: &str = "SELECT id, COALESCE(model, ''), COALESCE(billing_provider, ''), \
+    started_at, COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), \
+    COALESCE(cache_read_tokens, 0), COALESCE(cache_write_tokens, 0), COALESCE(estimated_cost_usd, 0.0) \
+    FROM sessions WHERE parent_session_id = ?1 ORDER BY started_at ASC, id ASC";

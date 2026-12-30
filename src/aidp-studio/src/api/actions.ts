@@ -82,6 +82,7 @@ export const routes = {
   sessionModel: (id: string) => `/sessions/${seg(id)}/model`,
   sessionUpload: (id: string) => `/sessions/${seg(id)}/files`,
   subagentTranscript: (id: string, path: string) => `/sessions/${seg(id)}/subagent-transcript?path=${seg(path)}`,
+  subagentUsage: (id: string) => `/sessions/${seg(id)}/subagent-usage`,
   sessionRewind: (id: string) => `/sessions/${seg(id)}/rewind`,
   worktreeCreate: '/worktrees/create',
   modelUpdateDecide: '/inbox/model-update/decide',

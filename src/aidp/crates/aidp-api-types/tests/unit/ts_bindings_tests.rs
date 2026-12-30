@@ -5,7 +5,7 @@ use aidp_api_types::{
     SessionElementKind, SessionFileList, SessionGit, SessionPr, SessionPrChecks,
     SessionSearchFacet, SessionSearchFacets, SessionSearchGroup, SessionSearchHit,
     SessionSearchResponse, SessionSearchRole, SessionSubagent, SetModeResponse, StructuredDiff,
-    SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel,
+    SubagentUsage, SubscriptionQuota, SubscriptionWindow, UnityConsoleEntry, UnityConsoleLevel,
     UnityConsoleResponse, UpdateState, UpdateStatus, UpdateWhen, UsageLevel,
 };
 use aidp_testkit::check_generated_ts;
@@ -22,6 +22,7 @@ fn generated_studio_types_are_up_to_date() {
     check::<SubscriptionWindow>();
     check::<SubscriptionQuota>();
     check::<SessionSubagent>();
+    check::<SubagentUsage>();
     check::<SessionBackground>();
     check::<SessionActivity>();
     check::<SessionPrChecks>();

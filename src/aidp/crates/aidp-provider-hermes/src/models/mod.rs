@@ -31,6 +31,7 @@ pub mod hermes_acp_translator;
 pub mod hermes_provider;
 pub mod hermes_result;
 pub mod hermes_session_cost_row;
+pub mod hermes_subagent_usage;
 pub mod hermes_tokens;
 pub mod hermes_translator;
 pub mod model_resolution;
@@ -70,6 +71,7 @@ pub use hermes_acp_translator::{
 pub use hermes_provider::HermesProvider;
 pub use hermes_result::HermesResult;
 pub use hermes_session_cost_row::HermesSessionCostRow;
+pub use hermes_subagent_usage::HermesSubagentUsage;
 pub use hermes_tokens::HermesTokens;
 pub use hermes_translator::HermesTranslator;
 pub use model_resolution::ModelResolution;

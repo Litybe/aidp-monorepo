@@ -75,6 +75,7 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
     };
     let live = Arc::new(Live {
         held: Mutex::default(),
+        open_subagents: Mutex::default(),
         handle: Mutex::new(Some(
             AgentHandle::new(receiver, Box::new(control)).split().1,
         )),
@@ -237,6 +238,7 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
     };
     let live = Arc::new(Live {
         held: Mutex::default(),
+        open_subagents: Mutex::default(),
         handle: Mutex::new(Some(
             AgentHandle::new(receiver, Box::new(control)).split().1,
         )),
@@ -365,6 +367,7 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
         let control_exit = control.exit.clone();
         let live = Arc::new(Live {
             held: Mutex::default(),
+            open_subagents: Mutex::default(),
             handle: Mutex::new(Some(
                 AgentHandle::new(receiver, Box::new(control)).split().1,
             )),

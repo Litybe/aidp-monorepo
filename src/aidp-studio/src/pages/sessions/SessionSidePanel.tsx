@@ -14,6 +14,7 @@ import type { StreamState } from '../issue/stream'
 import { ElementPreview, openLink } from './ElementPreview'
 import { SessionBrowserPane } from './SessionBrowserPane'
 import { AgentCard, ElementsSection, McpSection, SubagentsSection } from './SessionOverview'
+import { SubagentDetailPane } from './SubagentDetailPane'
 import { SessionTerminalPane } from './SessionTerminalPane'
 import { readStored, writeStored } from '../../lib/storage'
 import { prRepoFromUrl } from '../diff/diffModel'
@@ -84,6 +85,11 @@ export function SessionSidePanel({
   busy = false,
   live = false,
   openFile = null,
+  selectedSubagent = null,
+  selectedSubagentSeq = 0,
+  selectedSubagentChildren,
+  onOpenSubagent,
+  onClearSubagent,
   onSendToChat,
 }: {
   git: SessionGit | undefined
@@ -109,15 +115,26 @@ export function SessionSidePanel({
   live?: boolean
   /** A file asked from a chat link: each new `n` opens its preview. */
   openFile?: { path: string; n: number } | null
+  /** Selected sub-agent opened in the split detail view (option 1). */
+  selectedSubagent?: SubagentRow | null | undefined
+  selectedSubagentSeq?: number | undefined
+  selectedSubagentChildren?: ReactNode
+  onOpenSubagent?: ((id: string) => void) | undefined
+  onClearSubagent?: (() => void) | undefined
   /** Terminal tab: « Ajouter au chat » hands the selection to the composer. */
   onSendToChat?: ((text: string) => void) | undefined
 }) {
   const pr = git?.pr
   const [previewed, setPreviewed] = useState<{ sessionId: string; element: SessionElement } | null>(null)
   const [seen, setSeen] = useState(0)
+  const [seenSubagent, setSeenSubagent] = useState(0)
   if (openFile && openFile.n !== seen) {
     setSeen(openFile.n)
     setPreviewed({ sessionId, element: { kind: 'file', target: openFile.path, name: openFile.path.split(/[/\\]/).pop() ?? openFile.path, at: null } })
+  }
+  if (selectedSubagentSeq !== seenSubagent) {
+    setSeenSubagent(selectedSubagentSeq)
+    setPreviewed(null)
   }
   const preview = previewed?.sessionId === sessionId ? previewed.element : null
   const elements = useSessionElements(sessionId, live)
@@ -132,7 +149,7 @@ export function SessionSidePanel({
   const sections = (
     <>
       {session && stream ? <AgentCard session={session} stream={stream} busy={busy} /> : null}
-      <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} {...controls} />
+      <SubagentsSection subagents={subagents} background={background} sessionId={sessionId} now={now} onOpen={onOpenSubagent} {...controls} />
       {session ? <McpSection provider={session.provider || 'claude'} cwd={cwd} projectId={session.projectId} sessionId={sessionId} /> : null}
       <ElementsSection elements={elements.data ?? []} onOpen={openElement} sessionId={sessionId} />
       {todos && todos.length > 0 ? (
@@ -205,7 +222,7 @@ export function SessionSidePanel({
       </Section>
     </>
   )
-  const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} onSendToChat={onSendToChat} /></div> : tab === 'browser' ? <SessionBrowserPane target={browserTarget} /> : preview ? <ElementPreview sessionId={sessionId} element={preview} onClose={() => setPreviewed(null)} /> : sections
+  const body = tab === 'terminal' ? <div className="h-full min-h-48 p-1"><SessionTerminalPane sessionId={sessionId} cwd={cwd} onSendToChat={onSendToChat} /></div> : tab === 'browser' ? <SessionBrowserPane target={browserTarget} /> : preview ? <ElementPreview sessionId={sessionId} element={preview} onClose={() => setPreviewed(null)} /> : selectedSubagent ? <SubagentDetailPane key={selectedSubagent.id} sessionId={sessionId} row={selectedSubagent} now={now} onBack={() => onClearSubagent?.()} {...controls}>{selectedSubagentChildren}</SubagentDetailPane> : sections
   if (drawer) {
     return (
       <Dialog

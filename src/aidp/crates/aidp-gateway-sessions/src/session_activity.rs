@@ -58,10 +58,12 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
                     }),
                     "delegate_task" => {
                         let tasks = input.get("tasks").and_then(Value::as_array);
-                        let map = crate::builtin_providers::hermes_model_map();
+                        let (map, default_option) = crate::builtin_providers::hermes_model_map();
                         for (n, task) in tasks.into_iter().flatten().enumerate() {
-                            let option = str_of(task, "option");
-                            let resolved = map.iter().find(|entry| entry.name == option);
+                            let option = opt_str(task, "option").or_else(|| default_option.clone());
+                            let resolved = option
+                                .as_deref()
+                                .and_then(|name| map.iter().find(|entry| entry.name == name));
                             subagents.push(SessionSubagent {
                                 id: format!("{id}#{n}"),
                                 kind: "delegate".into(),
@@ -128,13 +130,55 @@ pub fn activity_from_events(events: &[Value]) -> SessionActivity {
     }
 }
 
+/// Updates the open sub-agent count per `toolUseId`; returns `true` when the total changes.
+pub fn track_open_subagent(open: &mut HashMap<String, usize>, event: &Value) -> bool {
+    let before: usize = open.values().sum();
+    let kind = str_of(event, "kind");
+    if matches!(kind, "turn_end" | "error") {
+        open.clear();
+        return before != 0;
+    }
+    let id = str_of(event, "toolUseId");
+    if id.is_empty() {
+        return false;
+    }
+    match kind {
+        "tool_use" => match str_of(event, "name") {
+            "Task" | "Agent" => {
+                open.insert(id.to_string(), 1);
+            }
+            "delegate_task" => {
+                let count = event
+                    .get("input")
+                    .and_then(|input| input.get("tasks"))
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                if count > 0 {
+                    open.insert(id.to_string(), count);
+                }
+            }
+            _ => {}
+        },
+        "tool_result" => {
+            open.remove(id);
+        }
+        _ => {}
+    }
+    open.values().sum::<usize>() != before
+}
+
+/// Adds `activeSubagents` to a serialized session when `count > 0`; the key is absent otherwise.
+pub fn tag_active_subagent_count(session: &mut Value, count: usize) {
+    if count > 0 {
+        session["activeSubagents"] = Value::from(count);
+    }
+}
+
 /// Adds `activeSubagents` to a serialized session when `events` (in-memory, live sessions only)
 /// show open sub-agents; the key is absent otherwise.
 pub fn tag_active_subagents(session: &mut Value, events: Option<Vec<Value>>) {
     let count = events.map_or(0, |events| activity_from_events(&events).subagents.len());
-    if count > 0 {
-        session["activeSubagents"] = Value::from(count);
-    }
+    tag_active_subagent_count(session, count);
 }
 
 #[cfg(test)]

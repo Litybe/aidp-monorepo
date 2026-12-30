@@ -27,8 +27,8 @@ const BLOCKED = /bloqu|blocked/i
 
 const modelLabel = (model: string | null | undefined, effort: string | null | undefined): string | null => (model ? (effort ? `${model} · ${effort}` : model) : null)
 
-/** Models of a finished Hermes `delegate_task`, from its text lines `Task N: STATUS (MODEL, 12.3s)`, deduplicated. */
-const TASK_LINE = /^\W*Task \d+: [^(\n]*\((.+),\s*[\d.]+s\)\s*$/gm
+/** Models of a finished Hermes `delegate_task`, from its text lines `Task N: STATUS (MODEL[, role=...], 12.3s)`, deduplicated. */
+const TASK_LINE = /^\W*Task \d+: [^(\n]*\(([^,)]+)(?:,[^)]*)?,\s*[\d.]+s\)\s*$/gm
 function resultModels(text: string): string | null {
   const models = [...text.matchAll(TASK_LINE)].map((m) => (m[1] ?? '').trim()).filter(Boolean)
   return models.length ? [...new Set(models)].join(', ') : null
@@ -148,7 +148,7 @@ function SteerRow({ id, onSteer, onStop }: { id: string } & SubagentControls) {
   )
 }
 
-export function SubagentsStatusPanel({ rows, sessionId, now, onSteer, onStop }: { rows: readonly SubagentRow[]; sessionId: string; now: number } & SubagentControls) {
+export function SubagentsStatusPanel({ rows, sessionId, now, onSteer, onStop, onOpen }: { rows: readonly SubagentRow[]; sessionId: string; now: number; onOpen?: ((id: string) => void) | undefined } & SubagentControls) {
   const [selected, setSelected] = useState<string | null>(null)
   if (rows.length === 0) return null
   const summary = subagentsSummary(rows)
@@ -158,14 +158,14 @@ export function SubagentsStatusPanel({ rows, sessionId, now, onSteer, onStop }: 
         <ul id={list} className="max-h-44 space-y-0.5 overflow-auto pb-1">
           {rows.map((row) => (
             <li key={row.id}>
-              <Button variant="bare" title={row.label} className="flex w-full items-start gap-2 rounded-sm px-2 py-1 text-left hover:bg-raised pointer-coarse:min-h-11" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? null : row.id)}>
+              <Button variant="bare" title={row.label} className="flex w-full items-start gap-2 rounded-sm px-2 py-1 text-left hover:bg-raised pointer-coarse:min-h-11" aria-expanded={onOpen ? undefined : selected === row.id} onClick={() => (onOpen ? onOpen(row.id) : setSelected(selected === row.id ? null : row.id))}>
                 <span className="mt-0.5"><StateIcon state={row.state} size={12} /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-ink">{row.label || row.id}</span>
                   {row.activity ? <span className="block truncate text-ink-faint">{row.activity}</span> : null}
                 </span>
                 <span className="flex min-w-0 shrink-0 items-baseline gap-1.5 whitespace-nowrap font-mono text-[11px]">
-                  {row.model ? <span title={row.model} className="max-w-[9rem] truncate text-ink-faint">{row.model}</span> : null}
+                  {row.model ? <span title={row.model} className="max-w-[12rem] truncate text-ink-faint">{row.model}</span> : null}
                   <span className={STATE_TEXT[row.state]}>
                     {STATE_LABEL[row.state]}
                     {row.state === 'running' && duration(row.startedAt, now) ? <span className="text-ink-faint"> · {duration(row.startedAt, now)}</span> : null}
@@ -173,7 +173,7 @@ export function SubagentsStatusPanel({ rows, sessionId, now, onSteer, onStop }: 
                 </span>
               </Button>
               {row.state === 'running' && (onSteer || onStop) ? <SteerRow id={row.id} onSteer={onSteer} onStop={onStop} /> : null}
-              {selected === row.id ? (
+              {!onOpen && selected === row.id ? (
                 row.transcript ? (
                   <TranscriptView sessionId={sessionId} path={row.transcript} />
                 ) : (

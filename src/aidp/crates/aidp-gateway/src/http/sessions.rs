@@ -167,11 +167,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 origin.as_deref()
             ));
             for row in body.as_array_mut().into_iter().flatten() {
-                let events = row["daemonId"]
+                let count = row["daemonId"]
                     .as_str()
-                    .and_then(|id| app.sessions.live_events(id));
+                    .map_or(0, |id| app.sessions.active_subagent_count(id));
                 if let Some(session) = row.get_mut("session") {
-                    crate::session_activity::tag_active_subagents(session, events);
+                    crate::session_activity::tag_active_subagent_count(session, count);
                 }
             }
             Reply::Json(STATUS_OK, body)
@@ -194,9 +194,9 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let mut body = json!(found);
             for (value, record) in body.as_array_mut().into_iter().flatten().zip(&found) {
                 if record.status.is_live() {
-                    crate::session_activity::tag_active_subagents(
+                    crate::session_activity::tag_active_subagent_count(
                         value,
-                        app.sessions.live_events(&record.id),
+                        app.sessions.active_subagent_count(&record.id),
                     );
                 }
             }
@@ -441,6 +441,21 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 }
             }
         }
+        (Method::Get, ["sessions", id, "subagent-usage"]) => match app.sessions.get(id) {
+            None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let rows = rec
+                    .session_id_for_resume()
+                    .map(|parent| {
+                        crate::builtin_providers::hermes_subagent_usages(
+                            &parent,
+                            rec.provider.as_deref(),
+                        )
+                    })
+                    .unwrap_or_default();
+                Reply::Json(STATUS_OK, serde_json::to_value(rows)?)
+            }
+        },
         (Method::Post, ["sessions", id, "fork"]) => match app.sessions.get(id) {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {

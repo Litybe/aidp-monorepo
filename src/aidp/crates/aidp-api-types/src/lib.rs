@@ -32,6 +32,7 @@ pub use models::session_search_hit::SessionSearchHit;
 pub use models::session_search_response::SessionSearchResponse;
 pub use models::set_mode_response::SetModeResponse;
 pub use models::structured_diff::StructuredDiff;
+pub use models::subagent_usage::SubagentUsage;
 pub use models::subscription_quota::SubscriptionQuota;
 pub use models::subscription_window::SubscriptionWindow;
 pub use models::unity_console_entry::UnityConsoleEntry;

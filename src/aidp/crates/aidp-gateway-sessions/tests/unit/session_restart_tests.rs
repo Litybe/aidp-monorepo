@@ -159,6 +159,7 @@ fn live_session_exiting(
     lock(&manager.index).insert(id.clone(), Arc::new(record));
     let live = Arc::new(Live {
         held: Mutex::default(),
+        open_subagents: Mutex::default(),
         handle: Mutex::new(Some(Arc::new(ExitingControl(reason)))),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(

@@ -743,6 +743,8 @@ impl SessionManager {
     pub(super) fn push_event(&self, id: &str, live: &Live, mut ev: Value) {
         ev["ts"] = json!(now_ms());
         lock(&live.events).push(ev.clone());
+        let subagents_changed =
+            crate::session_activity::track_open_subagent(&mut lock(&live.open_subagents), &ev);
         let flush_now = ev["kind"].as_str().is_some_and(|kind| {
             [
                 SessionEventKind::TurnEnd,
@@ -764,6 +766,9 @@ impl SessionManager {
             if is_activity {
                 record.last_activity_at = Some(now_iso());
             }
+        }
+        if subagents_changed {
+            self.emit_updated(id);
         }
     }
 
