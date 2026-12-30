@@ -1,7 +1,8 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
+import type { CiTestsReport } from '../../api/generated/CiTestsReport'
 import { isMissing } from '../../api/http'
-import { ticketMayHavePr, useFlow, useTicket, useTicketCost, useTicketPr } from '../../api/f1queries'
+import { ticketMayHavePr, useCiTests, useFlow, useTicket, useTicketCost, useTicketPr } from '../../api/f1queries'
 import type { FlowRun, Ticket } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
 import { LaunchRunButton } from '../../components/run/LaunchButtons'
@@ -18,6 +19,9 @@ import { RouteBadge } from '../board/RouteBadge'
 import { costLabel, flowPillOf } from '../board/TicketCard'
 import { ticketIconStatus } from '../board/ticketStatus'
 import { type Activity, ActivityTab, HeaderLiveness, sessionRefs, useLiveness, useSessionActivity } from './activity'
+import { CiBadge } from './ci/CiBadge'
+import { CiTab } from './ci/CiTab'
+import { ciCounts, isAtCiStep } from './ci/ciModel'
 import { CostSection } from './CostSection'
 import { DoctorPanel } from './DoctorPanel'
 import { runIdsOf } from './flowTimeline'
@@ -35,12 +39,13 @@ import { GateCard, Timeline } from './Timeline'
 import { UnblockBlock, useRecovery } from './Unblock'
 import { Skeleton } from '../../components/ui/Skeleton'
 
-export type IssueTabId = 'resume' | 'pr' | 'deroule' | 'activite' | 'artefacts' | 'preuves' | 'hypotheses' | 'journal' | 'couts'
+export type IssueTabId = 'resume' | 'pr' | 'deroule' | 'ci' | 'activite' | 'artefacts' | 'preuves' | 'hypotheses' | 'journal' | 'couts'
 
 const TAB_LABEL: Record<IssueTabId, string> = {
   resume: 'Résumé',
   pr: 'PR',
   deroule: 'Déroulé',
+  ci: 'CI',
   activite: 'Activité',
   artefacts: 'Artefacts',
   preuves: 'Preuves',
@@ -48,7 +53,7 @@ const TAB_LABEL: Record<IssueTabId, string> = {
   journal: 'Journal',
   couts: 'Coûts',
 }
-const FLOW_TABS: readonly IssueTabId[] = ['resume', 'pr', 'deroule', 'activite', 'artefacts', 'preuves', 'hypotheses', 'journal', 'couts']
+const FLOW_TABS: readonly IssueTabId[] = ['resume', 'pr', 'deroule', 'ci', 'activite', 'artefacts', 'preuves', 'hypotheses', 'journal', 'couts']
 const NO_FLOW_TABS: readonly IssueTabId[] = ['resume', 'pr', 'couts']
 const PANEL_PREFIX = 'issue'
 
@@ -62,7 +67,7 @@ function hasBlockedStep(flow: FlowRun | undefined): boolean {
   return flow ? Object.values(flow.steps).some((step) => BLOCKED_STEP.has(step.status) || step.status === 'waiting_human') : false
 }
 
-function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | undefined; activity: Activity }) {
+function Header({ ticket, flow, activity, ci }: { ticket: Ticket; flow: FlowRun | undefined; activity: Activity; ci: CiTestsReport | null | undefined }) {
   const pr = useTicketPr(ticket.key, ticketMayHavePr(ticket, flow)).data
   const total = costLabel(useTicketCost(ticket.key).data)
   const flowPr = flow?.pr ?? null
@@ -114,6 +119,7 @@ function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | un
         ) : null}
         {flowPill ? <Pill tone={flowPill.tone}>{flowPill.label}</Pill> : null}
         <HeaderLiveness activity={activity} />
+        <CiBadge report={ci} atCiStep={flow ? isAtCiStep(flow) : false} />
         {prNumber !== undefined ? (
           <Pill tone="accent">
             <Icon name="merge" size={12} />
@@ -197,6 +203,8 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
   const activity = useSessionActivity(currentId)
   const liveness = useLiveness(activity)
   const { recovery } = useRecovery(ticket, flow)
+  const ci = useCiTests(ticket.key, Boolean(flow))
+  const ciFailed = ci.data ? ciCounts(ci.data.platforms).failed : 0
   // Held here: the gate and the unblock block unmount when the flow changes state.
   const [rejectDialog, setRejectDialog] = useState<{ step: string; resume: boolean } | null>(null)
   const prData = useTicketPr(ticket.key, ticketMayHavePr(ticket, flow)).data
@@ -217,11 +225,12 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
   if (recovery.needed) attention.resume = 'À débloquer'
   if (hasBlockedStep(flow)) attention.deroule = 'Étape bloquée ou en attente de décision'
   if (NEEDS_ATTENTION.has(liveness)) attention.activite = activity.awaitingReply ? "L'agent attend une réponse" : 'Session à vérifier'
-  const tabs: TabDef<IssueTabId>[] = available.map((id) => ({ id, label: TAB_LABEL[id], attention: attention[id] }))
+  if (ciFailed) attention.ci = `${ciFailed} test(s) KO`
+  const tabs: TabDef<IssueTabId>[] = available.map((id) => ({ id, label: TAB_LABEL[id], attention: attention[id], danger: id === 'ci' }))
 
   return (
     <>
-      <Header ticket={ticket} flow={flow} activity={activity} />
+      <Header ticket={ticket} flow={flow} activity={activity} ci={ci.data} />
       {flowError ? <p className={`text-sm ${flowError.startsWith('Pas de flow') ? 'text-ink-faint' : 'text-err'}`}>{flowError}</p> : null}
       {flow ? <GateCard flow={flow} ticket={ticket} onReject={(step) => setRejectDialog({ step, resume: false })} /> : null}
       <Tabs tabs={tabs} selected={selected} onSelect={select} label="Sections de l'issue" idPrefix={PANEL_PREFIX} />
@@ -233,6 +242,15 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
             <Timeline key={flow.key} flow={flow} />
             <DoctorPanel flowKey={flow.key} />
           </>
+        ) : null}
+        {flow && selected === 'ci' ? (
+          ci.isError && !isMissing(ci.error) ? (
+            <p className="text-sm text-err">CI illisible : {ci.error.message}</p>
+          ) : ci.isPending ? (
+            <Skeleton />
+          ) : (
+            <CiTab report={ci.data ?? null} atCiStep={isAtCiStep(flow)} fetchedAt={ci.dataUpdatedAt} />
+          )
         ) : null}
         {flow && selected === 'activite' ? <ActivityTab flow={flow} currentId={currentId} currentActivity={activity} /> : null}
         {flow && selected === 'artefacts' ? <ArtifactsTab runIds={runIds} /> : null}

@@ -32,6 +32,7 @@ pub mod attention;
 pub mod automation_command;
 pub mod automations;
 pub mod catalog;
+pub mod ci_tests;
 pub mod cli_api;
 pub mod client;
 pub mod cron;
