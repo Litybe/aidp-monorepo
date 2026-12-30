@@ -1,0 +1,5 @@
+{"event":"run_started","at":1000,"tests":[{"name":"Game.Tests.A","group":"Game.Tests"},{"name":"Game.Tests.B","group":"Game.Tests"}]}
+{"event":"test_started","at":1500,"name":"Game.Tests.A"}
+{"event":"test_finished","at":2000,"name":"Game.Tests.A","status":"failed","seconds":0.5,"message":"boom","stack":"at A"}
+{"event":"test_started","at":3000,"name":"Game.Tests.B"}
+{"event":"test_finished","at":4000,"name":"Game.Te

@@ -1,3 +1,4 @@
+import type { CiTestsReport } from './generated/CiTestsReport'
 import type { ProviderSettings } from './types/providers'
 import { f2Keys } from './f2Keys'
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -42,6 +43,7 @@ export const f1Keys = {
   costs: [...queryKeys.tickets, 'costs'] as const,
   pr: (key: string) => [...queryKeys.tickets, 'pr', key] as const,
   journal: (key: string) => [...queryKeys.flow(key), 'journal'] as const,
+  ciTests: (key: string) => [...queryKeys.flow(key), 'ci-tests'] as const,
   doctor: (key: string) => [...queryKeys.flow(key), 'doctor'] as const,
   queue: [...queryKeys.queue, 'list'] as const,
   runFiles: (id: string) => [...queryKeys.runs, 'files', id] as const,
@@ -91,6 +93,16 @@ export const flowQuery = (key: string) => ({
 
 export function useFlow(key: string) {
   return useQuery(flowQuery(key))
+}
+
+/** The latest CI test run of the flow; under the flow key, so flow events refresh it too. */
+export function useCiTests(key: string, enabled: boolean) {
+  return useQuery({
+    queryKey: f1Keys.ciTests(key),
+    queryFn: ({ signal }) => apiGet<CiTestsReport | null>(`/flows/${encodeURIComponent(key)}/ci-tests`, signal),
+    enabled,
+    ...NO_RETRY,
+  })
 }
 
 export function useJournal(key: string, enabled: boolean) {

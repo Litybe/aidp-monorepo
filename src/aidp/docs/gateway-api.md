@@ -2048,6 +2048,7 @@ The ticket workflow engine; see [flows.md](flows.md). One flow run per ticket `K
 |---|---|---|
 | `GET /api/flows?status=&service=` | none | `200` list of run summaries. |
 | `GET /api/flows/:key` | none | `200` the run: frozen definition, steps with status, outputs, iterations, timestamps, phase, and the current step, plus `repo`, the open `inbox` entries, `sessions` (effect id `<step>:<iteration>:start_pipeline` → native run id or session id, live while the step runs) and `pr` (`{number, url, repository}` from the newest `pr.json` of the run, `null` before). `404` unknown key. |
+| `GET /api/flows/:key/ci-tests` | none | `200` the [live CI test progress](#ci-test-progress) of the flow's branch, or `null` (no flow or no run). |
 | `GET /api/flows/:key/journal` | none | `200` journal lines (step, from, to, reason, actor, time). `404` unknown key. |
 | `POST /api/flows` | `{ticket, flow?, settings?}` | `201` the new run. `409` when the ticket already has an active run (body carries the existing run). `404` unknown ticket or flow. |
 | `POST /api/flows/:key/pause` | none | `200`. The current step finishes, then the run stops. |
@@ -2069,6 +2070,24 @@ Each open `inbox[]` item may carry `context?: { from_step, verdict?, spec_issues
 
 A rejected human gate remains current and escalated, including expanded block IDs. Retry creates a fresh inbox entry; Skip returns `409`.
 See [rejected gates](flows.md#rejected-gates).
+
+#### CI test progress
+
+Under GitHub Actions (`GITHUB_RUN_ID` set), `aidp unity test --mode batch` has the `com.aidp.playtest` package append test events to `~/.aidp/ci-tests/<run_id>/<Platform>.jsonl`, next to `run.json`; the 10 latest runs are kept.
+
+The answer is the latest run of the flow's repository (name compared without owner) whose branch carries the ticket key:
+
+```
+{ run: { id, url, branch, startedAt, updatedAt, state: "running"|"finished"|"interrupted" },
+  platforms: [ { platform: "EditMode"|"PlayMode", total, passed, failed, skipped,
+    current: { name, startedAt } | null, finished, seconds, previousSeconds: number | null,
+    tests: [ { name, group, status: "pending"|"running"|"passed"|"failed"|"skipped",
+               seconds, message: string | null, stack: string | null, flaky } ] } ] }
+```
+
+A rerun replaces the status of a test (failed then passed is `passed` and `flaky`), never the list nor `total`. `previousSeconds` is the duration of the same platform in the latest earlier finished run of the repository. `interrupted`: unfinished and not written for 10 minutes; no event announces it. `finished` covers the platforms started so far: it can return to `running` when the next platform or a rerun starts.
+
+A written progress file emits `ci.tests_changed` `{key, runId, branch}` (`key` is `null` when the branch names no ticket), at most once per 5 s and per run.
 
 #### Retry and skip refusals
 
@@ -2802,6 +2821,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `sessions.purged` | `{count, sessionIds}` | **Lot 5a.** Emitted by `POST /api/health/cleanup`. |
 | `ticket.created` | ticket record | **Lot 9a.** Emitted when `POST /api/tickets` creates a local ticket. |
 | `ticket.updated` | ticket record | **Lot 9a.** Emitted when a ticket's stored fields change. |
+| `ci.tests_changed` | `{key, runId, branch}` | A CI run wrote [test progress](#ci-test-progress). |
 | `ticket.status` | `{key, from, to, reason, actor}` | **Lot 9a.** Emitted on every status transition. |
 | `ticket.started` | `{key, sessionId, project}` | **Lot 9a.** Emitted when the dispatcher launches a session for the ticket. |
 | `ticket.reviewed` | `{key, pr}` | **Lot 9a.** Emitted once the ticket's PR is ready for review. |

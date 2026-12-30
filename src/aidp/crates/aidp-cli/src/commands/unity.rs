@@ -4,6 +4,8 @@ use super::CommandOutput;
 use crate::args::unity::{UnityCowOp, UnityOp};
 use crate::ctx::Ctx;
 use aidp_core::ExitStatus;
+use aidp_gateway::json_store::JsonStore;
+use aidp_unity::ci_runs::{default_root, progress_file, prune, run_dir};
 use aidp_unity::inspect::{
     inspect_anim, inspect_animator_with_index, inspect_audio, inspect_build_with_index,
     inspect_dependencies, inspect_health, inspect_palette_with_index, inspect_prefab,
@@ -12,10 +14,15 @@ use aidp_unity::inspect::{
     parse_palette_colors, patch_prefab, patch_scriptable, PaletteOptions, PrefabFieldPatch,
     ProjectIndex,
 };
-use aidp_unity::{
-    ensure_ready, run_tests, sync_project, TestRunRequest, UnityReadyRequest, UnitySyncMode,
-    UnitySyncRequest,
+use aidp_unity::models::constants::ci_tests::{
+    HEAD_REF_ENV, REF_NAME_ENV, REPOSITORY_ENV, RUN_FILE, RUN_ID_ENV, SERVER_URL_ENV,
 };
+use aidp_unity::models::CiRunInfo;
+use aidp_unity::{
+    ensure_ready, run_tests, sync_project, TestMode, TestPlatform, TestRunRequest,
+    UnityReadyRequest, UnitySyncMode, UnitySyncRequest,
+};
+use std::path::PathBuf;
 
 pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
     match op {
@@ -37,6 +44,9 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
             request.filter = filter;
             request.timeout_seconds = timeout;
             request.max_flaky_reruns = max_flaky_reruns;
+            if mode == TestMode::Batch {
+                request.progress_dir = ci_progress_dir(request.platform);
+            }
             let summary = run_tests(&request)?;
             Ok(verdict(serde_json::to_string(&summary)?, summary.ok))
         }
@@ -205,6 +215,43 @@ pub fn run(ctx: &Ctx, op: UnityOp) -> anyhow::Result<CommandOutput> {
         }
         UnityOp::Cow { op } => run_cow(ctx, op),
     }
+}
+
+/// Under GitHub Actions, the folder the run publishes its test progress to; a failure is logged only.
+fn ci_progress_dir(platform: TestPlatform) -> Option<PathBuf> {
+    let variable = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let run_id = variable(RUN_ID_ENV)?;
+    let root = default_root()?;
+    let dir = run_dir(&root, &run_id)?;
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        tracing::warn!(%error, "CI test progress not published");
+        return None;
+    }
+    let mut restarted = false;
+    for platform in platform.expand() {
+        restarted |= std::fs::remove_file(progress_file(&dir, platform)).is_ok();
+    }
+    let repository = variable(REPOSITORY_ENV).unwrap_or_default();
+    let server = variable(SERVER_URL_ENV).unwrap_or_default();
+    let info = CiRunInfo {
+        url: format!("{server}/{repository}/actions/runs/{run_id}"),
+        branch: variable(HEAD_REF_ENV)
+            .or_else(|| variable(REF_NAME_ENV))
+            .unwrap_or_default(),
+        started_at: aidp_util::time::iso_millis(chrono::Utc::now()),
+        repository,
+        run_id,
+    };
+    let written = JsonStore::<Option<CiRunInfo>>::new(dir.join(RUN_FILE)).update(|stored| {
+        if restarted || stored.is_none() {
+            *stored = Some(info);
+        }
+    });
+    if let Err(error) = written {
+        tracing::warn!(%error, "CI test run not described");
+    }
+    prune(&root, &dir);
+    Some(dir)
 }
 
 fn run_cow(ctx: &Ctx, op: UnityCowOp) -> anyhow::Result<CommandOutput> {

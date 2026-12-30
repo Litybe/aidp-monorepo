@@ -15,6 +15,7 @@ pub mod attention_list_response;
 pub mod attention_read_request;
 pub mod attention_read_response;
 pub mod attention_signal;
+pub mod ci_tests_changed_event;
 pub mod clone_request;
 pub mod comment_state_request;
 pub mod constants;

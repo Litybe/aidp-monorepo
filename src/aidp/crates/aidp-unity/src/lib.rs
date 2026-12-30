@@ -4,6 +4,8 @@
 pub mod batch;
 pub mod bridge_file;
 pub mod captures;
+pub mod ci_fold;
+pub mod ci_runs;
 pub mod console;
 pub mod cow;
 pub mod diff_alerts;

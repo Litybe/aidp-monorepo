@@ -12,6 +12,10 @@ use aidp_unity::inspect::{
     ScriptableRow, ScriptableTable, ScriptableTypeSummary, Severity, SortingLayer, SpriteInfo,
     SpritePalette, SpriteRef, TagManager, UnityAssetDeps, UnityHealthReport,
 };
+use aidp_unity::models::enums::{CiRunState, CiTestStatus};
+use aidp_unity::models::{
+    CiCurrentTest, CiPlatformProgress, CiRunView, CiTestProgress, CiTestsReport,
+};
 use ts_rs::{Config, TS};
 
 fn check<T: TS + 'static>() {
@@ -86,4 +90,15 @@ fn ts_bindings_of_the_inspect_reports_are_up_to_date() {
     check::<TagManager>();
     check::<UnityAssetDeps>();
     check::<UnityHealthReport>();
+}
+
+#[test]
+fn ts_bindings_of_the_ci_test_progress_are_up_to_date() {
+    check::<CiCurrentTest>();
+    check::<CiPlatformProgress>();
+    check::<CiRunState>();
+    check::<CiRunView>();
+    check::<CiTestProgress>();
+    check::<CiTestStatus>();
+    check::<CiTestsReport>();
 }

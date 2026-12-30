@@ -17,6 +17,8 @@ pub struct TestRunRequest {
     pub timeout_seconds: u64,
     pub max_flaky_reruns: u32,
     pub poll_millis: u64,
+    /// Folder of the live progress files of a CI run (batch mode).
+    pub progress_dir: Option<PathBuf>,
 }
 
 impl TestRunRequest {
@@ -32,6 +34,7 @@ impl TestRunRequest {
             timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
             max_flaky_reruns: DEFAULT_MAX_FLAKY_RERUNS,
             poll_millis: DEFAULT_POLL_MILLIS,
+            progress_dir: None,
         }
     }
 }

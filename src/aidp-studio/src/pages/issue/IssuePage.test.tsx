@@ -241,7 +241,7 @@ describe('ticket tabs', () => {
     mockApi(ROUTES)
     render12('')
     expect(await screen.findByRole('group', { name: 'Validation requise' })).toBeInTheDocument()
-    expect(tabNames().map((name) => name?.replace(/\(.*\)/, ''))).toEqual(['Résumé', 'PR', 'Déroulé', 'Activité', 'Artefacts', 'Preuves', 'Hypothèses', 'Journal', 'Coûts'])
+    expect(tabNames().map((name) => name?.replace(/\(.*\)/, ''))).toEqual(['Résumé', 'PR', 'Déroulé', 'CI', 'Activité', 'Artefacts', 'Preuves', 'Hypothèses', 'Journal', 'Coûts'])
     expect(screen.getByRole('tab', { name: 'PR' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: /Déroulé/ })).toHaveAccessibleName(/Étape bloquée ou en attente de décision/)
   })

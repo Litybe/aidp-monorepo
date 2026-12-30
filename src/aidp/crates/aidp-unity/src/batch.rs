@@ -1,7 +1,9 @@
 //! Test run through `Unity.exe -batchmode`: arguments, exit codes, flaky reruns and the report.
 
+use crate::ci_runs::progress_file;
 use crate::error::UnityError;
 use crate::models::constants::batch::*;
+use crate::models::constants::ci_tests::PROGRESS_ENV;
 use crate::models::enums::TestPlatform;
 use crate::models::{PlatformReport, TestRunRequest};
 use crate::nunit::parse_nunit;
@@ -82,7 +84,12 @@ fn run_once(
         .clone()
         .unwrap_or_else(|| PathBuf::from(DEFAULT_EDITOR));
     let args = build_args(&request.project, platform, &results, &log, filter);
-    let code = run_with_timeout(Command::new(editor).args(args), request.timeout_seconds)?;
+    let mut command = Command::new(editor);
+    command.args(args);
+    if let Some(dir) = &request.progress_dir {
+        command.env(PROGRESS_ENV, progress_file(dir, platform));
+    }
+    let code = run_with_timeout(&mut command, request.timeout_seconds)?;
     check_exit(code)?;
     let xml = std::fs::read_to_string(&results)
         .map_err(|_| UnityError::MissingResult { path: results })?;

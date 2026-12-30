@@ -1,3 +1,5 @@
+import { Link } from '@tanstack/react-router'
+import { isCiStep } from './ci/ciModel'
 import { Button } from '../../components/ui/Button'
 import { memo } from 'react'
 import type { FlowRun } from '../../api/types'
@@ -124,6 +126,14 @@ const Row = memo(function Row({ step, flow, open, current, onToggle }: RowProps)
         <div className="px-3 pb-2 pl-9">
           <StepActions flowKey={flow.key} stepId={step.id} />
         </div>
+      ) : null}
+      {isCiStep(step.id) && step.status !== 'pending' && step.status !== 'skipped' ? (
+        <p className="px-3 pb-2 pl-9 text-xs text-ink-muted">
+          Toutes les infos de la CI sont dans{' '}
+          <Link to="." search={((previous: Record<string, unknown>) => ({ ...previous, tab: 'ci' })) as never} replace className="text-accent underline">
+            l'onglet CI →
+          </Link>
+        </p>
       ) : null}
       {open ? <Detail step={step} flow={flow} /> : null}
     </li>

@@ -7,6 +7,8 @@ export interface TabDef<Id extends string> {
   label: string
   /** Something in this tab needs a human: a small dot with an accessible label. */
   attention?: string | false | undefined
+  /** The attention is a failure: a red dot. */
+  danger?: boolean
   /** Number shown after the label. */
   count?: number
 }
@@ -92,7 +94,7 @@ export function Tabs<Id extends string>({ tabs, selected, onSelect, label, look 
             {tab.count === undefined ? null : <span className="font-mono text-[11px] text-ink-faint tabular-nums">{tab.count}</span>}
             {tab.attention ? (
               <>
-                <span aria-hidden="true" title={tab.attention} className="size-2 rounded-full bg-accent" />
+                <span aria-hidden="true" title={tab.attention} className={`size-2 rounded-full ${tab.danger ? 'bg-err' : 'bg-accent'}`} />
                 <span className="sr-only">{`(${tab.attention})`}</span>
               </>
             ) : null}

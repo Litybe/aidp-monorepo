@@ -32,6 +32,12 @@ const flowOf = (event: BusEvent): QueryKey[] => {
   return key ? [queryKeys.flow(key)] : []
 }
 
+/** The CI report of the event's flow; nothing when the run's branch names none. */
+const ciTestsOf = (event: BusEvent): QueryKey[] => {
+  const key = stringField(event.data, 'key')
+  return key ? [f1Keys.ciTests(key)] : []
+}
+
 /** The board list plus the queries of the event's ticket (`data.key`); every ticket query without one. */
 const ticketOf = (event: BusEvent): QueryKey[] => {
   const key = stringField(event.data, 'key')
@@ -49,6 +55,7 @@ export const INVALIDATION_RULES: readonly InvalidationRule[] = [
   { type: 'flow.waiting_you', keys: always(queryKeys.inbox) },
   { type: 'flow.ended', keys: always(queryKeys.inbox) },
   { type: 'doctor.incident', keys: flowOf },
+  { type: 'ci.tests_changed', keys: ciTestsOf },
   { type: 'ticket.*', keys: ticketOf },
   { type: 'ticket.status', keys: flowOf },
   { type: 'gateway.rate_limit', keys: always(queryKeys.budget, queryKeys.gatewayStatus) },

@@ -1,6 +1,7 @@
 pub mod batch;
 pub mod bridge;
 pub mod captures;
+pub mod ci_tests;
 pub mod cli_values;
 pub mod console;
 pub mod cow;

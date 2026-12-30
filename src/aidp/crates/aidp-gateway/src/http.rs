@@ -1340,6 +1340,7 @@ pub fn serve(
         ..Default::default()
     };
     let handle = serve_locked(listener, config, false, environment, daemon_lock)?;
+    crate::ci_tests::spawn_watcher(handle.app.bus.clone());
     let stop_tx = handle.stop_sender();
     if let Err(e) = ctrlc::set_handler(move || {
         let _ = stop_tx.send(());
@@ -2348,6 +2349,7 @@ fn domain_modules(
                 .and_then(|engine| crate::flows::http_routes::handle(engine, m, path, q, body))
                 .map(Reply::from)
         })
+        .or_else(|| crate::ci_tests::handle(app, m, path).map(Reply::from))
         .or_else(|| crate::update::handle(app, m, path, body, creds.peer).map(Reply::from))
         .or_else(|| {
             crate::provider_settings::handle(app, m, path, body, creds.peer).map(Reply::from)

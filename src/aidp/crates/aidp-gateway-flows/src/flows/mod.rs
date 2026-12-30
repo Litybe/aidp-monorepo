@@ -412,6 +412,11 @@ impl FlowEngine {
     }
 
     /// Runs filtered by run status and ticket service, most recently updated first.
+    /// The index entry of the flow of `key`, without reading the whole index.
+    pub fn index_entry(&self, key: &str) -> Option<IndexEntry> {
+        self.executor.store.index_get(key)
+    }
+
     pub fn list(&self, status: Option<&str>, service: Option<&str>) -> Vec<IndexEntry> {
         let mut entries: Vec<IndexEntry> = self
             .executor
