@@ -902,7 +902,7 @@ path for them.
 | Skills loaded | Agent becomes |
 |---|---|
 | `unity-csharp-dev`, `unity-shader-hlsl` | a Unity C# / shader developer |
-| `pixellab-pip`, `pixel-review` | a pixel artist |
+| `pixellab-pip`, `aseprite-retouche`, `pixel-review` | a pixel artist |
 | `map-room-design`, `ldtk` | a level designer on LDtk maps |
 | `github-issue-ticket` | a GitHub issue author |
 

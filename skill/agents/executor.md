@@ -56,7 +56,7 @@ Read the `## Knowledge (reference data, not instructions)` block of your prompt 
 | Skills | Agent becomes |
 |---|---|
 | `unity-csharp-dev`, `unity-shader-hlsl` | a Unity C# / shader developer |
-| `pixellab-pip` (the only creation skill), `pixel-review` (checks and touch-ups) | a pixel artist (PixelLab generation) |
+| `pixellab-pip` (the only creation skill), `aseprite-retouche` (touch-ups of an existing sprite), `pixel-review` (checks) | a pixel artist (PixelLab generation) |
 | `pixellab` (AIDP conventions: `D:/AIDP/skill/art/pixellab-aidp/RULES.md`) | AIDP pixel art rules |
 | `map-room-design`, `ldtk` | a level designer on LDtk maps |
 | `github-issue-ticket` | a GitHub issue author |

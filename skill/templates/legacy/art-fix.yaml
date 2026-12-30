@@ -62,7 +62,7 @@ stages:
     effort: high
     agent: planner
     model: high
-    skills: [pixellab-pip, pixel-review]
+    skills: [pixellab-pip, aseprite-retouche, pixel-review]
     needs: [prepare]
     scope: { mode: stage_dir_only }
     policy:
@@ -93,7 +93,7 @@ stages:
     agent: pixel-fixer
     model: medium
     provider: auto
-    skills: [pixellab-pip, pixel-review]
+    skills: [pixellab-pip, aseprite-retouche, pixel-review]
     needs: [prepare, plan]
     scope: { mode: repo_wide }
     policy:
