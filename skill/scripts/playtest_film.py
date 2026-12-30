@@ -2,6 +2,8 @@
 import glob
 import os
 import shutil
+import subprocess
+import tempfile
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -13,6 +15,9 @@ MIN_WIDTH, MIN_HEIGHT = 160, 80
 MARGIN = 12
 THRESHOLD = 24
 FRAME_MS = 125
+GIF_WIDTH = 480
+FFMPEG_PATH = r"D:\DevTools\ffmpeg\bin\ffmpeg.exe"
+GIF_FILTER = "scale=%d:-1:flags=neighbor,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none" % GIF_WIDTH
 
 
 def content_box(images):
@@ -57,6 +62,56 @@ def clear(project):
     shutil.rmtree(os.path.join(project, RESULTS), ignore_errors=True)
 
 
+def find_ffmpeg():
+    """Chemin de ffmpeg (AIDP_FFMPEG, chemin portable ou PATH), ou None."""
+    from_env = os.environ.get("AIDP_FFMPEG")
+    if from_env and os.path.isfile(from_env):
+        return from_env
+    if os.path.isfile(FFMPEG_PATH):
+        return FFMPEG_PATH
+    return shutil.which("ffmpeg")
+
+
+def _write_gif_ffmpeg(ffmpeg, frames, path):
+    delay_cs = FRAME_MS // 10
+    frame_s = delay_cs / 100.0
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as handle:
+        list_path = handle.name
+        for frame in frames:
+            escaped = frame.replace("\\", "/").replace("'", "'\\''")
+            handle.write("file '%s'\nduration %.2f\n" % (escaped, frame_s))
+    try:
+        res = subprocess.run(
+            [ffmpeg, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list_path,
+             "-vf", GIF_FILTER, "-final_delay", str(delay_cs), path],
+            capture_output=True, text=True, timeout=60,
+        )
+        return res.returncode == 0 and os.path.isfile(path)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    finally:
+        try:
+            os.remove(list_path)
+        except OSError:
+            pass
+
+
+def write_gif(frames, path):
+    """Assemble `frames` en GIF pixel art net (ffmpeg si present, sinon Pillow)."""
+    ffmpeg = find_ffmpeg()
+    if ffmpeg and _write_gif_ffmpeg(ffmpeg, frames, path):
+        return
+    resized = []
+    for frame in frames:
+        with Image.open(frame) as im:
+            rgb = im.convert("RGB")
+            if rgb.width > GIF_WIDTH:
+                rgb = rgb.resize((GIF_WIDTH, max(1, round(rgb.height * GIF_WIDTH / rgb.width))), Image.NEAREST)
+            resized.append(rgb)
+    resized[0].save(path, save_all=True, append_images=resized[1:],
+                    duration=(FRAME_MS // 10) * 10, loop=0, disposal=2)
+
+
 def collect(project, out):
     """Une entree par scenario filme : la planche montre les captures nommees, sinon des images reparties."""
     shutil.rmtree(out, ignore_errors=True)
@@ -74,7 +129,6 @@ def collect(project, out):
         sheet([Image.open(p).convert("RGB") for p in shown], film["sheet"])
         if len(frames) > 1:
             film["gif"] = os.path.join(out, name + ".gif").replace("\\", "/")
-            first, *rest = [Image.open(p).convert("RGB") for p in frames]
-            first.save(film["gif"], save_all=True, append_images=rest, duration=FRAME_MS, loop=0)
+            write_gif(frames, film["gif"])
         films.append(film)
     return films

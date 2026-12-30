@@ -36,7 +36,7 @@ namespace Aidp.Playtest.Editor
                     return null;
 
                 string gifPath = Path.Combine(captureDir, id + PlaytestConstants.GifExtension);
-                string filter = "fps=" + Fps + ",scale=" + Width + ":-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse";
+                string filter = "fps=" + Fps + ",scale=" + Width + ":-1:flags=neighbor,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none";
                 string args = "-y -loglevel error -framerate " + Fps + " -i \"" + Path.Combine(framesDir, "%04d" + PlaytestConstants.PngExtension)
                               + "\" -vf \"" + filter + "\" \"" + gifPath + "\"";
                 var info = new ProcessStartInfo(ffmpeg, args)

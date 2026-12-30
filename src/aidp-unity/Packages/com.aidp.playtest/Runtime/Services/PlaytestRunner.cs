@@ -45,7 +45,7 @@ namespace Aidp.Playtest
         /// Coroutine complete. N'echoue jamais : toute exception finit dans <see cref="PlaytestResult.Error"/>.
         /// Les coroutines imbriquees sont pilotees ici (pile) pour que leurs exceptions soient attrapees.
         /// </summary>
-        public IEnumerator Run(Scenario scenario, PlaytestResult result)
+        public IEnumerator Run(Scenario scenario, PlaytestResult result, Action onSceneReady = null)
         {
             var state = new RunState { Scenario = scenario, Result = result };
             SpawnedObjects.DestroyAll();
@@ -57,7 +57,7 @@ namespace Aidp.Playtest
                 if (scenario.UsesGameClock)
                     Time.captureDeltaTime = Time.fixedDeltaTime;
                 var stack = new Stack<IEnumerator>();
-                stack.Push(Body(state, settings));
+                stack.Push(Body(state, settings, onSceneReady));
                 while (stack.Count > 0)
                 {
                     IEnumerator top = stack.Peek();
@@ -98,7 +98,7 @@ namespace Aidp.Playtest
             result.Complete();
         }
 
-        private IEnumerator Body(RunState s, InputSettingsScope settings)
+        private IEnumerator Body(RunState s, InputSettingsScope settings, Action onSceneReady)
         {
             settings.Apply();
             foreach (string problem in _registry.Problems)
@@ -117,6 +117,8 @@ namespace Aidp.Playtest
 
             for (int i = 0; i < PlaytestConstants.SceneSettleFrames; i++)
                 yield return null;
+
+            onSceneReady?.Invoke();
 
             s.Input = new VirtualInput();
             foreach (ScenarioCommand command in s.Scenario.Setup)
