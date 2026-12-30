@@ -71,12 +71,11 @@ pub struct VectorMatrix {
 }
 
 impl VectorMatrix {
-    /// Reads, in one ordered scan, the vectors of `model` of the chunks in the scope of `project`.
+    /// Reads the vectors of `model` of the chunks in the scope of `project`.
+    /// Only the scoped vectors are read, in rowid order, to spare a cold disk.
     pub fn load(connection: &Connection, project: &str, model: &str, dim: usize) -> Result<Self> {
         let sql = format!(
-            "SELECT v.chunk_id, c.source, v.vector FROM chunk_vectors v \
-             CROSS JOIN chunks c ON c.rowid = v.chunk_id \
-             WHERE v.model = ?2 AND {scope} ORDER BY v.chunk_id",
+            "WITH scoped AS MATERIALIZED (SELECT c.rowid AS id, c.source AS source FROM chunks c              WHERE {scope} ORDER BY c.rowid)              SELECT v.chunk_id, s.source, v.vector FROM scoped s              CROSS JOIN chunk_vectors v ON v.chunk_id = s.id              WHERE v.model = ?2",
             scope = project_scope("?1")
         );
         let mut statement = connection.prepare(&sql)?;

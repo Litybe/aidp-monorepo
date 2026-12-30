@@ -170,7 +170,7 @@ fn tools_call_says_lexical_only_without_a_vector_hit_and_after_a_fallback() {
         .starts_with("rag_search: 1 hit(s) | lexical only"));
     let fallback = answer(&fake(vec![], true), TOOLS_CALL);
     let text = fallback["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.starts_with("rag_search: no hit | lexical only (daemon unreachable"));
+    assert!(text.starts_with("rag_search: no hit | lexical only (daemon did not answer"));
 }
 
 #[test]
@@ -256,4 +256,15 @@ fn serve_answers_an_oversized_line_with_invalid_request_and_goes_on() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["error"]["code"], CODE_INVALID_REQUEST);
     assert_eq!(lines[1]["id"], 2);
+}
+
+#[test]
+fn the_installed_state_directory_is_the_one_beside_bin_that_holds_a_database() {
+    let root = tempfile::tempdir().unwrap();
+    let executable = root.path().join("bin").join("aidp.exe");
+    assert_eq!(installed_state_dir(&executable), None);
+    let gateway = root.path().join(GATEWAY_DIR_NAME);
+    std::fs::create_dir_all(&gateway).unwrap();
+    std::fs::write(gateway.join(DB_FILE), "").unwrap();
+    assert_eq!(installed_state_dir(&executable), Some(gateway));
 }

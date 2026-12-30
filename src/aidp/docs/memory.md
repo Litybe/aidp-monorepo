@@ -96,7 +96,10 @@ The reply is text: a first line `rag_search: <n> hit(s) | hybrid` (or `lexical o
 `path:Lstart-Lend | title | source | score` and the excerpt. The server calls `GET /api/rag/search` of the
 daemon (`--daemon-url`, else `AIDP_GATEWAY_URL`, else `http://127.0.0.1:3001`; `AIDP_UI_TOKEN` as bearer),
 so it uses the daemon's loaded embedding model. An error the daemon answers (unknown project, bad request) is returned as is. When the daemon does not answer it runs the lexical search
-of `aidp rag search --lexical` on the local index and says `lexical only (daemon unreachable...)`.
+of `aidp rag search --lexical` on the local index and says `lexical only (daemon did not answer...)`.
+That index is `AIDP_GATEWAY_DIR`; MCP hosts that drop the variable get `<root>/gateway` beside the
+installed `bin/`, else `~/.aidp/gateway`. A local index holding nothing for the project is an `isError`
+result, never `no hit`.
 A search error is returned as a tool result with `isError`, never as a crash. Claude Code sessions of a
 run get it automatically when the pipeline sets `settings.knowledge`; see
 [native-execution.md](native-execution.md#the-rag-tool).

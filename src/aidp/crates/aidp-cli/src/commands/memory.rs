@@ -22,7 +22,7 @@ use aidp_memory::{
     IndexRoot, Indexer, Memory, MemoryError, MemoryKind, MemoryManager, MemoryStatus, MemoryStore,
     NewMemory, ProjectRef, RefType, Retriever, Route, SearchQuery, Source,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const KNOWLEDGE_PREFIX: &str = "Knowledge";
@@ -553,9 +553,17 @@ proche de {similar} : `aidp memory show {similar}` (--force pour ignorer ce cont
 }
 
 pub(super) fn open(ctx: &Ctx, argument: &ProjectArg, strict: bool) -> anyhow::Result<Opened> {
-    let gateway = aidp_gateway::paths::state_dir()?;
+    open_at(ctx, &aidp_gateway::paths::state_dir()?, argument, strict)
+}
+
+pub(super) fn open_at(
+    ctx: &Ctx,
+    gateway: &Path,
+    argument: &ProjectArg,
+    strict: bool,
+) -> anyhow::Result<Opened> {
     let workspace = ctx.workspace();
-    let resolved = resolve_project(argument.project.as_deref(), Some(&gateway), &workspace);
+    let resolved = resolve_project(argument.project.as_deref(), Some(gateway), &workspace);
     let (project, known_root) = match resolved {
         Ok(project) => (project, true),
         Err(MemoryError::NotFound(_)) if !strict => match &argument.project {
@@ -574,7 +582,7 @@ pub(super) fn open(ctx: &Ctx, argument: &ProjectArg, strict: bool) -> anyhow::Re
         glossary::install_from_dir(&vault.root.join(KNOWLEDGE_PREFIX));
     }
     Ok(Opened {
-        store: MemoryStore::open_in(&gateway)?,
+        store: MemoryStore::open_in(gateway)?,
         project,
         known_root,
     })

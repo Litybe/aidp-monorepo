@@ -1,6 +1,6 @@
 //! `aidp mcp rag`: the `rag_search` and `code_graph` tools as a stdio MCP server, backed by the daemon or the local index.
 
-use super::memory::{open, retriever};
+use super::memory::{open_at, retriever, Opened};
 use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
@@ -19,8 +19,10 @@ use aidp_memory::models::constants::remote::{
     BEARER_PREFIX, DEFAULT_GATEWAY_URL, ENV_GATEWAY_URL, ENV_UI_TOKEN,
 };
 use aidp_memory::{format_skeleton, pack, GraphQuery, GraphResult, SearchQuery, Source};
+use aidp_state::models::constants::paths::{DB_FILE, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const AUTHORIZATION: &str = "Authorization";
@@ -124,11 +126,26 @@ fn daemon_or_local<T: serde::de::DeserializeOwned>(
 ) -> Result<T, String> {
     match outcome {
         Err(ureq::Error::Transport(error)) => {
-            tracing::warn!(%error, "rag daemon unreachable, using the local index");
+            tracing::warn!(%error, "rag daemon did not answer, using the local index");
             local()
         }
         answered => decode_reply(answered),
     }
+}
+
+/// The state directory of the installed layout, `<root>/gateway` next to `<root>/bin/aidp`.
+fn installed_state_dir(executable: &Path) -> Option<PathBuf> {
+    let directory = executable.parent()?.parent()?.join(GATEWAY_DIR_NAME);
+    directory.join(DB_FILE).is_file().then_some(directory)
+}
+
+/// MCP hosts drop `AIDP_GATEWAY_DIR`: without it, the daemon's directory is found from the install.
+fn local_state_dir() -> anyhow::Result<PathBuf> {
+    let installed = std::env::current_exe()
+        .ok()
+        .filter(|_| non_empty_env(GATEWAY_DIR_ENV).is_none())
+        .and_then(|executable| installed_state_dir(&executable));
+    installed.map_or_else(aidp_state::state_dir, Ok)
 }
 
 /// The same lexical search as `aidp rag search --lexical`, on the local index.
@@ -136,12 +153,30 @@ pub struct LocalBackend<'a> {
     ctx: &'a Ctx,
 }
 
+impl LocalBackend<'_> {
+    /// The local index of `project`; holding nothing for it is a failure, never an empty answer.
+    fn open(&self, project: Option<String>) -> Result<Opened, String> {
+        let directory = local_state_dir().map_err(|error| error.to_string())?;
+        let opened = open_at(self.ctx, &directory, &ProjectArg { project }, false)
+            .map_err(|error| error.to_string())?;
+        let stats = opened
+            .store
+            .stats(&opened.project.key)
+            .map_err(|error| error.to_string())?;
+        if stats.chunks == 0 {
+            return Err(format!(
+                "{LOCAL_INDEX_EMPTY} {} in {}",
+                opened.project.key,
+                directory.display()
+            ));
+        }
+        Ok(opened)
+    }
+}
+
 impl RagBackend for LocalBackend<'_> {
     fn search(&self, arguments: &RagSearchArguments) -> Result<RagSearchReply, String> {
-        let project = ProjectArg {
-            project: arguments.project.clone(),
-        };
-        let opened = open(self.ctx, &project, false).map_err(|error| error.to_string())?;
+        let opened = self.open(arguments.project.clone())?;
         let retriever = retriever(&opened, true);
         let mut request = SearchQuery::new(opened.project.key.clone(), arguments.query.clone());
         request.sources =
@@ -163,10 +198,8 @@ impl RagBackend for LocalBackend<'_> {
     }
 
     fn graph(&self, query: &GraphQuery) -> Result<GraphResult, String> {
-        let project = ProjectArg {
-            project: Some(query.project.clone()).filter(|project| !project.is_empty()),
-        };
-        let opened = open(self.ctx, &project, false).map_err(|error| error.to_string())?;
+        let opened =
+            self.open(Some(query.project.clone()).filter(|project| !project.is_empty()))?;
         let request = GraphQuery {
             project: opened.project.key.clone(),
             ..query.clone()
