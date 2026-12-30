@@ -144,6 +144,7 @@ struct Live {
     /// `None` once the event thread saw the agent exit; cancel is then a no-op.
     handle: Mutex<Option<Arc<dyn AgentControl>>>,
     events: Mutex<crate::models::EventWindow>,
+    open_subagents: Mutex<HashMap<String, usize>>,
     log: Mutex<crate::models::event_log::EventLog>,
     last_turn_error: AtomicBool,
     /// The text the last turn failed with, kept only while that turn is the last one; never assistant text.

@@ -598,6 +598,7 @@ impl SessionManager {
             held: Mutex::default(),
             handle: Mutex::new(Some(control)),
             events: Mutex::new(crate::models::EventWindow::starting_at(logged)),
+            open_subagents: Mutex::default(),
             log: Mutex::new(crate::models::event_log::EventLog::new(
                 self.events_file(id),
             )),

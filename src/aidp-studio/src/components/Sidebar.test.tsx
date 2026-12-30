@@ -118,6 +118,7 @@ describe('Sidebar', () => {
       'GET /projects': { body: projects },
       'GET /remote-sessions': { body: [] },
       'GET /sessions/unified?origin=studio-chat,run,flow,pr-fix&limit=60': { body: [{ session: chat({ id: 's1', title: 'Alpha', activeSubagents: 2 }) }, { session: chat({ id: 's2', title: 'Beta' }) }] },
+      'GET /sessions/s1/activity': { body: { total: 2, background: [], subagents: [{ id: 'a1', kind: 'delegate', label: 'Cartographie daemon', startedAt: 1, parentId: null, model: 'claude-haiku-5-5', effort: 'low', transcriptPath: null }] } },
       'GET /sessions/unified?origin=external': { body: [] },
       'GET /terminals': { body: { items: [] } },
     })
@@ -132,6 +133,9 @@ describe('Sidebar', () => {
         vi.advanceTimersByTime(260)
       })
       expect(within(screen.getByTestId('session-hover')).getByText('2 actifs')).toBeInTheDocument()
+      vi.useRealTimers()
+      expect(await within(screen.getByTestId('session-hover')).findByText('Cartographie daemon')).toBeInTheDocument()
+      expect(within(screen.getByTestId('session-hover')).getByText('claude-haiku-5-5 · low')).toBeInTheDocument()
     } finally {
       vi.useRealTimers()
     }

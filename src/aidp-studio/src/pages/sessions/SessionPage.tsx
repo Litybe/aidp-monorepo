@@ -86,7 +86,7 @@ export function blocksOf(lines: readonly StreamLine[]): Block[] {
 
 const firstLine = (block: Block): StreamLine | undefined => (block.type === 'line' ? block.line : block.items[0]?.line)
 
-const Message = memo(function Message({ line, sessionId, agent, kids, streaming = false, toolImages }: { line: StreamLine; sessionId: string; agent: string; kids?: StreamLine[] | undefined; streaming?: boolean; toolImages?: ReadonlyMap<string, string[]> | undefined }) {
+const Message = memo(function Message({ line, sessionId, agent, kids, streaming = false, toolImages, subagentModels, subagentActivities, selectedSubagentId, onOpenSubagent }: { line: StreamLine; sessionId: string; agent: string; kids?: StreamLine[] | undefined; streaming?: boolean; toolImages?: ReadonlyMap<string, string[]> | undefined; subagentModels?: ReadonlyMap<string, string> | undefined; subagentActivities?: ReadonlyMap<string, string> | undefined; selectedSubagentId?: string | null | undefined; onOpenSubagent?: ((id: string) => void) | undefined }) {
   switch (line.kind) {
     case 'image':
       return (
@@ -116,9 +116,19 @@ const Message = memo(function Message({ line, sessionId, agent, kids, streaming 
       )
     case 'tool':
       if (line.tool?.role === 'agent') {
+        const subagentId = line.tool.id ?? String(line.id)
         return (
-          <SubAgentLine line={line} tool={line.tool} agent={agent} sessionId={sessionId}>
-            {kids?.length ? kids.map((kid) => <Message key={kid.id} line={kid} sessionId={sessionId} agent={agent} />) : null}
+          <SubAgentLine
+            line={line}
+            tool={line.tool}
+            agent={agent}
+            sessionId={sessionId}
+            model={subagentModels?.get(subagentId)}
+            activity={subagentActivities?.get(subagentId)}
+            selected={selectedSubagentId === subagentId}
+            onOpen={onOpenSubagent ? () => onOpenSubagent(subagentId) : undefined}
+          >
+            {kids?.length ? kids.map((kid) => <Message key={kid.id} line={kid} sessionId={sessionId} agent={agent} subagentModels={subagentModels} subagentActivities={subagentActivities} selectedSubagentId={selectedSubagentId} onOpenSubagent={onOpenSubagent} />) : null}
           </SubAgentLine>
         )
       }
@@ -310,7 +320,26 @@ export function SessionConversation({
     return () => window.clearInterval(timer)
   }, [hasActivity])
   const stream = useSessionStream(id, session !== undefined, isLive(session?.status))
-  const subagents = useMemo(() => runningSubagentRows(subagentRows(stream.lines, activity.data)), [stream.lines, activity.data])
+  const [selectedSubagent, setSelectedSubagent] = useState<{ id: string; n: number } | null>(null)
+  const openSubagent = useCallback(
+    (subagentId: string) => {
+      setSelectedSubagent((current) => ({ id: subagentId, n: (current?.n ?? 0) + 1 }))
+      setPanelTab('details')
+      if (isWidePanel) {
+        if (!desktopOpen) toggleDesktop()
+      } else setDrawerOpen(true)
+    },
+    [isWidePanel, desktopOpen, toggleDesktop],
+  )
+  const allSubagents = useMemo(() => subagentRows(stream.lines, activity.data), [stream.lines, activity.data])
+  const subagents = useMemo(() => runningSubagentRows(allSubagents), [allSubagents])
+  const subagentModels = useMemo(() => new Map(allSubagents.flatMap((row) => (row.model ? [[row.id, row.model] as const] : []))), [allSubagents])
+  const subagentActivities = useMemo(() => new Map(allSubagents.flatMap((row) => (row.activity ? [[row.id, row.activity] as const] : []))), [allSubagents])
+  const selectedSubagentRow = useMemo(() => {
+    if (!selectedSubagent) return null
+    const baseId = selectedSubagent.id.split('#')[0]
+    return allSubagents.find((row) => row.id === selectedSubagent.id) ?? allSubagents.find((row) => row.id === baseId) ?? null
+  }, [allSubagents, selectedSubagent])
   const background = useMemo(() => backgroundRows(stream.lines, activity.data), [stream.lines, activity.data])
   const rename = useRenameSession()
   const [editingTitle, setEditingTitle] = useState(false)
@@ -320,6 +349,7 @@ export function SessionConversation({
     setPendingId(id)
     setPending([])
     setEditingTitle(false)
+    setSelectedSubagent(null)
   }
   const merged = withPending(stream.lines, pending)
   const streamUsers = stream.lines.filter((line) => line.kind === 'user').length
@@ -475,7 +505,7 @@ export function SessionConversation({
                 return (
                   <Fragment key={first?.id ?? index}>
                     {speaks ? <Speaker agent={agent} model={model} /> : null}
-                    {block.type === 'tools' ? <ToolGroup lines={block.items} sessionId={id} toolImages={toolImages} /> : <Message line={block.line} sessionId={id} agent={agent} toolImages={toolImages} streaming={block.line.id === streamingId} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} />}
+                    {block.type === 'tools' ? <ToolGroup lines={block.items} sessionId={id} toolImages={toolImages} /> : <Message line={block.line} sessionId={id} agent={agent} toolImages={toolImages} streaming={block.line.id === streamingId} kids={block.line.tool?.id ? grouped.children.get(block.line.tool.id) : undefined} subagentModels={subagentModels} subagentActivities={subagentActivities} selectedSubagentId={selectedSubagent?.id ?? null} onOpenSubagent={compact ? undefined : openSubagent} />}
                     {isUser ? (
                       <li className="group mt-1! flex justify-end gap-1 opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 [*:hover+&]:opacity-100">
                         <Button
@@ -556,12 +586,12 @@ export function SessionConversation({
       {mobile ? (
         subagents.length > 0 || background.length > 0 ? (
           <div className="shrink-0 space-y-0.5 px-4 pt-1 min-[900px]:px-5">
-            <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} {...subagentControls} />
+            <SubagentsStatusPanel rows={subagents} sessionId={id} now={now} onOpen={compact ? undefined : openSubagent} {...subagentControls} />
             <BackgroundPanel rows={background} />
           </div>
         ) : null
       ) : (
-        <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} {...subagentControls} />
+        <SessionTray git={git} cwd={cwd} files={changes.data?.files ?? []} subagents={subagents} background={background} sessionId={id} now={now} onOpenSubagent={compact ? undefined : openSubagent} {...subagentControls} />
       )}
       <SessionComposer key={id} sessionId={id} status={session.status} locked={isRunByWorkflow(session)} fixedModel={isWorkflowSession(session)} agent={agent} model={model} effort={stream.effort ?? session.effort ?? null} busy={busy} onStop={() => interrupt.run()} onPending={(entry) => setPending((current) => [...current, { ...entry, base: current[0]?.base ?? streamUsers }])} onSettled={(settled) => setPending((current) => current.filter((entry) => entry.id !== settled))} />
         </div>
@@ -585,6 +615,17 @@ export function SessionConversation({
             busy={busy}
             live={isLive(session.status)}
             openFile={openFile}
+            selectedSubagent={selectedSubagentRow}
+            selectedSubagentSeq={selectedSubagent?.n ?? 0}
+            selectedSubagentChildren={
+              selectedSubagentRow && grouped.children.get(selectedSubagentRow.id)?.length
+                ? grouped.children.get(selectedSubagentRow.id)!.map((kid) => (
+                    <Message key={kid.id} line={kid} sessionId={id} agent={agent} subagentModels={subagentModels} subagentActivities={subagentActivities} selectedSubagentId={selectedSubagent?.id ?? null} onOpenSubagent={openSubagent} />
+                  ))
+                : undefined
+            }
+            onOpenSubagent={openSubagent}
+            onClearSubagent={() => setSelectedSubagent(null)}
             onSendToChat={(text) => window.dispatchEvent(new CustomEvent(CHAT_INSERT_EVENT, { detail: text }))}
           />
         )}

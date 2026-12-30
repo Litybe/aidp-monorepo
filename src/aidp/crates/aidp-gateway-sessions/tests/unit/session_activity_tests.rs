@@ -79,3 +79,37 @@ fn tagging_adds_active_subagents_only_when_some_are_open() {
     );
     assert!(done.get("activeSubagents").is_none());
 }
+
+#[test]
+fn tracking_open_subagents_counts_tasks_and_delegates_without_window() {
+    let mut open = HashMap::new();
+    assert!(track_open_subagent(
+        &mut open,
+        &tool_use("t1", "Task", json!({}))
+    ));
+    assert!(!track_open_subagent(
+        &mut open,
+        &tool_use("t1", "Task", json!({}))
+    ));
+    assert!(track_open_subagent(
+        &mut open,
+        &tool_use(
+            "d1",
+            "delegate_task",
+            json!({"tasks": [{"goal": "A"}, {"goal": "B"}]})
+        ),
+    ));
+    assert_eq!(open.values().sum::<usize>(), 3);
+    assert!(!track_open_subagent(&mut open, &tool_result("unknown")));
+    assert!(track_open_subagent(&mut open, &tool_result("d1")));
+    assert_eq!(open.values().sum::<usize>(), 1);
+    assert!(track_open_subagent(&mut open, &tool_result("t1")));
+    assert_eq!(open.values().sum::<usize>(), 0);
+    assert!(track_open_subagent(
+        &mut open,
+        &tool_use("t2", "Task", json!({}))
+    ));
+    assert!(track_open_subagent(&mut open, &json!({"kind": "turn_end"})));
+    assert_eq!(open.values().sum::<usize>(), 0);
+    assert!(!track_open_subagent(&mut open, &json!({"kind": "error"})));
+}

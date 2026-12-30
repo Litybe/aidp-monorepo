@@ -1,6 +1,6 @@
 import { formatCount } from '../../lib/format'
 import { Button } from '../../components/ui/Button'
-import { useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { apiGet } from '../../api/http'
 import { routes } from '../../api/actions'
@@ -10,6 +10,7 @@ import { Pill } from '../../components/ui/Pill'
 import { setShowDiffLineNumbers, useUiPrefs } from '../../api/uiPrefs'
 import { DiffBody } from '../issue/merge/CodeChanges'
 import { liveTranscriptsOf, type StreamState } from '../issue/stream'
+import { parseSubagentTranscript } from './subagentTranscript'
 import { ChatImage } from './ChatImage'
 import { AnsiText, hasAnsi } from './ansi'
 import { useCopy } from '../../lib/clipboard'
@@ -298,59 +299,103 @@ export function ToolGroup({ lines, sessionId, toolImages }: { lines: { line: Str
   )
 }
 
-/** A Hermes sub-agent's live transcript file, fetched when opened; the button reloads it. */
-export function TranscriptView({ sessionId, path }: { sessionId: string; path: string }) {
-  const transcript = useQuery({ queryKey: ['subagent-transcript', sessionId, path], queryFn: () => apiGet<{ text: string }>(routes.subagentTranscript(sessionId, path)) })
+/** A Hermes sub-agent's live transcript file, parsed into structured rows (heure, outil, cible, durée) with a raw toggle. */
+export function TranscriptView({ sessionId, path, onMeta }: { sessionId: string; path: string; onMeta?: ((meta: Record<string, string>) => void) | undefined }) {
+  const [raw, setRaw] = useState(false)
+  const transcript = useQuery({
+    queryKey: ['subagent-transcript', sessionId, path],
+    queryFn: () => apiGet<{ text: string }>(routes.subagentTranscript(sessionId, path)),
+  })
+  const parsed = useMemo(() => (transcript.data ? parseSubagentTranscript(transcript.data.text) : null), [transcript.data])
+  const structured = !raw && parsed !== null && parsed.entries.length > 0
+  useEffect(() => {
+    if (onMeta && parsed) onMeta(parsed.meta)
+  }, [onMeta, parsed])
   return (
     <div className="border-t border-line">
-      <div className="flex items-center gap-2 px-3 py-1 text-ink-faint">
-        <span className="min-w-0 flex-1 truncate" title={path}>Transcript · {path}</span>
-        <Button onClick={() => void transcript.refetch()} disabled={transcript.isFetching}>
+      <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5 text-xs text-ink-faint">
+        <span className="min-w-0 flex-1 truncate font-mono" title={path}>Transcript · {path.split(/[/\\]/).pop() ?? path}</span>
+        {parsed && parsed.entries.length > 0 ? (
+          <div role="group" aria-label="Affichage du journal" className="flex gap-1">
+            <Button size="xs" aria-pressed={!raw} className={!raw ? 'text-accent' : 'text-ink-muted'} onClick={() => setRaw(false)}>Structuré</Button>
+            <Button size="xs" aria-pressed={raw} className={raw ? 'text-accent' : 'text-ink-muted'} onClick={() => setRaw(true)}>Brut</Button>
+          </div>
+        ) : null}
+        <Button size="xs" onClick={() => void transcript.refetch()} disabled={transcript.isFetching}>
           Rafraîchir
         </Button>
       </div>
-      <pre className="m-0 max-h-72 overflow-auto px-3 py-1.5 break-words whitespace-pre-wrap text-ink">{transcript.isError ? 'Transcript introuvable.' : transcript.data ? transcript.data.text || '(vide)' : 'Chargement…'}</pre>
+      {transcript.isError ? (
+        <p className="m-0 px-3 py-2 text-xs text-ink-faint">Transcript introuvable.</p>
+      ) : !transcript.data ? (
+        <p className="m-0 px-3 py-2 text-xs text-ink-faint">Chargement…</p>
+      ) : structured ? (
+        <ul className="m-0 max-h-80 space-y-0.5 overflow-auto border-t border-line bg-canvas px-2 py-1.5 font-mono text-[11px] leading-4" aria-label="Journal structuré">
+          {parsed.entries.map((entry, index) => (
+            <li key={`${entry.ts}-${index}`} className={`flex items-baseline gap-2 rounded-xs px-1 py-0.5 ${entry.status === 'err' ? 'bg-err/10 text-err' : 'text-ink-soft'}`}>
+              <span className="shrink-0 tabular-nums text-ink-faint">{entry.ts}</span>
+              <span className={`shrink-0 font-medium ${entry.kind === 'tool' ? 'text-accent' : entry.kind === 'final' ? 'text-ok' : entry.status === 'err' ? 'text-err' : 'text-ink-muted'}`}>
+                {entry.tool ?? entry.kind}
+              </span>
+              <span className="min-w-0 flex-1 truncate" title={entry.target}>{entry.target}</span>
+              {entry.duration ? <span className="shrink-0 tabular-nums text-ink-faint">{entry.duration}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <pre className="m-0 max-h-72 overflow-auto border-t border-line bg-canvas px-3 py-1.5 font-mono text-[11px] break-words whitespace-pre-wrap text-ink">{transcript.data.text || '(vide)'}</pre>
+      )}
     </div>
   )
 }
 
-/** A sub-agent the main agent started: one 36 px line (state, id, task, model, effort); opened, its input, its own conversation (`children`), its Hermes transcripts and its result. */
-export function SubAgentLine({ line, tool, agent, sessionId, children }: { line: StreamLine; tool: ToolCall; agent: string; sessionId?: string; children?: ReactNode }) {
+/** A sub-agent card in the feed (option A): state, id, goal, raw model badge, last activity; clicking opens the right split pane (or expands inline when no `onOpen` handler is given). */
+export function SubAgentLine({ line, tool, agent, sessionId, model, activity, selected = false, onOpen, children }: { line: StreamLine; tool: ToolCall; agent: string; sessionId?: string; model?: string | null | undefined; activity?: string | null | undefined; selected?: boolean; onOpen?: (() => void) | undefined; children?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const panel = useId()
   const state = stateOf(tool)
   const transcripts = tool.result ? liveTranscriptsOf(tool.result.text) : []
+  const input = (tool.input as Record<string, unknown> | null | undefined) ?? undefined
+  const inputModel = typeof input?.['model'] === 'string' && input['model'] ? input['model'] : null
+  const inputEffort = typeof input?.['effort'] === 'string' && input['effort'] ? input['effort'] : null
+  const shownModel = inputModel ? (inputEffort ? `${inputModel} · ${inputEffort}` : inputModel) : (model ?? null)
+  const handlePress = () => (onOpen ? onOpen() : setOpen(!open))
   return (
     <li data-tool>
-      {/* Narrow conversation: state, agent and tool on the first row, then the whole task, then model and effort. */}
-      <div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-sm border border-line bg-card px-2 @max-md/chat:py-1">
-        {state === 'running' ? <span role="img" aria-label="en cours" className="size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" /> : <StateDot state={state} />}
-        <AgentId id={agent} />
-        <span className="shrink-0 font-mono text-[11px] text-ink-faint">{tool.name}</span>
-        <span className="min-w-0 flex-1 truncate text-[13px] leading-5 @max-md/chat:order-1 @max-md/chat:line-clamp-2 @max-md/chat:basis-full @max-md/chat:pl-5 @max-md/chat:whitespace-normal">{targetOf(line, tool)}</span>
-        {(['model', 'effort'] as const).some((field) => typeof (tool.input as Record<string, unknown> | null | undefined)?.[field] === 'string') ? (
-          <span className="flex shrink-0 gap-1 @max-md/chat:order-2 @max-md/chat:basis-full @max-md/chat:pb-1 @max-md/chat:pl-5">
-            {(['model', 'effort'] as const).map((field) => {
-              const value = (tool.input as Record<string, unknown> | null | undefined)?.[field]
-              return typeof value === 'string' && value ? (
-                <span key={field} className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-muted" title={field === 'model' ? 'Modèle du sous-agent' : 'Effort du sous-agent'}>
-                  {value}
-                </span>
-              ) : null
-            })}
+      <div className={`overflow-hidden rounded-sm border bg-card transition-colors ${selected ? 'border-accent shadow-[inset_0_0_0_1px_var(--color-accent-soft)]' : 'border-line'}`}>
+        <Button
+          variant="bare"
+          className="flex min-h-10 w-full flex-wrap items-center gap-x-2.5 gap-y-1 px-2.5 py-1.5 text-left hover:bg-raised pointer-coarse:min-h-11"
+          aria-expanded={onOpen ? selected : open}
+          aria-controls={onOpen ? undefined : panel}
+          onClick={handlePress}
+        >
+          {state === 'running' ? <span role="img" aria-label="en cours" className="size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" /> : <StateDot state={state} />}
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <AgentId id={agent} />
+              <span className="shrink-0 font-mono text-[11px] text-ink-faint">{tool.name}</span>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-ink">{targetOf(line, tool)}</span>
+            </span>
+            {activity ? <span className="block truncate font-mono text-[11px] text-ink-faint">{activity}</span> : null}
           </span>
-        ) : null}
-        <Button variant="icon" className="h-7 w-7 pointer-coarse:h-11 @max-md/chat:ml-auto" aria-expanded={open} aria-controls={panel} aria-label={open ? 'Replier le détail du sous-agent' : 'Déplier le détail du sous-agent'} onClick={() => setOpen(!open)}>
-          <Icon name="chevronDown" size={16} className={`transition-transform duration-120 ${open ? 'rotate-180' : ''}`} />
+          <span className="flex shrink-0 items-center gap-2 @max-md/chat:w-full @max-md/chat:pl-5">
+            {shownModel ? (
+              <span className="shrink-0 rounded-xs border border-line bg-panel px-1.5 py-0.5 font-mono text-[11px] text-ink-muted" title={`Modèle du sous-agent : ${shownModel}`}>
+                {shownModel}
+              </span>
+            ) : null}
+            <span className="shrink-0 text-[11px] text-ink-faint @max-md/chat:hidden">{onOpen ? 'Ouvrir →' : open ? 'Replier' : 'Détail'}</span>
+          </span>
         </Button>
+        {!onOpen && open ? (
+          <div id={panel} className="border-t border-line">
+            <ToolPanel id={`${panel}-tool`} tool={tool} />
+            {children ? <ul className="my-1 ml-5 flex flex-col gap-1 border-l border-line pl-3 @max-md/chat:ml-1.5 @max-md/chat:pl-2">{children}</ul> : null}
+            {sessionId ? transcripts.map((path) => <TranscriptView key={path} sessionId={sessionId} path={path} />) : null}
+          </div>
+        ) : null}
       </div>
-      {open ? (
-        <div id={panel}>
-          <ToolPanel id={`${panel}-tool`} tool={tool} />
-          {children ? <ul className="my-1 ml-5 flex flex-col gap-1 border-l border-line pl-3 @max-md/chat:ml-1.5 @max-md/chat:pl-2">{children}</ul> : null}
-          {sessionId ? transcripts.map((path) => <TranscriptView key={path} sessionId={sessionId} path={path} />) : null}
-        </div>
-      ) : null}
     </li>
   )
 }

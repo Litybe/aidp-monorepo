@@ -66,14 +66,14 @@ export function AgentCard({ session, stream, busy }: { session: SessionInfo; str
 }
 
 /** Sub-agents and background tasks of the session (the same lists as the tray above the composer). */
-export function SubagentsSection({ subagents, background, sessionId, now, onSteer, onStop }: { subagents: readonly SubagentRow[]; background: readonly BackgroundRow[]; sessionId: string; now: number } & SubagentControls) {
+export function SubagentsSection({ subagents, background, sessionId, now, onSteer, onStop, onOpen }: { subagents: readonly SubagentRow[]; background: readonly BackgroundRow[]; sessionId: string; now: number; onOpen?: ((id: string) => void) | undefined } & SubagentControls) {
   return (
     <OverviewSection title="Sous-agents & tâches" count={subagents.length + background.length}>
       {subagents.length + background.length === 0 ? (
         <p className="text-xs text-ink-faint">Rien en cours</p>
       ) : (
         <div className="space-y-1 rounded-card bg-card py-1">
-          <SubagentsStatusPanel rows={subagents} sessionId={sessionId} now={now} onSteer={onSteer} onStop={onStop} />
+          <SubagentsStatusPanel rows={subagents} sessionId={sessionId} now={now} onSteer={onSteer} onStop={onStop} onOpen={onOpen} />
           <BackgroundPanel rows={background} />
         </div>
       )}

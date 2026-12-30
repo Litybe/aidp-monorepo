@@ -1,11 +1,12 @@
 import { Button } from './ui/Button'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { IS_DESK } from '../api/base'
 import { requestOpenTab } from '../desk/tabs'
-import { useAllSessions, useRemoteSessions } from '../api/f1queries'
-import { apiSend } from '../api/http'
+import { f1Keys, useAllSessions, useRemoteSessions } from '../api/f1queries'
+import type { SessionActivity } from '../api/generated/SessionActivity'
+import { apiGet, apiSend } from '../api/http'
 import { useProjects } from '../api/queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../api/terminals'
 import { clampSidebarWidth, hydrateSessionAppearance, moveProject, orderProjects, setProjectOrder, setSectionFolded, setSessionGroupMode, setSidebarWidth, shiftProject, SIDEBAR_MAX, SIDEBAR_MIN, useUiPrefs, type SessionAppearance } from '../api/uiPrefs'
@@ -77,6 +78,14 @@ function SessionHoverCard({ item, title, rect }: { item: SessionItem; title: str
   const model = [chat?.provider ? providerName(chat.provider) : item.kind === 'remote' ? 'remote' : '', chat?.model].filter(Boolean).join(' · ')
   const activeTasks = (chat?.tasks ?? []).filter((task) => task.status === 'in_progress')
   const activeSubagents = chat?.activeSubagents ?? 0
+  const subagentActivity = useQuery({
+    queryKey: [...f1Keys.session(chat?.id ?? ''), 'activity'] as const,
+    queryFn: ({ signal }) => apiGet<SessionActivity>(`/sessions/${encodeURIComponent(chat!.id)}/activity`, signal),
+    enabled: Boolean(chat && activeSubagents > 0),
+    staleTime: 10_000,
+    retry: false,
+  })
+  const liveSubagents = subagentActivity.data?.subagents ?? []
   const row = (label: string, value: ReactNode) => (value ? <div className="flex gap-2"><dt className="w-14 shrink-0 text-ink-faint">{label}</dt><dd className="min-w-0 flex-1 break-words text-ink-soft">{value}</dd></div> : null)
   return (
     <div role="tooltip" data-testid="session-hover" style={{ position: 'fixed', top, left, width: WIDTH, maxHeight: window.innerHeight - 16 }} className="pointer-events-none z-50 overflow-hidden rounded-card border border-line-strong bg-card p-2.5 text-xs shadow-[var(--shadow-popover)]">
@@ -89,7 +98,22 @@ function SessionHoverCard({ item, title, rect }: { item: SessionItem; title: str
         {row('Âge', item.at ? <ShortAge ms={item.at} /> : null)}
         {row('Sous-agents', activeSubagents > 0 ? `${activeSubagents} actif${activeSubagents > 1 ? 's' : ''}` : null)}
       </dl>
-      {activeTasks.length > 0 ? (
+      {liveSubagents.length > 0 ? (
+        <div data-slot="subagents" className="mt-1.5 border-t border-line pt-1.5 text-ink-soft">
+          <ul className="space-y-1">
+            {liveSubagents.slice(0, 4).map((sa) => {
+              const saModel = sa.model ? (sa.effort ? `${sa.model} · ${sa.effort}` : sa.model) : null
+              return (
+                <li key={sa.id} className="min-w-0">
+                  <span className="block truncate text-ink">{sa.label || sa.id}</span>
+                  {saModel ? <span className="block truncate font-mono text-[10px] text-ink-faint">{saModel}</span> : null}
+                </li>
+              )
+            })}
+          </ul>
+          {liveSubagents.length > 4 ? <p className="mt-1 text-[10px] text-ink-faint">+{liveSubagents.length - 4} autres</p> : null}
+        </div>
+      ) : activeTasks.length > 0 ? (
         <div data-slot="subagents" className="mt-1.5 border-t border-line pt-1.5 text-ink-soft">
           <p className="text-ink-faint">Actifs ({activeTasks.length})</p>
           <ul className="list-disc pl-4">{activeTasks.slice(0, 3).map((task) => <li key={task.id} className="truncate">{task.subject}</li>)}</ul>

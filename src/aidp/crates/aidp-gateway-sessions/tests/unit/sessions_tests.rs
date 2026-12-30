@@ -1460,6 +1460,7 @@ fn running_session_with_events(
     let id = "live-1".to_string();
     let live = Arc::new(Live {
         held: Mutex::default(),
+        open_subagents: Mutex::default(),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(
@@ -2827,6 +2828,7 @@ fn a_tool_result_image_does_not_suppress_the_same_image_in_chat_text() {
     std::fs::write(&png, b"png").expect("write preview");
     let live = Arc::new(Live {
         held: Mutex::default(),
+        open_subagents: Mutex::default(),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         log: Mutex::new(crate::models::event_log::EventLog::new(

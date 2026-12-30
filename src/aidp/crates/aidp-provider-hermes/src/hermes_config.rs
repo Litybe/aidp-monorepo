@@ -137,6 +137,16 @@ pub fn parse_model_map(yaml: &str) -> Vec<MapOption> {
         .collect()
 }
 
+/// The `delegation.backends.model_map.default` option name of the config, when set.
+pub fn parse_default_map_option(yaml: &str) -> Option<String> {
+    let root = serde_yaml::from_str::<Value>(yaml).ok()?;
+    root.get("delegation")?
+        .get("backends")?
+        .get("model_map")?
+        .get("default")
+        .and_then(text)
+}
+
 /// Most bytes of a subagent transcript returned.
 pub const MAX_TRANSCRIPT_BYTES: u64 = 512 * 1024;
 
@@ -198,6 +208,14 @@ mod tests {
         assert_eq!(map[0].name, "lecture");
         assert_eq!(map[0].model.as_deref(), Some("auto"));
         assert_eq!(map[0].effort.as_deref(), Some("low"));
+        assert!(parse_default_map_option(YAML).is_none());
+        assert_eq!(
+            parse_default_map_option(
+                "delegation:\n  backends:\n    model_map:\n      default: lecture\n"
+            )
+            .as_deref(),
+            Some("lecture")
+        );
     }
 
     #[test]

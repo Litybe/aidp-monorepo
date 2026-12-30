@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use aidp_agents::ModelPrice;
 use rusqlite::Connection;
 
-use super::{archived_sessions, session_tree_cost, state_db_path};
+use super::{archived_sessions, session_tree_cost, state_db_path, subagent_usages};
 
 const SCHEMA: &str =
     "CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, model TEXT, \
@@ -101,4 +101,31 @@ fn archived_sessions_tells_kept_archived_and_unknown_apart() {
     assert_eq!(found.len(), 2);
     assert!(!found["kept"]);
     assert!(found["archived"]);
+}
+
+#[test]
+fn subagent_usages_lists_direct_children_ordered_by_start() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let database = directory.path().join("state.db");
+    Connection::open(&database)
+        .expect("open")
+        .execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, model TEXT, \
+            billing_provider TEXT, started_at REAL, input_tokens INTEGER, output_tokens INTEGER, \
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, estimated_cost_usd REAL); \
+            INSERT INTO sessions VALUES \
+            ('root', NULL, 'gemini-helium', 'antigravity', 100.0, 1, 2, 3, 4, 0.0), \
+            ('c2', 'root', 'claude-sonnet-5-6', 'anthropic', 102.0, 10, 20, 30, 40, 0.5), \
+            ('c1', 'root', 'gemini-helium-low', 'antigravity', 101.0, 1000000, 0, 0, 0, 0.0), \
+            ('gc', 'c1', 'auto', 'freellm', 103.0, 9, 9, 9, 9, 0.0)",
+        )
+        .expect("rows");
+    let found = subagent_usages(&database, "root", &prices()).expect("read");
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].id, "c1");
+    assert_eq!(found[0].started_at_ms, Some(101_000));
+    assert!((found[0].cost_usd - 1.5).abs() < 1e-9);
+    assert_eq!(found[1].id, "c2");
+    assert_eq!(found[1].model.as_deref(), Some("claude-sonnet-5-6"));
+    assert!((found[1].cost_usd - 0.5).abs() < 1e-9);
 }

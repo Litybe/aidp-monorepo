@@ -132,16 +132,71 @@ pub fn production_runner() -> Arc<dyn ProcessRunner> {
     aidp_core::host_runner::installed().unwrap_or_else(|| Arc::new(ClaudeProcessRunner))
 }
 
-/// The model map of the Hermes configuration, empty when it cannot be read.
-pub fn hermes_model_map() -> Vec<aidp_provider_hermes::hermes_config::MapOption> {
-    aidp_provider_hermes::hermes_config::parse_model_map(
-        &aidp_provider_hermes::hermes_config::read_config().unwrap_or_default(),
+/// The model map and default option name of the Hermes configuration.
+pub fn hermes_model_map() -> (
+    Vec<aidp_provider_hermes::hermes_config::MapOption>,
+    Option<String>,
+) {
+    let yaml = aidp_provider_hermes::hermes_config::read_config().unwrap_or_default();
+    (
+        aidp_provider_hermes::hermes_config::parse_model_map(&yaml),
+        aidp_provider_hermes::hermes_config::parse_default_map_option(&yaml),
     )
 }
 
 /// The text of a Hermes sub-agent transcript, `None` when it is missing.
 pub fn hermes_transcript(requested: &str) -> Option<String> {
     aidp_provider_hermes::hermes_config::read_transcript(requested)
+}
+
+/// Token usage and estimated cost of the direct child sub-agents of a Hermes session.
+pub fn hermes_subagent_usages(
+    parent_session_id: &str,
+    provider_id: Option<&str>,
+) -> Vec<aidp_api_types::SubagentUsage> {
+    let mut prices = BTreeMap::new();
+    let config = aidp_util::paths::home_dir().and_then(|home| ProvidersConfig::load(&home).ok());
+    let is_hermes = provider_id.is_some_and(|id| {
+        id == aidp_agents::ProviderRunner::Hermes.as_str()
+            || config
+                .as_ref()
+                .and_then(|cfg| cfg.entries.get(id))
+                .and_then(|entry| entry.runner)
+                == Some(aidp_agents::ProviderRunner::Hermes)
+    });
+    if !is_hermes {
+        return Vec::new();
+    }
+    let Some(database) =
+        aidp_provider_hermes::hermes_cost::state_db_path(|name| std::env::var(name).ok())
+    else {
+        return Vec::new();
+    };
+    if let Some(config) = config {
+        for entry in config.entries.values() {
+            prices.extend(entry.prices.iter().map(|(k, v)| (k.clone(), *v)));
+        }
+        if let Some(entry) = provider_id.and_then(|id| config.entries.get(id)) {
+            prices.extend(entry.prices.iter().map(|(k, v)| (k.clone(), *v)));
+        }
+    }
+    aidp_provider_hermes::hermes_cost::subagent_usages(&database, parent_session_id, &prices)
+        .unwrap_or_else(|error| {
+            tracing::warn!(parent = parent_session_id, %error, "hermes subagent usage read failed");
+            Vec::new()
+        })
+        .into_iter()
+        .map(|row| aidp_api_types::SubagentUsage {
+            id: row.id,
+            model: row.model,
+            started_at: row.started_at_ms,
+            input_tokens: row.input_tokens,
+            output_tokens: row.output_tokens,
+            cache_read_tokens: row.cache_read_tokens,
+            cache_write_tokens: row.cache_write_tokens,
+            cost_usd: row.cost_usd,
+        })
+        .collect()
 }
 
 #[cfg(test)]

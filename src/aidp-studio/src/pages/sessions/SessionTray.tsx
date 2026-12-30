@@ -19,6 +19,7 @@ export function SessionTray({
   now,
   onSteer,
   onStop,
+  onOpenSubagent,
 }: {
   git: SessionGit | undefined
   cwd: string | undefined
@@ -27,6 +28,7 @@ export function SessionTray({
   background: readonly BackgroundRow[]
   sessionId: string
   now: number
+  onOpenSubagent?: ((id: string) => void) | undefined
 } & SubagentControls) {
   const [open, setOpen] = useState(true)
   const body = useId()
@@ -40,7 +42,7 @@ export function SessionTray({
       <section aria-label="Bandeau de session" className="mx-auto w-full max-w-[1100px] overflow-hidden rounded-card border border-line bg-card text-xs">
         {open && hasWork ? (
           <div id={body} className="border-b border-line">
-            <SubagentsStatusPanel rows={subagents} sessionId={sessionId} now={now} onSteer={onSteer} onStop={onStop} />
+            <SubagentsStatusPanel rows={subagents} sessionId={sessionId} now={now} onSteer={onSteer} onStop={onStop} onOpen={onOpenSubagent} />
             <BackgroundPanel rows={background} />
           </div>
         ) : null}

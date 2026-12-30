@@ -9,9 +9,9 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use crate::models::constants::hermes_cost::{
     BUSY_TIMEOUT, FREE_BILLING_PROVIDER, HERMES_DIR, HERMES_HIDDEN_DIR, HERMES_HOME_ENV, HOME_ENV,
     LOCAL_APP_DATA_ENV, PRICE_EFFORT_SUFFIXES, SESSION_ARCHIVED_QUERY, SESSION_TREE_QUERY,
-    STATE_DB_FILE, USER_PROFILE_ENV,
+    STATE_DB_FILE, SUBAGENT_USAGES_QUERY, USER_PROFILE_ENV,
 };
-use crate::models::HermesSessionCostRow;
+use crate::models::{HermesSessionCostRow, HermesSubagentUsage};
 
 /// `$HERMES_HOME`, else `%LOCALAPPDATA%/hermes`, else `~/.hermes`.
 pub(crate) fn hermes_home(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
@@ -122,6 +122,48 @@ pub fn session_tree_cost(
         cost += row.cost(prices);
     }
     Ok(Some((total, cost)))
+}
+
+/// Direct child sub-agent sessions of `parent_session_id` with their usage and estimated cost.
+pub fn subagent_usages(
+    database: &Path,
+    parent_session_id: &str,
+    prices: &BTreeMap<String, ModelPrice>,
+) -> Result<Vec<HermesSubagentUsage>, rusqlite::Error> {
+    let connection = open_read_only(database)?;
+    let mut statement = connection.prepare(SUBAGENT_USAGES_QUERY)?;
+    let rows = statement
+        .query_map([parent_session_id], |row| {
+            let id: String = row.get(0)?;
+            let model: String = row.get(1)?;
+            let billing_provider: String = row.get(2)?;
+            let started_at: Option<f64> = row.get(3)?;
+            let cost_row = HermesSessionCostRow {
+                model: model.clone(),
+                billing_provider,
+                input: row.get(4)?,
+                output: row.get(5)?,
+                cache_read: row.get(6)?,
+                cache_write: row.get(7)?,
+                estimated_cost_usd: row.get(8)?,
+            };
+            let cost_usd = cost_row.cost(prices);
+            let started_at_ms = started_at
+                .filter(|secs| secs.is_finite() && *secs > 0.0)
+                .map(|secs| (secs * 1000.0) as u64);
+            Ok(HermesSubagentUsage {
+                id,
+                model: (!model.is_empty()).then_some(model),
+                started_at_ms,
+                input_tokens: cost_row.input,
+                output_tokens: cost_row.output,
+                cache_read_tokens: cost_row.cache_read,
+                cache_write_tokens: cost_row.cache_write,
+                cost_usd,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
 }
 
 #[cfg(test)]

@@ -198,6 +198,15 @@ impl SessionManager {
         lock(&self.live).contains_key(id)
     }
 
+    /// Open sub-agents counted incrementally for a live session; survives `EventWindow` eviction.
+    pub fn active_subagent_count(&self, id: &str) -> usize {
+        let Some(live) = lock(&self.live).get(id).cloned() else {
+            return 0;
+        };
+        let count = lock(&live.open_subagents).values().sum();
+        count
+    }
+
     /// The events of the running agent (since the last relaunch) while none was evicted; never touches the disk.
     pub fn live_events(&self, id: &str) -> Option<Vec<Value>> {
         let l = lock(&self.live).get(id).cloned()?;
