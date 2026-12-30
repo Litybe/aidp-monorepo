@@ -44,7 +44,7 @@ impl Default for CacheBounds {
     }
 }
 
-/// Matrices keyed by database file, project, model and dimension, evicted when idle or over a bound.
+/// Matrices keyed by database file, project, model and dimension, evicted over a bound, or when idle if a limit is set.
 pub struct VectorCache {
     slots: Mutex<HashMap<CacheKey, Arc<Slot>>>,
     bounds: Option<CacheBounds>,
@@ -296,8 +296,12 @@ impl VectorCache {
     }
 
     /// Drops every matrix not used in the idle time to live before `now`; returns how many went.
+    /// A zero time to live drops none.
     pub fn evict_idle_at(&self, now: Instant) -> usize {
         let idle = u64::try_from(self.bounds().idle_ttl.as_millis()).unwrap_or(u64::MAX);
+        if idle == 0 {
+            return 0;
+        }
         let now_ms = millis_at(now);
         let mut slots = self.slots();
         let before = slots.len();

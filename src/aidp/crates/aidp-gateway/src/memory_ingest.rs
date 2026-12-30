@@ -5,7 +5,7 @@
 use crate::bus::Bus;
 use crate::model_service::ModelService;
 use crate::models::constants::model_service::{
-    COVERAGE_MAX_AGE_SECS, RELOAD_WAIT_SECS, TRIGGER_EMBED_PENDING,
+    COVERAGE_MAX_AGE_SECS, RELOAD_WAIT_SECS, TRIGGER_EMBED_PENDING, WARM_UP_THREAD,
 };
 use crate::models::constants::ticket_text::{
     EVENT_DISPATCHER_TICK, TICKET_TEXT_BATCH, TICKET_TEXT_MAX_ROUNDS, TRIGGER_TICKET_TEXT,
@@ -28,7 +28,7 @@ use aidp_memory::models::knowledge_ingest_report::KnowledgeIngestReport;
 use aidp_memory::models::model_chunks::ModelChunks;
 use aidp_memory::models::ticket_text::TicketText;
 use aidp_memory::ticket_text::index_ticket_texts;
-use aidp_memory::vector_cache::vector_generation;
+use aidp_memory::vector_cache::{matrix_for, vector_generation};
 use aidp_memory::{
     build_retriever, install_vault_glossary, Embedder, IndexOptions, IndexReport, IndexRoot,
     Indexer, KnowledgeIngestor, Memory, MemoryError, MemoryManager, MemoryStore, ProjectRef,
@@ -192,6 +192,31 @@ impl MemoryHub {
     /// The model service of the daemon: the only place the embedding model is loaded.
     pub fn model(&self) -> &Arc<ModelService> {
         &self.model
+    }
+
+    /// Loads the vector matrix of every registered project on a background thread, so that the
+    /// first search does not pay for the disk. Nothing to do when the model is stopped.
+    pub fn spawn_warm_vectors(self: &Arc<Self>, projects: Vec<Project>) {
+        let hub = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name(WARM_UP_THREAD.to_string())
+            .spawn(move || {
+                let Some(embedder) = hub.worker_embedder() else {
+                    return;
+                };
+                let outcome = hub.store().and_then(|store| {
+                    for project in &projects {
+                        matrix_for(&store, &project.name, embedder.model_id(), embedder.dim())?;
+                    }
+                    Ok(())
+                });
+                if let Err(error) = outcome {
+                    tracing::warn!(%error, "vector matrices not preloaded");
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "vector warm up not started");
+        }
     }
 
     /// The embedding model when it is running; `None` otherwise, and search is lexical.

@@ -9,7 +9,7 @@ use crate::models::constants::settings_memory::{
 use crate::models::source_weights::SourceWeights;
 use crate::settings::{
     ratio, BOUND_BUSY_MILLIS, BOUND_CACHE_BYTES, BOUND_CHARS, BOUND_COUNT, BOUND_DAYS,
-    BOUND_FILE_BYTES, BOUND_MINUTES, BOUND_SIZE_OR_ZERO,
+    BOUND_FILE_BYTES, BOUND_KEEP_MINUTES, BOUND_SIZE_OR_ZERO,
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -78,9 +78,10 @@ impl MemorySettings {
         BOUND_COUNT.clamp_usize(self.vector_cache_max_matrices)
     }
 
+    /// Zero keeps the matrices loaded.
     pub fn vector_cache_idle(&self) -> Duration {
         Duration::from_secs(
-            BOUND_MINUTES
+            BOUND_KEEP_MINUTES
                 .clamp(self.vector_cache_idle_minutes)
                 .saturating_mul(SECONDS_PER_MINUTE),
         )

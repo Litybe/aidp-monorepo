@@ -211,6 +211,14 @@ fn an_idle_matrix_is_dropped_and_reloaded_on_the_next_use() {
 
     let later = Instant::now() + std::time::Duration::from_secs(120);
     assert_eq!(cache.evict_idle_at(later), 1);
+
+    let kept = VectorCache::new(CacheBounds {
+        idle_ttl: std::time::Duration::ZERO,
+        max_matrices: 1,
+        max_bytes: usize::MAX,
+    });
+    kept.matrix(&store, "p", "m", 2, None).unwrap();
+    assert_eq!(kept.evict_idle_at(later), 0);
     assert!(cache.is_empty());
     let reloaded = cache
         .matrix(&store, PROJECT, FAKE_MODEL, dim, None)

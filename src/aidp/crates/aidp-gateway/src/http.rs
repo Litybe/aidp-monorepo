@@ -921,6 +921,7 @@ fn serve_locked(
     memory.model().start_if_autostart();
     memory.spawn_listener(native_runs.clone(), projects.clone());
     memory.spawn_catch_up(projects.clone());
+    memory.spawn_warm_vectors(projects.list());
     let updater = crate::update::Updater::new(
         &config.state_dir,
         Arc::new(crate::update_source::GhReleaseSource),
