@@ -9,7 +9,8 @@ import { appendText } from '../../components/useDictation'
 import { DROP_EVENT, quotePath } from '../../desk/native'
 import { showToast } from '../../lib/toast'
 import { clearComposerDraft, readComposerDraft } from '../unity/unityConsole'
-import { isImageFile, normalizeUrl, readDataUrl, refusalOf, type Attached, type ComposerMessage } from './composerFiles'
+import { isImageFile, normalizeUrl, readDataUrl, refusalOf, type ComposerMessage } from './composerFiles'
+import { nextFileId, useComposerDraft } from './composerDrafts'
 import { CHAT_INSERT_EVENT } from './localView'
 import { insertMention, mentionTokenAt } from './mentionFiles'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
@@ -93,8 +94,15 @@ function AttachMenu({ onImage, onFile, onLink, close }: { onImage: () => void; o
  * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
  */
 export function Composer({ formId, draftKey, label, placeholder, disabled = false, sendDisabled = false, tall = false, commands, filesOwner, busy = false, onStop, onSend, controls, footer }: ComposerProps) {
-  const [text, setText] = useState(() => readComposerDraft(draftKey) ?? '')
-  useEffect(() => clearComposerDraft(draftKey), [draftKey])
+  const { text, files, links, setText, setFiles, setLinks } = useComposerDraft(draftKey)
+  // A draft queued from another page joins what is already written; a slash command only counts at the start.
+  useEffect(() => {
+    const queued = readComposerDraft(draftKey)
+    if (!queued) return
+    clearComposerDraft(draftKey)
+    // A queued command goes in front and takes the place of the one already there.
+    setText((current) => (queued.startsWith('/') ? appendText(queued, current.replace(/^\/\S+\s*/, '')) : appendText(current, queued)))
+  }, [draftKey, setText])
   const box = useRef<HTMLTextAreaElement>(null)
   const arrow = useRef<HTMLSpanElement>(null)
   const [cursor, setCursor] = useState(0)
@@ -123,12 +131,9 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
       requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
     }
   }
-  const [files, setFiles] = useState<Attached[]>([])
   const [dragOver, setDragOver] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const imageInput = useRef<HTMLInputElement>(null)
-  const [links, setLinks] = useState<string[]>([])
-  const nextId = useRef(1)
   const attach = (incoming: readonly File[]) => {
     for (const file of incoming) {
       const refusal = refusalOf(file)
@@ -136,7 +141,7 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
         showToast(refusal)
         continue
       }
-      const id = nextId.current++
+      const id = nextFileId()
       setFiles((current) => [...current, { id, file, preview: null }])
       if (isImageFile(file)) {
         void readDataUrl(file).then((preview) => setFiles((current) => current.map((item) => (item.id === id ? { ...item, preview } : item))))
@@ -164,7 +169,7 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
     const onDrop = (event: Event) => setText((v) => appendText(v, (event as CustomEvent<string[]>).detail.map(quotePath).join(' ')))
     window.addEventListener(DROP_EVENT, onDrop)
     return () => window.removeEventListener(DROP_EVENT, onDrop)
-  }, [disabled])
+  }, [disabled, setText])
   // Terminal tab: the selection lands in the draft as a fenced block; `fenced: false` inserts raw text.
   useEffect(() => {
     const onInsert = (event: Event) => {
@@ -175,7 +180,7 @@ export function Composer({ formId, draftKey, label, placeholder, disabled = fals
     }
     window.addEventListener(CHAT_INSERT_EVENT, onInsert)
     return () => window.removeEventListener(CHAT_INSERT_EVENT, onInsert)
-  }, [])
+  }, [setText])
   useLayoutEffect(() => {
     const element = box.current
     if (!element) return
