@@ -69,7 +69,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok(config) => config,
                 Err(error) => return Ok(err(STATUS_INTERNAL, error)),
             };
-            let providers = crate::provider_quotas::provider_quotas(
+            let providers = crate::provider_quotas::shown_provider_quotas(
                 &config,
                 app.sessions.known_subscription().as_ref(),
             );
