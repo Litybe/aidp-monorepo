@@ -63,6 +63,8 @@ export interface EventStreamOptions {
   /** The stream is open (first time or again). */
   onOpen?: () => void
   visibility: VisibilitySource
+  /** Whether a hidden tab keeps its stream (absent: yes). A browser allows 6 connections per daemon. */
+  keepWhenHidden?: () => boolean
   online?: OnlineSource
   createSource?: (url: string) => EventSourceLike
   backoff?: Backoff
@@ -93,7 +95,8 @@ function parseEvent(raw: string): BusEvent | null {
  * The single `EventSource` of the app on `GET /api/events`. The daemon replays its ring
  * (`Bus::recent`) after `?since=<last id>`; it sends no `id:` field, so `Last-Event-ID` is not
  * used and the browser's own retry is disabled: this class reconnects with a capped backoff,
- * probes the daemon first, and waits while the tab is hidden.
+ * probes the daemon first, and waits while the tab is hidden. A hidden tab also closes its stream
+ * unless `keepWhenHidden` says otherwise, and replays what it missed when it comes back.
  */
 export class EventStream {
   readonly state: Store<ConnectionState>
@@ -108,6 +111,7 @@ export class EventStream {
   private stopped = true
   private waitingForVisible = false
   private wasHidden = false
+  private paused = false
   private readonly bootedAt: number
   private readonly unsubscribeVisibility: () => void
   private readonly unsubscribeOnline: () => void
@@ -129,6 +133,7 @@ export class EventStream {
     this.unsubscribeVisibility = options.visibility.subscribe((hidden) => {
       if (hidden) {
         this.wasHidden = true
+        if (!this.stopped && !this.keepsStream()) this.pause()
         return
       }
       const returnedFromHidden = this.wasHidden
@@ -185,6 +190,19 @@ export class EventStream {
     void this.connect()
   }
 
+  private keepsStream(): boolean {
+    return this.options.keepWhenHidden?.() ?? true
+  }
+
+  /** Gives the connection back to the browser until the tab shows again. */
+  private pause(): void {
+    this.clearRetry()
+    this.abortAttempt()
+    this.closeSource()
+    this.paused = true
+    this.waitingForVisible = true
+  }
+
   private abortAttempt(): void {
     if (!this.attemptController) return
     const controller = this.attemptController
@@ -195,6 +213,11 @@ export class EventStream {
   private async connect(): Promise<void> {
     this.waitingForVisible = false
     if (this.stopped || this.attemptController || this.source) return
+    if (this.options.visibility.isHidden() && !this.keepsStream()) {
+      this.paused = true
+      this.waitingForVisible = true
+      return
+    }
     const controller = new AbortController()
     this.attemptController = controller
     const timeoutTimer = setTimeout(() => controller.abort(), this.connectTimeoutMs)
@@ -242,9 +265,14 @@ export class EventStream {
       this.awaitingFirstEvent = this.everOpened && !restarted
       source.onopen = () => {
         const current = this.state.getSnapshot()
+        const resumed = this.paused
+        const firstOpen = !this.everOpened
+        this.paused = false
         this.everOpened = true
         this.state.set({ phase: 'open', attempts: 0, nextRetryAt: null })
-        if (current.phase !== 'open') this.options.onOpen?.()
+        if (current.phase !== 'open' || resumed) this.options.onOpen?.()
+        // Never connected while hidden: nothing tells how much the ring dropped since the first fetches.
+        if (resumed && firstOpen) this.options.onResync('gap')
       }
       source.onmessage = (message) => this.receive(message.data)
       source.onerror = () => {

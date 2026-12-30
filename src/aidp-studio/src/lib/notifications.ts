@@ -20,6 +20,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
 }
 
 const STORAGE_KEY = 'aidp-studio.notifications'
+const NOTIFIER_LOCK = 'aidp-studio.notifier'
 const CRITICAL_THRESHOLD = 0.85
 const DEDUP_TTL_MS = 60_000
 const RECONNECT_GRACE_MS = 2_000
@@ -38,6 +39,12 @@ function storedPrefs(): NotificationPrefs {
     ci: typeof parsed.ci === 'boolean' ? parsed.ci : true,
     quota: typeof parsed.quota === 'boolean' ? parsed.quota : true,
   }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY) cachedPrefs = null
+  })
 }
 
 export function getNotificationPrefs(): NotificationPrefs {
@@ -166,6 +173,31 @@ export interface NotifySender {
   isAndroid?: boolean
   sendDesk?: (title: string, body: string) => Promise<void>
   sendWeb?: (title: string, body: string, tag?: string) => void
+}
+
+/** Whether this device can show one of the enabled notifications. */
+function canNotify(): boolean {
+  if (!Object.values(getNotificationPrefs()).some(Boolean)) return false
+  return IS_DESK || (!IS_ANDROID && getWebNotificationPermission() === 'granted')
+}
+
+/**
+ * One tab of the origin raises the notifications from the background; the others may close their
+ * stream. `onElected` runs when this tab takes over.
+ */
+export function electNotifier(onElected: () => void, locks: LockManager | undefined = globalThis.navigator?.locks): () => boolean {
+  let elected = false
+  void locks
+    ?.request(NOTIFIER_LOCK, () => {
+      elected = true
+      onElected()
+      return new Promise<never>(() => {})
+    })
+    // A refused lock must not silence the background: this tab keeps its stream.
+    .catch(() => {
+      elected = true
+    })
+  return () => (elected || !locks) && canNotify()
 }
 
 /** Dispatches an OS/browser notification for `event` when enabled and permitted. */

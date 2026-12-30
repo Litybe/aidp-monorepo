@@ -7,7 +7,7 @@ import type { GatewayStatus } from '../api/types'
 import { isMemoryModel, MEMORY_MODEL_EVENT } from '../api/types/memoryModel'
 import { Ticker } from '../lib/ticker'
 import { reloadIfStale } from '../lib/buildVersion'
-import { notifyFromEvent, suppressNotificationBurst } from '../lib/notifications'
+import { electNotifier, notifyFromEvent, suppressNotificationBurst } from '../lib/notifications'
 import { clearPersistedQueryCache } from '../lib/queryPersist'
 import { documentVisibility, type VisibilitySource } from '../lib/visibility'
 import { EventStream } from './events'
@@ -27,7 +27,9 @@ export function createRealtime(queryClient: QueryClient, visibility: VisibilityS
   const batcher = new InvalidationBatcher((keys) => {
     for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey })
   }, visibility)
-  const stream = new EventStream({
+  const keepWhenHidden = electNotifier(() => stream.retryNow())
+  const stream: EventStream = new EventStream({
+    keepWhenHidden,
     probe: async (signal) => {
       const status = await apiGet<GatewayStatus>('/gateway/status', signal)
       queryClient.setQueryData(queryKeys.gatewayStatus, status)
