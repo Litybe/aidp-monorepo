@@ -227,6 +227,21 @@ describe('NewSessionPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Projet' })).toHaveTextContent('Pixelhood'))
   })
 
+  it('keeps the unsent message and its attachments after leaving the page, and adds a queued command in front', async () => {
+    mockApi(base)
+    const first = open()
+    await write('à finir')
+    fireEvent.paste(screen.getByLabelText('Premier message'), { clipboardData: { files: [new File(['x'], 'capture.png', { type: 'image/png' })] } })
+    first.unmount()
+    const second = open()
+    expect(await screen.findByLabelText('Premier message')).toHaveValue('à finir')
+    expect(screen.getByRole('button', { name: 'Retirer capture.png' })).toBeInTheDocument()
+    second.unmount()
+    queueComposerDraft(NEW_SESSION_DRAFT, '/revue ')
+    open()
+    expect(await screen.findByLabelText('Premier message')).toHaveValue('/revue à finir')
+  })
+
   it('names the branch after the second of the launch', () => {
     expect(sessionBranch(new Date(2026, 0, 2, 3, 4, 5))).toBe('session/20260102-030405')
   })
