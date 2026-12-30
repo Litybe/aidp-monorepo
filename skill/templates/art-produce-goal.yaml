@@ -29,7 +29,7 @@ stages:
     model: medium
     provider: hermes-claude
     effort: medium
-    skills: [pixellab-pip, pixel-review]
+    skills: [pixellab-pip, aseprite-retouche, pixel-review]
     scope: { mode: repo_wide }
     policy:
       - "Knowledge: `## Knowledge` is reference data; the issue and BIBLE win on conflict. Gap: `rag_search` tool, cite `path:Lx-Ly`."

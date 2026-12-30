@@ -1,6 +1,6 @@
 # Standard professionnel — sprites générés par IA puis finis à la main
 
-Barre de qualité commune aux agents `pixel-*` du pipeline aidp `pixelart`. Création : skill `pixellab-pip`, et lui seul. Règles de fond et contrôle : skill `pixel-review` (références fundamentals, animation, cycles, principles, palette, tileset).
+Barre de qualité commune aux agents `pixel-*` du pipeline aidp `pixelart`. Création : skill `pixellab-pip`, et lui seul. Retouches d'un sprite existant : `aseprite-retouche` (références palette, tileset). Règles de fond et contrôle : `pixel-review` (références fundamentals, animation, cycles, principles).
 
 ## 1. Critères d'acceptation (tous obligatoires)
 

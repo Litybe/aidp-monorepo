@@ -70,7 +70,7 @@ Pipeline aidp legacy `pixelart` : agents `pixel-art-director` → `pixel-artist`
 
 1. Télécharger (sans auth, l'UUID est la clé, base `https://api.pixellab.ai`) : `/mcp/characters/{id}/download` (ZIP tous états + `metadata.json`) ou `/spritesheet` (une planche + JSON) ; `/mcp/objects/{id}/download|spritesheet` ; `/mcp/tilesets/{id}/image?inline=true` + `/metadata` ; images : URL donnée par `get_image` ; résultats `pixelart_workbench` : `/mcp/pixel-tools/<id>/image.png` (`frames.png` si animé).
 2. Ranger sous le dossier sprites du profil projet (`mcp__aseprite__project_profile`), noms d'animation selon la convention du projet (ex. `AnimationNameStructure` dans mixandjam-celestemovement).
-3. Importer/valider dans Aseprite (`image_import`, `palette_get` pour la palette, `lint`, `unity_validate`, `export`) — skill `pixel-review`.
+3. Importer/valider dans Aseprite (`image_import`, `palette_get` pour la palette, `lint`, `unity_validate`, `export`) — skills `aseprite-retouche` (import, retouches, export) et `pixel-review` (contrôle).
 4. Option éclairage 2D : `create_normal_map(image=<ref>, mode="lite", kind=...)` 0.1 gén. par appel (≤ 32 frames).
 
 ## Quota / token
