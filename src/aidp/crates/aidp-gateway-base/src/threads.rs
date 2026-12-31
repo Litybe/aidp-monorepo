@@ -17,6 +17,8 @@ pub const DISPATCHER_TIMER: &str = "dispatcher.timer";
 pub const DISPATCHER_BUS: &str = "dispatcher.bus";
 /// The loop feeding the subscription rate-limit snapshot from the provider quotas.
 pub const DISPATCHER_QUOTA: &str = "dispatcher.quota";
+/// The loop sweeping finished ticket worktrees and merged branches.
+pub const DISPATCHER_SWEEP: &str = "dispatcher.sweep";
 /// The loop purging the detail of old final entities.
 pub const PURGE_DETAILS: &str = "purge.details";
 /// The run watcher loop.

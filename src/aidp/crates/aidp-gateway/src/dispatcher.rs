@@ -93,6 +93,9 @@ const FIELD_SALVAGED_REF: &str = "salvagedRef";
 const FIELD_PATH: &str = "path";
 const FIELD_ATTEMPTS: &str = "attempts";
 const FIELD_WARNINGS: &str = "warnings";
+const BLOCKED_REASON_PR_CLOSED: &str = "pr-closed";
+const HEAD_REF_OID_KEY: &str = "headRefOid";
+const SWEEP_INTERVAL_SECS: u64 = 1800;
 const HIDDEN_DIR_PREFIX: char = '.';
 const GENERATED_DIR_PREFIX: char = '_';
 const NO_PROJECT_FOR_REPO: &str = "no project registered for repo";
@@ -338,6 +341,7 @@ fn remove_failure(path: &Path, key: &str, error: &worktrees::RemoveError) -> Wor
         worktrees::RemoveError::Locked { attempts, .. } => *attempts,
         worktrees::RemoveError::Git(_)
         | worktrees::RemoveError::InvalidKey(_)
+        | worktrees::RemoveError::Dirty { .. }
         | worktrees::RemoveError::Stale { .. } => WORKTREE_SALVAGE_ATTEMPTS,
     };
     WorktreeRemoveFailure {
@@ -929,7 +933,6 @@ impl Dispatcher {
             let shutdown_tick = shutdown.clone();
             thread::spawn(move || {
                 let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_TIMER);
-                crate::threads::guarded(crate::threads::DISPATCHER_TIMER, || me.sweep_worktrees());
                 loop {
                     if shutdown_tick.is_set() {
                         break;
@@ -941,6 +944,21 @@ impl Dispatcher {
                     crate::threads::guarded(crate::threads::DISPATCHER_TIMER, || {
                         me.tick(TICK_REASON_TIMER)
                     });
+                }
+            });
+        }
+        {
+            let me = self.clone();
+            let shutdown_sweep = shutdown.clone();
+            thread::spawn(move || {
+                let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_SWEEP);
+                loop {
+                    crate::threads::guarded(crate::threads::DISPATCHER_SWEEP, || {
+                        me.sweep_worktrees()
+                    });
+                    if !shutdown_sweep.sleep(StdDuration::from_secs(SWEEP_INTERVAL_SECS)) {
+                        break;
+                    }
                 }
             });
         }
@@ -2657,8 +2675,14 @@ impl Dispatcher {
             };
             ledger::append(store.vault_root(), &event);
             emit_ticket_status(&self.bus, &ticket.key, ticket.status.as_str());
-            if matches!(pr_state, lifecycle::PrState::Merged) {
-                self.remove_ticket_worktree(&ticket.key, &ticket.service);
+            if matches!(
+                pr_state,
+                lifecycle::PrState::Merged | lifecycle::PrState::Closed
+            ) {
+                let merged_oid = matches!(pr_state, lifecycle::PrState::Merged)
+                    .then(|| view.get(HEAD_REF_OID_KEY).and_then(Value::as_str))
+                    .flatten();
+                self.remove_ticket_worktree(&ticket.key, &ticket.service, merged_oid);
             }
         }
     }
@@ -2727,22 +2751,36 @@ impl Dispatcher {
     /// A merged PR frees its ticket's worktree; the ticket is named by the event's `key`.
     fn on_pr_merged(&self, data: &Value) {
         if let Some(key) = data[FIELD_KEY].as_str() {
-            self.release_worktree_of(key, None);
+            self.release_worktree_of(key, None, false, true);
         }
     }
 
-    /// A cancelled ticket frees its worktree. Other transitions leave it alone, so a ticket
-    /// blocked by a closed PR keeps its worktree for the PR to be reopened.
+    /// A finished ticket (`done`, `cancelled`, or `blocked: pr-closed`) frees its worktree.
     fn on_ticket_status(&self, data: &Value) {
-        if data[FIELD_STATUS].as_str() == Some(Status::Cancelled.as_str()) {
+        let status = data[FIELD_STATUS].as_str();
+        if status == Some(Status::Cancelled.as_str()) {
             if let Some(key) = data[FIELD_KEY].as_str() {
-                self.release_worktree_of(key, Some(Status::Cancelled));
+                self.release_worktree_of(key, Some(Status::Cancelled), false, false);
+            }
+        } else if status == Some(Status::Done.as_str()) {
+            if let Some(key) = data[FIELD_KEY].as_str() {
+                self.release_worktree_of(key, Some(Status::Done), false, true);
+            }
+        } else if status == Some(Status::Blocked.as_str()) {
+            if let Some(key) = data[FIELD_KEY].as_str() {
+                self.release_worktree_of(key, Some(Status::Blocked), true, false);
             }
         }
     }
 
-    /// Save then delete the worktree of ticket `key`; a `required` status guards against stale events.
-    pub fn release_worktree_of(&self, key: &str, required: Option<Status>) {
+    /// Check and delete the worktree of ticket `key`; `required` guards against stale events.
+    pub fn release_worktree_of(
+        &self,
+        key: &str,
+        required: Option<Status>,
+        only_pr_closed: bool,
+        lookup_merged_oid: bool,
+    ) {
         if self.vault_root.as_os_str().is_empty() {
             return;
         }
@@ -2755,11 +2793,31 @@ impl Dispatcher {
         if required.is_some_and(|status| status != ticket.status) {
             return;
         }
-        self.remove_ticket_worktree(&ticket.key, &ticket.service);
+        if only_pr_closed
+            && ticket.autopilot.blocked_reason.as_deref() != Some(BLOCKED_REASON_PR_CLOSED)
+        {
+            return;
+        }
+        let merged_oid = if lookup_merged_oid {
+            self.projects.get(&ticket.service).and_then(|project| {
+                crate::changes::merged_pr_oid(
+                    Path::new(&project.path),
+                    &worktrees::branch_for(&ticket.key),
+                )
+            })
+        } else {
+            None
+        };
+        self.remove_ticket_worktree(&ticket.key, &ticket.service, merged_oid.as_deref());
     }
 
-    /// Save, then delete, the worktree of `key` in the project registered as `service`.
-    fn remove_ticket_worktree(&self, key: &str, service: &str) -> WorktreeRemoval {
+    /// Delete the worktree of `key` in the project registered as `service` when clean and pushed.
+    fn remove_ticket_worktree(
+        &self,
+        key: &str,
+        service: &str,
+        merged_oid: Option<&str>,
+    ) -> WorktreeRemoval {
         let Some(project) = self.projects.get(service) else {
             return WorktreeRemoval::Absent;
         };
@@ -2769,17 +2827,24 @@ impl Dispatcher {
         if !path.is_dir() {
             return WorktreeRemoval::Absent;
         }
-        self.remove_worktree_at(project_path, &path, key)
+        self.remove_worktree_at(project_path, &path, key, merged_oid)
     }
 
-    /// Delete one worktree through [`worktrees::remove`], publishing the outcome and updating health.
-    fn remove_worktree_at(&self, project_path: &Path, path: &Path, key: &str) -> WorktreeRemoval {
-        let result = worktrees::remove(
+    /// Delete one worktree through [`worktrees::remove_with_merged_oid`], updating health.
+    fn remove_worktree_at(
+        &self,
+        project_path: &Path,
+        path: &Path,
+        key: &str,
+        merged_oid: Option<&str>,
+    ) -> WorktreeRemoval {
+        let result = worktrees::remove_with_merged_oid(
             self.worktree_ops.runner.as_ref(),
             self.worktree_ops.sleeper.as_ref(),
             project_path,
             path,
             key,
+            merged_oid,
             &self.sessions.workspace_dirs(),
         );
         match result {
@@ -2819,47 +2884,80 @@ impl Dispatcher {
         );
     }
 
-    /// Save then delete every worktree whose ticket is done, cancelled or unknown.
-    /// Failures stay in the health payload and are retried by the next sweep.
+    /// Delete every worktree whose ticket is done, cancelled, pr-closed or unknown when clean,
+    /// then prune stale git registrations and merged local branches for every registered project.
     pub fn sweep_worktrees(&self) -> WorktreeSweepReport {
         let mut report = WorktreeSweepReport::default();
-        if self.vault_root.as_os_str().is_empty() {
-            return report;
-        }
-        let Ok(store) = TicketStore::open(&self.vault_root) else {
-            return report;
-        };
-        let worktrees = worktree_dirs(&self.vault_root);
-        let held_keys: Vec<String> = worktrees.iter().map(|(_, key, _)| key.clone()).collect();
-        let statuses = store.statuses_of(&held_keys);
         let projects = self.projects.list();
-        for (repo, key, path) in worktrees {
-            if !matches!(
-                statuses.get(&key),
-                None | Some(Status::Done) | Some(Status::Cancelled)
-            ) {
-                continue;
-            }
-            let Some(project) = projects
-                .iter()
-                .find(|project| aidp_core::vault::repo_segment(Path::new(&project.path)) == repo)
-            else {
-                let failure = WorktreeRemoveFailure {
-                    key,
-                    path: path.to_string_lossy().to_string(),
-                    error: format!("{NO_PROJECT_FOR_REPO} {repo}"),
-                    attempts: WORKTREE_MISSING_ATTEMPTS,
-                };
-                self.report_remove_failure(&failure);
-                report.failed.push(failure);
-                continue;
-            };
-            match self.remove_worktree_at(Path::new(&project.path), &path, &key) {
-                WorktreeRemoval::Removed(salvaged_ref) => {
-                    report.removed.push(SweptWorktree { key, salvaged_ref })
+        let merged_by_project: HashMap<String, Vec<(String, String)>> = projects
+            .iter()
+            .map(|project| {
+                let merged = crate::changes::merged_prs(Path::new(&project.path));
+                (project.id.clone(), merged)
+            })
+            .collect();
+        if !self.vault_root.as_os_str().is_empty() {
+            if let Ok(store) = TicketStore::open(&self.vault_root) {
+                let worktrees = worktree_dirs(&self.vault_root);
+                let held_keys: Vec<String> =
+                    worktrees.iter().map(|(_, key, _)| key.clone()).collect();
+                let statuses = store.statuses_of(&held_keys);
+                for (repo, key, path) in worktrees {
+                    let removable = match statuses.get(&key) {
+                        None | Some(Status::Done) | Some(Status::Cancelled) => true,
+                        Some(Status::Blocked) => store.get(&key).is_ok_and(|(ticket, _, _)| {
+                            ticket.autopilot.blocked_reason.as_deref()
+                                == Some(BLOCKED_REASON_PR_CLOSED)
+                        }),
+                        _ => false,
+                    };
+                    if !removable {
+                        continue;
+                    }
+                    let Some(project) = projects.iter().find(|project| {
+                        aidp_core::vault::repo_segment(Path::new(&project.path)) == repo
+                    }) else {
+                        let failure = WorktreeRemoveFailure {
+                            key,
+                            path: path.to_string_lossy().to_string(),
+                            error: format!("{NO_PROJECT_FOR_REPO} {repo}"),
+                            attempts: WORKTREE_MISSING_ATTEMPTS,
+                        };
+                        self.report_remove_failure(&failure);
+                        report.failed.push(failure);
+                        continue;
+                    };
+                    let branch = worktrees::branch_for(&key);
+                    let merged_oid = merged_by_project.get(&project.id).and_then(|prs| {
+                        prs.iter()
+                            .find(|(name, _)| name == &branch)
+                            .map(|(_, oid)| oid.as_str())
+                    });
+                    match self.remove_worktree_at(Path::new(&project.path), &path, &key, merged_oid)
+                    {
+                        WorktreeRemoval::Removed(salvaged_ref) => {
+                            report.removed.push(SweptWorktree { key, salvaged_ref })
+                        }
+                        WorktreeRemoval::Failed(failure) => report.failed.push(failure),
+                        WorktreeRemoval::Absent => {}
+                    }
                 }
-                WorktreeRemoval::Failed(failure) => report.failed.push(failure),
-                WorktreeRemoval::Absent => {}
+            }
+        }
+        for project in &projects {
+            let project_path = Path::new(&project.path);
+            worktrees::prune_worktrees(self.worktree_ops.runner.as_ref(), project_path);
+            let merged = merged_by_project
+                .get(&project.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let deleted = worktrees::sweep_merged_branches(
+                self.worktree_ops.runner.as_ref(),
+                project_path,
+                merged,
+            );
+            if !deleted.is_empty() {
+                info!(project = %project.id, count = deleted.len(), branches = ?deleted, "pruned merged local branches");
             }
         }
         report

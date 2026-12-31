@@ -62,6 +62,9 @@ const LOCK_KEY: &str = "held-workspace";
 const FAILURE_TEXT: &str = "session crashed";
 const GIT_PROGRAM: &str = "git";
 const SHOW_REF_ARG: &str = "show-ref";
+const ORIGIN_MAIN_REF: &str = "refs/remotes/origin/main";
+const REV_LIST_ARG: &str = "rev-list";
+const ZERO_COMMITS: &str = "0";
 const SHOW_TOPLEVEL_ARG: &str = "--show-toplevel";
 const WORKTREE_ARG: &str = "worktree";
 const REMOVE_ARG: &str = "remove";
@@ -250,10 +253,13 @@ impl ProcessRunner for RecordingGit {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
         assert_eq!(spec.program, GIT_PROGRAM);
         self.calls.lock().unwrap().push(spec.args.clone());
-        let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG);
+        let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG)
+            && !spec.args.iter().any(|arg| arg == ORIGIN_MAIN_REF);
         let toplevel = spec.args.iter().any(|arg| arg == SHOW_TOPLEVEL_ARG);
         let stdout = if toplevel {
             spec.args[1].clone().into_bytes()
+        } else if spec.args.iter().any(|arg| arg == REV_LIST_ARG) {
+            ZERO_COMMITS.as_bytes().to_vec()
         } else {
             Vec::new()
         };

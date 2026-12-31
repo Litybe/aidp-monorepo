@@ -300,6 +300,7 @@ fn ensure_rejects_an_unsafe_key() {
 fn remove_retries_every_attempt_then_reports_locked() {
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
+        .rule("rev-list --count", 0, "0")
         .rule("worktree remove", 1, "");
     let sleeps = Mutex::new(0);
     let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
@@ -313,6 +314,7 @@ fn remove_retries_every_attempt_then_reports_locked() {
     ));
     assert_eq!(runner.count("worktree remove"), REMOVE_ATTEMPTS as usize);
     assert_eq!(*sleeps.lock().unwrap(), REMOVE_ATTEMPTS - 1);
+    assert_eq!(runner.count("branch -d"), 0);
     assert_eq!(runner.count("branch -D"), 0);
 }
 
@@ -322,6 +324,7 @@ fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
     let gone = workspace.child("gone");
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
+        .rule("rev-list --count", 0, "0")
         .rule("worktree remove", 128, "fatal: gone is not a working tree");
     let sleeps = Mutex::new(0);
     let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
@@ -333,10 +336,12 @@ fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
 
 #[test]
 fn remove_cleans_branch_and_registration_when_clean() {
-    let runner = FakeRunner::default().rule("status --porcelain", 0, "");
+    let runner = FakeRunner::default()
+        .rule("status --porcelain", 0, "")
+        .rule("rev-list --count", 0, "0");
     let removed = remove(&runner, &no_sleep, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap();
     assert_eq!(removed.salvaged_ref, None);
-    assert_eq!(runner.count("branch -D feat/K-1"), 1);
+    assert_eq!(runner.count("branch -d feat/K-1"), 1);
     assert_eq!(runner.count("worktree prune"), 1);
 }
 
@@ -515,4 +520,115 @@ fn tracked_among_returns_none_when_git_fails() {
     let runner = FakeRunner::default().rule("ls-files", 128, "");
     let candidates = vec!["local.txt".to_string()];
     assert!(tracked_among(&runner, &nowhere(), &candidates).is_none());
+}
+
+const SCRATCH_NAME: &str = "idea";
+const SCRATCH_BRANCH: &str = "scratch/idea";
+const FEATURE_BRANCH: &str = "feat/session-squash";
+const SQUASH_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OTHER_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn scratch_workspace() -> Workspace {
+    Workspace {
+        kind: WorkspaceKind::Scratch,
+        path: PathBuf::from("/wt"),
+        branch: Some(SCRATCH_BRANCH.to_string()),
+        name: Some(SCRATCH_NAME.to_string()),
+    }
+}
+
+#[test]
+fn release_scratch_accepts_squash_merged_head_via_fallback() {
+    let runner = FakeRunner::default()
+        .rule("status --porcelain", 0, "")
+        .rule("rev-list --count", 0, "1")
+        .rule("rev-parse HEAD", 0, SQUASH_OID);
+    let looked_up = Mutex::new(Vec::new());
+    let merged_oid = |branch: &str| {
+        looked_up.lock().unwrap().push(branch.to_string());
+        Some(SQUASH_OID.to_string())
+    };
+    let removed = release_scratch(
+        &runner,
+        &no_sleep,
+        &nowhere(),
+        &scratch_workspace(),
+        &[],
+        &merged_oid,
+    )
+    .unwrap();
+    assert_eq!(removed.salvaged_ref, None);
+    assert_eq!(*looked_up.lock().unwrap(), vec![SCRATCH_BRANCH.to_string()]);
+    assert_eq!(runner.count("branch -D scratch/idea"), 1);
+}
+
+#[test]
+fn release_scratch_skips_merged_lookup_on_local_changes() {
+    let runner = FakeRunner::default().rule("status --porcelain", 0, " M a.rs\n");
+    let calls = Mutex::new(0usize);
+    let merged_oid = |_: &str| {
+        *calls.lock().unwrap() += 1;
+        Some(SQUASH_OID.to_string())
+    };
+    let error = release_scratch(
+        &runner,
+        &no_sleep,
+        &nowhere(),
+        &scratch_workspace(),
+        &[],
+        &merged_oid,
+    )
+    .unwrap_err();
+    assert!(matches!(error, RemoveError::Dirty { .. }));
+    assert_eq!(*calls.lock().unwrap(), 0);
+}
+
+#[test]
+fn release_scratch_skips_merged_lookup_when_clean_and_pushed() {
+    let runner = FakeRunner::default()
+        .rule("status --porcelain", 0, "")
+        .rule("rev-list --count", 0, "0");
+    let calls = Mutex::new(0usize);
+    let merged_oid = |_: &str| {
+        *calls.lock().unwrap() += 1;
+        Some(SQUASH_OID.to_string())
+    };
+    release_scratch(
+        &runner,
+        &no_sleep,
+        &nowhere(),
+        &scratch_workspace(),
+        &[],
+        &merged_oid,
+    )
+    .unwrap();
+    assert_eq!(*calls.lock().unwrap(), 0);
+}
+
+#[test]
+fn release_branch_worktree_refuses_when_merged_oid_differs_from_head() {
+    let project = PathBuf::from("/repo");
+    let path = project.join(AIDP_DIR).join("worktrees").join("wt");
+    let runner = FakeRunner::default()
+        .rule("status --porcelain", 0, "")
+        .rule("rev-list --count", 0, "1")
+        .rule("rev-parse HEAD", 0, OTHER_OID);
+    let looked_up = Mutex::new(Vec::new());
+    let merged_oid = |branch: &str| {
+        looked_up.lock().unwrap().push(branch.to_string());
+        Some(SQUASH_OID.to_string())
+    };
+    let error = release_branch_worktree(
+        &runner,
+        &no_sleep,
+        &project,
+        &path,
+        Some(FEATURE_BRANCH),
+        &[],
+        &merged_oid,
+    )
+    .unwrap_err();
+    assert!(matches!(error, RemoveError::Dirty { .. }));
+    assert_eq!(*looked_up.lock().unwrap(), vec![FEATURE_BRANCH.to_string()]);
+    assert_eq!(runner.count("worktree remove"), 0);
 }
