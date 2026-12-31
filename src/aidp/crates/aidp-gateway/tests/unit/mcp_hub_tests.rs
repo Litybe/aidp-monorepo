@@ -126,6 +126,7 @@ impl McpHubSession for LaneSession {
         Ok(McpHubGrants {
             active: [SERVER.to_string()].into(),
             denied_tools: BTreeMap::from([(SERVER.to_string(), vec![TOOL.to_string()])]),
+            ..McpHubGrants::default()
         })
     }
 
@@ -220,4 +221,30 @@ fn a_truncated_search_says_how_many_tools_it_left_out() {
 
     assert_eq!(found[0].tools.as_ref().expect("tools").len(), MAX_SCHEMAS);
     assert_eq!(found[0].omitted_tools, Some(3));
+}
+
+struct DisabledSession;
+
+impl McpHubSession for DisabledSession {
+    fn grants(&self) -> Result<McpHubGrants, String> {
+        Ok(McpHubGrants {
+            hub_disabled: true,
+            ..McpHubGrants::default()
+        })
+    }
+
+    fn enable(&self, _server: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_disabled_hub_refuses_every_tool() {
+    let connector = FakeConnector::default();
+    let mut hub = McpHub::new(definitions(), &DisabledSession, &connector);
+    let refusal = Some(HUB_DISABLED.to_string());
+
+    assert_eq!(hub.search(None, None).err(), refusal);
+    assert_eq!(hub.enable(SERVER).err(), refusal);
+    assert_eq!(hub.call(SERVER, TOOL, Value::Null).err(), refusal);
 }

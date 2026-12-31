@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -5,9 +6,11 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME;
 use aidp_agents::{
     AgentAnswer, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider, AgentSpec,
-    ExitReason, ModelChoice, PermissionMode, ProviderEntry,
+    ExitReason, McpConfiguration, McpServerConfig, McpTransport, ModelChoice, PermissionMode,
+    ProviderEntry,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
@@ -1118,4 +1121,47 @@ fn the_model_is_set_with_the_picker_value_of_the_entry_provider() {
     );
     until(&acp.handle().take_events(), session_started);
     assert_eq!(acp.sent()[2]["params"]["value"], picked);
+}
+
+#[test]
+fn a_direct_http_server_is_declared_and_shared_variables_stay_with_the_hub() {
+    let server =
+        |name: &str, transport, url: Option<&str>, command: Option<&str>| McpServerConfig {
+            name: name.to_string(),
+            transport,
+            url: url.map(str::to_string),
+            headers: url
+                .map(|_| BTreeMap::from([("Authorization".to_string(), "token".to_string())]))
+                .unwrap_or_default(),
+            command: command.map(str::to_string),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+        };
+    let configuration = McpConfiguration {
+        servers: vec![
+            server(
+                "web",
+                McpTransport::Http,
+                Some("https://example.test"),
+                None,
+            ),
+            server("local", McpTransport::Stdio, None, Some("node")),
+            server(HUB_SERVER_NAME, McpTransport::Stdio, None, Some("aidp")),
+        ],
+        environment: BTreeMap::new(),
+    };
+    let shared = BTreeMap::from([("KEY".to_string(), "value".to_string())]);
+
+    let sent = serde_json::to_value(super::acp_servers(&configuration, &shared).unwrap()).unwrap();
+
+    assert_eq!(
+        sent,
+        json!([
+            {"type": "http", "name": "web", "url": "https://example.test",
+             "headers": [{"name": "Authorization", "value": "token"}]},
+            {"name": "local", "command": "node", "args": [], "env": []},
+            {"name": "hub", "command": "aidp", "args": [],
+             "env": [{"name": "KEY", "value": "value"}]},
+        ])
+    );
 }

@@ -140,3 +140,5 @@ pub const KEY_ID: &str = "id";
 pub const KEY_RESULT: &str = "result";
 pub const PROBE_INITIALIZE_ID: u64 = 1;
 pub const PROBE_SESSION_ID: u64 = 2;
+/// The `type` of an HTTP server in `mcpServers`.
+pub const ACP_HTTP_TRANSPORT: &str = "http";

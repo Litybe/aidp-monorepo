@@ -206,6 +206,8 @@ pub struct SessionManager {
     runtime_environment: Mutex<Option<BTreeMap<String, String>>>,
     mcp_configurations: Arc<crate::models::mcp_configuration_registry::McpConfigurationRegistry>,
     mcp_hub: crate::mcp_hub_store::McpHubStore,
+    /// Set by the daemon; without it every launch gets the hub.
+    mcp_catalog: std::sync::OnceLock<crate::models::mcp_catalog_reader::McpCatalogReader>,
 }
 
 #[path = "session_routing.rs"]
@@ -435,6 +437,7 @@ impl SessionManager {
             runtime_environment: Mutex::new(None),
             mcp_configurations: Arc::new(Default::default()),
             mcp_hub: crate::mcp_hub_store::McpHubStore::new(state_dir),
+            mcp_catalog: Default::default(),
         });
         Ok(manager)
     }

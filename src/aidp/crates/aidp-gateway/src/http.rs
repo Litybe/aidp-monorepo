@@ -833,6 +833,10 @@ fn serve_locked(
     child_environment.extend(runtime_environment(&config, &gateway_url));
     let sessions = SessionManager::try_load(&config.state_dir, bus.clone(), projects.clone())?
         .with_runtime_environment(child_environment);
+    let sessions = match environment.mcp_catalog {
+        Some(reader) => sessions.with_mcp_catalog(reader),
+        None => sessions,
+    };
     for (configuration_id, configuration) in environment.initial_mcp_configurations {
         sessions
             .mcp_configurations()
@@ -1337,6 +1341,7 @@ pub fn serve(
     let environment = crate::models::runtime_environment::RuntimeEnvironment {
         skill_root: skill_root(),
         ui_dir: crate::static_ui::ui_dir_or_env(ui_dir),
+        mcp_catalog: Some(Arc::new(crate::mcp_hub_catalog::usable)),
         ..Default::default()
     };
     let handle = serve_locked(listener, config, false, environment, daemon_lock)?;

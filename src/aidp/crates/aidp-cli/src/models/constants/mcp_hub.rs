@@ -27,8 +27,9 @@ pub const TOOLS: [ToolSpec; 3] = [
 
 pub const SESSIONS_PATH: &str = "/api/sessions";
 pub const SESSION_MCP_PATH: &str = "/mcp";
+pub const DEFAULTS_PATH: &str = "/api/mcp-hub";
 pub const HEADER_AUTHORIZATION: &str = "Authorization";
 pub const DAEMON_TIMEOUT: Duration = Duration::from_secs(15);
-pub const DAEMON_UNAVAILABLE: &str = "cannot read the MCP switches of this session";
+pub const DAEMON_UNAVAILABLE: &str = "cannot read the MCP switches";
 /// How much of a refusal of the daemon reaches the model.
 pub const DAEMON_ERROR_CHARS: usize = 500;

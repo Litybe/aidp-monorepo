@@ -24,7 +24,7 @@ pub const MAX_TOOL_PAGES: usize = 50;
 pub const MAX_SCHEMAS: usize = 20;
 
 pub const STDIO_TYPE: &str = "stdio";
-/// Arguments that start the hub itself: such an entry is never offered as an upstream.
+/// Arguments that start the hub itself: offered under its own name only.
 pub const HUB_ARGS: [&str; 2] = aidp_gateway_sessions::models::constants::mcp_hub::SUBCOMMAND_ARGS;
 
 pub const HEADER_ACCEPT: &str = "Accept";
@@ -35,6 +35,8 @@ pub const CONTENT_TYPE_EVENT_STREAM: &str = "text/event-stream";
 pub const HEADER_SESSION: &str = "Mcp-Session-Id";
 pub const SSE_DATA_PREFIX: &str = "data:";
 
+pub use aidp_gateway_sessions::models::constants::mcp_hub::SERVER_NAME as HUB_SERVER;
+pub const HUB_DISABLED: &str = "the MCP hub is disabled for this session";
 pub const UNKNOWN_SERVER: &str = "unknown MCP server";
 pub const INACTIVE_SERVER: &str = "MCP server not active (call mcp_enable first)";
 pub const MISSING_VARIABLE: &str = "undefined variable";

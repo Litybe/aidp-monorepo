@@ -176,17 +176,23 @@ impl SessionManager {
             &workflow_servers,
         )?;
         if crate::mcp_hub_launch::wanted(&req) {
-            agent_spec.mcp_hub =
-                crate::mcp_hub_launch::configuration(&extra_env, &id, &workspace.path)
-                    .map(Arc::new);
-            if agent_spec.mcp_hub.is_some() {
+            let direct = self.mcp_catalog.get().and_then(|read| {
+                crate::mcp_hub_launch::direct(&read(&workspace.path), &self.mcp_hub.session(&id))
+            });
+            let through_hub = direct.is_none();
+            agent_spec.mcp_hub = direct
+                .or_else(|| crate::mcp_hub_launch::configuration(&extra_env, &id, &workspace.path))
+                .map(Arc::new);
+            if let Some(configuration) = &agent_spec.mcp_hub {
                 self.mcp_hub.mark_hub(&id)?;
-            }
-            let unattended = req.headless || profile == SessionProfile::Autonomous;
-            if agent_spec.mcp_hub.is_some() && unattended {
-                agent_spec
-                    .additional_allowed_tools
-                    .extend(crate::mcp_hub_launch::allowed_tools(permission_mode));
+                if req.headless || profile == SessionProfile::Autonomous {
+                    let allowed = if through_hub {
+                        crate::mcp_hub_launch::allowed_tools(permission_mode)
+                    } else {
+                        crate::mcp_hub_launch::direct_allowed_tools(configuration, permission_mode)
+                    };
+                    agent_spec.additional_allowed_tools.extend(allowed);
+                }
             }
         }
         if resuming.is_some() && !workspace.path.is_dir() {

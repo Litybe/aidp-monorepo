@@ -107,6 +107,10 @@ impl<'a> McpHub<'a> {
     /// The current grants; a server no longer usable is stopped.
     fn grants(&mut self) -> Result<McpHubGrants, String> {
         let grants = self.session.grants()?;
+        if grants.hub_disabled {
+            self.open.clear();
+            return Err(HUB_DISABLED.to_string());
+        }
         self.open.retain(|name, _| {
             grants.active.contains(name) && !server_denied(&grants.denied_tools, name)
         });

@@ -1,3 +1,5 @@
+use crate::redact::mcp_secret_values;
+use crate::McpConfiguration;
 use std::collections::BTreeMap;
 
 use super::{redact_event, redact_text, secret_values};
@@ -69,4 +71,22 @@ fn nested_events_lose_their_secrets() {
             text: "k <redacted>".to_string()
         }
     );
+}
+
+#[test]
+fn the_credentials_of_mcp_servers_are_found_and_paths_are_not() {
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let configuration: McpConfiguration = serde_json::from_value(serde_json::json!({
+        "servers": [
+            {"name": "web", "transport": "http", "url": "https://h.test/mcp?key=url-secret-1", "headers": {"Authorization": "Bearer header-secret-1"}},
+            {"name": "local", "transport": "stdio", "command": "node", "env": {"KEY": "env-secret-123", "ROOT": folder}}
+        ]
+    }))
+    .expect("configuration");
+
+    let mut found = mcp_secret_values(Some(&configuration));
+    found.sort();
+
+    assert_eq!(found, ["env-secret-123", "header-secret-1", "url-secret-1"]);
+    assert!(mcp_secret_values(None).is_empty());
 }

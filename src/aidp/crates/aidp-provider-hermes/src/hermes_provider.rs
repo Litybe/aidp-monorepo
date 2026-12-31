@@ -283,7 +283,10 @@ impl AgentProvider for HermesProvider {
         let program = hermes_program(&self.program, self.entry.program.is_some())?;
         spec.env
             .retain(|name, _| !SESSION_ENV.contains(&name.as_str()));
-        let (env, secrets) = launch_env(&spec, self.provider_env()?, &RESERVED_ENV_PREFIXES);
+        let (env, mut secrets) = launch_env(&spec, self.provider_env()?, &RESERVED_ENV_PREFIXES);
+        secrets.extend(aidp_agents::redact::mcp_secret_values(
+            spec.mcp_hub.as_deref(),
+        ));
         let unenforced = unenforced_restrictions(&spec);
         if !unenforced.is_empty() {
             tracing::warn!(rules = ?unenforced, "{UNENFORCED_LOG_MESSAGE}");

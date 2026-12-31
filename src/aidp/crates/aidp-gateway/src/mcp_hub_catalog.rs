@@ -6,6 +6,7 @@ use crate::models::constants::mcp_hub::{DENIED_SERVER, UNKNOWN_SERVER};
 use crate::models::mcp_catalog_server::McpCatalogServer;
 use crate::models::mcp_hub_definition::McpHubDefinition;
 use crate::models::mcp_hub_view::McpHubView;
+use aidp_agents::McpServerConfig;
 use aidp_core::DomainError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,6 +29,15 @@ pub fn definitions(cwd: Option<&Path>) -> BTreeMap<String, McpHubDefinition> {
         project.as_ref(),
         &|name| std::env::var(name).ok().filter(|value| !value.is_empty()),
     )
+}
+
+/// The servers of `definitions` a session working in `cwd` can plug in directly.
+pub fn usable(cwd: &Path) -> BTreeMap<String, McpServerConfig> {
+    definitions(Some(cwd))
+        .into_iter()
+        .filter(|(_, definition)| definition.problem.is_none())
+        .map(|(name, definition)| (name, definition.config))
+        .collect()
 }
 
 fn view(

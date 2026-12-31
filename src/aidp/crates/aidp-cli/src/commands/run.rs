@@ -271,7 +271,8 @@ fn exec_foreground(launch: StartNativeRun) -> anyhow::Result<CommandOutput> {
         &state_dir,
         bus.clone(),
         projects.clone(),
-    )?;
+    )?
+    .with_mcp_catalog(std::sync::Arc::new(aidp_gateway::mcp_hub_catalog::usable));
     let deps = NativeDeps::new(
         sessions,
         projects,

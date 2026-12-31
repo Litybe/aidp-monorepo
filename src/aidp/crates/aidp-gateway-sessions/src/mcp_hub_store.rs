@@ -1,7 +1,9 @@
 //! Which MCP servers the hub serves: the daemon defaults and the choice of each session.
 
 use crate::json_store::JsonStore;
-use crate::models::constants::mcp_hub::{ALL_TOOLS, DEFAULT_ACTIVE_SERVER, STORE_FILE};
+use crate::models::constants::mcp_hub::{
+    ALL_TOOLS, DEFAULT_ACTIVE_SERVER, SERVER_NAME, STORE_FILE,
+};
 use crate::models::mcp_hub_document::McpHubDocument;
 use crate::models::mcp_session_choice::McpSessionChoice;
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
@@ -35,6 +37,11 @@ pub fn tool_denied(denied: &BTreeMap<String, Vec<String>>, server: &str, tool: &
         || rules(denied, server).any(|tools| tools.iter().any(|name| name == tool))
 }
 
+/// True when anything of the server is forbidden, one tool included.
+pub fn server_restricted(denied: &BTreeMap<String, Vec<String>>, server: &str) -> bool {
+    rules(denied, server).next().is_some()
+}
+
 pub struct McpHubStore {
     document: JsonStore<McpHubDocument>,
 }
@@ -43,7 +50,19 @@ fn defaults_of(document: &McpHubDocument) -> BTreeSet<String> {
     document
         .defaults
         .clone()
-        .unwrap_or_else(|| BTreeSet::from([DEFAULT_ACTIVE_SERVER.to_string()]))
+        .unwrap_or_else(|| BTreeSet::from([SERVER_NAME, DEFAULT_ACTIVE_SERVER].map(str::to_string)))
+}
+
+/// Adds the hub to the lists saved before it could be switched off.
+fn list_hub(document: &mut McpHubDocument) {
+    if std::mem::replace(&mut document.hub_listed, true) {
+        return;
+    }
+    let sessions = document.sessions.values_mut();
+    let lists = sessions.filter_map(|choice| choice.enabled.as_mut());
+    for list in lists.chain(document.defaults.as_mut()) {
+        list.insert(SERVER_NAME.to_string());
+    }
 }
 
 impl McpHubStore {
@@ -53,17 +72,29 @@ impl McpHubStore {
         }
     }
 
+    fn read(&self) -> McpHubDocument {
+        let mut document = self.document.read();
+        list_hub(&mut document);
+        document
+    }
+
+    fn update(&self, change: impl FnOnce(&mut McpHubDocument)) -> anyhow::Result<()> {
+        self.document.update(|document| {
+            list_hub(document);
+            change(document);
+        })
+    }
+
     pub fn defaults(&self) -> BTreeSet<String> {
-        defaults_of(&self.document.read())
+        defaults_of(&self.read())
     }
 
     pub fn set_defaults(&self, enabled: BTreeSet<String>) -> anyhow::Result<()> {
-        self.document
-            .update(|document| document.defaults = Some(enabled))
+        self.update(|document| document.defaults = Some(enabled))
     }
 
     pub fn workflow_override(&self, kind: McpWorkflowKind, id: &str) -> Option<BTreeSet<String>> {
-        self.document.read().workflows.get(&kind)?.get(id).cloned()
+        self.read().workflows.get(&kind)?.get(id).cloned()
     }
 
     /// `None` gives the workflow back its rules and its `mcp:`.
@@ -73,7 +104,7 @@ impl McpHubStore {
         id: &str,
         enabled: Option<BTreeSet<String>>,
     ) -> anyhow::Result<()> {
-        self.document.update(|document| {
+        self.update(|document| {
             let chosen = document.workflows.entry(kind).or_default();
             match enabled {
                 Some(enabled) => chosen.insert(id.to_string(), enabled),
@@ -84,22 +115,22 @@ impl McpHubStore {
 
     /// The choice of `session`, the defaults filled in when it never changed them.
     pub fn session(&self, session: &str) -> McpSessionChoice {
-        let document = self.document.read();
+        let document = self.read();
         let mut choice = document.sessions.get(session).cloned().unwrap_or_default();
         choice.enabled.get_or_insert_with(|| defaults_of(&document));
         choice
     }
 
     pub fn set_enabled(&self, session: &str, enabled: BTreeSet<String>) -> anyhow::Result<()> {
-        self.document.update(|document| {
+        self.update(|document| {
             let choice = document.sessions.entry(session.to_string()).or_default();
             choice.enabled = Some(enabled);
         })
     }
 
-    /// Records that `session` got the hub, so that its switches mean something.
+    /// Records that AIDP picks the servers of `session`, so that its switches mean something.
     pub fn mark_hub(&self, session: &str) -> anyhow::Result<()> {
-        self.document.update(|document| {
+        self.update(|document| {
             document
                 .sessions
                 .entry(session.to_string())
@@ -109,7 +140,7 @@ impl McpHubStore {
     }
 
     pub fn enable(&self, session: &str, server: &str) -> anyhow::Result<()> {
-        self.document.update(|document| {
+        self.update(|document| {
             let defaults = defaults_of(document);
             let choice = document.sessions.entry(session.to_string()).or_default();
             choice
@@ -128,7 +159,7 @@ impl McpHubStore {
         denied: &BTreeMap<String, Vec<String>>,
         workflow: &BTreeSet<String>,
     ) -> anyhow::Result<()> {
-        self.document.update(|document| {
+        self.update(|document| {
             let inherited = parent.and_then(|id| document.sessions.get(id)).cloned();
             if inherited.is_none() && denied.is_empty() && workflow.is_empty() {
                 return;

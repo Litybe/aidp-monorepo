@@ -46,7 +46,9 @@ impl ProcessRunner for FakeScript {
         let ignored = arguments.iter().any(|argument| argument == "ignore");
         data["status"] = json!(if ignored { "ignored" } else { "applied" });
         data["message"] = json!("ok");
-        fs::write(&proposal, data.to_string())?;
+        let settled = proposal.with_extension("settled");
+        fs::write(&settled, data.to_string())?;
+        fs::rename(&settled, &proposal)?;
         ScriptedProcessRunner::new()
             .with_output(ScriptedOutput {
                 status_code: 0,

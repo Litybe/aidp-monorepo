@@ -1081,19 +1081,34 @@ Body `{ "enabled": bool }`. Runs `hermes cron resume <id>` (`true`) or `hermes c
 
 ### MCP hub — `/api/mcp-hub` and `/api/sessions/:id/mcp`
 
-Every Claude Code and Hermes ACP session gets one stdio server, `hub` (`aidp mcp hub --session ID --cwd DIR
---daemon-url URL`), with three tools: `mcp_search`, `mcp_call(server, tool, arguments)`, `mcp_enable(server)`.
-It is not injected when the launch sets `strictMcpConfig: true`, `mcpConfigId` or `mcpServers`. Claude sessions
-with it are launched with `--strict-mcp-config`; unattended ones get the three tools in `--allowedTools`.
-For Hermes, the servers of its own `config.yaml` stay loaded unless the harness sets `no_mcp` for `acp`
-(`platform_toolsets.acp`). Hermes starts the hub without the user's environment: the launch hands it the variables
-that `mcp_servers` of `config.yaml` names as `${NAME}`.
+The hub is an ordinary MCP server: declare it in the Hermes `config.yaml` `mcp_servers` or the Claude user
+`mcpServers` under the name `hub` (`command: aidp`, `args: [mcp, hub]`). It is listed with the others and switched
+like them; an entry running `mcp hub` under another name is ignored. It offers three tools: `mcp_search`,
+`mcp_call(server, tool, arguments)`, `mcp_enable(server)`, and never offers itself.
+
+Nothing is injected when the launch sets `strictMcpConfig: true`, `mcpConfigId` or `mcpServers`. Otherwise a
+Claude Code or Hermes ACP session gets, at launch and at each resume:
+
+- **hub** declared, active and not forbidden: one stdio server, `hub`
+  (`aidp mcp hub --session ID --cwd DIR --daemon-url URL`);
+- **else** its active servers, plugged in directly. A server with any `deniedMcpTools` rule or an invalid definition
+  is left out; with none left the session has no MCP at all.
+
+Claude sessions are launched with `--strict-mcp-config`. Unattended ones get the three hub tools, or
+`mcp__<server>` for each direct server (nothing in plan mode), in `--allowedTools`. For Hermes, the servers of its
+own `config.yaml` stay loaded unless the harness sets `no_mcp` for `acp` (`platform_toolsets.acp`). Hermes starts
+the hub without the user's environment: the launch hands the hub, and no direct server, the variables that
+`mcp_servers` of `config.yaml` names as `${NAME}`.
+
+A hub switched off during a session refuses every tool; the direct servers come with the next resume. Without
+`--session` (outside AIDP) `aidp mcp hub` reads the defaults of `GET /api/mcp-hub`, and `mcp_enable` lasts as long
+as the process.
 
 The catalog is Hermes `config.yaml` `mcp_servers`, then (sessions) the Claude local scope and the approved
 `.mcp.json` servers of the session folder, then the Claude user `mcpServers`. Only the
 user's own files approve a `.mcp.json` server (`~/.claude/settings*.json`, `~/.claude.json`); a
 `disabledMcpjsonServers` of any file refuses it. No `url`, `env` or header leaves
-the daemon. Only `aidp-rag` is active by default. The switches and the interdictions (`deniedMcpTools` of the
+the daemon. Only `hub` and `aidp-rag` are active by default. The switches and the interdictions (`deniedMcpTools` of the
 launch, inherited by a resume, matched without case, `_` as `-`) are stored in `<state_dir>/mcp-hub.json`; the
 hub reads them at every call.
 
@@ -1101,7 +1116,7 @@ hub reads them at every call.
 |---|---|---|
 | `GET /api/mcp-hub` | | defaults: `{ "servers": [{ "name", "transport", "active", "denied" }], "deniedTools": {} }` |
 | `PUT /api/mcp-hub` | `{ "enabled": [name] }` | the same; `404` unknown name |
-| `GET /api/sessions/:id/mcp` | | that view for the session, `deniedTools` by server, `hub: true` when it was launched with the hub |
+| `GET /api/sessions/:id/mcp` | | that view for the session, `deniedTools` by server, `hub: true` when AIDP picks its servers (hub or direct) |
 | | | a `PUT` or `POST` raises the bus event `session.mcp` `{ "id" }` |
 | `PUT /api/sessions/:id/mcp` | `{ "enabled": [name] }` | replaces the active list; `404` unknown, `409` forbidden |
 | `POST /api/sessions/:id/mcp` | `{ "server": name }` | activates one server (`mcp_enable`); `404` unknown, `409` forbidden |

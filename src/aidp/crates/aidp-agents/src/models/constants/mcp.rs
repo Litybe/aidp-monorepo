@@ -3,3 +3,5 @@ pub const CONFIGURATION_DEBUG: &str = "McpConfiguration { <redacted> }";
 pub const SERVER_DEBUG: &str = "McpServerConfig { <redacted> }";
 pub const HTTP_SCHEME: &str = "http://";
 pub const HTTPS_SCHEME: &str = "https://";
+/// The name the AIDP hub is declared under: its tools read `mcp__hub__mcp_call`.
+pub const HUB_SERVER_NAME: &str = "hub";

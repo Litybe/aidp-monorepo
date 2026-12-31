@@ -244,7 +244,10 @@ def _unwrap_hub(tool_name: str, tool_input: Any) -> tuple[str, Any]:
 def _parse_mcp_name(tool_name: str) -> tuple[str, str] | None:
     m = re.match(r"^mcp__([a-zA-Z0-9_-]+)__([a-zA-Z0-9_-]+)$", tool_name)
     if m:
-        return m.group(1).lower().replace("-", "_"), m.group(2).lower()
+        server = m.group(1).lower().replace("-", "_")
+        # A server Hermes gets from AIDP over ACP is named `editor_<server>_<hash>`.
+        editor = re.match(r"^editor_(.+)_[0-9a-f]{6,}$", server)
+        return (editor.group(1) if editor else server), m.group(2).lower()
     m = re.match(r"^mcp_(aseprite|pixellab|unity_mcp|unity|aidp_rag|rag|procmon)_(.+)$", tool_name, re.IGNORECASE)
     if m:
         return m.group(1).lower().replace("-", "_"), m.group(2).lower()

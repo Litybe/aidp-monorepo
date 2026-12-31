@@ -9,10 +9,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use aidp_agents::models::constants::mcp::HUB_SERVER_NAME;
 use aidp_agents::redact::{redact_event, redact_text};
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentSpec,
-    ExitReason, PermissionMode, TokenUsage,
+    ExitReason, McpConfiguration, McpTransport, PermissionMode, TokenUsage,
 };
 use aidp_core::sync::lock;
 use aidp_provider_stdio::launch::{first_persona, process_spec, prompt, with_denied_mcp_note};
@@ -31,11 +32,12 @@ use crate::hermes_config::{mcp_variables, read_config};
 use crate::models::acp_env_variable::AcpEnvVariable;
 use crate::models::acp_mcp_server::AcpMcpServer;
 use crate::models::constants::hermes_acp::{
-    ACP_COMMAND, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL, CLIENT_NAME,
-    CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION, KEY_CONFIG_OPTIONS,
-    METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE, METHOD_NOT_FOUND_MESSAGE,
-    METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SET_CONFIG,
-    MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, YOLO_ENV, YOLO_ENV_VALUE,
+    ACP_COMMAND, ACP_HTTP_TRANSPORT, AUTO_MODEL, CANCEL_EXIT_WAIT, CANCEL_REPLY_WAIT, CHILD_POLL,
+    CLIENT_NAME, CLIENT_VERSION, CONFIG_EDIT_POLICY, CONFIG_EFFORT, EDIT_POLICY_SESSION,
+    KEY_CONFIG_OPTIONS, METHOD_CANCEL, METHOD_INITIALIZE, METHOD_NOT_FOUND_CODE,
+    METHOD_NOT_FOUND_MESSAGE, METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT,
+    METHOD_SET_CONFIG, MODEL_OPTION_ID, PROTOCOL_VERSION, REVIEW_ID_PREFIX, YOLO_ENV,
+    YOLO_ENV_VALUE,
 };
 use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{CLOSE_GRACE, HERMES_EFFORTS};
@@ -56,7 +58,7 @@ use crate::models::{
     HermesAcpSession, HermesAcpState, HermesProvider,
 };
 
-/// The hub of the session as ACP `mcpServers`; empty when the host gave none.
+/// The MCP servers the host gave the session, as ACP `mcpServers`.
 fn hub_servers(spec: &AgentSpec) -> Result<Vec<AcpMcpServer>, AgentError> {
     let Some(configuration) = &spec.mcp_hub else {
         return Ok(Vec::new());
@@ -64,40 +66,67 @@ fn hub_servers(spec: &AgentSpec) -> Result<Vec<AcpMcpServer>, AgentError> {
     let shared = mcp_variables(&read_config().unwrap_or_default(), &|name| {
         std::env::var(name).ok().filter(|value| !value.is_empty())
     });
+    acp_servers(configuration, &shared)
+}
+
+/// `shared` goes to the hub alone: a server plugged in directly only gets its own variables.
+fn acp_servers(
+    configuration: &McpConfiguration,
+    shared: &BTreeMap<String, String>,
+) -> Result<Vec<AcpMcpServer>, AgentError> {
+    let expand = |value: &str| configuration.expand(value);
+    let variables = |values: &BTreeMap<String, String>| {
+        values
+            .iter()
+            .map(|(name, value)| {
+                Ok(AcpEnvVariable {
+                    name: name.clone(),
+                    value: expand(value)?,
+                })
+            })
+            .collect::<Result<Vec<_>, AgentError>>()
+    };
     configuration
         .servers
         .iter()
         .map(|server| {
-            let expand = |value: &str| configuration.expand(value);
-            Ok(AcpMcpServer {
-                name: server.name.clone(),
-                command: expand(server.command.as_deref().unwrap_or_default())?,
-                args: server
-                    .args
-                    .iter()
-                    .map(|arg| expand(arg))
-                    .collect::<Result<_, _>>()?,
-                env: server
-                    .env
-                    .iter()
-                    .map(|(name, value)| {
-                        Ok(AcpEnvVariable {
+            if server.transport == McpTransport::Http {
+                return Ok(AcpMcpServer {
+                    transport: Some(ACP_HTTP_TRANSPORT),
+                    name: server.name.clone(),
+                    command: None,
+                    args: None,
+                    env: None,
+                    url: Some(expand(server.url.as_deref().unwrap_or_default())?),
+                    headers: Some(variables(&server.headers)?),
+                });
+            }
+            let mut env = variables(&server.env)?;
+            if server.name == HUB_SERVER_NAME {
+                env.extend(
+                    shared
+                        .iter()
+                        .filter(|(name, _)| !server.env.contains_key(*name))
+                        .map(|(name, value)| AcpEnvVariable {
                             name: name.clone(),
-                            value: expand(value)?,
-                        })
-                    })
-                    .chain(
-                        shared
-                            .iter()
-                            .filter(|(name, _)| !server.env.contains_key(*name))
-                            .map(|(name, value)| {
-                                Ok(AcpEnvVariable {
-                                    name: name.clone(),
-                                    value: value.clone(),
-                                })
-                            }),
-                    )
-                    .collect::<Result<_, AgentError>>()?,
+                            value: value.clone(),
+                        }),
+                );
+            }
+            Ok(AcpMcpServer {
+                transport: None,
+                name: server.name.clone(),
+                command: Some(expand(server.command.as_deref().unwrap_or_default())?),
+                args: Some(
+                    server
+                        .args
+                        .iter()
+                        .map(|arg| expand(arg))
+                        .collect::<Result<_, _>>()?,
+                ),
+                env: Some(env),
+                url: None,
+                headers: None,
             })
         })
         .collect()

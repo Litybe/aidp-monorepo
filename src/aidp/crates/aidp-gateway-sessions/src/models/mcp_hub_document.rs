@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpHubDocument {
+    /// The lists name the hub like any server; older files had none and always ran it.
+    #[serde(default)]
+    pub hub_listed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defaults: Option<BTreeSet<String>>,
     #[serde(default)]

@@ -13,6 +13,7 @@ pub mod hosted_permission_request;
 pub mod hosted_permission_wording;
 pub mod launch_provider;
 pub mod log_session_event;
+pub mod mcp_catalog_reader;
 pub mod mcp_configuration_registry;
 pub mod mcp_hub_document;
 pub mod mcp_session_choice;

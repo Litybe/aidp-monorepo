@@ -8,7 +8,7 @@ use crate::models::constants::agent_tools::{
 };
 use crate::models::constants::hermes_home::HERMES_DIR;
 use crate::models::constants::mcp_hub::{
-    HUB_ARGS, INCOMPLETE_DEFINITION, MISSING_VARIABLE, STDIO_TYPE,
+    HUB_ARGS, HUB_SERVER, INCOMPLETE_DEFINITION, MISSING_VARIABLE, STDIO_TYPE,
 };
 use crate::models::constants::mcp_servers::{
     KEY_ARGS, KEY_COMMAND, KEY_ENV, KEY_HEADERS, KEY_TYPE, KEY_URL,
@@ -40,7 +40,7 @@ pub fn load(
     let lookup = |name: &str| variable(name).or_else(|| dotenv.get(name).cloned());
     let mut definitions = BTreeMap::new();
     let mut add = |name: &str, entry: &Value| {
-        if !is_off(entry) && !is_hub(entry) {
+        if !is_off(entry) && (name == HUB_SERVER || !is_hub(entry)) {
             definitions
                 .entry(name.to_string())
                 .or_insert_with(|| definition(name, entry, &lookup));

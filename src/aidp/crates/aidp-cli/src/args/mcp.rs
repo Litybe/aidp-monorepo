@@ -15,9 +15,9 @@ pub enum McpOp {
     },
     /// Serve every MCP server of the Hermes and Claude configs behind three tools, over MCP on stdio.
     Hub {
-        /// Daemon session whose switches and interdictions are read at every call.
+        /// Daemon session whose switches are read at every call; the daemon defaults when omitted.
         #[arg(long, value_name = "ID")]
-        session: String,
+        session: Option<String>,
         /// Daemon base URL; `AIDP_GATEWAY_URL`, then the local default, when omitted.
         #[arg(long, value_name = "URL")]
         daemon_url: Option<String>,

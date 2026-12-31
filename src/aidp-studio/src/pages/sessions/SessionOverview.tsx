@@ -93,8 +93,8 @@ export function McpSection({ provider, cwd, projectId, sessionId }: { provider: 
   const [open, setOpen] = useState<string | null>(null)
   const session = useSessionMcp(sessionId)
   const toggle = useToggleSessionMcp(sessionId)
-  // A provider with no known agent (Antigravity run directly) does not load the hub.
-  const hub = session.data?.hub && agent ? session.data : undefined
+  // Antigravity run directly takes no MCP server from AIDP.
+  const hub = session.data?.hub && agent && agent !== 'agy' ? session.data : undefined
   /* Until the switches are read, the raw list could show as active what the hub keeps off. */
   const unread = Boolean(agent) && !session.data && !isMissing(session.error)
   const servers = (tools.data?.mcpServers ?? []).flatMap((server) => {
@@ -131,6 +131,7 @@ export function McpSection({ provider, cwd, projectId, sessionId }: { provider: 
             </li>
           ))}
           {hub.servers.length === 0 ? <li className="px-3 py-1 text-xs text-ink-faint">Aucun serveur configuré</li> : null}
+          {!hub.servers.some((server) => server.name === 'hub' && server.active) ? <li className="px-3 py-1 text-[11px] text-ink-faint">Hub coupé ou non déclaré : les MCP actifs sont branchés en direct, un changement s’applique à la prochaine reprise de la session.</li> : null}
         </ul>
       ) : unread ? (
         session.isError ? null : <p className="text-xs text-ink-faint">Chargement…</p>

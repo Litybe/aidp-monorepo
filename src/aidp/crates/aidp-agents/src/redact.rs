@@ -1,9 +1,11 @@
 //! Masks the values of a provider's resolved environment in what leaves the provider crate.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use crate::models::constants::redaction::{MIN_SECRET_CHARS, REDACTED_VALUE};
 use crate::models::enums::agent_event::AgentEvent;
+use crate::McpConfiguration;
 
 /// The values of `env` long enough to be credentials, longest first.
 pub fn secret_values(env: &BTreeMap<String, String>) -> Vec<String> {
@@ -15,6 +17,35 @@ pub fn secret_values(env: &BTreeMap<String, String>) -> Vec<String> {
     values.sort_by_key(|value| std::cmp::Reverse(value.len()));
     values.dedup();
     values
+}
+
+/// The credentials the servers of `configuration` carry: headers, URL parameters and environment.
+/// An absolute path is not one, and the session names it all the time.
+pub fn mcp_secret_values(configuration: Option<&McpConfiguration>) -> Vec<String> {
+    let mut found = BTreeMap::new();
+    for server in configuration.iter().flat_map(|held| &held.servers) {
+        let headers = server.headers.values().map(|value| {
+            value
+                .split_once(' ')
+                .map_or(value.as_str(), |(_, rest)| rest)
+        });
+        let parameters = server
+            .url
+            .iter()
+            .filter_map(|url| url.split_once('?'))
+            .flat_map(|(_, query)| query.split('&'))
+            .filter_map(|parameter| parameter.split_once('='))
+            .map(|(_, value)| value);
+        let environment = server
+            .env
+            .values()
+            .map(String::as_str)
+            .filter(|value| !Path::new(value).is_absolute());
+        for value in headers.chain(parameters).chain(environment) {
+            found.insert(value.to_string(), value.to_string());
+        }
+    }
+    secret_values(&found)
 }
 
 /// `text` with every occurrence of a secret replaced.

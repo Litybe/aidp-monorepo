@@ -700,7 +700,16 @@ Les flows `-goal` (voir `templates/flows/README.md`) enchaînent worktree, branc
 
 ### MCP des sessions : le hub
 
-Les sessions Claude Code et Hermes ACP lancées par le daemon reçoivent le serveur MCP `hub` : seul `aidp-rag` est actif, l'agent active les autres avec `mcp_enable` puis les appelle avec `mcp_call(server, tool)` (un nom `mcp__<serveur>__<outil>` d'une consigne se lit ainsi). Unity reste interdit dans les lanes (worktrees). Certains serveurs sont actifs d'office : `unity-mcp` pour un flow `workspace: project`, `aseprite` et `pixellab` pour un id contenant `art`, `pixellab` pour `audio` ; la liste d'un flow ou d'un pipeline se surcharge via `/api/mcp-hub/workflows`. Routes : `docs/gateway-api.md` du binaire.
+Le hub est un serveur MCP comme les autres, à déclarer dans `mcp_servers` du `config.yaml` Hermes ou dans `mcpServers` de `~/.claude.json`, sous le nom `hub` :
+
+```yaml
+mcp_servers:
+  hub:
+    command: aidp
+    args: [mcp, hub]
+```
+
+Il s'active et se coupe avec le même interrupteur que les autres. Coupé (ou non déclaré), les sessions Claude Code et Hermes ACP lancées par le daemon reçoivent leurs MCP actifs en direct, à partir du lancement ou de la reprise suivante ; un serveur portant une interdiction, même partielle, est alors écarté. Actif, elles reçoivent le seul serveur `hub` : par défaut `hub` et `aidp-rag` sont actifs, l'agent active les autres avec `mcp_enable` puis les appelle avec `mcp_call(server, tool)` (un nom `mcp__<serveur>__<outil>` d'une consigne se lit ainsi). Unity reste interdit dans les lanes (worktrees). Certains serveurs sont actifs d'office : `unity-mcp` pour un flow `workspace: project`, `aseprite` et `pixellab` pour un id contenant `art`, `pixellab` pour `audio` ; la liste d'un flow ou d'un pipeline se surcharge via `/api/mcp-hub/workflows`. Routes : `docs/gateway-api.md` du binaire.
 
 ## 12. Créer ou modifier un template
 
