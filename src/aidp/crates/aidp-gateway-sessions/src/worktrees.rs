@@ -1069,7 +1069,35 @@ pub fn is_managed_branch_worktree(project: &Path, path: &Path, provider_dirs: &[
         .any(|dir| normalize_path(&project.join(dir).join(BRANCH_WORKTREES_DIR)) == wanted)
 }
 
-/// Remove a scratch worktree when clean and pushed, deleting its local branch.
+fn is_commits_ahead_error(error: &RemoveError) -> bool {
+    matches!(
+        error,
+        RemoveError::Dirty { detail, .. }
+            if detail == REASON_COMMITS_AHEAD || detail == REASON_UNPUSHED_COMMITS
+    )
+}
+
+/// Checks clean and pushed state, falling back to `merged_oid` only when commits are ahead.
+fn resolve_force_branch(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    path: &Path,
+    branch: Option<&str>,
+    merged_oid: &dyn Fn(&str) -> Option<String>,
+) -> Result<bool, RemoveError> {
+    match ensure_clean_and_pushed(runner, project, path, branch, None) {
+        Ok(force) => Ok(force),
+        Err(error) if is_commits_ahead_error(&error) => {
+            let Some(oid) = branch.and_then(merged_oid) else {
+                return Err(error);
+            };
+            ensure_clean_and_pushed(runner, project, path, branch, Some(&oid))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Remove a scratch worktree when clean and pushed (or squash-merged), deleting its local branch.
 /// Refuses with [`RemoveError::Dirty`] when local changes or unpushed commits exist.
 pub fn release_scratch(
     runner: &dyn ProcessRunner,
@@ -1077,11 +1105,12 @@ pub fn release_scratch(
     project: &Path,
     workspace: &Workspace,
     provider_dirs: &[String],
+    merged_oid: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Removed, RemoveError> {
     let name = workspace.name.as_deref().unwrap_or_default();
     let branch = scratch_branch_for(name);
     let force_branch =
-        ensure_clean_and_pushed(runner, project, &workspace.path, Some(&branch), None)?;
+        resolve_force_branch(runner, project, &workspace.path, Some(&branch), merged_oid)?;
     delete_worktree(
         runner,
         sleeper,
@@ -1095,7 +1124,7 @@ pub fn release_scratch(
 }
 
 /// Remove a session-created worktree under `<project>/<dir>/worktrees/` when clean and pushed.
-/// Non-managed paths are ignored; returns the deleted branch name when removed.
+/// Falls back to `merged_oid` for squash merges; non-managed paths are ignored.
 pub fn release_branch_worktree(
     runner: &dyn ProcessRunner,
     sleeper: &dyn Fn(Duration),
@@ -1103,6 +1132,7 @@ pub fn release_branch_worktree(
     path: &Path,
     branch: Option<&str>,
     provider_dirs: &[String],
+    merged_oid: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<String>, RemoveError> {
     if !is_managed_branch_worktree(project, path, provider_dirs) {
         return Ok(None);
@@ -1110,7 +1140,8 @@ pub fn release_branch_worktree(
     let resolved = branch
         .map(str::to_string)
         .or_else(|| current_branch(runner, path));
-    let force_branch = ensure_clean_and_pushed(runner, project, path, resolved.as_deref(), None)?;
+    let force_branch =
+        resolve_force_branch(runner, project, path, resolved.as_deref(), merged_oid)?;
     delete_worktree(
         runner,
         sleeper,

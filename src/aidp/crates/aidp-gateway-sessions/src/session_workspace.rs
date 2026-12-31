@@ -93,22 +93,26 @@ impl SessionManager {
         let Some(project) = self.projects.get(&record.project_id) else {
             return Ok(());
         };
+        let project_path = Path::new(&project.path);
+        let merged_oid = |branch: &str| crate::changes::merged_pr_oid(project_path, branch);
         let result = match workspace.kind {
             WorkspaceKind::Scratch => worktrees::release_scratch(
                 self.runner.as_ref(),
                 &thread::sleep,
-                Path::new(&project.path),
+                project_path,
                 workspace,
                 &self.workspace_dirs(),
+                &merged_oid,
             )
             .map(|_| ()),
             WorkspaceKind::Path => worktrees::release_branch_worktree(
                 self.runner.as_ref(),
                 &thread::sleep,
-                Path::new(&project.path),
+                project_path,
                 &workspace.path,
                 workspace.branch.as_deref(),
                 &self.workspace_dirs(),
+                &merged_oid,
             )
             .map(|_| ()),
             _ => Ok(()),

@@ -47,6 +47,10 @@ fn fixture() -> Fixture {
 
 fn no_sleep(_: Duration) {}
 
+fn no_merged(_: &str) -> Option<String> {
+    None
+}
+
 /// Pushes `file` to `branch` of the origin from another clone: the project does not know it yet.
 fn advance_origin(fx: &Fixture, branch: &str, file: &str) {
     let other = fx._root.path().join(format!("other-{branch}"));
@@ -249,7 +253,8 @@ fn it_releasing_a_dirty_scratch_is_refused_and_kept() {
         .unwrap()
         .workspace;
     std::fs::write(workspace.path.join("new.txt"), "new").unwrap();
-    let error = release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap_err();
+    let error =
+        release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[], &no_merged).unwrap_err();
     assert!(matches!(error, RemoveError::Dirty { .. }));
     assert!(workspace.path.exists());
     assert!(fx
@@ -266,7 +271,8 @@ fn it_releasing_a_clean_scratch_removes_it_directly() {
     let workspace = ensure_scratch(&fx.git, &fx.project, &fx.vault, REPO, SCRATCH)
         .unwrap()
         .workspace;
-    let removed = release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap();
+    let removed =
+        release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[], &no_merged).unwrap();
     assert!(removed.salvaged_ref.is_none());
     assert!(!workspace.path.exists());
     assert!(fx
@@ -579,6 +585,7 @@ fn it_release_branch_worktree_cleans_managed_and_refuses_dirty_or_unpushed() {
         &wt_path,
         Some(&created.branch),
         &claude_dirs(),
+        &no_merged,
     )
     .unwrap();
     assert_eq!(deleted.as_deref(), Some("feat/session-clean"));
@@ -596,6 +603,7 @@ fn it_release_branch_worktree_cleans_managed_and_refuses_dirty_or_unpushed() {
         &outside,
         None,
         &claude_dirs(),
+        &no_merged,
     )
     .unwrap();
     assert_eq!(ignored, None);
@@ -617,6 +625,7 @@ fn it_release_branch_worktree_cleans_managed_and_refuses_dirty_or_unpushed() {
         &dirty_path,
         Some(&dirty.branch),
         &claude_dirs(),
+        &no_merged,
     )
     .unwrap_err();
     assert!(matches!(error, RemoveError::Dirty { .. }));
