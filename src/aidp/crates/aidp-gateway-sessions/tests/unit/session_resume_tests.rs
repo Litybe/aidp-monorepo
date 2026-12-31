@@ -436,7 +436,7 @@ fn a_cancel_of_a_requeued_session_keeps_the_record() {
 fn a_delete_of_a_requeued_session_removes_it() {
     let world = world();
     let (second, id) = requeued(&world);
-    assert!(second.manager.delete(&id));
+    assert!(second.manager.delete(&id).unwrap());
     assert!(second.manager.get(&id).is_none());
     assert!(!second.manager.events_file(&id).exists());
     assert_eq!(second.manager.queue_depth(), 0);

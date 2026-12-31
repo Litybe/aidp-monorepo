@@ -169,6 +169,7 @@ pub(super) fn remove_error(error: crate::worktrees::RemoveError) -> ApiError {
         crate::worktrees::RemoveError::InvalidKey(_) => ApiStatus::BadRequest,
         crate::worktrees::RemoveError::Git(_) => ApiStatus::Upstream,
         crate::worktrees::RemoveError::Locked { .. }
+        | crate::worktrees::RemoveError::Dirty { .. }
         | crate::worktrees::RemoveError::Stale { .. } => ApiStatus::Conflict,
     };
     ApiError {

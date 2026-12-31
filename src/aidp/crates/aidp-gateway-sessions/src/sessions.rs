@@ -76,6 +76,7 @@ const ATTACHMENTS_FIELD: &str = "attachments";
 const MISSING_RESUME_ID_MESSAGE: &str = "resumeFrom is required when external is true";
 /// Bus event published once a ticket worktree is ready for a session.
 pub const EVENT_WORKTREE_CREATED: &str = "worktree.created";
+pub const EVENT_WORKTREE_REMOVE_FAILED: &str = "worktree.remove_failed";
 /// Environment entry naming the only branch an autonomous session may push to.
 pub const ALLOWED_PUSH_BRANCH_ENV: &str = "AIDP_ALLOWED_PUSH_BRANCH";
 /// Launch warning when a worktree was requested but no vault is configured.

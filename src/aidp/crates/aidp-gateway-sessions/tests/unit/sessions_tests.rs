@@ -2354,7 +2354,7 @@ fn cancelling_a_starting_session_without_an_agent_ends_it_cancelled() {
 #[test]
 fn a_starting_session_is_not_deleted_but_a_claimed_queued_one_is() {
     let (_workspace, manager, runner, entry) = claimed_launch("gw-claim-delete");
-    assert!(manager.delete(&entry.id));
+    assert!(manager.delete(&entry.id).unwrap());
     assert!(manager.get(&entry.id).is_none());
     let outcome = manager.launch(entry.id.clone(), request_of(&entry), Some(entry.clone()));
     assert_eq!(outcome.err().unwrap().to_string(), QUEUED_SESSION_GONE);
@@ -2362,7 +2362,7 @@ fn a_starting_session_is_not_deleted_but_a_claimed_queued_one_is() {
 
     let (_workspace, manager, _runner, entry) = claimed_launch("gw-claim-delete-starting");
     manager.transition(&entry.id, SessionEvent::Launch, |_| {});
-    assert!(!manager.delete(&entry.id));
+    assert!(!manager.delete(&entry.id).unwrap());
     assert_eq!(
         manager.get(&entry.id).unwrap().status,
         SessionStatus::Starting
@@ -2385,7 +2385,7 @@ fn a_shutdown_after_the_launch_move_fails_the_session_and_lists_nothing() {
 #[test]
 fn a_shutdown_with_a_deleted_session_requeues_nothing() {
     let (_workspace, manager, _runner, entry) = claimed_launch("gw-claim-shutdown-gone");
-    assert!(manager.delete(&entry.id));
+    assert!(manager.delete(&entry.id).unwrap());
     manager.shutting_down.store(true, Ordering::SeqCst);
     manager.replay_queued(entry);
     assert_eq!(manager.queue_depth(), 0);
@@ -2436,7 +2436,7 @@ fn a_failed_database_delete_keeps_the_queued_launch_waiting() {
         })
         .unwrap();
     assert!(manager.queue_cancel(&queued_id).is_err());
-    assert!(!manager.delete(&queued_id));
+    assert!(!manager.delete(&queued_id).unwrap());
     assert_eq!(manager.queue_depth(), 1);
     assert_eq!(queue_rows(&manager), 1);
     assert!(manager.get(&queued_id).is_some());

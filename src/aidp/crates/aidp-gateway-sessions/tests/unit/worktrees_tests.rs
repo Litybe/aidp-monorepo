@@ -300,6 +300,7 @@ fn ensure_rejects_an_unsafe_key() {
 fn remove_retries_every_attempt_then_reports_locked() {
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
+        .rule("rev-list --count", 0, "0")
         .rule("worktree remove", 1, "");
     let sleeps = Mutex::new(0);
     let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
@@ -313,6 +314,7 @@ fn remove_retries_every_attempt_then_reports_locked() {
     ));
     assert_eq!(runner.count("worktree remove"), REMOVE_ATTEMPTS as usize);
     assert_eq!(*sleeps.lock().unwrap(), REMOVE_ATTEMPTS - 1);
+    assert_eq!(runner.count("branch -d"), 0);
     assert_eq!(runner.count("branch -D"), 0);
 }
 
@@ -322,6 +324,7 @@ fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
     let gone = workspace.child("gone");
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
+        .rule("rev-list --count", 0, "0")
         .rule("worktree remove", 128, "fatal: gone is not a working tree");
     let sleeps = Mutex::new(0);
     let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
@@ -333,10 +336,12 @@ fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
 
 #[test]
 fn remove_cleans_branch_and_registration_when_clean() {
-    let runner = FakeRunner::default().rule("status --porcelain", 0, "");
+    let runner = FakeRunner::default()
+        .rule("status --porcelain", 0, "")
+        .rule("rev-list --count", 0, "0");
     let removed = remove(&runner, &no_sleep, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap();
     assert_eq!(removed.salvaged_ref, None);
-    assert_eq!(runner.count("branch -D feat/K-1"), 1);
+    assert_eq!(runner.count("branch -d feat/K-1"), 1);
     assert_eq!(runner.count("worktree prune"), 1);
 }
 

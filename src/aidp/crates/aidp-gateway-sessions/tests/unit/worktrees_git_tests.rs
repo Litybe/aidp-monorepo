@@ -6,13 +6,13 @@ use aidp_testkit::FakeGit;
 use crate::models::worktree_create_request::WorktreeCreateRequest;
 use crate::worktrees::{
     create_branch_worktree, ensure, ensure_scratch, existing_for_branch, list_branches,
-    modified_count, release_scratch, remove, WIP_REF_PREFIX,
+    modified_count, release_branch_worktree, release_scratch, remove, remove_with_merged_oid,
+    sweep_merged_branches, RemoveError, WIP_REF_PREFIX,
 };
 
 const KEY: &str = "LOC-1";
 const REPO: &str = "repo";
 const SCRATCH: &str = "idea";
-const SHA_PREFIX_LEN: usize = 12;
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -164,23 +164,20 @@ fn it_local_ignored_files_are_copied_but_tracked_ones_are_not() {
 }
 
 #[test]
-fn it_modified_worktree_is_salvaged_then_removed() {
+fn it_modified_worktree_is_refused_and_kept() {
     let fx = fixture();
     let ensured = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
     let path = ensured.workspace.path;
     std::fs::write(path.join("a.txt"), "changed").unwrap();
     std::fs::write(path.join("new.txt"), "new").unwrap();
     assert_eq!(modified_count(&fx.git, &path), 2);
-    let removed = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap();
-    let reference = removed.salvaged_ref.unwrap();
-    assert!(reference.starts_with(&format!("{WIP_REF_PREFIX}{KEY}-")));
-    assert_eq!(
-        reference.len(),
-        WIP_REF_PREFIX.len() + KEY.len() + 1 + SHA_PREFIX_LEN
-    );
-    fx.run_git(&fx.project, &["rev-parse", "--verify", &reference]);
-    assert!(!path.exists());
+    let error = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap_err();
+    assert!(matches!(error, RemoveError::Dirty { .. }));
+    assert!(path.exists());
     assert!(fx
+        .run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX])
+        .is_empty());
+    assert!(!fx
         .run_git(&fx.project, &["branch", "--list", "feat/LOC-1"])
         .is_empty());
 }
@@ -246,18 +243,19 @@ fn it_scratch_branches_from_freshly_fetched_origin_default() {
 }
 
 #[test]
-fn it_releasing_a_dirty_scratch_saves_a_wip_ref_then_removes_it() {
+fn it_releasing_a_dirty_scratch_is_refused_and_kept() {
     let fx = fixture();
     let workspace = ensure_scratch(&fx.git, &fx.project, &fx.vault, REPO, SCRATCH)
         .unwrap()
         .workspace;
     std::fs::write(workspace.path.join("new.txt"), "new").unwrap();
-    let removed = release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap();
-    let reference = removed.salvaged_ref.unwrap();
-    assert!(reference.starts_with(&format!("{WIP_REF_PREFIX}scratch-{SCRATCH}-")));
-    fx.run_git(&fx.project, &["rev-parse", "--verify", &reference]);
-    assert!(!workspace.path.exists());
+    let error = release_scratch(&fx.git, &no_sleep, &fx.project, &workspace, &[]).unwrap_err();
+    assert!(matches!(error, RemoveError::Dirty { .. }));
+    assert!(workspace.path.exists());
     assert!(fx
+        .run_git(&fx.project, &["for-each-ref", WIP_REF_PREFIX])
+        .is_empty());
+    assert!(!fx
         .run_git(&fx.project, &["branch", "--list", "scratch/idea"])
         .is_empty());
 }
@@ -502,8 +500,6 @@ fn it_missing_worktree_fetches_then_adds() {
     assert!(fetch < add);
 }
 
-const WIP_MESSAGE: &str = "wip(LOC-1): sauvegarde avant suppression";
-
 fn stale_dir_in_outer_repo(fx: &Fixture) -> PathBuf {
     let path = crate::worktrees::worktree_path(&fx.project.join("vault"), REPO, KEY);
     std::fs::create_dir_all(path.join(".claude")).unwrap();
@@ -538,7 +534,7 @@ fn it_stale_dir_with_foreign_files_is_kept_without_any_commit() {
 }
 
 #[test]
-fn it_dirty_worktree_wip_commit_lands_on_its_own_branch() {
+fn it_dirty_worktree_leaves_head_and_branch_untouched() {
     let fx = fixture();
     let path = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[])
         .unwrap()
@@ -546,14 +542,147 @@ fn it_dirty_worktree_wip_commit_lands_on_its_own_branch() {
         .path;
     std::fs::write(path.join("work.txt"), "wip").unwrap();
     let head = fx.run_git(&fx.project, &["rev-parse", "HEAD"]);
-    let removed = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap();
-    let reference = removed.salvaged_ref.unwrap();
+    let error = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap_err();
+    assert!(matches!(error, RemoveError::Dirty { .. }));
     assert_eq!(fx.run_git(&fx.project, &["rev-parse", "HEAD"]), head);
-    assert_eq!(
-        fx.run_git(&fx.project, &["log", "-1", "--format=%s", &reference]),
-        WIP_MESSAGE
-    );
+    assert!(path.join("work.txt").exists());
+}
+
+#[test]
+fn it_remove_deletes_empty_ticket_parent_folder() {
+    let fx = fixture();
+    let path = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[])
+        .unwrap()
+        .workspace
+        .path;
+    let parent = path.parent().unwrap().to_path_buf();
+    remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap();
     assert!(!path.exists());
+    assert!(!parent.exists());
+}
+
+#[test]
+fn it_release_branch_worktree_cleans_managed_and_refuses_dirty_or_unpushed() {
+    let fx = fixture();
+    let request = WorktreeCreateRequest {
+        path: fx.project.to_string_lossy().to_string(),
+        branch: "feat/session-clean".to_string(),
+        base: None,
+        pr: None,
+    };
+    let created = create_branch_worktree(&fx.git, &request, None).unwrap();
+    let wt_path = PathBuf::from(&created.path);
+    let deleted = release_branch_worktree(
+        &fx.git,
+        &no_sleep,
+        &fx.project,
+        &wt_path,
+        Some(&created.branch),
+        &claude_dirs(),
+    )
+    .unwrap();
+    assert_eq!(deleted.as_deref(), Some("feat/session-clean"));
+    assert!(!wt_path.exists());
+    assert!(fx
+        .run_git(&fx.project, &["branch", "--list", "feat/session-clean"])
+        .is_empty());
+
+    let outside = fx.project.join("other-dir");
+    std::fs::create_dir_all(&outside).unwrap();
+    let ignored = release_branch_worktree(
+        &fx.git,
+        &no_sleep,
+        &fx.project,
+        &outside,
+        None,
+        &claude_dirs(),
+    )
+    .unwrap();
+    assert_eq!(ignored, None);
+    assert!(outside.exists());
+
+    let dirty_req = WorktreeCreateRequest {
+        path: fx.project.to_string_lossy().to_string(),
+        branch: "feat/session-dirty".to_string(),
+        base: None,
+        pr: None,
+    };
+    let dirty = create_branch_worktree(&fx.git, &dirty_req, None).unwrap();
+    let dirty_path = PathBuf::from(&dirty.path);
+    std::fs::write(dirty_path.join("edit.txt"), "wip").unwrap();
+    let error = release_branch_worktree(
+        &fx.git,
+        &no_sleep,
+        &fx.project,
+        &dirty_path,
+        Some(&dirty.branch),
+        &claude_dirs(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, RemoveError::Dirty { .. }));
+    assert!(dirty_path.exists());
+}
+
+#[test]
+fn it_remove_with_merged_oid_and_branch_sweep_handle_squash_merge() {
+    let fx = fixture();
+    let path = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[])
+        .unwrap()
+        .workspace
+        .path;
+    std::fs::write(path.join("squashed.txt"), "done").unwrap();
+    fx.run_git(&path, &["add", "squashed.txt"]);
+    fx.run_git(&path, &["commit", "-m", "squash commit"]);
+    let oid = fx.run_git(&path, &["rev-parse", "HEAD"]);
+    let err = remove(&fx.git, &no_sleep, &fx.project, &path, KEY, &claude_dirs()).unwrap_err();
+    assert!(matches!(err, RemoveError::Dirty { .. }));
+    remove_with_merged_oid(
+        &fx.git,
+        &no_sleep,
+        &fx.project,
+        &path,
+        KEY,
+        Some(&oid),
+        &claude_dirs(),
+    )
+    .unwrap();
+    assert!(!path.exists());
+    assert!(fx
+        .run_git(&fx.project, &["branch", "--list", "feat/LOC-1"])
+        .is_empty());
+
+    fx.run_git(&fx.project, &["branch", "feat/merged-pr"]);
+    fx.run_git(&fx.project, &["checkout", "-b", "feat/squashed-pr"]);
+    std::fs::write(fx.project.join("s2.txt"), "s2").unwrap();
+    fx.run_git(&fx.project, &["add", "s2.txt"]);
+    fx.run_git(&fx.project, &["commit", "-m", "s2"]);
+    let squashed_oid = fx.run_git(&fx.project, &["rev-parse", "HEAD"]);
+    fx.run_git(&fx.project, &["checkout", "-b", "feat/unmerged"]);
+    std::fs::write(fx.project.join("u.txt"), "u").unwrap();
+    fx.run_git(&fx.project, &["add", "u.txt"]);
+    fx.run_git(&fx.project, &["commit", "-m", "u"]);
+    fx.run_git(&fx.project, &["checkout", "master"]);
+
+    let deleted = sweep_merged_branches(
+        &fx.git,
+        &fx.project,
+        &[("feat/squashed-pr".to_string(), squashed_oid)],
+    );
+    assert!(
+        deleted.contains(&"feat/merged-pr".to_string()),
+        "{deleted:?}"
+    );
+    assert!(
+        deleted.contains(&"feat/squashed-pr".to_string()),
+        "{deleted:?}"
+    );
+    assert!(
+        !deleted.contains(&"feat/unmerged".to_string()),
+        "{deleted:?}"
+    );
+    assert!(!fx
+        .run_git(&fx.project, &["branch", "--list", "feat/unmerged"])
+        .is_empty());
 }
 
 #[test]

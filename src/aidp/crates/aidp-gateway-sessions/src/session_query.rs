@@ -38,7 +38,7 @@ impl SessionManager {
             r.clone()
         })?;
         if was_archived == Some(false) && rec.archived && self.scratch_is_unused(&rec) {
-            self.release_scratch_workspace(&rec);
+            let _ = self.release_session_workspace(&rec);
         }
         self.bus.emit(EVENT_UPDATED, Self::summary(&rec));
         Some(rec)

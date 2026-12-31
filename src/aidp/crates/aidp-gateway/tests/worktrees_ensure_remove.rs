@@ -259,23 +259,22 @@ fn ensure_of_an_unknown_ticket_is_not_found() {
     assert_eq!(response.status(), STATUS_NOT_FOUND);
 }
 
-/// Remove commits unsaved work to a WIP ref, then deletes the worktree.
+/// Remove refuses a dirty worktree with 409 and keeps it without creating a WIP ref.
 #[test]
-fn remove_saves_work_in_progress_then_deletes() {
+fn remove_refuses_dirty_worktree_and_keeps_it() {
     let fixture = Fixture::start(None);
     let path = PathBuf::from(fixture.ensure(FIRST_KEY).path.unwrap());
     fs::write(path.join(DIRTY_FILE), DIRTY_CONTENT).unwrap();
 
-    let response = fixture.remove(FIRST_KEY);
+    let response = fixture.post(REMOVE_SEGMENT, FIRST_KEY);
 
-    assert!(response.removed);
-    let reference = response.salvaged_ref.expect("salvaged ref");
-    assert!(reference.starts_with(WIP_REF_PREFIX));
-    assert!(!path.exists());
-    fixture
+    assert_eq!(response.status(), 409);
+    assert!(path.exists());
+    assert!(fixture
         .git
-        .run(&fixture.project, &["show-ref", "--verify", &reference])
-        .unwrap();
+        .run(&fixture.project, &["for-each-ref", WIP_REF_PREFIX])
+        .unwrap()
+        .is_empty());
 }
 
 /// Removing a ticket with no worktree reports nothing removed.
