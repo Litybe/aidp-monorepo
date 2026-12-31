@@ -54,6 +54,8 @@ ROUTES = [r.split(":", 1) for r in os.environ.get(
     "AIDP_LEARN_ROUTES",
     "freellm:auto:smart,nous:upstage/solar-mini-4-5:free,anthropic:claude-sonnet-5-6").split(",") if ":" in r]
 REASONING = os.environ.get("AIDP_LEARN_REASONING", "medium")
+# `no_mcp` : sans lui, une liste de toolsets reçoit en plus tous les serveurs MCP de config.yaml.
+TOOLSETS = "terminal,file,skills,code_execution,no_mcp"
 MAX_TURNS = os.environ.get("AIDP_LEARN_MAX_TURNS", "40")
 RUN_BUDGET = os.environ.get("AIDP_LEARN_RUN_BUDGET", "1200")  # secondes
 SKIP_STATUSES = {"aborted", "cancelled"}
@@ -208,6 +210,7 @@ def main() -> int:
             started = time.time()
             cmd = [
                 hermes, "chat", "--oneshot", "--query-file", "-", "--yolo", "--source", "tool",
+                "--toolsets", TOOLSETS,
                 "--max-turns", MAX_TURNS, "--run-budget", RUN_BUDGET, "--reasoning", REASONING,
                 "--provider", provider, "-m", model, f"--profile={PROFILE}",
             ]

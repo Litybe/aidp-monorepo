@@ -27,6 +27,7 @@ use serde_json::Value;
 use crate::hermes_acp_events::{
     model_of, resolve_model, review_events, strip_provider, turn_ended,
 };
+use crate::hermes_config::{mcp_variables, read_config};
 use crate::models::acp_env_variable::AcpEnvVariable;
 use crate::models::acp_mcp_server::AcpMcpServer;
 use crate::models::constants::hermes_acp::{
@@ -60,6 +61,9 @@ fn hub_servers(spec: &AgentSpec) -> Result<Vec<AcpMcpServer>, AgentError> {
     let Some(configuration) = &spec.mcp_hub else {
         return Ok(Vec::new());
     };
+    let shared = mcp_variables(&read_config().unwrap_or_default(), &|name| {
+        std::env::var(name).ok().filter(|value| !value.is_empty())
+    });
     configuration
         .servers
         .iter()
@@ -82,6 +86,17 @@ fn hub_servers(spec: &AgentSpec) -> Result<Vec<AcpMcpServer>, AgentError> {
                             value: expand(value)?,
                         })
                     })
+                    .chain(
+                        shared
+                            .iter()
+                            .filter(|(name, _)| !server.env.contains_key(*name))
+                            .map(|(name, value)| {
+                                Ok(AcpEnvVariable {
+                                    name: name.clone(),
+                                    value: value.clone(),
+                                })
+                            }),
+                    )
                     .collect::<Result<_, AgentError>>()?,
             })
         })

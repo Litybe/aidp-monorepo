@@ -85,6 +85,8 @@ class FlowLearnTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         providers = [c.args[0][c.args[0].index("--provider") + 1] for c in run.call_args_list]
         self.assertEqual(providers, ["freellm", "nous", "anthropic"])
+        toolsets = run.call_args.args[0][run.call_args.args[0].index("--toolsets") + 1]
+        self.assertIn("no_mcp", toolsets.split(","))
         ledger = (m.REPORT_DIR / "_ledger.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.loads(l)["ok"] for l in ledger], [False, False, True])
 

@@ -1,8 +1,9 @@
 //! Reads the model catalog and the subagent model map from the Hermes `config.yaml`.
 //!
-//! Only provider names, model ids and reasoning efforts are extracted. The file also holds API
-//! keys: no key, token or secret field is ever read, logged or returned.
+//! Only provider names, model ids, reasoning efforts and the names of the variables of `mcp_servers`
+//! are extracted. The file also holds API keys: none is ever read, logged or returned.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_yaml::Value;
@@ -147,6 +148,50 @@ pub fn parse_default_map_option(yaml: &str) -> Option<String> {
         .and_then(text)
 }
 
+fn collect_variables(
+    value: &Value,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    found: &mut BTreeMap<String, String>,
+) {
+    match value {
+        Value::String(text) => {
+            for part in text.split("${").skip(1) {
+                let Some((reference, _)) = part.split_once('}') else {
+                    continue;
+                };
+                let name = reference
+                    .split_once(":-")
+                    .map_or(reference, |(name, _)| name);
+                if let Some(value) = lookup(name) {
+                    found.insert(name.to_string(), value);
+                }
+            }
+        }
+        Value::Sequence(list) => list
+            .iter()
+            .for_each(|item| collect_variables(item, lookup, found)),
+        Value::Mapping(map) => map
+            .values()
+            .for_each(|item| collect_variables(item, lookup, found)),
+        _ => {}
+    }
+}
+
+/// The variables `mcp_servers` names as `${NAME}`, with their value when `lookup` has one.
+/// Hermes starts a stdio server without them, so the hub must be given them.
+pub fn mcp_variables(
+    yaml: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    if let Ok(root) = serde_yaml::from_str::<Value>(yaml) {
+        if let Some(servers) = root.get("mcp_servers") {
+            collect_variables(servers, lookup, &mut found);
+        }
+    }
+    found
+}
+
 /// Most bytes of a subagent transcript returned.
 pub const MAX_TRANSCRIPT_BYTES: u64 = 512 * 1024;
 
@@ -216,6 +261,18 @@ mod tests {
             .as_deref(),
             Some("lecture")
         );
+    }
+
+    #[test]
+    fn mcp_variables_are_the_known_ones_of_the_servers() {
+        let yaml = "model:\n  api_key: ${OTHER}\nmcp_servers:\n  art:\n    headers:\n      Authorization: Bearer ${KEY}\n  local:\n    args: ['${ROOT:-.}', '${UNSET}', '${broken']\n";
+        let lookup = |name: &str| (name != "UNSET").then(|| format!("value of {name}"));
+
+        let found = mcp_variables(yaml, &lookup);
+
+        let expected = ["KEY", "ROOT"].map(|name| (name.to_string(), format!("value of {name}")));
+        assert_eq!(found, BTreeMap::from(expected));
+        assert!(mcp_variables(": [", &lookup).is_empty());
     }
 
     #[test]
