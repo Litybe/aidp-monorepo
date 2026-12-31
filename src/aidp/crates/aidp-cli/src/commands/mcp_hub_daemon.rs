@@ -1,30 +1,39 @@
-//! The hub's session on the daemon: `GET` and `POST /api/sessions/:id/mcp`.
+//! The hub's switches on the daemon: those of its session, else the defaults plus its own.
 
 use aidp_gateway::mcp_hub_session::McpHubSession;
+use aidp_gateway::models::constants::mcp_hub::HUB_SERVER;
 use aidp_gateway::models::mcp_hub_enable_input::McpHubEnableInput;
 use aidp_gateway::models::mcp_hub_grants::McpHubGrants;
 use aidp_gateway::models::mcp_hub_view::McpHubView;
 use aidp_integrations::github_issues::encode_segment;
 use aidp_memory::models::constants::remote::BEARER_PREFIX;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use crate::models::constants::mcp_hub::{
-    DAEMON_ERROR_CHARS, DAEMON_TIMEOUT, DAEMON_UNAVAILABLE, HEADER_AUTHORIZATION, SESSIONS_PATH,
-    SESSION_MCP_PATH,
+    DAEMON_ERROR_CHARS, DAEMON_TIMEOUT, DAEMON_UNAVAILABLE, DEFAULTS_PATH, HEADER_AUTHORIZATION,
+    SESSIONS_PATH, SESSION_MCP_PATH,
 };
 
 pub struct DaemonHubSession {
     pub base_url: String,
     pub token: Option<String>,
-    pub session: String,
+    /// `None` outside AIDP.
+    pub session: Option<String>,
+    /// What `mcp_enable` switched on without a session; the daemon defaults stay untouched.
+    pub enabled: RefCell<BTreeSet<String>>,
 }
 
 impl DaemonHubSession {
     fn url(&self) -> String {
-        format!(
-            "{}{SESSIONS_PATH}/{}{SESSION_MCP_PATH}",
-            self.base_url,
-            encode_segment(&self.session)
-        )
+        match &self.session {
+            Some(session) => format!(
+                "{}{SESSIONS_PATH}/{}{SESSION_MCP_PATH}",
+                self.base_url,
+                encode_segment(session)
+            ),
+            None => format!("{}{DEFAULTS_PATH}", self.base_url),
+        }
     }
 
     fn request(&self, method: &str) -> ureq::Request {
@@ -36,6 +45,27 @@ impl DaemonHubSession {
         match &self.token {
             Some(token) => request.set(HEADER_AUTHORIZATION, &format!("{BEARER_PREFIX}{token}")),
             None => request,
+        }
+    }
+}
+
+impl DaemonHubSession {
+    fn granted(&self, view: McpHubView) -> McpHubGrants {
+        let hub_disabled = view
+            .servers
+            .iter()
+            .any(|server| server.name == HUB_SERVER && !server.active);
+        let mut active = self.enabled.borrow().clone();
+        active.extend(
+            view.servers
+                .into_iter()
+                .filter(|server| server.active)
+                .map(|server| server.name),
+        );
+        McpHubGrants {
+            active,
+            denied_tools: view.denied_tools,
+            hub_disabled,
         }
     }
 }
@@ -58,18 +88,14 @@ impl McpHubSession for DaemonHubSession {
         let response = self.request("GET").call().map_err(failure)?;
         let view: McpHubView = serde_json::from_reader(response.into_reader())
             .map_err(|error| format!("{DAEMON_UNAVAILABLE}: {error}"))?;
-        Ok(McpHubGrants {
-            active: view
-                .servers
-                .into_iter()
-                .filter(|server| server.active)
-                .map(|server| server.name)
-                .collect(),
-            denied_tools: view.denied_tools,
-        })
+        Ok(self.granted(view))
     }
 
     fn enable(&self, server: &str) -> Result<(), String> {
+        if self.session.is_none() {
+            self.enabled.borrow_mut().insert(server.to_string());
+            return Ok(());
+        }
         let body = serde_json::to_string(&McpHubEnableInput {
             server: server.to_string(),
         })

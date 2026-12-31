@@ -990,7 +990,10 @@ impl AgentProvider for ClaudeCodeProvider {
         let mut args = self.args.clone();
         args.extend(claude_session_args(&spec)?);
         let provider_env = self.provider_env()?;
-        let secrets = aidp_agents::redact::secret_values(&provider_env);
+        let mut secrets = aidp_agents::redact::secret_values(&provider_env);
+        secrets.extend(aidp_agents::redact::mcp_secret_values(
+            spec.mcp_hub.as_deref(),
+        ));
         let mut environment = spec.env.clone();
         environment.retain(|name, _| !crate::claude_credentials::is_reserved(name));
         environment.extend(provider_env.clone());
@@ -1023,7 +1026,11 @@ impl AgentProvider for ClaudeCodeProvider {
                 AgentError::Io(error)
             }
         })?;
-        crate::mcp_provider::drain_stderr(child.as_mut(), spec.mcp_configuration.is_some());
+        crate::mcp_provider::drain_stderr(
+            child.as_mut(),
+            spec.mcp_configuration.is_some(),
+            secrets.clone(),
+        );
         let stdout = child
             .take_stdout()
             .ok_or_else(|| AgentError::Spawn(NO_STDOUT_MESSAGE.to_string()))?;

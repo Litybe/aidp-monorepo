@@ -1,15 +1,51 @@
 use super::*;
+use aidp_agents::McpTransport;
+use aidp_gateway::models::mcp_catalog_server::McpCatalogServer;
 
 const BASE_URL: &str = "http://daemon.test";
 const HOSTILE_SESSION: &str = "a/b?c#d";
 const REFUSAL_STATUS: u16 = 409;
+const SERVER: &str = "web";
+
+fn view(hub_active: bool) -> McpHubView {
+    let server = McpCatalogServer {
+        name: HUB_SERVER.to_string(),
+        transport: McpTransport::Stdio,
+        active: hub_active,
+        denied: false,
+    };
+    McpHubView {
+        servers: vec![server],
+        denied_tools: Default::default(),
+        hub: false,
+    }
+}
+
+#[test]
+fn without_a_session_the_hub_reads_the_defaults_and_keeps_its_own_switches() {
+    let session = DaemonHubSession {
+        base_url: BASE_URL.to_string(),
+        token: None,
+        session: None,
+        enabled: Default::default(),
+    };
+
+    session.enable(SERVER).expect("kept in memory");
+    let grants = session.granted(view(true));
+
+    assert_eq!(session.url(), format!("{BASE_URL}{DEFAULTS_PATH}"));
+    assert!(grants.active.contains(SERVER));
+    assert!(!grants.hub_disabled);
+    assert!(session.granted(view(false)).hub_disabled);
+}
 
 #[test]
 fn the_session_id_stays_one_url_segment() {
     let session = DaemonHubSession {
         base_url: BASE_URL.to_string(),
         token: None,
-        session: HOSTILE_SESSION.to_string(),
+        session: Some(HOSTILE_SESSION.to_string()),
+        enabled: Default::default(),
     };
 
     assert_eq!(

@@ -10,4 +10,6 @@ pub struct RuntimeEnvironment {
     pub ui_dir: Option<PathBuf>,
     /// How the embedding model is found and loaded; `None` reads the model folder of the gateway directory.
     pub model_loader: Option<std::sync::Arc<dyn crate::model_service::ModelLoader>>,
+    /// The MCP servers launches read; `None` gives every session the hub.
+    pub mcp_catalog: Option<aidp_gateway_sessions::models::mcp_catalog_reader::McpCatalogReader>,
 }

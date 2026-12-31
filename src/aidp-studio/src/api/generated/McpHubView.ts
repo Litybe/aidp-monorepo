@@ -10,6 +10,6 @@ export type McpHubView = { servers: Array<McpCatalogServer>,
  */
 deniedTools: { [key in string]: Array<string> }, 
 /**
- * The session was launched with the hub; false for the defaults.
+ * AIDP picks the MCP servers of the session, through the hub or direct; false for the defaults.
  */
 hub: boolean, };

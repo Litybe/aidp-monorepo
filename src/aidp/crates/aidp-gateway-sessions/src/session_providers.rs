@@ -12,6 +12,15 @@ impl SessionManager {
         self
     }
 
+    /// Gives launches the servers they can plug in without the hub; the first reader stays.
+    pub fn with_mcp_catalog(
+        self: Arc<Self>,
+        reader: crate::models::mcp_catalog_reader::McpCatalogReader,
+    ) -> Arc<Self> {
+        let _ = self.mcp_catalog.set(reader);
+        self
+    }
+
     /// Ephemeral MCP definitions shared by every launch path of this runtime.
     pub fn mcp_hub(&self) -> &crate::mcp_hub_store::McpHubStore {
         &self.mcp_hub

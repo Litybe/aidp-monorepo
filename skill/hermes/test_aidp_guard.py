@@ -101,6 +101,12 @@ class GuardTests(GuardCase):
         wrapped = {"calls": [{"name": "mcp__hub__mcp_call", "arguments": draw}]}
         self.assertBlocked("aidp-art", "tool_call", wrapped, AIDP_STAGE="brief")
 
+    def test_direct_editor_tools_are_guarded(self):
+        for name in ("mcp__unity-mcp__manage_scene", "mcp__editor_unity_mcp_1a2b3c4d__manage_scene",
+                     "mcp__editor_aseprite_1a2b3c4d__pixels_write"):
+            self.assertBlocked("aidp-ro", name, {})
+        self.assertAllowed("aidp-ro", "mcp__editor_aseprite_1a2b3c4d__sprite_inspect", {})
+
     def test_unreadable_hub_call_is_refused_in_read_only(self):
         for call in (
             {"server": "aseprite", "tool": "draw.all"},

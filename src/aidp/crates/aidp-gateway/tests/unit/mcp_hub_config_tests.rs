@@ -1,6 +1,6 @@
 use super::*;
 
-const HERMES_CONFIG: &str = "mcp_servers:\n  web:\n    url: https://example.test/mcp\n    headers:\n      Authorization: Bearer ${WEB_KEY}\n  off:\n    command: node\n    enabled: false\n  self:\n    command: aidp\n    args: [mcp, hub]\n  broken:\n    command: ${NOPE}\n";
+const HERMES_CONFIG: &str = "mcp_servers:\n  web:\n    url: https://example.test/mcp\n    headers:\n      Authorization: Bearer ${WEB_KEY}\n  off:\n    command: node\n    enabled: false\n  self:\n    command: aidp\n    args: [mcp, hub]\n  hub:\n    command: aidp\n    args: [mcp, hub]\n  broken:\n    command: ${NOPE}\n";
 const HERMES_ENV: &str = "WEB_KEY=\"k1\"\n";
 const CLAUDE_CONFIG: &str = r#"{"mcpServers":{"web":{"command":"other"},"local":{"type":"stdio","command":"node","args":["${DIR:-srv}/a.js"]}}}"#;
 
@@ -20,7 +20,10 @@ fn definitions_merge_hermes_first_and_expand_variables() {
         &|_| None,
     );
 
-    assert_eq!(found.keys().collect::<Vec<_>>(), ["broken", "local", "web"]);
+    assert_eq!(
+        found.keys().collect::<Vec<_>>(),
+        ["broken", HUB_SERVER, "local", "web"]
+    );
     assert_eq!(found["web"].config.transport, McpTransport::Http);
     assert_eq!(found["web"].config.headers["Authorization"], "Bearer k1");
     assert_eq!(found["local"].config.args, ["srv/a.js"]);

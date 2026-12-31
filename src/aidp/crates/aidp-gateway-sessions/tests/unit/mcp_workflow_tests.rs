@@ -78,6 +78,6 @@ fn a_launch_adds_the_workflow_servers_to_the_defaults() {
 
     assert_eq!(
         store.session(SESSION).enabled,
-        Some(owned([DEFAULT_ACTIVE_SERVER, DECLARED]))
+        Some(owned([SERVER_NAME, DEFAULT_ACTIVE_SERVER, DECLARED]))
     );
 }

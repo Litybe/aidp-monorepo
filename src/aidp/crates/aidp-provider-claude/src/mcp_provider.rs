@@ -151,6 +151,7 @@ fn redact_protocol_value(configuration: Option<&McpConfiguration>, value: &mut s
 pub(crate) fn drain_stderr(
     child: &mut dyn aidp_core::process_runner::SpawnedChild,
     confidential: bool,
+    secrets: Vec<String>,
 ) {
     if let Some(mut stderr) = child.take_stderr() {
         std::thread::spawn(move || {
@@ -160,6 +161,7 @@ pub(crate) fn drain_stderr(
                 use std::io::{BufRead, BufReader};
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                     if !line.trim().is_empty() {
+                        let line = aidp_agents::redact::redact_text(&secrets, &line);
                         tracing::info!(line = %line, "{PROVIDER_STDERR}");
                     }
                 }

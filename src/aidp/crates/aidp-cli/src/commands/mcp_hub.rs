@@ -15,6 +15,7 @@ use crate::models::tool_call_params::ToolCallParams;
 use aidp_core::process_runner::OsProcessRunner;
 use aidp_gateway::mcp_hub::McpHub;
 use aidp_gateway::mcp_upstream::SystemConnector;
+use aidp_gateway::models::constants::mcp_hub::HUB_SERVER;
 use aidp_memory::models::constants::remote::ENV_UI_TOKEN;
 use serde::Serialize;
 use serde_json::Value;
@@ -89,7 +90,7 @@ fn tools_list_result() -> Value {
 
 /// Runs `aidp mcp hub` until stdin closes; the daemon decides what the session may use.
 pub fn run(
-    session: String,
+    session: Option<String>,
     daemon_url: Option<String>,
     cwd: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
@@ -97,11 +98,13 @@ pub fn run(
         Some(cwd) => cwd,
         None => std::env::current_dir()?,
     };
-    let definitions = aidp_gateway::mcp_hub_catalog::definitions(Some(&cwd));
+    let mut definitions = aidp_gateway::mcp_hub_catalog::definitions(Some(&cwd));
+    definitions.remove(HUB_SERVER);
     let grants = DaemonHubSession {
         base_url: daemon_base_url(daemon_url),
         token: non_empty_env(ENV_UI_TOKEN),
         session,
+        enabled: Default::default(),
     };
     let connector = SystemConnector {
         runner: &OsProcessRunner,
