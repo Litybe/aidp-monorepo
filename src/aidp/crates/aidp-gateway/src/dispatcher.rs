@@ -933,8 +933,6 @@ impl Dispatcher {
             let shutdown_tick = shutdown.clone();
             thread::spawn(move || {
                 let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_TIMER);
-                crate::threads::guarded(crate::threads::DISPATCHER_TIMER, || me.sweep_worktrees());
-                let mut last_sweep = std::time::Instant::now();
                 loop {
                     if shutdown_tick.is_set() {
                         break;
@@ -943,15 +941,24 @@ impl Dispatcher {
                     if !shutdown_tick.sleep(StdDuration::from_secs(secs)) {
                         break;
                     }
-                    if last_sweep.elapsed() >= StdDuration::from_secs(SWEEP_INTERVAL_SECS) {
-                        crate::threads::guarded(crate::threads::DISPATCHER_TIMER, || {
-                            me.sweep_worktrees()
-                        });
-                        last_sweep = std::time::Instant::now();
-                    }
                     crate::threads::guarded(crate::threads::DISPATCHER_TIMER, || {
                         me.tick(TICK_REASON_TIMER)
                     });
+                }
+            });
+        }
+        {
+            let me = self.clone();
+            let shutdown_sweep = shutdown.clone();
+            thread::spawn(move || {
+                let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_SWEEP);
+                loop {
+                    crate::threads::guarded(crate::threads::DISPATCHER_SWEEP, || {
+                        me.sweep_worktrees()
+                    });
+                    if !shutdown_sweep.sleep(StdDuration::from_secs(SWEEP_INTERVAL_SECS)) {
+                        break;
+                    }
                 }
             });
         }
