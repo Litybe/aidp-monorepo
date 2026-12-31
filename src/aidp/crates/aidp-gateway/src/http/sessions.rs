@@ -814,13 +814,11 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Reply::Json(STATUS_OK, serde_json::to_value(git)?)
             }
         },
-        (Method::Delete, ["sessions", id]) => {
-            if app.sessions.delete(id) {
-                ok()
-            } else {
-                err(STATUS_NOT_FOUND, SESSION_NOT_FOUND)
-            }
-        }
+        (Method::Delete, ["sessions", id]) => match app.sessions.delete(id) {
+            Ok(true) => ok(),
+            Ok(false) => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
+            Err(message) => err(STATUS_CONFLICT, message),
+        },
         (Method::Get, ["sessions", id, "run"]) => match app.sessions.get(id) {
             None => err(STATUS_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => match crate::runs::for_session_with_run_id(

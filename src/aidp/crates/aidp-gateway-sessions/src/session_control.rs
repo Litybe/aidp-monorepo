@@ -414,14 +414,14 @@ impl SessionManager {
         }
     }
 
-    pub fn delete(&self, id: &str) -> bool {
+    pub fn delete(&self, id: &str) -> Result<bool, String> {
         if !self.is_running(id) {
             match self.queue_discard(id) {
-                Ok(Some(_)) => return true,
+                Ok(Some(_)) => return Ok(true),
                 Ok(None) => {}
                 Err(error) => {
                     warn!(target: SESSIONS_LOG_TARGET, session = %id, "cannot delete queued session: {error:#}");
-                    return false;
+                    return Ok(false);
                 }
             }
             let unlaunched = {
@@ -431,23 +431,32 @@ impl SessionManager {
                     .map(|record| record.status)
             };
             match unlaunched {
-                Some(SessionStatus::Starting) => return false,
-                Some(SessionStatus::Queued) => return self.cancel_unlaunched(id, false).is_ok(),
+                Some(SessionStatus::Starting) => return Ok(false),
+                Some(SessionStatus::Queued) => {
+                    return Ok(self.cancel_unlaunched(id, false).is_ok())
+                }
                 _ => {}
             }
         }
+        let record = self.snapshot(id);
         if self.is_running(id) {
             let _ = self.cancel(id);
+        }
+        if let Some(record) = record {
+            let key = workspace_key_of(&record);
+            if !crate::session_db::workspace_in_use(&self.database, &key, &record.id) {
+                self.release_session_workspace(&record)?;
+            }
         }
         let cached = lock(&self.index).remove(id).is_some();
         let stored = crate::session_db::delete(&self.database, id).unwrap_or(false);
         if !cached && !stored {
-            return false;
+            return Ok(false);
         }
         self.close_events(id);
         let _ = std::fs::remove_file(self.events_file(id));
         self.remove_attachments(id);
-        true
+        Ok(true)
     }
 
     /// Drop every `orphaned` session and return the purged ids.

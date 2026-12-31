@@ -789,16 +789,19 @@ A ticket that already owns its worktree is never held back by the cap. A manual 
 
 ### Worktree lifecycle
 
-- **PR merged** (probe or `pr.merged`): unsaved work is committed with `--no-verify` as
-  `wip(<KEY>): sauvegarde avant suppression` and pinned under `refs/aidp-wip/<KEY>-<sha12>` in the
-  main repository, nothing is pushed. Then the worktree and `feat/<KEY>` are removed.
-- **Ticket cancelled**: same save, then removal.
-- **`blocked: pr-closed`**: the worktree stays, since the PR can be reopened.
-- **Removal failure** (a Windows lock from an IDE, say): 3 attempts, then `worktree.remove_failed`
-  and a line in `GET /api/diagnostics`. The next sweep retries.
-- **Sweep**: at daemon start and on `POST /api/health/cleanup`, each `.worktree` whose ticket is
-  `done`, `cancelled` or unknown is saved then removed. `aidp gateway worktrees list|prune` shows
-  and runs the same sweep.
+- **PR merged / ticket done / ticket cancelled / `blocked: pr-closed`**: when the worktree has no
+  uncommitted changes and no unpushed (or unmerged) commits, the worktree, its empty parent `<KEY>/`
+  folder and its local branch are deleted (exact `headRefOid` match handles squash merges).
+  Otherwise removal is refused with `RemoveError::Dirty`, leaving the worktree in place.
+- **Manual sessions** (`Scratch` and managed `.aidp/worktrees/*` / `<provider>/worktrees/*`):
+  archiving or deleting an unused session removes its worktree and local branch when clean and
+  pushed, or refuses and emits `worktree.remove_failed` (`409 Conflict` on `DELETE /sessions/:id`).
+- **Removal failure** (a Windows lock, dirty tree, unpushed commits): reported via
+  `worktree.remove_failed` and a line in `GET /api/diagnostics`. The next sweep retries.
+- **Sweep**: at daemon start, every 30 minutes, and on `POST /api/health/cleanup` /
+  `POST /api/worktrees/prune`, removable ticket worktrees are cleaned, `git worktree prune` runs on
+  every project, and local branches whose PR merged (exact SHA) or whose upstream is gone/merged
+  are deleted. `aidp gateway worktrees list|prune` shows and runs the same sweep.
 
 ## Budget
 

@@ -337,7 +337,7 @@ fn a_launch_sends_its_images_and_saves_its_files() {
         "{events:?}"
     );
     rig.manager.cancel(&id).unwrap();
-    rig.wait_for("the deletion", |rig| rig.manager.delete(&id));
+    rig.wait_for("the deletion", |rig| rig.manager.delete(&id).unwrap());
     assert!(!saved.exists());
 }
 

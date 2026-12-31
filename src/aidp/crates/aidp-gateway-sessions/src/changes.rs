@@ -246,7 +246,9 @@ pub fn changed_count(cwd: &Path) -> usize {
 }
 
 /// The `--json` field list shared by `pr()` and `pr_for_branch()`.
-const PR_JSON_FIELDS: &str = "number,title,state,url,isDraft,statusCheckRollup";
+const PR_JSON_FIELDS: &str = "number,title,state,url,isDraft,headRefOid,statusCheckRollup";
+const MERGED_PRS_LIMIT: &str = "100";
+const MERGED_PRS_FIELDS: &str = "headRefName,headRefOid";
 
 /// PURE: the `gh pr view [<branch>] --json <fields>` argument vector.
 /// Extracted out of `pr_view` so the branch-selection logic (checked-out PR
@@ -296,6 +298,55 @@ pub fn pr(cwd: &Path) -> Option<Value> {
 /// the periodic merge probe.
 pub fn pr_for_branch(cwd: &Path, branch: &str) -> Option<Value> {
     pr_view(cwd, Some(branch))
+}
+
+/// Head OID of `branch`'s PR when GitHub reports it as `MERGED`.
+pub fn merged_pr_oid(cwd: &Path, branch: &str) -> Option<String> {
+    let view = pr_for_branch(cwd, branch)?;
+    (view.get("state").and_then(Value::as_str) == Some("MERGED"))
+        .then(|| {
+            view.get("headRefOid")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .flatten()
+}
+
+/// Merged PR head `(branch, oid)` pairs from GitHub; returns empty when `gh` is unavailable.
+pub fn merged_prs(cwd: &Path) -> Vec<(String, String)> {
+    let reply = match ToolClient::gh(&*aidp_core::host_runner::current())
+        .within(cwd)
+        .bytes(&[
+            "pr",
+            "list",
+            "--state",
+            "merged",
+            "--limit",
+            MERGED_PRS_LIMIT,
+            "--json",
+            MERGED_PRS_FIELDS,
+        ]) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(cwd = %cwd.display(), %error, "cannot list merged PRs");
+            return Vec::new();
+        }
+    };
+    let rows = match serde_json::from_slice::<Vec<Value>>(&reply) {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(cwd = %cwd.display(), %error, "cannot parse merged PRs response");
+            return Vec::new();
+        }
+    };
+    rows.into_iter()
+        .filter_map(|row| {
+            Some((
+                row.get("headRefName")?.as_str()?.to_string(),
+                row.get("headRefOid")?.as_str()?.to_string(),
+            ))
+        })
+        .collect()
 }
 
 /// Assemble the `GET /sessions/:id/changes` JSON body (the non-`?file=`

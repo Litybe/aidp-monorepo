@@ -51,6 +51,9 @@ const WORKTREE_ARG: &str = "worktree";
 const REMOVE_ARG: &str = "remove";
 const ADD_ARG: &str = "add";
 const SHOW_REF_ARG: &str = "show-ref";
+const ORIGIN_MAIN_REF: &str = "refs/remotes/origin/main";
+const REV_LIST_ARG: &str = "rev-list";
+const ZERO_COMMITS: &str = "0";
 const EVENT_TYPE_KEY: &str = "type";
 const EVENT_DATA_KEY: &str = "data";
 const HUNK: &str = "@@ -1,2 +1,2 @@
@@ -204,9 +207,12 @@ impl ProcessRunner for RecordingRunner {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
         assert_eq!(spec.program, GIT_PROGRAM);
         self.calls.lock().unwrap().push(spec.args.clone());
-        let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG);
+        let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG)
+            && !spec.args.iter().any(|arg| arg == ORIGIN_MAIN_REF);
         let stdout = if spec.args.iter().any(|arg| arg == "--show-toplevel") {
             spec.args[1].clone().into_bytes()
+        } else if spec.args.iter().any(|arg| arg == REV_LIST_ARG) {
+            ZERO_COMMITS.as_bytes().to_vec()
         } else {
             Vec::new()
         };

@@ -84,27 +84,50 @@ impl SessionManager {
         !crate::session_db::workspace_in_use(&self.database, &key, &record.id)
     }
 
-    /// Removes the scratch worktree of an archived session, keeping unsaved work on a ref.
-    pub(super) fn release_scratch_workspace(&self, record: &SessionRecord) {
-        let Some(workspace) = record
-            .workspace
-            .as_ref()
-            .filter(|workspace| workspace.kind == WorkspaceKind::Scratch)
-        else {
-            return;
+    /// Removes the session worktree (scratch or managed `.aidp/worktrees/*`) when clean and pushed.
+    /// Refuses and publishes `worktree.remove_failed` when local changes or unpushed commits exist.
+    pub(super) fn release_session_workspace(&self, record: &SessionRecord) -> Result<(), String> {
+        let Some(workspace) = record.workspace.as_ref() else {
+            return Ok(());
         };
         let Some(project) = self.projects.get(&record.project_id) else {
-            return;
+            return Ok(());
         };
-        if let Err(error) = worktrees::release_scratch(
-            self.runner.as_ref(),
-            &thread::sleep,
-            Path::new(&project.path),
-            workspace,
-            &self.workspace_dirs(),
-        ) {
-            warn!(target: SESSIONS_LOG_TARGET, session = %record.id, %error, "cannot release scratch workspace");
+        let result = match workspace.kind {
+            WorkspaceKind::Scratch => worktrees::release_scratch(
+                self.runner.as_ref(),
+                &thread::sleep,
+                Path::new(&project.path),
+                workspace,
+                &self.workspace_dirs(),
+            )
+            .map(|_| ()),
+            WorkspaceKind::Path => worktrees::release_branch_worktree(
+                self.runner.as_ref(),
+                &thread::sleep,
+                Path::new(&project.path),
+                &workspace.path,
+                workspace.branch.as_deref(),
+                &self.workspace_dirs(),
+            )
+            .map(|_| ()),
+            _ => Ok(()),
+        };
+        if let Err(error) = result {
+            let message = error.to_string();
+            warn!(target: SESSIONS_LOG_TARGET, session = %record.id, %error, "cannot release session workspace");
+            self.bus.emit(
+                EVENT_WORKTREE_REMOVE_FAILED,
+                json!({
+                    FIELD_KEY: record.id,
+                    FIELD_PATH: workspace.path,
+                    "error": message,
+                    "attempts": 1,
+                }),
+            );
+            return Err(message);
         }
+        Ok(())
     }
 
     /// Names what occupies `workspace_key`: a live session, else a held writer; `None` when free.

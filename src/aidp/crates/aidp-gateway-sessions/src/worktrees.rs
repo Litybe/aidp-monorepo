@@ -89,6 +89,8 @@ const FLAG_NO_VERIFY: &str = "--no-verify";
 const FLAG_MESSAGE: &str = "-m";
 const FLAG_FORCE: &str = "--force";
 const FLAG_DELETE_FORCE: &str = "-D";
+const FLAG_DELETE_SAFE: &str = "-d";
+const FLAG_PRUNE_REMOTE: &str = "--prune";
 const FLAG_NEW_BRANCH: &str = "-b";
 const FLAG_NO_TRACK: &str = "--no-track";
 const FLAG_TRACK: &str = "--track";
@@ -110,6 +112,12 @@ const GIT_CHECK_REF_FORMAT: &str = "check-ref-format";
 const FLAG_BRANCH: &str = "--branch";
 const FLAG_IS_INSIDE_WORK_TREE: &str = "--is-inside-work-tree";
 const FLAG_REFNAME_SHORT: &str = "--format=%(refname:short)";
+const FLAG_REF_WITH_TRACK: &str = "--format=%(refname:short)\t%(objectname)\t%(upstream:track)";
+const UPSTREAM_GONE_MARKER: &str = "[gone]";
+const REASON_LOCAL_CHANGES: &str = "local changes";
+const REASON_COMMITS_AHEAD: &str = "commits ahead of origin";
+const REASON_UNPUSHED_COMMITS: &str = "unpushed commits";
+const TAB_CHAR: char = '\t';
 pub const BRANCH_WORKTREES_DIR: &str = "worktrees";
 
 /// One entry of `git worktree list --porcelain`.
@@ -170,6 +178,8 @@ pub enum RemoveError {
     InvalidKey(String),
     #[error("{} is not a git worktree and holds other files: left in place", path.display())]
     Stale { path: PathBuf },
+    #[error("worktree {} has unsaved work ({detail}): left in place", path.display())]
+    Dirty { path: PathBuf, detail: String },
     #[error("worktree {} still in use after {attempts} attempts: {detail}", path.display())]
     Locked {
         path: PathBuf,
@@ -851,20 +861,19 @@ pub fn is_valid_branch_name(runner: &dyn ProcessRunner, dir: &Path, branch: &str
             .unwrap_or(false)
 }
 
-/// Save a PR worktree's unsaved work under `refs/aidp-wip/PR-<number>-<sha12>`, then delete it.
-/// The local branch is kept.
+/// Remove a PR worktree when clean and pushed. The local branch is kept.
 pub fn remove_pr_worktree(
     runner: &dyn ProcessRunner,
     sleeper: &dyn Fn(Duration),
     project: &Path,
     path: &Path,
-    number: u64,
+    _number: u64,
     provider_dirs: &[String],
 ) -> Result<Removed, RemoveError> {
-    let key = format!("{PR_WORKTREE_DIR_PREFIX}{number}");
-    let salvaged_ref = salvage(runner, project, path, &key)?;
-    delete_worktree(runner, sleeper, project, path, None, provider_dirs)?;
-    Ok(Removed { salvaged_ref })
+    let branch = current_branch(runner, path);
+    ensure_clean_and_pushed(runner, project, path, branch.as_deref(), None)?;
+    delete_worktree(runner, sleeper, project, path, None, false, provider_dirs)?;
+    Ok(Removed { salvaged_ref: None })
 }
 
 /// The branch ticket `key` starts from when it is not the default one (a bug ticket), read from its note.
@@ -995,8 +1004,73 @@ pub fn ensure_scratch(
     })
 }
 
-/// Save a scratch worktree's unsaved work under `refs/aidp-wip/scratch-<name>-<sha12>`, then delete it.
-/// A clean tree is deleted directly.
+/// Refuse removal when `path` has uncommitted changes or commits not pushed or merged.
+pub fn ensure_clean_and_pushed(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    path: &Path,
+    branch: Option<&str>,
+    merged_oid: Option<&str>,
+) -> Result<bool, RemoveError> {
+    let top = git(runner, path, &[GIT_REV_PARSE, FLAG_SHOW_TOPLEVEL]).map_err(RemoveError::Git)?;
+    if !top.success || normalize_path(Path::new(top.stdout.trim())) != normalize_path(path) {
+        return Ok(false);
+    }
+    let dirty = |detail: String| RemoveError::Dirty {
+        path: path.to_path_buf(),
+        detail,
+    };
+    let status = git_in_worktree(runner, path, &[GIT_STATUS, FLAG_PORCELAIN]).map_err(dirty)?;
+    if needs_salvage(&status.stdout) {
+        return Err(dirty(REASON_LOCAL_CHANGES.to_string()));
+    }
+    if let Some(oid) = merged_oid {
+        if let Ok(head) = git_in_worktree(runner, path, &[GIT_REV_PARSE, REV_HEAD]) {
+            if head.stdout.trim() == oid {
+                return Ok(true);
+            }
+        }
+    }
+    let range = match branch {
+        Some(name) if ref_exists(runner, project, &format!("{REMOTES_ORIGIN_PREFIX}{name}")) => {
+            Some((
+                format!("{ORIGIN_REMOTE}/{name}..{REV_HEAD}"),
+                REASON_COMMITS_AHEAD,
+            ))
+        }
+        _ => default_start(runner, project).map(|name| {
+            let base = if ref_exists(runner, project, &format!("{REMOTES_ORIGIN_PREFIX}{name}")) {
+                format!("{ORIGIN_REMOTE}/{name}")
+            } else {
+                name
+            };
+            (format!("{base}..{REV_HEAD}"), REASON_UNPUSHED_COMMITS)
+        }),
+    };
+    let Some((range, reason)) = range else {
+        return Err(dirty(NO_DEFAULT_BRANCH_MESSAGE.to_string()));
+    };
+    let ahead =
+        git_in_worktree(runner, path, &[GIT_REV_LIST, FLAG_COUNT, &range]).map_err(dirty)?;
+    if ahead.stdout.trim() != NO_COMMIT_COUNT {
+        return Err(dirty(reason.to_string()));
+    }
+    Ok(false)
+}
+
+/// True when `path` sits directly inside `<project>/<dir>/worktrees/` for `.aidp` or a provider.
+pub fn is_managed_branch_worktree(project: &Path, path: &Path, provider_dirs: &[String]) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let wanted = normalize_path(parent);
+    std::iter::once(AIDP_DIR)
+        .chain(provider_dirs.iter().map(String::as_str))
+        .any(|dir| normalize_path(&project.join(dir).join(BRANCH_WORKTREES_DIR)) == wanted)
+}
+
+/// Remove a scratch worktree when clean and pushed, deleting its local branch.
+/// Refuses with [`RemoveError::Dirty`] when local changes or unpushed commits exist.
 pub fn release_scratch(
     runner: &dyn ProcessRunner,
     sleeper: &dyn Fn(Duration),
@@ -1005,17 +1079,48 @@ pub fn release_scratch(
     provider_dirs: &[String],
 ) -> Result<Removed, RemoveError> {
     let name = workspace.name.as_deref().unwrap_or_default();
-    let key = format!("{SCRATCH_DIR_PREFIX}{name}");
-    let salvaged_ref = salvage(runner, project, &workspace.path, &key)?;
+    let branch = scratch_branch_for(name);
+    let force_branch =
+        ensure_clean_and_pushed(runner, project, &workspace.path, Some(&branch), None)?;
     delete_worktree(
         runner,
         sleeper,
         project,
         &workspace.path,
-        Some(&scratch_branch_for(name)),
+        Some(&branch),
+        force_branch,
         provider_dirs,
     )?;
-    Ok(Removed { salvaged_ref })
+    Ok(Removed { salvaged_ref: None })
+}
+
+/// Remove a session-created worktree under `<project>/<dir>/worktrees/` when clean and pushed.
+/// Non-managed paths are ignored; returns the deleted branch name when removed.
+pub fn release_branch_worktree(
+    runner: &dyn ProcessRunner,
+    sleeper: &dyn Fn(Duration),
+    project: &Path,
+    path: &Path,
+    branch: Option<&str>,
+    provider_dirs: &[String],
+) -> Result<Option<String>, RemoveError> {
+    if !is_managed_branch_worktree(project, path, provider_dirs) {
+        return Ok(None);
+    }
+    let resolved = branch
+        .map(str::to_string)
+        .or_else(|| current_branch(runner, path));
+    let force_branch = ensure_clean_and_pushed(runner, project, path, resolved.as_deref(), None)?;
+    delete_worktree(
+        runner,
+        sleeper,
+        project,
+        path,
+        resolved.as_deref(),
+        force_branch,
+        provider_dirs,
+    )?;
+    Ok(resolved)
 }
 
 fn wildcard_matches(pattern: &str, text: &str) -> bool {
@@ -1147,6 +1252,15 @@ pub fn salvage(
 /// Git's message for a path it has no worktree registered for; retrying cannot help.
 const NOT_A_WORKTREE: &str = "is not a working tree";
 
+/// Remove the empty `<KEY>/` folder left behind after removing `<KEY>/.worktree`.
+fn remove_empty_parent(path: &Path) {
+    if path.file_name().and_then(|name| name.to_str()) == Some(WORKTREE_DIR) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+}
+
 /// Delete the worktree at `path` with retries, then its `branch` and any stale registration.
 fn delete_worktree(
     runner: &dyn ProcessRunner,
@@ -1154,10 +1268,13 @@ fn delete_worktree(
     project: &Path,
     path: &Path,
     branch: Option<&str>,
+    force_branch: bool,
     provider_dirs: &[String],
 ) -> Result<(), RemoveError> {
     if !is_worktree_root(runner, path) {
-        return remove_stale(runner, sleeper, project, path, provider_dirs);
+        remove_stale(runner, sleeper, project, path, provider_dirs)?;
+        remove_empty_parent(path);
+        return Ok(());
     }
     let path_arg = path.to_string_lossy().to_string();
     let mut last_detail = String::new();
@@ -1173,7 +1290,9 @@ fn delete_worktree(
                 break;
             }
             Err(detail) if detail.contains(NOT_A_WORKTREE) => {
-                return remove_stale(runner, sleeper, project, path, provider_dirs);
+                remove_stale(runner, sleeper, project, path, provider_dirs)?;
+                remove_empty_parent(path);
+                return Ok(());
             }
             Err(detail) => last_detail = detail,
         }
@@ -1189,9 +1308,23 @@ fn delete_worktree(
         });
     }
     if let Some(branch) = branch {
-        let _ = git(runner, project, &[GIT_BRANCH, FLAG_DELETE_FORCE, branch]);
+        let flag = if force_branch {
+            FLAG_DELETE_FORCE
+        } else {
+            FLAG_DELETE_SAFE
+        };
+        match git(runner, project, &[GIT_BRANCH, flag, branch]) {
+            Ok(output) if !output.success => {
+                tracing::warn!(%branch, stderr = %output.stderr.trim(), "cannot delete local branch after worktree removal");
+            }
+            Err(error) => {
+                tracing::warn!(%branch, %error, "cannot delete local branch after worktree removal");
+            }
+            Ok(_) => {}
+        }
     }
     git_checked(runner, project, &[GIT_WORKTREE, GIT_PRUNE]).map_err(RemoveError::Git)?;
+    remove_empty_parent(path);
     Ok(())
 }
 
@@ -1254,7 +1387,7 @@ fn only_owned_leftovers(path: &Path, provider_dirs: &[String]) -> bool {
     })
 }
 
-/// Save unsaved work, then delete the worktree and its branch.
+/// Refuse removal when dirty or unpushed, then delete the worktree and its branch.
 /// Deleting is attempted [`REMOVE_ATTEMPTS`] times, calling `sleeper` between attempts.
 pub fn remove(
     runner: &dyn ProcessRunner,
@@ -1264,16 +1397,122 @@ pub fn remove(
     key: &str,
     provider_dirs: &[String],
 ) -> Result<Removed, RemoveError> {
-    let salvaged_ref = salvage(runner, project, path, key)?;
+    remove_with_merged_oid(runner, sleeper, project, path, key, None, provider_dirs)
+}
+
+/// Like [`remove`], allowing safe deletion when `HEAD` matches a merged PR `merged_oid`.
+pub fn remove_with_merged_oid(
+    runner: &dyn ProcessRunner,
+    sleeper: &dyn Fn(Duration),
+    project: &Path,
+    path: &Path,
+    key: &str,
+    merged_oid: Option<&str>,
+    provider_dirs: &[String],
+) -> Result<Removed, RemoveError> {
+    safe_name::check(KEY_FIELD, key).map_err(|error| RemoveError::InvalidKey(error.to_string()))?;
+    let branch = branch_for(key);
+    let force_branch = ensure_clean_and_pushed(runner, project, path, Some(&branch), merged_oid)?;
     delete_worktree(
         runner,
         sleeper,
         project,
         path,
-        Some(&branch_for(key)),
+        Some(&branch),
+        force_branch,
         provider_dirs,
     )?;
-    Ok(Removed { salvaged_ref })
+    Ok(Removed { salvaged_ref: None })
+}
+
+/// Prune stale git worktree registrations of `project`.
+pub fn prune_worktrees(runner: &dyn ProcessRunner, project: &Path) {
+    let _ = git(runner, project, &[GIT_WORKTREE, GIT_PRUNE]);
+}
+
+/// Fetch-prune origin and delete local branches whose PR merged (exact SHA) or upstream is gone/merged.
+/// Never touches protected branches (`main`, `master`, current) or any branch held by a worktree.
+pub fn sweep_merged_branches(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    merged_prs: &[(String, String)],
+) -> Vec<String> {
+    let _ = git(
+        runner,
+        project,
+        &[GIT_FETCH, FLAG_PRUNE_REMOTE, ORIGIN_REMOTE],
+    );
+    let mut protected: HashSet<String> = [MAIN_BRANCH, MASTER_BRANCH]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let current_head = current_branch(runner, project);
+    if let Some(head) = &current_head {
+        protected.insert(head.clone());
+    }
+    for entry in all_entries(runner, project) {
+        if let Some(branch) = entry.branch {
+            protected.insert(branch);
+        }
+    }
+    let default_name = default_start(runner, project);
+    let default_base = default_name.as_deref().map(|name| {
+        if ref_exists(runner, project, &format!("{REMOTES_ORIGIN_PREFIX}{name}")) {
+            format!("{ORIGIN_REMOTE}/{name}")
+        } else {
+            name.to_string()
+        }
+    });
+    let on_default = default_name
+        .as_deref()
+        .is_some_and(|name| current_head.as_deref() == Some(name));
+    let Ok(output) = git(
+        runner,
+        project,
+        &[GIT_FOR_EACH_REF, FLAG_REF_WITH_TRACK, HEADS_REF_PREFIX],
+    ) else {
+        return Vec::new();
+    };
+    if !output.success {
+        return Vec::new();
+    }
+    let mut deleted = Vec::new();
+    for line in output.stdout.lines() {
+        let mut parts = line.split(TAB_CHAR);
+        let (Some(name), Some(sha)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let track = parts.next().unwrap_or_default();
+        if name.is_empty() || protected.contains(name) {
+            continue;
+        }
+        let exact_merged = merged_prs
+            .iter()
+            .any(|(pr_branch, pr_oid)| pr_branch == name && pr_oid == sha);
+        if exact_merged {
+            if git(runner, project, &[GIT_BRANCH, FLAG_DELETE_FORCE, name])
+                .is_ok_and(|res| res.success)
+            {
+                deleted.push(name.to_string());
+            }
+            continue;
+        }
+        let is_ancestor = default_base.as_deref().is_some_and(|base| {
+            git(
+                runner,
+                project,
+                &[GIT_MERGE_BASE, FLAG_IS_ANCESTOR, name, base],
+            )
+            .is_ok_and(|res| res.success)
+        });
+        if ((track.contains(UPSTREAM_GONE_MARKER) && on_default) || is_ancestor)
+            && git(runner, project, &[GIT_BRANCH, FLAG_DELETE_SAFE, name])
+                .is_ok_and(|res| res.success)
+        {
+            deleted.push(name.to_string());
+        }
+    }
+    deleted
 }
 
 /// The branch a new worktree starts from by default: the one of origin, else a local `main` or `master`.
