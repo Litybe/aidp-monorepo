@@ -1085,7 +1085,9 @@ Every Claude Code and Hermes ACP session gets one stdio server, `hub` (`aidp mcp
 --daemon-url URL`), with three tools: `mcp_search`, `mcp_call(server, tool, arguments)`, `mcp_enable(server)`.
 It is not injected when the launch sets `strictMcpConfig: true`, `mcpConfigId` or `mcpServers`. Claude sessions
 with it are launched with `--strict-mcp-config`; unattended ones get the three tools in `--allowedTools`.
-For Hermes, the servers of its own `config.yaml` stay loaded unless the harness sets `no_mcp` for `acp`.
+For Hermes, the servers of its own `config.yaml` stay loaded unless the harness sets `no_mcp` for `acp`
+(`platform_toolsets.acp`). Hermes starts the hub without the user's environment: the launch hands it the variables
+that `mcp_servers` of `config.yaml` names as `${NAME}`.
 
 The catalog is Hermes `config.yaml` `mcp_servers`, then (sessions) the Claude local scope and the approved
 `.mcp.json` servers of the session folder, then the Claude user `mcpServers`. Only the
