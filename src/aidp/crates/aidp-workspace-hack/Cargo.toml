@@ -21,6 +21,7 @@ workspace = true
 ### BEGIN HAKARI SECTION
 [dependencies]
 aho-corasick = { version = "1" }
+crc32fast = { version = "1" }
 ctrlc = { version = "3", default-features = false, features = ["termination"] }
 either = { version = "1", features = ["use_std"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std", "wasm_js"] }
@@ -28,7 +29,6 @@ hashbrown = { version = "0.17", default-features = false, features = ["default-h
 libc = { version = "0.2", features = ["extra_traits"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
-miniz_oxide = { version = "0.8", features = ["simd"] }
 num-traits = { version = "0.2", default-features = false, features = ["i128", "std"] }
 once_cell = { version = "1" }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint", "trace"] }
