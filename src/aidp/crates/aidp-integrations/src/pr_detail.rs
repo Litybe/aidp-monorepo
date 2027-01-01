@@ -1,6 +1,6 @@
 //! Read-only GitHub access for a PR page: detail, paginated files, file diff and hunk checks.
 
-use crate::gh::derive_review_thread;
+use crate::gh::{derive_review_thread, THREADS_QUERY};
 use crate::models::comment_point::CommentPoint;
 use crate::models::pr_commit::PrCommit;
 use crate::models::pr_detail::PrDetail;
@@ -11,9 +11,10 @@ use crate::models::rest_comment_page::RestCommentPage;
 use crate::models::rest_comment_user::RestCommentUser;
 use crate::models::review_thread::ReviewThread;
 use crate::points::split_points;
-use crate::pr::{pr_status, PrStatus, ReviewState};
-use crate::pr_comments::{is_bot, parse_comments};
-use crate::pr_writes::run_gh;
+use crate::pr::{merge_graphql_pages, pr_status, PrStatus, ReviewState};
+use crate::pr_comments::parse_comments;
+use crate::pr_writes::{run_gh, strings};
+use crate::squad::is_bot;
 use crate::IntegrationError;
 use aidp_core::models::enums::diff_side::DiffSide;
 use aidp_core::process_runner::ProcessRunner;
@@ -30,7 +31,7 @@ query($owner:String!,$name:String!,$number:Int!,$cursor:String){
       reviews(first:100){ nodes{ databaseId author{ login } state body submittedAt url commit{ oid } } }
       reviewRequests(first:50){ nodes{ requestedReviewer{ ... on User{ login } ... on Team{ name } } } }
       comments(first:100,after:$cursor){ pageInfo{ hasNextPage endCursor } nodes{ databaseId author{ login } body createdAt url } }
-      reviewThreads(first:100){ nodes{
+      reviewThreads(first:100){ pageInfo{ hasNextPage } nodes{
         id isResolved isOutdated path line startLine
         comments(first:50){ totalCount nodes{ id databaseId author{ login } body createdAt url diffHunk } }
       } }
@@ -40,6 +41,8 @@ query($owner:String!,$name:String!,$number:Int!,$cursor:String){
 
 const GH_API: &str = "api";
 const GRAPHQL: &str = "graphql";
+const PAGINATE_FLAG: &str = "--paginate";
+const SLURP_FLAG: &str = "--slurp";
 const FIELD_FLAG: &str = "-f";
 const TYPED_FIELD_FLAG: &str = "-F";
 const HEADER_FLAG: &str = "-H";
@@ -66,6 +69,7 @@ const COMMENT_NODES_POINTER: &str = "/repository/pullRequest/comments/nodes";
 const THREAD_NODES_POINTER: &str = "/repository/pullRequest/reviewThreads/nodes";
 const HAS_NEXT_POINTER: &str = "/repository/pullRequest/comments/pageInfo/hasNextPage";
 const END_CURSOR_POINTER: &str = "/repository/pullRequest/comments/pageInfo/endCursor";
+const MORE_THREADS_POINTER: &str = "/repository/pullRequest/reviewThreads/pageInfo/hasNextPage";
 
 /// Field names read from or written to GitHub payloads.
 mod wire {
@@ -176,6 +180,33 @@ fn comment_nodes(page: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Every review thread node, for a pull request holding more than one page of them.
+fn all_thread_nodes(
+    runner: &dyn ProcessRunner,
+    repo: &str,
+    number: u64,
+) -> Result<Value, IntegrationError> {
+    let (owner, name) = split_slug(repo)?;
+    let args = [
+        GH_API,
+        GRAPHQL,
+        PAGINATE_FLAG,
+        SLURP_FLAG,
+        FIELD_FLAG,
+        &format!("query={THREADS_QUERY}"),
+        FIELD_FLAG,
+        &format!("owner={owner}"),
+        FIELD_FLAG,
+        &format!("name={name}"),
+        TYPED_FIELD_FLAG,
+        &format!("number={number}"),
+    ];
+    let reply = run_gh(runner, strings(&args))?;
+    merge_graphql_pages(serde_json::from_str(&reply).map_err(upstream)?)
+        .and_then(|data| data.pointer(THREAD_NODES_POINTER).cloned())
+        .ok_or_else(|| upstream(NO_PR))
+}
+
 /// Fetches the PR data in one GraphQL query, looping its cursor until every comment is read.
 fn fetch_detail_data(
     runner: &dyn ProcessRunner,
@@ -206,6 +237,12 @@ fn fetch_detail_data(
     }
     if let Some(slot) = data.pointer_mut(COMMENT_NODES_POINTER) {
         *slot = Value::Array(comments);
+    }
+    if data.pointer(MORE_THREADS_POINTER).and_then(Value::as_bool) == Some(true) {
+        let threads = all_thread_nodes(runner, repo, number)?;
+        if let Some(slot) = data.pointer_mut(THREAD_NODES_POINTER) {
+            *slot = threads;
+        }
     }
     Ok(data)
 }
@@ -242,7 +279,7 @@ fn review_points(id: Option<u64>, body: &str) -> Vec<CommentPoint> {
         .collect()
 }
 
-fn reviews_of(pr: &Value) -> Vec<PrReviewSummary> {
+fn reviews_of(pr: &Value, bot_authors: &[String]) -> Vec<PrReviewSummary> {
     nodes_of(pr, wire::REVIEWS)
         .iter()
         .map(|node| {
@@ -250,7 +287,7 @@ fn reviews_of(pr: &Value) -> Vec<PrReviewSummary> {
             let id = node.get(wire::DATABASE_ID).and_then(Value::as_u64);
             PrReviewSummary {
                 id,
-                bot: is_bot(&author, &[]),
+                bot: is_bot(&author, bot_authors),
                 author,
                 state: node
                     .get(wire::STATE)
@@ -310,14 +347,18 @@ fn threads_of(data: &Value) -> Vec<ReviewThread> {
 }
 
 /// Folds the paginated GraphQL data and an already-read status into the page document.
-fn assemble(status: PrStatus, data: &Value) -> Result<PrDetail, IntegrationError> {
+fn assemble(
+    status: PrStatus,
+    data: &Value,
+    bot_authors: &[String],
+) -> Result<PrDetail, IntegrationError> {
     let pr = data.pointer(PR_POINTER).unwrap_or(&Value::Null);
-    let comments = parse_comments(&rest_pages(&comment_nodes(data)), EMPTY_PAGES, &[])?;
+    let comments = parse_comments(&rest_pages(&comment_nodes(data)), EMPTY_PAGES, bot_authors)?;
     Ok(PrDetail {
         status,
         description: text(pr, wire::BODY).unwrap_or_default(),
         commits: commits_of(pr),
-        reviews: reviews_of(pr),
+        reviews: reviews_of(pr, bot_authors),
         comments,
         threads: threads_of(data),
         requested_reviewers: requested_of(pr),
@@ -330,8 +371,13 @@ pub fn pr_detail_with_status(
     repo: &str,
     number: u64,
     status: PrStatus,
+    bot_authors: &[String],
 ) -> Result<PrDetail, IntegrationError> {
-    assemble(status, &fetch_detail_data(runner, repo, number)?)
+    assemble(
+        status,
+        &fetch_detail_data(runner, repo, number)?,
+        bot_authors,
+    )
 }
 
 /// Reads the PR page: status, description, commits, reviews, comments, threads and reviewers.
@@ -339,9 +385,10 @@ pub fn pr_detail(
     runner: &dyn ProcessRunner,
     repo: &str,
     number: u64,
+    bot_authors: &[String],
 ) -> Result<PrDetail, IntegrationError> {
     let status = pr_status(Some(repo), Some(number), None)?;
-    pr_detail_with_status(runner, repo, number, status)
+    pr_detail_with_status(runner, repo, number, status, bot_authors)
 }
 
 fn file_of(raw: &Value) -> PrFile {

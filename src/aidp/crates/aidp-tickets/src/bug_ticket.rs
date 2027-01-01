@@ -13,7 +13,7 @@ use crate::models::bug_rearm::BugRearm;
 use crate::models::constants::github::{
     BUG_DEFAULT_SUMMARY, BUG_LABEL, BUG_MARKER_BASE_KEY, BUG_MARKER_PARENT_KEY, BUG_MARKER_PATTERN,
     BUG_REARM_KEY, BUG_REARM_WINDOW_HOURS, BUG_ROUTE_LABEL_PREFIX, BUG_SUMMARY_MAX_CHARS,
-    DEFAULT_KEY_PREFIX, MAX_BUGS_PER_PARENT, VALID_REGEX,
+    MAX_BUGS_PER_PARENT, VALID_REGEX,
 };
 use crate::models::enums::issue_state::IssueState;
 use crate::models::github_issue::GithubIssue;
@@ -212,11 +212,7 @@ pub fn create_allowing(
 ) -> anyhow::Result<BugOutcome> {
     let (parent, meta) = github_of(store, parent_key)?;
     let cfg = &store.config().github;
-    let repo = cfg.repo(&meta.repo).cloned();
-    let key_of = |number: u64| match &repo {
-        Some(repo) => repo.key_of(number),
-        None => format!("{DEFAULT_KEY_PREFIX}-{number}"),
-    };
+    let key_of = |number: u64| cfg.mirror_key(&meta.repo, number);
 
     let remote = port.sub_issues(&meta.repo, meta.number).unwrap_or_default();
     let remote_bugs: Vec<_> = remote.iter().filter(|sub| is_bug(&sub.labels)).collect();
@@ -425,10 +421,7 @@ fn release_parent(store: &TicketStore, key: &str, meta: &crate::models::github_m
         return;
     };
     let cfg = &store.config().github;
-    let parent_key = match cfg.repo(&meta.repo) {
-        Some(repo) => repo.key_of(parent_number),
-        None => format!("{DEFAULT_KEY_PREFIX}-{parent_number}"),
-    };
+    let parent_key = cfg.mirror_key(&meta.repo, parent_number);
     let _ = store.update(&parent_key, |parent, _, _| {
         if let Some(github) = parent.github.as_mut() {
             for link in github.blocked_by.iter_mut().filter(|link| link.key == key) {

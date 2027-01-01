@@ -102,11 +102,11 @@ pub fn effective_tiers(
         .collect()
 }
 
-/// True when at least one top-level stage of `pipe` runs on opus.
+/// True when at least one top-level stage of `pipe` runs on opus or above.
 pub fn is_heavy(pipe: &Pipeline, overrides: &BTreeMap<String, ModelTier>) -> bool {
     effective_tiers(pipe, overrides)
         .iter()
-        .any(|(_, tier)| *tier == ModelTier::High)
+        .any(|(_, tier)| tier.is_heavy())
 }
 
 #[cfg(test)]

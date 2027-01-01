@@ -187,7 +187,7 @@ pub fn resolve_global() -> Option<Vault> {
 
 /// `~/.aidp/config.json`, holding `{"vault": "<path>"}`.
 pub fn config_file() -> Option<PathBuf> {
-    aidp_util::paths::home_dir().map(|h| h.join(".aidp").join(CONFIG_FILE_NAME))
+    aidp_util::paths::home_dir().map(|h| h.join(aidp_util::names::AIDP_DIR).join(CONFIG_FILE_NAME))
 }
 
 fn from_config() -> Option<PathBuf> {
@@ -554,7 +554,7 @@ fn normalize(p: &Path) -> PathBuf {
 }
 
 /// Ensure `.git/info/exclude` carries the vault-path ignore rules; idempotent, returns whether it wrote.
-/// Best-effort: an unresolvable `.git` or unwritable file returns `Ok(false)`; linked worktrees write to the main checkout.
+/// An unresolvable `.git` or unwritable file returns `Ok(false)`, an unreadable one an error; a linked worktree writes to the main checkout.
 pub fn ensure_repo_ignores_vault_paths(workspace_root: &Path) -> std::io::Result<bool> {
     let anchor = main_worktree_root(workspace_root);
     let git_dir = if anchor.join(GIT_DIR).is_dir() {
@@ -579,17 +579,25 @@ pub fn ensure_repo_ignores_vault_paths(workspace_root: &Path) -> std::io::Result
     let ignore_block =
         format!("{EXCLUDE_MARKER}\n{PIPELINES_DIR}/\n{KNOWLEDGE_DIR}/\n{LEGACY_DIR}/pipelines/\n");
 
-    let current_contents = std::fs::read_to_string(&exclude_path).unwrap_or_default();
+    let current_contents = match std::fs::read(&exclude_path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error),
+    };
 
-    if current_contents.contains(EXCLUDE_MARKER) {
+    let marker = EXCLUDE_MARKER.as_bytes();
+    if current_contents
+        .windows(marker.len())
+        .any(|window| window == marker)
+    {
         return Ok(false);
     }
 
     let new_contents = if current_contents.is_empty() {
-        ignore_block
+        ignore_block.into_bytes()
     } else {
-        let trimmed = current_contents.trim_end();
-        format!("{}\n{}", trimmed, ignore_block)
+        let trimmed = current_contents.trim_ascii_end();
+        [trimmed, b"\n", ignore_block.as_bytes()].concat()
     };
 
     if std::fs::write(&exclude_path, new_contents).is_err() {

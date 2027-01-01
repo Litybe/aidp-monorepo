@@ -1,9 +1,10 @@
 //! Claude Code voice dictation: `voice` in `~/.claude/settings.json` and a `voice:pushToTalk` key in
 //! `~/.claude/keybindings.json` (`{ "bindings": [ { "context": "Chat", "bindings": { key: action } } ] }`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use aidp_agents::{AgentError, VoiceSetupReport};
+use aidp_core::user_settings;
 use serde_json::{json, Value};
 
 /// The key the client presses in the CLI.
@@ -14,14 +15,13 @@ const CONTEXT: &str = "Chat";
 const LANGUAGE: &str = "fr";
 const SETTINGS_FILE: &str = ".claude/settings.json";
 const KEYBINDINGS_FILE: &str = ".claude/keybindings.json";
-const BACKUP_SUFFIX: &str = ".bak";
 
 fn config_error(message: String) -> AgentError {
     AgentError::Config(message)
 }
 
 fn read(path: &Path, absent: Value) -> Result<Value, AgentError> {
-    let text = match std::fs::read_to_string(path) {
+    let text = match user_settings::read_text(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(absent),
         Err(error) => return Err(config_error(format!("{}: {error}", path.display()))),
@@ -116,17 +116,10 @@ fn enable(settings: &mut Value) -> Result<(), AgentError> {
 }
 
 fn write(path: &Path, doc: &Value) -> Result<(), AgentError> {
-    let fail = |error: std::io::Error| config_error(format!("{}: {error}", path.display()));
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(fail)?;
-    }
-    let backup = PathBuf::from(format!("{}{BACKUP_SUFFIX}", path.display()));
-    if path.is_file() && !backup.exists() {
-        std::fs::copy(path, &backup).map_err(fail)?;
-    }
     let text =
         serde_json::to_string_pretty(doc).map_err(|error| config_error(error.to_string()))?;
-    std::fs::write(path, format!("{text}\n")).map_err(fail)
+    user_settings::replace(path, &format!("{text}\n"))
+        .map_err(|error| config_error(format!("{}: {error}", path.display())))
 }
 
 /// Writes what voice dictation needs under `home`; nothing is written when either file cannot be changed safely.

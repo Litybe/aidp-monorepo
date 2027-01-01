@@ -5,6 +5,7 @@ use crate::models::constants::limits::{
 };
 use crate::models::constants::words::STOPWORDS;
 use crate::models::glossary::Glossary;
+use aidp_util::text::fold_accent;
 use std::collections::{HashMap, HashSet};
 
 const TERM_JOINER: &str = " OR ";
@@ -18,28 +19,16 @@ pub fn estimate_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(CHARS_PER_TOKEN)
 }
 
-/// Lowercases a character and drops the common French and Latin diacritics.
-pub fn fold_char(character: char) -> char {
-    match character {
-        'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => 'a',
-        'ç' => 'c',
-        'è' | 'é' | 'ê' | 'ë' => 'e',
-        'ì' | 'í' | 'î' | 'ï' => 'i',
-        'ñ' => 'n',
-        'ò' | 'ó' | 'ô' | 'ö' | 'õ' => 'o',
-        'ù' | 'ú' | 'û' | 'ü' => 'u',
-        'ý' | 'ÿ' => 'y',
-        'œ' => 'o',
-        other => other,
-    }
-}
-
 /// Lowercases and strips diacritics.
 pub fn fold(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .map(fold_char)
-        .collect()
+    let mut folded = String::with_capacity(text.len());
+    for character in text.chars().flat_map(char::to_lowercase) {
+        match fold_accent(character) {
+            Some(plain) => folded.push_str(plain),
+            None => folded.push(character),
+        }
+    }
+    folded
 }
 
 /// Whether a folded word is a stopword.
@@ -211,11 +200,21 @@ pub fn match_expression_with(query: &str, glossary: Option<&Glossary>) -> Option
     Some(clauses.join(TERM_JOINER))
 }
 
+/// The index does not fold ligatures, so a term holding `oe` or `ae` is also searched as written.
 fn term_clause(term: &str) -> String {
-    if term.chars().count() >= PREFIX_MIN_CHARS {
-        format!("\"{term}\"*")
+    let prefixed = term.chars().count() >= PREFIX_MIN_CHARS;
+    let quote = |word: &str| {
+        if prefixed {
+            format!("\"{word}\"*")
+        } else {
+            format!("\"{word}\"")
+        }
+    };
+    let ligated = term.replace("oe", "œ").replace("ae", "æ");
+    if ligated == term {
+        quote(term)
     } else {
-        format!("\"{term}\"")
+        format!("({}{TERM_JOINER}{})", quote(term), quote(&ligated))
     }
 }
 

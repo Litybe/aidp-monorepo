@@ -510,8 +510,11 @@ impl Run<'_> {
     }
 
     fn enter_pipeline(&mut self, step: &Step, rid: String) {
-        let iteration = self.state.steps.get(&rid).map_or(0, |s| s.iteration);
-        let effort = (iteration > 0).then(|| step.retry_effort.clone()).flatten();
+        let effort = self
+            .state
+            .is_retry(&rid)
+            .then(|| step.retry_effort.clone())
+            .flatten();
         self.begin_leaf(&rid, StepStatus::Running);
         let kind = EffectKind::StartPipeline {
             step: rid.clone(),
@@ -577,6 +580,8 @@ impl Run<'_> {
         if let Some(step_state) = self.state.steps.get_mut(&rid) {
             step_state.status = StepStatus::Done;
             step_state.outputs = outputs;
+            step_state.reason = None;
+            step_state.detail = None;
             step_state.finished_at = Some(self.at.clone());
         }
         self.journal(format!("step {rid} done"));
@@ -901,6 +906,10 @@ impl Run<'_> {
         Ok(())
     }
 
+    fn hold_start(&mut self, step: &str) {
+        *self.state.held_starts.entry(step.to_string()).or_default() += 1;
+    }
+
     fn budget_insufficient(&mut self, step: &str) -> Result<(), FlowError> {
         let running_pipeline = self.state.current.as_deref() == Some(step)
             && self.state.steps.get(step).map(|s| s.status) == Some(StepStatus::Running)
@@ -917,6 +926,7 @@ impl Run<'_> {
             step_state.status = StepStatus::WaitingExternal;
             step_state.reason = Some(StepReason::Budget.as_str().to_string());
         }
+        self.hold_start(step);
         self.journal(format!("step {step} waiting for budget"));
         self.emit(
             FlowEvent::StepChanged,
@@ -942,6 +952,7 @@ impl Run<'_> {
             step_state.status = StepStatus::WaitingExternal;
             step_state.reason = Some(format!("{}{resource}", resource::REASON_PREFIX));
         }
+        self.hold_start(step);
         self.journal(format!("step {step} waiting for resource {resource}"));
         self.emit(
             FlowEvent::StepChanged,
@@ -969,6 +980,7 @@ impl Run<'_> {
             step_state.reason = Some(StepReason::TicketBudget.as_str().to_string());
             step_state.detail = Some(detail.to_string());
         }
+        self.hold_start(step);
         self.journal(format!("step {step} waiting for a human: {detail}"));
         self.emit(
             FlowEvent::StepChanged,
@@ -1052,6 +1064,13 @@ impl Run<'_> {
         decision: &str,
         actor: &str,
     ) -> Result<(), FlowError> {
+        let approved = HumanDecision::parse(decision).is_some_and(HumanDecision::is_ok);
+        if approved && self.state.pause_requested {
+            return Err(rejected(
+                RejectReason::WrongState,
+                "the run is paused: resume it before approving",
+            ));
+        }
         self.journal(format!(
             "ticket budget decision `{decision}` on {step} by {actor}"
         ));
@@ -1062,7 +1081,7 @@ impl Run<'_> {
                 step: step.to_string(),
             },
         );
-        if HumanDecision::parse(decision).is_some_and(HumanDecision::is_ok) {
+        if approved {
             if let Some(top) = self.top_step() {
                 let prefix = self.top_prefix();
                 self.enter_step(top, prefix);
@@ -1199,14 +1218,33 @@ impl Run<'_> {
                     ),
                 _ => {}
             }
-            if let Some(step_state) = self.state.steps.get_mut(&rid) {
-                step_state.status = StepStatus::Failed;
-                step_state.reason = Some(StepReason::Aborted.as_str().to_string());
-                step_state.finished_at = Some(self.at.clone());
-            }
+            self.fail_as_aborted(&rid);
+        }
+        let owners: Vec<String> = self
+            .state
+            .stack
+            .iter()
+            .rev()
+            .filter_map(|frame| frame.owner.clone())
+            .collect();
+        for owner in owners {
+            self.fail_as_aborted(&owner);
+            self.emit(
+                FlowEvent::StepChanged,
+                Some(&owner),
+                Some(StepStatus::Failed.as_wire().to_string()),
+            );
         }
         self.finish_flow(FlowStatus::Aborted);
         Ok(())
+    }
+
+    fn fail_as_aborted(&mut self, rid: &str) {
+        if let Some(step_state) = self.state.steps.get_mut(rid) {
+            step_state.status = StepStatus::Failed;
+            step_state.reason = Some(StepReason::Aborted.as_str().to_string());
+            step_state.finished_at = Some(self.at.clone());
+        }
     }
 
     fn defines_step(&self, rid: &str) -> bool {
@@ -1336,7 +1374,8 @@ impl Run<'_> {
             let flagged = |key: &str| row.outputs.get(key).and_then(Value::as_bool);
             (row.status == StepStatus::Done
                 && flagged(OUTPUT_CONFLICT) == Some(true)
-                && flagged(OUTPUT_MERGED) != Some(true))
+                && flagged(OUTPUT_MERGED) != Some(true)
+                && flagged(OUTPUT_MARKED_PASSED) != Some(true))
             .then(|| rid.clone())
         })
     }

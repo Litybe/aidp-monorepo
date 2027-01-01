@@ -67,23 +67,21 @@ fn hit(key: &str, what: &'static str, used: u64, limit: u64) -> CeilingHit {
 }
 
 /// Lifts the ceilings of `key` by one more allowance on top of what it used.
-pub fn raise(vault: &Path, key: &str, records: &[SessionRecord]) {
+pub fn raise(vault: &Path, key: &str, records: &[SessionRecord]) -> anyhow::Result<()> {
     if vault.as_os_str().is_empty() {
-        return;
+        return Ok(());
     }
     let config = aidp_tickets::config::load(vault).budget;
     let used = usage_of(&RunCosts::open(vault), vault, key, records);
-    let mut ceilings = TicketCeilings::load(vault);
-    ceilings.raise(
-        key,
-        used.tokens,
-        config.per_ticket.limit_for(used.route),
-        used.generations,
-        config.pixellab.per_ticket,
-    );
-    if let Err(error) = ceilings.save(vault) {
-        tracing::warn!(key, %error, "ticket ceiling not saved");
-    }
+    TicketCeilings::update(vault, |ceilings| {
+        ceilings.raise(
+            key,
+            used.tokens,
+            config.per_ticket.limit_for(used.route),
+            used.generations,
+            config.pixellab.per_ticket,
+        );
+    })
 }
 
 /// The `budget` and `pixellab` blocks of `GET /api/tickets/:key/cost`.

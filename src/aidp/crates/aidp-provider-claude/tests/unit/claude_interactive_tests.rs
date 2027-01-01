@@ -71,6 +71,31 @@ fn alias_command_carries_the_entry_environment() {
 }
 
 #[test]
+fn an_alias_on_its_own_endpoint_removes_the_inherited_keys_and_host_login() {
+    let entry = ProviderEntry {
+        env: [("ANTHROPIC_BASE_URL".to_string(), "http://x".to_string())].into(),
+        ..ProviderEntry::default()
+    };
+    let provider =
+        ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new())).with_alias("free", &entry);
+    let command = provider.interactive_command(&request(None, false)).unwrap();
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ] {
+        assert!(
+            command.env_remove.iter().any(|removed| removed == name),
+            "{name}"
+        );
+    }
+    assert!(!command
+        .env_remove
+        .iter()
+        .any(|removed| removed == "ANTHROPIC_BASE_URL"));
+}
+
+#[test]
 fn a_new_session_without_an_id_gets_a_generated_one_it_passes_and_returns() {
     let provider = ClaudeCodeProvider::new(Arc::new(ScriptedProcessRunner::new()));
     let command = provider.interactive_command(&request(None, false)).unwrap();

@@ -2,7 +2,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::Value;
 
-use crate::models::enums::ApiStatus;
+use crate::models::enums::{ApiStatus, ImageMediaType};
 use crate::models::{ApiError, Attachment};
 use aidp_agents::AgentImage;
 
@@ -41,10 +41,21 @@ pub fn parse_attachments(values: &[Value]) -> Result<Vec<Attachment>, ApiError> 
         .iter()
         .enumerate()
         .map(|(index, value)| {
-            serde_json::from_value(value.clone())
-                .map_err(|_| rejection(index, UNSUPPORTED_MEDIA_TYPE_DETAIL))
+            serde_json::from_value(value.clone()).map_err(|error| {
+                if names_unknown_media_type(value) {
+                    rejection(index, UNSUPPORTED_MEDIA_TYPE_DETAIL)
+                } else {
+                    rejection(index, &error.to_string())
+                }
+            })
         })
         .collect()
+}
+
+fn names_unknown_media_type(value: &Value) -> bool {
+    value.get("mediaType").is_some_and(|name| {
+        name.is_string() && serde_json::from_value::<ImageMediaType>(name.clone()).is_err()
+    })
 }
 
 fn rejection(index: usize, detail: &str) -> ApiError {

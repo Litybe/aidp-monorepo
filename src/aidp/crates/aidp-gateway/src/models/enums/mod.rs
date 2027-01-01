@@ -10,6 +10,7 @@ pub mod doctor_incident_status;
 pub mod doctor_live_run;
 pub mod doctor_trigger;
 pub mod force_target;
+pub mod http_method;
 pub mod note_kind;
 pub mod point_state;
 pub mod pr_classification;
@@ -33,6 +34,7 @@ pub use pr_reference::PrReference;
 
 pub mod settings_section;
 pub use force_target::ForceTarget;
+pub use http_method::HttpMethod;
 pub use settings_section::SettingsSection;
 pub mod agent_kind;
 pub mod agent_mcp_state;

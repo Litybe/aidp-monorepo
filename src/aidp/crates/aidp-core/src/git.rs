@@ -10,9 +10,10 @@ use crate::models::constants::git::{
     LIST, LOG, LOG_FORMAT_FLAG, NAME_ONLY_FLAG, PATH_SEPARATOR_ARG, PORCELAIN_FLAG,
     RECORDING_GIT_POISONED, REV_PARSE, WORKTREE, WORKTREE_LINE_PREFIX,
 };
+use crate::models::porcelain_entry::PorcelainEntry;
 use crate::models::port::SharedPort;
 use crate::process_runner::ProcessRunner;
-use crate::tool_client::ToolClient;
+use crate::tool_client::{ToolClient, ToolError};
 
 pub use crate::models::git::{GitCallCounts, RecordingGit};
 
@@ -29,7 +30,7 @@ pub trait Git: SharedPort {
 
     /// Every path `workspace` has changed relative to `base`, combining
     /// committed diff and working-tree status.
-    fn changed(&self, workspace: &Path, base: &str) -> Vec<String>;
+    fn changed(&self, workspace: &Path, base: &str) -> Result<Vec<String>, ToolError>;
 
     /// The file's most recent commit timestamp (RFC3339, committer date), or
     /// `None` for anything short of a clean success with non-empty output.
@@ -41,6 +42,31 @@ pub trait Git: SharedPort {
     /// Linked worktrees registered for the repository at `workspace`,
     /// excluding `workspace` itself. Empty on any failure.
     fn worktree_list(&self, workspace: &Path) -> Vec<PathBuf>;
+}
+
+/// The entries of `git status --porcelain -z`: paths as written, never quoted or escaped. A rename
+/// or copy entry is followed by its origin path.
+pub fn parse_porcelain_z(raw: &str) -> Vec<PorcelainEntry> {
+    let mut entries = Vec::new();
+    let mut fields = raw.split('\0');
+    while let Some(field) = fields.next() {
+        let Some((code, path)) = field
+            .split_at_checked(2)
+            .and_then(|(code, rest)| rest.strip_prefix(' ').map(|path| (code, path)))
+        else {
+            continue;
+        };
+        let orig_path = code
+            .contains(['R', 'C'])
+            .then(|| fields.next().map(str::to_string))
+            .flatten();
+        entries.push(PorcelainEntry {
+            code: code.to_string(),
+            path: path.to_string(),
+            orig_path,
+        });
+    }
+    entries
 }
 
 /// Run `git <args>` in `workspace`, returning stdout on success, `None` on
@@ -78,9 +104,9 @@ impl Git for GitRunner<'_> {
         Ok(crate::gitlog::parse_log(&raw))
     }
 
-    fn changed(&self, workspace: &Path, base: &str) -> Vec<String> {
+    fn changed(&self, workspace: &Path, base: &str) -> Result<Vec<String>, ToolError> {
         crate::gitlog::changed_with(workspace, base, |directory, args| {
-            run_git_capture(self.0, directory, args)
+            ToolClient::git(self.0, directory).raw(args)
         })
     }
 
@@ -137,7 +163,7 @@ impl Git for GitCli {
         GitRunner(&*crate::host_runner::current()).log(workspace, n, since)
     }
 
-    fn changed(&self, workspace: &Path, base: &str) -> Vec<String> {
+    fn changed(&self, workspace: &Path, base: &str) -> Result<Vec<String>, ToolError> {
         GitRunner(&*crate::host_runner::current()).changed(workspace, base)
     }
 
@@ -175,9 +201,15 @@ impl Git for RecordingGit {
         Ok(self.log_value.clone())
     }
 
-    fn changed(&self, _workspace: &Path, _base: &str) -> Vec<String> {
+    fn changed(&self, _workspace: &Path, _base: &str) -> Result<Vec<String>, ToolError> {
         self.calls.changed.fetch_add(1, Ordering::SeqCst);
-        self.changed_value.clone()
+        match &self.changed_error {
+            Some(stderr) => Err(ToolError::Failed {
+                command: "git diff".to_string(),
+                stderr: stderr.clone(),
+            }),
+            None => Ok(self.changed_value.clone()),
+        }
     }
 
     fn last_commit_date(&self, _workspace: &Path, file: &str) -> Option<String> {

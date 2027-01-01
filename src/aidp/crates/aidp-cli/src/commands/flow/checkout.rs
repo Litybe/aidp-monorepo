@@ -18,7 +18,6 @@ const GIT_NUL_SEPARATED: &str = "-z";
 /// Porcelain code of a tracked file modified in the work tree and not staged.
 const WORKTREE_MODIFIED_CODE: &str = " M";
 const GIT_UNTRACKED_ALL: &str = "-uall";
-const STATUS_CODE_LEN: usize = 2;
 const UNTRACKED_CODE: &str = "??";
 const META_SUFFIX: &str = ".meta";
 const OVERWRITTEN_HEADER: &str = "untracked working tree files would be overwritten";
@@ -38,6 +37,9 @@ const BLOCKED_DIRTY: &str = "dirty-checkout";
 const BLOCKED_STALE: &str = "stale-branch";
 const GIT_RESET: &str = "reset";
 const GIT_HARD_FLAG: &str = "--hard";
+const GIT_MERGE_BASE: &str = "merge-base";
+const GIT_IS_ANCESTOR: &str = "--is-ancestor";
+const GIT_HEAD: &str = "HEAD";
 
 /// The branch of the ticket: `fix/` for a bug, `feat/` otherwise, followed by the ticket key.
 pub(super) fn ticket_branch(ctx: &Ctx, key: &str) -> anyhow::Result<String> {
@@ -88,8 +90,9 @@ fn dirty_files(ctx: &Ctx, workspace: &Path) -> anyhow::Result<Vec<String>> {
         ],
     )?;
     let unity = is_unity_project(workspace);
-    Ok(parse_status(&raw)
+    Ok(aidp_core::git::parse_porcelain_z(&raw)
         .into_iter()
+        .map(|entry| (entry.code, entry.path))
         .filter(|(code, path)| !(unity && is_editor_noise(code, path)))
         .filter(|(code, path)| !is_line_ending_only(ctx, workspace, code, path))
         .map(|(code, path)| format!("{code} {path}"))
@@ -106,26 +109,6 @@ fn is_line_ending_only(ctx: &Ctx, workspace: &Path, code: &str, path: &str) -> b
             &["diff", "--ignore-cr-at-eol", "--quiet", "--", path],
         )
         .unwrap_or(false)
-}
-
-/// The `(XY, path)` entries of `git status --porcelain -z`. A rename or copy entry is followed by
-/// its origin path, which is dropped.
-fn parse_status(raw: &str) -> Vec<(String, String)> {
-    let mut entries = Vec::new();
-    let mut fields = raw.split('\0');
-    while let Some(field) = fields.next() {
-        let Some((code, path)) = field
-            .split_at_checked(STATUS_CODE_LEN)
-            .and_then(|(code, rest)| rest.strip_prefix(' ').map(|path| (code, path)))
-        else {
-            continue;
-        };
-        if code.contains(['R', 'C']) {
-            fields.next();
-        }
-        entries.push((code.to_string(), path.to_string()));
-    }
-    entries
 }
 
 /// What an open Unity editor produces on its own: the `.meta` of an asset that arrived without
@@ -287,6 +270,16 @@ fn sync_with_origin(
         git_stdout(ctx, workspace, &[GIT_RESET, GIT_HARD_FLAG, &remote_ref])?;
         return Ok(None);
     }
+    if git_succeeds(
+        ctx,
+        workspace,
+        &[GIT_MERGE_BASE, GIT_IS_ANCESTOR, GIT_HEAD, &remote_ref],
+    )? {
+        let files = dirty_files(ctx, workspace)?;
+        if !files.is_empty() {
+            return blocked_dirty(branch, base, branch, files).map(Some);
+        }
+    }
     let message = format!(
         "blocked: {BLOCKED_STALE}. `{branch}` ne peut pas avancer jusqu'à `{remote_ref}` (historique divergent) : le test ne tournerait pas sur le dernier code."
     );
@@ -295,6 +288,23 @@ fn sync_with_origin(
         "blocked_reason": BLOCKED_STALE, "message": message,
     }))
     .map(Some)
+}
+
+/// The checkout is left alone: `current` has local changes to commit or drop first.
+fn blocked_dirty(
+    branch: &str,
+    base: &str,
+    current: &str,
+    files: Vec<String>,
+) -> anyhow::Result<CommandOutput> {
+    let message = format!(
+        "blocked: {BLOCKED_DIRTY}. Le checkout principal a des modifications locales sur `{current}` :\n{}\nValide-les ou jette-les, puis relance.",
+        files_text(&files)
+    );
+    output(json!({
+        "branch": branch, "base": base, "created": false, "blocked": true,
+        "blocked_reason": BLOCKED_DIRTY, "message": message, "files": files,
+    }))
 }
 
 fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutput> {
@@ -326,14 +336,7 @@ fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutpu
         dirty_files(ctx, &workspace)?
     };
     if !files.is_empty() {
-        let message = format!(
-            "blocked: {BLOCKED_DIRTY}. Le checkout principal a des modifications locales sur `{current}` :\n{}\nValide-les ou jette-les, puis relance.",
-            files_text(&files)
-        );
-        return output(json!({
-            "branch": branch, "base": base, "created": false, "blocked": true,
-            "blocked_reason": BLOCKED_DIRTY, "message": message, "files": files,
-        }));
+        return blocked_dirty(&branch, &base, &current, files);
     }
     let local_ref = format!("{LOCAL_REF_PREFIX}{branch}");
     if git_succeeds(ctx, &workspace, &verify_args(&local_ref))? {
@@ -405,11 +408,7 @@ fn restore_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutput
             json!({ "restored": false, "reason": "already-on-base", "base": base, "pulled": pulled }),
         );
     }
-    let files = if force {
-        Vec::new()
-    } else {
-        dirty_files(ctx, &workspace)?
-    };
+    let files = dirty_files(ctx, &workspace)?;
     if !files.is_empty() {
         let message = format!(
             "Le checkout principal reste sur `{current}` (base `{base}`) : il a des modifications locales.\n{}",

@@ -651,7 +651,6 @@ fn pump(
     stdout: Box<dyn std::io::Read + Send>,
     events: Sender<AgentEvent>,
     control: ClaudeControl,
-    configuration: Option<Arc<aidp_agents::McpConfiguration>>,
     secrets: Vec<String>,
 ) {
     let ClaudeControl {
@@ -672,7 +671,6 @@ fn pump(
             if let AgentEvent::PermissionRequest { id, input, .. } = &event {
                 lock(&permissions).insert(id.clone(), input.clone());
             }
-            let event = crate::mcp_provider::redact_event(configuration.as_deref(), event);
             let _ = events.send(aidp_agents::redact::redact_event(&secrets, event));
         }
     }
@@ -707,6 +705,27 @@ impl ClaudeCodeProvider {
             Some(entry) => entry.resolved_env(&self.id, |name| std::env::var(name).ok()),
             None => Ok(BTreeMap::new()),
         }
+    }
+
+    /// Where this provider's CLI keeps its transcripts: the entry's `CLAUDE_CONFIG_DIR`, else `~/.claude`.
+    fn config_dir(&self) -> Option<std::path::PathBuf> {
+        let named = |name: &str| name.eq_ignore_ascii_case(CLAUDE_CONFIG_DIR_ENV);
+        self.alias
+            .as_ref()
+            .and_then(|entry| {
+                entry
+                    .env_from
+                    .iter()
+                    .find(|(name, _)| named(name))
+                    .and_then(|(_, source)| std::env::var(source).ok())
+                    .or_else(|| {
+                        let found = entry.env.iter().find(|(name, _)| named(name));
+                        found.map(|(_, value)| value.clone())
+                    })
+            })
+            .filter(|folder| !folder.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| aidp_util::paths::home_dir().map(|home| home.join(WORKSPACE_DIR)))
     }
 
     /// True for an alias whose entry names its own `program`: `AIDP_CLAUDE_BIN` does not replace it.
@@ -820,9 +839,10 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn find_session(&self, project_path: &str, session_id: &str) -> Result<String, AgentError> {
-        let home = aidp_util::paths::home_dir()
+        let folder = self
+            .config_dir()
             .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
-        crate::claude_sessions::find(&home, project_path, session_id).map(|found| found.id)
+        crate::claude_sessions::find(&folder, project_path, session_id).map(|found| found.id)
     }
 
     fn session_history(
@@ -830,9 +850,10 @@ impl AgentProvider for ClaudeCodeProvider {
         cwd: &str,
         session_id: &str,
     ) -> Result<Vec<serde_json::Value>, AgentError> {
-        let home = aidp_util::paths::home_dir()
+        let folder = self
+            .config_dir()
             .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
-        crate::claude_history::history(&home, cwd, session_id)
+        crate::claude_history::history(&folder, cwd, session_id)
     }
 
     fn list_external_sessions(
@@ -843,8 +864,9 @@ impl AgentProvider for ClaudeCodeProvider {
         if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        let scanned = aidp_util::paths::home_dir()
-            .map(|home| crate::claude_sessions::list(&home, project_path))
+        let scanned = self
+            .config_dir()
+            .map(|folder| crate::claude_sessions::list(&folder, project_path))
             .unwrap_or_default();
         if self.alias.is_none() {
             return scanned;
@@ -856,8 +878,9 @@ impl AgentProvider for ClaudeCodeProvider {
         if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        let scanned = aidp_util::paths::home_dir()
-            .map(|home| crate::claude_sessions::list_all(&home))
+        let scanned = self
+            .config_dir()
+            .map(|folder| crate::claude_sessions::list_all(&folder))
             .unwrap_or_default();
         if self.alias.is_none() {
             return scanned;
@@ -901,10 +924,13 @@ impl AgentProvider for ClaudeCodeProvider {
             .executable()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|_| self.program.clone());
+        let env = self.provider_env()?;
+        let env_remove = crate::claude_credentials::removals(&env, self.own_endpoint());
         Ok(InteractiveCommand {
             program,
             args,
-            env: self.provider_env()?,
+            env,
+            env_remove,
             session_id,
         })
     }
@@ -991,9 +1017,15 @@ impl AgentProvider for ClaudeCodeProvider {
         args.extend(claude_session_args(&spec)?);
         let provider_env = self.provider_env()?;
         let mut secrets = aidp_agents::redact::secret_values(&provider_env);
-        secrets.extend(aidp_agents::redact::mcp_secret_values(
-            spec.mcp_hub.as_deref(),
-        ));
+        aidp_agents::redact::add_mcp_secrets(
+            &mut secrets,
+            [
+                &spec.mcp_configuration,
+                &spec.additional_mcp_configuration,
+                &spec.mcp_hub,
+            ]
+            .map(|configuration| configuration.as_deref()),
+        );
         let mut environment = spec.env.clone();
         environment.retain(|name, _| !crate::claude_credentials::is_reserved(name));
         environment.extend(provider_env.clone());
@@ -1050,15 +1082,7 @@ impl AgentProvider for ClaudeCodeProvider {
             questions,
         };
         let pump_control = control.clone();
-        thread::spawn(move || {
-            pump(
-                stdout,
-                sender,
-                pump_control,
-                spec.mcp_configuration,
-                secrets,
-            );
-        });
+        thread::spawn(move || pump(stdout, sender, pump_control, secrets));
         Ok(AgentHandle::new(receiver, Box::new(control)))
     }
 }

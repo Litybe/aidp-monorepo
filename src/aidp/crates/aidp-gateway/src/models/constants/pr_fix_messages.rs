@@ -12,6 +12,8 @@ pub const PR_CLOSED_MESSAGE: &str = "the pull request is closed";
 pub const PR_MERGED_MESSAGE: &str = "the pull request is merged";
 pub const BUSY_MESSAGE_PREFIX: &str = "workspace is busy: ";
 pub const BECAME_BUSY_MESSAGE: &str = "workspace became busy before the session could start";
+pub const SESSION_LIMIT_MESSAGE: &str =
+    "the live session limit was reached before the session could start";
 pub const SESSION_FAILED_MESSAGE: &str = "the fix session did not finish";
 pub const UNKNOWN_AUTHOR: &str = "unknown";
 pub const TITLE_PREFIX: &str = "Fix PR ";

@@ -14,19 +14,10 @@ pub const ENDPOINT_ENV: [&str; 3] = [
     ANTHROPIC_API_KEY_ENV,
     ANTHROPIC_AUTH_TOKEN_ENV,
 ];
-/// Inherited from a host Claude Code session; they override a provider's own `ANTHROPIC_*` credentials.
-pub const HOST_AUTH_ENV: [&str; 6] = [
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH",
-    "CLAUDE_CODE_ACCOUNT_UUID",
-    "CLAUDE_CODE_ORGANIZATION_UUID",
-    "CLAUDE_CODE_USER_EMAIL",
-    "CLAUDE_CODE_ENTRYPOINT",
-];
 /// Names the directory holding a Claude Code login: an entry that sets it uses another account.
 pub const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 /// Name prefixes only a provider entry may set: endpoint, credentials, cloud backend and auth skips.
 pub const RESERVED_ENV_PREFIXES: [&str; 3] =
     ["ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SKIP_"];
-/// Names only a provider entry may set, besides [`HOST_AUTH_ENV`].
+/// Names only a provider entry may set, besides the host session login variables.
 pub const RESERVED_ENV_NAMES: [&str; 2] = [CLAUDE_CONFIG_DIR_ENV, "AWS_BEARER_TOKEN_BEDROCK"];

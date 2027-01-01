@@ -156,21 +156,26 @@ fn write_vault_config(vault_root: &Path) -> anyhow::Result<PathBuf> {
     let cfg = aidp_core::vault::config_file().ok_or_else(|| {
         anyhow::anyhow!("cannot locate the home directory for ~/.aidp/config.json")
     })?;
-    if let Some(parent) = cfg.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut doc: serde_json::Value = std::fs::read_to_string(&cfg)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
+    write_vault_key(&cfg, vault_root)?;
+    Ok(cfg)
+}
+
+/// Sets `vault` in the config file `cfg`; a file that is not a JSON object is refused and kept.
+fn write_vault_key(cfg: &Path, vault_root: &Path) -> anyhow::Result<()> {
+    let refused = |failure: aidp_gateway::models::enums::ProviderSettingsFailure| {
+        let (_, body) = failure.into_reply();
+        let reason = body["error"].as_str().unwrap_or_default();
+        anyhow::anyhow!("{}: {reason}", cfg.display())
+    };
+    let _guard = aidp_gateway::provider_config_file::lock_updates();
+    let mut doc = aidp_gateway::provider_config_file::load_document(cfg).map_err(refused)?;
     if let serde_json::Value::Object(m) = &mut doc {
         m.insert(
             "vault".into(),
             serde_json::Value::String(vault_root.display().to_string()),
         );
     }
-    std::fs::write(&cfg, serde_json::to_vec_pretty(&doc)?)?;
-    Ok(cfg)
+    aidp_gateway::provider_config_file::write_document(cfg, &doc).map_err(refused)
 }
 
 fn init(
@@ -361,3 +366,7 @@ fn render_archive_text(
 #[cfg(test)]
 #[path = "../../tests/unit/vault_archive_render_tests.rs"]
 mod archive_render_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/vault_config_tests.rs"]
+mod config_tests;

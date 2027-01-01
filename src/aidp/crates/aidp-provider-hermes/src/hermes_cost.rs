@@ -7,22 +7,16 @@ use aidp_agents::{ModelPrice, TokenUsage};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::models::constants::hermes_cost::{
-    BUSY_TIMEOUT, FREE_BILLING_PROVIDER, HERMES_DIR, HERMES_HIDDEN_DIR, HERMES_HOME_ENV, HOME_ENV,
-    LOCAL_APP_DATA_ENV, PRICE_EFFORT_SUFFIXES, SESSION_ARCHIVED_QUERY, SESSION_TREE_QUERY,
-    STATE_DB_FILE, SUBAGENT_USAGES_QUERY, USER_PROFILE_ENV,
+    BUSY_TIMEOUT, FREE_BILLING_PROVIDER, PRICE_EFFORT_SUFFIXES, SESSION_ARCHIVED_QUERY,
+    SESSION_TREE_QUERY, STATE_DB_FILE, SUBAGENT_USAGES_QUERY,
 };
 use crate::models::{HermesSessionCostRow, HermesSubagentUsage};
 
 /// `$HERMES_HOME`, else `%LOCALAPPDATA%/hermes`, else `~/.hermes`.
 pub(crate) fn hermes_home(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    lookup(HERMES_HOME_ENV)
-        .map(PathBuf::from)
-        .or_else(|| lookup(LOCAL_APP_DATA_ENV).map(|dir| Path::new(&dir).join(HERMES_DIR)))
-        .or_else(|| {
-            lookup(HOME_ENV)
-                .or_else(|| lookup(USER_PROFILE_ENV))
-                .map(|dir| Path::new(&dir).join(HERMES_HIDDEN_DIR))
-        })
+    aidp_util::paths::hermes_homes(|name| lookup(name).map(Into::into))
+        .into_iter()
+        .next()
 }
 
 pub fn state_db_path(lookup: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {

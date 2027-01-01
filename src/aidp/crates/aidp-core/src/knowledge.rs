@@ -25,6 +25,7 @@
 //! so the decision is made **here**, deterministically, and exposed as
 //! `aidp knowledge resolve` — the agent is told the answer, it does not guess it.
 
+use crate::obsidian::yaml_str;
 use aidp_util::text::split_frontmatter;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -318,6 +319,9 @@ pub struct Resolution {
     pub weak: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<Candidate>,
+    /// The retired note behind a `supersede` decision, which the run must not write.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub superseded: Option<Candidate>,
     /// Plain-English instruction, embedded verbatim in prompts.
     pub instruction: String,
 }
@@ -498,7 +502,8 @@ pub fn resolve_within(
     // consideration even though it is precisely the one `resolve` must catch.
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut raw_top_score = 0.0f32;
-    let mut raw_top_slug: Option<&str> = None;
+    let mut raw_top: Option<&FeatureNote> = None;
+    let mut raw_top_how = String::new();
 
     for n in notes.iter() {
         let mut best_raw = 0.0f32;
@@ -520,9 +525,13 @@ pub fn resolve_within(
                 how = format!("{q} → {reason}");
             }
         }
-        if best_raw > raw_top_score {
+        let wins_tie = best_raw >= raw_top_score
+            && !n.is_superseded()
+            && raw_top.is_some_and(FeatureNote::is_superseded);
+        if best_raw > raw_top_score || wins_tie {
             raw_top_score = best_raw;
-            raw_top_slug = Some(n.slug.as_str());
+            raw_top = Some(n);
+            raw_top_how.clone_from(&how);
         }
         if best_post > 0.0 {
             candidates.push(Candidate {
@@ -542,7 +551,6 @@ pub fn resolve_within(
     });
     candidates.truncate(MAX_CANDIDATES);
     let top = candidates.first().map(|c| c.score).unwrap_or(0.0);
-    let raw_top_note = raw_top_slug.and_then(|s| notes.iter().find(|n| n.slug == s));
 
     // A run whose only identifier is `PIXEL-1234` cannot be matched by name: the
     // business feature is named in the ticket, which `aidp` does not read. Say so
@@ -552,43 +560,48 @@ pub fn resolve_within(
     // A note that would have earned a confident UPDATE on its raw score, but
     // is marked superseded, is redirected rather than either silently updated
     // (it is history) or silently treated as ambiguous (the match is real).
-    let supersede_source = raw_top_note
+    let supersede_source = raw_top
         .filter(|_| raw_top_score >= UPDATE_THRESHOLD)
         .filter(|n| n.is_superseded());
 
     let decision;
     let target;
     let slug;
-    let mut broken_pointer: Option<(String, String)> = None; // (old slug, dead `superseded_by`)
+    let mut broken_pointer: Option<String> = None;
 
     if let Some(old) = supersede_source {
-        match &old.superseded_by {
-            Some(by) => {
-                let by_slug = slugify(by);
-                match notes.iter().find(|n| n.slug == by_slug) {
-                    Some(new_note) => {
-                        decision = Decision::Supersede;
-                        target = Some(new_note.path.clone());
-                        slug = Some(new_note.slug.clone());
-                    }
-                    // A dangling `superseded_by` is an authoring mistake, not
-                    // evidence of a new feature: never let it fall through to
-                    // `create`. Force the agent to stop and read instead.
-                    None => {
-                        decision = Decision::Ambiguous;
-                        target = None;
-                        slug = None;
-                        broken_pointer = Some((old.slug.clone(), by.clone()));
-                    }
-                }
-            }
-            // Superseded (via `valid_until` / `status: deprecated`) but no
-            // designated successor yet: treat the replacement as a new note.
-            None => {
+        match successor(notes, old) {
+            Successor::Current(new_note) => {
                 decision = Decision::Supersede;
-                let s = suggest_slug(&qs);
+                target = Some(new_note.path.clone());
+                slug = Some(new_note.slug.clone());
+            }
+            // Retired with no successor: treat the replacement as a new note.
+            Successor::Retired => {
+                decision = Decision::Supersede;
+                let s = free_slug(notes, suggest_slug(&qs));
                 target = Some(dir.join(format!("{s}.md")));
                 slug = Some(s);
+            }
+            // A dangling `superseded_by` is an authoring mistake, not evidence of a new
+            // feature: never let it fall through to `create`.
+            Successor::Missing(last, by) => {
+                decision = Decision::Ambiguous;
+                target = None;
+                slug = None;
+                broken_pointer = Some(format!(
+                    "`{}` claims it is superseded by `{by}`, but no note with that slug exists in this base — the pointer is broken. This is NOT evidence of a new feature: do not create a note from a dead link. Fix `superseded_by` on `{}`, or read the closest candidates below and decide by hand.",
+                    last.slug, last.slug
+                ));
+            }
+            Successor::Cycle(last) => {
+                decision = Decision::Ambiguous;
+                target = None;
+                slug = None;
+                broken_pointer = Some(format!(
+                    "The `superseded_by` chain of `{}` loops back on itself at `{}`. This is NOT evidence of a new feature: do not create a note. Fix `superseded_by` on `{}`, or read the closest candidates below and decide by hand.",
+                    old.slug, last.slug, last.slug
+                ));
             }
         }
     } else if top >= UPDATE_THRESHOLD {
@@ -602,7 +615,7 @@ pub fn resolve_within(
         slug = None;
     } else {
         decision = Decision::Create;
-        let s = suggest_slug(&qs);
+        let s = free_slug(notes, suggest_slug(&qs));
         target = Some(dir.join(format!("{s}.md")));
         slug = Some(s);
     }
@@ -612,10 +625,8 @@ pub fn resolve_within(
             .map(|p| p.display().to_string())
             .unwrap_or_default()
     };
-    let instruction = if let Some((old_slug, dead_by)) = &broken_pointer {
-        format!(
-            "`{old_slug}` claims it is superseded by `{dead_by}`, but no note with that slug exists in this base — the pointer is broken. This is NOT evidence of a new feature: do not create a note from a dead link. Fix `superseded_by` on `{old_slug}`, or read the closest candidates below and decide by hand."
-        )
+    let instruction = if let Some(broken) = broken_pointer {
+        broken
     } else {
         match decision {
             Decision::Update => format!(
@@ -655,6 +666,17 @@ pub fn resolve_within(
         _ => round2(top),
     };
 
+    let superseded = supersede_source
+        .filter(|_| decision == Decision::Supersede)
+        .map(|old| Candidate {
+            slug: old.slug.clone(),
+            name: old.name.clone(),
+            path: old.path.clone(),
+            score: score_out,
+            matched_on: raw_top_how,
+            findings: old.findings.clone(),
+        });
+
     Resolution {
         decision,
         queries: qs,
@@ -664,8 +686,36 @@ pub fn resolve_within(
         score: score_out,
         weak,
         candidates,
+        superseded,
         instruction,
     }
+}
+
+/// Where the `superseded_by` chain of a retired note ends.
+enum Successor<'a> {
+    Current(&'a FeatureNote),
+    Retired,
+    Missing(&'a FeatureNote, &'a str),
+    Cycle(&'a FeatureNote),
+}
+
+fn successor<'a>(notes: &'a [FeatureNote], old: &'a FeatureNote) -> Successor<'a> {
+    let mut seen = BTreeSet::from([old.slug.as_str()]);
+    let mut note = old;
+    while note.is_superseded() {
+        let Some(by) = note.superseded_by.as_deref() else {
+            return Successor::Retired;
+        };
+        let by_slug = slugify(by);
+        let Some(next) = notes.iter().find(|n| n.slug == by_slug) else {
+            return Successor::Missing(note, by);
+        };
+        if !seen.insert(next.slug.as_str()) {
+            return Successor::Cycle(note);
+        }
+        note = next;
+    }
+    Successor::Current(note)
 }
 
 /// Transverse notes at the base root (`architecture.md`, `domain.md`, …), by
@@ -856,6 +906,24 @@ fn suggest_slug(queries: &[String]) -> String {
     }
 }
 
+/// `base`, suffixed `-v2`, `-v3`... while a note of the base already uses that file name.
+fn free_slug(notes: &[FeatureNote], base: String) -> String {
+    let taken = |slug: &str| {
+        notes.iter().any(|note| {
+            note.path
+                .file_stem()
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(slug))
+        })
+    };
+    let mut slug = base.clone();
+    let mut version = 2;
+    while taken(&slug) {
+        slug = format!("{base}-v{version}");
+        version += 1;
+    }
+    slug
+}
+
 /// `PIXEL-1234`, `ABC-7`. Uppercase project key, dash, digits.
 pub fn is_ticket_key(s: &str) -> bool {
     let s = s.trim();
@@ -917,25 +985,12 @@ pub fn feature_note_path(knowledge_dir: &Path, slug: &str) -> Result<PathBuf, St
 pub(crate) fn normalize(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.to_lowercase().chars() {
-        let mapped: &str = match c {
-            'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => "a",
-            'ç' => "c",
-            'è' | 'é' | 'ê' | 'ë' => "e",
-            'î' | 'ï' | 'í' | 'ì' => "i",
-            'ô' | 'ö' | 'ó' | 'ò' | 'õ' => "o",
-            'ù' | 'û' | 'ü' | 'ú' => "u",
-            'ÿ' | 'ý' => "y",
-            'ñ' => "n",
-            'œ' => "oe",
-            'æ' => "ae",
-            'ß' => "ss",
-            c if c.is_ascii_alphanumeric() => {
-                out.push(c);
-                continue;
-            }
-            _ => " ",
-        };
-        out.push_str(mapped);
+        match aidp_util::text::fold_accent(c) {
+            Some(plain) => out.push_str(plain),
+            None if c == 'ß' => out.push_str("ss"),
+            None if c.is_ascii_alphanumeric() => out.push(c),
+            None => out.push(' '),
+        }
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1076,15 +1131,18 @@ pub fn supersede_frontmatter(text: &str, by: &str, reason: Option<&str>, today: 
     let mut wants: Vec<(&str, String)> = vec![
         ("status", "deprecated".to_string()),
         ("valid_until", today.to_string()),
-        ("superseded_by", yaml_scalar_str(by)),
+        ("superseded_by", yaml_str(by)),
     ];
     if let Some(r) = reason {
-        wants.push(("supersede_reason", yaml_scalar_str(r)));
+        wants.push(("supersede_reason", yaml_str(r)));
     }
+
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
 
     // Absent, or opened but never closed: too malformed to upsert safely.
     let Some((yaml, body)) = split_frontmatter(text) else {
-        return prepend_frontmatter(&wants, text.strip_prefix('\u{feff}').unwrap_or(text));
+        let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+        return prepend_frontmatter(&wants, body, newline);
     };
     let fm_lines: Vec<&str> = yaml.lines().collect();
     let after: Vec<&str> = body.lines().collect();
@@ -1107,20 +1165,21 @@ pub fn supersede_frontmatter(text: &str, by: &str, reason: Option<&str>, today: 
         }
     }
 
-    let mut out = String::from("---\n");
+    let mut out = format!("---{newline}");
     for l in &out_fm {
         out.push_str(l);
-        out.push('\n');
+        out.push_str(newline);
     }
-    out.push_str("---\n");
+    out.push_str("---");
+    out.push_str(newline);
     for l in &after {
         out.push_str(l);
-        out.push('\n');
+        out.push_str(newline);
     }
     // `.lines()` erases whether the source ended in a trailing newline; do not
     // manufacture one that was not there.
-    if !text.ends_with('\n') && out.ends_with('\n') {
-        out.pop();
+    if !text.ends_with('\n') && out.ends_with(newline) {
+        out.truncate(out.len() - newline.len());
     }
     out
 }
@@ -1137,38 +1196,14 @@ fn is_frontmatter_key_line(line: &str, key: &str) -> bool {
 /// treats a frontmatter-less file as a note (identity from the filename), so
 /// `supersede` must be able to mark it superseded too, instead of silently
 /// doing nothing.
-fn prepend_frontmatter(wants: &[(&str, String)], body: &str) -> String {
-    let mut out = String::from("---\n");
+fn prepend_frontmatter(wants: &[(&str, String)], body: &str, newline: &str) -> String {
+    let mut out = format!("---{newline}");
     for (k, v) in wants {
-        out.push_str(&format!("{k}: {v}\n"));
+        out.push_str(&format!("{k}: {v}{newline}"));
     }
-    out.push_str("---\n\n");
+    out.push_str(&format!("---{newline}{newline}"));
     out.push_str(body);
     out
-}
-
-/// Quote a frontmatter scalar only when the raw text would otherwise be
-/// misread as YAML (colon, `#`, quotes, leading/trailing whitespace, a literal
-/// newline). Free text a human typed for `--reason` is the only caller.
-fn yaml_scalar_str(s: &str) -> String {
-    let needs_quotes = s.is_empty()
-        || s.trim() != s
-        || s.contains(['\n', '\r'])
-        || s.contains([':', '#', '"', '\'']);
-    if needs_quotes {
-        // Order matters: backslash first (doubles any backslash already
-        // present), then the quote, then the literal `\n`/`\r` bytes last —
-        // otherwise the backslash just inserted to represent the newline
-        // would itself get doubled by the backslash pass.
-        let escaped = s
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r");
-        format!("\"{escaped}\"")
-    } else {
-        s.to_string()
-    }
 }
 
 #[cfg(test)]
@@ -1379,12 +1414,11 @@ mod tests {
 
         // The body (everything after the closing `---`) is untouched.
         // Normalize CRLF first: the fixture may be checked out with CRLF line
-        // endings (e.g. on Windows), in which case the frontmatter delimiter
-        // in `original` is `---\r\n`, not `---\n` — but `supersede_frontmatter`
-        // always emits LF-only output, so a raw split would never line up.
+        // endings (e.g. on Windows), which `supersede_frontmatter` keeps.
         let orig_normalized = original.replace("\r\n", "\n");
         let orig_body = orig_normalized.split("---\n").nth(2).unwrap();
-        let new_body = rewritten.split("---\n").nth(2).unwrap();
+        let new_normalized = rewritten.replace("\r\n", "\n");
+        let new_body = new_normalized.split("---\n").nth(2).unwrap();
         assert_eq!(orig_body, new_body);
     }
 
@@ -1764,3 +1798,7 @@ mod tests {
         panic!("Intentional panic to test TempWorkspace cleanup");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/knowledge_tests.rs"]
+mod regression_tests;

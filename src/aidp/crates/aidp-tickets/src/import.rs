@@ -14,7 +14,7 @@ use crate::ticket_rows;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 
 /// What an import found, stored under [`META_IMPORT_REPORT`].
@@ -30,6 +30,21 @@ pub struct ImportReport {
     pub bad_fragments: Vec<BadFragment>,
     pub files: Vec<String>,
     pub failures: Vec<ImportFailure>,
+    /// Something could not be read: the import is not marked done and runs again.
+    #[serde(skip)]
+    incomplete: bool,
+}
+
+impl ImportReport {
+    /// Records a read error; bad content (not UTF-8) is final, anything else is worth a retry.
+    fn unreadable(&mut self, path: &Path, error: &std::io::Error) {
+        tracing::warn!("cannot read {}: {error}", path.display());
+        self.incomplete |= error.kind() != ErrorKind::InvalidData;
+        self.failures.push(ImportFailure {
+            path: path.display().to_string(),
+            error: error.to_string(),
+        });
+    }
 }
 
 /// Shape of the legacy `counter.json`.
@@ -58,9 +73,10 @@ pub(crate) fn run(
         ..ImportReport::default()
     };
     if report.found {
+        let retry = crate::state_access::meta_get(transaction, META_IMPORT_REPORT)?.is_some();
         import_notes(transaction, &todo, &mut report)?;
-        import_events(transaction, &todo, &mut report)?;
-        import_documents(transaction, &todo, &mut report)?;
+        import_events(transaction, &todo, retry, &mut report)?;
+        import_documents(transaction, &todo, retry, &mut report)?;
         if let Some(dir) = config_dir {
             copy_configs(&todo, dir, &mut report);
         }
@@ -76,6 +92,9 @@ pub(crate) fn run(
         UPSERT_META,
         [META_IMPORT_REPORT, &serde_json::to_string(&report)?],
     )?;
+    if report.incomplete {
+        return Ok(());
+    }
     transaction.execute(
         UPSERT_META,
         [META_TICKETS_IMPORTED, &chrono::Utc::now().to_rfc3339()],
@@ -107,8 +126,14 @@ pub(crate) fn journal_path(vault_root: &Path) -> PathBuf {
 /// rewrites the event figures of the stored report. Records its own marker.
 pub(crate) fn repair_journal(transaction: &Connection, vault_root: &Path) -> anyhow::Result<()> {
     let file = journal_path(vault_root);
-    let Some(outcome) = read_journal(transaction, &file, true)? else {
-        return Ok(());
+    let outcome = match read_journal(transaction, &file, true) {
+        Ok(Some(outcome)) => outcome,
+        Ok(None) => return Ok(()),
+        Err(error) if error.is::<std::io::Error>() => {
+            tracing::warn!("cannot read the legacy journal {}: {error}", file.display());
+            return Ok(());
+        }
+        Err(error) => return Err(error),
     };
     if let Some(text) = crate::state_access::meta_get(transaction, META_IMPORT_REPORT)? {
         if let Ok(mut report) = serde_json::from_str::<serde_json::Value>(&text) {
@@ -137,7 +162,7 @@ pub(crate) fn repair_journal(transaction: &Connection, vault_root: &Path) -> any
 pub(crate) fn recover_hashes(transaction: &Connection, vault_root: &Path) -> anyhow::Result<()> {
     let mut recovered = 0usize;
     let mut claimed = std::collections::BTreeSet::new();
-    for (path, archived) in legacy_notes(&vault_root.join(LEGACY_TODO_DIR)) {
+    for (path, archived) in legacy_notes(&vault_root.join(LEGACY_TODO_DIR)).0 {
         let Ok((ticket, body, extra, text)) = read_note(&path) else {
             continue;
         };
@@ -183,20 +208,26 @@ fn is_untouched(
         && serde_json::to_value(&stored)? == serde_json::to_value(ticket)?)
 }
 
-/// Every legacy ticket note of `todo` with whether it sits in an `archive/` folder, in a stable order.
-pub(crate) fn legacy_notes(todo: &Path) -> Vec<(PathBuf, bool)> {
-    let folders = service_folders(todo);
+/// Every legacy ticket note of `todo` with whether it sits in an `archive/` folder, in a stable
+/// order, and the folders that could not be listed.
+#[expect(clippy::type_complexity, reason = "two lists returned to one caller")]
+pub(crate) fn legacy_notes(todo: &Path) -> (Vec<(PathBuf, bool)>, Vec<(PathBuf, std::io::Error)>) {
+    let mut failed = Vec::new();
+    let folders = listed(todo, &mut failed, |name, meta| {
+        meta.is_dir() && !name.starts_with('_') && !name.starts_with('.')
+    });
     let live = folders.iter().map(|folder| (folder.clone(), false));
     let archived = folders
         .iter()
         .map(|folder| (folder.join(LEGACY_ARCHIVE_DIR), true));
-    live.chain(archived)
-        .flat_map(|(folder, is_archived)| {
-            notes_in(&folder)
-                .into_iter()
-                .map(move |path| (path, is_archived))
-        })
-        .collect()
+    let mut notes = Vec::new();
+    for (folder, is_archived) in live.chain(archived) {
+        let found = listed(&folder, &mut failed, |name, meta| {
+            meta.is_file() && name.ends_with(LEGACY_NOTE_EXTENSION) && !name.starts_with('_')
+        });
+        notes.extend(found.into_iter().map(|path| (path, is_archived)));
+    }
+    (notes, failed)
 }
 
 /// SHA-256 of a note's text, as lowercase hex.
@@ -208,38 +239,35 @@ pub(crate) fn hash_text(text: &str) -> String {
         .collect()
 }
 
-fn service_folders(todo: &Path) -> Vec<PathBuf> {
-    let mut folders: Vec<PathBuf> = fs::read_dir(todo)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.metadata().is_ok_and(|meta| meta.is_dir()))
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            !name.starts_with('_') && !name.starts_with('.')
-        })
-        .map(|entry| entry.path())
-        .collect();
-    folders.sort();
-    folders
-}
-
-fn notes_in(folder: &Path) -> Vec<PathBuf> {
-    let mut notes: Vec<PathBuf> = fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.metadata().is_ok_and(|meta| meta.is_file()))
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name.ends_with(LEGACY_NOTE_EXTENSION) && !name.starts_with('_')
-        })
-        .map(|entry| entry.path())
-        .collect();
-    notes.sort();
-    notes
+/// The sorted entries of `folder` that `keep` accepts. Only a missing folder is empty.
+fn listed(
+    folder: &Path,
+    failed: &mut Vec<(PathBuf, std::io::Error)>,
+    keep: fn(&str, &fs::Metadata) -> bool,
+) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut fail = |error: std::io::Error| {
+        if error.kind() != ErrorKind::NotFound {
+            failed.push((folder.to_path_buf(), error));
+        }
+    };
+    match fs::read_dir(folder) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry.and_then(|entry| Ok((entry.metadata()?, entry))) {
+                    Ok((meta, entry)) => {
+                        if keep(&entry.file_name().to_string_lossy(), &meta) {
+                            found.push(entry.path());
+                        }
+                    }
+                    Err(error) => fail(error),
+                }
+            }
+        }
+        Err(error) => fail(error),
+    }
+    found.sort();
+    found
 }
 
 fn import_notes(
@@ -247,7 +275,11 @@ fn import_notes(
     todo: &Path,
     report: &mut ImportReport,
 ) -> anyhow::Result<()> {
-    for (path, is_archived) in legacy_notes(todo) {
+    let (notes, failed) = legacy_notes(todo);
+    for (folder, error) in failed {
+        report.unreadable(&folder, &error);
+    }
+    for (path, is_archived) in notes {
         match read_note(&path) {
             Ok((ticket, body, extra, text)) => {
                 let written = aidp_state::import_state::guarded(transaction, || {
@@ -270,13 +302,16 @@ fn import_notes(
                     }
                 }
             }
-            Err(error) => {
-                tracing::warn!("not importing {}: {error}", path.display());
-                report.failures.push(ImportFailure {
-                    path: path.display().to_string(),
-                    error: format!("{error:#}"),
-                });
-            }
+            Err(error) => match error.downcast_ref::<std::io::Error>() {
+                Some(io) => report.unreadable(&path, io),
+                None => {
+                    tracing::warn!("not importing {}: {error}", path.display());
+                    report.failures.push(ImportFailure {
+                        path: path.display().to_string(),
+                        error: format!("{error:#}"),
+                    });
+                }
+            },
         }
     }
     Ok(())
@@ -332,11 +367,17 @@ fn insert(
 fn import_events(
     transaction: &Transaction,
     todo: &Path,
+    retry: bool,
     report: &mut ImportReport,
 ) -> anyhow::Result<()> {
     let file = todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE);
-    let Some(outcome) = read_journal(transaction, &file, false)? else {
-        return Ok(());
+    let outcome = match read_journal(transaction, &file, retry) {
+        Ok(Some(outcome)) => outcome,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            report.unreadable(&file, &error.downcast::<std::io::Error>()?);
+            return Ok(());
+        }
     };
     report.events += outcome.inserted;
     report.recovered_events += outcome.recovered;
@@ -375,7 +416,7 @@ fn parse_line(line: &str) -> JournalLine {
     }
 }
 
-/// Reads the journal into `ticket_events`, `None` when it cannot be opened. With `skip_existing`
+/// Reads the journal into `ticket_events`, `None` when there is none. With `skip_existing`
 /// an event already in the table (same instant, key, transition, actor, reason, session) is kept
 /// once.
 fn read_journal(
@@ -383,19 +424,18 @@ fn read_journal(
     file: &Path,
     skip_existing: bool,
 ) -> anyhow::Result<Option<JournalOutcome>> {
-    let Ok(handle) = fs::File::open(file) else {
-        return Ok(None);
+    let handle = match fs::File::open(file) {
+        Ok(handle) => handle,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
     };
     let mut outcome = JournalOutcome {
         inserted: 0,
         recovered: 0,
         fragments: Vec::new(),
     };
-    for (index, raw) in BufReader::new(handle)
-        .split(b'\n')
-        .map_while(Result::ok)
-        .enumerate()
-    {
+    for (index, raw) in BufReader::new(handle).split(b'\n').enumerate() {
+        let raw = raw?;
         let text = String::from_utf8_lossy(&raw);
         let line = text.trim();
         if line.is_empty() {
@@ -427,11 +467,19 @@ fn read_journal(
 fn import_documents(
     transaction: &Transaction,
     todo: &Path,
+    retry: bool,
     report: &mut ImportReport,
 ) -> anyhow::Result<()> {
     let state = todo.join(LEGACY_STATE_DIR);
     let counter = state.join(LEGACY_COUNTER_FILE);
-    if let Ok(text) = fs::read_to_string(&counter) {
+    let imported = |key: &str| -> anyhow::Result<bool> {
+        Ok(retry && crate::state_access::meta_get(transaction, key)?.is_some())
+    };
+    let text = match imported(META_COUNTER)? {
+        true => None,
+        false => legacy_text(&counter, report),
+    };
+    if let Some(text) = text {
         match serde_json::from_str::<LegacyCounter>(&text).ok() {
             Some(LegacyCounter { last }) => {
                 transaction.execute(UPSERT_META, [META_COUNTER, &last.to_string()])?;
@@ -449,7 +497,10 @@ fn import_documents(
         (LEGACY_GITHUB_SYNC_FILE, META_GITHUB_SYNC),
     ] {
         let path = state.join(file);
-        let Ok(text) = fs::read_to_string(&path) else {
+        if imported(key)? {
+            continue;
+        }
+        let Some(text) = legacy_text(&path, report) else {
             continue;
         };
         if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
@@ -463,6 +514,18 @@ fn import_documents(
         }
     }
     Ok(())
+}
+
+/// The text of a legacy state file, `None` when it is missing or (recorded) unreadable.
+fn legacy_text(path: &Path, report: &mut ImportReport) -> Option<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => {
+            report.unreadable(path, &error);
+            None
+        }
+    }
 }
 
 fn copy_configs(todo: &Path, config_dir: &Path, report: &mut ImportReport) {

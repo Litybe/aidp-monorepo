@@ -36,6 +36,7 @@ use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::RunMachineEvent;
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
+use crate::models::native_stage_view::NativeStageView;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::models::unsettled_runs::UnsettledRuns;
 use crate::models::workspace_lock::WorkspaceLock;
@@ -144,25 +145,28 @@ impl HolderWatch {
         let handle = std::thread::Builder::new()
             .name(format!("{THREAD_PREFIX}{HOLDER_THREAD_SUFFIX}"))
             .spawn(move || {
-                let mut recorded: Option<String> = None;
+                let mut recorded: Option<PrWorkspaceHolder> = None;
                 while !flag.load(Ordering::SeqCst) {
                     let (stage, run_id) =
                         watched.read_view(|view| (current_stage(view), view.run_id.clone()));
-                    if recorded.as_deref() != Some(stage.as_str()) {
+                    let held_stage = recorded.as_ref().map(|held| held.stage.as_str());
+                    if held_stage != Some(stage.as_str()) {
                         let holder = PrWorkspaceHolder {
-                            stage: stage.clone(),
+                            stage,
                             run_id: Some(run_id.clone()),
                             session_id: None,
                             acquired_at: crate::time::now_iso(),
                         };
                         match pr_workspace_holder::write(&vault.root, &segment, number, &holder) {
-                            Ok(()) => recorded = Some(stage),
+                            Ok(()) => recorded = Some(holder),
                             Err(error) => tracing::warn!(%error, "workspace holder not recorded"),
                         }
                     }
                     std::thread::sleep(DEFAULT_POLL);
                 }
-                pr_workspace_holder::remove(&vault.root, &segment, number);
+                if let Some(holder) = recorded {
+                    pr_workspace_holder::release(&vault.root, &segment, number, &holder);
+                }
             })
             .ok();
         HolderWatch { finished, handle }
@@ -174,6 +178,29 @@ impl HolderWatch {
         if let Some(handle) = self.handle {
             let _ = handle.join();
         }
+    }
+}
+
+/// Every stage named by the plan `layers`, loop bodies included.
+fn stages_of(pipe: &Pipeline, layers: &[Vec<String>]) -> Vec<String> {
+    let mut names = Vec::new();
+    for name in layers.iter().flatten() {
+        names.push(name.clone());
+        if let Some(stage) = pipeline::find_stage(pipe, name) {
+            names.extend(stage.body.iter().map(|inner| inner.name.clone()));
+        }
+    }
+    names
+}
+
+/// Rows a retry runs again: failed, cancelled, or skipped only because a dependency failed.
+fn is_retryable(row: &NativeStageView) -> bool {
+    match row.status {
+        NativeStageStatus::Failed | NativeStageStatus::Cancelled => true,
+        NativeStageStatus::Skipped => {
+            row.reason.as_deref() == Some(NativeReason::DependencyFailed.as_str())
+        }
+        _ => false,
     }
 }
 
@@ -471,8 +498,8 @@ impl NativeRunManager {
             pipe,
             control: Arc::new(RunControl::default()),
         });
-        lock(&self.live).insert(live.store.run_id(), live.clone());
-        Ok(live)
+        let run_id = live.store.run_id();
+        Ok(lock(&self.live).entry(run_id).or_insert(live).clone())
     }
 
     /// The live run, or the run loaded from the index (registered, not started).
@@ -528,7 +555,24 @@ impl NativeRunManager {
                 if let Some(watch) = lock(&watch_for_thread).take() {
                     watch.finish();
                 }
+                let cancel_missed = || {
+                    live.control.is_cancelled()
+                        && !live.control.is_suspended()
+                        && !live.store.status().is_terminal()
+                };
+                let apply_cancel = || {
+                    if cancel_missed() {
+                        if let Err(error) = exec.cancel_idle() {
+                            tracing::warn!(%error, "cancellation not persisted");
+                        }
+                    }
+                };
+                apply_cancel();
                 deps.lock.release(&key);
+                if cancel_missed() && deps.lock.try_acquire(&key) {
+                    apply_cancel();
+                    deps.lock.release(&key);
+                }
             });
         match spawned {
             Ok(handle) => {
@@ -624,11 +668,10 @@ impl NativeRunManager {
             return found;
         };
         for record in run::list_unsettled(&database).unwrap_or_default() {
-            let in_memory = lock(&self.live).contains_key(&record.run_id);
             let Some(view) = self.live_or_stored(&record) else {
                 continue;
             };
-            if record.is_final && !in_memory {
+            if record.is_final {
                 found.newly_settled.push(view);
             } else {
                 found.open.push(view);
@@ -693,7 +736,7 @@ impl NativeRunManager {
         Ok(())
     }
 
-    /// Runs the failed or cancelled rows of `stage` again, and resumes the run.
+    /// Runs the failed or cancelled rows of `stage` and their dependents again, and resumes the run.
     pub fn retry(self: &Arc<Self>, run_id: &str, stage: &str) -> anyhow::Result<()> {
         let _admission = lock(&self.start_guard);
         self.require_running()?;
@@ -705,12 +748,7 @@ impl NativeRunManager {
             .stages
             .iter()
             .filter(|row| row.name == stage || row.name.starts_with(&format!("{stage}#")))
-            .filter(|row| {
-                matches!(
-                    row.status,
-                    NativeStageStatus::Failed | NativeStageStatus::Cancelled
-                )
-            })
+            .filter(|row| is_retryable(row))
             .map(|row| row.name.clone())
             .collect();
         if rows.is_empty() {
@@ -731,12 +769,7 @@ impl NativeRunManager {
             .view()
             .stages
             .iter()
-            .filter(|row| {
-                matches!(
-                    row.status,
-                    NativeStageStatus::Failed | NativeStageStatus::Cancelled
-                )
-            })
+            .filter(|row| is_retryable(row))
             .map(|row| row.name.clone())
             .collect();
         if rows.is_empty() {
@@ -760,18 +793,18 @@ impl NativeRunManager {
         else {
             return Err(not_found(format!("stage `{stage}` is not in run {run_id}")));
         };
-        let from_here: Vec<&String> = view.plan[layer..].iter().flatten().collect();
+        let from_here = stages_of(&live.pipe, &view.plan[layer..]);
         let rows: Vec<String> = view
             .stages
             .iter()
             .filter(|row| {
                 from_here
                     .iter()
-                    .any(|name| row.name == **name || row.name.starts_with(&format!("{name}#")))
+                    .any(|name| row.name == *name || row.name.starts_with(&format!("{name}#")))
             })
             .map(|row| row.name.clone())
             .collect();
-        live.store.reset_and_resume(&rows)?;
+        live.store.restart_and_resume(&rows, &from_here)?;
         self.spawn(live)
     }
 
@@ -834,7 +867,7 @@ impl NativeRunManager {
         self.require_running()?;
         let live = self.live_or_load(run_id)?;
         let view = live.store.view();
-        if view.pending_gate.as_deref() != Some(stage) {
+        if !view.status.is_terminal() && view.pending_gate.as_deref() != Some(stage) {
             return Err(conflict(format!("run {run_id} does not wait at `{stage}`")));
         }
         if self.deps.lock.is_busy(&run_lock_key(run_id)) {

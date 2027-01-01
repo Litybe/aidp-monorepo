@@ -453,7 +453,18 @@ pub trait SessionPort: Send + Sync {
         None
     }
 
+    /// Who is working in the directory `path`, when a session or a stage is.
+    fn workspace_holder(&self, _path: &Path) -> Option<String> {
+        None
+    }
+
     fn start(&self, launch: &PipelineLaunch) -> anyhow::Result<SessionStart>;
+
+    /// The session step `step` of ticket `ticket_key` started for this execution and still runs,
+    /// cancellation excluded. A sibling execution's ticket worktree never matches.
+    fn live_run_of(&self, _execution_key: &str, _ticket_key: &str, _step: &str) -> Option<String> {
+        None
+    }
 
     /// Restarts the failed stages of a paused native run, so a retried step continues it.
     /// False when `session_id` is not a paused native run.
@@ -550,13 +561,13 @@ impl BudgetGuard for RateLimitGuard {
         crate::ticket_ceiling::exceeded(&self.vault_root, ticket, &records)
     }
 
-    fn raise_ticket_ceiling(&self, ticket: &str) {
+    fn raise_ticket_ceiling(&self, ticket: &str) -> anyhow::Result<()> {
         let records = self.sessions.query(&crate::models::SessionQuery {
             ticket: Some(ticket.to_string()),
             limit: Some(TICKET_SESSIONS_LIMIT),
             ..Default::default()
         });
-        crate::ticket_ceiling::raise(&self.vault_root, ticket, &records);
+        crate::ticket_ceiling::raise(&self.vault_root, ticket, &records)
     }
 
     fn allows(&self, template: &str) -> bool {
@@ -564,9 +575,13 @@ impl BudgetGuard for RateLimitGuard {
         let config = aidp_tickets::config::load(&self.vault_root).budget;
         let stats = budget::BudgetStats::load(&self.vault_root);
         let mix = [template.to_string()];
-        let eval = self
-            .sessions
-            .evaluate_budget(&[], &mix, &stats, &config, self.clock.now_ms());
+        let eval = self.sessions.evaluate_budget(
+            &self.sessions.live(),
+            &mix,
+            &stats,
+            &config,
+            self.clock.now_ms(),
+        );
         match eval.verdict {
             Verdict::Allow { max_launches, .. } | Verdict::Conservative { max_launches, .. } => {
                 max_launches > 0
@@ -607,13 +622,8 @@ impl ManagerSessions {
         let record = self.manager.get(session_id)?;
         let run = crate::runs::resolve_run(&record.cwd, record.workflow_run_id.as_deref());
         let Some(run) = run else {
-            let status = match record.status {
-                SessionStatus::Done => PipelineRunStatus::Done,
-                SessionStatus::Cancelled => PipelineRunStatus::Cancelled,
-                _ => PipelineRunStatus::Failed,
-            };
             return Some((
-                status.as_str().to_string(),
+                ended_status(record.status).as_str().to_string(),
                 session_outputs(session_id, None, None),
             ));
         };
@@ -621,7 +631,26 @@ impl ManagerSessions {
             .and_then(|view| view[RUN_STATUS_KEY].as_str().map(str::to_string))
             .unwrap_or_else(|| PipelineRunStatus::Failed.as_str().to_string());
         let outputs = session_outputs(session_id, Some(&run.run_id), Some(&run.run_dir));
-        Some((status, outputs))
+        Some((outcome_status(status, record.status), outputs))
+    }
+}
+
+fn ended_status(session: SessionStatus) -> PipelineRunStatus {
+    match session {
+        SessionStatus::Done => PipelineRunStatus::Done,
+        SessionStatus::Cancelled => PipelineRunStatus::Cancelled,
+        _ => PipelineRunStatus::Failed,
+    }
+}
+
+/// A run left unfinished by a session that failed or was cancelled ends as that session did.
+fn outcome_status(recorded: String, session: SessionStatus) -> String {
+    let unfinished =
+        recorded == RunStatus::Running.as_str() || recorded == RunStatus::Pending.as_str();
+    if unfinished && session != SessionStatus::Done {
+        ended_status(session).as_str().to_string()
+    } else {
+        recorded
     }
 }
 
@@ -654,7 +683,7 @@ fn native_ended(view: &NativeRunView, status: PipelineRunStatus) -> SessionState
     }
 }
 
-/// The run id and dir, the path of each `pr.json`, `pr-body.md`, `findings.json` and `verify.json` a stage wrote,
+/// The run id and dir, the path of the latest `pr.json`, `pr-body.md`, `findings.json` and `verify.json` written,
 /// then the keys of the last stage's `result.json` (see [`super::step_outputs`]).
 fn native_outputs(view: &NativeRunView) -> BTreeMap<String, Value> {
     let mut outputs = session_outputs_for_run(&view.run_id, &view.run_dir);
@@ -666,8 +695,10 @@ fn native_outputs(view: &NativeRunView) -> BTreeMap<String, Value> {
         .filter(|path| path.is_dir())
         .collect();
     stage_dirs.sort();
+    let mut latest = super::step_outputs::stage_dirs_latest_first(view);
+    latest.append(&mut stage_dirs);
     for (key, file) in NATIVE_OUTPUT_FILES {
-        let found = stage_dirs
+        let found = latest
             .iter()
             .map(|dir| dir.join(file))
             .find(|path| path.is_file());
@@ -717,6 +748,11 @@ impl SessionPort for ManagerSessions {
         self.projects.get(name)?.test_checkout.map(PathBuf::from)
     }
 
+    fn workspace_holder(&self, path: &Path) -> Option<String> {
+        self.manager
+            .workspace_holder(&crate::worktrees::normalize_path(path))
+    }
+
     fn project_for(&self, ticket: &Value) -> Option<ProjectRef> {
         let name = [TICKET_PROJECT, TICKET_SERVICE]
             .iter()
@@ -757,6 +793,36 @@ impl SessionPort for ManagerSessions {
                 Ok(SessionStart::Queued)
             }
         }
+    }
+
+    fn live_run_of(&self, execution_key: &str, ticket_key: &str, step: &str) -> Option<String> {
+        let in_own_workspace = |path: &Path| {
+            crate::worktrees::worktree_owner(path).is_none_or(|owner| owner == execution_key)
+        };
+        let started_by_the_step = |origin: &Origin| {
+            origin.is(OriginKind::Flow)
+                && origin.r#ref.as_deref() == Some(ticket_key)
+                && origin.label.as_deref() == Some(step)
+        };
+        let native = self.launcher.native().list().into_iter().find(|view| {
+            view.request
+                .origin
+                .as_ref()
+                .is_some_and(started_by_the_step)
+                && in_own_workspace(&view.workspace)
+                && matches!(native_session_state(view), SessionState::Running)
+        });
+        native.map(|view| view.run_id).or_else(|| {
+            self.manager
+                .live()
+                .into_iter()
+                .find(|record| {
+                    record.status != SessionStatus::Cancelling
+                        && started_by_the_step(&record.origin)
+                        && in_own_workspace(Path::new(&record.cwd))
+                })
+                .map(|record| record.id)
+        })
     }
 
     fn resume_paused(&self, session_id: &str) -> bool {

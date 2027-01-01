@@ -72,6 +72,17 @@ pub fn pauses_run(status: EnvelopeStatus) -> bool {
     )
 }
 
+/// The outcome a plan task or shard row already holds; `None` while it still has to run.
+fn settled_outcome(status: NativeStageStatus) -> Option<TaskStatus> {
+    match status {
+        NativeStageStatus::Done => Some(TaskStatus::Success),
+        NativeStageStatus::Failed => Some(TaskStatus::Failed),
+        NativeStageStatus::Cancelled => Some(TaskStatus::Cancelled),
+        NativeStageStatus::Skipped => Some(TaskStatus::Skipped),
+        NativeStageStatus::Pending | NativeStageStatus::Running => None,
+    }
+}
+
 /// True while a correction loop must run its body again.
 pub fn loop_continues(condition_holds: bool, iteration: u32, max: u32) -> bool {
     condition_holds && iteration < max
@@ -438,7 +449,7 @@ fn verify_task_scope(
     isolated: bool,
     outcome: &mut TaskOutcome,
 ) -> anyhow::Result<()> {
-    let mut written = scope_guard::changed_since(workspace, baseline, runner);
+    let mut written = scope_guard::changed_since(workspace, baseline, runner)?;
     let peer_files = peer_files(scheduled, schedule, slots, isolated);
     let verdict = scope_guard::verify_task_writes(
         &written,
@@ -872,7 +883,7 @@ impl RunExec {
         }
         self.store.begin(&spec.name)?;
         self.emit(EVENT_RUN_STAGE_CHANGED, Some(&spec.name));
-        let mut job = SessionJob {
+        let job = SessionJob {
             stage: spec.clone(),
             label: spec.name.clone(),
             prompt: self.dispatcher.stage_prompt(spec)?,
@@ -881,31 +892,44 @@ impl RunExec {
             guard_scope: is_executor(spec) && !parallel,
             workspace: None,
         };
-        let mut run = self.dispatcher.run_job(&job)?;
-        if self.store.read_view(|view| view.autonomous) {
-            if let Some(envelope) = blocked_reply(&run) {
-                let answers = auto_answers(&envelope.ask_user_questions);
-                job.prompt = format!("{}{}", job.prompt, retry_note(&answers));
-                let journal = blocked_journal(&spec.name, envelope, answers);
-                self.store.add_assumptions(&spec.name, journal)?;
-                run = self.dispatcher.run_job(&job)?;
-                if blocked_reply(&run).is_some() {
-                    return self.fail_stage(&spec.name, NativeReason::BlockedTwice.as_str());
-                }
-            }
-        }
+        let run = self.run_with_auto_answer(&spec.name, job)?;
         self.conclude(spec, run)
     }
 
-    /// Records the outcome of a stage session and applies the pause rules.
+    /// Runs `job`; an autonomous run answers a blocked reply itself and relaunches it once.
+    fn run_with_auto_answer(&self, stage: &str, mut job: SessionJob) -> anyhow::Result<SessionRun> {
+        let run = self.dispatcher.run_job(&job)?;
+        if !self.store.read_view(|view| view.autonomous) {
+            return Ok(run);
+        }
+        let Some(envelope) = blocked_reply(&run) else {
+            return Ok(run);
+        };
+        let answers = auto_answers(&envelope.ask_user_questions);
+        job.prompt = format!("{}{}", job.prompt, retry_note(&answers));
+        let journal = blocked_journal(stage, envelope, answers);
+        self.store.add_assumptions(stage, journal)?;
+        if let Some(usage) = &run.usage {
+            self.store.add_usage(stage, usage)?;
+        }
+        self.dispatcher.run_job(&job)
+    }
+
+    /// Records the outcome of a stage session and applies the pause rules. Every check runs before
+    /// the row is written: a resume never re-checks a done row.
     fn conclude(&self, spec: &StageSpec, run: SessionRun) -> anyhow::Result<RunStatus> {
         let name = spec.name.as_str();
-        if !matches!(run.outcome, SessionOutcome::Completed(_)) {
+        let blocked_twice =
+            self.store.read_view(|view| view.autonomous) && blocked_reply(&run).is_some();
+        if blocked_twice || !matches!(run.outcome, SessionOutcome::Completed(_)) {
             if let Some(usage) = &run.usage {
                 self.store.add_usage(name, usage)?;
             }
         }
-        let envelope = match run.outcome {
+        if blocked_twice {
+            return self.fail_stage(name, NativeReason::BlockedTwice.as_str());
+        }
+        let mut envelope = match run.outcome {
             SessionOutcome::Cancelled => {
                 self.store
                     .cancel_row(name, NativeReason::Cancelled.as_str())?;
@@ -914,36 +938,47 @@ impl RunExec {
             SessionOutcome::Failed(reason) => return self.fail_stage(name, &reason),
             SessionOutcome::Completed(envelope) => envelope,
         };
-        self.store
-            .settle(name, &envelope, run.usage.as_ref(), run.duration_ms)?;
         let status = EnvelopeStatus::parse(&envelope.status);
-        if pauses_run(status) {
-            let reason = format!("reply status {}: {}", status.as_str(), envelope.summary);
-            return self.fail_stage(name, &reason);
-        }
-        if let Some(reason) = self.merge_findings(spec, &envelope)? {
-            return self.fail_stage(name, &reason);
-        }
-        if let Some(reason) = self.harness_gap(spec) {
-            return self.fail_stage(name, &reason);
-        }
-        self.emit(EVENT_RUN_STAGE_CHANGED, Some(name));
-        Ok(RunStatus::Running)
+        let failure = if pauses_run(status) {
+            Some(format!(
+                "reply status {}: {}",
+                status.as_str(),
+                envelope.summary
+            ))
+        } else {
+            match self.merge_findings(spec, &mut envelope)? {
+                Some(reason) => Some(reason),
+                None => self.harness_gap(spec, &envelope),
+            }
+        };
+        let (usage, duration_ms) = (run.usage.as_ref(), run.duration_ms);
+        let Some(reason) = failure else {
+            self.store.settle(name, &envelope, usage, duration_ms)?;
+            self.emit(EVENT_RUN_STAGE_CHANGED, Some(name));
+            return Ok(RunStatus::Running);
+        };
+        self.store
+            .settle_failed(name, &envelope, usage, duration_ms, &reason)?;
+        self.pause_on_stage(name, &reason)
     }
 
     fn fail_stage(&self, name: &str, reason: &str) -> anyhow::Result<RunStatus> {
         self.store.fail(name, reason)?;
+        self.pause_on_stage(name, reason)
+    }
+
+    fn pause_on_stage(&self, name: &str, reason: &str) -> anyhow::Result<RunStatus> {
         self.emit(EVENT_RUN_STAGE_CHANGED, Some(name));
         self.halt(RunStatus::Paused, format!("{name}: {reason}"))
     }
 
-    fn harness_gap(&self, spec: &StageSpec) -> Option<String> {
+    fn harness_gap(&self, spec: &StageSpec, envelope: &NativeReplyEnvelope) -> Option<String> {
         if !spec.contracts.contains(&ContractFlag::HarnessGapPause) {
             return None;
         }
-        let unevaluated = self
-            .store
-            .signals(&spec.name)
+        let unevaluated = envelope
+            .signals
+            .as_ref()
             .and_then(|signals| signals.get(UNEVALUATED_KEY).and_then(Value::as_u64))
             .unwrap_or(0);
         (unevaluated > 0).then(|| format!("{unevaluated} check(s) could not be evaluated"))
@@ -953,7 +988,7 @@ impl RunExec {
     fn merge_findings(
         &self,
         spec: &StageSpec,
-        envelope: &NativeReplyEnvelope,
+        envelope: &mut NativeReplyEnvelope,
     ) -> anyhow::Result<Option<String>> {
         let Some(merge) = pipeline::find_stage(&self.pipe, &spec.name)
             .and_then(|stage| stage.merge_findings.as_ref())
@@ -1000,11 +1035,15 @@ impl RunExec {
         }
         let out = self.dispatcher.stage_dir(&spec.name).join(&merge.out);
         std::fs::write(&out, serde_json::to_vec_pretty(&outcome.findings)?)?;
-        self.store.set_signal(
-            &spec.name,
-            HAS_BLOCKING_KEY,
+        let mut signals = match envelope.signals.take() {
+            Some(Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        signals.insert(
+            HAS_BLOCKING_KEY.to_string(),
             Value::Bool(outcome.findings.has_blocking_findings),
-        )?;
+        );
+        envelope.signals = Some(Value::Object(signals));
         Ok(None)
     }
 
@@ -1058,6 +1097,12 @@ impl RunExec {
         let names = step_names(body);
         let mut iteration = self.store.loop_iteration(container);
         let mut resuming = iteration >= 1 && self.body_unfinished(&names);
+        let refresh = body_producer.zip(source_stage);
+        let pending = !resuming && self.store.loop_refresh_pending(container);
+        if let (Some((producer, source)), true) = (refresh, pending) {
+            self.store
+                .refresh_source_signals(container, producer, source)?;
+        }
         loop {
             if !resuming {
                 let holds = self.loop_condition(container, has_condition, source_stage, signal);
@@ -1065,22 +1110,25 @@ impl RunExec {
                     break;
                 }
                 iteration += 1;
-                self.store.set_loop_iteration(container, iteration)?;
-                if iteration > 1 {
-                    self.store.reset(&self.rows_under(&names))?;
-                }
+                let rows = if iteration > 1 {
+                    self.rows_under(&names)
+                } else {
+                    Vec::new()
+                };
+                self.store.set_loop_iteration(container, iteration, &rows)?;
             }
             resuming = false;
             let status = self.exec_steps(body)?;
             if status != RunStatus::Running {
                 return Ok(status);
             }
-            if let (Some(producer), Some(source)) = (body_producer, source_stage) {
-                self.store.copy_signals(producer, source)?;
+            if let Some((producer, source)) = refresh {
+                self.store
+                    .refresh_source_signals(container, producer, source)?;
             }
         }
-        let refreshed = body_producer.is_some() && source_stage.is_some();
-        if refreshed && self.loop_condition(container, has_condition, source_stage, signal) {
+        if refresh.is_some() && self.loop_condition(container, has_condition, source_stage, signal)
+        {
             let reason = format!(
                 "`{container}` did not converge after {iteration} iteration(s); blocking findings remain"
             );
@@ -1112,16 +1160,15 @@ impl RunExec {
             .unwrap_or(false)
     }
 
-    /// True when some body row started but not all of them settled: the loop was interrupted mid-iteration.
+    /// True when a body row is not settled: the counted iteration still has work, even when every
+    /// row is pending (the count and the reset are one transaction).
     fn body_unfinished(&self, names: &[String]) -> bool {
-        let rows: Vec<NativeStageStatus> = names
-            .iter()
-            .filter_map(|name| self.store.row_status(name))
-            .collect();
-        rows.iter().any(|status| !status.is_settled())
-            && rows
-                .iter()
-                .any(|status| *status != NativeStageStatus::Pending)
+        names.iter().any(|name| {
+            !self
+                .store
+                .row_status(name)
+                .is_some_and(|status| status.is_settled())
+        })
     }
 
     /// The rows named in `names` plus their `<stage>#<id>` sub-rows.
@@ -1186,15 +1233,22 @@ impl RunExec {
         self.emit(EVENT_RUN_STAGE_CHANGED, Some(&spec.name));
         let stage_dir = self.dispatcher.stage_dir(&spec.name);
         let base = self.dispatcher.stage_prompt(spec)?;
-        let pending: Vec<(usize, Vec<String>)> = shards
-            .into_iter()
-            .enumerate()
-            .filter(|(index, _)| {
-                let label = row_name(&spec.name, &format!("{SHARD_PREFIX}{}", index + 1));
-                self.store.row_status(&label) != Some(NativeStageStatus::Done)
-            })
-            .collect();
         let policy = self.pipe.settings.on_item_failure;
+        let mut pending: Vec<(usize, Vec<String>)> = Vec::new();
+        let mut failed_before = false;
+        for (index, labels) in shards.into_iter().enumerate() {
+            let label = row_name(&spec.name, &format!("{SHARD_PREFIX}{}", index + 1));
+            match self.store.row_status(&label).and_then(settled_outcome) {
+                Some(outcome) => failed_before |= outcome == TaskStatus::Failed,
+                None => pending.push((index, labels)),
+            }
+        }
+        if failed_before && policy == ItemFailurePolicy::Pause {
+            return self.halt(
+                RunStatus::Paused,
+                format!("a shard of `{}` failed", spec.name),
+            );
+        }
         let cap = max_parallel(&self.pipe.settings);
         for chunk in pending.chunks(cap) {
             let results: Vec<anyhow::Result<RunStatus>> = std::thread::scope(|scope| {
@@ -1261,24 +1315,26 @@ impl RunExec {
             guard_scope: false,
             workspace: None,
         };
-        let run = self.dispatcher.run_job(&job)?;
-        self.settle_sub_row(&spec.name, &label, run)
+        let run = self.run_with_auto_answer(&spec.name, job)?;
+        self.settle_sub_row(&spec.name, &label, run, None)
     }
 
     /// Records a plan task or shard outcome on its row. `Running` means it counts as done.
+    /// A `violation` fails the row of a completed reply and keeps its envelope.
     fn settle_sub_row(
         &self,
         stage: &str,
         label: &str,
         run: SessionRun,
+        violation: Option<String>,
     ) -> anyhow::Result<RunStatus> {
+        if let Some(usage) = &run.usage {
+            self.store.add_usage(stage, usage)?;
+        }
         if matches!(run.outcome, SessionOutcome::Cancelled) {
             self.store
                 .cancel_row(label, NativeReason::Cancelled.as_str())?;
             return Ok(RunStatus::Cancelled);
-        }
-        if let Some(usage) = &run.usage {
-            self.store.add_usage(stage, usage)?;
         }
         let envelope = match run.outcome {
             SessionOutcome::Completed(envelope) => envelope,
@@ -1289,11 +1345,16 @@ impl RunExec {
             }
             SessionOutcome::Cancelled => return Ok(RunStatus::Cancelled),
         };
-        self.store.settle(label, &envelope, None, run.duration_ms)?;
-        let status = EnvelopeStatus::parse(&envelope.status);
-        let failed = pauses_run(status);
-        if failed {
-            self.store.fail(label, &envelope.summary)?;
+        let failure = violation.or_else(|| {
+            pauses_run(EnvelopeStatus::parse(&envelope.status)).then(|| envelope.summary.clone())
+        });
+        let failed = failure.is_some();
+        match failure {
+            Some(reason) => {
+                self.store
+                    .settle_failed(label, &envelope, None, run.duration_ms, &reason)?
+            }
+            None => self.store.settle(label, &envelope, None, run.duration_ms)?,
         }
         self.emit(EVENT_RUN_STAGE_CHANGED, Some(label));
         Ok(if failed {
@@ -1360,7 +1421,7 @@ impl RunExec {
             guard_scope: is_executor(spec),
             workspace: None,
         };
-        let run = self.dispatcher.run_job(&job)?;
+        let run = self.run_with_auto_answer(&spec.name, job)?;
         self.conclude(spec, run)
     }
 
@@ -1410,16 +1471,26 @@ impl RunExec {
             &workspace,
             self.deps.runner.as_ref(),
             exempt.as_deref(),
-        );
+        )?;
         let settled: Vec<(String, TaskStatus)> = schedule
             .tasks
             .iter()
-            .filter(|scheduled| {
+            .filter(|_| !alone)
+            .filter_map(|scheduled| {
                 let label = task_label(spec, &scheduled.task.id, alone);
-                !alone && self.store.row_status(&label) == Some(NativeStageStatus::Done)
+                let outcome = self.store.row_status(&label).and_then(settled_outcome)?;
+                Some((scheduled.task.id.clone(), outcome))
             })
-            .map(|scheduled| (scheduled.task.id.clone(), TaskStatus::Success))
             .collect();
+        let halt_on_failure =
+            alone || self.pipe.settings.on_item_failure == ItemFailurePolicy::Pause;
+        let failed_before = settled
+            .iter()
+            .find(|(_, outcome)| *outcome == TaskStatus::Failed);
+        if let (true, Some((id, _))) = (halt_on_failure, failed_before) {
+            let label = task_label(spec, id, alone);
+            return self.halt(RunStatus::Paused, format!("task `{label}` failed"));
+        }
         let isolate = task_isolation::should_isolate(alone, schedule.effective_parallel());
         let iso_root = task_isolation::isolation_root(&view.run_dir);
         if isolate {
@@ -1431,8 +1502,6 @@ impl RunExec {
             ticket_lock: &ticket_lock,
         });
         let slots = PlanSlots::new(schedule.effective_parallel(), settled);
-        let halt_on_failure =
-            alone || self.pipe.settings.on_item_failure == ItemFailurePolicy::Pause;
         let cancelled = || self.control.is_cancelled();
         let worker = |scheduled: &ScheduledTask| {
             self.run_task(
@@ -1505,8 +1574,10 @@ impl RunExec {
     ) -> anyhow::Result<()> {
         for id in slots.skipped_ids() {
             let label = task_label(spec, &id, alone);
-            self.store
-                .skip(&label, NativeReason::DependencyFailed.as_str())?;
+            if self.store.row_status(&label) != Some(NativeStageStatus::Skipped) {
+                self.store
+                    .skip(&label, NativeReason::DependencyFailed.as_str())?;
+            }
             self.store
                 .mark_task(&spec.name, &id, TaskStatus::Skipped, None)?;
         }
@@ -1537,6 +1608,8 @@ impl RunExec {
         Ok(())
     }
 
+    /// Runs one plan task. Its writes are checked (and applied back when isolated) before its row
+    /// is settled: a crash never leaves a done row with unverified writes or lost changes.
     #[allow(clippy::too_many_arguments)]
     fn run_task(
         &self,
@@ -1610,10 +1683,13 @@ impl RunExec {
         let task_workspace = isolated
             .as_ref()
             .map_or(workspace.as_path(), |task| task.tree.path.as_path());
-        let baseline = (!alone).then(|| {
-            let exempt = exempt.as_deref().filter(|_| isolated.is_none());
-            scope_guard::capture_task_baseline(task_workspace, self.deps.runner.as_ref(), exempt)
-        });
+        let baseline = (!alone)
+            .then(|| {
+                let exempt = exempt.as_deref().filter(|_| isolated.is_none());
+                let runner = self.deps.runner.as_ref();
+                scope_guard::capture_task_baseline(task_workspace, runner, exempt)
+            })
+            .transpose()?;
         let job = SessionJob {
             stage: spec.clone(),
             label: label.clone(),
@@ -1627,17 +1703,11 @@ impl RunExec {
             guard_scope: alone && is_executor(spec),
             workspace: isolated.as_ref().map(|task| task.tree.path.clone()),
         };
-        let mut run = self.dispatcher.run_job(&job)?;
+        let mut run = self.run_with_auto_answer(&spec.name, job)?;
         let tokens = run.usage.as_ref().map(|usage| usage.output);
-        // An isolated task is checked and applied back before its row is marked done, so a crash
-        // in between never leaves a done row whose changes were lost.
         let mut decided = None;
-        if let (Some(task), Some(baseline), Some(setup), true) = (
-            isolated.as_ref(),
-            baseline.as_ref(),
-            isolation,
-            session_succeeded(&run),
-        ) {
+        let mut violation = None;
+        if let (Some(baseline), true) = (baseline.as_ref(), session_succeeded(&run)) {
             let mut outcome = outcome_of(RunStatus::Running, tokens);
             verify_task_scope(
                 self.deps.runner.as_ref(),
@@ -1646,10 +1716,12 @@ impl RunExec {
                 schedule,
                 slots,
                 baseline,
-                true,
+                isolated.is_some(),
                 &mut outcome,
             )?;
-            if outcome.is_success() {
+            if let (true, Some(task), Some(setup)) =
+                (outcome.is_success(), isolated.as_ref(), isolation)
+            {
                 let _ticket = lock_ticket(setup.ticket_lock);
                 apply_task(
                     &workspace,
@@ -1660,7 +1732,12 @@ impl RunExec {
             }
             if !outcome.is_success() {
                 let reason = outcome.reason.unwrap_or(NativeReason::TaskFailed);
-                run.outcome = SessionOutcome::Failed(row_reason(reason, &outcome.violations));
+                let reason = row_reason(reason, &outcome.violations);
+                if isolated.is_some() {
+                    run.outcome = SessionOutcome::Failed(reason);
+                } else {
+                    violation = Some(reason);
+                }
                 outcome.tokens = tokens;
             }
             decided = Some(outcome);
@@ -1668,26 +1745,12 @@ impl RunExec {
         let status = if alone {
             self.conclude(spec, run)?
         } else {
-            self.settle_sub_row(&spec.name, &label, run)?
+            self.settle_sub_row(&spec.name, &label, run, violation)?
         };
         let settled_failed = decided
             .as_ref()
             .is_some_and(|outcome| !outcome.is_success());
-        let mut outcome = decided.unwrap_or_else(|| outcome_of(status, tokens));
-        if let (true, Some(baseline), None) =
-            (outcome.is_success(), baseline.as_ref(), isolated.as_ref())
-        {
-            verify_task_scope(
-                self.deps.runner.as_ref(),
-                task_workspace,
-                scheduled,
-                schedule,
-                slots,
-                baseline,
-                false,
-                &mut outcome,
-            )?;
-        }
+        let outcome = decided.unwrap_or_else(|| outcome_of(status, tokens));
         if outcome.status == TaskStatus::Failed && !alone && !settled_failed {
             if let Some(reason) = outcome.reason {
                 self.store

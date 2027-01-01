@@ -42,6 +42,9 @@ pub struct FlowState {
     /// The entry of `def.entries` the run was started from by hand, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
+    /// Per step, the starts held back before any pipeline ran (budget, resource, ticket ceiling).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub held_starts: BTreeMap<String, u32>,
 }
 
 impl FlowState {
@@ -66,7 +69,14 @@ impl FlowState {
             started_at: None,
             ended_at: None,
             entry: None,
+            held_starts: BTreeMap::new(),
         }
+    }
+
+    /// True when a pipeline of `step` already ran, so the next one is a retry.
+    pub fn is_retry(&self, step: &str) -> bool {
+        let held = self.held_starts.get(step).copied().unwrap_or(0);
+        self.steps.get(step).is_some_and(|s| s.iteration > held)
     }
 
     /// True until the `Start` event has been applied.

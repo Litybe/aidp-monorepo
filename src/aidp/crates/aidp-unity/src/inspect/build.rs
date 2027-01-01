@@ -2,7 +2,7 @@
 
 use super::health::is_unused_candidate;
 use super::ProjectIndex;
-use crate::bridge_file::{read_json, write_atomic};
+use crate::bridge_file::write_atomic;
 use crate::UnityError;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -139,14 +139,23 @@ pub struct ProfilerSnapshot {
     pub draw_calls: Option<u32>,
 }
 
-/// The stored snapshots of `path`, empty when the file is absent or unreadable.
-pub fn load_profiler_snapshots(path: &Path) -> Vec<ProfilerSnapshot> {
-    read_json(path).unwrap_or_default()
+/// The stored snapshots of `path`, empty when the file is absent.
+pub fn load_profiler_snapshots(path: &Path) -> Result<Vec<ProfilerSnapshot>, UnityError> {
+    let unreadable = |reason: String| UnityError::Unreadable {
+        path: path.to_path_buf(),
+        reason,
+    };
+    let text = match aidp_core::text::read_text_lenient(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(unreadable(error.to_string())),
+    };
+    serde_json::from_str(&text).map_err(|error| unreadable(error.to_string()))
 }
 
 /// Appends `snapshot` to the file, keeping the newest 100, written atomically.
 pub fn append_profiler_snapshot(path: &Path, snapshot: ProfilerSnapshot) -> Result<(), UnityError> {
-    let mut all = load_profiler_snapshots(path);
+    let mut all = load_profiler_snapshots(path)?;
     all.push(snapshot);
     let excess = all.len().saturating_sub(MAX_SNAPSHOTS);
     all.drain(..excess);

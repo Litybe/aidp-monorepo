@@ -17,9 +17,10 @@ const FILE_SUFFIX: &str = "_file";
 /// Keys `result.json` can never replace: run identity and file outputs the facts read.
 const PROTECTED: &[&str] = &["runId", "runDir", "sessionId", "pr_file", "pr_body"];
 
-/// The last stage that ran: the latest finished, shards and plan tasks left out.
-fn last_stage(view: &NativeRunView) -> Option<&NativeStageView> {
-    view.stages
+/// The stages that ran, latest finished first, shards and plan tasks left out.
+fn ran_stages(view: &NativeRunView) -> Vec<&NativeStageView> {
+    let mut rows: Vec<(usize, &NativeStageView)> = view
+        .stages
         .iter()
         .enumerate()
         .filter(|(_, row)| !row.name.contains(SHARD_MARKER))
@@ -29,8 +30,17 @@ fn last_stage(view: &NativeRunView) -> Option<&NativeStageView> {
                 NativeStageStatus::Done | NativeStageStatus::Failed
             )
         })
-        .max_by_key(|(index, row)| (row.finished_at.clone().unwrap_or_default(), *index))
-        .map(|(_, row)| row)
+        .collect();
+    rows.sort_by_key(|(index, row)| (row.finished_at.clone().unwrap_or_default(), *index));
+    rows.into_iter().rev().map(|(_, row)| row).collect()
+}
+
+/// The dirs of the stages that ran, latest finished first.
+pub(super) fn stage_dirs_latest_first(view: &NativeRunView) -> Vec<PathBuf> {
+    ran_stages(view)
+        .into_iter()
+        .map(|row| stage_dir(view, &row.name))
+        .collect()
 }
 
 fn stage_dir(view: &NativeRunView, name: &str) -> PathBuf {
@@ -56,7 +66,7 @@ fn read_object(path: &std::path::Path) -> Option<Map<String, Value>> {
 
 /// Keys of the last stage: `result.json`, else the `signals` of its reply.
 pub fn last_stage_outputs(view: &NativeRunView) -> Map<String, Value> {
-    let Some(row) = last_stage(view) else {
+    let Some(row) = ran_stages(view).into_iter().next() else {
         return Map::new();
     };
     let signals = row.signals.as_ref().and_then(Value::as_object);

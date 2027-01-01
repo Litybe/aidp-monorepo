@@ -200,3 +200,39 @@ fn a_deadline_after_the_maximum_duration_does_not_panic() {
     assert!(deadline_after(Duration::MAX) >= before);
     assert!(deadline_after(Duration::from_secs(1)) > before);
 }
+
+#[test]
+fn a_value_computed_across_a_clear_is_returned_but_not_stored() {
+    let cache: SwrCache<&str, u32> = SwrCache::new(LONG_TTL);
+    let other = cache.clone();
+    let first = cache.get(KEY, move || {
+        other.clear();
+        Ok::<_, ()>(1)
+    });
+    assert_eq!(first, Ok(1));
+    assert_eq!(cache.len(), 0);
+    let other = cache.clone();
+    let forced = cache.refresh(KEY, || {
+        other.clear();
+        Ok::<_, ()>(2)
+    });
+    assert_eq!(forced, Ok(2));
+    assert_eq!(cache.len(), 0);
+}
+
+#[test]
+fn a_panicking_refresh_leaves_the_key_refreshable() {
+    let cache: SwrCache<&str, u32> = SwrCache::new(Duration::ZERO);
+    assert_eq!(cache.get(KEY, || Ok::<_, ()>(1)), Ok(1));
+    assert_eq!(
+        cache.get(KEY, || -> Result<u32, ()> { panic!("refresh failed") }),
+        Ok(1)
+    );
+    let deadline = Instant::now() + WAIT_LIMIT;
+    let mut value = Ok(1);
+    while value == Ok(1) && Instant::now() < deadline {
+        std::thread::sleep(POLL);
+        value = cache.get(KEY, || Ok::<_, ()>(2));
+    }
+    assert_eq!(value, Ok(2));
+}

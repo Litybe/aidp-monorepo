@@ -167,7 +167,13 @@ fn build_prompt_with_form(
     }
 
     if let Some(layer) = stage.knowledge_layer() {
-        s.push_str(&knowledge_writer_section(state, layer, stage_dir));
+        let max_note_bytes = knowledge_max_note_bytes(pipe);
+        s.push_str(&knowledge_writer_section(
+            state,
+            layer,
+            stage_dir,
+            max_note_bytes,
+        ));
     }
 
     if stage.is_research() || stage.agent_role() == AgentRole::Planner {
@@ -361,7 +367,12 @@ fn substitute(s: &str, ctx: &EvalCtx) -> String {
 
 /// The contract for a stage that WRITES the knowledge base, specialised per layer.
 /// Transverse and feature layers follow different curation rules.
-fn knowledge_writer_section(state: &RunState, layer: KnowledgeLayer, stage_dir: &Path) -> String {
+fn knowledge_writer_section(
+    state: &RunState,
+    layer: KnowledgeLayer,
+    stage_dir: &Path,
+    max_note_bytes: usize,
+) -> String {
     let mut s = String::new();
     if matches!(layer, KnowledgeLayer::Service | KnowledgeLayer::All) {
         s.push_str("## Project knowledge — you are writing the project's knowledge base\n\n");
@@ -377,14 +388,24 @@ fn knowledge_writer_section(state: &RunState, layer: KnowledgeLayer, stage_dir: 
         ));
     }
     if matches!(layer, KnowledgeLayer::Feature | KnowledgeLayer::All) {
-        s.push_str(&knowledge_feature_section(state, layer, stage_dir));
+        s.push_str(&knowledge_feature_section(
+            state,
+            layer,
+            stage_dir,
+            max_note_bytes,
+        ));
     }
     s
 }
 
 /// The per-feature-note contract plus the already-computed create-or-update decision.
 /// The agent is told the filename; it does not choose it.
-fn knowledge_feature_section(state: &RunState, layer: KnowledgeLayer, stage_dir: &Path) -> String {
+fn knowledge_feature_section(
+    state: &RunState,
+    layer: KnowledgeLayer,
+    stage_dir: &Path,
+    max_note_bytes: usize,
+) -> String {
     let base = state.knowledge_dir();
     let dir = crate::knowledge::features_dir(&base);
     let mut s = String::new();
@@ -411,7 +432,7 @@ fn knowledge_feature_section(state: &RunState, layer: KnowledgeLayer, stage_dir:
         .and_then(|k| k.feature_resolution.as_deref())
     {
         Some(frozen) => s.push_str(frozen),
-        None => s.push_str(&feature_resolution_block(state)),
+        None => s.push_str(&feature_resolution_block(state, max_note_bytes)),
     }
     s.push_str("If this run touched a **second** business feature, resolve it before writing rather than guessing:\n\n```bash\naidp knowledge resolve --name \"<feature name>\"\n```\n\nIt prints the same decision (`update` with the existing file, or `create` with the exact path to use). Never invent a filename, and never create a second note for a feature that already has one — a forked base is worse than no base.\n\n");
 
@@ -425,12 +446,13 @@ fn knowledge_feature_section(state: &RunState, layer: KnowledgeLayer, stage_dir:
 
 /// The create-or-update decision for this run's feature note, read live from the base.
 /// Empty when the run names no feature to resolve.
-pub(crate) fn feature_resolution_block(state: &RunState) -> String {
+pub(crate) fn feature_resolution_block(state: &RunState, max_note_bytes: usize) -> String {
     let base = state.knowledge_dir();
     let queries = feature_queries(state);
     let mut s = String::new();
     if !queries.is_empty() {
-        let r = crate::knowledge::resolve(&base, &queries);
+        let notes = crate::knowledge::list_with_limit(&base, max_note_bytes);
+        let r = crate::knowledge::resolve_within(&base, &notes, &queries);
         s.push_str("### Which note to write — already resolved for you\n\n");
         s.push_str(&format!(
             "`aidp knowledge resolve` matched this run ({}) against the existing feature notes:\n\n- **decision**: `{}`\n",
@@ -458,14 +480,12 @@ pub(crate) fn feature_resolution_block(state: &RunState) -> String {
         s.push_str(&format!("\n{}\n\n", r.instruction));
         s.push_str("This decision was taken when this run was first compiled and is replayed unchanged on every resume. If the file to write already exists when you start — an earlier stage of this same run may have created it — update it in place; never create a second note.\n\n");
 
-        if r.decision == crate::knowledge::Decision::Supersede {
-            if let Some(old) = r.candidates.first() {
-                s.push_str(&format!(
-                    "> [!warning] Note historique — {}\n> N'ecris PAS dans `{}` : c'est la trace de l'ancien design, pas ta cible.\n\n",
-                    why_line(old),
-                    old.slug
-                ));
-            }
+        if let Some(old) = &r.superseded {
+            s.push_str(&format!(
+                "> [!warning] Note historique — {}\n> N'ecris PAS dans `{}` : c'est la trace de l'ancien design, pas ta cible.\n\n",
+                why_line(old),
+                old.slug
+            ));
         }
 
         if let Some(target) = &r.target {
@@ -482,10 +502,16 @@ pub(crate) fn feature_resolution_block(state: &RunState) -> String {
             }
             let stale_cache = crate::knowledge_stale::load_cache(&base);
             if let Some(sn) = stale_cache.iter().find(|sn| &sn.path == target) {
-                if sn.days_behind > 0 || !sn.missing_files.is_empty() {
+                if sn.days_behind > 0 {
                     s.push_str(&format!(
                         "cette note precede {} jours de changements sur les fichiers qu'elle decrit — verifie avant de t'y fier\n\n",
                         sn.days_behind
+                    ));
+                }
+                if !sn.missing_files.is_empty() {
+                    s.push_str(&format!(
+                        "cette note cite des fichiers introuvables ou sans historique : {} — verifie avant de t'y fier\n\n",
+                        sn.missing_files.join(", ")
                     ));
                 }
             }
@@ -755,7 +781,7 @@ fn project_knowledge_section(pipe: &Pipeline, state: &RunState, stage: &Stage) -
                             target.display()
                         ));
                     }
-                    if let Some(old) = r.candidates.first() {
+                    if let Some(old) = &r.superseded {
                         s.push_str(&format!(
                             "- superseded note: `{}` — {}\n",
                             old.slug,

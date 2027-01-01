@@ -503,6 +503,69 @@ fn mark_passed_moves_past_a_failed_step_and_keeps_the_flow_going() {
 }
 
 #[test]
+fn a_step_marked_passed_shows_no_old_failure() {
+    let def = def_with(vec![action("a", FAIL)]);
+    let failed = send(
+        &def,
+        start(&def),
+        fail_with("a", 0, ActionOutcome::TechnicalError("boom".into())),
+    );
+
+    let stepped = send(
+        &def,
+        failed,
+        Event::MarkPassed {
+            step: "a".to_string(),
+            at: AT.to_string(),
+        },
+    );
+
+    assert_eq!(step_state(&stepped, "a").reason, None);
+    assert_eq!(step_state(&stepped, "a").detail, None);
+}
+
+#[test]
+fn an_unmerged_conflict_marked_passed_ends_the_run() {
+    let def = def_with(vec![pipeline("merge")]);
+    let conflicted = send(
+        &def,
+        start(&def),
+        finish_with("merge", 0, &[("conflict", json!(true))]),
+    );
+    assert_eq!(
+        step_state(&conflicted, "merge").status,
+        StepStatus::Escalated
+    );
+
+    let stepped = send(
+        &def,
+        conflicted,
+        Event::MarkPassed {
+            step: "merge".to_string(),
+            at: AT.to_string(),
+        },
+    );
+
+    assert_eq!(stepped.0.status, FlowStatus::Done);
+}
+
+#[test]
+fn abort_fails_the_step_that_owns_the_running_one() {
+    let mut loop_step = Step::new("retry_loop", StepKind::Loop);
+    loop_step.max = Some(2);
+    loop_step.until = Some("steps.build.outputs.ok == true".to_string());
+    loop_step.body = vec![pipeline("build")];
+    let def = def_with(vec![loop_step]);
+
+    let stepped = send(&def, start(&def), Event::Abort { at: AT.to_string() });
+
+    assert_eq!(
+        step_state(&stepped, "retry_loop").status,
+        StepStatus::Failed
+    );
+}
+
+#[test]
 fn mark_passed_of_a_step_that_did_not_fail_is_rejected() {
     let def = def_with(vec![action("a", NOOP)]);
     let stepped = start(&def);
@@ -728,6 +791,26 @@ fn pause_lets_the_running_step_finish_then_stops() {
     stepped = send(&def, stepped, Event::Resume { at: AT.to_string() });
     assert!(has_effect(&stepped, "b:0:run_action"));
     assert_eq!(stepped.0.status, FlowStatus::Running);
+}
+
+#[test]
+fn a_paused_run_refuses_to_approve_the_ticket_ceiling() {
+    let def = def_with(vec![pipeline("build")]);
+    let mut stepped = start(&def);
+    stepped = send(
+        &def,
+        stepped,
+        Event::TicketBudgetExceeded {
+            step: "build".to_string(),
+            detail: "Plafond atteint".to_string(),
+            at: AT.to_string(),
+        },
+    );
+    stepped = send(&def, stepped, Event::Pause { at: AT.to_string() });
+
+    let reason = rejection(&def, stepped.0, decide("build", "approve"));
+
+    assert_eq!(reason, RejectReason::WrongState);
 }
 
 #[test]
@@ -1802,6 +1885,28 @@ fn pipeline_retry_effort_is_set_on_manual_retry_after_failure() {
         start_pipeline_effort(&retried, &second_id).as_deref(),
         Some(RETRY_EFFORT_HIGH)
     );
+}
+
+#[test]
+fn a_start_held_by_the_ticket_ceiling_is_not_a_retry() {
+    let mut step = pipeline(STEP_BUILD);
+    step.retry_effort = Some(RETRY_EFFORT_HIGH.to_string());
+    let def = def_with(vec![step]);
+
+    let held = send(
+        &def,
+        start(&def),
+        Event::TicketBudgetExceeded {
+            step: STEP_BUILD.to_string(),
+            detail: "ceiling reached".to_string(),
+            at: AT.to_string(),
+        },
+    );
+    let approved = send(&def, held, decide(STEP_BUILD, "approve"));
+    let second_id = effect_id(STEP_BUILD, 1, EffectName::StartPipeline.as_str());
+
+    assert!(has_effect(&approved, &second_id));
+    assert_eq!(start_pipeline_effort(&approved, &second_id), None);
 }
 
 #[test]

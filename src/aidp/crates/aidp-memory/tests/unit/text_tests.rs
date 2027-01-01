@@ -64,3 +64,12 @@ fn a_long_query_keeps_its_first_line_identifiers_and_frequent_words() {
         assert!(terms.iter().any(|term| term == wanted), "{wanted}");
     }
 }
+
+#[test]
+fn a_ligature_is_searched_both_folded_and_as_written() {
+    assert_eq!(fold("Cœur"), "coeur");
+    assert_eq!(
+        match_expression_with("cœur", None).as_deref(),
+        Some("(\"coeur\"* OR \"cœur\"*)")
+    );
+}

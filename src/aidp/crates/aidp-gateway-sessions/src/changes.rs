@@ -1,21 +1,5 @@
 //! Lot 2a: git/gh session changes for `GET /api/sessions/:id/changes`.
-//!
-//! Pure/impure split, mirroring `aidp-core::gitlog` (see that module's header
-//! for the rationale): pure functions are plain functions of already-in-memory
-//! text, fully unit-testable from fixtures; impure functions shell out via
-//! `std::process::Command` and degrade to `None`/empty on any failure (git or
-//! gh absent, not a repository, bad ref) rather than propagating an error or
-//! panicking — this endpoint must answer even in a directory that is not a
-//! git repository.
-//!
-//! `aidp-core` is deliberately NOT a dependency here: `gitlog::changed()`
-//! returns bare paths with no per-file status letter or insertion/deletion
-//! counts, which is exactly what this endpoint must report, and its
-//! `run_git` helper is private. A local `run_git` is duplicated instead.
-//! `aidp-integrations::gh` is deliberately left untouched too: its `gh()`
-//! helper never sets `.current_dir(...)`, and the daemon serves N sessions
-//! across N projects, so this module shells out to `gh` locally with
-//! `.current_dir(cwd)` instead of widening that shared helper's signature.
+//! A failing `git` or `gh` yields `None` or empty, so the route answers outside a repository too.
 
 use crate::diff_parser::{is_binary_patch, is_binary_path, parse_unified_diff};
 use crate::models::constants::process::{CAT_FILE, EXISTS_FLAG};
@@ -24,15 +8,17 @@ use crate::models::constants::session_git_ops::{
     PARENT_REF, REV_PARSE, SCOPE_BRANCH, SCOPE_LAST, VERIFY_FLAG,
 };
 use aidp_api_types::{DiffFile, DiffHunk, DiffLine, DiffLineKind, StructuredDiff};
+use aidp_core::git::parse_porcelain_z;
 use aidp_core::tool_client::ToolClient;
 use aidp_unity::diff_alerts::unity_diff_alerts;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// One changed file as reported by `git status --porcelain` merged with
-/// `git diff --stat`.
+/// `git diff --numstat`.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFile {
@@ -51,73 +37,28 @@ fn normalize_path(p: &str) -> String {
     p.replace('\\', "/")
 }
 
-/// PURE: parse `git status --porcelain` output.
-///
-/// THE ONE RULE: never `.trim()` / `.trim_start()` a porcelain line — the
-/// first of the two status characters is a significant space (` M` = modified
-/// in the worktree but not staged, `M ` = staged). Only `trim_end()` is used
-/// here; the status is taken as bytes 0..2, byte 2 (the separator space) is
-/// skipped, and the path starts at byte 3. See
-/// `aidp-core/src/gitlog.rs`'s `changed_does_not_corrupt_the_alphabetically_first_status_line`
-/// for the regression this guards against.
-pub fn parse_status(raw: &str) -> Vec<ChangedFile> {
+/// PURE: parse `git diff --numstat -z` output into `(path, insertions, deletions)`. A binary file
+/// reads `-` and counts 0; a rename has an empty path column, then the old and the new path.
+pub fn parse_numstat(raw: &str) -> Vec<(String, u32, u32)> {
     let mut out = Vec::new();
-    for raw_line in raw.split('\n') {
-        let line = raw_line.trim_end_matches('\r');
-        if line.len() < 4 {
-            continue;
-        }
-        let bytes = line.as_bytes();
-        let status = format!("{}{}", bytes[0] as char, bytes[1] as char);
-        // byte 2 is the separator space; the path starts at byte 3.
-        let rest = &line[3..];
-        let (path_part, orig) = match rest.find(" -> ") {
-            Some(idx) => (&rest[idx + 4..], Some(&rest[..idx])),
-            None => (rest, None),
-        };
-        let unquote = |s: &str| s.trim_matches('"').to_string();
-        let path = normalize_path(&unquote(path_part));
-        if path.is_empty() {
-            continue;
-        }
-        out.push(ChangedFile {
-            path,
-            status,
-            orig_path: orig.map(|o| normalize_path(&unquote(o))),
-            insertions: None,
-            deletions: None,
-        });
-    }
-    out
-}
-
-/// PURE: parse `git diff --stat` output into `(path, insertions, deletions)`.
-///
-/// Lines look like ` path/to/file.rs | 12 +++++-----`, terminated by a
-/// ` N files changed, ...` summary line that is ignored. Insertions/deletions
-/// are counted from the `+`/`-` characters; a binary file's line (e.g.
-/// `Bin 0 -> 12 bytes`) has none and yields `(0, 0)`. A rename renders as
-/// `old => new` inside the path column and is normalized to the new path.
-/// Any line without a `|` is ignored.
-pub fn parse_diff_stat(raw: &str) -> Vec<(String, u32, u32)> {
-    let mut out = Vec::new();
-    for raw_line in raw.split('\n') {
-        let line = raw_line.trim_end_matches('\r');
-        let Some(bar_idx) = line.find('|') else {
+    let mut fields = raw.split('\0');
+    while let Some(field) = fields.next() {
+        let mut columns = field.splitn(3, '\t');
+        let (Some(insertions), Some(deletions), Some(path)) =
+            (columns.next(), columns.next(), columns.next())
+        else {
             continue;
         };
-        let path_col = line[..bar_idx].trim();
-        if path_col.is_empty() {
-            continue;
-        }
-        let path = match path_col.find(" => ") {
-            Some(idx) => &path_col[idx + 4..],
-            None => path_col,
+        let path = if path.is_empty() {
+            fields.nth(1).unwrap_or_default()
+        } else {
+            path
         };
-        let rest = &line[bar_idx + 1..];
-        let insertions = rest.chars().filter(|c| *c == '+').count() as u32;
-        let deletions = rest.chars().filter(|c| *c == '-').count() as u32;
-        out.push((normalize_path(path.trim()), insertions, deletions));
+        out.push((
+            normalize_path(path),
+            insertions.parse().unwrap_or(0),
+            deletions.parse().unwrap_or(0),
+        ));
     }
     out
 }
@@ -196,37 +137,109 @@ pub fn worktree_info(cwd: &Path) -> (bool, Option<String>) {
     }
 }
 
-/// `parse_status(git status --porcelain)`. Empty (never an error) when the
+/// The worktree changes, untracked folders listed file by file. Empty (never an error) when the
 /// command fails, e.g. `cwd` is not a git repository.
 pub fn status(cwd: &Path) -> Vec<ChangedFile> {
-    match run_git(cwd, &["status", "--porcelain"]) {
-        Some(raw) => parse_status(&raw),
-        None => Vec::new(),
-    }
+    let args = ["status", "--porcelain", "-z", "--untracked-files=all"];
+    let Some(raw) = run_git(cwd, &args) else {
+        return Vec::new();
+    };
+    parse_porcelain_z(&raw)
+        .into_iter()
+        .map(|entry| ChangedFile {
+            path: normalize_path(&entry.path),
+            status: entry.code,
+            orig_path: entry.orig_path.as_deref().map(normalize_path),
+            insertions: None,
+            deletions: None,
+        })
+        .collect()
 }
 
-/// `parse_diff_stat(git diff --stat <base>)`. Returns `None` (distinct from
-/// `Some(vec![])`) when `base` cannot be resolved — that distinction lets the
-/// route report a stale `startSha` instead of an empty diff.
+/// `git diff --numstat <base>`. Returns `None` (distinct from `Some(vec![])`) when `base` cannot
+/// be resolved: that distinction lets the route report a stale `startSha` instead of an empty diff.
 pub fn diff_stat(cwd: &Path, base: &str) -> Option<Vec<(String, u32, u32)>> {
-    run_git(cwd, &["diff", "--stat", base]).map(|raw| parse_diff_stat(&raw))
+    diff_stat_with(&*aidp_core::host_runner::current(), cwd, base)
+}
+
+fn diff_stat_with(
+    runner: &dyn aidp_core::process_runner::ProcessRunner,
+    cwd: &Path,
+    base: &str,
+) -> Option<Vec<(String, u32, u32)>> {
+    ToolClient::git(runner, cwd)
+        .raw(&["diff", "--numstat", "-z", base])
+        .ok()
+        .map(|raw| parse_numstat(&raw))
+}
+
+/// PURE: parse `git diff --name-status -z` into `path -> (status letter, origin of a rename)`.
+fn parse_name_status(raw: &str) -> HashMap<String, (String, Option<String>)> {
+    let mut out = HashMap::new();
+    let mut fields = raw.split('\0');
+    while let Some(code) = fields.next() {
+        let Some(letter) = code.chars().next() else {
+            continue;
+        };
+        let orig = matches!(letter, 'R' | 'C')
+            .then(|| fields.next().map(normalize_path))
+            .flatten();
+        let Some(path) = fields.next() else { break };
+        out.insert(normalize_path(path), (letter.to_string(), orig));
+    }
+    out
+}
+
+/// True for a relative path with no `..` component; `[...slug].tsx` is a plain file name.
+fn stays_inside(file: &str) -> bool {
+    !file.is_empty()
+        && !file.contains('\0')
+        && Path::new(file)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
 /// `git diff <base> -- <file>`, for the caller-supplied `?file=` value. The
 /// path is passed after a literal `--` separator so a value starting with
-/// `-` can never be read as a flag. Values containing `..`, a NUL byte, or
+/// `-` can never be read as a flag. Values with a `..` component, a NUL byte, or
 /// that are absolute are rejected (`None`) without ever reaching git — git
 /// already confines a relative path to the repository, so no canonicalize is
 /// attempted here.
 pub fn file_diff(cwd: &Path, base: &str, file: &str) -> Option<String> {
-    if file.is_empty()
-        || file.contains("..")
-        || file.contains('\0')
-        || Path::new(file).is_absolute()
-    {
+    if !stays_inside(file) {
         return None;
     }
     run_git(cwd, &["diff", base, "--", file])
+}
+
+/// The patch of one file of the structured diff; a rename needs both paths to be detected.
+fn renamed_patch(cwd: &Path, base: &str, orig: Option<&str>, file: &str) -> Option<String> {
+    match orig {
+        Some(orig) if stays_inside(orig) && stays_inside(file) => {
+            run_git(cwd, &["diff", "-M", base, "--", orig, file])
+        }
+        _ => file_diff(cwd, base, file),
+    }
+}
+
+/// The patches of one `git diff <base>` run, keyed by their `diff --git` line.
+fn patches_by_header(cwd: &Path, base: &str) -> HashMap<String, String> {
+    let args = ["diff", "-M", "--src-prefix=a/", "--dst-prefix=b/", base];
+    let raw = run_git(cwd, &args).unwrap_or_default();
+    let mut patches: HashMap<String, String> = HashMap::new();
+    let mut header = None;
+    for line in raw.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            header = Some(line.trim_end());
+        }
+        if let Some(header) = header {
+            patches
+                .entry(header.to_string())
+                .or_default()
+                .push_str(line);
+        }
+    }
+    patches
 }
 
 /// `git cat-file -e <sha>^{commit}`: whether `sha` resolves to a commit in
@@ -416,31 +429,60 @@ pub fn latest_commit(cwd: &Path) -> Option<(String, String)> {
     }
 }
 
-const MAX_UNTRACKED_DIFF_BYTES: usize = 256 * 1024;
+/// A file whose patch or content is larger is flagged `tooLarge` and carries no hunk.
+const MAX_FILE_DIFF_BYTES: usize = 256 * 1024;
+/// Files of one structured diff; the rest is announced by `hasMore`.
+const MAX_DIFF_FILES: usize = 300;
 
-fn untracked_diff(cwd: &Path, file: &str) -> (bool, Vec<DiffHunk>, u32) {
-    if file.is_empty()
-        || file.contains("..")
-        || file.contains('\0')
-        || Path::new(file).is_absolute()
-    {
-        return (false, Vec::new(), 0);
+/// The content of one file as the structured diff shows it.
+#[derive(Default)]
+struct FileBody {
+    binary: bool,
+    too_large: bool,
+    hunks: Vec<DiffHunk>,
+    added_lines: u32,
+}
+
+fn line_count(mut file: std::fs::File, head: &[u8]) -> u32 {
+    let newlines = |bytes: &[u8]| bytes.iter().filter(|byte| **byte == b'\n').count();
+    let mut count = newlines(head);
+    let mut last = head.last().copied();
+    let mut chunk = [0u8; 8192];
+    while let Ok(read @ 1..) = file.read(&mut chunk) {
+        count += newlines(&chunk[..read]);
+        last = Some(chunk[read - 1]);
     }
-    let Ok(f) = std::fs::File::open(cwd.join(file)) else {
-        return (false, Vec::new(), 0);
+    count += usize::from(last.is_some_and(|byte| byte != b'\n'));
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+fn untracked_diff(cwd: &Path, file: &str) -> FileBody {
+    if !stays_inside(file) {
+        return FileBody::default();
+    }
+    let Ok(mut f) = std::fs::File::open(cwd.join(file)) else {
+        return FileBody::default();
     };
     let mut buf = Vec::new();
-    if f.take((MAX_UNTRACKED_DIFF_BYTES + 1) as u64)
+    if (&mut f)
+        .take((MAX_FILE_DIFF_BYTES + 1) as u64)
         .read_to_end(&mut buf)
         .is_err()
     {
-        return (false, Vec::new(), 0);
+        return FileBody::default();
     }
     if buf.contains(&0) {
-        return (true, Vec::new(), 0);
+        return FileBody {
+            binary: true,
+            ..FileBody::default()
+        };
     }
-    if buf.len() > MAX_UNTRACKED_DIFF_BYTES {
-        buf.truncate(MAX_UNTRACKED_DIFF_BYTES);
+    if buf.len() > MAX_FILE_DIFF_BYTES {
+        return FileBody {
+            too_large: true,
+            added_lines: line_count(f, &buf),
+            ..FileBody::default()
+        };
     }
     let text = String::from_utf8_lossy(&buf);
     let lines: Vec<DiffLine> = text
@@ -455,7 +497,7 @@ fn untracked_diff(cwd: &Path, file: &str) -> (bool, Vec<DiffHunk>, u32) {
         .collect();
     let count = u32::try_from(lines.len()).unwrap_or(u32::MAX);
     if count == 0 {
-        return (false, Vec::new(), 0);
+        return FileBody::default();
     }
     let hunk = DiffHunk {
         header: format!("@@ -0,0 +1,{count} @@"),
@@ -465,7 +507,33 @@ fn untracked_diff(cwd: &Path, file: &str) -> (bool, Vec<DiffHunk>, u32) {
         new_count: count,
         lines,
     };
-    (false, vec![hunk], count)
+    FileBody {
+        hunks: vec![hunk],
+        added_lines: count,
+        ..FileBody::default()
+    }
+}
+
+fn tracked_body(patch: Option<&str>) -> FileBody {
+    let Some(patch) = patch else {
+        return FileBody::default();
+    };
+    if is_binary_patch(patch) {
+        FileBody {
+            binary: true,
+            ..FileBody::default()
+        }
+    } else if patch.len() > MAX_FILE_DIFF_BYTES {
+        FileBody {
+            too_large: true,
+            ..FileBody::default()
+        }
+    } else {
+        FileBody {
+            hunks: parse_unified_diff(patch),
+            ..FileBody::default()
+        }
+    }
 }
 
 /// Builds a [`StructuredDiff`] from the session worktree against `start_sha` (or `HEAD`).
@@ -516,49 +584,71 @@ pub fn build_scoped_diff(cwd: &Path, start_sha: Option<&str>, scope: &str) -> St
 
 fn build_diff_against(cwd: &Path, base: &str, files_status: Vec<ChangedFile>) -> StructuredDiff {
     let stat = diff_stat(cwd, base);
-    let merged = match stat {
+    let mut merged = match stat {
         Some(s) => merge(files_status, s),
         None => files_status,
     };
-    let mut insertions = 0u32;
-    let mut deletions = 0u32;
+    let names = run_git(cwd, &["diff", "--name-status", "-z", "-M", base])
+        .map(|raw| parse_name_status(&raw))
+        .unwrap_or_default();
+    for file in merged
+        .iter_mut()
+        .filter(|file| file.status.trim().is_empty())
+    {
+        if let Some((status, orig_path)) = names.get(&file.path) {
+            file.status.clone_from(status);
+            file.orig_path.clone_from(orig_path);
+        }
+    }
+    let has_more = merged.len() > MAX_DIFF_FILES;
+    let patches = patches_by_header(cwd, base);
+    let mut insertions: u32 = merged.iter().filter_map(|file| file.insertions).sum();
+    let deletions: u32 = merged.iter().filter_map(|file| file.deletions).sum();
     let files: Vec<DiffFile> = merged
         .into_iter()
+        .take(MAX_DIFF_FILES)
         .map(|file| {
             let trimmed_status = file.status.trim().to_string();
-            let path_binary = is_binary_path(&file.path);
-            let (binary, hunks, untracked_add) = if path_binary {
-                (true, Vec::new(), 0)
+            let body = if is_binary_path(&file.path) {
+                FileBody {
+                    binary: true,
+                    ..FileBody::default()
+                }
             } else if trimmed_status == "??" {
                 untracked_diff(cwd, &file.path)
             } else {
-                match file_diff(cwd, base, &file.path) {
-                    Some(raw) if is_binary_patch(&raw) => (true, Vec::new(), 0),
-                    Some(raw) => (false, parse_unified_diff(&raw), 0),
-                    None => (false, Vec::new(), 0),
+                let found = [file.orig_path.as_deref(), Some(file.path.as_str())]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|old| patches.get(&format!("diff --git a/{old} b/{}", file.path)));
+                match found {
+                    Some(patch) => tracked_body(Some(patch)),
+                    None => tracked_body(
+                        renamed_patch(cwd, base, file.orig_path.as_deref(), &file.path).as_deref(),
+                    ),
                 }
             };
-            let add = file.insertions.unwrap_or(untracked_add);
-            let del = file.deletions.unwrap_or(0);
-            insertions = insertions.saturating_add(add);
-            deletions = deletions.saturating_add(del);
+            let add = file.insertions.unwrap_or(body.added_lines);
+            if file.insertions.is_none() {
+                insertions = insertions.saturating_add(add);
+            }
             DiffFile {
                 path: file.path,
                 previous_path: file.orig_path,
                 status: trimmed_status,
                 additions: add,
-                deletions: del,
+                deletions: file.deletions.unwrap_or(0),
                 viewed: false,
-                binary,
-                too_large: false,
-                hunks,
+                binary: body.binary,
+                too_large: body.too_large,
+                hunks: body.hunks,
             }
         })
         .collect();
     let (commit_sha, commit_message) = latest_commit(cwd)
         .map(|(s, m)| (Some(s), Some(m)))
         .unwrap_or((None, None));
-    let alerts = unity_diff_alerts(&files, true);
+    let alerts = unity_diff_alerts(&files, !has_more);
     StructuredDiff {
         title: None,
         branch: current_branch(cwd),
@@ -571,11 +661,15 @@ fn build_diff_against(cwd: &Path, base: &str, files_status: Vec<ChangedFile>) ->
         commit_message,
         insertions,
         deletions,
-        has_more: false,
+        has_more,
         files,
         alerts,
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/changes_tests.rs"]
+mod stat_tests;
 
 #[cfg(test)]
 mod tests {
@@ -588,77 +682,78 @@ mod tests {
     }
 
     use aidp_core::host_runner::{install, RunnerGuard};
+    use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
     use aidp_testkit::{FakeGit, TempWorkspace};
+    use std::process::Output;
     use std::sync::Arc;
 
     /// A repository on `main` holding `files`, answered from memory for as long as the guard lives.
     fn tmp_repo(label: &str, files: &[(&str, &str)]) -> (TempWorkspace, RunnerGuard) {
+        let (workspace, git) = tmp_repo_with_git(label, files);
+        (workspace, install(git))
+    }
+
+    fn tmp_repo_with_git(label: &str, files: &[(&str, &str)]) -> (TempWorkspace, Arc<FakeGit>) {
         let workspace = TempWorkspace::new(&format!("changes-{label}"));
-        let git = FakeGit::new();
+        let git = Arc::new(FakeGit::new());
         git.seed(workspace.path(), None, "main", files);
-        (workspace, install(Arc::new(git)))
+        (workspace, git)
     }
 
-    // --- pure: parse_status ----------------------------------------------
+    /// A git that reports one committed rename with a one-line change.
+    struct RenameRunner {
+        patch: &'static str,
+    }
+
+    impl ProcessRunner for RenameRunner {
+        fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
+            let line = spec.args.join(" ");
+            let stdout = if line.contains("--numstat") {
+                "1\t1\t\0old.rs\0new.rs\0"
+            } else if line.contains("--name-status") {
+                "R050\0old.rs\0new.rs\0"
+            } else if line.contains("--src-prefix") {
+                self.patch
+            } else {
+                ""
+            };
+            Ok(Output {
+                status: std::process::ExitStatus::default(),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: Vec::new(),
+            })
+        }
+
+        fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    // --- pure: parse_numstat ----------------------------------------------
 
     #[test]
-    fn parse_status_keeps_the_leading_significant_space() {
-        let raw = " M src/a.rs\nM  src/b.rs\nA  src/c.rs\n?? src/d.rs\nD  src/e.rs\n";
-        let files = parse_status(raw);
-        assert_eq!(files.len(), 5);
-        assert_eq!(files[0].status, " M");
-        assert_eq!(files[0].path, "src/a.rs");
-        assert_eq!(files[1].status, "M ");
-        assert_eq!(files[1].path, "src/b.rs");
-        assert_eq!(files[2].status, "A ");
-        assert_eq!(files[2].path, "src/c.rs");
-        assert_eq!(files[3].status, "??");
-        assert_eq!(files[3].path, "src/d.rs");
-        assert_eq!(files[4].status, "D ");
-        assert_eq!(files[4].path, "src/e.rs");
+    fn numstat_reads_full_paths_exact_counts_binaries_and_renames() {
+        let raw = "500\t3\tsrc/a/very/long/été.rs\0-\t-\timg.png\x000\t0\t\0old.rs\0new.rs\0";
+        assert_eq!(
+            parse_numstat(raw),
+            [
+                ("src/a/very/long/été.rs".to_string(), 500, 3),
+                ("img.png".to_string(), 0, 0),
+                ("new.rs".to_string(), 0, 0),
+            ]
+        );
     }
 
     #[test]
-    fn parse_status_handles_quoted_path_and_rename() {
-        let raw = "M  \"src/quoted file.rs\"\nR  old.rs -> new.rs\n";
-        let files = parse_status(raw);
-        assert_eq!(files.len(), 2);
-        assert_eq!(files[0].path, "src/quoted file.rs");
-        assert_eq!(files[1].status, "R ");
-        assert_eq!(files[1].path, "new.rs");
-        assert_eq!(files[1].orig_path.as_deref(), Some("old.rs"));
-    }
-
-    #[test]
-    fn parse_status_skips_short_lines_and_empty_input_is_empty() {
-        assert!(parse_status("").is_empty());
-        let raw = "ab\n M ok.rs\n";
-        let files = parse_status(raw);
-        assert_eq!(files.len(), 1);
-        assert_eq!(files[0].path, "ok.rs");
-    }
-
-    // --- pure: parse_diff_stat --------------------------------------------
-
-    #[test]
-    fn parse_diff_stat_handles_binary_rename_and_summary() {
-        let raw = " src/a.rs        | 12 +++++-----\n\
- old.rs => new.rs | 4 ++--\n\
- assets/img.png (Bin 0 -> 12 bytes)  |Bin\n\
- 3 files changed, 16 insertions(+), 7 deletions(-)\n";
-        let stats = parse_diff_stat(raw);
-        // The summary line has no `|`... actually it doesn't contain '|' so
-        // it's skipped automatically; assert the three real entries parsed.
-        assert_eq!(stats.len(), 3);
-        assert_eq!(stats[0].0, "src/a.rs");
-        assert_eq!(stats[0].1, 5);
-        assert_eq!(stats[0].2, 5);
-        assert_eq!(stats[1].0, "new.rs");
-        assert_eq!(stats[1].1, 2);
-        assert_eq!(stats[1].2, 2);
-        assert_eq!(stats[2].0, "assets/img.png (Bin 0 -> 12 bytes)");
-        assert_eq!(stats[2].1, 0);
-        assert_eq!(stats[2].2, 0);
+    fn a_new_folder_is_listed_with_its_files() {
+        let (workspace, _git) = tmp_repo("new-folder", &[("tracked.rs", "one\n")]);
+        std::fs::create_dir_all(workspace.path().join("new")).unwrap();
+        std::fs::write(workspace.path().join("new/a.rs"), "a\n").unwrap();
+        let paths: Vec<String> = status(workspace.path())
+            .into_iter()
+            .map(|f| f.path)
+            .collect();
+        assert_eq!(paths, ["new/a.rs"]);
     }
 
     // --- pure: merge --------------------------------------------------------
@@ -835,6 +930,58 @@ mod tests {
         assert!(file_diff(dir, "HEAD", "/abs/path.rs").is_none());
         assert!(file_diff(dir, "HEAD", "with\0nul").is_none());
         assert!(file_diff(dir, "HEAD", "").is_none());
+    }
+
+    #[test]
+    fn a_name_with_three_dots_keeps_its_diff() {
+        let (workspace, _git) = tmp_repo("dots", &[("tracked.rs", "one\n")]);
+        let dir = workspace.path();
+        std::fs::write(dir.join("[...slug].tsx"), "page\n").unwrap();
+        let diff = build_structured_diff(dir, None);
+        assert_eq!(diff.files[0].path, "[...slug].tsx");
+        assert_eq!(diff.files[0].hunks[0].lines[0].text, "page");
+    }
+
+    #[test]
+    fn a_committed_file_has_a_status() {
+        let (workspace, git) = tmp_repo_with_git("committed", &[("tracked.rs", "one\n")]);
+        let _installed = install(git.clone());
+        let dir = workspace.path();
+        let base = head(dir).unwrap();
+        std::fs::write(dir.join("added.rs"), "new\n").unwrap();
+        git.run(dir, &["add", "added.rs"]).unwrap();
+        git.run(dir, &["commit", "-m", "add"]).unwrap();
+        let diff = build_structured_diff(dir, Some(&base));
+        assert_eq!(diff.files.len(), 1);
+        assert_eq!(diff.files[0].status, "A");
+    }
+
+    #[test]
+    fn a_committed_rename_shows_its_change_only() {
+        let patch = "diff --git a/old.rs b/new.rs\nrename from old.rs\nrename to new.rs\n\
+                     --- a/old.rs\n+++ b/new.rs\n@@ -1 +1 @@\n-a\n+b\n";
+        let _runner = install(Arc::new(RenameRunner { patch }));
+        let diff = build_structured_diff(Path::new("."), Some("base"));
+        assert_eq!(diff.files[0].status, "R");
+        assert_eq!(diff.files[0].previous_path.as_deref(), Some("old.rs"));
+        assert_eq!(diff.files[0].hunks[0].lines.len(), 2);
+    }
+
+    #[test]
+    fn an_oversized_diff_is_cut_and_says_so() {
+        let (workspace, _git) = tmp_repo("limits", &[("tracked.rs", "one\n")]);
+        let dir = workspace.path();
+        let big = "x\n".repeat(MAX_FILE_DIFF_BYTES);
+        std::fs::write(dir.join("000-big.rs"), &big).unwrap();
+        for index in 0..MAX_DIFF_FILES {
+            std::fs::write(dir.join(format!("f{index:03}.rs")), "a\n").unwrap();
+        }
+        let diff = build_structured_diff(dir, None);
+        assert!(diff.has_more);
+        assert_eq!(diff.files.len(), MAX_DIFF_FILES);
+        assert!(diff.files[0].too_large);
+        assert!(diff.files[0].hunks.is_empty());
+        assert_eq!(diff.files[0].additions as usize, MAX_FILE_DIFF_BYTES);
     }
 
     #[test]

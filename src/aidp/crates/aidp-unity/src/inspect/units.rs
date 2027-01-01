@@ -128,7 +128,7 @@ pub(super) fn flag(value: Option<&Value>, default: bool) -> bool {
 /// The regular file `rel` names under `project`, confined to `Assets/` and to the extension `ext`.
 pub(super) fn safe_asset(project: &Path, rel: &str, ext: &str) -> Result<PathBuf, UnityError> {
     let bad = || invalid("path", rel);
-    if rel.contains('\0') || rel.contains('\\') || rel.contains("..") {
+    if rel.contains('\0') || rel.contains('\\') {
         return Err(bad());
     }
     let relative = Path::new(rel);

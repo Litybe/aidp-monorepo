@@ -5,6 +5,7 @@ use crate::models::constants::session_search::{
     MAX_HITS_PER_SESSION, MAX_LIMIT, MAX_QUERY_CHARS, MAX_SCAN_MS, MAX_SCAN_SESSIONS,
     MAX_TEXT_BYTES_PER_SESSION, STATUS_DONE,
 };
+use crate::models::enums::SessionEventKind;
 use crate::models::UnifiedSession;
 use crate::projects::Project;
 use aidp_api_types::{
@@ -95,12 +96,10 @@ pub fn resolve_project(cwd: &str, projects: &[Project]) -> (Option<String>, Opti
 
 /// Extracts `(role, text, timestamp_ms)` from a neutral session event JSON object.
 pub fn extract_event_entry(event: &Value) -> Option<(SessionSearchRole, String, Option<i64>)> {
-    let kind = event["kind"].as_str()?;
-    let ts = event["ts"]
-        .as_i64()
-        .or_else(|| event["timestampMs"].as_i64());
+    let kind: SessionEventKind = serde_json::from_value(event["kind"].clone()).ok()?;
+    let ts = event["ts"].as_i64();
     match kind {
-        "user_message" | "user" | "prompt" => {
+        SessionEventKind::UserMessage => {
             let text = event["text"]
                 .as_str()
                 .or_else(|| event["message"].as_str())?;
@@ -111,7 +110,11 @@ pub fn extract_event_entry(event: &Value) -> Option<(SessionSearchRole, String, 
                 Some((SessionSearchRole::User, trimmed.to_string(), ts))
             }
         }
-        "text" | "thinking" | "assistant" => {
+        SessionEventKind::UserReply => {
+            let answers = event.get("answers").filter(|answers| !answers.is_null())?;
+            Some((SessionSearchRole::User, answers.to_string(), ts))
+        }
+        SessionEventKind::Text | SessionEventKind::Thinking => {
             let text = event["text"].as_str()?;
             let trimmed = text.trim();
             if trimmed.is_empty() {
@@ -120,11 +123,11 @@ pub fn extract_event_entry(event: &Value) -> Option<(SessionSearchRole, String, 
                 Some((SessionSearchRole::Assistant, trimmed.to_string(), ts))
             }
         }
-        "question" => {
+        SessionEventKind::Question => {
             let text = serde_json::to_string(&event["questions"]).ok()?;
             Some((SessionSearchRole::Assistant, text, ts))
         }
-        "tool_use" => {
+        SessionEventKind::ToolUse => {
             let name = event["name"].as_str().unwrap_or("tool");
             let input = &event["input"];
             let detail = match input {
@@ -139,7 +142,7 @@ pub fn extract_event_entry(event: &Value) -> Option<(SessionSearchRole, String, 
             };
             Some((SessionSearchRole::Tool, combined, ts))
         }
-        "tool_result" => {
+        SessionEventKind::ToolResult => {
             let text = event["content"]
                 .as_str()
                 .or_else(|| event["output"].as_str())?;
@@ -150,7 +153,12 @@ pub fn extract_event_entry(event: &Value) -> Option<(SessionSearchRole, String, 
                 Some((SessionSearchRole::Tool, trimmed.to_string(), ts))
             }
         }
-        _ => None,
+        SessionEventKind::WorkflowProgress
+        | SessionEventKind::System
+        | SessionEventKind::TurnEnd
+        | SessionEventKind::Raw
+        | SessionEventKind::Log
+        | SessionEventKind::Error => None,
     }
 }
 
@@ -206,8 +214,9 @@ fn within_days(modified: &str, days: Option<u32>, now: DateTime<Utc>) -> bool {
     let Ok(parsed) = DateTime::parse_from_rfc3339(modified) else {
         return false;
     };
-    let cutoff = now - Duration::days(i64::from(days));
-    parsed.with_timezone(&Utc) >= cutoff
+    Duration::try_days(i64::from(days))
+        .and_then(|span| now.checked_sub_signed(span))
+        .is_none_or(|cutoff| parsed.with_timezone(&Utc) >= cutoff)
 }
 
 fn role_key(role: SessionSearchRole) -> &'static str {

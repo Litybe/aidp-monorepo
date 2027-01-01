@@ -436,6 +436,28 @@ fn a_reloaded_board_keeps_its_jobs_and_never_reuses_an_id() {
 }
 
 #[test]
+fn an_unreadable_job_file_keeps_its_number_and_its_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = dir.path().join(AGENT_JOBS_DIR);
+    std::fs::create_dir_all(&jobs).unwrap();
+    let broken = jobs.join(format!("1.{JOB_FILE_EXTENSION}"));
+    std::fs::write(&broken, "{ truncated").unwrap();
+    let board = open_board(dir.path());
+    assert_eq!(
+        publish(&board, LABEL, dir.path()).job_id,
+        job_id_of(RUN_ID, 2)
+    );
+    assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{ truncated");
+}
+
+#[test]
+fn a_job_folder_that_cannot_be_listed_refuses_to_open() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(AGENT_JOBS_DIR), "not a folder").unwrap();
+    assert!(AgentBoard::default().ensure_open(dir.path(), NOW).is_err());
+}
+
+#[test]
 fn an_unconsumed_verdict_is_replayed_after_a_reload_until_it_is_consumed() {
     let dir = tempfile::tempdir().unwrap();
     write_reply(dir.path(), VALID_REPLY);

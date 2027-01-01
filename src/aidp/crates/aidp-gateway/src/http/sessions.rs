@@ -230,10 +230,12 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     .unwrap_or_default();
                 let home = aidp_util::paths::home_dir();
                 let local = crate::slash_commands::local_app_data();
+                let hermes = crate::slash_commands::hermes_home_override();
                 let sources = crate::slash_commands::SlashCommandSources {
                     cwd: std::path::Path::new(&cwd),
                     home: home.as_deref(),
                     local_app_data: local.as_deref(),
+                    hermes_home: hermes.as_deref(),
                     registered_servers,
                 };
                 let items = crate::slash_commands::collect(&[], &sources);
@@ -277,10 +279,12 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     .unwrap_or_default();
                 let home = aidp_util::paths::home_dir();
                 let local = crate::slash_commands::local_app_data();
+                let hermes = crate::slash_commands::hermes_home_override();
                 let sources = crate::slash_commands::SlashCommandSources {
                     cwd: std::path::Path::new(&rec.cwd),
                     home: home.as_deref(),
                     local_app_data: local.as_deref(),
+                    hermes_home: hermes.as_deref(),
                     registered_servers,
                 };
                 let items = crate::slash_commands::collect_for_provider(
@@ -593,10 +597,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 let (conversation_rewound, note) = match req.mode {
                     aidp_api_types::RewindMode::CodeOnly => (false, None),
                     aidp_api_types::RewindMode::CodeAndConversation => {
-                        let can_claude = rec.provider.as_deref()
-                            == Some(aidp_agents::config::CLAUDE_PROVIDER)
-                            && rec.session_id_for_resume().is_some();
-                        if can_claude {
+                        if app.sessions.can_fork(&rec) {
                             let change = StartRequest {
                                 follow_up: Some(format!(
                                     "{} {}.",

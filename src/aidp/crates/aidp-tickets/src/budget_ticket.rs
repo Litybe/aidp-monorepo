@@ -54,6 +54,14 @@ impl TicketCeilings {
         crate::state_access::save_document(vault_root, META_TICKET_CEILINGS, self)
     }
 
+    /// Changes the stored ceilings atomically.
+    pub fn update(
+        vault_root: &Path,
+        change: impl FnOnce(&mut TicketCeilings),
+    ) -> anyhow::Result<()> {
+        crate::state_access::update_document(vault_root, META_TICKET_CEILINGS, change)
+    }
+
     /// The token ceiling of ticket `key` on `route`: the configured one, or the raised one if higher.
     /// `0` means unlimited.
     pub fn token_limit(&self, cfg: &PerTicketBudget, route: Option<BudgetRoute>, key: &str) -> u64 {

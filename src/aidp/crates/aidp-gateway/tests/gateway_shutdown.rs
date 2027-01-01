@@ -86,6 +86,7 @@ fn route_answers_202_then_triggers_the_stop_and_the_listener_closes() {
 fn second_call_while_stopping_is_202_already_stopping() {
     let daemon = boot("gs-2", "", false, false);
     assert_eq!(post(&daemon, None).status(), 202);
+    assert!(daemon.handle.wait_stop_request(STOP_WAIT));
     let second = post(&daemon, None);
     assert_eq!(second.status(), 202);
     let body: Value = second.into_json().expect("json");

@@ -996,6 +996,15 @@ fn scenario_11_counterfactual_unavailable() {
 
 #[test]
 fn scenario_12_stage_tokens() {
+    stage_tokens_reads_the_transcripts(false);
+}
+
+#[test]
+fn stage_tokens_honours_the_projects_dir_environment_override() {
+    stage_tokens_reads_the_transcripts(true);
+}
+
+fn stage_tokens_reads_the_transcripts(through_env: bool) {
     let ws = workspace();
     let temp_projects_dir = TempDir::new().expect("Failed to create temp projects dir");
 
@@ -1028,15 +1037,18 @@ fn scenario_12_stage_tokens() {
     fs::write(&jsonl_path, &materialized).expect("Failed to write materialized JSONL");
 
     let mut cmd = aidp(&ws);
-    // Don't override env; pass the legacy --claude-projects-dir alias explicitly
     cmd.arg("run")
         .arg("stage-tokens")
         .arg("--session-id")
         .arg(session_id)
         .arg("--agent-id")
-        .arg(agent_id)
-        .arg("--claude-projects-dir")
-        .arg(temp_projects_dir.path());
+        .arg(agent_id);
+    if through_env {
+        cmd.env("AIDP_CLAUDE_PROJECTS_DIR", temp_projects_dir.path());
+    } else {
+        cmd.arg("--claude-projects-dir")
+            .arg(temp_projects_dir.path());
+    }
 
     let output = cmd.output().expect("run stage-tokens should execute");
     assert_eq!(

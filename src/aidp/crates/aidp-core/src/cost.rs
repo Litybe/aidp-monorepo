@@ -151,6 +151,15 @@ impl PriceTable {
             .map_or(UNKNOWN_TIER, String::as_str)
     }
 
+    /// True when the loaded grid prices `tier` by name; the [`UNKNOWN_TIER`] fallback does not count.
+    pub fn has_tier(&self, tier: &str) -> bool {
+        tier != UNKNOWN_TIER
+            && self
+                .result
+                .as_ref()
+                .is_ok_and(|file| file.tiers.contains_key(tier))
+    }
+
     /// Per-million-token prices for a tier; an unknown tier or an unloaded
     /// grid yields all-zero, so check [`Self::load_error`] first.
     pub fn price(&self, tier: &str) -> Price {

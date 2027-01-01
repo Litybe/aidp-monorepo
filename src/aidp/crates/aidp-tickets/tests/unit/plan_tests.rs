@@ -236,3 +236,39 @@ fn local_blocker_done_or_cancelled_launches() {
 fn unknown_local_blocker_is_ignored() {
     assert_eq!(run_local(&[LOCAL_BLOCKER], &[]).launches.len(), 1);
 }
+
+/// Launches of the same pass count against the worktree cap.
+#[test]
+fn launches_of_one_pass_fill_the_worktree_cap() {
+    let cfg = DispatcherConfig {
+        slots: SLOTS,
+        max_worktrees_per_project: 3,
+        ..Default::default()
+    };
+    let candidates: Vec<Ticket> = ["GH-1", "GH-2", "GH-3"]
+        .iter()
+        .map(|key| {
+            let mut routed = blocked_ticket(key, Vec::new(), false);
+            routed.flow = Some("game-code".to_string());
+            routed
+        })
+        .collect();
+    let service = candidates[0].service.clone();
+    let holders = HashMap::from([(service, vec!["GH-8".to_string(), "GH-9".to_string()])]);
+    let result = plan_with_worktrees(
+        &candidates,
+        &[],
+        &Verdict::unconstrained(),
+        &catalog(),
+        &cfg,
+        &holders,
+    );
+    assert_eq!(result.launches.len(), 1);
+    let full = SkipReason::WorktreeCap(vec![
+        "GH-8".to_string(),
+        "GH-9".to_string(),
+        result.launches[0].key.clone(),
+    ]);
+    assert_eq!(result.skipped.len(), 2);
+    assert!(result.skipped.iter().all(|(_, reason)| *reason == full));
+}

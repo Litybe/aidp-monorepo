@@ -1,9 +1,54 @@
 use super::*;
 use crate::changes::parse_ahead_behind;
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, ScriptedProcessRunner, SpawnedChild};
+use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+struct RecordingRunner {
+    scripted: ScriptedProcessRunner,
+    calls: Mutex<Vec<Vec<String>>>,
+}
+
+impl ProcessRunner for RecordingRunner {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        self.calls.lock().unwrap().push(spec.args.clone());
+        self.scripted.output(spec)
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        self.scripted.spawn(spec)
+    }
+}
+
+#[test]
+fn a_path_with_glob_characters_reaches_git_as_a_literal_file_name() {
+    let runner = Arc::new(RecordingRunner::default());
+    let _installed = aidp_core::host_runner::install(runner.clone());
+    let cwd = Path::new(".");
+    let path = "pages/[id].tsx";
+
+    stage_file(cwd, path).unwrap();
+    unstage_file(cwd, path).unwrap();
+    revert_file(cwd, path).unwrap();
+
+    assert_eq!(
+        *runner.calls.lock().unwrap(),
+        [
+            vec!["--literal-pathspecs", "add", "--", path],
+            vec!["--literal-pathspecs", "restore", "--staged", "--", path],
+            vec!["--literal-pathspecs", "checkout", "--", path],
+        ]
+    );
+}
 
 #[test]
 fn accepts_relative_paths() {
     assert_eq!(validate_rel_path("src/a.rs"), Ok("src/a.rs"));
+}
+
+#[test]
+fn accepts_a_file_name_holding_two_dots() {
+    assert_eq!(validate_rel_path("src/a..b.txt"), Ok("src/a..b.txt"));
 }
 
 #[test]
@@ -17,6 +62,8 @@ fn rejects_unsafe_paths() {
         "a/../b",
         "-rf",
         "a\0b",
+        ".",
+        "./",
     ] {
         assert!(validate_rel_path(bad).is_err(), "{bad:?}");
     }

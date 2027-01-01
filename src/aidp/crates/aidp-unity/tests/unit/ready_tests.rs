@@ -75,6 +75,11 @@ fn heartbeat_freshness_uses_the_larger_of_the_two_limits_and_needs_a_state() {
         STALE_SECONDS
     ));
     assert!(!heartbeat_is_fresh(
+        &heartbeat(1, Some(HEARTBEAT_STATE_QUITTING), None),
+        now,
+        STALE_SECONDS
+    ));
+    assert!(!heartbeat_is_fresh(
         &Heartbeat::default(),
         now,
         STALE_SECONDS
@@ -144,4 +149,18 @@ fn a_branch_is_ignored_when_the_project_is_not_a_git_checkout() {
     let report = ready(&branched);
     assert!(report.branch.is_none());
     assert_eq!(report.blocked.as_deref(), Some(BLOCKED_EDITOR_CLOSED));
+}
+
+#[test]
+fn an_editor_silent_for_135_seconds_is_not_closed_by_default() {
+    let dir = tempfile::tempdir().unwrap();
+    write_heartbeat(
+        dir.path(),
+        &heartbeat(135, Some(HEARTBEAT_STATE_IDLE), None),
+    );
+    let editor = compile_responder(dir.path(), OK_RESULT);
+    let mut request = request(dir.path());
+    request.stale_seconds = UnityReadyRequest::new(dir.path().to_path_buf()).stale_seconds;
+    let report = ensure_ready_pausing(&FakeGit::new(), &request, &editor).unwrap();
+    assert!(report.ok, "{:?}", report.blocked);
 }

@@ -132,14 +132,26 @@ impl AgentProvider for GeminiProvider {
     /// The catalog with what `gemini --list-models` printed; the first call starts that run in the background.
     fn models(&self) -> Vec<ModelChoice> {
         if !self.listing_started.swap(true, Ordering::SeqCst) {
-            if let (Ok(program), Ok(env)) = (self.executable(), self.provider_env()) {
-                let listed = Arc::clone(&self.listed_models);
-                let env: Vec<(String, String)> = env.into_iter().collect();
-                std::thread::spawn(move || {
-                    if let Some(models) = list_models(&program, &env) {
-                        *aidp_core::sync::lock(&listed) = models;
-                    }
-                });
+            match self
+                .executable()
+                .and_then(|program| Ok((program, self.provider_env()?)))
+            {
+                Ok((program, env)) => {
+                    let listed = Arc::clone(&self.listed_models);
+                    let started = Arc::clone(&self.listing_started);
+                    let env: Vec<(String, String)> = env.into_iter().collect();
+                    std::thread::spawn(move || match list_models(&program, &env) {
+                        Some(models) => *aidp_core::sync::lock(&listed) = models,
+                        None => {
+                            started.store(false, Ordering::SeqCst);
+                            tracing::warn!("{LIST_MODELS_FAILED}");
+                        }
+                    });
+                }
+                Err(error) => {
+                    self.listing_started.store(false, Ordering::SeqCst);
+                    tracing::warn!(%error, "{LIST_MODELS_FAILED}");
+                }
             }
         }
         let listed = aidp_core::sync::lock(&self.listed_models).clone();
@@ -171,6 +183,7 @@ impl AgentProvider for GeminiProvider {
             program,
             args,
             env: self.provider_env()?,
+            env_remove: Vec::new(),
             session_id,
         })
     }

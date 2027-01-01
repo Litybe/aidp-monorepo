@@ -22,7 +22,8 @@ pub(super) const TRACK_FIELD: &str = "track";
 pub(super) const FLOW_FIELD: &str = "flow";
 pub(super) const SUMMARY_REQUIRED_MESSAGE: &str = "summary is required";
 pub(super) const STATUS_REQUIRED_MESSAGE: &str = "status is required";
-pub(super) const DISPATCHER_PAUSED_MESSAGE: &str = "dispatcher paused";
+pub(super) const DISPATCHER_PAUSED_MESSAGE: &str =
+    "dispatcher paused: the start is recorded and runs when the dispatcher resumes";
 pub(super) const MANUAL_START_REASON: &str = "manual-start";
 pub(super) const PR_REQUIRED_MESSAGE: &str = "pr (url or number) is required";
 pub(super) const CANCELLED_BY_USER: &str = "cancelled-by-user";
@@ -164,7 +165,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let store = ticket_store_or_503!(app);
             let ticket = match store.get(key) {
                 Ok((ticket, _body, _extra)) => ticket,
-                Err(e) => return Ok(err(STATUS_NOT_FOUND, e)),
+                Err(e) => return Ok(api_err(e)),
             };
             let Some(project) = app.projects.get(&ticket.service) else {
                 return Ok(err(
@@ -188,18 +189,21 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 Ok((ticket, _body, _extra)) => {
                     Reply::Json(STATUS_OK, json!(ticket_worktree(app, &store, &ticket)))
                 }
-                Err(e) => err(STATUS_NOT_FOUND, e),
+                Err(e) => api_err(e),
             }
         }
         (Method::Post, ["tickets", key, "terminal"]) => {
-            app.route_caches.worktrees.clear();
             let store = ticket_store_or_503!(app);
             match store.get(key) {
-                Ok((ticket, _body, _extra)) => match ticket_terminal(app, &store, &ticket) {
-                    Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
-                    Err(error) => api_err(error),
-                },
-                Err(e) => err(STATUS_NOT_FOUND, e),
+                Ok((ticket, _body, _extra)) => {
+                    let ensured = ticket_terminal(app, &store, &ticket);
+                    app.route_caches.worktrees.clear();
+                    match ensured {
+                        Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
+                        Err(error) => api_err(error),
+                    }
+                }
+                Err(e) => api_err(e),
             }
         }
         (Method::Post, ["tickets", key, crate::routes::TICKET_FLOW_SEGMENT]) => {
@@ -209,7 +213,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             let store = ticket_store_or_503!(app);
             let ticket = match store.get(key) {
                 Ok((ticket, _body, _extra)) => serde_json::to_value(&ticket)?,
-                Err(e) => return Ok(err(STATUS_NOT_FOUND, e)),
+                Err(e) => return Ok(api_err(e)),
             };
             if store.detail_purged(key) {
                 return Ok(err(STATUS_CONFLICT, DETAIL_PURGED_REFUSAL));
@@ -237,7 +241,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                     crate::ticket_flow_summary::attach_one(app.flows.as_ref(), &mut ticket);
                     Reply::Json(STATUS_OK, json!({ "ticket": ticket, "body": ticket_body }))
                 }
-                Err(e) => err(STATUS_NOT_FOUND, e),
+                Err(e) => api_err(e),
             }
         }
         (Method::Put, ["tickets", key, crate::routes::TICKET_LINKS_SEGMENT]) => {
@@ -301,14 +305,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
                 .as_str()
                 .map(str::to_string)
                 .unwrap_or_else(|| CANCELLED_BY_USER.to_string());
-            match transition_ticket_http(
-                &store,
-                &app.bus,
-                key,
-                Status::Cancelled,
-                Some(reason),
-                true,
-            ) {
+            match cancel_ticket_http(&store, &app.bus, app.flows.as_ref(), key, reason) {
                 Ok(v) => Reply::Json(STATUS_OK, v),
                 Err(e) => err(STATUS_CONFLICT, e),
             }
@@ -447,7 +444,7 @@ pub(super) fn ticket_terminal(
     ticket: &Ticket,
 ) -> Result<TicketTerminalResponse, ApiError> {
     let started = Instant::now();
-    let (_, repo) = ticket_project(app, store, &ticket.key)?;
+    let (project, repo) = ticket_project(app, store, &ticket.key)?;
     info!(key = %ticket.key, elapsed_ms = started.elapsed().as_millis() as u64, "terminal: project resolved");
     let step = Instant::now();
     let reused = crate::worktrees::reuse_existing(
@@ -458,6 +455,13 @@ pub(super) fn ticket_terminal(
     );
     info!(key = %ticket.key, found = reused.is_some(), elapsed_ms = step.elapsed().as_millis() as u64, "terminal: reuse check");
     if let Some(ensured) = reused {
+        crate::worktrees::complete_preparation(
+            &*aidp_core::host_runner::current(),
+            Path::new(&project.path),
+            &ensured.workspace.path,
+            &worktree_copy(app)?,
+        )
+        .map_err(ensure_error)?;
         return Ok(TicketTerminalResponse {
             path: ensured.workspace.path.display().to_string(),
             branch: crate::worktrees::branch_for(&ticket.key),
@@ -507,15 +511,16 @@ pub(super) fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::
         None => Priority::Medium,
     };
 
+    let track = body[TRACK_FIELD]
+        .as_str()
+        .map(str::parse::<Track>)
+        .transpose()?;
+
     let key = store.allocate_key()?;
     let template = body["template"]
         .as_str()
         .map(str::to_string)
         .or_else(|| store.routing().template_for(service).map(str::to_string));
-    let track = body[TRACK_FIELD]
-        .as_str()
-        .map(str::parse::<Track>)
-        .transpose()?;
     let epic = body["epic"].as_str().map(str::to_string);
     let labels: Vec<String> = body["labels"]
         .as_array()
@@ -638,6 +643,21 @@ pub(super) fn transition_ticket_http(
     }))
 }
 
+/// Aborts the ticket's active flow, then cancels the ticket; nothing is aborted when the
+/// transition is refused.
+pub(super) fn cancel_ticket_http(
+    store: &TicketStore,
+    bus: &Bus,
+    flows: Option<&Arc<crate::flows::FlowEngine>>,
+    key: &str,
+    reason: String,
+) -> anyhow::Result<Value> {
+    let (ticket, _, _) = store.get(key)?;
+    model::guard(ticket.status, Status::Cancelled, Actor::Human, true)?;
+    crate::ticket_force::abort_active_flow(flows, key, Actor::Human.as_str())?;
+    transition_ticket_http(store, bus, key, Status::Cancelled, Some(reason), true)
+}
+
 /// Puts the ticket in `phase` and, for a GitHub mirror, writes the matching state label
 /// (`to-test`, `testing`); a label failure is left to the next label write-back.
 pub(super) fn apply_phase_http(
@@ -661,19 +681,13 @@ pub(super) fn apply_phase_http(
 }
 
 /// Puts the `to-test` tickets of `tickets` in the order the test lane takes them (manual
-/// promotion first, then the oldest entry), each in a slot a `to-test` ticket already held.
+/// promotion, then bugs, then the oldest entry), each in a slot a `to-test` ticket already held.
 pub(super) fn order_to_test_lane(tickets: &mut [model::Ticket]) {
     let slots: Vec<usize> = (0..tickets.len())
         .filter(|&i| tickets[i].autopilot.phase() == model::Phase::ToTest)
         .collect();
     let mut lane: Vec<model::Ticket> = slots.iter().map(|&i| tickets[i].clone()).collect();
-    lane.sort_by_key(|t| {
-        (
-            u8::from(t.autopilot.manual_priority != Some(true)),
-            t.autopilot.phase_at.unwrap_or(t.updated),
-            t.key.clone(),
-        )
-    });
+    lane.sort_by_key(aidp_tickets::plan::test_lane_key);
     for (slot, ticket) in slots.into_iter().zip(lane) {
         tickets[slot] = ticket;
     }
@@ -752,6 +766,29 @@ impl StartOverrides {
     }
 }
 
+/// Queues the ticket in one write, so the guard reads the status it replaces; the status left,
+/// when there was a transition.
+pub(super) fn queue_for_manual_start(
+    store: &TicketStore,
+    key: &str,
+    force: bool,
+    overrides: &StartOverrides,
+) -> anyhow::Result<Option<Status>> {
+    store.update(key, |ticket, _, _| {
+        let from = ticket.status;
+        let transition = manual_start_needs_transition(from) && !is_to_test_in_progress(ticket);
+        if transition {
+            model::guard(from, Status::Queued, Actor::Human, force)?;
+        }
+        overrides.apply(ticket);
+        if transition {
+            ticket.status = Status::Queued;
+        }
+        ticket.autopilot.manual_priority = Some(true);
+        Ok(transition.then_some(from))
+    })
+}
+
 /// Manual dispatch of one ticket: `force` reaches [`model::guard`] and the forced tick without
 /// bypassing one session per project; validated `overrides` persist only after the guard passes.
 pub(super) fn manual_start_ticket(
@@ -770,15 +807,7 @@ pub(super) fn manual_start_ticket(
     if let Some(service) = &overrides.service {
         store.move_to_service(key, service)?;
     }
-    store.update(key, |ticket, _, _| {
-        overrides.apply(ticket);
-        if transition {
-            ticket.status = Status::Queued;
-        }
-        ticket.autopilot.manual_priority = Some(true);
-        Ok(())
-    })?;
-    if transition {
+    if let Some(from) = queue_for_manual_start(store, key, force, overrides)? {
         ledger::append(
             store.vault_root(),
             &Event {

@@ -3,6 +3,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use aidp_agents::ProvidersConfig;
 use serde_json::Value;
@@ -18,6 +19,13 @@ const OWNER_ONLY_MODE: u32 = 0o600;
 const MODE_MASK: u32 = 0o777;
 
 type Failure = ProviderSettingsFailure;
+
+static UPDATE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Held from the read to the write of every rewrite of `config.json`, whichever page asks for it.
+pub fn lock_updates() -> MutexGuard<'static, ()> {
+    UPDATE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The config file of the user, `None` when there is no home directory.
 pub fn config_file() -> Option<PathBuf> {

@@ -3,7 +3,7 @@ use super::run_loader::load_run;
 use super::workflow::{clear_run_in_flight, emit_to_disk, in_flight_run_id, tally_task_statuses};
 use super::CommandOutput;
 use crate::args::RunOp;
-use crate::ctx::{home_path, provider_layout, Ctx};
+use crate::ctx::Ctx;
 use crate::models::envelopes::RecordResumeEnvelope;
 use crate::models::exec_request::ExecRequest;
 use crate::models::exec_summary::ExecSummary;
@@ -213,7 +213,7 @@ fn freeze_model_policy(
     })
 }
 
-/// Builds the native launch request of `run exec`, registering the workspace as a project.
+/// Builds the native launch request of `run exec`; [`exec`] sets its project.
 /// The workspace and the vault are made absolute: the daemon does not share this current directory.
 fn exec_launch(ctx: &Ctx, request: &ExecRequest) -> anyhow::Result<StartNativeRun> {
     let workspace = ctx.absolute(&ctx.workspace());
@@ -223,11 +223,8 @@ fn exec_launch(ctx: &Ctx, request: &ExecRequest) -> anyhow::Result<StartNativeRu
         anyhow::bail!("--inputs-file must hold a JSON object");
     };
     apply_key_value_inputs(map, &request.input)?;
-    let project = aidp_gateway::projects::Projects::load(&aidp_gateway::paths::state_dir()?)
-        .add(&workspace.display().to_string());
     Ok(StartNativeRun {
         client_request_id: None,
-        project_id: project.id,
         template_id: request.template.clone(),
         inputs: map.clone().into_iter().collect(),
         target: request.target.clone(),
@@ -243,12 +240,26 @@ fn exec_launch(ctx: &Ctx, request: &ExecRequest) -> anyhow::Result<StartNativeRu
 
 /// `aidp run exec`: starts a native run through the daemon, or drives it in-process.
 fn exec(ctx: &Ctx, request: ExecRequest) -> anyhow::Result<CommandOutput> {
-    let launch = exec_launch(ctx, &request)?;
+    let mut launch = exec_launch(ctx, &request)?;
+    let workspace = launch
+        .workspace
+        .as_ref()
+        .map(|workspace| workspace.display().to_string())
+        .unwrap_or_default();
     if request.foreground {
+        launch.project_id =
+            aidp_gateway::projects::Projects::load(&aidp_gateway::paths::state_dir()?)
+                .add(&workspace)
+                .id;
         return exec_foreground(launch);
     }
-    let body = serde_json::to_value(&launch)?;
-    let answer = aidp_gateway::client::start_native_run(&request.url, body).map_err(|error| {
+    let started =
+        aidp_gateway::client::register_project(&request.url, workspace).and_then(|project| {
+            launch.project_id = project.id;
+            let body = serde_json::to_value(&launch)?;
+            aidp_gateway::client::start_native_run(&request.url, body)
+        });
+    let answer = started.map_err(|error| {
         let message = error.to_string();
         let status = if message.starts_with(HTTP_NOT_FOUND_PREFIX) {
             ExitStatus::NotFound
@@ -636,12 +647,8 @@ fn stage_tokens(
     agent_id: &str,
     claude_projects_dir: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
-    let projects_dir = match claude_projects_dir {
-        Some(p) => p,
-        None => home_path(ctx, provider_layout().transcripts_dir)
-            .ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?,
-    };
-    let usage = aidp_gateway::builtin_providers::usage_reader(Some(projects_dir))
+    let projects_dir = claude_projects_dir.or_else(|| super::cost::transcripts_dir(ctx));
+    let usage = aidp_gateway::builtin_providers::usage_reader(projects_dir)
         .agent_tokens(session_id, agent_id)?;
     Ok(CommandOutput::text(serde_json::to_string_pretty(&usage)?))
 }

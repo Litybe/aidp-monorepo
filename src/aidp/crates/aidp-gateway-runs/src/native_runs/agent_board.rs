@@ -53,6 +53,8 @@ struct BoardState {
     run_dir: Option<PathBuf>,
     records: BTreeMap<u32, AgentJobRecord>,
     written: BTreeMap<u32, String>,
+    /// Highest job number a file name holds, unreadable files included.
+    last_file_seq: u32,
 }
 
 /// The agent jobs of a run, shared by its executor threads and the HTTP handlers.
@@ -138,10 +140,19 @@ fn persist(state: &mut BoardState, seq: u32) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn load(directory: &Path) -> BTreeMap<u32, AgentJobRecord> {
+/// The readable records of `directory` and the highest job number of its file names.
+fn load(directory: &Path) -> std::io::Result<(BTreeMap<u32, AgentJobRecord>, u32)> {
     let mut records = BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return records;
+    let mut last_file_seq = 0;
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((records, last_file_seq))
+        }
+        Err(error) => {
+            let message = format!("{}: {error}", directory.display());
+            return Err(std::io::Error::new(error.kind(), message));
+        }
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -155,6 +166,7 @@ fn load(directory: &Path) -> BTreeMap<u32, AgentJobRecord> {
         let (true, Some(seq)) = (is_job, seq) else {
             continue;
         };
+        last_file_seq = last_file_seq.max(seq);
         let parsed = aidp_core::text::read_text_lenient(&path)
             .map_err(anyhow::Error::from)
             .and_then(|text| Ok(serde_json::from_str::<AgentJobRecord>(&text)?));
@@ -165,7 +177,7 @@ fn load(directory: &Path) -> BTreeMap<u32, AgentJobRecord> {
             Err(error) => warn!(file = %path.display(), %error, "agent job record skipped"),
         }
     }
-    records
+    Ok((records, last_file_seq))
 }
 
 fn new_record(job: AgentJob, now: i64) -> AgentJobRecord {
@@ -188,7 +200,8 @@ fn new_record(job: AgentJob, now: i64) -> AgentJobRecord {
 }
 
 fn next_seq(state: &BoardState) -> u32 {
-    state.records.keys().next_back().map_or(1, |last| last + 1)
+    let last = state.records.keys().next_back().copied().unwrap_or(0);
+    last.max(state.last_file_seq) + 1
 }
 
 fn phase_of(record: &AgentJobRecord) -> AgentJobPhase {
@@ -358,7 +371,7 @@ impl AgentBoard {
         if state.run_dir.as_deref() == Some(run_dir) {
             return Ok(());
         }
-        state.records = load(&run_dir.join(AGENT_JOBS_DIR));
+        (state.records, state.last_file_seq) = load(&run_dir.join(AGENT_JOBS_DIR))?;
         for record in state
             .records
             .values_mut()

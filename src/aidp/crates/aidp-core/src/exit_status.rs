@@ -20,6 +20,7 @@ pub fn classify_core(e: &anyhow::Error) -> Option<ExitStatus> {
                 | crate::Error::Io(_)
                 | crate::Error::Yaml(_)
                 | crate::Error::Json(_)
+                | crate::Error::UnreadableRun { .. }
                 | crate::Error::Other(_) => ExitStatus::Internal,
             });
         }

@@ -1,5 +1,33 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
+/// Why the config file on disk cannot be used; the file is then left as it is.
+#[derive(Debug)]
+pub enum ConfigError {
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    Parse {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read { path, source } => {
+                write!(formatter, "{} illisible : {source}", path.display())
+            }
+            Self::Parse { path, source } => {
+                write!(formatter, "{} invalide : {source}", path.display())
+            }
+        }
+    }
+}
 
 /// Services started automatically at launch.
 #[derive(Clone, Serialize, Deserialize)]
@@ -100,17 +128,38 @@ pub fn data_dir() -> PathBuf {
 }
 
 impl Config {
-    /// Loads the config, creating the file with defaults when missing or invalid.
-    pub fn load() -> Self {
-        let path = config_path();
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<Config>(&text) {
-                return cfg;
-            }
+    /// Loads the config, creating the file with defaults only when it is missing.
+    pub fn load() -> Result<Self, ConfigError> {
+        Self::load_from(&config_path())
+    }
+
+    fn load_from(path: &Path) -> Result<Self, ConfigError> {
+        if let Some(cfg) = Self::read(path)? {
+            return Ok(cfg);
         }
         let cfg = Config::default();
-        let _ = cfg.save();
-        cfg
+        let _ = cfg.save_to(path);
+        Ok(cfg)
+    }
+
+    /// The config of `path`, `None` when the file does not exist.
+    fn read(path: &Path) -> Result<Option<Self>, ConfigError> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => {
+                return Err(ConfigError::Read {
+                    path: path.to_path_buf(),
+                    source,
+                })
+            }
+        };
+        serde_json::from_str(text.trim_start_matches(BYTE_ORDER_MARK))
+            .map(Some)
+            .map_err(|source| ConfigError::Parse {
+                path: path.to_path_buf(),
+                source,
+            })
     }
 
     /// Test config: every path lives under `dir`, nothing points at the prod tree.
@@ -131,10 +180,15 @@ impl Config {
         }
     }
 
-    /// Writes the config as pretty JSON.
+    /// Writes the config as pretty JSON; an unusable file on disk is never replaced.
     pub fn save(&self) -> Result<(), String> {
+        self.save_to(&config_path())
+    }
+
+    fn save_to(&self, path: &Path) -> Result<(), String> {
+        Self::read(path).map_err(|e| e.to_string())?;
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(config_path(), text).map_err(|e| e.to_string())
+        crate::spec::write_private(path, &text).map_err(|e| e.to_string())
     }
 }
 
@@ -180,6 +234,39 @@ mod tests {
         assert_eq!(c.repo_root, "E:\\X");
         assert_eq!(c.gateway_dir, Config::default().gateway_dir);
         assert_eq!(c.theme, Theme::Dark);
+    }
+
+    fn temp_config(name: &str) -> (PathBuf, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("aidp-launcher-cfg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("aidp-launcher.json");
+        (dir, path)
+    }
+
+    #[test]
+    fn an_invalid_file_is_reported_and_never_replaced() {
+        let (dir, path) = temp_config("invalid");
+        let broken = r#"{"repo_root":"E:\\X",}"#;
+        std::fs::write(&path, broken).unwrap();
+        assert!(matches!(
+            Config::load_from(&path),
+            Err(ConfigError::Parse { .. })
+        ));
+        assert!(Config::default().save_to(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_accepted_and_a_missing_file_is_created() {
+        let (dir, path) = temp_config("bom");
+        assert!(Config::load_from(&path).is_ok());
+        assert!(path.is_file());
+        std::fs::write(&path, "\u{feff}{\"repo_root\":\"E\"}").unwrap();
+        assert_eq!(Config::load_from(&path).unwrap().repo_root, "E");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

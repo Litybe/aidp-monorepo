@@ -83,6 +83,18 @@ pub enum TerminateResult {
     Failed(u32),
 }
 
+/// Windows also answers "access denied" for a process that has already exited: that one is gone.
+pub fn classify_refused_kill(
+    result: TerminateResult,
+    exited: impl FnOnce() -> bool,
+) -> TerminateResult {
+    if result == TerminateResult::Denied && exited() {
+        TerminateResult::Gone
+    } else {
+        result
+    }
+}
+
 /// Whether a lazily re-opened process is still the one the handle was created for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Identity {
@@ -136,16 +148,25 @@ pub fn classify_terminate_open(code: Option<i32>, denied: i32, gone: i32) -> Ter
 /// How long a killed tree gets to disappear entirely (every descendant gone).
 const TREE_GONE_BOUND: Duration = Duration::from_secs(10);
 
-/// Pids below `root` in a `(pid, parent pid)` table, deepest included. Pure; cycle safe.
-pub fn tree_of(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
+/// Pids below `root` in a `(pid, parent pid)` table; a "child" created before its parent is dropped,
+/// its parent pid being a recycled one. Pure; cycle safe.
+pub fn tree_of(root: u32, pairs: &[(u32, u32)], created: impl Fn(u32) -> Option<u64>) -> Vec<u32> {
     let mut found: Vec<u32> = Vec::new();
-    let mut frontier = vec![root];
-    while let Some(parent) = frontier.pop() {
+    let mut frontier = vec![(root, created(root))];
+    while let Some((parent, parent_born)) = frontier.pop() {
         for &(pid, ppid) in pairs {
-            if ppid == parent && pid != root && !found.contains(&pid) {
-                found.push(pid);
-                frontier.push(pid);
+            if ppid != parent || pid == root || found.contains(&pid) {
+                continue;
             }
+            let born = created(pid);
+            if born
+                .zip(parent_born)
+                .is_some_and(|(child, parent)| child < parent)
+            {
+                continue;
+            }
+            found.push(pid);
+            frontier.push((pid, born.or(parent_born)));
         }
     }
     found
@@ -153,7 +174,11 @@ pub fn tree_of(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
 
 /// Descendants (children, grandchildren, ...) of a live process.
 pub fn descendants(pid: u32) -> Vec<u32> {
-    tree_of(pid, &sys::process_pairs())
+    tree_of(pid, &sys::process_pairs(), |pid| {
+        sys::open(pid, false)
+            .ok()
+            .and_then(|handle| sys::creation_time(&handle, pid))
+    })
 }
 
 /// True when no process has this pid any more.
@@ -315,9 +340,14 @@ impl ProcHandle {
     fn kill(h: &sys::Inner, pid: u32) -> TerminateResult {
         match sys::terminate(h, pid, true) {
             Ok(()) => TerminateResult::Done,
-            Err(code) => {
-                classify_terminate_open(Some(code as i32), sys::ACCESS_DENIED, sys::NO_SUCH_PROCESS)
-            }
+            Err(code) => classify_refused_kill(
+                classify_terminate_open(
+                    Some(code as i32),
+                    sys::ACCESS_DENIED,
+                    sys::NO_SUCH_PROCESS,
+                ),
+                || sys::wait(h, pid, Some(Duration::ZERO)) == WaitResult::Exited,
+            ),
         }
     }
 }
@@ -780,6 +810,10 @@ mod sys {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/process_handle_tests.rs"]
+mod refused_kill_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -893,9 +927,27 @@ mod tests {
     #[test]
     fn tree_of_lists_all_descendants_once() {
         let pairs = [(2, 1), (3, 2), (4, 3), (5, 9), (1, 4)];
-        let mut t = tree_of(1, &pairs);
+        let mut t = tree_of(1, &pairs, |_| None);
         t.sort();
         assert_eq!(t, [2, 3, 4]);
+    }
+
+    /// Pid 100 was reused at time 50: 200, born at 10, belongs to the dead process.
+    #[test]
+    fn tree_of_skips_the_orphans_of_a_recycled_parent_pid() {
+        let pairs = [(200, 100), (201, 200), (300, 100), (301, 300), (302, 300)];
+        let born = |pid| match pid {
+            100 => Some(50),
+            200 => Some(10),
+            201 => Some(60),
+            300 => Some(50),
+            301 => Some(70),
+            302 => Some(20),
+            _ => None,
+        };
+        let mut tree = tree_of(100, &pairs, born);
+        tree.sort();
+        assert_eq!(tree, [300, 301]);
     }
 
     /// A process that has a child and a grandchild (`cmd /c cmd /c ping`, `sh -c "sh -c ..."`).

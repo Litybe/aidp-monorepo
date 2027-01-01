@@ -1,5 +1,6 @@
 use super::*;
 use aidp_testkit::TempWorkspace;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 const NAME: &str = "github";
@@ -123,4 +124,83 @@ fn mcp_delete_removes_the_server_and_the_registry_follows() {
         .unwrap()
         .servers
         .is_empty());
+}
+
+#[test]
+fn mcp_registry_follows_a_file_naming_variables_and_leaves_out_an_unset_one() {
+    const SET: &str = "AIDP_TEST_MCP_TOKEN";
+    let workspace = TempWorkspace::new("mcp_servers_variables");
+    let root = workspace.path();
+    let registry = McpConfigurationRegistry::default();
+    std::env::set_var(SET, SECRET);
+    std::fs::write(
+        root.join(MCP_FILE),
+        r#"{"mcpServers":{
+            "set":{"url":"https://example.com/mcp","headers":{"A":"Bearer ${AIDP_TEST_MCP_TOKEN}"}},
+            "defaulted":{"command":"npx","args":["${AIDP_TEST_MCP_UNSET:-.}"]},
+            "unset":{"command":"${AIDP_TEST_MCP_UNSET}"}}}"#,
+    )
+    .unwrap();
+
+    sync_registry(&registry, WORKSPACE_REGISTRY_KEY, root).unwrap();
+
+    let id = format!("{REGISTRY_ID_PREFIX}{WORKSPACE_REGISTRY_KEY}");
+    let configuration = registry.resolve(Some(&id)).unwrap().unwrap();
+    let names: Vec<&str> = configuration
+        .servers
+        .iter()
+        .map(|server| server.name.as_str())
+        .collect();
+    assert_eq!(names, ["defaulted", "set"]);
+    assert_eq!(
+        configuration
+            .expand(&configuration.servers[1].headers["A"])
+            .unwrap(),
+        format!("Bearer {SECRET}")
+    );
+    assert_eq!(
+        configuration
+            .expand(&configuration.servers[0].args[0])
+            .unwrap(),
+        "."
+    );
+}
+
+#[test]
+fn mcp_update_of_an_sse_server_keeps_its_type() {
+    let workspace = TempWorkspace::new("mcp_servers_sse");
+    let root = workspace.path();
+    std::fs::write(
+        root.join(MCP_FILE),
+        r#"{"mcpServers":{"github":{"type":"sse","url":"https://example.com/sse"}}}"#,
+    )
+    .unwrap();
+    let toggle = McpServerUpsertRequest {
+        enabled: Some(false),
+        ..Default::default()
+    };
+    upsert_server(root, NAME, toggle, SOURCE_PROJECT).unwrap();
+    let document: Value = serde_json::from_str(&file_text(root)).unwrap();
+    assert_eq!(document[KEY_SERVERS][NAME][KEY_TYPE], TYPE_SSE);
+}
+
+#[test]
+fn mcp_servers_that_are_not_an_object_are_refused_and_left_on_disk() {
+    let workspace = TempWorkspace::new("mcp_servers_not_object");
+    let root = workspace.path();
+    let text = r#"{"mcpServers":["github"]}"#;
+    std::fs::write(root.join(MCP_FILE), text).unwrap();
+    let registry = McpConfigurationRegistry::default();
+    for error in [
+        upsert_server(root, NAME, stdio_request(SECRET), SOURCE_PROJECT).unwrap_err(),
+        delete_server(root, NAME).unwrap_err(),
+        list_servers(root, SOURCE_PROJECT, &registry).unwrap_err(),
+        sync_registry(&registry, WORKSPACE_REGISTRY_KEY, root).unwrap_err(),
+    ] {
+        assert_eq!(
+            error.downcast::<McpServerInvalid>().unwrap().0,
+            SERVERS_NOT_OBJECT
+        );
+    }
+    assert_eq!(file_text(root), text);
 }

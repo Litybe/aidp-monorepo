@@ -234,21 +234,32 @@ fn match_enum_label(chosen: &str, enum_labels: &[String]) -> String {
         .unwrap_or_else(|| chosen.to_string())
 }
 
-fn clean_labels(labels: &[String], multi_select: bool) -> Vec<String> {
+/// A multiple choice reply arrives joined: the longest run naming a known option stays whole.
+fn clean_labels(labels: &[String], options: &[String], multi_select: bool) -> Vec<String> {
+    let known = |text: &str| {
+        let text = strip_recommended(text.trim());
+        options
+            .iter()
+            .any(|option| strip_recommended(option) == text)
+    };
     let mut out = Vec::new();
     for item in labels {
-        if multi_select {
-            out.extend(
-                item.split(MULTI_SELECT_SEPARATOR)
-                    .map(str::trim)
-                    .filter(|label| !label.is_empty())
-                    .map(str::to_string),
-            );
+        let parts: Vec<&str> = if multi_select {
+            item.split(MULTI_SELECT_SEPARATOR).collect()
         } else {
-            let label = item.trim();
-            if !label.is_empty() {
-                out.push(label.to_string());
+            vec![item]
+        };
+        let mut start = 0;
+        while start < parts.len() {
+            let end = (start + 1..=parts.len())
+                .rev()
+                .find(|end| known(&parts[start..*end].join(MULTI_SELECT_SEPARATOR)))
+                .unwrap_or(start + 1);
+            let label = parts[start..end].join(MULTI_SELECT_SEPARATOR);
+            if !label.trim().is_empty() {
+                out.push(label.trim().to_string());
             }
+            start = end;
         }
     }
     out
@@ -418,6 +429,23 @@ impl HermesAcpTranslator {
         }
     }
 
+    /// Whether the card can only take one of its options and `answers` is another, free, text.
+    pub fn refuses_answer(&self, request_id: &str, answers: &[AgentAnswer]) -> bool {
+        let choice = answers
+            .first()
+            .map(|answer| answer.labels.join(MULTI_SELECT_SEPARATOR))
+            .unwrap_or_default();
+        !choice.trim().is_empty()
+            && self.clarifies.iter().any(|pending| {
+                pending.request_id == request_id
+                    && pending.kind != PendingClarifyKind::Elicitation
+                    && !pending
+                        .options
+                        .iter()
+                        .any(|(id, name)| *id == choice || *name == choice)
+            })
+    }
+
     /// The reply to a clarify card from neutral answers; saves multi-question answers for later elicitations.
     pub fn clarify_reply(&mut self, request_id: &str, answers: &[AgentAnswer]) -> Option<Value> {
         let rank = self
@@ -456,7 +484,7 @@ impl HermesAcpTranslator {
                         .map(|answer| answer.labels.clone())
                         .unwrap_or_default()
                 };
-            let labels = clean_labels(&raw_labels, multi_select);
+            let labels = clean_labels(&raw_labels, &enum_labels, multi_select);
             let answer = elicitation_answer_value(&labels, &enum_labels, multi_select);
             return Some(elicitation_reply(&id, answer));
         }
@@ -736,7 +764,7 @@ impl HermesAcpTranslator {
                 .any(|question| question.question == message);
             if matches_batch && batch.active {
                 if let Some(saved) = batch.answers.remove(message) {
-                    let cleaned = clean_labels(&saved, multi_select);
+                    let cleaned = clean_labels(&saved, &labels, multi_select);
                     if let Some(answer) = elicitation_answer_value(&cleaned, &labels, multi_select)
                     {
                         self.agent_requests.push(AcpAgentRequest::AutoAccept {

@@ -8,6 +8,8 @@ pub enum UnityError {
     Io(#[from] std::io::Error),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("unreadable {}: {reason}", path.display())]
+    Unreadable { path: PathBuf, reason: String },
     #[error("cannot start {program}: {source}")]
     Spawn {
         program: String,
@@ -29,6 +31,8 @@ pub enum UnityError {
     CowRefused { reason: String },
     #[error("cow clone copied instead of cloned ({program}): {detail}")]
     CowCloneCopied { program: String, detail: String },
+    #[error("cow clone not verified: {detail}")]
+    CowUnverified { detail: String },
     #[error("{program} exited with code {code}: {stderr}")]
     CowCommandFailed {
         program: String,

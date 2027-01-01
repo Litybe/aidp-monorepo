@@ -6,6 +6,7 @@ use crate::models::enums::comment_kind::CommentKind;
 use crate::models::global_comment::GlobalComment;
 use crate::models::raw_comment::RawComment;
 use crate::points::split_points;
+use crate::squad::is_bot;
 use crate::IntegrationError;
 
 /// First line of the summary comment the pipeline posts; such comments are never read back.
@@ -17,15 +18,9 @@ const ISSUES_SEGMENT: &str = "issues";
 const PULLS_SEGMENT: &str = "pulls";
 const COMMENTS_SEGMENT: &str = "comments";
 const REVIEWS_SEGMENT: &str = "reviews";
-const BOT_SUFFIX: &str = "[bot]";
 const NO_REPOSITORY: &str = "cannot resolve the repository";
 const PAGINATE_FLAG: &str = "--paginate";
 const SLURP_FLAG: &str = "--slurp";
-
-/// True for `[bot]` accounts and configured bot logins.
-pub fn is_bot(author: &str, bot_authors: &[String]) -> bool {
-    author.ends_with(BOT_SUFFIX) || bot_authors.iter().any(|bot| bot == author)
-}
 
 fn parse_raw(text: &str) -> Result<Vec<RawComment>, IntegrationError> {
     let pages: Vec<Vec<RawComment>> = serde_json::from_str(text)

@@ -357,6 +357,7 @@ function PrefabList({ prefabs, selected, onSelect }: { prefabs: PrefabSummary[];
         matchesSearch={matches}
         renderBadges={(prefab) => (
           <>
+            {prefab.error ? badge('Illisible', 'text-err') : null}
             {prefab.is_variant ? badge('Variant', 'text-accent') : null}
             {prefab.missing_script_count > 0 ? badge(`Missing Script ${prefab.missing_script_count}`, 'text-err') : null}
             {badge(`${prefab.component_count} comp.`, 'text-ink-muted')}

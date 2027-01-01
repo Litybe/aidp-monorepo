@@ -1,6 +1,7 @@
 //! The control side of the session manager: reply, interrupt, cancel, delete and shutdown.
 
 use super::*;
+use crate::models::constants::uploads::MAX_UPLOAD_BYTES;
 use aidp_core::DomainError;
 
 const IMAGES_LABEL: &str = "images";
@@ -455,7 +456,7 @@ impl SessionManager {
         }
         self.close_events(id);
         let _ = std::fs::remove_file(self.events_file(id));
-        self.remove_attachments(id);
+        self.remove_session_files(id);
         Ok(true)
     }
 
@@ -476,7 +477,7 @@ impl SessionManager {
         }
         for id in &ids {
             let _ = std::fs::remove_file(self.events_file(id));
-            self.remove_attachments(id);
+            self.remove_session_files(id);
         }
         self.bus.emit(
             EVENT_PURGED,
@@ -579,9 +580,6 @@ fn kills_agent(effects: &[SessionEffect]) -> bool {
         SessionEffect::SpawnAgent | SessionEffect::NotifyEnded(_) => false,
     })
 }
-
-/// Most decoded bytes of an uploaded file.
-pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
 
 /// A bare file name: no directory part, no reserved character, never empty.
 pub fn sanitize_filename(raw: &str) -> String {

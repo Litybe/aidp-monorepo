@@ -54,6 +54,9 @@ pub struct PrefabSummary {
     pub component_count: usize,
     pub missing_script_count: usize,
     pub size_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -441,12 +444,15 @@ pub fn list_prefabs(root: &Path, index: &ProjectIndex) -> Vec<PrefabSummary> {
         .assets
         .par_iter()
         .filter(|a| !a.is_dir && a.path.ends_with(PREFAB_EXT))
-        .filter_map(|asset| {
-            let docs = load_docs(root, &asset.path).ok()?;
+        .map(|asset| {
+            let (docs, error) = match load_docs(root, &asset.path) {
+                Ok(docs) => (docs, None),
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            };
             let nodes = build_nodes(&docs, index);
             let (root_name, is_variant, source_prefab_path) =
                 names(&docs, &nodes, &asset.path, index);
-            Some(PrefabSummary {
+            PrefabSummary {
                 path: asset.path.clone(),
                 guid: asset.guid.clone(),
                 root_name,
@@ -456,7 +462,8 @@ pub fn list_prefabs(root: &Path, index: &ProjectIndex) -> Vec<PrefabSummary> {
                 component_count: nodes.iter().map(|n| n.components.len()).sum(),
                 missing_script_count: missing_scripts(&nodes),
                 size_bytes: asset.size,
-            })
+                error,
+            }
         })
         .collect()
 }

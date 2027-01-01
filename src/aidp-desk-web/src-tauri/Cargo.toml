@@ -18,6 +18,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+aidp-api-types = { path = "../../aidp/crates/aidp-api-types" }
 # `unstable`: child webviews (`Window::add_child`) for the session browser.
 tauri = { version = "2", features = ["unstable"] }
 serde = { version = "1", features = ["derive"] }

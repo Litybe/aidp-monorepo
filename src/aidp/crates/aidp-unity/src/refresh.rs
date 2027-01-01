@@ -4,6 +4,7 @@
 use crate::bridge_file::{read_json, unique_id, write_atomic};
 use crate::focus::focus_editor;
 use crate::models::constants::bridge::{EMPTY_REQUEST_BODY, JSON_EXTENSION};
+use crate::models::constants::heartbeat::HEARTBEAT_STALE_SECONDS;
 use crate::models::constants::ready::{COMPILE_REQUESTS_DIR, COMPILE_RESULTS_DIR, HEARTBEAT_FILE};
 use crate::models::constants::refresh::*;
 use crate::models::{Heartbeat, RefreshEnvironment, UnityRefreshReport};
@@ -157,13 +158,7 @@ pub fn stale_heartbeat_age_scaled(
     let beat: Heartbeat = serde_json::from_value(heartbeat.clone()).ok()?;
     let at = chrono::DateTime::parse_from_rfc3339(beat.at.as_deref()?).ok()?;
     let age = now.signed_duration_since(at).num_seconds();
-    let reloading = beat.state.as_deref() == Some(HEARTBEAT_STATE_RELOADING);
-    let limit = if reloading {
-        HEARTBEAT_RELOAD_STALE_SECONDS
-    } else {
-        HEARTBEAT_STALE_SECONDS
-    };
-    (age > limit * multiplier).then_some(age)
+    (age > HEARTBEAT_STALE_SECONDS * multiplier).then_some(age)
 }
 
 pub fn request_file(workspace: &Path, request_id: &str) -> PathBuf {

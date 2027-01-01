@@ -87,7 +87,7 @@ impl Executor {
     /// The run `job_id` belongs to, when the flow `key` started that run.
     fn agent_run_of(&self, key: &str, job_id: &str) -> anyhow::Result<(String, bool)> {
         let (repo, state) = self.load(key)?;
-        let runtime = self.store.load_runtime(&repo, key);
+        let runtime = self.store.read_runtime(&repo, key)?;
         let (owner, _) = parse_job_id(job_id)
             .ok_or_else(|| FlowEngineError::NotFound(format!("{UNKNOWN_JOB} `{job_id}`")))?;
         if !runtime.sessions.values().any(|run_id| run_id == owner) {

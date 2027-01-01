@@ -6,6 +6,7 @@ use crate::models::mcp_server_upsert_request::McpServerUpsertRequest;
 use crate::sync::lock;
 use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport};
 use serde_json::{json, Map, Value};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -25,14 +26,17 @@ fn write_document(root: &Path, document: Map<String, Value>) -> anyhow::Result<(
     Ok(std::fs::write(root.join(MCP_FILE), text)?)
 }
 
-fn servers_of(document: &mut Map<String, Value>) -> &mut Map<String, Value> {
-    let entry = document
-        .entry(KEY_SERVERS)
-        .or_insert_with(|| Value::Object(Map::new()));
-    if !entry.is_object() {
+/// The `mcpServers` of `document`, added when absent or null; any other value is refused, never replaced.
+fn servers_of(
+    document: &mut Map<String, Value>,
+) -> Result<&mut Map<String, Value>, McpServerInvalid> {
+    let entry = document.entry(KEY_SERVERS).or_insert(Value::Null);
+    if entry.is_null() {
         *entry = Value::Object(Map::new());
     }
-    entry.as_object_mut().expect("object ensured above")
+    entry
+        .as_object_mut()
+        .ok_or(McpServerInvalid(SERVERS_NOT_OBJECT))
 }
 
 fn string_map(value: Option<&Value>) -> BTreeMap<String, String> {
@@ -53,7 +57,7 @@ fn text_of(entry: &Value, key: &str) -> Option<String> {
 fn summary_of(name: &str, entry: &Value, source: &str) -> McpServerSummary {
     let url = text_of(entry, KEY_URL);
     let transport = match text_of(entry, KEY_TYPE).as_deref() {
-        Some("http" | "sse") => McpTransport::Http,
+        Some(TYPE_HTTP | TYPE_SSE) => McpTransport::Http,
         Some(_) => McpTransport::Stdio,
         None if url.is_some() => McpTransport::Http,
         None => McpTransport::Stdio,
@@ -117,7 +121,7 @@ pub fn list_servers(
     registry: &McpConfigurationRegistry,
 ) -> anyhow::Result<Vec<McpServerSummary>> {
     let mut document = read_document(root)?;
-    let mut summaries: Vec<McpServerSummary> = servers_of(&mut document)
+    let mut summaries: Vec<McpServerSummary> = servers_of(&mut document)?
         .iter()
         .map(|(name, entry)| summary_of(name, entry, source))
         .collect();
@@ -153,7 +157,7 @@ pub fn upsert_server(
         return Err(McpServerInvalid(INVALID_NAME).into());
     }
     let mut document = read_document(root)?;
-    let servers = servers_of(&mut document);
+    let servers = servers_of(&mut document)?;
     let stored = servers.get(name).cloned().unwrap_or_else(|| json!({}));
     let transport = request
         .transport
@@ -190,7 +194,11 @@ pub fn upsert_server(
                 KEY_URL.to_string(),
                 Value::String(url.ok_or(McpServerInvalid(HTTP_NEEDS_URL))?),
             );
-            entry.insert(KEY_TYPE.to_string(), json!("http"));
+            let kind = match text_of(&stored, KEY_TYPE).as_deref() {
+                Some(TYPE_SSE) => TYPE_SSE,
+                _ => TYPE_HTTP,
+            };
+            entry.insert(KEY_TYPE.to_string(), Value::String(kind.to_string()));
             for key in [KEY_COMMAND, KEY_ARGS, KEY_ENV] {
                 entry.remove(key);
             }
@@ -216,21 +224,33 @@ pub fn upsert_server(
 /// Removes one server from `.mcp.json`; false when it was not declared there.
 pub fn delete_server(root: &Path, name: &str) -> anyhow::Result<bool> {
     let mut document = read_document(root)?;
-    let removed = servers_of(&mut document).remove(name).is_some();
+    let removed = servers_of(&mut document)?.remove(name).is_some();
     if removed {
         write_document(root, document)?;
     }
     Ok(removed)
 }
 
+/// The texts of `server` that may name a `${NAME}` variable.
+fn expandable(server: &McpServerConfig) -> impl Iterator<Item = &String> {
+    server
+        .url
+        .iter()
+        .chain(&server.command)
+        .chain(&server.args)
+        .chain(server.headers.values())
+        .chain(server.env.values())
+}
+
 /// Replaces the registry entry of one scope with the enabled servers of its `.mcp.json`.
+/// `${NAME}` values come from the daemon's environment; a server that stays invalid is left out.
 pub fn sync_registry(
     registry: &McpConfigurationRegistry,
     scope: &str,
     root: &Path,
 ) -> anyhow::Result<()> {
     let mut document = read_document(root)?;
-    let servers = servers_of(&mut document)
+    let declared: Vec<McpServerConfig> = servers_of(&mut document)?
         .iter()
         .filter(|(_, entry)| {
             !entry
@@ -251,11 +271,34 @@ pub fn sync_registry(
             }
         })
         .collect();
+    let referenced = RefCell::new(BTreeMap::new());
+    let lookup = |name: &str| {
+        let value = std::env::var(name).ok().filter(|value| !value.is_empty())?;
+        referenced
+            .borrow_mut()
+            .insert(name.to_string(), value.clone());
+        Some(value)
+    };
+    for text in declared.iter().flat_map(expandable) {
+        crate::mcp_hub_config::expand(text, &lookup, &mut Vec::new());
+    }
+    let environment = referenced.into_inner();
+    let (servers, refused): (Vec<_>, Vec<_>) = declared.into_iter().partition(|server| {
+        McpConfiguration {
+            servers: vec![server.clone()],
+            environment: environment.clone(),
+        }
+        .validate()
+        .is_ok()
+    });
+    for server in refused {
+        tracing::warn!(server = %server.name, "{SERVER_LEFT_OUT}");
+    }
     registry.upsert(
         format!("{REGISTRY_ID_PREFIX}{scope}"),
         McpConfiguration {
             servers,
-            environment: BTreeMap::new(),
+            environment,
         },
     )
 }

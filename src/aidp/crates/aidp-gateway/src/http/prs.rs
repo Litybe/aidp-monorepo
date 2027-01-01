@@ -62,6 +62,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             &app.pr_marks,
             &app.pr_attention,
             &app.bus,
+            &app.pr_status,
             app.flows.as_deref(),
         )),
         (Method::Get, ["prs", "attention"]) => {

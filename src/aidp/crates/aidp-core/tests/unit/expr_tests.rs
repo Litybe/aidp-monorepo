@@ -73,3 +73,21 @@ fn parseable_when_collects_no_warning() {
     assert!(ran);
     assert!(warnings.is_empty());
 }
+
+#[test]
+fn an_output_mapping_without_a_name_does_not_hide_the_declared_filename() {
+    let pipe = pipe_from(
+        r#"
+version: 5
+id: t
+stages:
+  - name: producer
+    outputs:
+      - from: inner
+      - report.md
+"#,
+    );
+    let state = state_with(tmp("nameless"), serde_json::json!({}));
+    let path = output_path(&EvalCtx::new(&state, &pipe), "producer", "report");
+    assert_eq!(path.file_name().unwrap(), "report.md");
+}

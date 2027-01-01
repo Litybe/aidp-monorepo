@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use aidp_core::git::Git;
 use aidp_core::gitlog::Commit;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::tool_client::ToolError;
 
 use crate::models::constants::fake_git as constants;
 use commands::Reply;
@@ -167,25 +168,32 @@ impl Git for FakeGit {
         Ok(Vec::new())
     }
 
-    fn changed(&self, workspace: &Path, base: &str) -> Vec<String> {
-        let mut paths: Vec<String> = Vec::new();
-        if let Ok(names) = self.run(workspace, &["diff", "--name-only", base, "--"]) {
-            paths.extend(names.lines().map(str::to_string));
-        }
-        let status = ["status", "--porcelain", "--untracked-files=all"].map(String::from);
-        let status = self.execute(workspace, &status);
-        if status.code == 0 {
-            paths.extend(
-                status
-                    .stdout
-                    .lines()
-                    .filter_map(|line| line.get(3..))
-                    .map(str::to_string),
-            );
-        }
+    fn changed(&self, workspace: &Path, base: &str) -> Result<Vec<String>, ToolError> {
+        let run = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            let reply = self.execute(workspace, &args);
+            if reply.code == 0 {
+                Ok(reply.stdout)
+            } else {
+                Err(ToolError::Failed {
+                    command: format!("git {}", args.join(" ")),
+                    stderr: reply.stderr,
+                })
+            }
+        };
+        let mut paths: Vec<String> = run(&["diff", "--name-only", base, "--"])?
+            .lines()
+            .map(str::to_string)
+            .collect();
+        paths.extend(
+            run(&["status", "--porcelain", "--untracked-files=all"])?
+                .lines()
+                .filter_map(|line| line.get(3..))
+                .map(str::to_string),
+        );
         paths.sort();
         paths.dedup();
-        paths
+        Ok(paths)
     }
 
     fn last_commit_date(&self, _workspace: &Path, _file: &str) -> Option<String> {

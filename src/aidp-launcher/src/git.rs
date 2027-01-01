@@ -18,7 +18,11 @@ pub struct GitInfo {
 pub struct Branch {
     pub name: String,
     pub local: bool,
+    /// Remote tracking it, `origin` when several do.
+    pub remote: Option<String>,
 }
+
+const DEFAULT_REMOTE: &str = "origin";
 
 fn git(root: &str) -> Command {
     let mut c = proc_util::command("git");
@@ -71,25 +75,41 @@ pub fn branches(root: &str) -> Vec<Branch> {
         .map(|s| s.trim().to_string())
         .collect();
     let raw = capture(root, &["branch", "-a", "--format=%(refname:short)"]).unwrap_or_default();
+    parse_branches(&raw, &remotes)
+}
+
+fn parse_branches(raw: &str, remotes: &[String]) -> Vec<Branch> {
     let mut out: Vec<Branch> = Vec::new();
     for line in raw.lines().map(str::trim) {
         if line.is_empty()
             || line.starts_with('(')
-            || line.contains("HEAD")
+            || line == "HEAD"
+            || line.ends_with("/HEAD")
             || remotes.iter().any(|r| r == line)
         {
             continue;
         }
-        let remote_name = remotes
-            .iter()
-            .find_map(|r| line.strip_prefix(&format!("{r}/")));
-        let (name, local) = match remote_name {
-            Some(n) => (n.to_string(), false),
-            None => (line.to_string(), true),
+        let tracked = remotes.iter().find_map(|r| {
+            let name = line.strip_prefix(&format!("{r}/"))?;
+            Some((name, r.clone()))
+        });
+        let (name, local, remote) = match tracked {
+            Some((name, remote)) => (name.to_string(), false, Some(remote)),
+            None => (line.to_string(), true, None),
         };
         match out.iter_mut().find(|b| b.name == name) {
-            Some(b) => b.local |= local,
-            None => out.push(Branch { name, local }),
+            Some(b) => {
+                b.local |= local;
+                let is_default = remote.as_deref() == Some(DEFAULT_REMOTE);
+                if is_default || b.remote.is_none() {
+                    b.remote = remote.or_else(|| b.remote.take());
+                }
+            }
+            None => out.push(Branch {
+                name,
+                local,
+                remote,
+            }),
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -108,13 +128,17 @@ pub fn pull(root: &str, tx: &Tx) -> bool {
 
 /// Checks out a branch, tracking the remote one when needed.
 pub fn checkout(root: &str, b: &Branch, tx: &Tx) -> bool {
-    let mut c = git(root);
-    if b.local {
-        c.args(["checkout", &b.name]);
-    } else {
-        c.args(["checkout", "-t", &format!("origin/{}", b.name)]);
+    run_streamed(git(root).args(checkout_args(b)), "git", tx)
+}
+
+fn checkout_args(b: &Branch) -> Vec<String> {
+    match &b.remote {
+        Some(remote) if !b.local => {
+            let upstream = format!("{remote}/{}", b.name);
+            vec!["checkout".into(), "-t".into(), upstream]
+        }
+        _ => vec!["checkout".into(), b.name.clone()],
     }
-    run_streamed(&mut c, "git", tx)
 }
 
 /// Paths changed between two commits.
@@ -126,3 +150,7 @@ pub fn changed(root: &str, old: &str, new: &str) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .collect()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/git_tests.rs"]
+mod tests;

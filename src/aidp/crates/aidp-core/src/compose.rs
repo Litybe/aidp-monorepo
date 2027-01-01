@@ -11,8 +11,9 @@
 //! expressions on `.` and joins stage names into filesystem paths — a `.` in a
 //! stage name would be both misparsed and turned into a nested directory.
 
+use crate::expr::unquoted_chars;
 use crate::models::enums::ModelTier;
-use crate::pipeline::{self, InputSpec, Pipeline, Stage};
+use crate::pipeline::{self, strip_ext, InputSpec, Pipeline, Stage};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,9 @@ pub(crate) const SEP: &str = "__";
 /// the full replacement for the entire span (it decides whether to keep the
 /// `{{ }}` wrapping), or `None` to leave the span untouched.
 type Rewriter<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
+/// (composite name, exposed output) -> (namespaced inner stage, inner output).
+type AliasMap = BTreeMap<(String, String), (String, String)>;
 
 /// Resolve a composite stage's `uses:` reference to a pipeline YAML file.
 /// Tries, in order: a direct file path, `<root>/<ref>` and `<root>/<ref>.yaml`
@@ -94,7 +98,7 @@ fn under_roots(path: &Path, roots: &[&Path]) -> bool {
 pub fn expand(pipe: &Pipeline, roots: &[&Path]) -> anyhow::Result<Pipeline> {
     let mut visited = vec![pipe.id.clone()];
     let mut mcp = pipe.mcp.clone();
-    let (stages, _entries) = expand_inner(pipe, roots, &mut visited, 0, &mut mcp)?;
+    let (stages, _entries, _aliases) = expand_inner(pipe, roots, &mut visited, 0, &mut mcp)?;
     let mut out = pipe.clone();
     out.mcp = mcp;
     out.stages = stages;
@@ -136,7 +140,7 @@ fn expand_inner(
     visited: &mut Vec<String>,
     depth: usize,
     mcp: &mut Vec<String>,
-) -> anyhow::Result<(Vec<Stage>, HashSet<String>)> {
+) -> anyhow::Result<(Vec<Stage>, HashSet<String>, AliasMap)> {
     // Reject composites AND nested loops inside loop bodies (unsupported in v1).
     // A nested loop would be silently flattened by the emitter into one-shot
     // calls that never iterate, so fail loud at compose time instead.
@@ -168,8 +172,7 @@ fn expand_inner(
     let mut entries: HashSet<String> = HashSet::new();
     // composite original name -> namespaced terminal stage names
     let mut composite_terminals: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    // (composite name, declared output name) -> (namespaced inner stage, inner output)
-    let mut alias_map: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
+    let mut alias_map = AliasMap::new();
 
     for s in &pipe.stages {
         if !s.is_composite() {
@@ -231,7 +234,7 @@ fn expand_inner(
         let child_root_refs: Vec<&Path> = child_roots.iter().map(|p| p.as_path()).collect();
 
         visited.push(child.id.clone());
-        let (child_flat, child_entries) =
+        let (child_flat, child_entries, child_aliases) =
             expand_inner(&child, &child_root_refs, visited, depth + 1, mcp)?;
         visited.pop();
         for server in &child.mcp {
@@ -282,7 +285,7 @@ fn expand_inner(
         // `{{ settings.X }}` (e.g. a loop's max_correction_iterations) binds to
         // the child's value, not the parent's (WI-P0-4).
         let child_settings = child.settings.clone();
-        let rewriter: Box<Rewriter> = Box::new(move |expr: &str| {
+        let rewriter: Box<Rewriter> = Box::new(|expr: &str| {
             child_expr_rewrite(
                 expr,
                 &ns,
@@ -298,6 +301,14 @@ fn expand_inner(
             .iter()
             .map(|cs| rewrite_child_stage(cs, &s.name, s.model, rewriter.as_ref()))
             .collect();
+        for st in &mut inlined {
+            if st.is_loop() && st.max_iterations.is_none() {
+                st.max_iterations = Some(serde_yaml::Value::from(
+                    child.settings.max_correction_iterations,
+                ));
+            }
+            bind_skills_by(st, &input_map, &child.inputs);
+        }
 
         // Entry stages (the child's own real entry points, resolved through
         // any further nesting via `child_entries` — NOT `child.stages`
@@ -351,7 +362,7 @@ fn expand_inner(
         composite_terminals.insert(s.name.clone(), namespaced_terminals(&child_flat, &s.name));
 
         // Record output aliases declared on the composite stage.
-        record_output_aliases(s, &child.stages, &inlined, &mut alias_map)?;
+        record_output_aliases(s, &inlined, &child_aliases, &mut alias_map)?;
 
         out.extend(inlined);
     }
@@ -359,15 +370,15 @@ fn expand_inner(
     // --- self-heal pass for this level ---
     if !composite_terminals.is_empty() {
         for st in &mut out {
-            remap_needs(&mut st.needs, &composite_terminals);
+            remap_stage_refs(st, &composite_terminals);
             for b in &mut st.body {
-                remap_needs(&mut b.needs, &composite_terminals);
+                remap_stage_refs(b, &composite_terminals);
             }
         }
     }
     if !alias_map.is_empty() {
         let alias_rewriter: Box<Rewriter> =
-            Box::new(move |expr: &str| alias_expr_rewrite(expr, &alias_map));
+            Box::new(|expr: &str| alias_expr_rewrite(expr, &alias_map));
         for st in &mut out {
             apply_templates(st, alias_rewriter.as_ref());
             for b in &mut st.body {
@@ -376,7 +387,7 @@ fn expand_inner(
         }
     }
 
-    Ok((out, entries))
+    Ok((out, entries, alias_map))
 }
 
 /// Build the composite stage's input mapping: `inputs` first, then `with`
@@ -392,8 +403,8 @@ fn build_input_map(s: &Stage) -> BTreeMap<String, String> {
     m
 }
 
-/// Rewrite a child template expression: substitute `inputs.K` with the parent
-/// mapping (or the child default), and namespace `stages.X` refs to inner stages.
+/// Substitutes `inputs.K` with the parent mapping or child default (empty when unbound, never the
+/// parent's input of the same name), and namespaces `stages.X` refs to inner stages.
 fn child_expr_rewrite(
     expr: &str,
     ns: &str,
@@ -402,18 +413,30 @@ fn child_expr_rewrite(
     child_inputs: &BTreeMap<String, InputSpec>,
     child_settings: &pipeline::Settings,
 ) -> Option<String> {
+    if !is_bare_ref(expr) {
+        return rewrite_refs(expr, |parts| match parts {
+            ["inputs", k, rest @ ..] => {
+                let Some(bound) = bound_input(k, input_map, child_inputs) else {
+                    return child_inputs.contains_key(*k).then(|| "null".to_string());
+                };
+                let operand = as_operand(&bound)?;
+                if rest.is_empty() {
+                    return Some(operand);
+                }
+                (bound.trim_start().starts_with("{{") && !operand.contains('|'))
+                    .then(|| format!("{operand}.{}", rest.join(".")))
+            }
+            ["settings", k] => as_operand(&child_setting_literal(child_settings, k)?),
+            ["stages", st, ..] if child_names.contains(*st) => {
+                Some(format!("stages.{ns}{SEP}{}", parts[1..].join(".")))
+            }
+            _ => None,
+        });
+    }
     let parts: Vec<&str> = expr.split('.').map(str::trim).collect();
     match parts.as_slice() {
-        ["inputs", k] => {
-            if let Some(val) = input_map.get(*k) {
-                Some(val.clone())
-            } else {
-                child_inputs
-                    .get(*k)
-                    .and_then(|spec| spec.default.as_ref())
-                    .map(yaml_scalar_to_string)
-            }
-        }
+        ["inputs", k] => bound_input(k, input_map, child_inputs)
+            .or_else(|| child_inputs.contains_key(*k).then(String::new)),
         // Bind the child's own settings for its inlined stages; an unknown key
         // falls through (None) to be resolved against the parent at runtime.
         ["settings", k] => child_setting_literal(child_settings, k),
@@ -426,6 +449,111 @@ fn child_expr_rewrite(
         }
         _ => None,
     }
+}
+
+/// The value a composite gives a child input: its own mapping, else the child's default.
+fn bound_input(
+    name: &str,
+    input_map: &BTreeMap<String, String>,
+    child_inputs: &BTreeMap<String, InputSpec>,
+) -> Option<String> {
+    input_map.get(name).cloned().or_else(|| {
+        child_inputs
+            .get(name)
+            .and_then(|spec| spec.default.as_ref())
+            .map(yaml_scalar_to_string)
+    })
+}
+
+/// The `X` of a value that is `{{ inputs.X }}`, filtered or not.
+fn referenced_input(value: &str) -> Option<&str> {
+    let inner = value.trim().strip_prefix("{{")?.strip_suffix("}}")?;
+    let head = inner.split('|').next()?.trim();
+    head.strip_prefix("inputs.")
+        .filter(|name| name.chars().all(|c| is_ref_char(c) && c != '.'))
+}
+
+/// Points a child's `skills_by` at what the composite binds, since init only reads the parent's inputs.
+fn bind_skills_by(
+    stage: &mut Stage,
+    input_map: &BTreeMap<String, String>,
+    child_inputs: &BTreeMap<String, InputSpec>,
+) {
+    for body in &mut stage.body {
+        bind_skills_by(body, input_map, child_inputs);
+    }
+    let Some(mut skills_by) = stage.skills_by.take() else {
+        return;
+    };
+    if !child_inputs.contains_key(&skills_by.input) {
+        stage.skills_by = Some(skills_by);
+        return;
+    }
+    let bound = bound_input(&skills_by.input, input_map, child_inputs);
+    if let Some(parent) = bound.as_deref().and_then(referenced_input) {
+        skills_by.input = parent.to_string();
+        stage.skills_by = Some(skills_by);
+    } else {
+        let literal = bound.filter(|value| !value.contains("{{"));
+        stage.skills = skills_by.resolve(&stage.skills, literal.as_deref());
+    }
+}
+
+fn is_ref_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.')
+}
+
+/// Whether `expr` is one dotted reference rather than an expression around references.
+fn is_bare_ref(expr: &str) -> bool {
+    expr.split('.')
+        .all(|part| part.trim().chars().all(is_ref_char))
+}
+
+/// Rewrites through `f` each dotted reference found outside quotes in a compound expression.
+fn rewrite_refs(expr: &str, f: impl Fn(&[&str]) -> Option<String>) -> Option<String> {
+    let mut out = String::new();
+    let mut copied = 0;
+    for (i, c) in unquoted_chars(expr) {
+        if i < copied || !c.is_alphabetic() || expr[..i].ends_with(is_ref_char) {
+            continue;
+        }
+        let end = expr[i..]
+            .find(|c| !is_ref_char(c))
+            .map_or(expr.len(), |len| i + len);
+        let parts: Vec<&str> = expr[i..end].split('.').collect();
+        if let Some(replacement) = f(&parts) {
+            out.push_str(&expr[copied..i]);
+            out.push_str(&replacement);
+            copied = end;
+        }
+    }
+    (copied > 0).then(|| {
+        out.push_str(&expr[copied..]);
+        format!("{{{{ {out} }}}}")
+    })
+}
+
+/// The text standing for a bound value inside a compound expression; `None` if it cannot be one operand.
+fn as_operand(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix("{{")
+        .and_then(|rest| rest.strip_suffix("}}"))
+    {
+        let inner = inner.trim();
+        let head = inner.split('|').next().unwrap_or(inner).trim();
+        return (!inner.contains("{{") && is_bare_ref(head)).then(|| inner.to_string());
+    }
+    if trimmed.contains("{{") {
+        return None;
+    }
+    if matches!(trimmed, "true" | "false" | "null") || trimmed.parse::<f64>().is_ok() {
+        return Some(trimmed.to_string());
+    }
+    ['\'', '"']
+        .into_iter()
+        .find(|quote| !value.contains(*quote))
+        .map(|quote| format!("{quote}{value}{quote}"))
 }
 
 /// Resolve `settings.<k>` against the child pipeline's own settings to a scalar
@@ -445,18 +573,22 @@ fn alias_expr_rewrite(
     expr: &str,
     alias_map: &BTreeMap<(String, String), (String, String)>,
 ) -> Option<String> {
-    let parts: Vec<&str> = expr.split('.').map(str::trim).collect();
-    match parts.as_slice() {
+    let aliased = |parts: &[&str]| match parts {
         ["stages", comp, "outputs", out, rest @ ..] => {
             let key = (comp.to_string(), out.to_string());
             alias_map.get(&key).map(|(stage, inner_out)| {
                 let mut tail = vec![stage.clone(), "outputs".to_string(), inner_out.clone()];
                 tail.extend(rest.iter().map(|r| r.to_string()));
-                format!("{{{{ stages.{} }}}}", tail.join("."))
+                format!("stages.{}", tail.join("."))
             })
         }
         _ => None,
+    };
+    if !is_bare_ref(expr) {
+        return rewrite_refs(expr, aliased);
     }
+    let parts: Vec<&str> = expr.split('.').map(str::trim).collect();
+    aliased(&parts).map(|reference| format!("{{{{ {reference} }}}}"))
 }
 
 /// F-5 (Lot 3, Capitalisation): checklist of every `Stage` field that
@@ -514,15 +646,15 @@ fn apply_templates(s: &mut Stage, f: &Rewriter) {
         *v = rewrite_value(v, f);
     }
     if let Some(w) = s.when.take() {
-        s.when = Some(rewrite_value(&w, f));
+        s.when = Some(rewrite_condition(&w, f));
     }
     s.composite_when = s
         .composite_when
         .iter()
-        .map(|w| rewrite_value(w, f))
+        .map(|w| rewrite_condition(w, f))
         .collect();
     if let Some(g) = s.gate.take() {
-        s.gate = Some(rewrite_value(&g, f));
+        s.gate = Some(rewrite_condition(&g, f));
     }
     if let Some(mi) = s.max_iterations.take() {
         s.max_iterations = Some(rewrite_value(&mi, f));
@@ -546,6 +678,14 @@ fn apply_templates(s: &mut Stage, f: &Rewriter) {
         sc.denied = rewrite_str_vec(&sc.denied, f);
         sc.writes = rewrite_str_vec(&sc.writes, f);
         sc.reads = rewrite_str_vec(&sc.reads, f);
+    }
+}
+
+/// A condition emptied by an unbound input stays false instead of being unreadable.
+fn rewrite_condition(v: &serde_yaml::Value, f: &Rewriter) -> serde_yaml::Value {
+    match rewrite_value(v, f) {
+        serde_yaml::Value::String(s) if s.is_empty() => serde_yaml::Value::from("false"),
+        other => other,
     }
 }
 
@@ -637,6 +777,14 @@ fn body_terminals(body: &[Stage]) -> Vec<String> {
         .collect()
 }
 
+/// Repoints the stage lists naming a composite, `needs` and `merge_findings.from`, to its sinks.
+fn remap_stage_refs(stage: &mut Stage, map: &BTreeMap<String, Vec<String>>) {
+    remap_needs(&mut stage.needs, map);
+    if let Some(merge) = &mut stage.merge_findings {
+        remap_needs(&mut merge.from, map);
+    }
+}
+
 fn remap_needs(needs: &mut Vec<String>, map: &BTreeMap<String, Vec<String>>) {
     let mut new: Vec<String> = Vec::new();
     for n in needs.iter() {
@@ -663,20 +811,34 @@ fn remap_needs(needs: &mut Vec<String>, map: &BTreeMap<String, Vec<String>>) {
 /// namespaced stage output.
 fn record_output_aliases(
     s: &Stage,
-    child_stages: &[Stage],
     inlined: &[Stage],
-    alias_map: &mut BTreeMap<(String, String), (String, String)>,
+    child_aliases: &AliasMap,
+    alias_map: &mut AliasMap,
 ) -> anyhow::Result<()> {
+    let nested = |stage: &str, out: &str| (format!("{}{SEP}{stage}", s.name), out.to_string());
     for o in &s.outputs {
         match o {
             serde_yaml::Value::String(name) => {
                 // Alias to the inner stage that declares an output with this name.
-                let inner = find_declaring_stage(name, inlined, &s.name).map_err(|e| {
+                let target = strip_ext(name);
+                let mut inner = find_declaring_stage(name, inlined, &s.name).map_err(|e| {
                     anyhow::anyhow!("composite stage '{}': output '{}': {e}", s.name, name)
                 })?;
-                if let Some((stage, out)) = inner {
-                    alias_map.insert((s.name.clone(), strip_ext(name)), (stage, out));
+                if inner.is_none() {
+                    let mut hits = child_aliases
+                        .iter()
+                        .filter(|((_, exposed), _)| *exposed == target)
+                        .map(|(_, (stage, out))| nested(stage, out));
+                    inner = hits.next().filter(|_| hits.next().is_none());
                 }
+                let inner = inner.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "composite stage '{}': output '{}' is not declared by exactly one inner stage",
+                        s.name,
+                        name
+                    )
+                })?;
+                alias_map.insert((s.name.clone(), target), inner);
             }
             serde_yaml::Value::Mapping(m) => {
                 let from = m
@@ -693,30 +855,35 @@ fn record_output_aliases(
                             from
                         )
                     })?;
-                    // Verify the inner stage exists in the child.
-                    if !child_stages.iter().any(|cs| cs.name == inner_stage)
-                        && !child_stages
-                            .iter()
-                            .flat_map(|cs| cs.body.iter())
-                            .any(|b| b.name == inner_stage)
+                    let inner_out = strip_ext(inner_out);
+                    let namespaced = format!("{}{SEP}{inner_stage}", s.name);
+                    let is_inlined = inlined.iter().any(|st| {
+                        st.name == namespaced || st.body.iter().any(|b| b.name == namespaced)
+                    });
+                    let target = if let Some((stage, out)) =
+                        child_aliases.get(&(inner_stage.to_string(), inner_out.clone()))
                     {
-                        anyhow::bail!(
-                            "composite stage '{}': output `from: {}` references unknown inner stage '{}'",
-                            s.name,
-                            from,
-                            inner_stage
-                        );
-                    }
-                    let exposed = declared
-                        .map(strip_ext)
-                        .unwrap_or_else(|| strip_ext(inner_out));
-                    alias_map.insert(
-                        (s.name.clone(), exposed),
-                        (
-                            format!("{}{SEP}{}", s.name, inner_stage),
-                            strip_ext(inner_out),
-                        ),
-                    );
+                        nested(stage, out)
+                    } else if is_inlined {
+                        (namespaced, inner_out.clone())
+                    } else {
+                        let prefix = format!("{namespaced}{SEP}");
+                        let within: Vec<Stage> = inlined
+                            .iter()
+                            .filter(|st| st.name.starts_with(&prefix))
+                            .cloned()
+                            .collect();
+                        find_declaring_stage(&inner_out, &within, &s.name)?.ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "composite stage '{}': output `from: {}` references unknown inner stage '{}'",
+                                s.name,
+                                from,
+                                inner_stage
+                            )
+                        })?
+                    };
+                    let exposed = declared.map(strip_ext).unwrap_or(inner_out);
+                    alias_map.insert((s.name.clone(), exposed), target);
                 }
             }
             _ => {}
@@ -769,13 +936,6 @@ fn yaml_scalar_to_string(v: &serde_yaml::Value) -> String {
         other => serde_yaml::to_string(other)
             .map(|s| s.trim().to_string())
             .unwrap_or_else(|_| format!("{other:?}")),
-    }
-}
-
-fn strip_ext(s: &str) -> String {
-    match s.rsplit_once('.') {
-        Some((n, _)) => n.to_string(),
-        None => s.to_string(),
     }
 }
 
@@ -1905,3 +2065,7 @@ stages:
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/compose_tests.rs"]
+mod composition_tests;

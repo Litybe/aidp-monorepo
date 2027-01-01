@@ -82,6 +82,18 @@ fn journal_reason(target: ForceTarget, reason: Option<&str>) -> String {
     }
 }
 
+/// Aborts the flow that still owns `key`, if any, its running session included; true when one was.
+pub(crate) fn abort_active_flow(
+    flows: Option<&Arc<FlowEngine>>,
+    key: &str,
+    actor: &str,
+) -> anyhow::Result<bool> {
+    match flows.filter(|engine| engine.has_active_run(key)) {
+        Some(engine) => engine.abort(key, actor).map(|_| true),
+        None => Ok(false),
+    }
+}
+
 /// Moves `key` to the column `request.target`, whatever its status, and makes it valid
 /// there: the next steps of its path run as if the skipped ones had passed.
 pub fn force_ticket(
@@ -95,10 +107,7 @@ pub fn force_ticket(
         .ok_or_else(|| refusal(ApiStatus::BadRequest, UNKNOWN_TARGET))?;
     let (ticket, _, _) = store.get(key)?;
     let flow = flow_to_restart(store, flows, &ticket, target)?;
-    let aborted = match flows.filter(|engine| engine.has_active_run(key)) {
-        Some(engine) => engine.abort(key, FORCE_ACTOR).map(|_| true)?,
-        None => false,
-    };
+    let aborted = abort_active_flow(flows, key, FORCE_ACTOR)?;
     let now = SystemClock.now_utc();
     let to = target.status();
     let (ticket, from) = store.update_with(key, |ticket, _, _| {

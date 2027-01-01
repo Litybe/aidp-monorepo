@@ -84,6 +84,16 @@ fn parent_cycle_is_refused() {
 }
 
 #[test]
+fn the_parent_of_a_mirror_keeps_its_repository_key_prefix() {
+    let mut mirror = ticket("PH-5", Source::Github);
+    let mut meta = github_meta(5, Vec::new());
+    meta.parent = Some(2);
+    mirror.github = Some(meta);
+
+    assert_eq!(parent_of(&mirror).as_deref(), Some("PH-2"));
+}
+
+#[test]
 fn github_parent_and_blockers_are_read() {
     let mut mirror = ticket("GH-5", Source::Github);
     let mut meta = github_meta(5, Vec::new());

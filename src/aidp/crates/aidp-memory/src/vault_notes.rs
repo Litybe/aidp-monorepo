@@ -24,6 +24,7 @@ use crate::text::{fold, short_hash};
 use regex::Regex;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use walkdir::WalkDir;
@@ -45,6 +46,24 @@ struct Pass<'a> {
     hashes: &'a HashMap<i64, Option<String>>,
 }
 
+/// The notes found under the folder.
+#[derive(Default)]
+struct Listing {
+    notes: Vec<(PathBuf, std::io::Result<String>)>,
+    unreadable: Vec<IngestRejection>,
+}
+
+/// A change of the note files, applied once the database is committed.
+enum Export {
+    Remove(PathBuf),
+    Write {
+        number: i64,
+        content: String,
+        target: PathBuf,
+        previous: Option<PathBuf>,
+    },
+}
+
 /// What one synchronisation tracks while it walks the notes.
 #[derive(Default)]
 struct Walk {
@@ -57,29 +76,63 @@ struct Walk {
 impl MemoryManager<'_> {
     /// Applies the edited notes under `notes_dir`, then writes every note that differs.
     pub fn sync_vault(&self, project: &str, notes_dir: &Path) -> Result<VaultSyncReport> {
+        self.sync_listing(project, notes_dir, || note_files(notes_dir))
+    }
+
+    /// Commits what the notes changed, then writes the files; a partial listing never archives.
+    /// `list` runs after the hashes are read, so a note written meanwhile is never taken as deleted.
+    fn sync_listing(
+        &self,
+        project: &str,
+        notes_dir: &Path,
+        list: impl FnOnce() -> Listing,
+    ) -> Result<VaultSyncReport> {
         let now = self.now();
-        self.store.write(|connection| {
+        let (mut report, exports) = self.store.write(|connection| {
             let hashes = stored_hashes(connection, project)?;
-            let files = note_files(notes_dir);
+            let listing = list();
+            let complete = listing.unreadable.is_empty()
+                && listing.notes.iter().all(|(_, content)| content.is_ok());
+            let found = !listing.notes.is_empty();
             let mut walk = Walk::default();
+            walk.report.rejected = listing.unreadable;
             let pass = Pass {
                 project,
                 now: &now,
                 hashes: &hashes,
             };
-            for file in &files {
-                apply_file(connection, &pass, file, &mut walk);
+            for (file, content) in listing.notes {
+                apply_file(connection, &pass, &file, content, &mut walk);
             }
-            if !files.is_empty() {
+            if found && complete {
                 archive_deleted(connection, project, &hashes, &now, &mut walk)?;
             }
-            export(connection, project, notes_dir, &mut walk)?;
+            if !complete {
+                for (number, hash) in &hashes {
+                    if hash.is_some() && !walk.locations.contains_key(number) {
+                        walk.untouchable.insert(*number);
+                    }
+                }
+            }
+            let exports = plan_export(connection, project, notes_dir, &walk)?;
             let report = walk.report;
             if report.imported + report.created + report.archived > 0 {
                 sync_chunks(connection, project)?;
             }
-            Ok(report)
-        })
+            Ok((report, exports))
+        })?;
+        let mut written = Vec::new();
+        let outcome = exports
+            .into_iter()
+            .try_for_each(|export| apply_export(export, &mut report, &mut written));
+        self.store.write(|connection| {
+            for (number, hash) in &written {
+                set_note_hash(connection, *number, hash)?;
+            }
+            Ok(())
+        })?;
+        outcome?;
+        Ok(report)
     }
 }
 
@@ -90,24 +143,42 @@ fn stored_hashes(connection: &Connection, project: &str) -> Result<HashMap<i64, 
     Ok(rows.collect::<std::result::Result<HashMap<_, _>, _>>()?)
 }
 
-fn note_files(notes_dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = WalkDir::new(notes_dir)
-        .into_iter()
-        .filter_entry(|entry| {
-            entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
-        })
-        .flatten()
-        .filter(|entry| {
-            entry.file_type().is_file()
-                && entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == MARKDOWN_EXT)
-        })
-        .map(walkdir::DirEntry::into_path)
-        .collect();
+fn note_files(notes_dir: &Path) -> Listing {
+    let mut listing = Listing::default();
+    if std::fs::metadata(notes_dir).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+        return listing;
+    }
+    let walker = WalkDir::new(notes_dir).into_iter().filter_entry(|entry| {
+        entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
+    });
+    let mut files = Vec::new();
+    for entry in walker {
+        match entry {
+            Ok(entry) => {
+                if entry.file_type().is_file()
+                    && entry
+                        .path()
+                        .extension()
+                        .is_some_and(|extension| extension == MARKDOWN_EXT)
+                {
+                    files.push(entry.into_path());
+                }
+            }
+            Err(error) => listing.unreadable.push(IngestRejection {
+                file: error.path().unwrap_or(notes_dir).display().to_string(),
+                reason: error.to_string(),
+            }),
+        }
+    }
     files.sort();
-    files
+    listing.notes = files
+        .into_iter()
+        .map(|file| {
+            let content = aidp_core::text::read_text_lenient(&file);
+            (file, content)
+        })
+        .collect();
+    listing
 }
 
 fn number_from_file_name(file: &Path) -> Option<i64> {
@@ -115,13 +186,17 @@ fn number_from_file_name(file: &Path) -> Option<i64> {
     NOTE_FILE_ID.captures(stem)?.get(1)?.as_str().parse().ok()
 }
 
-fn apply_file(connection: &Connection, pass: &Pass<'_>, file: &Path, walk: &mut Walk) {
-    let outcome = aidp_core::text::read_text_lenient(file)
-        .map_err(MemoryError::from)
-        .and_then(|content| {
-            let note = parse_note(&content)?;
-            apply_note(connection, pass, file, &content, note, walk)
-        });
+fn apply_file(
+    connection: &Connection,
+    pass: &Pass<'_>,
+    file: &Path,
+    content: std::io::Result<String>,
+    walk: &mut Walk,
+) {
+    let outcome = content.map_err(MemoryError::from).and_then(|content| {
+        let note = parse_note(&content)?;
+        apply_note(connection, pass, file, &content, note, walk)
+    });
     if let Err(error) = outcome {
         if let Some(number) = number_from_file_name(file) {
             walk.seen.insert(number);
@@ -146,12 +221,28 @@ fn apply_note(
     let confidence = note.front.confidence.unwrap_or(DEFAULT_CONFIDENCE);
     validate_text(&note.title, &note.text, confidence)?;
     let refs = parse_refs(&note.front.refs)?;
-    let number = match note.front.id.as_deref().map(parse_id).transpose()? {
+    let hash = short_hash(content);
+    let wanted = match note.front.id.as_deref() {
+        Some(id) => Some(parse_id(id)?),
+        None => number_of_hash(pass.hashes, &hash),
+    };
+    if let Some((number, first)) =
+        wanted.and_then(|number| Some((number, walk.locations.get(&number)?)))
+    {
+        let reason = format!(
+            "{} is already used by {}",
+            format_id(number),
+            first.display()
+        );
+        walk.untouchable.insert(number);
+        return Err(MemoryError::Conflict(reason));
+    }
+    let number = match wanted {
         Some(number) => {
             walk.seen.insert(number);
             match pass.hashes.get(&number) {
                 Some(stored) => {
-                    if stored.as_deref() != Some(short_hash(content).as_str()) {
+                    if stored.as_deref() != Some(hash.as_str()) {
                         apply_edit(connection, project, number, &note, refs, now)?;
                         walk.report.imported += 1;
                     }
@@ -170,7 +261,24 @@ fn apply_note(
             number
         }
     };
+    set_note_hash(connection, number, &hash)?;
     walk.locations.insert(number, file.to_path_buf());
+    Ok(())
+}
+
+/// The memory last synchronised with exactly this content: a note whose id could not be written yet.
+fn number_of_hash(hashes: &HashMap<i64, Option<String>>, hash: &str) -> Option<i64> {
+    hashes
+        .iter()
+        .find(|(_, stored)| stored.as_deref() == Some(hash))
+        .map(|(number, _)| *number)
+}
+
+fn set_note_hash(connection: &Connection, number: i64, hash: &str) -> Result<()> {
+    connection.execute(
+        "UPDATE memories SET note_hash = ?1 WHERE num = ?2",
+        params![hash, number],
+    )?;
     Ok(())
 }
 
@@ -284,37 +392,77 @@ fn archive_deleted(
     Ok(())
 }
 
-fn export(connection: &Connection, project: &str, notes_dir: &Path, walk: &mut Walk) -> Result<()> {
+fn plan_export(
+    connection: &Connection,
+    project: &str,
+    notes_dir: &Path,
+    walk: &Walk,
+) -> Result<Vec<Export>> {
+    let mut exports = Vec::new();
     for memory in all_memories(connection, project)? {
         let number = parse_id(&memory.id)?;
         if walk.untouchable.contains(&number) {
             continue;
         }
+        let previous = walk.locations.get(&number).cloned();
         if !matches!(memory.status, MemoryStatus::Active | MemoryStatus::Proposed) {
-            if let Some(previous) = walk.locations.get(&number) {
-                std::fs::remove_file(previous)?;
-            }
+            exports.extend(previous.map(Export::Remove));
             continue;
         }
-        let content = render_note(&memory)?;
-        let target = note_path(notes_dir, &memory);
-        if let Some(previous) = walk.locations.get(&number).filter(|path| **path != target) {
-            std::fs::remove_file(previous)?;
-        }
-        let current = std::fs::read_to_string(&target).ok();
-        if current.as_deref() != Some(content.as_str()) {
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)?;
+        exports.push(Export::Write {
+            number,
+            content: render_note(&memory)?,
+            target: note_path(notes_dir, &memory),
+            previous,
+        });
+    }
+    Ok(exports)
+}
+
+/// Writes the new note before removing the old one, so a failure never loses it.
+fn apply_export(
+    export: Export,
+    report: &mut VaultSyncReport,
+    written: &mut Vec<(i64, String)>,
+) -> Result<()> {
+    match export {
+        Export::Remove(path) => std::fs::remove_file(path)?,
+        Export::Write {
+            number,
+            content,
+            target,
+            previous,
+        } => {
+            let existed = target.exists();
+            let current = std::fs::read_to_string(&target).ok();
+            if current.as_deref() != Some(content.as_str()) {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                aidp_util::fs::write_atomic(&target, content.as_bytes())?;
+                report.exported += 1;
             }
-            std::fs::write(&target, &content)?;
-            walk.report.exported += 1;
+            if let Some(previous) = previous.filter(|path| !same_file(path, &target)) {
+                if let Err(error) = std::fs::remove_file(previous) {
+                    if !existed {
+                        std::fs::remove_file(&target)?;
+                    }
+                    return Err(error.into());
+                }
+            }
+            written.push((number, short_hash(&content)));
         }
-        connection.execute(
-            "UPDATE memories SET note_hash = ?1 WHERE num = ?2",
-            params![short_hash(&content), number],
-        )?;
     }
     Ok(())
+}
+
+/// True for two spellings of one file, as on a case-insensitive disk.
+fn same_file(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (left.canonicalize(), right.canonicalize()),
+            (Ok(left), Ok(right)) if left == right
+        )
 }
 
 fn all_memories(connection: &Connection, project: &str) -> Result<Vec<Memory>> {

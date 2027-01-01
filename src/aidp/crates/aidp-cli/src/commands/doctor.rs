@@ -2,7 +2,7 @@ use super::vault::collect_vault_status;
 use super::CommandOutput;
 use crate::ctx::{agents_dir, home_path, provider_layout, Ctx, SKILL_ROOT_ENV, TEMPLATES_DIR};
 use aidp_agents::PROVIDER_VERSION_ARG;
-use aidp_core::hooks::{RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
+use aidp_core::hooks::{HookSettings, RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
 use aidp_core::models::enums::SkillCompat;
 use aidp_core::ExitStatus;
 use aidp_util::programs::GIT_PROGRAM;
@@ -32,15 +32,9 @@ const EXTERNAL_BINARIES: [&str; 3] = ["gh", "git", "cargo"];
 const MAX_HEALTHY_FEATURE_NOTES: usize = 60;
 const YAML_EXTENSIONS: [&str; 2] = ["yaml", "yml"];
 const MARKDOWN_EXTENSIONS: [&str; 1] = ["md"];
-const PIPELINE_SKILL_MARKER: &str = "ai-dev-pipeline";
 const AGENT_LOCK_MARKER: &str = "agent-session.lock";
 const ORCHESTRATOR_EDIT_BLOCK_MARKER: &str = "main orchestrator cannot Edit/Write";
 const ORCHESTRATOR_COMMAND_LIMIT_MARKER: &str = "main orchestrator may only run aidp commands";
-const AIDP_HOOK_MARKERS: [&str; 3] = [
-    RUN_SUMMARY_MARKER,
-    SCOPE_CHECK_MARKER,
-    PIPELINE_SKILL_MARKER,
-];
 const GUARD_HOOK_MARKERS: [&str; 4] = [
     AGENT_LOCK_MARKER,
     SCOPE_CHECK_MARKER,
@@ -810,13 +804,22 @@ fn agent_toolsets_for(found: &[(String, PathBuf)], registry: Option<PathBuf>) ->
     )
 }
 
-/// True when the settings file carries any aidp hook command or marker,
-/// including the run-summary Stop hook.
+/// True when a hook command of the settings file is the aidp run-summary one.
 fn settings_has_aidp_hook(path: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(path) else {
         return false;
     };
-    AIDP_HOOK_MARKERS.iter().any(|marker| text.contains(marker))
+    let Ok(settings) = serde_json::from_str::<HookSettings>(text.trim_start_matches('\u{feff}'))
+    else {
+        return false;
+    };
+    settings
+        .hooks
+        .values()
+        .flatten()
+        .flat_map(|entry| &entry.hooks)
+        .filter_map(|hook| hook.command.as_deref())
+        .any(|command| command.contains(RUN_SUMMARY_MARKER))
 }
 
 /// True when an installed hook is one of the removed pipeline guards.

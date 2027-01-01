@@ -15,4 +15,5 @@ pub struct PrDetailContext<'a> {
     pub viewed: &'a PrViewed,
     pub runner: &'a dyn ProcessRunner,
     pub workspace_root: Option<&'a Path>,
+    pub bot_authors: &'a [String],
 }

@@ -338,6 +338,15 @@ pub fn normalize_line(line: &str) -> String {
     aidp_util::text::head(&words.join(" "), SIGNATURE_MAX_CHARS).to_string()
 }
 
+/// A "no error" fragment that is not the tail of a larger count, as "0 error" is in "10 errors".
+fn reports_no_error(lower: &str) -> bool {
+    NO_ERROR_FRAGMENTS.iter().any(|fragment| {
+        lower
+            .match_indices(fragment)
+            .any(|(at, _)| !lower[..at].ends_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
 /// The error signatures of `text`, one entry per key: the known ones by name, then every line
 /// that names an error or an exception, normalized.
 pub fn signatures(text: &str) -> Vec<(String, String)> {
@@ -356,11 +365,7 @@ pub fn signatures(text: &str) -> Vec<(String, String)> {
             key
         } else if fidelity {
             FIDELITY_KEY.to_string()
-        } else if ERROR_WORDS.iter().any(|word| lower.contains(word))
-            && !NO_ERROR_FRAGMENTS
-                .iter()
-                .any(|fragment| lower.contains(fragment))
-        {
+        } else if ERROR_WORDS.iter().any(|word| lower.contains(word)) && !reports_no_error(&lower) {
             normalize_line(line)
         } else {
             continue;

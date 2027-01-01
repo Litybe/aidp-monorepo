@@ -1,6 +1,8 @@
 pub const MCP_FILE: &str = ".mcp.json";
 pub const KEY_SERVERS: &str = "mcpServers";
 pub const KEY_TYPE: &str = "type";
+pub const TYPE_HTTP: &str = "http";
+pub const TYPE_SSE: &str = "sse";
 pub const KEY_COMMAND: &str = "command";
 pub const KEY_ARGS: &str = "args";
 pub const KEY_URL: &str = "url";
@@ -19,6 +21,9 @@ pub const HTTP_NEEDS_URL: &str = "http MCP server requires an http:// or https:/
 pub const UNKNOWN_PROJECT: &str = "unknown project";
 pub const UNKNOWN_SERVER: &str = "unknown MCP server";
 pub const INVALID_FILE: &str = ".mcp.json is not a JSON object";
+pub const SERVERS_NOT_OBJECT: &str = ".mcp.json: mcpServers is not an object";
+pub const SERVER_LEFT_OUT: &str =
+    "MCP server left out of the registry: invalid, or a variable it names is not set";
 pub const HTTP_SCHEME: &str = "http://";
 pub const HTTPS_SCHEME: &str = "https://";
 pub const SERVERS_SEGMENT: &str = "servers";

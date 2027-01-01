@@ -3,6 +3,23 @@
 const BYTE_ORDER_MARK: char = '\u{feff}';
 const FRONTMATTER_FENCE: &str = "---";
 
+/// The ASCII spelling of a lowercase accented letter or ligature, `None` for any other character.
+pub fn fold_accent(character: char) -> Option<&'static str> {
+    Some(match character {
+        'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => "a",
+        'ç' => "c",
+        'è' | 'é' | 'ê' | 'ë' => "e",
+        'ì' | 'í' | 'î' | 'ï' => "i",
+        'ñ' => "n",
+        'ò' | 'ó' | 'ô' | 'ö' | 'õ' => "o",
+        'ù' | 'ú' | 'û' | 'ü' => "u",
+        'ý' | 'ÿ' => "y",
+        'œ' => "oe",
+        'æ' => "ae",
+        _ => return None,
+    })
+}
+
 /// The first `count` characters of `text`.
 pub fn head(text: &str, count: usize) -> &str {
     text.char_indices()

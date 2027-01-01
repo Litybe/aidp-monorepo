@@ -6,6 +6,7 @@ use crate::models::constants::swr_cache::{
     SWEEP_ABOVE_ENTRIES,
 };
 use crate::sync::lock;
+use crate::threads::guarded;
 use aidp_core::settings::current;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -133,8 +134,16 @@ where
         }
     }
 
-    fn store(&self, key: K, value: V) {
+    fn generation(&self) -> u64 {
+        self.shared.generation.load(Ordering::SeqCst)
+    }
+
+    /// Stores a value computed since `generation`, unless the cache was cleared meanwhile.
+    fn store_if_current(&self, key: K, value: V, generation: u64) {
         let mut entries = lock(&self.shared.entries);
+        if self.generation() != generation {
+            return;
+        }
         entries.insert(
             key.clone(),
             Entry {
@@ -182,12 +191,12 @@ where
     }
 
     fn end_refresh(&self, key: &K, generation: u64, result: Option<V>) {
-        if self.shared.generation.load(Ordering::SeqCst) != generation {
-            return;
-        }
         match result {
-            Some(value) => self.store(key.clone(), value),
+            Some(value) => self.store_if_current(key.clone(), value, generation),
             None => {
+                if self.generation() != generation {
+                    return;
+                }
                 if let Some(entry) = lock(&self.shared.entries).get_mut(key) {
                     entry.refreshing = false;
                     entry.stored_at = Instant::now();
@@ -202,12 +211,12 @@ where
         compute: impl FnOnce() -> Result<V, E> + Send + 'static,
     ) -> bool {
         let cache = self.clone();
-        let generation = self.shared.generation.load(Ordering::SeqCst);
+        let generation = self.generation();
         let thread_key = key;
         std::thread::Builder::new()
             .name(REFRESH_THREAD_NAME.to_string())
             .spawn(move || {
-                let result = compute().ok();
+                let result = guarded(REFRESH_THREAD_NAME, compute).and_then(Result::ok);
                 cache.end_refresh(&thread_key, generation, result);
             })
             .is_ok()
@@ -238,7 +247,7 @@ where
             Lookup::Fresh(value) | Lookup::Stale(value) => Ok(value),
             Lookup::Refresh(value) => {
                 if !self.spawn_refresh(key.clone(), compute) {
-                    self.end_refresh(&key, self.shared.generation.load(Ordering::SeqCst), None);
+                    self.end_refresh(&key, self.generation(), None);
                 }
                 Ok(value)
             }
@@ -248,9 +257,10 @@ where
                 if let Some(value) = self.cached(&key) {
                     return Ok(value);
                 }
+                let generation = self.generation();
                 let computed = compute();
                 if let Ok(value) = &computed {
-                    self.store(key.clone(), value.clone());
+                    self.store_if_current(key.clone(), value.clone(), generation);
                 }
                 lock(&self.shared.flights).remove(&key);
                 computed
@@ -260,8 +270,9 @@ where
 
     /// Computes now, stores the value and returns it, whatever is cached.
     pub fn refresh<E>(&self, key: K, compute: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
+        let generation = self.generation();
         let value = compute()?;
-        self.store(key, value.clone());
+        self.store_if_current(key, value.clone(), generation);
         Ok(value)
     }
 

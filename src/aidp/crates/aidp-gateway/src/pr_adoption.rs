@@ -2,6 +2,7 @@
 
 use crate::models::enums::PrClassification;
 use crate::models::{GhPrView, PrCandidate};
+use crate::prs::TICKET_BRANCH_PREFIXES;
 use aidp_core::tool_client::ToolClient;
 use aidp_integrations::gh::{in_dir, repo_slug};
 use aidp_integrations::pr::PrState as GhState;
@@ -124,15 +125,18 @@ pub fn view_pr(cwd: &Path, reference: &str) -> Option<GhPrView> {
     serde_json::from_slice(&stdout).ok()
 }
 
-/// The pull request `key` already has: its `feat/<key>` branch first, then a title search.
+/// The pull request `key` already has: its `feat/<key>` or `fix/<key>` branch, then a title search.
 /// It shells out to `gh`, so it runs at launch time only and never in the per-tick plan.
 pub fn find_for_ticket(cwd: &Path, key: &str) -> Option<PrCandidate> {
-    let branch = feature_branch_of(key);
-    if let Some(candidate) = crate::changes::pr_for_branch(cwd, &branch)
-        .and_then(|value| candidate_from_value(&value, &branch))
-    {
-        return Some(candidate);
+    let on_branch = TICKET_BRANCH_PREFIXES.iter().find_map(|prefix| {
+        let branch = format!("{prefix}{key}");
+        crate::changes::pr_for_branch(cwd, &branch)
+            .and_then(|value| candidate_from_value(&value, &branch))
+    });
+    if on_branch.is_some() {
+        return on_branch;
     }
+    let branch = feature_branch_of(key);
     let slug = in_dir(cwd, || repo_slug(None))?;
     let stdout = run_gh(cwd, list_args(&slug, key))?;
     pick_from_list(&stdout, &branch)

@@ -7,6 +7,7 @@ use crate::models::SessionQuery;
 use crate::queue::QueuedLaunch;
 use crate::sessions::{workspace_key_of, SessionRecord};
 use crate::store::read_json;
+use aidp_state::models::constants::sql_functions::SQL_UNICODE_LOWER;
 use aidp_state::{import_state, StateDb};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, OptionalExtension, Transaction};
@@ -478,8 +479,9 @@ fn build_filter(query: &SessionQuery) -> Filter {
         if !text.is_empty() {
             filter.values.push(text.into());
             let slot = filter.values.len();
+            let lower = SQL_UNICODE_LOWER;
             filter.clauses.push(format!(
-                "(instr(lower(COALESCE(title, '')), ?{slot}) > 0 OR instr(lower(COALESCE(template_id, '')), ?{slot}) > 0 OR instr(lower(COALESCE(target, '')), ?{slot}) > 0 OR instr(lower(project_name), ?{slot}) > 0)"
+                "(instr({lower}(COALESCE(title, '')), ?{slot}) > 0 OR instr({lower}(COALESCE(template_id, '')), ?{slot}) > 0 OR instr({lower}(COALESCE(target, '')), ?{slot}) > 0 OR instr({lower}(project_name), ?{slot}) > 0)"
             ));
         }
     }
@@ -610,7 +612,7 @@ impl Iterator for SessionPages {
     type Item = SessionRecord;
 
     fn next(&mut self) -> Option<SessionRecord> {
-        if self.buffer.is_empty() && !self.exhausted && self.remaining > 0 {
+        while self.buffer.is_empty() && !self.exhausted && self.remaining > 0 {
             self.fill();
         }
         let record = self.buffer.pop_front()?;

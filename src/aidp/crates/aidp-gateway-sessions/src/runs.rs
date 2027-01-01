@@ -374,15 +374,20 @@ pub fn build_context_block(a: &ChainArtefacts) -> String {
         }
     }
 
+    let mut left = a.documents.len();
     for (label, body) in &a.documents {
-        out.push_str(&format!("\n### {label}\n"));
-        let truncated = truncate_chars(body, CHAIN_DOC_MAX_CHARS);
-        out.push_str(FENCE);
-        out.push('\n');
-        out.push_str(&truncated);
-        out.push('\n');
-        out.push_str(FENCE);
-        out.push('\n');
+        let share = CHAIN_BLOCK_MAX_CHARS.saturating_sub(out.chars().count()) / left;
+        left -= 1;
+        let open = format!("\n### {label}\n{FENCE}\n");
+        let close = format!("\n{FENCE}\n");
+        let around = [open.as_str(), close.as_str(), TRUNCATION_MARKER];
+        let room = share.saturating_sub(around.iter().map(|part| part.chars().count()).sum());
+        if room == 0 {
+            continue;
+        }
+        out.push_str(&open);
+        out.push_str(&truncate_chars(body, room.min(CHAIN_DOC_MAX_CHARS)));
+        out.push_str(&close);
     }
 
     truncate_chars(&out, CHAIN_BLOCK_MAX_CHARS)

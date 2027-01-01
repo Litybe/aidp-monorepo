@@ -140,3 +140,13 @@ fn legacy_claude_aliases_still_deserialize_and_serialize_as_tier_names() {
         ModelTier::High
     );
 }
+
+#[test]
+fn opus_and_fable_tiers_are_heavy() {
+    assert!(ModelTier::High.is_heavy());
+    assert!(ModelTier::Fabulous.is_heavy());
+    assert!(!ModelTier::Medium.is_heavy());
+    assert!(!ModelTier::Low.is_heavy());
+    let fable = BTreeMap::from([("executor".to_string(), ModelTier::Fabulous)]);
+    assert!(is_heavy(&pipe(), &fable));
+}

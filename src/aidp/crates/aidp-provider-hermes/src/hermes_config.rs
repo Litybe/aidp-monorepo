@@ -30,13 +30,10 @@ pub struct MapOption {
     pub effort: Option<String>,
 }
 
-/// `%LOCALAPPDATA%/hermes/config.yaml`, else `~/.hermes/config.yaml`; `None` when neither exists.
+/// The first `config.yaml` of the Hermes folders; `None` when there is none.
 pub fn config_path() -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("hermes"));
-    let home = aidp_util::paths::home_dir().map(|dir| dir.join(".hermes"));
-    [local, home]
+    aidp_util::paths::hermes_homes(|name| std::env::var_os(name))
         .into_iter()
-        .flatten()
         .map(|dir| dir.join("config.yaml"))
         .find(|path| path.is_file())
 }

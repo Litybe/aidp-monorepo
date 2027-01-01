@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -56,6 +56,9 @@ pub struct StartTerminalRequest {
     pub program: String,
     pub args: Vec<String>,
     pub env: HashMap<String, String>,
+    /// Inherited variables to drop, set by the daemon from the provider; `env` still wins.
+    #[serde(skip)]
+    pub env_remove: Vec<String>,
     pub cols: Option<u16>,
     pub rows: Option<u16>,
 }
@@ -71,8 +74,45 @@ struct TermEntry {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    ring: Mutex<VecDeque<u8>>,
-    subs: Mutex<Vec<SyncSender<TermChunk>>>,
+    stream: Mutex<TermStream>,
+}
+
+/// Scrollback, exit state and subscribers, under one lock so a subscriber misses nothing.
+#[derive(Default)]
+struct TermStream {
+    ring: VecDeque<u8>,
+    exit: Option<Option<i32>>,
+    subs: Vec<SyncSender<TermChunk>>,
+}
+
+impl TermStream {
+    fn push(&mut self, chunk: &[u8]) {
+        for &byte in chunk {
+            if self.ring.len() == SCROLLBACK_CAP {
+                self.ring.pop_front();
+            }
+            self.ring.push_back(byte);
+        }
+        let msg = TermChunk::Data(chunk.to_vec());
+        self.subs
+            .retain(|tx| !matches!(tx.try_send(msg.clone()), Err(TrySendError::Disconnected(_))));
+    }
+
+    fn finish(&mut self, exit_code: Option<i32>) {
+        self.exit = Some(exit_code);
+        for tx in self.subs.drain(..) {
+            let _ = tx.try_send(TermChunk::Exit(exit_code));
+        }
+    }
+
+    fn subscribe(&mut self) -> Subscription {
+        let replay = self.ring.iter().copied().collect();
+        let (tx, rx) = sync_channel(SUB_CAP);
+        if self.exit.is_none() {
+            self.subs.push(tx);
+        }
+        (replay, self.exit.is_none(), self.exit.flatten(), rx)
+    }
 }
 
 #[derive(Default)]
@@ -114,6 +154,9 @@ impl TerminalManager {
         cmd.args(&req.args);
         if !req.cwd.trim().is_empty() && Path::new(&req.cwd).is_dir() {
             cmd.cwd(&req.cwd);
+        }
+        for name in &req.env_remove {
+            cmd.env_remove(name);
         }
         for (k, v) in &req.env {
             if v.is_empty() {
@@ -157,8 +200,7 @@ impl TerminalManager {
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             killer: Mutex::new(killer),
-            ring: Mutex::new(VecDeque::with_capacity(8192)),
-            subs: Mutex::new(Vec::new()),
+            stream: Mutex::new(TermStream::default()),
         });
         lock(&self.entries).insert(id.clone(), Arc::clone(&entry));
 
@@ -170,23 +212,7 @@ impl TerminalManager {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let Some(e) = weak.upgrade() else { break };
-                        let chunk = buf[..n].to_vec();
-                        {
-                            let mut ring = lock(&e.ring);
-                            for &b in &chunk {
-                                if ring.len() == SCROLLBACK_CAP {
-                                    ring.pop_front();
-                                }
-                                ring.push_back(b);
-                            }
-                        }
-                        let msg = TermChunk::Data(chunk);
-                        let mut subs = lock(&e.subs);
-                        subs.retain(|tx| match tx.try_send(msg.clone()) {
-                            Ok(()) => true,
-                            Err(std::sync::mpsc::TrySendError::Full(_)) => true,
-                            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
-                        });
+                        lock(&e.stream).push(&buf[..n]);
                     }
                 }
             }
@@ -197,10 +223,7 @@ impl TerminalManager {
                     info.alive = false;
                     info.exit_code = exit_code;
                 }
-                let mut subs = lock(&e.subs);
-                for tx in subs.drain(..) {
-                    let _ = tx.try_send(TermChunk::Exit(exit_code));
-                }
+                lock(&e.stream).finish(exit_code);
             }
         });
 
@@ -210,16 +233,8 @@ impl TerminalManager {
     /// Atomically snapshots the scrollback ring and subscribes to future chunks.
     pub fn subscribe(&self, id: &str) -> Option<Subscription> {
         let e = lock(&self.entries).get(id).cloned()?;
-        let replay: Vec<u8> = lock(&e.ring).iter().copied().collect();
-        let (alive, exit_code) = {
-            let info = lock(&e.info);
-            (info.alive, info.exit_code)
-        };
-        let (tx, rx) = sync_channel(SUB_CAP);
-        if alive {
-            lock(&e.subs).push(tx);
-        }
-        Some((replay, alive, exit_code, rx))
+        let subscription = lock(&e.stream).subscribe();
+        Some(subscription)
     }
 
     pub fn write_input(&self, id: &str, bytes: &[u8]) -> Result<(), &'static str> {
@@ -324,3 +339,7 @@ mod tests {
         assert!(!mgr.close(&info.id));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/terminals_tests.rs"]
+mod stream_tests;

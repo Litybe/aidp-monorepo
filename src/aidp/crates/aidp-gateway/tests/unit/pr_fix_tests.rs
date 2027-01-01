@@ -6,7 +6,7 @@ use crate::models::constants::pr_fix_keys::{
 };
 use crate::models::constants::pr_fix_limits::TAIL_LINE_SEPARATOR;
 use crate::models::constants::pr_fix_recipe::{RECIPE_FILE_NAME, RECIPE_RELATIVE_DIR};
-use crate::models::enums::{SessionEventKind, WorkspaceKind};
+use crate::models::enums::{QueueReason, SessionEventKind, WorkspaceKind};
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::pr_comment_state::PrCommentState;
 use crate::pr_marks::PrMarks;
@@ -39,11 +39,15 @@ const OPEN_ONE: &str = "PRRT_open_1";
 const OPEN_TWO: &str = "PRRT_open_2";
 const RESOLVED: &str = "PRRT_done";
 const SESSION_ID: &str = "sess-1";
+const TRUNCATED_DOCUMENT: &str = r#"{"threads":[
+{"thread_id":"PRRT_open_1","commentsTruncated":true,"comments":[]},
+{"thread_id":"PRRT_open_2","commentsTruncated":true,"comments":[]}]}"#;
 const NOW: &str = "2026-10-08T10:00:00Z";
 const PUSHED_SHA: &str = "abc1234";
 const PROJECT_ID: &str = "p1";
 const GIT_PROGRAM: &str = "git";
 const TRACK_FLAG: &str = "--track";
+const ABBREV_REF_FLAG: &str = "--abbrev-ref";
 const EFFORT: &str = "high";
 const NOTE: &str = "keep it small";
 const ORIGIN_PREFIX: &str = "origin/";
@@ -124,7 +128,7 @@ impl PrFixGithub for FakeGithub {
 #[derive(Default)]
 struct FakeHost {
     holder: Option<String>,
-    queued: bool,
+    queued: Option<QueueReason>,
     started: Mutex<Vec<StartRequest>>,
     cancelled: Mutex<Vec<String>>,
     hook: Mutex<Option<SessionEndCallback>>,
@@ -176,6 +180,7 @@ impl PrFixHost for FakeHost {
 #[derive(Default)]
 struct RecordingRunner {
     calls: Mutex<Vec<Vec<String>>>,
+    ticket_branch: Mutex<Option<String>>,
 }
 
 impl RecordingRunner {
@@ -213,6 +218,14 @@ impl ProcessRunner for RecordingRunner {
             spec.args[1].clone().into_bytes()
         } else if spec.args.iter().any(|arg| arg == REV_LIST_ARG) {
             ZERO_COMMITS.as_bytes().to_vec()
+        } else if spec.args.iter().any(|arg| arg == ABBREV_REF_FLAG)
+            && Path::new(&spec.args[1]).parent().and_then(Path::file_name)
+                == Some(std::ffi::OsStr::new(TICKET_KEY))
+        {
+            let branch = self.ticket_branch.lock().unwrap().clone();
+            branch
+                .unwrap_or_else(|| TICKET_BRANCH.to_string())
+                .into_bytes()
         } else {
             Vec::new()
         };
@@ -235,6 +248,7 @@ struct Harness {
     project: Project,
     marks: PrMarks,
     comment_state: PrCommentState,
+    tracked: Arc<PrFixTrackings>,
     bus: Arc<Bus>,
     runner: Arc<RecordingRunner>,
     clock: FixedClock,
@@ -264,6 +278,7 @@ fn harness() -> Harness {
         },
         marks: PrMarks::new(&state_dir),
         comment_state: PrCommentState::new(&state_dir),
+        tracked: Arc::new(PrFixTrackings::new(&state_dir)),
         bus: Arc::new(Bus::new()),
         runner: Arc::new(RecordingRunner::default()),
         clock: FixedClock::from_rfc3339(NOW),
@@ -310,6 +325,7 @@ fn attempt(
         clock: &harness.clock,
         marks: &harness.marks,
         comment_state: &harness.comment_state,
+        tracked: harness.tracked.clone(),
         vault_root: &harness.vault,
         skill_root: &harness.skill_root,
         project: &harness.project,
@@ -485,11 +501,33 @@ fn pr_fix_uses_the_ticket_worktree_for_a_ticket_branch() {
     let response: PrFixResponse = serde_json::from_value(reply).unwrap();
     assert_eq!(response.workspace_kind, WorkspaceKind::Ticket);
     assert_eq!(PathBuf::from(&response.workspace), path);
-    assert!(harness.runner.git_calls().is_empty());
+    assert!(!harness.runner.has_call(&[WORKTREE_ARG]));
     let start = host.only_start();
     assert_eq!(
         start.workspace.unwrap().path,
         Some(path.display().to_string())
+    );
+}
+
+#[test]
+fn pr_fix_leaves_a_ticket_worktree_checked_out_on_another_branch() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    *harness.runner.ticket_branch.lock().unwrap() = Some(OTHER_BRANCH.to_string());
+    let host = FakeHost::default();
+
+    let reply = run(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    );
+
+    let response: PrFixResponse = serde_json::from_value(reply).unwrap();
+    assert_eq!(response.workspace_kind, WorkspaceKind::PrWorktree);
+    assert_eq!(
+        PathBuf::from(&response.workspace),
+        worktrees::pr_worktree_path(&harness.vault, REPO_DIR, NUMBER)
     );
 }
 
@@ -557,7 +595,7 @@ fn pr_fix_cancels_a_launch_that_got_queued() {
     let harness = harness();
     ticket_worktree(&harness);
     let host = FakeHost {
-        queued: true,
+        queued: Some(QueueReason::WorkspaceBusy),
         ..Default::default()
     };
     let error = attempt(
@@ -688,7 +726,7 @@ fn pr_fix_never_removes_a_ticket_worktree() {
     assert_eq!(ended[0].pushed_sha.as_deref(), Some(PUSHED_SHA));
     assert_eq!(ended[0].worktree_kept, None);
     assert!(path.is_dir());
-    assert!(harness.runner.git_calls().is_empty());
+    assert!(!harness.runner.has_call(&[WORKTREE_ARG]));
 }
 
 #[test]
@@ -801,6 +839,16 @@ fn pr_fix_ended_event_counts_no_new_comment_as_unanswered_even_on_success() {
 #[test]
 fn pr_fix_ended_event_is_unverified_when_github_cannot_be_read() {
     let ended = ended_after_reading(FakeGithub::ending_with(pull(OTHER_BRANCH), None));
+    assert_eq!(ended.reply_check, PrFixReplyCheck::Unverified);
+    assert_eq!(ended.unanswered, None);
+}
+
+#[test]
+fn pr_fix_ended_event_is_unverified_when_the_thread_comments_are_cut() {
+    let ended = ended_after_reading(FakeGithub::ending_with(
+        pull(OTHER_BRANCH),
+        Some(TRUNCATED_DOCUMENT),
+    ));
     assert_eq!(ended.reply_check, PrFixReplyCheck::Unverified);
     assert_eq!(ended.unanswered, None);
 }
@@ -920,4 +968,48 @@ fn the_pr_fix_model_comes_from_the_settings() {
         request(&[OPEN_ONE]),
     );
     assert_eq!(host.only_start().model.as_deref(), Some("opus"));
+}
+
+#[test]
+fn pr_fix_names_the_session_limit_when_the_launch_got_queued_by_it() {
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost {
+        queued: Some(QueueReason::GlobalCeiling),
+        ..Default::default()
+    };
+    let error = attempt(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    )
+    .unwrap_err();
+    assert_eq!(error.status(), 409);
+    assert_eq!(error.error.message, SESSION_LIMIT_MESSAGE);
+}
+
+#[test]
+fn pr_fix_ends_a_session_started_before_a_restart() {
+    let harness = harness();
+    let github = FakeGithub::new(pull(OTHER_BRANCH));
+    run(
+        &harness,
+        &github,
+        &FakeHost::default(),
+        request(&[OPEN_ONE]),
+    );
+    let restarted = FakeHost::default();
+    resume_fixes(
+        &restarted,
+        harness.runner.clone(),
+        Arc::new(|_| {}),
+        harness.bus.clone(),
+        Arc::new(github.clone()),
+        harness.tracked.clone(),
+    );
+    restarted.end(success(summary_tail(Some(PUSHED_SHA))));
+    assert_eq!(events_of(&harness, PrFixPhase::Ended).len(), 1);
+    assert!(harness.runner.has_call(&[WORKTREE_ARG, REMOVE_ARG]));
+    assert!(harness.tracked.all().is_empty());
 }

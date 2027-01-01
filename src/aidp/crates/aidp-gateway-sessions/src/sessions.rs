@@ -104,6 +104,8 @@ const EVENT_TURN_END: &str = "session.turn_end";
 const EVENT_CHANGES: &str = "session.changes";
 /// Bus event emitted when a session ends.
 pub const EVENT_SESSION_ENDED: &str = "session.ended";
+/// Set to `true` on a `session.ended` whose session is stopped only to start again.
+pub const SESSION_RELAUNCHING_KEY: &str = "relaunching";
 const EVENT_DEQUEUED: &str = "session.dequeued";
 const EVENT_STARTED: &str = "session.started";
 const EVENT_UPDATED: &str = "session.updated";
@@ -163,6 +165,7 @@ struct Live {
             crate::models::hosted_permission_request::HostedPermissionRequest,
         >,
     >,
+    question_queue: Mutex<crate::models::question_queue::QuestionQueue>,
 }
 
 pub struct SessionManager {

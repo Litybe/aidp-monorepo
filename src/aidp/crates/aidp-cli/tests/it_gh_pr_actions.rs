@@ -219,7 +219,7 @@ fn pr_status_without_an_approval_rule_passes_the_approved_item() {
     assert_eq!(approved[OK_KEY], true);
     assert_eq!(
         approved[REASON_KEY],
-        aidp_integrations::pr::reason::NO_APPROVAL_RULE
+        aidp_integrations::pr::reason::RULES_UNREADABLE
     );
     let degraded = status[DEGRADED_KEY].as_array().expect("degraded list");
     assert!(degraded.iter().any(|entry| entry == RULES_DEGRADED_ID));

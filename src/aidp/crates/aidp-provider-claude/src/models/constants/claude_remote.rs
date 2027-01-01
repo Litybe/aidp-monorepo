@@ -3,4 +3,4 @@
 pub const REMOTE_CONTROL_ARG: &str = "remote-control";
 pub const NAME_FLAG: &str = "--name";
 pub const URL_SCHEME: &str = "https://";
-pub const URL_HOST_MARKER: &str = "claude.ai";
+pub const URL_HOST: &str = "claude.ai";

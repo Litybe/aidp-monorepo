@@ -95,7 +95,7 @@ fn comment_page(first_id: usize, has_next: bool, end_cursor: &str) -> String {
 
 #[test]
 fn detail_aggregates_every_part() {
-    let detail = pr_detail_with_status(&scripted(DETAIL), REPO, 7, status()).unwrap();
+    let detail = pr_detail_with_status(&scripted(DETAIL), REPO, 7, status(), &[]).unwrap();
     assert_eq!(detail.description, "Adds the thing");
     assert_eq!(detail.commits[0].sha, "abc123");
     assert_eq!(detail.commits[0].author.as_deref(), Some("dev"));
@@ -114,12 +114,20 @@ fn detail_aggregates_every_part() {
 }
 
 #[test]
+fn a_configured_bot_is_flagged_on_reviews_and_comments() {
+    let bots = vec!["Alice".to_string(), "Carol".to_string()];
+    let detail = pr_detail_with_status(&scripted(DETAIL), REPO, 7, status(), &bots).unwrap();
+    assert!(detail.reviews[0].bot);
+    assert!(detail.comments[0].bot);
+}
+
+#[test]
 fn two_hundred_comments_cost_one_paginated_query() {
     let runner = QueuedRunner::new(vec![
         comment_page(1, true, "cursor-1"),
         comment_page(101, false, ""),
     ]);
-    let detail = pr_detail_with_status(&runner, REPO, 7, status()).unwrap();
+    let detail = pr_detail_with_status(&runner, REPO, 7, status(), &[]).unwrap();
     assert_eq!(detail.comments.len(), 200);
     assert_eq!(runner.call_count(), 2);
     assert!(!runner
@@ -133,7 +141,7 @@ fn two_hundred_comments_cost_one_paginated_query() {
 #[test]
 fn missing_pull_request_is_not_found() {
     let reply = json!({"data": {"repository": {"pullRequest": null}}}).to_string();
-    let error = pr_detail_with_status(&scripted(&reply), REPO, 7, status()).unwrap_err();
+    let error = pr_detail_with_status(&scripted(&reply), REPO, 7, status(), &[]).unwrap_err();
     assert!(matches!(
         error,
         IntegrationError::Domain(DomainError::NotFound(_))
@@ -143,7 +151,7 @@ fn missing_pull_request_is_not_found() {
 #[test]
 fn malformed_slug_is_rejected_before_any_call() {
     let runner = QueuedRunner::new(Vec::new());
-    let error = pr_detail_with_status(&runner, "norepo", 7, status()).unwrap_err();
+    let error = pr_detail_with_status(&runner, "norepo", 7, status(), &[]).unwrap_err();
     assert!(matches!(
         error,
         IntegrationError::Domain(DomainError::NotFound(_))
@@ -274,4 +282,21 @@ fn rest_pages_round_trip_through_the_comment_parser() {
     let comments = parse_comments(&rest_pages(&nodes), EMPTY_PAGES, &[]).unwrap();
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].author, "alice");
+}
+
+#[test]
+fn threads_past_the_first_page_are_read() {
+    let first = json!({"data": {"viewer": {"login": "me"}, "repository": {"pullRequest": {
+        "reviewThreads": {"pageInfo": {"hasNextPage": true}, "nodes": [{"id": "T1"}]}
+    }}}});
+    let page = |id: &str, has_next: bool| {
+        json!({"data": {"repository": {"pullRequest": {
+            "reviewThreads": {"pageInfo": {"hasNextPage": has_next, "endCursor": "c"}, "nodes": [{"id": id}]}
+        }}}})
+    };
+    let every = json!([page("T1", true), page("T101", false)]);
+    let runner = QueuedRunner::new(vec![first.to_string(), every.to_string()]);
+    let detail = pr_detail_with_status(&runner, REPO, 7, status(), &[]).unwrap();
+    assert_eq!(detail.threads.len(), 2);
+    assert_eq!(detail.threads[1].thread_id.as_deref(), Some("T101"));
 }

@@ -917,6 +917,30 @@ fn seq_stage_captures_tokens() {
 // run-state token fix: a parallel group measures the exact block token total
 // and splits it across its stages (sum exact, per-stage estimated).
 #[test]
+fn a_parallel_group_keeps_the_contract_guards_of_its_stages() {
+    let yaml = "version: 5\nid: pargap\nstages:\n  - name: left\n    agent: reviewer\n    on_harness_gap: pause\n  - name: right\n    agent: reviewer\n";
+    let (_ws, st) = init_run_in_workspace("par-gap", yaml, serde_json::json!({}));
+    let js = emit(&st).unwrap();
+    assert!(js.contains("await parallel(["), "{js}");
+    assert!(
+        js.contains("if (sigNum(\"left\", \"unevaluated_checks\") > 0) return pauseInfo(\"left\", results[\"left\"]);"),
+        "{js}"
+    );
+}
+
+#[test]
+fn a_stage_when_that_reads_a_stage_output_is_warned_at_emit() {
+    let yaml = "version: 5\nid: rtwhen\nstages:\n  - name: review\n    agent: reviewer\n  - name: fix\n    agent: executor\n    needs: [review]\n    when: \"{{ stages.review.outputs.findings.has_blocking_findings }}\"\n";
+    let (_ws, st) = init_run_in_workspace("rt-when", yaml, serde_json::json!({}));
+    let pipe = pipeline::load(&st.pipeline_path).unwrap();
+    let warnings = compile_with(&pipe, &st).unwrap().warnings;
+    assert_eq!(
+        warnings,
+        vec!["stage `fix`: `when: {{ stages.review.outputs.findings.has_blocking_findings }}` reads a stage output and is not evaluated by the Workflow script".to_string()]
+    );
+}
+
+#[test]
 fn parallel_group_splits_tokens() {
     // track=standard → study and plan are independent (both need discover) →
     // grouped into one parallel() block.

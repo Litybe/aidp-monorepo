@@ -327,3 +327,50 @@ fn it_write_scope_json_writes_the_file() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_name_that_only_contains_test_or_spec_is_not_a_test_file() {
+    let r = rules("tests");
+    for name in [
+        "SpecialOffer.cs",
+        "Specification.cs",
+        "TestimonialService.cs",
+    ] {
+        assert!(
+            r.check(&Path::new("/repo/src").join(name)).is_err(),
+            "{name}"
+        );
+    }
+    for name in ["FooTest.cs", "FooSpecs.cs", "foo.spec.ts"] {
+        assert!(
+            r.check(&Path::new("/repo/src").join(name)).is_ok(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_stage_whose_rules_cannot_be_read_is_named_uninspected() {
+    let dir = tempfile::tempdir().unwrap();
+    let pipeline_path = write_pipeline(
+        dir.path(),
+        "version: 5\nid: bad-glob\nstages:\n  - { name: code, agent: executor, scope: { mode: custom, allowed: ['['] } }\n",
+    );
+    let base = Some("abcdef1".to_string());
+    let state = base_run_state(
+        "r-glob",
+        dir.path().to_path_buf(),
+        pipeline_path,
+        base,
+        "code",
+    );
+
+    let report = verify_run_report_with(&state, &crate::git::RecordingGit::new()).unwrap();
+
+    assert_eq!(report.uninspected_stages.len(), 1);
+    assert!(
+        report.uninspected_stages[0].starts_with("code: invalid scope.allowed glob"),
+        "{:?}",
+        report.uninspected_stages
+    );
+}

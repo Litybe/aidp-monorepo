@@ -5,7 +5,7 @@
  */
 export type SessionCi = { 
 /**
- * `none`, `pending`, `passed` or `failed`.
+ * `none`, `pending`, `passed`, `failed`, or `unknown` when the runs cannot be read.
  */
 verdict: string, 
 /**

@@ -9,8 +9,8 @@ use crate::ctx::Ctx;
 use crate::models::constants::memory_hook::{
     DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR, ENV_DISTILLING,
     ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START,
-    EVENT_SUBAGENT_START, GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, NO_PROVIDER,
-    TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
+    EVENT_SUBAGENT_START, GENERIC_AGENT_TYPE, GIT_DIR, HOOK_DEADLINE_CAP, LEDGER_LOCK_EXTENSION,
+    NO_PROVIDER, TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
@@ -33,7 +33,7 @@ use aidp_memory::MemoryManager;
 use aidp_unity::models::constants::bridge::TEMP_EXTENSION;
 use anyhow::Context;
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -213,38 +213,118 @@ fn launch_distill_if_due(
     note: &Path,
     trigger: DistillTrigger,
 ) -> anyhow::Result<()> {
-    let ledger_path = memory_dir()?.join(DISTILL_LEDGER_FILE);
-    let mut ledger: BTreeMap<String, usize> = std::fs::read_to_string(&ledger_path)
-        .ok()
-        .and_then(|content| serde_json::from_str(&content).ok())
-        .unwrap_or_default();
-    let already = ledger.get(&journal.session_id).copied().unwrap_or(0);
-    if !should_distill(trigger, journal.prompt_count, already) {
+    claim_distill(
+        &memory_dir()?.join(DISTILL_LEDGER_FILE),
+        &journal.session_id,
+        journal.prompt_count,
+        trigger,
+        || {
+            let mut spec = detached_distill_spec(&journal.session_id, note, &payload.cwd)?;
+            spec.envs
+                .insert(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string());
+            spec.detached = true;
+            spec.owned_process_group = cfg!(windows);
+            runner.spawn(&spec).context("extraction not started")?;
+            Ok(())
+        },
+    )
+}
+
+/// Launches the extraction when due, then records it, so a failed launch is retried.
+/// The lock file keeps two hooks from losing each other's entry.
+fn claim_distill(
+    ledger_path: &Path,
+    session: &str,
+    prompt_count: usize,
+    trigger: DistillTrigger,
+    launch: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if let Some(parent) = ledger_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(ledger_path.with_extension(LEDGER_LOCK_EXTENSION))?;
+    lock.lock()?;
+    let unreadable = || format!("distill ledger not readable: {}", ledger_path.display());
+    let mut ledger: BTreeMap<String, usize> = match std::fs::read_to_string(ledger_path) {
+        Ok(content) => serde_json::from_str(&content).with_context(unreadable)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(error).with_context(unreadable),
+    };
+    let already = ledger.get(session).copied().unwrap_or(0);
+    if !should_distill(trigger, prompt_count, already) {
         return Ok(());
     }
-    ledger.insert(journal.session_id.clone(), journal.prompt_count);
-    write_whole(&ledger_path, &serde_json::to_vec(&ledger)?)?;
-    let mut spec = detached_distill_spec(&journal.session_id, note, &payload.cwd)?;
-    spec.envs
-        .insert(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string());
-    spec.detached = true;
-    spec.owned_process_group = cfg!(windows);
-    runner.spawn(&spec).context("extraction not started")?;
+    launch()?;
+    ledger.insert(session.to_string(), prompt_count);
+    write_whole(ledger_path, &serde_json::to_vec(&ledger)?)?;
     Ok(())
+}
+
+/// The characters PowerShell reads as a single quote: straight and typographic.
+#[cfg(any(windows, test))]
+const POWERSHELL_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+
+#[cfg(any(windows, test))]
+fn powershell_literal(text: &str) -> String {
+    let mut literal = String::from('\'');
+    for character in text.chars() {
+        if POWERSHELL_QUOTES.contains(&character) {
+            literal.push(character);
+        }
+        literal.push(character);
+    }
+    literal.push('\'');
+    literal
+}
+
+/// One argument of a Windows command line: backslashes before a quote are doubled.
+#[cfg(any(windows, test))]
+fn windows_argument(text: &str) -> String {
+    let mut argument = String::from('"');
+    let mut backslashes = 0;
+    for character in text.chars() {
+        match character {
+            '\\' => backslashes += 1,
+            '"' => {
+                argument.extend(std::iter::repeat_n('\\', backslashes + 1));
+                backslashes = 0;
+            }
+            _ => backslashes = 0,
+        }
+        argument.push(character);
+    }
+    argument.extend(std::iter::repeat_n('\\', backslashes));
+    argument.push('"');
+    argument
+}
+
+#[cfg(any(windows, test))]
+fn distill_script(executable: &str, session: &str, note: &str, cwd: &str) -> String {
+    let arguments = format!(
+        "memory distill --session {} --journal {} --project {}",
+        windows_argument(session),
+        windows_argument(note),
+        windows_argument(cwd)
+    );
+    format!(
+        "Start-Process -WindowStyle Hidden -FilePath {} -ArgumentList {}",
+        powershell_literal(executable),
+        powershell_literal(&arguments)
+    )
 }
 
 /// A plain child would keep the pipes of the hook open on Windows, so `Start-Process` launches it.
 #[cfg(windows)]
 fn detached_distill_spec(session: &str, note: &Path, cwd: &str) -> anyhow::Result<ProcessSpec> {
-    let quoted = |text: &str| text.replace('\'', "''");
-    let arguments = format!(
-        "memory distill --session \"{session}\" --journal \"{}\" --project \"{cwd}\"",
-        note.display()
-    );
-    let script = format!(
-        "Start-Process -WindowStyle Hidden -FilePath '{}' -ArgumentList '{}'",
-        quoted(&std::env::current_exe()?.to_string_lossy()),
-        quoted(&arguments)
+    let script = distill_script(
+        &std::env::current_exe()?.to_string_lossy(),
+        session,
+        &note.to_string_lossy(),
+        cwd,
     );
     Ok(
         ProcessSpec::new(aidp_core::settings::current().programs.powershell()).args([

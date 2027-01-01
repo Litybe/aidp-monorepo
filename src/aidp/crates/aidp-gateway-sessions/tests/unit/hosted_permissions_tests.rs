@@ -90,6 +90,7 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     lock(&manager.live).insert(session_id.clone(), live.clone());
     for request_id in [REQUEST_ID, NEXT_REQUEST_ID] {
@@ -253,6 +254,7 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     lock(&manager.live).insert(session_id.clone(), live.clone());
     let mut normalizer =
@@ -382,6 +384,7 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
             image_paths: Default::default(),
             message_text: Default::default(),
             permission_requests: Mutex::new(std::collections::VecDeque::new()),
+            question_queue: Default::default(),
         });
         let cancelled = control_cancelled;
         let exit = control_exit;
@@ -433,4 +436,125 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
             }
         );
     }
+}
+
+/// A running session with a live Claude control, and the folders that keep it alive.
+fn running_session() -> (
+    TempWorkspace,
+    aidp_testkit::EnvGuard,
+    Arc<SessionManager>,
+    String,
+    Arc<Live>,
+) {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let environment = aidp_testkit::EnvGuard::with(&[
+        (HOME_ENV, Some(workspace.path().to_str().unwrap())),
+        (USERPROFILE_ENV, Some(workspace.path().to_str().unwrap())),
+        (VAULT_ENV, Some(VAULT_DISABLED)),
+    ]);
+    let state = workspace.child(STATE_DIR);
+    let projects = Arc::new(crate::projects::Projects::load(&state));
+    let manager = SessionManager::load_with_runner(
+        &state,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(ScriptedProcessRunner::new()),
+    );
+    let mut record: SessionRecord = serde_json::from_str(RECORD).unwrap();
+    record.cwd = workspace.path().to_string_lossy().to_string();
+    let session_id = record.id.clone();
+    lock(&manager.index).insert(session_id.clone(), Arc::new(record));
+    let (_, receiver) = std::sync::mpsc::channel();
+    let control = ClaudeControl {
+        child: Arc::new(Mutex::new(None)),
+        stdin: Arc::new(Mutex::new(Some(Box::new(RecordingWriter::default())))),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        exit: Arc::new(ExitSignal {
+            reason: Mutex::new(None),
+            ended: Condvar::new(),
+        }),
+        permissions: Arc::default(),
+        questions: QuestionCell::default(),
+    };
+    let live = Arc::new(Live {
+        held: Mutex::default(),
+        open_subagents: Mutex::default(),
+        handle: Mutex::new(Some(
+            AgentHandle::new(receiver, Box::new(control)).split().1,
+        )),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
+        last_turn_error: AtomicBool::new(false),
+        provider_error: Mutex::new(None),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
+    });
+    lock(&manager.live).insert(session_id.clone(), live.clone());
+    (workspace, environment, manager, session_id, live)
+}
+
+#[test]
+fn a_second_question_waits_for_the_first_one_to_be_answered() {
+    let (_workspace, _environment, manager, id, live) = running_session();
+    let questions = |text: &str| serde_json::json!([{ "question": text }]);
+    manager.queue_question_request(&id, &live, "first".to_string(), questions("A?"));
+    manager.queue_question_request(&id, &live, "second".to_string(), questions("B?"));
+    let shown = |manager: &SessionManager| {
+        manager
+            .get(&id)
+            .unwrap()
+            .pending_question
+            .map(|question| question.tool_use_id)
+    };
+    assert_eq!(shown(&manager).as_deref(), Some("first"));
+    manager.clear_question(&id);
+    manager.show_hosted_permission(&id, &live);
+    assert_eq!(shown(&manager).as_deref(), Some("second"));
+}
+
+#[test]
+fn a_question_of_an_ended_turn_is_replaced_by_the_next_one() {
+    let (_workspace, _environment, manager, id, live) = running_session();
+    let questions = |text: &str| serde_json::json!([{ "question": text }]);
+    manager.queue_question_request(&id, &live, "first".to_string(), questions("A?"));
+    let turn_end = AgentEvent::TurnEnded {
+        subtype: None,
+        is_error: false,
+        result: String::new(),
+        cost_usd: None,
+        usage: None,
+        duration_ms: None,
+    };
+    manager.apply_agent_event(&id, &live, turn_end, None, None);
+    manager.queue_question_request(&id, &live, "second".to_string(), questions("B?"));
+    let shown = manager.get(&id).unwrap().pending_question;
+    assert_eq!(
+        shown.map(|question| question.tool_use_id).as_deref(),
+        Some("second")
+    );
+}
+
+#[test]
+fn a_streamed_message_survives_the_events_that_do_not_end_it() {
+    let (_workspace, _environment, manager, id, live) = running_session();
+    let text = |text: &str| AgentEvent::Text {
+        text: text.to_string(),
+    };
+    manager.apply_agent_event(&id, &live, text("see /tmp/sho"), None, None);
+    let log = AgentEvent::Log {
+        line: "working".to_string(),
+    };
+    manager.apply_agent_event(&id, &live, log, None, None);
+    manager.apply_agent_event(&id, &live, text("t.png"), None, None);
+    assert_eq!(lock(&live.message_text).1, "see /tmp/shot.png");
+    assert_eq!(
+        manager.get(&id).unwrap().last_text.as_deref(),
+        Some("see /tmp/shot.png")
+    );
 }

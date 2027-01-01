@@ -900,7 +900,7 @@ fn build_footprint_scenes_version_and_report_status() {
 fn profiler_snapshots_round_trip_and_cap_at_one_hundred() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("unity-profiler/px.json");
-    assert!(load_profiler_snapshots(&file).is_empty());
+    assert!(load_profiler_snapshots(&file).unwrap().is_empty());
     for index in 0..105 {
         let snapshot = ProfilerSnapshot {
             timestamp: format!("t{index}"),
@@ -913,10 +913,28 @@ fn profiler_snapshots_round_trip_and_cap_at_one_hundred() {
         };
         append_profiler_snapshot(&file, snapshot).unwrap();
     }
-    let all = load_profiler_snapshots(&file);
+    let all = load_profiler_snapshots(&file).unwrap();
     assert_eq!(all.len(), 100);
     assert_eq!(all[0].timestamp, "t5");
     assert_eq!(all[99].timestamp, "t104");
+}
+
+#[test]
+fn an_unreadable_profiler_history_is_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("px.json");
+    std::fs::write(&file, "[{ truncated").unwrap();
+    let snapshot = ProfilerSnapshot {
+        timestamp: "t0".to_string(),
+        label: "run".to_string(),
+        frame_time_ms: 1.0,
+        gc_alloc_kb: 1.0,
+        fps: None,
+        memory_mb: None,
+        draw_calls: None,
+    };
+    assert!(append_profiler_snapshot(&file, snapshot).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[{ truncated");
 }
 
 #[test]
@@ -944,4 +962,55 @@ fn index_cache_keeps_the_index_until_a_file_changes() {
     assert_eq!(second.references, fresh.references);
     assert_eq!(second.broken, fresh.broken);
     assert_eq!(second.missing_scripts, fresh.missing_scripts);
+}
+
+#[test]
+fn an_unreadable_scene_or_prefab_is_listed_with_its_error() {
+    let dir = fixture();
+    let r = dir.path();
+    put(
+        r,
+        "Assets/Scenes/Level..v2.unity",
+        b"%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Name: A\n",
+    );
+    put(r, "Assets/Scenes/Binary.unity", &[0xff, 0xfe]);
+    put(r, "Assets/Prefabs/Binary.prefab", &[0xff, 0xfe]);
+    for (rel, guid) in [
+        ("Assets/Scenes/Level..v2.unity", "a".repeat(32)),
+        ("Assets/Scenes/Binary.unity", "b".repeat(32)),
+        ("Assets/Prefabs/Binary.prefab", "c".repeat(32)),
+    ] {
+        meta(r, rel, &guid, "DefaultImporter:\n");
+    }
+
+    let report = inspect_scenes(r).unwrap();
+    let scene = |name: &str| {
+        report
+            .scenes
+            .iter()
+            .find(|s| s.path.ends_with(name))
+            .unwrap()
+    };
+    let dotted = scene("Level..v2.unity");
+    assert_eq!((dotted.game_object_count, &dotted.error), (1, &None));
+    let binary = scene("Binary.unity").error.as_deref().unwrap();
+    assert!(binary.contains("not UTF-8"), "{binary}");
+    let index = ProjectIndex::build(r).unwrap();
+    let prefab = list_prefabs(r, &index)
+        .into_iter()
+        .find(|p| p.path.ends_with("Binary.prefab"))
+        .unwrap();
+    assert!(prefab.error.unwrap().contains("not UTF-8"));
+}
+
+#[test]
+fn a_palette_file_without_a_color_is_refused() {
+    let dir = palette_project();
+    put(dir.path(), "empty.hex", b"\n");
+    let options = PaletteOptions {
+        palette_file: Some("empty.hex".to_string()),
+        ..PaletteOptions::default()
+    };
+    let error = inspect_palette(dir.path(), &options).unwrap_err();
+    assert!(error.to_string().contains("holds no color"), "{error}");
 }

@@ -36,6 +36,11 @@ pub(crate) struct RawLink {
 }
 
 impl RawNode {
+    /// Label without the method dot and call parentheses graphify writes.
+    pub(crate) fn name(&self) -> &str {
+        self.label.trim_start_matches('.').trim_end_matches("()")
+    }
+
     /// File with `/` separators and line of a located node.
     pub(crate) fn location(&self) -> Option<(String, u32)> {
         let (file, location) = self
@@ -92,7 +97,7 @@ impl CodeGraph {
                     .push(position);
                 graph
                     .by_label
-                    .entry(crate::text::fold(&symbol.label))
+                    .entry(crate::text::fold(node.name()))
                     .or_default()
                     .push(position);
             }

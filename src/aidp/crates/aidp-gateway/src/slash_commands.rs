@@ -16,12 +16,21 @@ pub struct SlashCommandSources<'a> {
     pub cwd: &'a Path,
     pub home: Option<&'a Path>,
     pub local_app_data: Option<&'a Path>,
+    /// `$HERMES_HOME`: when set, the only Hermes folder read.
+    pub hermes_home: Option<&'a Path>,
     pub registered_servers: Vec<String>,
 }
 
 /// The `LOCALAPPDATA` directory of the daemon, when set.
 pub fn local_app_data() -> Option<PathBuf> {
     std::env::var_os(LOCAL_APP_DATA_ENV).map(PathBuf::from)
+}
+
+/// The `HERMES_HOME` directory of the daemon, when set and not empty.
+pub fn hermes_home_override() -> Option<PathBuf> {
+    std::env::var_os(aidp_util::env::HERMES_HOME_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Merges events and disk, deduplicated by kind and name, sorted by name (case-insensitive) then kind.
@@ -269,7 +278,9 @@ fn disk_mcp(sources: &SlashCommandSources, merged: &mut Merged) {
         json_servers(&project, merged);
     }
     if let Some(home) = sources.home {
-        yaml_servers(&home.join(HERMES_HOME_DIR).join(HERMES_CONFIG_FILE), merged);
+        if sources.hermes_home.is_none() {
+            yaml_servers(&home.join(HERMES_HOME_DIR).join(HERMES_CONFIG_FILE), merged);
+        }
         if let Some(user) = read_json(&home.join(CLAUDE_JSON_FILE)) {
             json_servers(&user, merged);
             let cwd_key = sources.cwd.to_string_lossy();
@@ -278,8 +289,9 @@ fn disk_mcp(sources: &SlashCommandSources, merged: &mut Merged) {
             }
         }
     }
-    if let Some(local) = sources.local_app_data {
-        yaml_servers(&local.join(HERMES_DIR).join(HERMES_CONFIG_FILE), merged);
+    let local = sources.local_app_data.map(|dir| dir.join(HERMES_DIR));
+    if let Some(dir) = sources.hermes_home.map(Path::to_path_buf).or(local) {
+        yaml_servers(&dir.join(HERMES_CONFIG_FILE), merged);
     }
 }
 

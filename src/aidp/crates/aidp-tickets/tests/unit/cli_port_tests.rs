@@ -101,6 +101,64 @@ fn end_to_end_new_list_show_edit_status() {
         .any(|e| e.to == Status::Blocked && e.reason.as_deref() == Some("attente specs")));
 }
 
+fn unrouted_vault(workspace: &TempWorkspace, status: Status) -> TicketStore {
+    let vault = viewer_vault(workspace);
+    fs::write(
+        crate::config::routing_file(vault).unwrap(),
+        "rules:\n  - { match: { label: dev }, service: aidp-viewer }\n",
+    )
+    .unwrap();
+    let mut params = new_params(VIEWER_SERVICE, "Lost", false);
+    params.labels = Some("dev".to_string());
+    create(vault, params).unwrap();
+    let store = TicketStore::open(vault).unwrap();
+    store.move_to_service(FIRST_KEY, UNROUTED_SERVICE).unwrap();
+    store
+        .update(FIRST_KEY, |ticket, _, _| {
+            ticket.status = status;
+            Ok(())
+        })
+        .unwrap();
+    store
+}
+
+#[test]
+fn an_unrouted_todo_ticket_is_routed_without_an_error() {
+    let workspace = TempWorkspace::new("route-todo");
+    let store = unrouted_vault(&workspace, Status::Todo);
+
+    let outcome = route(&store, None, None, None, true).unwrap();
+
+    assert_eq!(outcome["routed"], 1, "{outcome}");
+    assert_eq!(store.get(FIRST_KEY).unwrap().0.service, VIEWER_SERVICE);
+}
+
+#[test]
+fn an_unrouted_ticket_that_cannot_return_to_todo_is_not_moved() {
+    let workspace = TempWorkspace::new("route-review");
+    let store = unrouted_vault(&workspace, Status::InReview);
+
+    let outcome = route(&store, None, None, None, true).unwrap();
+
+    assert_eq!(outcome["left"], 1, "{outcome}");
+    assert_eq!(store.get(FIRST_KEY).unwrap().0.service, UNROUTED_SERVICE);
+}
+
+#[test]
+fn an_edit_with_an_unreadable_body_does_not_move_the_ticket() {
+    let workspace = TempWorkspace::new("edit-bad-body");
+    let store = unrouted_vault(&workspace, Status::Todo);
+    let changes = TicketEdit {
+        service: Some(VIEWER_SERVICE.to_string()),
+        body: Some(BodySource::File(workspace.path().join("absent.md"))),
+        ..TicketEdit::default()
+    };
+
+    assert!(edit(&store, FIRST_KEY, changes).is_err());
+
+    assert_eq!(store.get(FIRST_KEY).unwrap().0.service, UNROUTED_SERVICE);
+}
+
 #[test]
 fn list_text_is_empty_without_tickets_and_one_line_per_ticket_otherwise() {
     let workspace = TempWorkspace::new("list-text");
@@ -370,4 +428,12 @@ fn three_concurrent_editors_lose_no_edit() {
         })
         .count();
     assert_eq!(lost, 0, "{lost} ticket(s) lost an edit");
+}
+
+#[test]
+fn the_unreadable_skill_root_warning_reads_as_one_sentence() {
+    assert_eq!(
+        crate::models::constants::cli::skill_root_unreadable_warning("x"),
+        "aidp ticket plan: AIDP_SKILL_ROOT (x) is not a readable directory; using an empty template catalog"
+    );
 }

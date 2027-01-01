@@ -237,7 +237,11 @@ fn load_palette_file(root: &Path, rel: &str) -> Result<Vec<String>, UnityError> 
     {
         return Err(invalid(rel));
     }
-    read_palette_file(&root.join(relative)).ok_or_else(|| invalid(rel))
+    let colors = read_palette_file(&root.join(relative)).ok_or_else(|| invalid(rel))?;
+    if colors.is_empty() {
+        return Err(invalid(&format!("{rel} holds no color")));
+    }
+    Ok(colors)
 }
 
 struct Decoded {

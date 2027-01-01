@@ -8,9 +8,9 @@ pub struct UsageRootMessage {
     pub id: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
-    /// A plain string on the first line of a sub-agent transcript, never a list of content blocks.
+    /// A string on the first line of a sub-agent transcript, a list of content blocks on the others.
     #[serde(default)]
-    pub content: Option<String>,
+    pub content: Option<serde_json::Value>,
     #[serde(default)]
     pub usage: Option<UsageBlock>,
 }

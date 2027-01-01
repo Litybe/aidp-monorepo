@@ -50,7 +50,11 @@ fn run_state_validates_against_schema() {
     let mut outputs = BTreeMap::new();
     outputs.insert("context".to_string(), PathBuf::from("/abs/context.md"));
     let mut loops = BTreeMap::new();
-    loops.insert("correction_loop".to_string(), LoopState { iter: 1 });
+    let looped = LoopState {
+        iter: 1,
+        ..LoopState::default()
+    };
+    loops.insert("correction_loop".to_string(), looped);
     let st = RunState {
         run_id: "20260619-101010-abcd".into(),
         pipeline_path: PathBuf::from("templates/dev.yaml"),

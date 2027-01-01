@@ -5,7 +5,6 @@ use crate::IntegrationError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::cmp::Ordering;
 use std::path::Path;
 
 /// Wire names read from GitHub payloads.
@@ -19,6 +18,7 @@ mod wire {
     pub const CONCLUSION: &str = "conclusion";
     pub const CONTEXT: &str = "context";
     pub const CONTEXTS: &str = "contexts";
+    pub const CHECK_WORKFLOW_NAME: &str = "/checkSuite/workflowRun/workflow/name";
     pub const DATA: &str = "data";
     pub const DETAILS_URL: &str = "detailsUrl";
     pub const HEAD_REF_NAME: &str = "headRefName";
@@ -245,6 +245,7 @@ pub mod reason {
     pub const CHANGES_REQUESTED: &str = "changes were requested on this PR";
     pub const NOT_APPROVED: &str = "this PR is not approved yet";
     pub const NO_APPROVAL_RULE: &str = "no approval rule on this repository";
+    pub const RULES_UNREADABLE: &str = "the approval rules of this repository could not be read";
     pub const APPROVALS_PREFIX: &str = "this PR has ";
     pub const APPROVALS_OF: &str = " of ";
     pub const APPROVALS_SUFFIX: &str = " required approvals";
@@ -280,7 +281,10 @@ mod gh_args {
 
 const GH_PAGINATE: &str = "--paginate";
 const GH_SLURP: &str = "--slurp";
-const PR_STATUS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){viewer{login} repository(owner:$owner,name:$name){pullRequest(number:$number){number url title state isDraft headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision author{login} latestOpinionatedReviews(first:30){nodes{author{login} state submittedAt commit{oid}}} reviews(last:100){nodes{author{login} state submittedAt commit{oid}}} reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt} ... on StatusContext{context state targetUrl}}}}}}} reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated comments(last:1){totalCount nodes{id author{login} createdAt}}}}}}}";
+const PR_STATUS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){viewer{login} repository(owner:$owner,name:$name){pullRequest(number:$number){number url title state isDraft headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision author{login} latestOpinionatedReviews(first:30){nodes{author{login} state submittedAt commit{oid}}} reviews(last:100){nodes{author{login} state submittedAt commit{oid}}} reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state targetUrl}}}}}}} reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated comments(last:1){totalCount nodes{id author{login} createdAt}}}}}}}";
+const PR_CONTEXTS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state targetUrl}}}}}}}}}}";
+const CONTEXTS_POINTER: &str =
+    "/repository/pullRequest/commits/nodes/0/commit/statusCheckRollup/contexts";
 
 /// A check run or status context, reduced to what the verdict needs.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -292,6 +296,9 @@ pub struct CheckEntry {
     pub url: Option<String>,
     #[serde(skip)]
     pub started_at: String,
+    /// The workflow of a check run; two workflows may each have a job of the same name.
+    #[serde(skip)]
+    pub workflow: Option<String>,
 }
 
 /// Verdict over the deduplicated checks of a PR head commit.
@@ -306,7 +313,7 @@ pub struct ChecksReport {
 
 /// How one check entry weighs on the verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CheckOutcome {
+pub enum CheckOutcome {
     Pass,
     Waiting,
     Fail,
@@ -339,7 +346,8 @@ fn context_outcome(state: StatusContextState) -> CheckOutcome {
     }
 }
 
-fn conclusion_outcome(conclusion: Option<CheckConclusion>) -> CheckOutcome {
+/// Weighs a finished run; no conclusion or an unknown one fails.
+pub fn conclusion_outcome(conclusion: Option<CheckConclusion>) -> CheckOutcome {
     match conclusion {
         Some(CheckConclusion::Success | CheckConclusion::Neutral | CheckConclusion::Skipped) => {
             CheckOutcome::Pass
@@ -363,6 +371,18 @@ fn run_outcome(status: CheckRunStatus, conclusion: Option<CheckConclusion>) -> C
     }
 }
 
+/// Weighs one serialized `CheckEntry`, a check run or a status context.
+pub fn entry_outcome(entry: &Value) -> CheckOutcome {
+    let conclusion: Option<CheckConclusion> = wire_enum(entry, wire::CONCLUSION);
+    if conclusion.is_some() {
+        return conclusion_outcome(conclusion);
+    }
+    match wire_enum::<CheckRunStatus>(entry, wire::STATUS) {
+        Some(status) if status != CheckRunStatus::Unknown => run_outcome(status, None),
+        _ => wire_enum(entry, wire::STATUS).map_or(CheckOutcome::Fail, context_outcome),
+    }
+}
+
 fn parse_check_entry(node: &Value) -> Option<(CheckEntry, CheckOutcome)> {
     if text(node, wire::TYPENAME).as_deref() == Some(wire::STATUS_CONTEXT_TYPE) {
         let state: StatusContextState = wire_enum(node, wire::STATE)?;
@@ -372,6 +392,7 @@ fn parse_check_entry(node: &Value) -> Option<(CheckEntry, CheckOutcome)> {
             conclusion: None,
             url: text(node, wire::TARGET_URL),
             started_at: String::new(),
+            workflow: None,
         };
         return Some((entry, context_outcome(state)));
     }
@@ -383,22 +404,24 @@ fn parse_check_entry(node: &Value) -> Option<(CheckEntry, CheckOutcome)> {
         conclusion,
         url: text(node, wire::DETAILS_URL),
         started_at: text(node, wire::STARTED_AT).unwrap_or_default(),
+        workflow: node
+            .pointer(wire::CHECK_WORKFLOW_NAME)
+            .and_then(Value::as_str)
+            .map(str::to_string),
     };
     Some((entry, run_outcome(status, conclusion)))
 }
 
-/// Keeps the latest entry per name, ordered by `started_at`; ties keep the
+/// Keeps the latest entry per kind, workflow and name, ordered by `started_at`; ties keep the
 /// later node.
 fn dedupe_latest(entries: Vec<(CheckEntry, CheckOutcome)>) -> Vec<(CheckEntry, CheckOutcome)> {
     let mut kept: Vec<(CheckEntry, CheckOutcome)> = Vec::new();
     for candidate in entries {
         match kept
             .iter()
-            .position(|(existing, _)| existing.name == candidate.0.name)
+            .position(|(existing, _)| same_check(existing, &candidate.0))
         {
-            Some(index)
-                if candidate.0.started_at.cmp(&kept[index].0.started_at) != Ordering::Less =>
-            {
+            Some(index) if recency(&candidate) >= recency(&kept[index]) => {
                 kept[index] = candidate;
             }
             Some(_) => {}
@@ -408,8 +431,20 @@ fn dedupe_latest(entries: Vec<(CheckEntry, CheckOutcome)>) -> Vec<(CheckEntry, C
     kept
 }
 
-/// Verdict for a `statusCheckRollup` value. A null rollup has no checks; a
-/// rollup without a `contexts` key is a degraded read.
+fn same_check(left: &CheckEntry, right: &CheckEntry) -> bool {
+    std::mem::discriminant(&left.status) == std::mem::discriminant(&right.status)
+        && left.workflow == right.workflow
+        && left.name == right.name
+}
+
+/// A rerun still queued has no start date yet and is newer than every started run.
+fn recency((entry, outcome): &(CheckEntry, CheckOutcome)) -> (bool, &str) {
+    let queued = entry.started_at.is_empty() && *outcome == CheckOutcome::Waiting;
+    (queued, &entry.started_at)
+}
+
+/// Verdict for a `statusCheckRollup` value. A null rollup has no checks; one without
+/// `contexts`, or with contexts left on a further page, is a degraded read.
 pub fn checks_verdict(rollup: &Value) -> ChecksReport {
     if rollup.is_null() {
         return ChecksReport {
@@ -445,7 +480,12 @@ pub fn checks_verdict(rollup: &Value) -> ChecksReport {
     ChecksReport {
         verdict,
         runs: latest.into_iter().map(|(entry, _)| entry).collect(),
-        degraded: false,
+        degraded: rollup
+            .get(wire::CONTEXTS)
+            .and_then(|contexts| contexts.get(wire::PAGE_INFO))
+            .and_then(|page| page.get(wire::HAS_NEXT_PAGE))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }
 }
 
@@ -674,7 +714,8 @@ fn approved_item(facts: &GateFacts) -> GateItem {
                 )
             }
         }
-        _ => passed_with(id, reason::NO_APPROVAL_RULE),
+        Some(_) => passed_with(id, reason::NO_APPROVAL_RULE),
+        None => passed_with(id, reason::RULES_UNREADABLE),
     }
 }
 
@@ -901,13 +942,16 @@ fn actionable_threads(pr: &Value, viewer: Option<&str>) -> Option<Vec<String>> {
             continue;
         }
         let comment = nodes(thread, wire::COMMENTS)?.last()?;
-        let login = comment.get(wire::AUTHOR)?.get(wire::LOGIN)?.as_str()?;
+        let login = comment
+            .get(wire::AUTHOR)
+            .and_then(|author| author.get(wire::LOGIN))
+            .and_then(Value::as_str);
         let replied = thread
             .get(wire::COMMENTS)?
             .get(wire::TOTAL_COUNT)?
             .as_u64()?
             > 1;
-        if !replied || (Some(login) != author && Some(login) != viewer) {
+        if !replied || login.is_none() || (login != author && login != viewer) {
             actionable.push(format!(
                 "{}:{}",
                 text(thread, wire::ID)?,
@@ -1028,8 +1072,40 @@ fn split_slug(repo: &str) -> Result<(&str, &str), IntegrationError> {
 }
 
 fn fetch_graphql(repo: &str, number: u64) -> Result<Value, IntegrationError> {
+    let mut data = merge_graphql_pages(query_pages(repo, number, PR_STATUS_QUERY)?)
+        .ok_or_else(|| IntegrationError::upstream(gh_args::MISSING_PR_PAYLOAD.to_string()))?;
+    let more_contexts = data
+        .pointer(CONTEXTS_POINTER)
+        .and_then(|contexts| contexts.get(wire::PAGE_INFO))
+        .and_then(|page| page.get(wire::HAS_NEXT_PAGE))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if more_contexts {
+        if let Ok(pages) = query_pages(repo, number, PR_CONTEXTS_QUERY) {
+            replace_contexts(&mut data, &pages);
+        }
+    }
+    Ok(data)
+}
+
+/// Swaps in every page of check contexts; a payload it cannot read leaves `data` truncated.
+fn replace_contexts(data: &mut Value, pages: &Value) -> Option<()> {
+    let mut nodes = Vec::new();
+    let mut page_info = None;
+    for page in pages.as_array()? {
+        let contexts = page.get(wire::DATA)?.pointer(CONTEXTS_POINTER)?;
+        nodes.extend(contexts.get(wire::NODES)?.as_array()?.iter().cloned());
+        page_info = contexts.get(wire::PAGE_INFO);
+    }
+    let target = data.pointer_mut(CONTEXTS_POINTER)?;
+    target[wire::PAGE_INFO] = page_info?.clone();
+    target[wire::NODES] = Value::Array(nodes);
+    Some(())
+}
+
+fn query_pages(repo: &str, number: u64, query: &str) -> Result<Value, IntegrationError> {
     let (owner, name) = split_slug(repo)?;
-    let query_arg = format!("{}{PR_STATUS_QUERY}", gh_args::QUERY_FIELD);
+    let query_arg = format!("{}{query}", gh_args::QUERY_FIELD);
     let owner_arg = format!("{}{owner}", gh_args::OWNER_FIELD);
     let name_arg = format!("{}{name}", gh_args::NAME_FIELD);
     let number_arg = format!("{}{number}", gh_args::NUMBER_FIELD);
@@ -1051,14 +1127,11 @@ fn fetch_graphql(repo: &str, number: u64) -> Result<Value, IntegrationError> {
         ],
     )
     .map_err(|error| IntegrationError::upstream(error.to_string()))?;
-    let parsed: Value = serde_json::from_str(&body)
-        .map_err(|error| IntegrationError::upstream(error.to_string()))?;
-    merge_graphql_pages(parsed)
-        .ok_or_else(|| IntegrationError::upstream(gh_args::MISSING_PR_PAYLOAD.to_string()))
+    serde_json::from_str(&body).map_err(|error| IntegrationError::upstream(error.to_string()))
 }
 
 /// Combines paginated GraphQL review threads while retaining the first page's PR facts.
-fn merge_graphql_pages(parsed: Value) -> Option<Value> {
+pub(crate) fn merge_graphql_pages(parsed: Value) -> Option<Value> {
     let pages = match parsed {
         Value::Array(pages) => pages,
         page => vec![page],

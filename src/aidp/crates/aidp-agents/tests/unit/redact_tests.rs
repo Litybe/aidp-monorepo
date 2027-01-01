@@ -3,7 +3,9 @@ use crate::McpConfiguration;
 use std::collections::BTreeMap;
 
 use super::{redact_event, redact_text, secret_values};
+use crate::models::agent_task::AgentTask;
 use crate::models::enums::agent_event::AgentEvent;
+use crate::models::enums::agent_task_status::AgentTaskStatus;
 
 const SECRET: &str = "sk-live-0123456789";
 const FLAG: &str = "true";
@@ -89,4 +91,78 @@ fn the_credentials_of_mcp_servers_are_found_and_paths_are_not() {
 
     assert_eq!(found, ["env-secret-123", "header-secret-1", "url-secret-1"]);
     assert!(mcp_secret_values(None).is_empty());
+}
+
+const MCP_SECRET: &str = "confidential-fixture-value";
+const RAW_INIT: &str = include_str!("../fixtures/mcp/raw_init.json");
+
+fn mcp(configuration: serde_json::Value) -> Vec<String> {
+    let configuration: McpConfiguration =
+        serde_json::from_value(configuration).expect("configuration");
+    mcp_secret_values(Some(&configuration))
+}
+
+#[test]
+fn a_secret_quoted_in_a_task_subject_is_masked() {
+    let event = AgentEvent::TasksChanged {
+        tasks: vec![AgentTask {
+            id: "1".to_string(),
+            subject: format!("rotate {SECRET}"),
+            status: AgentTaskStatus::Pending,
+        }],
+    };
+    let AgentEvent::TasksChanged { tasks } = redact_event(&secret_values(&env()), event) else {
+        panic!("tasks stay tasks");
+    };
+    assert_eq!(tasks[0].subject, "rotate <redacted>");
+}
+
+#[test]
+fn flags_and_commands_of_a_server_are_not_secrets() {
+    let found = mcp(serde_json::json!({
+        "servers": [{"name": "local", "transport": "stdio", "command": "npx",
+                     "args": ["-y", "@scope/server-name"], "env": {"DEBUG": "1"}}]
+    }));
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn placeholders_decoded_parameters_and_url_passwords_are_secrets() {
+    let mut found = mcp(serde_json::json!({
+        "servers": [{"name": "web", "transport": "http",
+                     "url": "https://user:password-123@h.test/?token=literal%2Dquery-value#part",
+                     "headers": {"Authorization": "Bearer ${TOKEN}"}}],
+        "environment": {"TOKEN": MCP_SECRET}
+    }));
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            MCP_SECRET,
+            "literal%2Dquery-value",
+            "literal-query-value",
+            "password-123"
+        ]
+    );
+}
+
+#[test]
+fn a_raw_protocol_message_keeps_its_control_fields() {
+    let secrets = [MCP_SECRET.to_string(), "confidential".to_string()];
+    let event = AgentEvent::Raw(serde_json::from_str(RAW_INIT).expect("fixture"));
+    let AgentEvent::Raw(message) = redact_event(&secrets, event) else {
+        panic!("raw stays raw");
+    };
+    assert_eq!(message["session_id"], MCP_SECRET);
+    assert_eq!(message["message"]["content"][0]["text"], "init <redacted>");
+}
+
+#[test]
+fn absolute_paths_are_not_masked_as_secrets() {
+    let home = std::env::temp_dir().join("home").display().to_string();
+    let found = mcp(serde_json::json!({
+        "servers": [{"name": "local", "transport": "stdio", "command": "npx", "args": ["${HOME}"]}],
+        "environment": {"HOME": home}
+    }));
+    assert!(found.is_empty(), "{found:?}");
 }

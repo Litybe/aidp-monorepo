@@ -327,6 +327,39 @@ fn a_manual_transition_publishes_ticket_status_for_the_viewers_and_the_dispatche
 }
 
 #[test]
+fn a_manual_start_never_overwrites_a_status_that_moved_since_it_was_read() {
+    let _ws = temp_vault("manual-start-race");
+    let store = TicketStore::open(_ws.path()).expect("TicketStore::open must succeed");
+    let body = json!({ "service": "svc", "summary": "Busy", "allowUnknownService": true });
+    let key = create_local_ticket(&store, &body).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store
+        .update(&key, |ticket, _, _| {
+            ticket.status = Status::InProgress;
+            Ok(())
+        })
+        .unwrap();
+
+    assert!(queue_for_manual_start(&store, &key, false, &StartOverrides::default()).is_err());
+    assert_eq!(store.get(&key).unwrap().0.status, Status::InProgress);
+}
+
+#[test]
+fn an_unknown_track_consumes_no_ticket_number() {
+    let _ws = temp_vault("create-local-bad-track");
+    let store = TicketStore::open(_ws.path()).expect("TicketStore::open must succeed");
+    let mut body = json!({ "service": "svc", "summary": "Track", "allowUnknownService": true });
+    body["track"] = json!("no-such-track");
+    assert!(create_local_ticket(&store, &body).is_err());
+    body.as_object_mut().unwrap().remove("track");
+    let created = create_local_ticket(&store, &body).unwrap();
+    let key = created["key"].as_str().unwrap();
+    assert!(key.ends_with("-1"), "{key}");
+}
+
+#[test]
 fn a_refused_transition_publishes_nothing() {
     let _ws = temp_vault("transition-refused");
     let store = TicketStore::open(_ws.path()).expect("TicketStore::open must succeed");
@@ -1341,4 +1374,89 @@ fn a_resume_keeps_the_folder_and_the_ticket_of_its_parent() {
     assert_eq!(request.target.as_deref(), Some("GH-1"));
     assert_eq!(request.resume_from.as_deref(), Some("parent"));
     assert_eq!(request.auto_close, Some(false));
+}
+
+#[test]
+fn the_to_test_list_puts_a_bug_before_an_older_story() {
+    let ticket = |key: &str, kind: &str, updated: &str| {
+        let mut ticket: aidp_tickets::model::Ticket = serde_json::from_value(serde_json::json!({
+            "key": key, "source": "local", "type": kind, "summary": "A summary",
+            "status": "todo", "priority": "Medium", "priority_rank": 3,
+            "service": "svc", "created": updated, "updated": updated
+        }))
+        .unwrap();
+        ticket
+            .autopilot
+            .set_phase(aidp_tickets::model::Phase::ToTest, ticket.updated);
+        ticket
+    };
+    let mut tickets = vec![
+        ticket("LOC-1", "Story", "2026-11-10T09:00:00Z"),
+        ticket("LOC-2", "Bug", "2026-11-10T10:00:00Z"),
+    ];
+
+    order_to_test_lane(&mut tickets);
+
+    let keys: Vec<&str> = tickets.iter().map(|t| t.key.as_str()).collect();
+    assert_eq!(keys, ["LOC-2", "LOC-1"]);
+}
+
+#[test]
+fn an_event_already_replayed_is_not_sent_again_by_the_live_stream() {
+    let bus = crate::bus::Bus::new();
+    let live = bus.subscribe();
+    bus.emit("x.first", serde_json::json!({}));
+    let replayed = bus.recent(100, 0);
+    let last = replayed.last().and_then(|ev| ev["id"].as_u64()).unwrap();
+    bus.emit("x.second", serde_json::json!({}));
+
+    let sent: Vec<serde_json::Value> = live
+        .try_iter()
+        .filter(|ev| super::system::not_replayed(ev, last))
+        .collect();
+
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["type"], "x.second");
+}
+
+#[test]
+fn an_upload_at_the_file_limit_fits_the_body_limit_of_its_route() {
+    use crate::models::constants::uploads::MAX_UPLOAD_BYTES;
+    let encoded = MAX_UPLOAD_BYTES.div_ceil(3) * 4;
+    let segments = ["sessions", "s1", "files"];
+
+    assert!(route_body_limit(&Method::Post, &segments, MAX_BODY_BYTES) > encoded);
+    assert_eq!(route_body_limit(&Method::Post, &segments, 1024), 1024);
+    let reply = ["sessions", "s1", "reply"];
+    assert!(route_body_limit(&Method::Post, &reply, MAX_BODY_BYTES) > encoded);
+    assert_eq!(
+        route_body_limit(&Method::Post, &["tickets"], MAX_BODY_BYTES),
+        MAX_BODY_BYTES
+    );
+}
+
+#[test]
+fn the_slow_request_warning_masks_the_local_view_token() {
+    let directory = tempfile::tempdir().unwrap();
+    let log = directory.path().join("access.log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::sync::Arc::new(std::fs::File::create(&log).unwrap()))
+        .finish();
+    let started = Instant::now()
+        .checked_sub(Duration::from_millis(
+            crate::models::constants::slow_request::SLOW_REQUEST_THRESHOLD_MS,
+        ))
+        .unwrap();
+    tracing::subscriber::with_default(subscriber, || {
+        record_access(
+            &Reply::Empty(STATUS_OK),
+            started,
+            &Method::Get,
+            "/api/local-view/s3cret/a.html",
+        );
+    });
+    let written = std::fs::read_to_string(&log).unwrap();
+    assert!(written.contains("/api/local-view/***/a.html"));
+    assert!(!written.contains("s3cret"));
 }

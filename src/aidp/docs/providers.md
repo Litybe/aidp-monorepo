@@ -202,7 +202,8 @@ using the subscription.
   `ANTHROPIC_*` key, and loses the variables a host Claude Code session exports (`CLAUDE_CODE_OAUTH_TOKEN`,
   `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH`, `CLAUDE_CODE_ACCOUNT_UUID`, `CLAUDE_CODE_ORGANIZATION_UUID`,
   `CLAUDE_CODE_USER_EMAIL`, `CLAUDE_CODE_ENTRYPOINT`), which would override them. `claude`, and an alias
-  that sets none of those three, strip the inherited API keys unless `AIDP_ALLOW_API_KEY=1`.
+  that sets none of those three, strip the inherited API keys unless `AIDP_ALLOW_API_KEY=1`. A daemon-hosted terminal (`POST /api/terminals`) applies
+  the same removals, plus the variables only another provider reserves.
 - The session record, the events and the API carry the alias id (`free`); a resume and a restart stay on
   it. Tiers map through the alias's own `models`.
 - The transcripts are Claude Code's: they are listed under `claude`, not under the alias. An alias on its
@@ -213,6 +214,10 @@ A pipeline selects the alias like any provider: `provider: free` on a stage, or
 `settings.providers.<role>: free` on the template. A session takes it with
 `aidp gateway start --provider free` or the `provider` field of `POST /api/sessions`.
 The choice is per session. In Workflow mode every sub-agent shares the endpoint of the driver session.
+
+In a Claude session, the credentials of the MCP configurations of a session (variables, header credentials, URL parameters
+and password, server environment; 8 characters or more) are masked the same way. Commands and
+arguments are not secrets: give a credential through a variable.
 
 ### Reserved variables
 
@@ -766,6 +771,7 @@ gives the default, `acp`). To revert to the one-prompt `hermes chat --oneshot` p
   The session is opened with `session/new`, or `session/load` of the stored session id, then the
   model (`<--provider>:<model>`), the effort and the `session` edit policy are set. The start fails
   when Hermes reports another model than the requested one, or answers a request with an error.
+  Of the entry's `args`, only `--provider` is used: the others are not passed to `hermes acp`.
   Interrupt sends `session/cancel` and keeps the process.
 - Permissions are accepted automatically (`allow_once`); a `clarify-` card becomes a question,
   answered by its option label, else `skip`.

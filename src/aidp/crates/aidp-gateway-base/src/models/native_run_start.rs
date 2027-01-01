@@ -59,6 +59,12 @@ pub struct StartNativeRun {
     /// Reasoning effort of the stage sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// Spend cap of the whole run, shared by its stage sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_budget_usd: Option<f64>,
+    /// Gateway session whose run artefacts every stage session receives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_from: Option<String>,
     /// Ticket key the run is tracked under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,

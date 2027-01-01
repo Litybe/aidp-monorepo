@@ -70,6 +70,8 @@ produce. Nothing enumerates ticket files; there are none.
   re-read and the events missing from `ticket_events` are inserted, an event being identified by
   (instant, key, from, to, actor, reason, session). Old files are never
   modified or deleted; the generated `_TODO.md` / `_<service>.md` boards are no longer written.
+  A folder, note or state file that exists but cannot be read is listed in `failures` and the marker is
+  not set: the next start imports again, keeping what the database already holds.
   The marker is set only when the `TODO/` folder exists and the vault is an existing directory: a wrong
   or unset `AIDP_VAULT` records nothing. A vault whose `TODO/` was imported and archived keeps its
   marker, so nothing re-runs. The content hash of each imported note is kept (`ticket_imported_notes`);
@@ -605,7 +607,11 @@ so at most one `aidp:*` label sits on an issue. A flow sets the phase labels its
 action `gh.issue_label`. The label is also an intent: when you change it on GitHub since the last
 sync, the ticket follows (`aidp:ready` makes it `todo`, `aidp:skip` blocks it for good, any other
 state hands it over: `blocked: label:aidp:done`, so an issue worked outside aidp is never
-dispatched again). The label the sync wrote itself never overrides the local status.
+dispatched again). The label the sync wrote itself never overrides the local status. With several state
+labels on an issue, `aidp:skip` wins, then a label that hands the ticket over, then `aidp:to-test`,
+`aidp:ready`, `aidp:triage`. A mirror cancelled by hand stays `cancelled` until its issue is closed and
+reopened, or its state label changes. A mirror a human filed under a service (`route`, or a service
+change) counts as routed even when no rule matches.
 
 | Label | Ticket status |
 |---|---|

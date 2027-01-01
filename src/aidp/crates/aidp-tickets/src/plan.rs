@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::blockers;
@@ -662,6 +663,32 @@ pub fn plan_with_blockers(
     )
 }
 
+/// The rank of a `to-test` ticket in its lane: manual promotion, bugs, then the oldest entry.
+pub fn test_lane_key(t: &Ticket) -> (u8, u8, DateTime<Utc>, String) {
+    (
+        u8::from(t.autopilot.manual_priority != Some(true)),
+        u8::from(!t.is_bug()),
+        t.autopilot.phase_at.unwrap_or(t.updated),
+        t.key.clone(),
+    )
+}
+
+/// The dev and bug slots in use: what the dispatcher started plus the flows of each lane.
+pub fn lane_usage(running: &[RunningSlot], lanes: &LaneLoad<'_>) -> (usize, usize) {
+    let dispatched = || running.iter().filter(|r| r.origin_kind == "dispatcher");
+    let bugs = dispatched()
+        .filter(|r| {
+            r.ticket_key
+                .as_ref()
+                .is_some_and(|key| lanes.bug_keys.contains(key))
+        })
+        .count();
+    (
+        dispatched().count() - bugs + lanes.dev_flows,
+        bugs + lanes.bug_flows,
+    )
+}
+
 /// Origin of the sessions a flow starts: governed by the flow lanes, not by project occupancy.
 const FLOW_ORIGIN: &str = "flow";
 
@@ -682,22 +709,7 @@ pub fn plan_with_lanes(
 ) -> DispatchPlan {
     let graph = blocker_graph(candidates, &lanes.statuses);
     let cyclic = blockers::cyclic_keys(&graph);
-    let bug_sessions = running
-        .iter()
-        .filter(|r| r.origin_kind == "dispatcher")
-        .filter(|r| {
-            r.ticket_key
-                .as_ref()
-                .is_some_and(|key| lanes.bug_keys.contains(key))
-        })
-        .count();
-    let slots_used = running
-        .iter()
-        .filter(|r| r.origin_kind == "dispatcher")
-        .count()
-        - bug_sessions
-        + lanes.dev_flows;
-    let bug_slots_used = bug_sessions + lanes.bug_flows;
+    let (slots_used, bug_slots_used) = lane_usage(running, lanes);
     let bug_slots_max = cfg.bug_slots as usize;
     let slots_max = cfg.slots as usize;
     let test_slots_max = cfg.test_slots as usize;
@@ -720,14 +732,7 @@ pub fn plan_with_lanes(
         .filter(|t| t.autopilot.phase() == crate::model::Phase::ToTest)
         .filter(|t| matches!(t.status, Status::Todo | Status::Queued | Status::InProgress))
         .collect();
-    test_candidates.sort_by_key(|t| {
-        (
-            u8::from(t.autopilot.manual_priority != Some(true)),
-            u8::from(!t.is_bug()),
-            t.autopilot.phase_at.unwrap_or(t.updated),
-            t.key.clone(),
-        )
-    });
+    test_candidates.sort_by_key(|t| test_lane_key(t));
     let mut test_launched: HashMap<String, usize> = HashMap::new();
     for t in test_candidates {
         let launch = match build_test_launch(t, lanes.routing) {
@@ -770,6 +775,8 @@ pub fn plan_with_lanes(
     crate::order::sort(&mut sorted);
     sorted.sort_by_key(|t| !t.is_bug());
 
+    // Every launch of this pass opens its own worktree: it counts against the cap at once.
+    let mut worktree_holders = worktree_holders.clone();
     let mut occupied: HashSet<String> = running
         .iter()
         .filter(|r| r.main_checkout)
@@ -846,6 +853,10 @@ pub fn plan_with_lanes(
             free -= 1;
         }
         budget_left -= 1;
+        let opened = worktree_holders.entry(launch.service.clone()).or_default();
+        if !has_own {
+            opened.push(t.key.clone());
+        }
         launches.push(launch);
     }
 

@@ -393,3 +393,26 @@ fn the_repair_adds_only_the_missing_events_once() {
         .unwrap();
     assert!(marker.is_some());
 }
+
+#[test]
+fn an_unreadable_journal_leaves_the_import_to_be_run_again() {
+    let workspace = TempWorkspace::new("import-unreadable");
+    let todo = legacy_tree(workspace.path());
+    let journal = todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE);
+    fs::remove_file(&journal).unwrap();
+    fs::create_dir(&journal).unwrap();
+
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let report = stored_report(&store);
+    assert_eq!(report["failures"].as_array().unwrap().len(), 2);
+    drop(store);
+
+    fs::remove_dir(&journal).unwrap();
+    write(&journal, EVENTS);
+    let database =
+        std::sync::Arc::new(aidp_state::StateDb::open_in(workspace.state_dir()).unwrap());
+    let store = TicketStore::open_with(workspace.path(), database).unwrap();
+
+    assert_eq!(stored_report(&store)["events"], GOOD_EVENTS);
+    assert_eq!(journal_events(workspace.path()), GOOD_EVENTS);
+}

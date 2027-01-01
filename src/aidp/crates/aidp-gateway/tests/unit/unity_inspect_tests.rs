@@ -235,7 +235,7 @@ fn snapshot_route_records_and_validates() {
     };
     assert_eq!(status, 201);
     assert_eq!(reply["label"], "a");
-    assert_eq!(load_profiler_snapshots(&file).len(), 1);
+    assert_eq!(load_profiler_snapshots(&file).unwrap().len(), 1);
     for bad in [
         json!({ "frame_time_ms": -1.0, "gc_alloc_kb": 1.0 }),
         json!({ "frame_time_ms": 1.0, "gc_alloc_kb": -0.5 }),
@@ -246,5 +246,5 @@ fn snapshot_route_records_and_validates() {
         };
         assert_eq!(status, 400);
     }
-    assert_eq!(load_profiler_snapshots(&file).len(), 1);
+    assert_eq!(load_profiler_snapshots(&file).unwrap().len(), 1);
 }

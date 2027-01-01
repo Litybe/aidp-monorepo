@@ -223,6 +223,19 @@ fn routing_round_trips_and_a_put_of_the_same_content_leaves_the_file_alone() {
 }
 
 #[test]
+fn a_repo_entry_with_every_field_can_be_read_and_put_back() {
+    let text = "repos:\n  svc: { template: dev, track: bug, flow: game-map, route: map, test_flow: map-test }\n";
+    let vault = vault_with(None, Some(text));
+    let current = read(vault.path(), SettingsSection::Routing).unwrap();
+    assert_eq!(current["repos"]["svc"]["test_flow"], "map-test");
+
+    let (_, changed) = write(vault.path(), SettingsSection::Routing, &current).unwrap();
+
+    assert!(!changed);
+    assert_eq!(text_of(&vault, ROUTING_FILE), text);
+}
+
+#[test]
 fn a_routing_put_replaces_the_given_sections_only() {
     let vault = vault_with(None, Some(ROUTING));
     let body = json!({
@@ -287,6 +300,26 @@ fn every_refused_routing_value_is_reported_with_its_path() {
         ],
     );
     assert_eq!(text_of(&vault, ROUTING_FILE), ROUTING);
+}
+
+#[test]
+fn a_routing_file_with_an_entry_that_does_not_load_is_neither_read_nor_rewritten() {
+    let text = "repos:\n  good: { template: dev }\n  bad: { track: 12 }\n";
+    let vault = vault_with(None, Some(text));
+    let body = json!({ "repos": { "new": { "template": "dev" } } });
+
+    let outcomes = [
+        read(vault.path(), SettingsSection::Routing).map(|_| ()),
+        write(vault.path(), SettingsSection::Routing, &body).map(|_| ()),
+    ];
+
+    for outcome in outcomes {
+        assert!(
+            matches!(&outcome, Err(SettingsFailure::Api(ApiStatus::Conflict, _))),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(text_of(&vault, ROUTING_FILE), text);
 }
 
 #[test]

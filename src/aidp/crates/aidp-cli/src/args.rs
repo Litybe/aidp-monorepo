@@ -5,6 +5,9 @@ use crate::models::constants::agent_delegation::{
     DEFAULT_PERMISSION_MODE, DEFAULT_ROLE, DEFAULT_TIER, DEFAULT_TIMEOUT_SECS,
 };
 use crate::models::FormatArg;
+use aidp_core::cost::repricing::{
+    ALL_BASELINES_SELECTOR, BASELINE_LABEL_PREFIX, COUNTERFACTUAL_BASELINES,
+};
 use clap::{ArgAction, ArgGroup, Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -30,6 +33,23 @@ const WINDOW_MIN: usize = 1;
 const VALIDATE_TARGET_GROUP: &str = "validate_target";
 /// Separator between the key and the value of an `--input` pair.
 const KEY_VALUE_SEPARATOR: char = '=';
+
+/// Parses `--baseline`: `all`, or a baseline or price-grid tier with or without its `all-` prefix.
+pub fn parse_baseline(raw: &str) -> Result<String, String> {
+    let labels = COUNTERFACTUAL_BASELINES.iter().map(|known| known.label());
+    let models = COUNTERFACTUAL_BASELINES.iter().map(|known| known.model());
+    let accepted: Vec<String> = std::iter::once(ALL_BASELINES_SELECTOR.to_string())
+        .chain(labels)
+        .chain(models.map(str::to_string))
+        .collect();
+    let tier = raw.strip_prefix(BASELINE_LABEL_PREFIX).unwrap_or(raw);
+    if accepted.iter().any(|value| value == raw)
+        || aidp_core::cost::PriceTable::from_env_or_embedded().has_tier(tier)
+    {
+        return Ok(raw.to_string());
+    }
+    Err(format!("expected one of {}", accepted.join(", ")))
+}
 
 /// Parses `--overlap` as a fraction in `0..=1`, naming the range on failure.
 pub fn parse_overlap(raw: &str) -> Result<f32, String> {
@@ -322,7 +342,7 @@ pub enum CostOp {
         #[arg(long)]
         run: String,
         /// Tier to price the run at, or `all`.
-        #[arg(long, default_value = "all")]
+        #[arg(long, default_value = ALL_BASELINES_SELECTOR, value_parser = parse_baseline)]
         baseline: String,
     },
     /// Token cost of one ticket from the daemon (flows, steps, stages, models, window share);

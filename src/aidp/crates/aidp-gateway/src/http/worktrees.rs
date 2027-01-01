@@ -55,9 +55,10 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             }
         }
         (Method::Post, ["worktrees", "ensure"]) => {
-            app.route_caches.worktrees.clear();
             let store = ticket_store_or_503!(app);
-            match worktree_key(body).and_then(|key| ensure_worktree(app, &store, &key)) {
+            let ensured = worktree_key(body).and_then(|key| ensure_worktree(app, &store, &key));
+            app.route_caches.worktrees.clear();
+            match ensured {
                 Ok(response) => Reply::Json(STATUS_OK, serde_json::to_value(&response)?),
                 Err(error) => api_err(error),
             }

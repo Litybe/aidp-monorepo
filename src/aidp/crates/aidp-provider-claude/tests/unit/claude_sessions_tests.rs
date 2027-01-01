@@ -4,8 +4,12 @@ use std::fs;
 const PROJECT_A: &str = "C:\\CODE\\alpha";
 const PROJECT_B: &str = "C:\\CODE\\beta";
 
+fn config(home: &std::path::Path) -> std::path::PathBuf {
+    home.join(".claude")
+}
+
 fn write_transcript(home: &Path, project: &str, id: &str, body: &str) {
-    let dir = slug_dir(home, project);
+    let dir = slug_dir(&config(home), project);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join(format!("{id}.jsonl")), body).unwrap();
 }
@@ -28,7 +32,7 @@ fn list_returns_only_requested_project() {
     let home = tempfile::tempdir().unwrap();
     write_transcript(home.path(), PROJECT_A, "aaa-1", &user_line("hello alpha"));
     write_transcript(home.path(), PROJECT_B, "bbb-1", &user_line("hello beta"));
-    let sessions = list(home.path(), PROJECT_A);
+    let sessions = list(&config(home.path()), PROJECT_A);
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, "aaa-1");
     assert_eq!(sessions[0].first_prompt, "hello alpha");
@@ -43,7 +47,10 @@ fn first_prompt_skips_bad_lines_and_truncates() {
     );
     write_transcript(home.path(), PROJECT_A, "s1", &body);
     assert_eq!(
-        list(home.path(), PROJECT_A)[0].first_prompt.chars().count(),
+        list(&config(home.path()), PROJECT_A)[0]
+            .first_prompt
+            .chars()
+            .count(),
         60
     );
 }
@@ -51,7 +58,7 @@ fn first_prompt_skips_bad_lines_and_truncates() {
 #[test]
 fn list_of_missing_directory_is_empty() {
     let home = tempfile::tempdir().unwrap();
-    assert!(list(home.path(), PROJECT_A).is_empty());
+    assert!(list(&config(home.path()), PROJECT_A).is_empty());
 }
 
 #[test]
@@ -59,12 +66,12 @@ fn find_unknown_id_is_not_found() {
     let home = tempfile::tempdir().unwrap();
     write_transcript(home.path(), PROJECT_A, "aaa-1", &user_line("hi"));
     assert!(matches!(
-        find(home.path(), PROJECT_A, "zzz"),
+        find(&config(home.path()), PROJECT_A, "zzz"),
         Err(AgentError::NotFound(_))
     ));
-    assert!(find(home.path(), PROJECT_A, "aaa-1").is_ok());
+    assert!(find(&config(home.path()), PROJECT_A, "aaa-1").is_ok());
     assert!(matches!(
-        find(home.path(), PROJECT_B, "aaa-1"),
+        find(&config(home.path()), PROJECT_B, "aaa-1"),
         Err(AgentError::NotFound(_))
     ));
 }
@@ -76,7 +83,7 @@ fn find_rejects_traversal_id() {
     for id in ["../x", "a/b", "a\\b", "", too_long.as_str()] {
         assert!(
             matches!(
-                find(home.path(), PROJECT_A, id),
+                find(&config(home.path()), PROJECT_A, id),
                 Err(AgentError::NotFound(_))
             ),
             "{id}"
@@ -97,7 +104,7 @@ fn head_line(entrypoint: &str, sidechain: bool, text: &str) -> String {
 const COST_LINE: &str = "{\"type\":\"cost-state\",\"totalCostUSD\":1.5,\"modelUsage\":{\"small\":{\"costUSD\":0.1},\"big\":{\"costUSD\":1.4}}}\n";
 
 fn set_mtime(home: &Path, project: &str, id: &str, secs: u64) {
-    let file = slug_dir(home, project).join(format!("{id}.jsonl"));
+    let file = slug_dir(&config(home), project).join(format!("{id}.jsonl"));
     let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
     fs::File::options()
         .write(true)
@@ -120,7 +127,7 @@ fn list_all_keeps_interactive_sessions_with_fields_newest_first() {
     write_transcript(home.path(), PROJECT_B, "new", &desktop);
     set_mtime(home.path(), PROJECT_A, "old", 1_000_000);
     set_mtime(home.path(), PROJECT_B, "new", 2_000_000);
-    let sessions = SessionScan::default().list_all(home.path());
+    let sessions = SessionScan::default().list_all(&config(home.path()));
     let ids: Vec<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, ["new", "old"]);
     let new = &sessions[0];
@@ -157,7 +164,7 @@ fn list_all_skips_headless_sidechain_userless_and_subdirectories() {
         "ok",
         &head_line(ENTRY_CLI, false, "x"),
     );
-    let nested = slug_dir(home.path(), PROJECT_A)
+    let nested = slug_dir(&config(home.path()), PROJECT_A)
         .join("ok")
         .join("subagents");
     fs::create_dir_all(&nested).unwrap();
@@ -166,7 +173,7 @@ fn list_all_skips_headless_sidechain_userless_and_subdirectories() {
         head_line(ENTRY_CLI, false, "x"),
     )
     .unwrap();
-    let sessions = SessionScan::default().list_all(home.path());
+    let sessions = SessionScan::default().list_all(&config(home.path()));
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, "ok");
 }
@@ -181,9 +188,9 @@ fn list_all_reuses_cache_until_the_file_changes() {
         &head_line(ENTRY_CLI, false, "one"),
     );
     let mut scan = SessionScan::default();
-    scan.list_all(home.path());
+    scan.list_all(&config(home.path()));
     assert_eq!(scan.parsed, 1);
-    scan.list_all(home.path());
+    scan.list_all(&config(home.path()));
     assert_eq!((scan.scanned, scan.parsed), (1, 0));
     write_transcript(
         home.path(),
@@ -191,7 +198,7 @@ fn list_all_reuses_cache_until_the_file_changes() {
         "a",
         &head_line(ENTRY_CLI, false, "changed"),
     );
-    let sessions = scan.list_all(home.path());
+    let sessions = scan.list_all(&config(home.path()));
     assert_eq!(scan.parsed, 1);
     assert_eq!(sessions[0].first_prompt, "changed");
 }
@@ -236,7 +243,10 @@ fn array_content_skips_reminder_only_part() {
     let body = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"<system-reminder>x</system-reminder>\"},{\"type\":\"text\",\"text\":\"real ask\"}]}}\n";
     let home = tempfile::tempdir().unwrap();
     write_transcript(home.path(), PROJECT_A, "s2", body);
-    assert_eq!(list(home.path(), PROJECT_A)[0].first_prompt, "real ask");
+    assert_eq!(
+        list(&config(home.path()), PROJECT_A)[0].first_prompt,
+        "real ask"
+    );
     assert_eq!(prompt_of(body).unwrap(), "real ask");
 }
 
@@ -249,8 +259,11 @@ fn tags_only_record_is_skipped_for_next_prompt() {
     );
     let home = tempfile::tempdir().unwrap();
     write_transcript(home.path(), PROJECT_A, "s3", &body);
-    assert_eq!(list(home.path(), PROJECT_A)[0].first_prompt, "second");
-    let file = slug_dir(home.path(), PROJECT_A).join("s3.jsonl");
+    assert_eq!(
+        list(&config(home.path()), PROJECT_A)[0].first_prompt,
+        "second"
+    );
+    let file = slug_dir(&config(home.path()), PROJECT_A).join("s3.jsonl");
     assert_eq!(first_prompt(&file), "second");
 }
 
@@ -271,10 +284,10 @@ fn persisted_cache_is_reused_and_changed_files_reparsed() {
     );
     let file = home.path().join(SESSION_CACHE_FILE);
     let mut first = SessionScan::default();
-    first.list_all(home.path());
+    first.list_all(&config(home.path()));
     first.save(&file).unwrap();
     let mut second = SessionScan::load(&file);
-    assert_eq!(second.list_all(home.path()).len(), 2);
+    assert_eq!(second.list_all(&config(home.path())).len(), 2);
     assert_eq!((second.scanned, second.parsed), (2, 0));
     write_transcript(
         home.path(),
@@ -282,7 +295,7 @@ fn persisted_cache_is_reused_and_changed_files_reparsed() {
         "a",
         &head_line(ENTRY_CLI, false, "changed"),
     );
-    let sessions = second.list_all(home.path());
+    let sessions = second.list_all(&config(home.path()));
     assert_eq!(second.parsed, 1);
     assert!(sessions.iter().any(|s| s.first_prompt == "changed"));
 }
@@ -304,6 +317,6 @@ fn monster_head_line_is_skipped_and_prompt_still_found() {
     );
     let body = format!("{monster}{}", head_line(ENTRY_CLI, false, "after monster"));
     write_transcript(home.path(), PROJECT_A, "m", &body);
-    let sessions = SessionScan::default().list_all(home.path());
+    let sessions = SessionScan::default().list_all(&config(home.path()));
     assert_eq!(sessions[0].first_prompt, "after monster");
 }

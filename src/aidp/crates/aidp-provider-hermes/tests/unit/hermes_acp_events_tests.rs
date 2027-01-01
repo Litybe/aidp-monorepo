@@ -1,7 +1,7 @@
 use aidp_agents::{AgentEvent, TokenUsage};
 use serde_json::{json, Value};
 
-use super::{resolve_model, review_events, strip_provider};
+use super::{clean_labels, resolve_model, review_events, strip_provider};
 use crate::models::enums::AcpAgentRequest;
 use crate::models::{
     AcpClientCapabilities, AcpElicitationCapabilities, AcpFormElicitationCapabilities,
@@ -834,4 +834,35 @@ fn real_shape_clarify_batch_handles_escaped_accents_and_recommended_suffix() {
         }
         other => panic!("expected auto-accept, got {other:?}"),
     }
+}
+
+#[test]
+fn an_option_holding_the_separator_is_not_cut_in_two() {
+    let options = ["Oui, avec tests".to_string(), "Non".to_string()];
+    let reply = ["Oui, avec tests, Non, autre".to_string()];
+    assert_eq!(
+        clean_labels(&reply, &options, true),
+        ["Oui, avec tests", "Non", "autre"]
+    );
+}
+
+#[test]
+fn a_free_text_is_refused_by_a_card_that_only_takes_its_options() {
+    let mut translator = HermesAcpTranslator::default();
+    translator.translate_incoming(&json!({"jsonrpc": "2.0", "id": 0,
+        "method": "session/request_permission",
+        "params": {"toolCall": {"toolCallId": "clarify-1", "title": "Which one?"},
+            "options": [{"optionId": "choice-0", "name": "Red", "kind": "allow_once"},
+                        {"optionId": "skip", "name": "Skip", "kind": "reject_once"}]}}));
+    let answer = |label: &str| {
+        vec![aidp_agents::AgentAnswer {
+            index: 0,
+            question: String::new(),
+            labels: vec![label.to_string()],
+            note: None,
+        }]
+    };
+    assert!(translator.refuses_answer("0", &answer("Blue")));
+    assert!(!translator.refuses_answer("0", &answer("Red")));
+    assert!(!translator.refuses_answer("0", &[]));
 }

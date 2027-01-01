@@ -425,6 +425,11 @@ pub(super) fn diagnostics_payload(app: &App) -> Value {
     v
 }
 
+/// Whether the bus event `ev` is past the last replayed id, so it has not been sent yet.
+pub(super) fn not_replayed(ev: &Value, last_replayed: u64) -> bool {
+    ev["id"].as_u64().is_none_or(|id| id > last_replayed)
+}
+
 /// Replays the recent bus events, then follows the bus, sending a connect frame first
 /// so `EventSource` fires `open`.
 pub(super) fn event_stream(app: &Arc<App>, since: u64) -> ChanReader {
@@ -437,6 +442,7 @@ pub(super) fn event_stream(app: &Arc<App>, since: u64) -> ChanReader {
         if !forward(b": connected\n\n".to_vec()) {
             return;
         }
+        let last_replayed = recent.last().and_then(|ev| ev["id"].as_u64()).unwrap_or(0);
         for ev in recent {
             if !forward(sse(&ev)) {
                 return;
@@ -445,7 +451,8 @@ pub(super) fn event_stream(app: &Arc<App>, since: u64) -> ChanReader {
         let mut last_write = Instant::now();
         loop {
             let frame = match sub.recv_timeout(SSE_PING_POLL) {
-                Ok(ev) => sse(&ev),
+                Ok(ev) if not_replayed(&ev, last_replayed) => sse(&ev),
+                Ok(_) => continue,
                 Err(RecvTimeoutError::Timeout) => {
                     if !ping_due(&app, last_write.elapsed()) {
                         continue;

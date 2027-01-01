@@ -210,6 +210,7 @@ impl SessionManager {
             _ => {}
         }
         let rec = self.snapshot(id);
+        let relaunching = self.is_relaunching(id);
         self.release_live(id);
         if let Some(rec) = rec {
             self.record_outcome(&rec, quota_error);
@@ -219,6 +220,9 @@ impl SessionManager {
             d["turns"] = json!(rec.turns);
             d["lastText"] = json!(rec.last_text);
             d["usage"] = json!(rec.usage);
+            if relaunching {
+                d[SESSION_RELAUNCHING_KEY] = json!(true);
+            }
             self.bus.emit(EVENT_SESSION_ENDED, d);
             self.run_end_hook(&rec);
             self.dequeue_next(&workspace_key_of(&rec), &rec.project_id);

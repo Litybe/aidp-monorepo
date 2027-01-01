@@ -451,6 +451,20 @@ fn ensure_repo_ignores_vault_paths_preserves_existing_content() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[test]
+fn ensure_repo_ignores_vault_paths_keeps_rules_that_are_not_utf8() {
+    let scratch = tmp("ensure-latin1");
+    let ws = scratch.child("repo");
+    std::fs::create_dir_all(ws.join(".git").join("info")).unwrap();
+    let exclude_path = ws.join(".git").join("info").join("exclude");
+    std::fs::write(&exclude_path, b"# caf\xe9\n*.swp\n").unwrap();
+
+    assert!(ensure_repo_ignores_vault_paths(&ws).unwrap());
+
+    let contents = std::fs::read(&exclude_path).unwrap();
+    assert!(contents.starts_with(b"# caf\xe9\n*.swp\n# aidp: vault-backed"));
+}
+
 /// `AIDP_WORKTREE_ROOT`, then `worktree_root` of the config, else `<vault>/Pipelines`; blanks fall through.
 #[test]
 fn worktrees_root_prefers_env_then_config_then_the_vault() {

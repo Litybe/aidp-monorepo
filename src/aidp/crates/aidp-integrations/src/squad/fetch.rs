@@ -2,17 +2,19 @@
 
 use crate::models::constants::squad::{
     ALIAS_PREFIX, DETAIL_BATCH_SIZE, GH_API, GH_FIELD_FLAG, GH_GRAPHQL, GH_JQ_FLAG,
-    GH_TYPED_FIELD_FLAG, GH_USER_LOGIN_JQ, GH_USER_PATH, KEY_BASE_REF, KEY_BODY, KEY_CREATED_AT,
-    KEY_HEAD_OID, KEY_HEAD_REF, KEY_ID, KEY_IS_DRAFT, KEY_IS_RESOLVED, KEY_MERGEABLE, KEY_NAME,
-    KEY_NUMBER, KEY_REVIEW_DECISION, KEY_STATE, KEY_SUBMITTED_AT, KEY_TITLE, KEY_UPDATED_AT,
-    KEY_URL, LIST_BATCH_SIZE, LIST_FIELDS, MESSAGE_CALL_PANICKED, MESSAGE_INVALID_REPO,
-    MESSAGE_KEPT_PREVIOUS, MESSAGE_NO_DATA, MESSAGE_NO_LOGIN, MESSAGE_REPO_MISSING, PARALLEL_CALLS,
-    PRS_PER_REPO, PR_FIELDS, PTR_AUTHOR_LOGIN, PTR_COMMENTS_TOTAL, PTR_COMMITS_TOTAL, PTR_DATA,
-    PTR_LABEL_NODES, PTR_PR_NODES, PTR_PULL_REQUEST, PTR_RECENT_COMMENT_NODES,
-    PTR_RECENT_THREAD_NODES, PTR_REQUESTED_LOGIN, PTR_REQUESTED_SLUG, PTR_REQUEST_NODES,
-    PTR_REVIEW_COMMIT, PTR_REVIEW_NODES, PTR_ROLLUP_STATE, PTR_THREAD_COMMENT_NODES,
-    PTR_THREAD_NODES, QUERY_ARG_PREFIX, SLUG_EXTRA_CHARS, SLUG_SEPARATOR, TRANSIENT_HTTP_STATUSES,
-    VARIABLE_ME, VARIABLE_NAME_PREFIX, VARIABLE_NUMBER_PREFIX, VARIABLE_OWNER_PREFIX,
+    GH_PAGINATE_FLAG, GH_SLURP_FLAG, GH_TYPED_FIELD_FLAG, GH_USER_LOGIN_JQ, GH_USER_PATH,
+    KEY_BASE_REF, KEY_BODY, KEY_CREATED_AT, KEY_HEAD_OID, KEY_HEAD_REF, KEY_ID, KEY_IS_DRAFT,
+    KEY_IS_RESOLVED, KEY_MERGEABLE, KEY_NAME, KEY_NUMBER, KEY_REVIEW_DECISION, KEY_STATE,
+    KEY_SUBMITTED_AT, KEY_TITLE, KEY_UPDATED_AT, KEY_URL, LIST_BATCH_SIZE, LIST_FIELDS,
+    MESSAGE_CALL_PANICKED, MESSAGE_INVALID_REPO, MESSAGE_KEPT_PREVIOUS, MESSAGE_LIST_TRUNCATED,
+    MESSAGE_NO_DATA, MESSAGE_NO_LOGIN, MESSAGE_REPO_MISSING, PARALLEL_CALLS, PRS_PER_REPO,
+    PR_FIELDS, PTR_AUTHOR_LOGIN, PTR_COMMENTS_TOTAL, PTR_COMMITS_TOTAL, PTR_DATA, PTR_LABEL_NODES,
+    PTR_MORE_PRS, PTR_MORE_THREADS, PTR_PAGE_PULL_REQUEST, PTR_PR_NODES, PTR_PULL_REQUEST,
+    PTR_RECENT_COMMENT_NODES, PTR_RECENT_THREAD_NODES, PTR_REQUESTED_LOGIN, PTR_REQUESTED_SLUG,
+    PTR_REQUEST_NODES, PTR_REVIEW_COMMIT, PTR_REVIEW_NODES, PTR_ROLLUP_STATE,
+    PTR_THREAD_COMMENT_NODES, PTR_THREAD_NODES, QUERY_ARG_PREFIX, SLUG_EXTRA_CHARS, SLUG_SEPARATOR,
+    THREAD_STATES_QUERY, TRANSIENT_HTTP_STATUSES, VARIABLE_ME, VARIABLE_NAME_PREFIX,
+    VARIABLE_NUMBER_PREFIX, VARIABLE_OWNER_PREFIX,
 };
 use crate::models::enums::squad_degraded_kind::SquadDegradedKind;
 use crate::models::squad_comment::SquadComment;
@@ -88,7 +90,7 @@ fn list_query(count: usize) -> String {
     let selections: String = (0..count)
         .map(|i| {
             format!(
-                "{repo}{{ pullRequests(states:OPEN,first:{PRS_PER_REPO}){{ nodes{{ {LIST_FIELDS} }} }} }} ",
+                "{repo}{{ pullRequests(states:OPEN,first:{PRS_PER_REPO},orderBy:{{field:UPDATED_AT,direction:DESC}}){{ pageInfo{{ hasNextPage }} nodes{{ {LIST_FIELDS} }} }} }} ",
                 repo = repository(i)
             )
         })
@@ -359,6 +361,43 @@ fn refreshed(cached: &SquadPr, listed: &SquadListedPr) -> SquadPr {
     }
 }
 
+fn unresolved_in(threads: &[Value]) -> u64 {
+    threads
+        .iter()
+        .filter(|thread| {
+            !thread
+                .get(KEY_IS_RESOLVED)
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .count() as u64
+}
+
+fn is_true_at(node: &Value, pointer: &str) -> bool {
+    node.pointer(pointer)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Unresolved threads of one pull request, over every page of them.
+fn all_unresolved(runner: &dyn GhRunner, slug: &str, number: u64) -> Result<u64, String> {
+    let (owner, name) = split_repo(slug).ok_or_else(|| MESSAGE_INVALID_REPO.to_string())?;
+    let mut args = graphql_args(THREAD_STATES_QUERY.to_string());
+    args.push(GH_PAGINATE_FLAG.to_string());
+    args.push(GH_SLURP_FLAG.to_string());
+    push_field(&mut args, GH_FIELD_FLAG, format!("owner={owner}"));
+    push_field(&mut args, GH_FIELD_FLAG, format!("name={name}"));
+    push_field(&mut args, GH_TYPED_FIELD_FLAG, format!("number={number}"));
+    let pages: Vec<Value> =
+        serde_json::from_str(&runner.run(&args)?).map_err(|_| MESSAGE_NO_DATA.to_string())?;
+    pages.iter().try_fold(0, |total, page| {
+        let pull = page
+            .pointer(PTR_PAGE_PULL_REQUEST)
+            .ok_or_else(|| MESSAGE_NO_DATA.to_string())?;
+        Ok(total + unresolved_in(nodes_at(pull, PTR_THREAD_NODES)))
+    })
+}
+
 fn parse_pr(repo: &str, node: &Value) -> SquadPr {
     SquadPr {
         repo: repo.to_string(),
@@ -388,15 +427,7 @@ fn parse_pr(repo: &str, node: &Value) -> SquadPr {
             .collect(),
         commits: count_at(node, PTR_COMMITS_TOTAL),
         checks_state: rollup_state(node),
-        unresolved_threads: nodes_at(node, PTR_THREAD_NODES)
-            .iter()
-            .filter(|thread| {
-                !thread
-                    .get(KEY_IS_RESOLVED)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            })
-            .count() as u64,
+        unresolved_threads: unresolved_in(nodes_at(node, PTR_THREAD_NODES)),
         comments: count_at(node, PTR_COMMENTS_TOTAL),
         labels: nodes_at(node, PTR_LABEL_NODES)
             .iter()
@@ -465,11 +496,20 @@ impl Gathered<'_> {
         };
         for (index, slug) in slugs.iter().enumerate() {
             match data.get(alias_of(index)).filter(|repo| !repo.is_null()) {
-                Some(repo) => listed.extend(
-                    nodes_at(repo, PTR_PR_NODES)
-                        .iter()
-                        .map(|node| parse_listed(slug, node)),
-                ),
+                Some(repo) => {
+                    listed.extend(
+                        nodes_at(repo, PTR_PR_NODES)
+                            .iter()
+                            .map(|node| parse_listed(slug, node)),
+                    );
+                    if is_true_at(repo, PTR_MORE_PRS) {
+                        self.degraded.push(SquadDegraded {
+                            kind: SquadDegradedKind::Repo,
+                            repos: vec![slug.to_string()],
+                            message: MESSAGE_LIST_TRUNCATED.to_string(),
+                        });
+                    }
+                }
                 None => self.keep_previous(
                     SquadDegradedKind::Repo,
                     vec![slug.to_string()],
@@ -481,7 +521,12 @@ impl Gathered<'_> {
     }
 
     /// Takes the full read of one batch of pull requests; a failure keeps their cached version.
-    fn detail_batch(&mut self, targets: &[&SquadListedPr], read: Result<Value, String>) {
+    fn detail_batch(
+        &mut self,
+        targets: &[&SquadListedPr],
+        read: Result<Value, String>,
+        runner: &dyn GhRunner,
+    ) {
         let data = match read {
             Ok(data) => data,
             Err(message) => {
@@ -501,7 +546,18 @@ impl Gathered<'_> {
                 .and_then(|repo| repo.pointer(PTR_PULL_REQUEST))
                 .filter(|node| !node.is_null());
             if let Some(node) = node {
-                self.prs.push(parse_pr(&target.repo, node));
+                let mut pr = parse_pr(&target.repo, node);
+                if is_true_at(node, PTR_MORE_THREADS) {
+                    match all_unresolved(runner, &target.repo, target.number) {
+                        Ok(unresolved) => pr.unresolved_threads = unresolved,
+                        Err(message) => self.degraded.push(SquadDegraded {
+                            kind: SquadDegradedKind::Repo,
+                            repos: vec![target.repo.clone()],
+                            message,
+                        }),
+                    }
+                }
+                self.prs.push(pr);
             }
         }
     }
@@ -560,7 +616,7 @@ pub fn squad_prs(
     for (batch, read) in read_batches(detail_batches, runner, |batch| {
         detail_args(&triples_of(batch), me)
     }) {
-        gathered.detail_batch(batch, read);
+        gathered.detail_batch(batch, read, runner);
     }
     let Gathered {
         mut prs, degraded, ..

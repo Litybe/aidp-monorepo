@@ -59,7 +59,10 @@ pub const SKILL_ROOT_UNSET_WARNING: &str =
 
 /// Builds the stderr warning for an unreadable skill root.
 pub fn skill_root_unreadable_warning(root: &str) -> String {
-    format!("aidp ticket plan: AIDP_SKILL_ROOT ({root}) is not a readable directory;                  using an empty template catalog")
+    format!(
+        "aidp ticket plan: AIDP_SKILL_ROOT ({root}) is not a readable directory; \
+         using an empty template catalog"
+    )
 }
 
 /// Status token `todo`.

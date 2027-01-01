@@ -2,7 +2,7 @@
 //! A restart is a second engine over the same directories and sessions.
 
 use crate::bus::Bus;
-use crate::flows::executor::{ascii_json, ticket_status_of, Ports};
+use crate::flows::executor::{ascii_json, ticket_status_of, Executor, Ports};
 use crate::flows::lock::{workspace_key, LocalLock, WorkspaceLock};
 use crate::flows::recovery::{resume_all, tick};
 use crate::flows::registry::{
@@ -424,9 +424,10 @@ impl BudgetGuard for Switch {
             })
     }
 
-    fn raise_ticket_ceiling(&self, _ticket: &str) {
+    fn raise_ticket_ceiling(&self, _ticket: &str) -> anyhow::Result<()> {
         self.1.raised.fetch_add(1, Ordering::SeqCst);
         self.1.hit.store(false, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -514,6 +515,18 @@ impl SessionPort for FakeSessions {
         sessions.insert(id.clone(), (FakeSession::Running, key));
         self.launches.lock().unwrap().push(launch.clone());
         Ok(SessionStart::Started(id))
+    }
+
+    fn live_run_of(&self, execution_key: &str, ticket_key: &str, step: &str) -> Option<String> {
+        let launches = self.launches.lock().unwrap();
+        (0..launches.len())
+            .filter(|index| {
+                launches[*index].key == execution_key
+                    && launches[*index].ticket_key == ticket_key
+                    && launches[*index].step == step
+            })
+            .map(|index| self.session_of(index))
+            .find(|id| self.is_running(id))
     }
 
     fn state(&self, session_id: &str) -> SessionState {
@@ -1339,6 +1352,29 @@ fn it_insufficient_budget_parks_the_pipeline_step_until_it_returns() {
         step_status(&engine, "LOC-11", STEP_DEVELOP),
         Some(StepStatus::Running)
     );
+}
+
+#[test]
+fn it_a_paused_run_waiting_for_budget_starts_nothing_until_resume() {
+    let harness = Harness::new("flows_budget_pause");
+    harness.budget.store(false, Ordering::SeqCst);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-14"), Some("test-flow"), None)
+        .unwrap();
+    wait_step(&engine, "LOC-14", STEP_DEVELOP, StepStatus::WaitingExternal);
+    engine.pause("LOC-14", "alexis").unwrap();
+
+    harness.budget.store(true, Ordering::SeqCst);
+    tick(&engine);
+
+    assert_eq!(
+        step_status(&engine, "LOC-14", STEP_DEVELOP),
+        Some(StepStatus::WaitingExternal)
+    );
+    engine.resume("LOC-14", "alexis").unwrap();
+    tick(&engine);
+    wait_for("the launch", || harness.sessions.launch_count() == 1);
 }
 
 #[test]
@@ -2733,4 +2769,168 @@ fn an_idle_recovery_tick_runs_one_indexed_read_and_touches_nothing() {
     files_after.retain(|name, _| !name.contains("state.db"));
     files_before.retain(|name, _| !name.contains("state.db"));
     assert_eq!(files_after, files_before);
+}
+
+fn stored_paused_run(executor: &Executor) {
+    let mut state = FlowState::new(EXECUTION_KEY, FlowDef::default());
+    state.ticket = ticket(BUSINESS_TICKET_KEY);
+    state.status = FlowStatus::Paused;
+    state.started_at = Some(executor.now());
+    executor
+        .store
+        .save_state(REPO, &state, &executor.now())
+        .unwrap();
+}
+
+#[test]
+fn an_unreadable_runtime_is_reported_and_never_rewritten() {
+    let harness = Harness::new(EXECUTION_KEY);
+    let engine = harness.engine();
+    let executor = engine.executor();
+    stored_paused_run(executor);
+    let database = executor.store().database().unwrap();
+    database
+        .write(|transaction| {
+            Ok(transaction.execute(
+                "UPDATE flows SET runtime = '{' WHERE key = ?1",
+                [EXECUTION_KEY],
+            )?)
+        })
+        .unwrap();
+
+    executor.cancel_manual(EXECUTION_KEY);
+
+    assert!(executor.reconcile(EXECUTION_KEY).is_err());
+    let stored: String = database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT runtime FROM flows WHERE key = ?1",
+                [EXECUTION_KEY],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(stored, "{");
+}
+
+#[test]
+fn cancelling_manual_sessions_waits_for_the_key_lock() {
+    let harness = Harness::new(EXECUTION_KEY);
+    let engine = harness.engine();
+    let executor = engine.executor();
+    stored_paused_run(executor);
+    let mut runtime = crate::models::Runtime::default();
+    runtime.sessions.insert(
+        format!("{MANUAL_LABEL}:0:start_pipeline"),
+        "session-1".to_string(),
+    );
+    executor
+        .store
+        .save_runtime(REPO, EXECUTION_KEY, &runtime)
+        .unwrap();
+    harness.sessions.sessions.lock().unwrap().insert(
+        "session-1".to_string(),
+        (FakeSession::Running, EXECUTION_KEY.to_string()),
+    );
+    let guard = executor.key_lock(EXECUTION_KEY);
+
+    std::thread::scope(|scope| {
+        let held = guard.lock().unwrap();
+        let cancelling = scope.spawn(|| executor.cancel_manual(EXECUTION_KEY));
+        std::thread::sleep(SHORT_LOCK_WAIT);
+        assert_eq!(
+            executor.store.load_runtime(REPO, EXECUTION_KEY).sessions,
+            runtime.sessions
+        );
+        drop(held);
+        cancelling.join().unwrap();
+    });
+
+    assert!(executor
+        .store
+        .load_runtime(REPO, EXECUTION_KEY)
+        .sessions
+        .is_empty());
+}
+
+fn refuse_writes(executor: &crate::flows::executor::Executor, trigger: &'static str) {
+    executor
+        .store
+        .database()
+        .unwrap()
+        .write(|transaction| Ok(transaction.execute_batch(trigger)?))
+        .unwrap();
+}
+
+#[test]
+fn a_failed_effect_is_not_recorded_as_applied() {
+    let harness = Harness::new("flows_failed_effect");
+    let engine = harness.engine();
+    let executor = engine.executor();
+    stored_paused_run(executor);
+    refuse_writes(
+        executor,
+        "CREATE TRIGGER no_runtime BEFORE UPDATE OF runtime ON flows BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    let effect = aidp_flows::Effect {
+        id: "gate-resolve".to_string(),
+        kind: aidp_flows::EffectKind::ResolveInboxEntry {
+            step: "gate".to_string(),
+        },
+    };
+    executor
+        .apply_effects(REPO, EXECUTION_KEY, vec![effect])
+        .unwrap();
+    let (_, state) = executor.load(EXECUTION_KEY).unwrap();
+    assert!(!state.effects_applied.contains("gate-resolve"));
+}
+
+#[test]
+fn a_manual_result_that_could_not_be_delivered_is_kept() {
+    let harness = Harness::new("flows_manual_retry");
+    let engine = harness.engine();
+    let executor = engine.executor();
+    stored_paused_run(executor);
+    let effect = aidp_flows::effect_id(
+        MANUAL_LABEL,
+        0,
+        aidp_flows::EffectName::StartPipeline.as_str(),
+    );
+    let mut runtime = executor.store.load_runtime(REPO, EXECUTION_KEY);
+    runtime.sessions.insert(effect.clone(), "lost".to_string());
+    executor
+        .store
+        .save_runtime(REPO, EXECUTION_KEY, &runtime)
+        .unwrap();
+    refuse_writes(
+        executor,
+        "CREATE TRIGGER no_journal BEFORE INSERT ON flow_journal BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    executor.reconcile(EXECUTION_KEY).unwrap();
+    let kept = executor.store.load_runtime(REPO, EXECUTION_KEY).sessions;
+    assert!(kept.contains_key(&effect));
+}
+
+#[test]
+fn a_reconcile_adopts_the_live_session_of_the_step_instead_of_launching_another() {
+    let harness = Harness::new("flows_adopt");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-21"), Some("test-flow"), None)
+        .unwrap();
+    wait_step(&engine, "LOC-21", STEP_DEVELOP, StepStatus::Running);
+    wait_for("the launch", || harness.sessions.launch_count() == 1);
+    wait_for("the engine to go idle", || engine.executor().is_idle());
+    let store = engine.executor().store();
+    let mut runtime = store.load_runtime(REPO, "LOC-21");
+    let recorded = std::mem::take(&mut runtime.sessions);
+    store.save_runtime(REPO, "LOC-21", &runtime).unwrap();
+    for key in harness.sessions.workspace_keys() {
+        harness.sessions.lock.release(&key);
+    }
+
+    engine.executor().reconcile("LOC-21").unwrap();
+
+    assert_eq!(harness.sessions.launch_count(), 1);
+    assert_eq!(store.load_runtime(REPO, "LOC-21").sessions, recorded);
 }

@@ -87,14 +87,16 @@ fn has_dir_component(path: &str, dir: &str) -> bool {
 }
 
 /// Whether a file name follows a test convention (`FooTests.cs`, `foo.test.ts`).
-/// Lookalikes such as `latest.cs` are excluded.
+/// Lookalikes such as `latest.cs` or `SpecialOffer.cs` are excluded.
 fn looks_like_test_file(file: &Path) -> bool {
     let Some(raw) = file.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
     let lowered = raw.to_ascii_lowercase();
-    raw.contains("Test")
-        || raw.contains("Spec")
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or(raw);
+    ["Test", "Tests", "Spec", "Specs"]
+        .iter()
+        .any(|suffix| stem.ends_with(suffix))
         || lowered.contains(".test.")
         || lowered.contains(".spec.")
         || lowered.contains("_test.")
@@ -297,7 +299,10 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
         };
         let rules = match rules_for(state, &stage.name) {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(error) => {
+                uninspected_stages.push(format!("{}: {error}", stage.name));
+                continue;
+            }
         };
         if rules.mode == MODE_REPO_WIDE {
             union_universal = true;
@@ -308,7 +313,7 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
                 continue;
             }
             for worktree in &extra_worktrees {
-                let paths = git.changed(worktree, &base_sha);
+                let paths = changed_in(git, worktree, &base_sha)?;
                 violations.extend(classify(&paths, &[(stage.name.clone(), rules.clone())]));
             }
             continue;
@@ -316,12 +321,12 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
         own_tree_rules.push((stage.name.clone(), rules));
     }
 
-    let own_paths = git.changed(&state.workspace_root, &base_sha);
+    let own_paths = git.changed(&state.workspace_root, &base_sha)?;
     violations.extend(classify(&own_paths, &own_tree_rules));
 
     let mut all_paths = own_paths;
     for worktree in &extra_worktrees {
-        all_paths.extend(git.changed(worktree, &base_sha));
+        all_paths.extend(changed_in(git, worktree, &base_sha)?);
     }
     let vault_leaks = crate::vault_leak::detect(&all_paths, state.vault_root.is_some());
 
@@ -331,6 +336,14 @@ pub fn verify_run_report_with(state: &RunState, git: &dyn Git) -> anyhow::Result
         union_universal,
         uninspected_stages,
     })
+}
+
+/// The changes of a linked worktree; one registered but removed from disk holds none.
+fn changed_in(git: &dyn Git, worktree: &Path, base: &str) -> anyhow::Result<Vec<String>> {
+    match git.changed(worktree, base) {
+        Err(_) if !worktree.is_dir() => Ok(Vec::new()),
+        changed => Ok(changed?),
+    }
 }
 
 /// Projection of [`verify_run_report`] onto `RunState.scope_violations`.

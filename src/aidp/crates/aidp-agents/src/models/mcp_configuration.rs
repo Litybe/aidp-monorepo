@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{AgentError, McpServerConfig, McpTransport};
 
 use super::constants::mcp::{
-    CONFIGURATION_DEBUG, HTTPS_SCHEME, HTTP_SCHEME, INVALID_CONFIGURATION,
+    CONFIGURATION_DEBUG, HTTPS_SCHEME, HTTP_SCHEME, INVALID_CONFIGURATION, VARIABLE_DEFAULT,
 };
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -77,8 +77,13 @@ impl McpConfiguration {
             expanded.push_str(&remaining[..start]);
             let placeholder = &remaining[start + 2..];
             let end = placeholder.find('}').ok_or_else(Self::invalid)?;
-            let name = &placeholder[..end];
-            expanded.push_str(self.environment.get(name).ok_or_else(Self::invalid)?);
+            let reference = &placeholder[..end];
+            let (name, fallback) = match reference.split_once(VARIABLE_DEFAULT) {
+                Some((name, fallback)) => (name, Some(fallback)),
+                None => (reference, None),
+            };
+            let value = self.environment.get(name).map(String::as_str).or(fallback);
+            expanded.push_str(value.ok_or_else(Self::invalid)?);
             remaining = &placeholder[end + 1..];
         }
         expanded.push_str(remaining);

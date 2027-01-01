@@ -180,3 +180,12 @@ stages:
     assert!(err.to_string().contains("input 'kind' default ''"), "{err}");
     parse(&yaml("[\"\", music, sfx]")).expect("a default listed in the values must load");
 }
+
+#[test]
+fn a_mapping_output_loses_its_extension_like_a_string_one() {
+    let pipeline = parse(
+        "version: 5\nid: demo\nstages:\n  - name: s\n    agent: executor\n    outputs:\n      - name: report.json\n      - plan.md\n",
+    )
+    .unwrap();
+    assert_eq!(pipeline.stages[0].output_names(), ["report", "plan"]);
+}

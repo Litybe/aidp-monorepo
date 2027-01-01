@@ -135,7 +135,7 @@ fn branch_force_moves_a_free_branch_and_refuses_a_checked_out_one() {
 fn changed_keeps_the_first_character_of_an_unstaged_path() {
     let (_root, workspace, fake) = seeded("fake-git-changed");
     std::fs::write(workspace.join("dir/a.txt"), "local").unwrap();
-    assert_eq!(fake.changed(&workspace, "HEAD"), ["dir/a.txt"]);
+    assert_eq!(fake.changed(&workspace, "HEAD").unwrap(), ["dir/a.txt"]);
 }
 
 #[test]

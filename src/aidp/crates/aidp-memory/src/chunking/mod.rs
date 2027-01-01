@@ -25,7 +25,7 @@ pub fn pack_lines(lines: &[(usize, &str)], max: usize, overlap: usize) -> Vec<Pi
             let part_chars = part.chars().count() + 1;
             if buffer_chars + part_chars > max && fresh > 0 {
                 emit(&buffer, &mut pieces);
-                buffer = overlap_tail(&buffer, overlap);
+                buffer = overlap_tail(&buffer, overlap.min(max.saturating_sub(part_chars)));
                 buffer_chars = buffer
                     .iter()
                     .map(|(_, text)| text.chars().count() + 1)

@@ -1,7 +1,9 @@
 //! Cache behaviour, invalidation and webhook target extraction.
 
 use super::*;
+use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
 use std::cell::Cell;
+use std::process::Output;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
@@ -98,6 +100,19 @@ fn invalidate_empties_and_emits_event() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["type"], PR_STATUS_EVENT);
     assert_eq!(events[0]["data"], json!({ "repo": REPO, "number": NUMBER }));
+}
+
+#[test]
+fn a_status_read_across_an_invalidation_is_not_cached() {
+    let (cache, _) = cache_with_time();
+    let bus = Bus::new();
+    cache
+        .get(REPO, NUMBER, false, || {
+            cache.invalidate(&bus, REPO, NUMBER);
+            Ok(json!({ "n": 0 }))
+        })
+        .unwrap();
+    assert_eq!(cache.cached_count(), 0);
 }
 
 #[test]
@@ -201,6 +216,65 @@ fn it_check_events_yield_every_attached_pull_request() {
         vec![(REPO.to_string(), 10), (REPO.to_string(), 11)]
     );
     assert_eq!(targets("check_suite"), vec![(REPO.to_string(), 12)]);
+}
+
+#[test]
+fn review_threads_and_pull_request_comments_yield_their_number() {
+    let repository = json!({ "full_name": REPO });
+    let thread = json!({ "repository": repository, "pull_request": { "number": NUMBER } });
+    let comment = json!({
+        "repository": repository,
+        "issue": { "number": NUMBER, "pull_request": {} }
+    });
+    let issue_only = json!({ "repository": repository, "issue": { "number": NUMBER } });
+    let expected = vec![(REPO.to_string(), NUMBER)];
+    assert_eq!(
+        pr_targets_from_webhook("pull_request_review_thread", &thread),
+        expected
+    );
+    assert_eq!(pr_targets_from_webhook("issue_comment", &comment), expected);
+    assert!(pr_targets_from_webhook("issue_comment", &issue_only).is_empty());
+}
+
+/// Fails the first `gh run list`, then reports no run.
+struct FlakyRuns(AtomicBool);
+
+impl ProcessRunner for FlakyRuns {
+    fn output(&self, _: &ProcessSpec) -> std::io::Result<Output> {
+        if !self.0.swap(true, Ordering::SeqCst) {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(Output {
+            status: Default::default(),
+            stdout: b"[]".to_vec(),
+            stderr: Vec::new(),
+        })
+    }
+
+    fn spawn(&self, _: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[test]
+fn unreadable_runs_are_unknown_and_read_again() {
+    let (cache, time) = cache_with_time();
+    let runner = Arc::new(FlakyRuns(AtomicBool::new(false)));
+    let verdict = || {
+        let (branch, sha) = ("feat/x".to_string(), STATUS_SHA.to_string());
+        ci_of_head(
+            &cache,
+            runner.clone(),
+            Path::new("/repo"),
+            branch,
+            sha,
+            false,
+        )
+        .verdict
+    };
+    assert_eq!(verdict(), "unknown");
+    time.fetch_add(BRANCH_FAILURE_TTL_MS + 1, Ordering::SeqCst);
+    assert_eq!(verdict(), "none");
 }
 
 #[test]
@@ -385,4 +459,26 @@ fn pristine_todo_ticket_answers_no_pr_without_probing_gh() {
     assert_eq!(error.reason, Some(PrRefusalReason::NoPullRequest));
     ticket.status = Status::InProgress;
     assert!(!is_pristine_unstarted(&ticket));
+}
+
+#[test]
+fn a_stale_check_is_listed_as_failed() {
+    let status = json!({
+        "number": 9, "state": "open",
+        "checks": {"verdict": "failed", "runs": [
+            {"name": "lint", "status": "COMPLETED", "conclusion": "STALE"}
+        ]}
+    });
+    assert_eq!(
+        session_pr_from_status("feat/x", &status).checks.failed,
+        ["lint"]
+    );
+    let ci = ci_from_runs(
+        &json!([{"name": "t", "status": "completed", "conclusion": "stale", "headSha": "a"}]),
+        "a",
+    );
+    assert_eq!(
+        (ci.verdict.as_str(), ci.failed),
+        ("failed", vec!["t".to_string()])
+    );
 }

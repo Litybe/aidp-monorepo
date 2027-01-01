@@ -250,28 +250,30 @@ fn checks_poll(
 
 #[test]
 fn flow_probes_pr_checks_classifies_every_state() {
-    use super::pr_checks::progress;
-    use crate::models::enums::CheckProgress;
+    use aidp_integrations::pr::{entry_outcome, CheckOutcome};
     for status in [
         RUN_QUEUED,
         RUN_IN_PROGRESS,
         CONTEXT_PENDING,
         CONTEXT_EXPECTED,
     ] {
-        assert_eq!(progress(&run(status, None)), CheckProgress::Pending);
+        assert_eq!(entry_outcome(&run(status, None)), CheckOutcome::Waiting);
     }
     for conclusion in [CONCLUSION_SUCCESS, CONCLUSION_NEUTRAL, CONCLUSION_SKIPPED] {
         assert_eq!(
-            progress(&run(RUN_COMPLETED, Some(conclusion))),
-            CheckProgress::Passed
+            entry_outcome(&run(RUN_COMPLETED, Some(conclusion))),
+            CheckOutcome::Pass
         );
     }
-    assert_eq!(progress(&run(CONTEXT_SUCCESS, None)), CheckProgress::Passed);
     assert_eq!(
-        progress(&run(RUN_COMPLETED, Some(CONCLUSION_FAILURE))),
-        CheckProgress::Failed
+        entry_outcome(&run(CONTEXT_SUCCESS, None)),
+        CheckOutcome::Pass
     );
-    assert_eq!(progress(&run(CONTEXT_ERROR, None)), CheckProgress::Failed);
+    assert_eq!(
+        entry_outcome(&run(RUN_COMPLETED, Some(CONCLUSION_FAILURE))),
+        CheckOutcome::Fail
+    );
+    assert_eq!(entry_outcome(&run(CONTEXT_ERROR, None)), CheckOutcome::Fail);
 }
 
 #[test]

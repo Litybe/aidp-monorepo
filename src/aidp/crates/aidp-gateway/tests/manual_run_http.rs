@@ -182,6 +182,10 @@ fn a_known_flow_override_replaces_the_routed_flow_and_a_template_alone_clears_it
     // Paused without force: refused with 423 after the overrides were persisted on the note.
     let (status, body) = post(port, &start_path(), json!({ "flow": "game-code" }));
     assert_eq!(status, 423, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("resumes"),
+        "{body}"
+    );
     assert_eq!(stored(env.vault.path()).flow.as_deref(), Some("game-code"));
 
     let (status, _) = post(port, &start_path(), json!({ "template": "manual-demo" }));
@@ -189,6 +193,18 @@ fn a_known_flow_override_replaces_the_routed_flow_and_a_template_alone_clears_it
     let ticket = stored(env.vault.path());
     assert_eq!(ticket.flow, None, "a template alone means pipeline only");
     assert_eq!(ticket.template.as_deref(), Some("manual-demo"));
+    handle.stop();
+}
+
+#[test]
+fn a_ticket_that_cannot_be_read_is_not_reported_as_missing() {
+    let env = env("gw-ticket-unsafe-key");
+    let (handle, port) = boot(&env, vec![]);
+
+    let (missing, body) = get(port, "/api/tickets/LOC-99");
+    assert_eq!(missing, 404, "{body}");
+    let (refused, body) = get(port, "/api/tickets/_hidden");
+    assert_eq!(refused, 400, "{body}");
     handle.stop();
 }
 

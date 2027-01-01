@@ -6,6 +6,7 @@ pub const KEY_IS_RESOLVED: &str = "is_resolved";
 pub const KEY_PATH: &str = "path";
 pub const KEY_LINE: &str = "line";
 pub const KEY_COMMENTS: &str = "comments";
+pub const KEY_COMMENTS_TRUNCATED: &str = "commentsTruncated";
 pub const KEY_AUTHOR: &str = "author";
 pub const KEY_BODY: &str = "body";
 pub const KEY_DIFF_HUNK: &str = "diff_hunk";

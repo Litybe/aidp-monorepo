@@ -2,10 +2,10 @@
 
 use crate::models::constants::session_git_ops::{
     ADD_ARGS, COMMIT_ARGS, ERR_GIT_FAILED, ERR_MESSAGE_EMPTY, ERR_PATH_ABSOLUTE, ERR_PATH_EMPTY,
-    ERR_PATH_FLAG, ERR_PATH_NUL, ERR_PATH_TRAVERSAL, REVERT_ARGS, UNSTAGE_ARGS,
+    ERR_PATH_FLAG, ERR_PATH_NUL, ERR_PATH_ROOT, ERR_PATH_TRAVERSAL, REVERT_ARGS, UNSTAGE_ARGS,
 };
 use aidp_core::tool_client::{ToolClient, ToolError};
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// Accepts only a repository-relative path that cannot be read as a flag or escape the repository.
 pub fn validate_rel_path(path: &str) -> Result<&str, &'static str> {
@@ -15,7 +15,10 @@ pub fn validate_rel_path(path: &str) -> Result<&str, &'static str> {
         Err(ERR_PATH_NUL)
     } else if path.starts_with('-') {
         Err(ERR_PATH_FLAG)
-    } else if path.contains("..") {
+    } else if Path::new(path)
+        .components()
+        .any(|part| part == Component::ParentDir)
+    {
         Err(ERR_PATH_TRAVERSAL)
     } else if Path::new(path).is_absolute()
         || path.starts_with('/')
@@ -23,6 +26,11 @@ pub fn validate_rel_path(path: &str) -> Result<&str, &'static str> {
         || path.as_bytes().get(1) == Some(&b':')
     {
         Err(ERR_PATH_ABSOLUTE)
+    } else if Path::new(path)
+        .components()
+        .all(|component| component == Component::CurDir)
+    {
+        Err(ERR_PATH_ROOT)
     } else {
         Ok(path)
     }

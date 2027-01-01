@@ -54,7 +54,15 @@ impl Bus {
         while g.buffer.len() > CAPACITY {
             g.buffer.pop_front();
         }
-        g.fan_out(&ev);
+        let dropped = g.fan_out(&ev);
+        drop(g);
+        if dropped > 0 {
+            tracing::warn!(
+                dropped,
+                event = ty,
+                "bus subscriber queue full, event dropped"
+            );
+        }
         ev
     }
 
@@ -91,7 +99,7 @@ impl Bus {
 impl Inner {
     /// Sends `event` to each subscriber without blocking; full queues drop and count it.
     /// Disconnected receivers are removed. Runs under the bus lock, so it must not emit.
-    fn fan_out(&mut self, event: &Value) {
+    fn fan_out(&mut self, event: &Value) -> u64 {
         let mut dropped = 0u64;
         self.subs
             .retain(|subscriber| match subscriber.try_send(event.clone()) {
@@ -103,6 +111,7 @@ impl Inner {
                 Err(TrySendError::Disconnected(_)) => false,
             });
         self.dropped_events += dropped;
+        dropped
     }
 }
 

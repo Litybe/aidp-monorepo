@@ -5,6 +5,7 @@ use crate::bridge_file::{read_json, unique_id, write_atomic};
 use crate::error::UnityError;
 use crate::git::{git, git_raw, git_succeeds};
 use crate::models::constants::bridge::{EMPTY_REQUEST_BODY, JSON_EXTENSION};
+use crate::models::constants::heartbeat::HEARTBEAT_STALE_SECONDS;
 use crate::models::constants::ready::{
     COMPILE_REQUESTS_DIR, COMPILE_RESULTS_DIR, GIT_CHECKOUT, GIT_PATH_SEPARATOR, GIT_REMOTE_PREFIX,
     GIT_REV_PARSE, NUL_SEPARATOR,
@@ -27,18 +28,10 @@ pub fn tracked_changes(
     project: &Path,
 ) -> Result<Vec<String>, UnityError> {
     let raw = git_raw(runner, project, &GIT_STATUS_ARGS)?;
-    let mut paths = Vec::new();
-    let mut entries = raw.split(NUL_SEPARATOR);
-    while let Some(entry) = entries.next() {
-        let Some(path) = entry.get(3..).filter(|path| !path.is_empty()) else {
-            continue;
-        };
-        paths.push(path.to_string());
-        if entry.starts_with(['R', 'C']) {
-            entries.next();
-        }
-    }
-    Ok(paths)
+    Ok(aidp_core::git::parse_porcelain_z(&raw)
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect())
 }
 
 /// Tracked paths whose content differs from `HEAD` once a carriage return at end of line is ignored.

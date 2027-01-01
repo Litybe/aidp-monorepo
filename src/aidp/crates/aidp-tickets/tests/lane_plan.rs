@@ -247,7 +247,7 @@ fn three_dev_tickets_launch_in_parallel_while_a_test_runs() {
     assert!(result
         .skipped
         .iter()
-        .any(|(key, reason)| key == "D-4" && *reason == SkipReason::NoSlot));
+        .any(|(key, reason)| key == "D-4" && matches!(reason, SkipReason::WorktreeCap(_))));
     assert_eq!(result.test_slots_used, 1);
 }
 

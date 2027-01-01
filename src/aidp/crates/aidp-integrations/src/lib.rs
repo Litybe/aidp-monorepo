@@ -36,17 +36,10 @@ pub use integration_error::IntegrationError;
 
 pub use aidp_core::program::{resolve_program, resolve_program_in};
 
-/// Marker substituted for every secret removed from emitted text.
-pub const REDACTED: &str = "<redacted>";
+use aidp_util::redaction::mask;
 
-/// Replace occurrences of a secret (e.g. a Mongo URI with credentials) with a
-/// placeholder before emitting text to stdout/stderr.
-pub(crate) fn redact(s: &str, secret: &str) -> String {
-    if secret.is_empty() {
-        return s.to_string();
-    }
-    s.replace(secret, REDACTED)
-}
+/// Marker substituted for every secret removed from emitted text.
+pub const REDACTED: &str = aidp_util::redaction::REDACTED;
 
 /// Keep only scheme, host and port of a URL; userinfo, path and query are
 /// replaced by the marker. An unparsable input becomes the marker alone.
@@ -64,10 +57,10 @@ pub fn redact_url(raw: &str) -> String {
 /// Remove `raw_url` and its userinfo password from free text such as an
 /// error message that embeds the request URL.
 pub fn redact_url_in(text: &str, raw_url: &str) -> String {
-    let mut out = redact(text, raw_url);
+    let mut out = mask(text, raw_url);
     if let Ok(parsed) = url::Url::parse(raw_url) {
         if let Some(password) = parsed.password() {
-            out = redact(&out, password);
+            out = mask(&out, password);
         }
     }
     out

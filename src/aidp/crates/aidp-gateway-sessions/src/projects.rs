@@ -120,15 +120,15 @@ impl Projects {
     }
 
     pub fn add(&self, path: &str) -> Project {
-        let norm = to_forward_slashes(path);
+        let norm = normalized_checkout(path).unwrap_or_default();
         let mut l = lock(&self.list);
-        if let Some(p) = l.iter().find(|p| to_forward_slashes(&p.path) == norm) {
+        if let Some(p) = l.iter().find(|p| p.path == norm) {
             return p.clone();
         }
         let p = Project {
             id: new_id(),
-            name: basename(path),
-            path: norm.trim_end_matches(SLASH).to_string(),
+            name: basename(&norm),
+            path: norm,
             runs_count: 0,
             test_checkout: None,
         };
@@ -142,16 +142,14 @@ impl Projects {
         let mut l = lock(&self.list);
         let mut n = 0;
         for p in incoming {
-            let norm = to_forward_slashes(&p.path);
-            if l.iter()
-                .any(|x| x.id == p.id || to_forward_slashes(&x.path) == norm)
-            {
+            let norm = normalized_checkout(&p.path).unwrap_or_default();
+            if l.iter().any(|x| x.id == p.id || x.path == norm) {
                 continue;
             }
             l.push(Project {
                 id: if p.id.is_empty() { new_id() } else { p.id },
                 name: p.name,
-                path: p.path,
+                path: norm,
                 runs_count: 0,
                 test_checkout: p.test_checkout.as_deref().and_then(normalized_checkout),
             });

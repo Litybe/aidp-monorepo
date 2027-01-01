@@ -117,7 +117,7 @@ fn a_stale_in_memory_copy_never_overwrites_a_later_write_of_the_same_or_another_
     })
     .unwrap();
 
-    store.set_loop_iteration("container", 2).unwrap();
+    store.set_loop_iteration("container", 2, &[]).unwrap();
     store.approve_gate("other").unwrap();
 
     let stored = cli_loads_the_run(&database);
@@ -298,7 +298,7 @@ fn approving_the_stale_gate_of_a_paused_run_resumes_it_in_one_update() {
 }
 
 #[test]
-fn a_refused_approval_leaves_the_gate_pending() {
+fn a_cancelled_run_drops_its_pending_gate_and_refuses_the_approval() {
     let root = aidp_testkit::bound_tempdir();
     let (store, _) = store(root.path());
     store.transition(RunMachineEvent::Started, None).unwrap();
@@ -306,7 +306,7 @@ fn a_refused_approval_leaves_the_gate_pending() {
     store.transition(RunMachineEvent::Cancelled, None).unwrap();
     assert!(store.approve_and_resume(PLAN).is_err());
     assert!(!store.is_gate_approved(PLAN));
-    assert_eq!(store.view().pending_gate.as_deref(), Some(PLAN));
+    assert_eq!(store.view().pending_gate, None);
 }
 
 #[test]
@@ -444,7 +444,7 @@ fn a_multi_stage_run_rewrites_only_what_changed() {
         store.begin(name).unwrap();
         store.settle(name, &accepted_reply(), None, 1).unwrap();
         store.reset(&[]).unwrap();
-        store.set_loop_iteration("loop", 1).unwrap();
+        store.set_loop_iteration("loop", 1, &[]).unwrap();
     }
     assert_eq!(
         database.io_counts().1 - transactions_before,
@@ -452,4 +452,50 @@ fn a_multi_stage_run_rewrites_only_what_changed() {
     );
     assert_eq!(row_writes(&database, RUN_ROW), 2 * MANY_STAGES as i64 + 1);
     assert_eq!(row_writes(&database, STAGE_ROW), 2 * MANY_STAGES as i64);
+}
+
+#[test]
+fn usage_merged_after_an_unknown_model_takes_the_known_one() {
+    let known = StageUsage {
+        model: Some("opus".to_string()),
+        pricing_version: Some("v1".to_string()),
+        ..StageUsage::default()
+    };
+    let merged = merge_usage(Some(StageUsage::default()), &known);
+    assert_eq!(merged.model.as_deref(), Some("opus"));
+    assert_eq!(merged.pricing_version.as_deref(), Some("v1"));
+}
+
+#[test]
+fn restarting_stages_asks_their_gates_again_and_counts_their_loops_from_zero() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, _) = store(root.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.approve_gate(PLAN).unwrap();
+    store.approve_gate(BUILD).unwrap();
+    store.set_loop_iteration(BUILD, 3, &[]).unwrap();
+    store
+        .transition(RunMachineEvent::Halted, Some("build: boom".into()))
+        .unwrap();
+
+    store.restart_and_resume(&[], &[BUILD.to_string()]).unwrap();
+
+    assert!(store.is_gate_approved(PLAN));
+    assert!(!store.is_gate_approved(BUILD));
+    assert_eq!(store.loop_iteration(BUILD), 0);
+}
+
+#[test]
+fn an_unpriced_session_leaves_the_cost_unknown() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, _) = store(root.path());
+    store.begin(BUILD).unwrap();
+
+    store.add_usage(BUILD, &StageUsage::default()).unwrap();
+    store.add_usage(BUILD, &StageUsage::default()).unwrap();
+
+    assert_eq!(store.row(BUILD).unwrap().cost_usd, None);
+    let summed =
+        super::super::dispatch::add_usage(Some(StageUsage::default()), Some(StageUsage::default()));
+    assert_eq!(summed.unwrap().cost_usd, None);
 }

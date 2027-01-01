@@ -90,7 +90,7 @@ fn is_hub(entry: &Value) -> bool {
 }
 
 /// `text` with every `${NAME}` and `${NAME:-default}` replaced; unknown names are collected.
-fn expand(
+pub(crate) fn expand(
     text: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
     missing: &mut Vec<String>,

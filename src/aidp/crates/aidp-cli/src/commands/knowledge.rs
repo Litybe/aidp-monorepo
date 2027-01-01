@@ -1,12 +1,11 @@
 use super::CommandOutput;
 use crate::args::{KnowledgeLoc, KnowledgeOp};
 use crate::ctx::Ctx;
-use aidp_core::knowledge;
+use aidp_core::knowledge::{self, LEGACY_KNOWLEDGE_DIR};
 use aidp_core::ExitStatus;
 use aidp_util::env::RUN_ENV;
 use std::path::PathBuf;
 
-const LEGACY_KNOWLEDGE_DIR: &str = ".aidp/knowledge";
 const DATE_FORMAT: &str = "%Y-%m-%d";
 const NO_VAULT_RESOLVED: &str = "no vault resolved; pass --vault <path> or set AIDP_VAULT";
 

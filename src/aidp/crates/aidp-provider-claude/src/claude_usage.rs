@@ -170,7 +170,7 @@ fn parse_agent_file(
 
         if idx == 0 {
             if let Some(msg) = &parsed.message {
-                if let Some(content) = &msg.content {
+                if let Some(content) = msg.content.as_ref().and_then(serde_json::Value::as_str) {
                     for l in content.lines() {
                         if let Some(v) = l.strip_prefix(RUN_MARKER) {
                             run_id = Some(v.trim().to_string());

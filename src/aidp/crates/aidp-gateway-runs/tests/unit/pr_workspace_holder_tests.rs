@@ -121,3 +121,22 @@ fn pr_number_of_skips_unparseable_values_and_follows_the_name_order() {
     assert_eq!(pr_number_of(&inputs_of(INPUT_PR, json!(true))), None);
     assert_eq!(pr_number_of(&BTreeMap::new()), None);
 }
+
+#[test]
+fn a_release_keeps_the_holder_another_run_wrote() {
+    let workspace = TempWorkspace::new("gw-holder-release");
+    let other = PrWorkspaceHolder {
+        run_id: Some("run-2".to_string()),
+        ..holder()
+    };
+    write(workspace.path(), REPO_SEGMENT, NUMBER, &other).unwrap();
+
+    release(workspace.path(), REPO_SEGMENT, NUMBER, &holder());
+    assert_eq!(
+        read(workspace.path(), REPO_SEGMENT, NUMBER),
+        Some(other.clone())
+    );
+
+    release(workspace.path(), REPO_SEGMENT, NUMBER, &other);
+    assert_eq!(read(workspace.path(), REPO_SEGMENT, NUMBER), None);
+}

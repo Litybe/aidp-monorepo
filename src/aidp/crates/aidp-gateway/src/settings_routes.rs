@@ -23,7 +23,6 @@ use crate::models::models_settings::ModelsSettings;
 use crate::models::setting_issue::SettingIssue;
 use crate::provider_config_file::read_text;
 use crate::settings_yaml::{apply_to_value, patch_leaves, replace_section, LeafEdit};
-use crate::sync::lock;
 use aidp_core::model_policy::{load_policy, ModelPolicy};
 use aidp_core::models::enums::ModelTier;
 use aidp_core::models::system_settings::SystemSettings;
@@ -37,10 +36,7 @@ use aidp_tickets::routing::{summary_regex_error, Rule};
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use tiny_http::Method;
-
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 type Outcome = Result<(Value, bool), SettingsFailure>;
 
@@ -50,6 +46,12 @@ fn failure(status: ApiStatus, message: impl ToString) -> SettingsFailure {
 
 fn issue(path: impl Into<String>, message: impl Into<String>) -> SettingIssue {
     SettingIssue::new(path, message)
+}
+
+/// The route names as a sentence lists them: "code, art, ... or audio".
+fn route_names() -> String {
+    let [first @ .., last] = BudgetRoute::ALL.map(BudgetRoute::as_str);
+    format!("{} or {last}", first.join(", "))
 }
 
 /// Answers `/api/settings/<section>`; `None` for any other route.
@@ -91,7 +93,7 @@ fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure
     ensure_vault(vault)?;
     match section {
         SettingsSection::Routing => {
-            ensure_readable(&todo_file(vault, ROUTING_FILE), "")?;
+            ensure_routing_readable(&todo_file(vault, ROUTING_FILE))?;
             Ok(routing_value(&config::load_routing(vault)))
         }
         SettingsSection::Budget => {
@@ -112,12 +114,34 @@ fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure
     }
 }
 
-fn ensure_readable(file: &Path, fallback: &str) -> Result<(), SettingsFailure> {
-    let text = read_text(file, fallback)?;
-    parse_document(file, &text).map(|_| ())
+/// The whole file must load as a [`Routing`]: the tolerant loader drops what it cannot read,
+/// so a later write would erase it.
+fn ensure_routing_readable(file: &Path) -> Result<(), SettingsFailure> {
+    let text = read_text(file, "")?;
+    let mut document = parse_document(file, &text)?;
+    if let Some(mapping) = document.as_mapping_mut() {
+        mapping.retain(|_, value| !value.is_null());
+    }
+    let refused = |detail: String| {
+        failure(
+            ApiStatus::Conflict,
+            format!("{ROUTING_FILE} cannot be edited: {detail}"),
+        )
+    };
+    let routing: Routing =
+        serde_yaml::from_value(document).map_err(|error| refused(error.to_string()))?;
+    let bad_regex = routing
+        .rules
+        .iter()
+        .filter_map(|rule| rule.r#match.summary_regex.as_deref())
+        .find_map(summary_regex_error);
+    match bad_regex {
+        Some(detail) => Err(refused(detail)),
+        None => Ok(()),
+    }
 }
 
-/// [`ensure_readable`], and the document must deserialize into a [`Config`].
+/// The document must deserialize into a [`Config`].
 fn ensure_config_readable(file: &Path) -> Result<(), SettingsFailure> {
     let text = read_text(file, config::default_yaml())?;
     let document = parse_document(file, &text)?;
@@ -249,7 +273,7 @@ fn write_budget(vault: &Path, body: &Value) -> Outcome {
         return Err(SettingsFailure::Issues(issues));
     }
     let file = todo_file(vault, CONFIG_FILE);
-    let _guard = lock(&WRITE_LOCK);
+    let _guard = config::lock_updates();
     let text = read_text(&file, config::default_yaml())?;
     let original = parse_document(&file, &text)?;
     let mut document = original.clone();
@@ -549,7 +573,7 @@ fn normalize_repo(name: &str, entry: &Value, issues: &mut Vec<SettingIssue>) -> 
                 Some(route) => {
                     result.insert(key.clone(), json!(route.as_str()));
                 }
-                None => issues.push(issue(path, "must be code, art, map, doc or audio")),
+                None => issues.push(issue(path, format!("must be {}", route_names()))),
             }
         } else if blank(child) {
             issues.push(issue(path, "must be a non-empty text"));
@@ -646,7 +670,8 @@ fn rewrite_sections(
 fn write_routing(vault: &Path, body: &Value) -> Outcome {
     let sections = normalize_routing(body).map_err(SettingsFailure::Issues)?;
     let file = todo_file(vault, ROUTING_FILE);
-    let _guard = lock(&WRITE_LOCK);
+    let _guard = config::lock_updates();
+    ensure_routing_readable(&file)?;
     let current = routing_value(&config::load_routing(vault));
     let mut changes = Vec::new();
     for (key, normalized) in sections {
@@ -695,7 +720,7 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
         let Some(known) = BudgetRoute::parse(route) else {
             issues.push(issue(
                 route_path,
-                "unknown route, expected code, art, map, doc or audio",
+                format!("unknown route, expected {}", route_names()),
             ));
             continue;
         };
@@ -734,7 +759,7 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
 fn write_models(vault: &Path, body: &Value) -> Outcome {
     let policy = normalize_models(body).map_err(SettingsFailure::Issues)?;
     let file = todo_file(vault, CONFIG_FILE);
-    let _guard = lock(&WRITE_LOCK);
+    let _guard = config::lock_updates();
     let changed = load_policy(&todo_file(vault, CONFIG_FILE)) != policy;
     if changed {
         let value = (!policy.is_empty())
@@ -1028,7 +1053,7 @@ fn normalize_system(
 
 fn write_system(vault: &Path, body: &Value) -> Outcome {
     let file = todo_file(vault, CONFIG_FILE);
-    let _guard = lock(&WRITE_LOCK);
+    let _guard = config::lock_updates();
     ensure_config_readable(&file)?;
     let before = config::load(vault).system();
     let before_json = to_json(&before)?;

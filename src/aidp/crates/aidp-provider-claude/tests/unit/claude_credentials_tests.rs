@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use aidp_agents::{AgentProvider, ProviderEntry};
+use aidp_api_types::models::constants::host_auth::HOST_AUTH_ENV;
 use aidp_core::models::process::ProcessSpec;
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner, SpawnedChild};
 use aidp_testkit::EnvGuard;
@@ -12,7 +13,6 @@ use super::{default_removals, is_reserved, overrides_endpoint, removals};
 use crate::claude_provider::ClaudeCodeProvider;
 use crate::models::constants::claude_credentials::{
     ALLOW_API_KEY_ENV, ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_BASE_URL_ENV,
-    HOST_AUTH_ENV,
 };
 
 const ALIAS_ID: &str = "free";
@@ -327,4 +327,43 @@ fn entry_secrets_are_masked_in_the_events() {
     let rendered = format!("{events:?}");
     assert!(rendered.contains("key <redacted>"), "{rendered}");
     assert!(!rendered.contains(SECRET), "{rendered}");
+}
+
+/// New: the credentials of the servers added next to the user's own are masked too.
+#[test]
+fn additional_mcp_credentials_are_masked_in_the_events() {
+    const SECRET: &str = "daemon-token-0123456789";
+    let line = format!(
+        r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"npx {SECRET}"}}]}}}}"#
+    );
+    let runner = ScriptedProcessRunner::new().with_spawn_stdout(format!("{line}\n").into_bytes());
+    let additional: aidp_agents::McpConfiguration = serde_json::from_value(serde_json::json!({
+        "servers": [{"name": "rag", "transport": "stdio", "command": "npx", "env": {"TOKEN": SECRET}}]
+    }))
+    .unwrap();
+    let mut handle = ClaudeCodeProvider::new(Arc::new(runner))
+        .start(aidp_agents::AgentSpec {
+            work_dir: ".".into(),
+            additional_mcp_configuration: Some(Arc::new(additional)),
+            ..aidp_agents::AgentSpec::default()
+        })
+        .unwrap();
+    let events: Vec<_> = handle.take_events().into_iter().collect();
+    let rendered = format!("{events:?}");
+    assert!(rendered.contains("npx <redacted>"), "{rendered}");
+}
+
+/// New: an alias with its own `CLAUDE_CONFIG_DIR` reads its transcripts there.
+#[test]
+fn an_alias_reads_the_transcripts_of_its_own_config_dir() {
+    let folder = aidp_testkit::bound_tempdir();
+    let transcripts = folder.path().join("projects").join("work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(transcripts.join("s-own.jsonl"), "").unwrap();
+    let provider = alias(ProviderEntry {
+        env: env(&[("CLAUDE_CONFIG_DIR", folder.path().to_str().unwrap())]),
+        ..ProviderEntry::default()
+    });
+    assert_eq!(provider.find_session("work", "s-own").unwrap(), "s-own");
+    assert!(provider.session_history("work", "s-own").is_ok());
 }

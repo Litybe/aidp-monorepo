@@ -521,7 +521,7 @@ fn three_dev_flows_run_in_parallel_while_a_test_runs() {
     assert_eq!(waiting.len(), 1);
     assert_eq!(
         skipped_reason(&report, waiting[0]).as_deref(),
-        Some("no-slot")
+        Some("worktree-cap")
     );
     let (dev, test) = rig.engine.lane_load();
     // The fixture dev flow parks on a human gate at once: parked flows hold no slot.

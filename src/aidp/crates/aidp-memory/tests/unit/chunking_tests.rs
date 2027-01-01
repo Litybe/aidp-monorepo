@@ -35,3 +35,10 @@ fn oversized_line_is_cut() {
     assert_eq!(pieces.len(), 3);
     assert!(pieces.iter().all(|p| p.line_start == 7));
 }
+
+#[test]
+fn the_overlap_gives_way_to_a_line_that_would_exceed_the_limit() {
+    let pieces = pack_lines(&[(1, "aaaa"), (2, "bbbb"), (3, "cccccccc")], 10, 5);
+    let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+    assert_eq!(texts, ["aaaa\nbbbb", "cccccccc"]);
+}

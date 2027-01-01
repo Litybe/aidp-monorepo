@@ -325,7 +325,10 @@ impl<'a> MemoryManager<'a> {
         kind: Option<MemoryKind>,
         dry_run: bool,
     ) -> Result<Vec<Memory>> {
-        let cutoff = format_time((self.clock)() - Duration::days(days));
+        let cutoff = Duration::try_days(days)
+            .and_then(|span| (self.clock)().checked_sub_signed(span))
+            .ok_or_else(|| MemoryError::Invalid(format!("days out of range: {days}")))?;
+        let cutoff = format_time(cutoff);
         let now = self.now();
         let select = |connection: &Connection| -> Result<Vec<Memory>> {
             let mut statement = connection.prepare(&format!(
@@ -365,12 +368,11 @@ pub(crate) fn format_id(number: i64) -> String {
 
 pub(crate) fn parse_id(raw: &str) -> Result<i64> {
     let trimmed = raw.trim();
-    let digits = if trimmed.len() >= MEMORY_ID_PREFIX.len()
-        && trimmed[..MEMORY_ID_PREFIX.len()].eq_ignore_ascii_case(MEMORY_ID_PREFIX)
-    {
-        &trimmed[MEMORY_ID_PREFIX.len()..]
-    } else {
-        trimmed
+    let digits = match trimmed.get(..MEMORY_ID_PREFIX.len()) {
+        Some(prefix) if prefix.eq_ignore_ascii_case(MEMORY_ID_PREFIX) => {
+            &trimmed[MEMORY_ID_PREFIX.len()..]
+        }
+        _ => trimmed,
     };
     digits.parse::<i64>().map_err(|_| {
         MemoryError::Invalid(format!("invalid memory id `{raw}`; expected M-<number>"))

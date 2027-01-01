@@ -74,12 +74,17 @@ pub fn state_family(labels: &[String], cfg: &GithubConfig) -> Vec<String> {
         .collect()
 }
 
-/// The first state label among `labels`.
+/// The state label that decides among `labels`: skip, then a hand-over, else the closest to a start.
 pub fn current(labels: &[String], cfg: &GithubConfig) -> Option<String> {
-    labels
-        .iter()
-        .find(|label| is_state_label(label, cfg))
-        .cloned()
+    state_family(labels, cfg)
+        .into_iter()
+        .min_by_key(|label| match intent(Some(label), cfg) {
+            LabelIntent::Skip => 0,
+            LabelIntent::Held(_) => 1,
+            LabelIntent::ToTest => 2,
+            LabelIntent::Ready => 3,
+            LabelIntent::Triage | LabelIntent::Unlabelled => 4,
+        })
 }
 
 fn status_label(cfg: &GithubConfig, key: &str) -> Option<String> {
@@ -89,7 +94,7 @@ fn status_label(cfg: &GithubConfig, key: &str) -> Option<String> {
         .filter(|label| !label.is_empty())
 }
 
-fn blocked_key(reason: &str) -> String {
+pub(crate) fn blocked_key(reason: &str) -> String {
     format!(
         "{}{STATUS_REASON_SEPARATOR}{reason}",
         Status::Blocked.as_str()

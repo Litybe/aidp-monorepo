@@ -399,6 +399,7 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
     let mut dedup_index: BTreeMap<(String, i64, String), usize> = BTreeMap::new();
     // check id -> every (axis, check) that reported on it, in input order.
     let mut checks_by_id: BTreeMap<String, Vec<(String, Check)>> = BTreeMap::new();
+    let mut merged_ids: BTreeMap<String, String> = BTreeMap::new();
     let mut run_id: Option<String> = None;
     let mut iter: Option<u32> = None;
     let mut degraded_axes: Vec<String> = Vec::new();
@@ -469,6 +470,9 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
             let out_id = format!("F-{axis}-{}", strip_f_prefix(&finding.id));
             let mut remapped = finding;
             remapped.id = out_id.clone();
+            for related in &mut remapped.related_ids {
+                *related = format!("F-{axis}-{}", strip_f_prefix(related));
+            }
 
             let key = match (&remapped.file, remapped.line) {
                 (Some(file), Some(line)) => {
@@ -489,8 +493,10 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
                         out_id, existing.id, key.0, key.1, existing.title,
                         remapped.severity.as_str(), existing.severity.as_str(),
                     ));
+                    merged_ids.insert(existing.id.clone(), out_id.clone());
                     findings_out[idx] = remapped;
                 } else {
+                    merged_ids.insert(out_id.clone(), existing.id.clone());
                     merge_log.push(format!(
                         "dedup: `{}` dropped as a duplicate of `{}` at {}:{} (\"{}\") — severity {} <= {}",
                         out_id, existing.id, key.0, key.1, existing.title,
@@ -519,7 +525,14 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
         }
     }
 
-    let merged_checks = merge_checks(checks_by_id);
+    let mut merged_checks = merge_checks(checks_by_id);
+    for check in &mut merged_checks {
+        follow_merged(&mut check.finding_ids, &merged_ids);
+    }
+    for finding in &mut findings_out {
+        follow_merged(&mut finding.related_ids, &merged_ids);
+        finding.related_ids.retain(|id| *id != finding.id);
+    }
     let counts = recompute_counts(&findings_out);
     let has_blocking_findings = counts.blocking > 0;
 
@@ -541,6 +554,22 @@ pub fn merge_with(inputs: &[MergeInput], clock: &dyn Clock) -> anyhow::Result<Me
         merge_log,
         degraded_axes,
     })
+}
+
+/// Points each id at the finding that survived the dedup, without repeats. The walk is bounded:
+/// an axis file repeating an id could otherwise loop.
+fn follow_merged(ids: &mut Vec<String>, merged_ids: &BTreeMap<String, String>) {
+    let mut followed: Vec<String> = Vec::new();
+    for id in ids.drain(..) {
+        let mut kept = &id;
+        for _ in 0..merged_ids.len() {
+            kept = merged_ids.get(kept).unwrap_or(kept);
+        }
+        if !followed.contains(kept) {
+            followed.push(kept.clone());
+        }
+    }
+    *ids = followed;
 }
 
 /// F-9: a pure alias for [`tally`] — kept as its own function because it has
@@ -873,6 +902,61 @@ mod tests {
             "the fold must be logged, never silent: {:?}",
             outcome.merge_log
         );
+    }
+
+    #[test]
+    fn references_follow_the_dedup_and_the_axis_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let axis = |label: &str| {
+            let shared = Finding {
+                file: Some("a.rs".to_string()),
+                line: Some(1),
+                ..finding_of("F-1", Severity::Minor)
+            };
+            let other = Finding {
+                related_ids: vec!["F-1".to_string()],
+                title: format!("only {label}"),
+                ..finding_of("F-2", Severity::Minor)
+            };
+            let entry = Findings {
+                schema_version: 1,
+                run_id: "r".to_string(),
+                iter: 0,
+                generated_at: "2026-01-01T00:00:00Z".to_string(),
+                severity_counts: tally(&[shared.clone(), other.clone()]),
+                has_blocking_findings: false,
+                findings: vec![shared, other],
+                checks: vec![Check {
+                    id: format!("C-{label}"),
+                    name: "n".to_string(),
+                    status: CheckStatus::Fail,
+                    harness_gap: None,
+                    evidence: Some("e".to_string()),
+                    finding_ids: vec!["F-1".to_string()],
+                }],
+                scores: BTreeMap::new(),
+            };
+            let path = dir.path().join(format!("{label}.json"));
+            std::fs::write(&path, serde_json::to_string(&entry).unwrap()).unwrap();
+            MergeInput {
+                label: label.to_string(),
+                path,
+            }
+        };
+        let merged = merge(&[axis("one"), axis("two")]).unwrap().findings;
+        let cited: Vec<_> = merged
+            .checks
+            .iter()
+            .map(|c| c.finding_ids.clone())
+            .collect();
+        assert_eq!(cited, vec![vec!["F-one-1".to_string()]; 2]);
+        let related: Vec<_> = merged
+            .findings
+            .iter()
+            .filter(|f| !f.related_ids.is_empty())
+            .map(|f| f.related_ids.clone())
+            .collect();
+        assert_eq!(related, vec![vec!["F-one-1".to_string()]; 2]);
     }
 
     #[test]

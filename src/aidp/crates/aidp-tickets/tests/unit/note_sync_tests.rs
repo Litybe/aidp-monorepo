@@ -248,7 +248,7 @@ fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::
         .pragma_update(None, "user_version", LEGACY_SCHEMA_VERSION)
         .unwrap();
     let transaction = connection.transaction().unwrap();
-    for (path, archived) in legacy_notes(&vault.join("TODO")) {
+    for (path, archived) in legacy_notes(&vault.join("TODO")).0 {
         let (ticket, body, extra, text) = read_note(&path).unwrap();
         transaction
             .execute(

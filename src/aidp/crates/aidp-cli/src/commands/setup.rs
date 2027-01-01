@@ -4,6 +4,7 @@ use crate::ctx::{agents_dir, provider_layout, Ctx};
 use crate::models::envelopes::{MergeHooksDone, MergeHooksDryRun, SetupAgentsDone};
 use aidp_core::hooks::{merge_hooks, HookSettings};
 use aidp_core::models::enums::AgentRole;
+use aidp_core::user_settings;
 use std::path::{Path, PathBuf};
 
 const WINDOWS_COMMAND_KEY: &str = "_windows_command";
@@ -11,7 +12,6 @@ const COMMAND_KEY: &str = "command";
 const HOOK_TYPE_KEY: &str = "type";
 const HOOK_TYPE_COMMAND: &str = "command";
 const COMMENT_KEY_PREFIX: char = '_';
-const BACKUP_EXTENSION: &str = "bak";
 const RESTRICTED_ROLES: [AgentRole; 3] =
     [AgentRole::Analyzer, AgentRole::Planner, AgentRole::Reviewer];
 
@@ -45,21 +45,12 @@ fn load_target(target: &Path) -> anyhow::Result<HookSettings> {
     if !target.exists() {
         return Ok(HookSettings::default());
     }
-    let text = std::fs::read_to_string(target)
+    let text = user_settings::read_text(target)
         .map_err(|e| anyhow::anyhow!("read target {}: {e}", target.display()))?;
     if text.trim().is_empty() {
         return Ok(HookSettings::default());
     }
     serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("parse target JSON: {e}"))
-}
-
-fn backup_path(target: &Path) -> PathBuf {
-    target.with_extension(
-        target
-            .extension()
-            .map(|e| format!("{}.{BACKUP_EXTENSION}", e.to_string_lossy()))
-            .unwrap_or_else(|| BACKUP_EXTENSION.to_string()),
-    )
 }
 
 fn merge_settings_hooks(
@@ -82,13 +73,7 @@ fn merge_settings_hooks(
         return Ok(CommandOutput::text(serde_json::to_string_pretty(&report)?));
     }
 
-    if target.exists() {
-        let _ = std::fs::copy(target, backup_path(target));
-    }
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).ok();
-    }
-    std::fs::write(target, serde_json::to_string_pretty(&merged)?)
+    user_settings::replace(target, &serde_json::to_string_pretty(&merged)?)
         .map_err(|e| anyhow::anyhow!("write target {}: {e}", target.display()))?;
     let done = serde_json::to_value(MergeHooksDone {
         hooks_added: added,

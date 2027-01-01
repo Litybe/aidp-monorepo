@@ -20,6 +20,7 @@ use crate::models::constants::http_status::{
     STATUS_OK, STATUS_TOO_LARGE, STATUS_UNAUTHORIZED, STATUS_UNAVAILABLE, STATUS_UNSUPPORTED,
 };
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
+use crate::models::constants::uploads::MAX_UPLOAD_BODY_BYTES;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::enums::{ApiStatus, SessionStatus};
 use crate::models::pr_detail_context::PrDetailContext;
@@ -141,6 +142,7 @@ pub struct App {
     pub pr_comment_state: crate::pr_comment_state::PrCommentState,
     pub pr_drafts: crate::pr_drafts::PrDrafts,
     pub pr_viewed: crate::pr_viewed::PrViewed,
+    pub pr_fix_trackings: Arc<crate::pr_fix_tracking::PrFixTrackings>,
     pub github_rate_limit: crate::github_rate_limit::RateLimitCache,
     pub dispatcher: Arc<crate::dispatcher::Dispatcher>,
     pub started_at: String,
@@ -448,6 +450,20 @@ const SSE_TOKEN_TTL: Duration = Duration::from_secs(30);
 /// Override with `AIDP_MAX_BODY_BYTES`, see [`parse_max_body_bytes`].
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
+/// The body limit of one route: file-carrying routes fit the largest upload, unless lowered.
+pub fn route_body_limit(method: &Method, segments: &[&str], configured: usize) -> usize {
+    let carries_files = *method == Method::Post
+        && matches!(
+            segments,
+            ["sessions"] | ["sessions", _, "resume" | "files" | "reply"]
+        );
+    if carries_files && configured >= MAX_BODY_BYTES {
+        configured.max(MAX_UPLOAD_BODY_BYTES)
+    } else {
+        configured
+    }
+}
+
 fn parse_positive_byte_count(raw: &str) -> Option<usize> {
     raw.trim().parse::<usize>().ok().filter(|&n| n > 0)
 }
@@ -640,6 +656,7 @@ fn pr_detail_call_in<T>(
     };
     let runner = aidp_core::host_runner::current();
     let runner = &*runner;
+    let bot_authors = aidp_integrations::squad::load_config().bot_authors;
     let ctx = PrDetailContext {
         cache: &app.pr_status,
         bus: &app.bus,
@@ -648,6 +665,7 @@ fn pr_detail_call_in<T>(
         viewed: &app.pr_viewed,
         runner,
         workspace_root,
+        bot_authors: &bot_authors,
     };
     pr_reply(handler(&ctx, input))
 }
@@ -918,6 +936,9 @@ fn serve_locked(
     let pr_comment_state = crate::pr_comment_state::PrCommentState::new(&config.state_dir);
     let pr_drafts = crate::pr_drafts::PrDrafts::new(&config.state_dir);
     let pr_viewed = crate::pr_viewed::PrViewed::new(&config.state_dir);
+    let pr_fix_trackings = Arc::new(crate::pr_fix_tracking::PrFixTrackings::new(
+        &config.state_dir,
+    ));
     let doctor = flows
         .as_ref()
         .map(|engine| build_doctor(&config, engine, &native_runs, &projects));
@@ -951,6 +972,7 @@ fn serve_locked(
         pr_comment_state,
         pr_drafts,
         pr_viewed,
+        pr_fix_trackings,
         github_rate_limit: crate::github_rate_limit::RateLimitCache::new(
             Box::new(aidp_core::clock::SystemClock),
             Box::new(crate::github_rate_limit::GhRateLimitReader),
@@ -986,6 +1008,8 @@ fn serve_locked(
     });
     if !app.read_only {
         crate::model_update::recover_interrupted(&app.state_dir);
+        let resuming = app.clone();
+        std::thread::spawn(move || crate::pr_fix::resume_stored_fixes(&resuming));
     }
     spawn_cache_invalidator(&app);
     let server =
@@ -1782,7 +1806,8 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
             }
         }
         Gate::Allow => {
-            let body = read_body(&mut req, &method, app.max_body_bytes);
+            let limit = route_body_limit(&method, &segs_for_gate, app.max_body_bytes);
+            let body = read_body(&mut req, &method, limit);
             drain_body(&mut req);
             match body {
                 Err(r) => r,
@@ -1962,6 +1987,7 @@ fn record_access(reply: &Reply, started: Instant, method: &Method, path: &str) {
     if duration_ms >= crate::models::constants::slow_request::SLOW_REQUEST_THRESHOLD_MS
         && !matches!(reply, Reply::Stream(_))
     {
+        let path = loggable_path(path);
         tracing::warn!(%method, path, status, elapsed_ms = duration_ms, "slow request");
     }
 }
@@ -2231,6 +2257,15 @@ fn ensure_error(error: crate::worktrees::EnsureError) -> ApiError {
     }
 }
 
+/// The local files a ticket worktree receives.
+fn worktree_copy(app: &App) -> Result<Vec<String>, ApiError> {
+    let provider = app.sessions.default_provider().map_err(|error| ApiError {
+        status: ApiStatus::Config,
+        message: error.to_string(),
+    })?;
+    Ok(crate::worktrees::default_copy(provider.as_ref()))
+}
+
 /// `POST /api/worktrees/ensure`: creates or reuses the ticket worktree.
 /// Past the project's `caps.worktrees` the reply asks the step to wait instead.
 fn ensure_worktree(
@@ -2258,11 +2293,7 @@ fn ensure_worktree(
             });
         }
     }
-    let provider = app.sessions.default_provider().map_err(|error| ApiError {
-        status: ApiStatus::Config,
-        message: error.to_string(),
-    })?;
-    let copy = crate::worktrees::default_copy(provider.as_ref());
+    let copy = worktree_copy(app)?;
     let base = crate::worktrees::ticket_base(store, key);
     let ensured = crate::worktrees::ensure_based(
         &*aidp_core::host_runner::current(),

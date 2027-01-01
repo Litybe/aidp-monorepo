@@ -20,7 +20,7 @@ use aidp_provider_stdio::launch::{first_persona, process_spec, prompt, with_deni
 use aidp_provider_stdio::models::constants::child_process::{
     EXIT_GRACE, INPUT_CLOSED_MESSAGE, INTERRUPTED_RESULT, NO_STDOUT_MESSAGE, PUMP_POLL,
 };
-use aidp_provider_stdio::streams::{collect_stderr_lines, read_lines};
+use aidp_provider_stdio::streams::{collect_stderr_lines, join_within, read_lines};
 use aidp_provider_stdio::ExitSignal;
 use serde::Serialize;
 use serde_json::Value;
@@ -46,7 +46,7 @@ use crate::models::constants::hermes_messages::{
     ACP_MODEL_MISMATCH_TAIL, ACP_MODEL_REPLACED_HEAD, ACP_MODEL_REPLACED_MIDDLE,
     ACP_NO_SESSION_MESSAGE, ACP_REQUEST_FAILED_PREFIX, ACP_UNKNOWN_QUESTION_MESSAGE,
     EXIT_MESSAGE_PREFIX, IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE, NO_EXIT_CODE_MESSAGE,
-    STARTUP_SILENCE_MESSAGE, STDERR_LOG_MESSAGE, TURN_RUNNING_MESSAGE,
+    STARTUP_SILENCE_MESSAGE, STDERR_LOG_MESSAGE, TURN_RUNNING_MESSAGE, UNLISTED_CHOICE_MESSAGE,
 };
 use crate::models::constants::hermes_stream::{ERROR_SUBTYPE, INTERRUPTED_SUBTYPE};
 use crate::models::enums::{AcpAgentRequest, AcpPromptBlock};
@@ -212,6 +212,7 @@ impl HermesProvider {
             }),
             prices: self.entry.prices.clone(),
             billed: Mutex::default(),
+            loaded_cost: Mutex::default(),
             startup_timeout: self.startup_timeout,
             inactivity_timeout: self.inactivity_timeout,
         });
@@ -231,34 +232,51 @@ impl HermesProvider {
 }
 
 impl HermesAcpSession {
-    /// Gives a turn the usage and cost this turn added to the session tree in the Hermes state database.
+    /// Gives a turn the tokens it added to the session tree and what the tree cost since this process started.
     fn price_turn(&self, event: &mut AgentEvent, session_id: Option<&str>) {
-        let (
-            AgentEvent::TurnEnded {
-                cost_usd, usage, ..
-            },
-            Some(session_id),
-            Some(database),
-        ) = (event, session_id, self.state_db.as_deref())
+        let AgentEvent::TurnEnded {
+            cost_usd, usage, ..
+        } = event
         else {
             return;
         };
-        match crate::hermes_cost::session_tree_cost(database, session_id, &self.prices) {
-            Ok(Some((total, total_cost))) => {
-                let mut billed = lock(&self.billed);
-                let (before, before_cost) = *billed;
-                *billed = (total, total_cost);
-                *usage = Some(TokenUsage {
-                    input: total.input.saturating_sub(before.input),
-                    output: total.output.saturating_sub(before.output),
-                    cache_creation: total.cache_creation.saturating_sub(before.cache_creation),
-                    cache_read: total.cache_read.saturating_sub(before.cache_read),
-                });
-                *cost_usd = Some((total_cost - before_cost).max(0.0));
-            }
-            Ok(None) => {}
-            Err(error) => tracing::warn!(%error, "{COST_READ_FAILED_MESSAGE}"),
+        let Some((total, total_cost)) = self.tree_cost(session_id) else {
+            return;
+        };
+        let mut billed = lock(&self.billed);
+        let before = std::mem::replace(&mut *billed, total);
+        *usage = Some(TokenUsage {
+            input: total.input.saturating_sub(before.input),
+            output: total.output.saturating_sub(before.output),
+            cache_creation: total.cache_creation.saturating_sub(before.cache_creation),
+            cache_read: total.cache_read.saturating_sub(before.cache_read),
+        });
+        *cost_usd = Some((total_cost - *lock(&self.loaded_cost)).max(0.0));
+    }
+
+    fn tree_cost(&self, session_id: Option<&str>) -> Option<(TokenUsage, f64)> {
+        let (session_id, database) = (session_id?, self.state_db.as_deref()?);
+        crate::hermes_cost::session_tree_cost(database, session_id, &self.prices).unwrap_or_else(
+            |error| {
+                tracing::warn!(%error, "{COST_READ_FAILED_MESSAGE}");
+                None
+            },
+        )
+    }
+
+    /// A resumed session starts from what its tree already spent, which earlier processes reported.
+    fn skip_loaded_history(&self) {
+        if let Some((total, total_cost)) = self.tree_cost(Some(&self.session_id())) {
+            *lock(&self.billed) = total;
+            *lock(&self.loaded_cost) = total_cost;
         }
+    }
+
+    /// The end of a turn Hermes never answered, priced with what it spent until then.
+    fn cut_turn(&self, is_error: bool, subtype: &str, result: String) -> AgentEvent {
+        let mut event = turn_ended(is_error, subtype, result, None);
+        self.price_turn(&mut event, Some(&self.session_id()));
+        event
     }
 
     fn forward(&self, event: AgentEvent) {
@@ -477,7 +495,7 @@ impl HermesAcpSession {
     fn fail_handshake(&self, error: &AgentError) {
         {
             let mut state = lock(&self.state);
-            if state.cancelled {
+            if state.cancelled || state.failed || state.ended {
                 drop(state);
                 self.kill_child();
                 return;
@@ -489,12 +507,16 @@ impl HermesAcpSession {
             AgentError::Spawn(message) | AgentError::Config(message) => message.clone(),
             other => other.to_string(),
         };
+        self.report_start_failure(message);
+        self.kill_child();
+    }
+
+    fn report_start_failure(&self, message: String) {
         let message = redact_text(&self.secrets, &message);
         self.forward(AgentEvent::Log {
             line: message.clone(),
         });
         self.forward(turn_ended(true, ERROR_SUBTYPE, message, None));
-        self.kill_child();
     }
 
     fn open(&self, fixed_args: &[String]) -> Result<(), AgentError> {
@@ -554,6 +576,14 @@ impl HermesAcpSession {
             if state.translator.session_id().is_none() {
                 return Err(AgentError::Spawn(ACP_NO_SESSION_MESSAGE.to_string()));
             }
+        }
+        if self
+            .spec
+            .resume_session_id
+            .as_deref()
+            .is_some_and(|id| !id.is_empty())
+        {
+            self.skip_loaded_history();
         }
         let mut effort = self.spec.effort.clone().filter(|effort| !effort.is_empty());
         if let Some(requested) = self
@@ -684,7 +714,8 @@ impl HermesAcpSession {
             for event in events {
                 self.forward(event);
             }
-            if let Some(event) = Self::take_drift(&mut state) {
+            if let Some(mut event) = Self::take_drift(&mut state) {
+                self.price_turn(&mut event, session_id.as_deref());
                 self.forward(event);
                 drifted = true;
             }
@@ -727,27 +758,26 @@ impl HermesAcpSession {
         state.failed = true;
         state.translator.abandon_prompt();
         drop(state);
-        self.forward(turn_ended(
-            true,
-            ERROR_SUBTYPE,
-            INACTIVITY_MESSAGE.to_string(),
-            None,
-        ));
+        self.forward(self.cut_turn(true, ERROR_SUBTYPE, INACTIVITY_MESSAGE.to_string()));
         self.kill_child();
     }
 
     /// The exit code of the process: waited for a short grace, then the tree is killed.
     fn reap(&self) -> Option<i32> {
-        let deadline = Instant::now() + CLOSE_GRACE;
+        let mut deadline = Instant::now() + CLOSE_GRACE;
+        let mut killed = false;
         loop {
             let polled = lock(&self.child).as_mut().map(|child| child.try_wait());
             match polled {
                 Some(Ok(Some(code))) => return Some(code),
                 Some(Ok(None)) if Instant::now() < deadline => thread::sleep(CHILD_POLL),
-                Some(Ok(None)) => {
+                Some(Ok(None)) if !killed => {
                     lock(&self.state).grace_killed = true;
                     self.kill_child();
+                    killed = true;
+                    deadline = Instant::now() + CLOSE_GRACE;
                 }
+                Some(Ok(None)) => return None,
                 Some(Err(_)) | None => return None,
             }
         }
@@ -759,25 +789,23 @@ impl HermesAcpSession {
             lock(&self.state).failed = true;
         }
         let mut code = self.reap();
-        let tail = stderr
-            .and_then(|collector| collector.join().ok())
-            .unwrap_or_default();
-        let mut events = Vec::new();
+        let tail = join_within(stderr, EXIT_GRACE);
+        let mut cut = None;
+        let mut unstarted = None;
         let reason = {
             let mut state = lock(&self.state);
             if state.translator.prompt_in_flight() {
                 state.translator.abandon_prompt();
-                events.push(if state.cancelled {
-                    turn_ended(
-                        false,
-                        INTERRUPTED_SUBTYPE,
-                        INTERRUPTED_RESULT.to_string(),
-                        None,
-                    )
+                cut = Some(if state.cancelled {
+                    (false, INTERRUPTED_SUBTYPE, INTERRUPTED_RESULT.to_string())
                 } else {
                     state.failed = true;
-                    turn_ended(true, ERROR_SUBTYPE, exit_message(code, &tail), None)
+                    (true, ERROR_SUBTYPE, exit_message(code, &tail))
                 });
+            } else if !state.ready && !state.cancelled && !state.failed {
+                state.failed = true;
+                state.queued = None;
+                unstarted = Some(exit_message(code, &tail));
             }
             if state.cancelled {
                 ExitReason::Cancelled
@@ -791,8 +819,11 @@ impl HermesAcpSession {
         if reason == ExitReason::Completed && grace_killed {
             code = Some(0);
         }
-        for event in events {
-            self.forward(event);
+        if let Some((is_error, subtype, result)) = cut {
+            self.forward(self.cut_turn(is_error, subtype, result));
+        }
+        if let Some(message) = unstarted {
+            self.report_start_failure(message);
         }
         *lock(&self.exit.reason) = Some(reason);
         lock(&self.state).ended = true;
@@ -975,7 +1006,16 @@ impl AgentControl for HermesAcpControl {
             let mut state = lock(&session.state);
             state.translator.clear_clarify_batch();
             if !state.ready {
-                state.queued = None;
+                if state.queued.take().is_some() {
+                    state.prompted = false;
+                    drop(state);
+                    session.forward(turn_ended(
+                        false,
+                        INTERRUPTED_SUBTYPE,
+                        INTERRUPTED_RESULT.to_string(),
+                        None,
+                    ));
+                }
                 return Ok(());
             }
             if !state.translator.prompt_in_flight() {
@@ -1000,7 +1040,13 @@ impl AgentControl for HermesAcpControl {
 
     fn answer_question(&self, id: &str, answers: &[AgentAnswer]) -> Result<(), AgentError> {
         let session = &self.session;
-        let reply = lock(&session.state).translator.clarify_reply(id, answers);
+        let reply = {
+            let mut state = lock(&session.state);
+            if state.translator.refuses_answer(id, answers) {
+                return Err(AgentError::Config(UNLISTED_CHOICE_MESSAGE.to_string()));
+            }
+            state.translator.clarify_reply(id, answers)
+        };
         match reply {
             Some(reply) => session.write_frame(&reply),
             None => Err(AgentError::NotFound(

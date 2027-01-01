@@ -204,19 +204,6 @@ fn switch_keeps_the_failure_outside_a_unity_project() {
 }
 
 #[test]
-fn status_parser_drops_the_origin_of_a_rename() {
-    let parsed = parse_status("R  new.txt\0old.txt\0?? x.meta\0 M y.cs\0");
-    assert_eq!(
-        parsed,
-        [
-            ("R ".to_string(), "new.txt".to_string()),
-            ("??".to_string(), "x.meta".to_string()),
-            (" M".to_string(), "y.cs".to_string()),
-        ]
-    );
-}
-
-#[test]
 fn overwritten_metas_are_read_from_git_stderr() {
     let stderr = "error: The following untracked working tree files would be overwritten by checkout:\n\tAssets/a.png.meta\n\tAssets/b.cs\nPlease move or remove them before you switch branches.\nAborting\n";
     assert_eq!(overwritten_metas(stderr), ["Assets/a.png.meta"]);
@@ -516,5 +503,41 @@ fn checkout_outside_a_test_checkout_blocks_instead_of_testing_stale_code() {
     assert!(matches!(
         output.payload,
         Payload::Text(ref text) if text.contains("\"blocked_reason\":\"stale-branch\"")
+    ));
+}
+
+/// Git whose `merge` always fails, as git does when a local change is in the way.
+struct RefusedMerge(SharedGit);
+
+impl ProcessRunner for RefusedMerge {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        let mut spec = spec.clone();
+        if spec.args.iter().any(|arg| arg == "merge") {
+            spec.args.push("--abort".to_string());
+        }
+        self.0.output(&spec)
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        self.0.spawn(spec)
+    }
+}
+
+#[test]
+fn a_local_change_that_stops_the_fast_forward_is_reported_as_a_dirty_checkout() {
+    let origin = repo(true);
+    origin.git(&["switch", "-c", "feat/GH-9"]);
+    let mut clone = clone_of(&origin);
+    write(&origin.dir, "Assets/a.txt", "pushed fix");
+    origin.git(&["add", "."]);
+    origin.git(&["commit", "-m", "fix"]);
+    write(&clone.dir, "Assets/a.txt", "uncommitted");
+    clone.ctx.runner = Arc::new(RefusedMerge(clone.git.clone()));
+
+    let output = checkout_in(&clone.ctx, "GH-9", false).unwrap();
+
+    assert!(matches!(
+        output.payload,
+        Payload::Text(ref text) if text.contains("\"blocked_reason\":\"dirty-checkout\"")
     ));
 }

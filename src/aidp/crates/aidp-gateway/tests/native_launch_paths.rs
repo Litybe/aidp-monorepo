@@ -28,6 +28,7 @@ use aidp_gateway::models::{LocalLock, PipelineLaunch, ProjectRef};
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
+use aidp_gateway::shutdown::Shutdown;
 use aidp_gateway::worktrees::worktree_path;
 use aidp_provider_claude::claude_provider::CLAUDE_PROVIDER_ID;
 use aidp_testkit::{EnvGuard, FakeGit, HeldAgentRunner, TempWorkspace};
@@ -132,6 +133,11 @@ fn write_providers_config(home: &Path, config: &ProvidersConfig) {
 
 /// The in-process daemon: sessions, native manager and launcher over a fake provider.
 fn build_stack(tag: &str) -> Stack {
+    build_stack_behaving(tag, Behaviour::ok())
+}
+
+/// [`build_stack`] whose sessions all play `behaviour`.
+fn build_stack_behaving(tag: &str, behaviour: Behaviour) -> Stack {
     let root = TempWorkspace::new(tag);
     let vault = root.child("vault");
     let home = root.child("home");
@@ -174,7 +180,8 @@ fn build_stack(tag: &str) -> Stack {
     let projects = Arc::new(Projects::load(&state_dir));
     let project = projects.add(workspace.to_str().unwrap());
     let bus = Arc::new(Bus::new());
-    let provider = McpRecordingProvider::new(ScriptedProvider::new(None, |_| Behaviour::ok()));
+    let provider =
+        McpRecordingProvider::new(ScriptedProvider::new(None, move |_| behaviour.clone()));
     let runner: Arc<dyn ProcessRunner> = Arc::new(HeldAgentRunner::new(FakeGit::clone(&git)));
     let config = ProvidersConfig {
         default: Some(PROVIDER_ID.to_string()),
@@ -393,6 +400,44 @@ fn ticket_start_creates_a_native_run_and_follows_the_pull_request_to_done() {
 }
 
 #[test]
+fn a_live_native_run_of_the_dispatcher_holds_a_slot() {
+    let stack = build_stack_behaving("launch-paths-slots", Behaviour::hang());
+    seed_ticket(&stack.vault, &stack.project_name);
+    let dispatcher = stack.dispatcher();
+    dispatcher.tick_local("test");
+    let run_id = stored_ticket(&stack.vault)
+        .autopilot
+        .run_id
+        .expect("the run id is recorded");
+
+    dispatcher.tick_local("again");
+
+    let state = dispatcher.state_json();
+    assert_eq!(state["slots"]["used"], json!(1), "{state}");
+    assert_eq!(state["running"][0]["sessionId"], json!(run_id));
+    assert_eq!(state["running"][0]["project"], json!(stack.project_name));
+    stack.launcher.native().cancel(&run_id).unwrap();
+}
+
+#[test]
+fn a_run_that_ended_before_a_restart_is_not_swept_as_an_orphan() {
+    let stack = build_stack("launch-paths-restart");
+    seed_ticket(&stack.vault, &stack.project_name);
+    stack.dispatcher().tick_local("test");
+    let run_id = stored_ticket(&stack.vault)
+        .autopilot
+        .run_id
+        .expect("the run id is recorded");
+    assert_eq!(stack.finish(&run_id).status, RunStatus::Done);
+
+    stack.dispatcher().tick("restart");
+
+    let ticket = stored_ticket(&stack.vault);
+    assert_eq!(ticket.status, Status::Blocked);
+    assert_eq!(ticket.autopilot.blocked_reason.as_deref(), Some("no-pr"));
+}
+
+#[test]
 fn automation_trigger_creates_an_autonomous_native_run() {
     let stack = build_stack("launch-paths-automation");
     let engine = stack.automations();
@@ -418,6 +463,67 @@ fn automation_trigger_creates_an_autonomous_native_run() {
     let view = stack.finish(&run_id);
     assert_eq!(view.status, RunStatus::Done);
     assert!(view.autonomous);
+}
+
+#[test]
+fn the_automation_run_of_a_native_run_is_closed_when_the_run_ends() {
+    let stack = build_stack("launch-paths-automation-end");
+    let engine = stack.automations();
+    let shutdown = Arc::new(Shutdown::new());
+    engine.start_threads(shutdown.clone());
+    let automation = engine
+        .upsert(json!({
+            "name": AUTOMATION_NAME,
+            "trigger": { "kind": "webhook" },
+            "action": {
+                "kind": "launch",
+                "projectId": stack.project_id,
+                "templateId": TEMPLATE_ID,
+                "inputs": { FEATURE_INPUT: FEATURE_VALUE },
+                "autonomous": true
+            }
+        }))
+        .unwrap();
+
+    let run = engine.handle_webhook(&automation.id, json!({})).unwrap();
+
+    assert_eq!(run.status, "started");
+    stack.finish(&run.session_id.expect("the native run id is recorded"));
+    wait_until("the automation run to close", || {
+        engine.list_runs(Some(&automation.id), 1)[0].status == "done"
+    });
+    shutdown.set();
+}
+
+#[test]
+fn a_native_run_that_ended_while_the_daemon_was_stopped_is_closed_at_restart() {
+    let stack = build_stack("launch-paths-automation-restart");
+    let stopped = stack.automations();
+    let automation = stopped
+        .upsert(json!({
+            "name": AUTOMATION_NAME,
+            "trigger": { "kind": "webhook" },
+            "action": {
+                "kind": "launch",
+                "projectId": stack.project_id,
+                "templateId": TEMPLATE_ID,
+                "inputs": { FEATURE_INPUT: FEATURE_VALUE },
+                "autonomous": true
+            }
+        }))
+        .unwrap();
+    let run = stopped
+        .run_automation(&automation.id, "test", json!({}))
+        .unwrap();
+    assert_eq!(run.status, "started");
+    stack.finish(&run.session_id.expect("the native run id is recorded"));
+
+    let restarted = stack.automations();
+
+    assert_eq!(
+        restarted.list_runs(Some(&automation.id), 1)[0].status,
+        "done"
+    );
 }
 
 #[test]

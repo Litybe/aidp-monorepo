@@ -1,10 +1,3 @@
-pub use aidp_util::env::HERMES_HOME_ENV;
-
-pub const LOCAL_APP_DATA_ENV: &str = "LOCALAPPDATA";
-pub const HOME_ENV: &str = "HOME";
-pub const USER_PROFILE_ENV: &str = "USERPROFILE";
-pub const HERMES_DIR: &str = "hermes";
-pub const HERMES_HIDDEN_DIR: &str = ".hermes";
 pub const STATE_DB_FILE: &str = "state.db";
 pub const FREE_BILLING_PROVIDER: &str = "freellm";
 pub const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);

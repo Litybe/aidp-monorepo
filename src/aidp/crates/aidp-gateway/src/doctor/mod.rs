@@ -48,7 +48,6 @@ use crate::shutdown::Shutdown;
 use aidp_core::models::enums::run_status::RunStatus;
 use aidp_flows::ActionOutcome;
 use aidp_tickets::config::DoctorConfig;
-use aidp_tickets::models::constants::github::DEFAULT_KEY_PREFIX;
 use aidp_tickets::store::TicketStore;
 use aidp_util::names::PIPELINES_DIR;
 use converge::{Git, ReportText};
@@ -70,6 +69,7 @@ const ALL_GATES: &str = "*";
 const FEATURE_PREFIX: &str = "doctor-";
 const NONE_TEXT: &str = "-";
 const INVESTIGATION_RETRY_NOTE: &str = "the first investigation failed: a second one starts";
+const PAUSED_AGAIN_NOTE: &str = "the run paused again after it was resumed";
 /// Largest stage file read to look for a passing fault.
 const REPLY_MAX_BYTES: u64 = 64 * 1024;
 
@@ -189,6 +189,7 @@ impl Doctor {
             }
         }
         self.reopen_failed_investigations(&candidates);
+        self.reopen_paused_again_runs(&candidates);
         if let Some(open) = self.store.investigating() {
             self.follow(&open);
         }
@@ -225,6 +226,36 @@ impl Doctor {
             });
             if let Some(updated) = updated {
                 self.announce(&updated, INVESTIGATION_RETRY_NOTE);
+            }
+        }
+    }
+
+    /// A run outside any flow keeps its incident id when it pauses again, so an incident closed as
+    /// fixed by a resumption is opened again.
+    fn reopen_paused_again_runs(&self, candidates: &[DoctorCandidate]) {
+        for candidate in candidates
+            .iter()
+            .filter(|candidate| candidate.step.is_none())
+        {
+            let resumed = self.store.get(&candidate.id).is_some_and(|incident| {
+                incident.status == DoctorIncidentStatus::Fixed
+                    && candidate.trigger == DoctorTrigger::RunPaused
+                    && incident
+                        .actions
+                        .last()
+                        .is_some_and(|done| done.action == DoctorAction::RetryStep)
+            });
+            if !resumed {
+                continue;
+            }
+            let updated = self.store.update(&candidate.id, &self.now(), |row| {
+                row.status = DoctorIncidentStatus::Detected;
+                row.investigation_run_id = None;
+                row.next_attempt_ms = None;
+                row.note = Some(PAUSED_AGAIN_NOTE.to_string());
+            });
+            if let Some(updated) = updated {
+                self.announce(&updated, PAUSED_AGAIN_NOTE);
             }
         }
     }
@@ -391,8 +422,17 @@ impl Doctor {
         }
     }
 
-    /// True while the step of the incident is neither done nor skipped: the retry has not succeeded.
+    /// True while the step of the incident is neither done nor skipped, or its run outside any flow
+    /// is still going: the retry has not succeeded yet.
     fn step_unfinished(&self, candidate: &DoctorCandidate) -> bool {
+        if let (None, Some(run_id)) = (&candidate.step, candidate.run_id.as_deref()) {
+            return self.deps.runs.get(run_id).is_some_and(|view| {
+                matches!(
+                    view.status,
+                    RunStatus::Pending | RunStatus::Running | RunStatus::WaitingGate
+                )
+            });
+        }
         let Ok((_, state)) = self.executor().load(&candidate.key) else {
             return false;
         };
@@ -403,6 +443,32 @@ impl Doctor {
                 aidp_flows::StepStatus::Done | aidp_flows::StepStatus::Skipped
             )
         })
+    }
+
+    /// True when the flow was aborted or ended without the step, and no action of the doctor
+    /// is what stopped it: nothing will finish that step any more.
+    fn ended_unrecovered(&self, incident: &DoctorIncident) -> bool {
+        let ended_by_the_doctor = incident.actions.iter().any(|action| {
+            action.ok
+                && matches!(
+                    action.action,
+                    DoctorAction::AbortDeadFlowAndRequeue
+                        | DoctorAction::RequeueDev
+                        | DoctorAction::RequeueToTest
+                )
+        });
+        !ended_by_the_doctor
+            && incident.candidate.step.is_some()
+            && self
+                .executor()
+                .load(&incident.candidate.key)
+                .is_ok_and(|(_, state)| {
+                    matches!(
+                        state.status,
+                        aidp_flows::FlowStatus::Aborted | aidp_flows::FlowStatus::Done
+                    )
+                })
+            && self.step_unfinished(&incident.candidate)
     }
 
     /// True when the step of the incident belongs to the test lane: a project-checkout flow, or a
@@ -422,7 +488,7 @@ impl Doctor {
             .find(|definition| definition.id == step)
             .and_then(|definition| definition.use_.clone())
             .unwrap_or_default();
-        step.contains("test") || template.contains("test")
+        step.contains(TEST_TEMPLATE_FRAGMENT) || template.contains(TEST_TEMPLATE_FRAGMENT)
     }
 
     /// Closes the obsolete incidents, repairs the passing faults without a model, then starts
@@ -436,6 +502,15 @@ impl Doctor {
                 continue;
             }
             if incident.actions.iter().any(|action| action.ok) {
+                if self.ended_unrecovered(incident) {
+                    self.close(
+                        &id,
+                        DoctorIncidentStatus::NoAction,
+                        OBSOLETE_NOTE.to_string(),
+                        false,
+                    );
+                    continue;
+                }
                 if self.step_unfinished(&incident.candidate) {
                     continue;
                 }
@@ -1051,6 +1126,11 @@ impl Doctor {
                 DoctorIncidentStatus::NoAction,
                 format!("no action: {}", diagnosis.cause.trim()),
             ),
+            Decision::Execute(_) if acted_since_investigation(incident) => (
+                DoctorIncidentStatus::NeedsHuman,
+                "the daemon stopped during the actions of this investigation: none is replayed"
+                    .to_string(),
+            ),
             Decision::Execute(action) => self.execute_with_escalation(&id, &diagnosis, action),
         };
         self.close_with_report(&id, status, note, report);
@@ -1299,10 +1379,7 @@ fn parent_key_of(store: &TicketStore, key: &str) -> Option<String> {
     let (ticket, _, _) = store.get(key).ok()?;
     let meta = ticket.github?;
     let parent = meta.parent?;
-    Some(match store.config().github.repo(&meta.repo) {
-        Some(repo) => repo.key_of(parent),
-        None => format!("{DEFAULT_KEY_PREFIX}-{parent}"),
-    })
+    Some(store.config().github.mirror_key(&meta.repo, parent))
 }
 
 fn live_of_view(view: &NativeRunView) -> DoctorLiveRun {
@@ -1383,6 +1460,16 @@ fn trimmed(mut view: NativeRunView) -> NativeRunView {
     view.assumptions.clear();
     view.escalations.clear();
     view
+}
+
+/// True when an action was already claimed since the current investigation started.
+fn acted_since_investigation(incident: &DoctorIncident) -> bool {
+    incident.investigated_ms.is_some_and(|since| {
+        incident
+            .actions
+            .iter()
+            .any(|action| aidp_util::time::millis_of(&action.at).is_some_and(|at| at >= since))
+    })
 }
 
 #[cfg(test)]

@@ -30,7 +30,13 @@ impl Machine for NativeStageMachine {
             (Running, E::Cancelled) => moved(Cancelled),
             (Pending | Running | Failed | Cancelled, E::Skipped) => moved(Skipped),
             (Pending, E::Completed) => moved(Done),
-            (_, E::Reset) => moved(Pending),
+            (_, E::Reset) => Ok((
+                NativeStageMachineState {
+                    status: Pending,
+                    resumed: false,
+                },
+                Vec::new(),
+            )),
             (Running, E::DaemonRestarted) if state.resumed => moved(Failed),
             (Running, E::DaemonRestarted) => Ok((
                 NativeStageMachineState {

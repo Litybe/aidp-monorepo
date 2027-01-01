@@ -1,5 +1,7 @@
 use super::*;
-use crate::models::constants::squad::{LIST_BATCH_SIZE, MESSAGE_KEPT_PREVIOUS};
+use crate::models::constants::squad::{
+    LIST_BATCH_SIZE, MESSAGE_KEPT_PREVIOUS, MESSAGE_LIST_TRUNCATED,
+};
 use crate::models::enums::squad_degraded_kind::SquadDegradedKind;
 use crate::pr::StatusContextState;
 use aidp_core::clock::FixedClock;
@@ -275,4 +277,37 @@ fn me_login_trims_and_rejects_empty_output() {
     assert_eq!(me_login(&named).unwrap(), ME);
     let empty = FakeRunner::new(Box::new(|_| Ok(BLANK_OUTPUT.to_string())));
     assert!(me_login(&empty).is_err());
+}
+
+const CURSOR_VARIABLE: &str = "$endCursor";
+const TRUNCATED_THREADS: &str = r#"[
+{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"isResolved":false},{"isResolved":true}]}}}}},
+{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"isResolved":false},{"isResolved":false}]}}}}}
+]"#;
+
+/// Marks the first repository's listing and pull request as holding further pages.
+fn truncating_responder() -> Responder {
+    let answer = graphql_responder();
+    Box::new(move |args| {
+        if args.iter().any(|arg| arg.contains(CURSOR_VARIABLE)) {
+            return Ok(TRUNCATED_THREADS.to_string());
+        }
+        let mut reply: serde_json::Value = serde_json::from_str(&answer(args)?).unwrap();
+        let first = &mut reply["data"]["r0"];
+        if is_detail(args) {
+            first["pullRequest"]["reviewThreads"]["pageInfo"]["hasNextPage"] = true.into();
+        } else {
+            first["pullRequests"]["pageInfo"]["hasNextPage"] = true.into();
+        }
+        Ok(reply.to_string())
+    })
+}
+
+#[test]
+fn threads_past_the_first_page_are_counted_and_a_cut_listing_is_reported() {
+    let runner = FakeRunner::new(truncating_responder());
+    let result = fetch(&[FIRST_REPO.to_string()], &runner, None);
+    assert_eq!(pr_numbered(&result, FIRST_PR).unresolved_threads, 3);
+    assert_eq!(result.degraded.len(), 1);
+    assert_eq!(result.degraded[0].message, MESSAGE_LIST_TRUNCATED);
 }

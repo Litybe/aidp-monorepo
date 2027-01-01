@@ -104,3 +104,38 @@ fn call_sites_read_the_config_and_the_env_wins() {
         None
     );
 }
+
+#[test]
+fn a_put_waits_for_another_writer_of_config_json() {
+    let workspace = TempWorkspace::new("general-lock");
+    let file = workspace.path().join("config.json");
+    let held = crate::provider_config_file::lock_updates();
+
+    std::thread::scope(|scope| {
+        let body = json!({ "sessions": { "max_parallel": 4 } });
+        let target = file.clone();
+        let put = scope.spawn(move || replace(&target, &body, &no_env).unwrap().0);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!file.exists());
+        drop(held);
+        assert_eq!(put.join().unwrap(), 200);
+    });
+}
+
+#[test]
+fn every_permission_mode_spelling_is_accepted() {
+    for name in [
+        "ask",
+        "accept_edits",
+        "bypass",
+        "auto",
+        "default",
+        "dontAsk",
+    ] {
+        assert_eq!(
+            super::valid(super::Kind::Mode, &serde_json::json!(name)),
+            Ok(()),
+            "{name}"
+        );
+    }
+}

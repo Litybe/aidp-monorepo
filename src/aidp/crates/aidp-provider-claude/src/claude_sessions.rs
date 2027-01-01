@@ -1,4 +1,4 @@
-//! Lists the Claude Code transcripts stored under `~/.claude/projects/<slug>/`.
+//! Lists the Claude Code transcripts stored under `<config dir>/projects/<slug>/`, `~/.claude` by default.
 
 use crate::models::constants::prompt_tags::{BLOCK_TAGS, UNWRAP_TAGS};
 use crate::models::constants::session_scan::{
@@ -20,7 +20,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-const CLAUDE_DIR: &str = ".claude";
 const PROJECTS_DIR: &str = "projects";
 const TRANSCRIPT_EXT: &str = "jsonl";
 const SLUG_SEPARATOR: char = '-';
@@ -49,10 +48,8 @@ pub fn slug_for(project_path: &str) -> String {
         .collect()
 }
 
-pub(crate) fn slug_dir(home: &Path, project_path: &str) -> PathBuf {
-    home.join(CLAUDE_DIR)
-        .join(PROJECTS_DIR)
-        .join(slug_for(project_path))
+pub(crate) fn slug_dir(config_dir: &Path, project_path: &str) -> PathBuf {
+    config_dir.join(PROJECTS_DIR).join(slug_for(project_path))
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -156,8 +153,8 @@ fn describe(file: &Path, id: String) -> (SystemTime, ExternalSession) {
 }
 
 /// Transcripts of one project, newest first. A missing directory yields an empty list.
-pub fn list(home: &Path, project_path: &str) -> Vec<ExternalSession> {
-    let Ok(entries) = fs::read_dir(slug_dir(home, project_path)) else {
+pub fn list(config_dir: &Path, project_path: &str) -> Vec<ExternalSession> {
+    let Ok(entries) = fs::read_dir(slug_dir(config_dir, project_path)) else {
         return Vec::new();
     };
     let mut found: Vec<(SystemTime, ExternalSession)> = entries
@@ -174,11 +171,15 @@ pub fn list(home: &Path, project_path: &str) -> Vec<ExternalSession> {
 }
 
 /// One transcript by id; an invalid or unknown id is `NotFound`.
-pub fn find(home: &Path, project_path: &str, id: &str) -> Result<ExternalSession, AgentError> {
+pub fn find(
+    config_dir: &Path,
+    project_path: &str,
+    id: &str,
+) -> Result<ExternalSession, AgentError> {
     if !valid_id(id) {
         return Err(AgentError::NotFound(INVALID_ID_MESSAGE.to_string()));
     }
-    let file = slug_dir(home, project_path).join(format!("{id}.{TRANSCRIPT_EXT}"));
+    let file = slug_dir(config_dir, project_path).join(format!("{id}.{TRANSCRIPT_EXT}"));
     if !file.is_file() {
         return Err(AgentError::NotFound(UNKNOWN_SESSION_MESSAGE.to_string()));
     }
@@ -351,14 +352,15 @@ impl SessionScan {
         fs::rename(&temp, file)
     }
 
-    /// Every interactive session under `home/.claude/projects/*/`, newest first.
-    pub fn list_all(&mut self, home: &Path) -> Vec<ExternalSessionSummary> {
+    /// Every interactive session under `config_dir/projects/*/`, newest first.
+    pub fn list_all(&mut self, config_dir: &Path) -> Vec<ExternalSessionSummary> {
         let started = Instant::now();
         self.parsed = 0;
         self.scanned = 0;
         let mut previous = std::mem::take(&mut self.cache);
         let mut found: Vec<(SystemTime, ExternalSessionSummary)> = Vec::new();
-        let projects = fs::read_dir(home.join(CLAUDE_DIR).join(PROJECTS_DIR));
+        let root = config_dir.join(PROJECTS_DIR);
+        let projects = fs::read_dir(&root);
         for folder in projects.into_iter().flatten().filter_map(Result::ok) {
             let Ok(files) = fs::read_dir(folder.path()) else {
                 continue;
@@ -390,6 +392,8 @@ impl SessionScan {
                 self.cache.insert(path, entry);
             }
         }
+        previous.retain(|path, _| !path.starts_with(&root));
+        self.cache.extend(previous);
         found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         tracing::info!(
             scanned = self.scanned,
@@ -414,12 +418,12 @@ fn cache_file() -> Option<PathBuf> {
 }
 
 static SCAN: OnceLock<Mutex<SessionScan>> = OnceLock::new();
-/// The previous listing with the home it scanned: a caller of another home never gets it.
+/// The previous listing with the folder it scanned: a caller of another one never gets it.
 static LAST: Mutex<Option<(PathBuf, Vec<ExternalSessionSummary>)>> = Mutex::new(None);
 
 /// Every interactive Claude Code session on this machine, through the process-wide cache.
 /// One scan runs at a time; a caller arriving meanwhile gets the previous result at once.
-pub fn list_all(home: &Path) -> Vec<ExternalSessionSummary> {
+pub fn list_all(config_dir: &Path) -> Vec<ExternalSessionSummary> {
     let cell = SCAN.get_or_init(|| {
         Mutex::new(cache_file().map_or_else(SessionScan::default, |f| SessionScan::load(&f)))
     });
@@ -429,12 +433,12 @@ pub fn list_all(home: &Path) -> Vec<ExternalSessionSummary> {
         Err(std::sync::TryLockError::WouldBlock) => {
             let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
             match last {
-                Some((last_home, last)) if last_home == home => return last,
+                Some((last_dir, last)) if last_dir == config_dir => return last,
                 _ => cell.lock().unwrap_or_else(|e| e.into_inner()),
             }
         }
     };
-    let listed = scan.list_all(home);
+    let listed = scan.list_all(config_dir);
     if scan.parsed > 0 {
         if let Some(file) = cache_file() {
             if let Err(error) = scan.save(&file) {
@@ -442,7 +446,8 @@ pub fn list_all(home: &Path) -> Vec<ExternalSessionSummary> {
             }
         }
     }
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((home.to_path_buf(), listed.clone()));
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((config_dir.to_path_buf(), listed.clone()));
     listed
 }
 

@@ -12,11 +12,18 @@ pub fn unreadable_documents(state_dir: &Path) -> Vec<UnreadableDocument> {
         crate::queue::document_error(state_dir),
         crate::doctor::store::document_error(state_dir),
         crate::pr_marks::document_error(state_dir),
+        crate::pr_fix_tracking::document_error(state_dir),
         crate::pr_drafts::document_error(state_dir),
         crate::pr_viewed::document_error(state_dir),
         crate::pr_attention::document_error(state_dir),
+        crate::mcp_hub_store::document_error(state_dir),
+        crate::memory_ingest::document_error(state_dir),
     ]
     .into_iter()
     .flatten()
     .collect()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/unreadable_documents_tests.rs"]
+mod tests;

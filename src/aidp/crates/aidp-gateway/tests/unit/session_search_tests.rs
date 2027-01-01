@@ -129,3 +129,24 @@ fn search_respects_provider_days_role_and_pagination() {
     assert_eq!(resp.groups[0].hits[0].role, SessionSearchRole::Tool);
     assert!(resp.next_offset.is_none());
 }
+
+#[test]
+fn an_answer_to_a_question_is_searchable_as_the_user() {
+    let event = json!({ "kind": "user_reply", "answers": { "Which way?": "left" }, "ts": 5 });
+
+    assert_eq!(
+        extract_event_entry(&event),
+        Some((
+            SessionSearchRole::User,
+            r#"{"Which way?":"left"}"#.to_string(),
+            Some(5)
+        ))
+    );
+}
+
+#[test]
+fn a_days_bound_older_than_the_calendar_keeps_every_session() {
+    let now = chrono::Utc::now();
+
+    assert!(within_days("2020-01-01T00:00:00Z", Some(u32::MAX), now));
+}

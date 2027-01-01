@@ -228,6 +228,7 @@ fn ensure_resumes_the_branch_only_the_remote_still_has() {
 fn ensure_reuses_a_registered_worktree() {
     let vault = tempfile::tempdir().unwrap();
     let path = worktree_path(vault.path(), "repo", "K-1");
+    std::fs::create_dir_all(&path).unwrap();
     let listing = format!(
         "worktree {}\nHEAD a\nbranch refs/heads/feat/K-1\n",
         path.display()

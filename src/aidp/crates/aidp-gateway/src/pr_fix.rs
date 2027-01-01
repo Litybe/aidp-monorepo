@@ -4,15 +4,15 @@ use crate::bus::Bus;
 use crate::http::App;
 use crate::models::constants::pr_fix::PR_FIX_EVENT;
 use crate::models::constants::pr_fix_keys::{
-    KEY_AUTHOR, KEY_BODY, KEY_COMMENTS, KEY_DIFF_HUNK, KEY_IS_RESOLVED, KEY_KIND, KEY_LINE,
-    KEY_PATH, KEY_RESULT, KEY_TEXT, KEY_THREADS, KEY_THREAD_ID,
+    KEY_AUTHOR, KEY_BODY, KEY_COMMENTS, KEY_COMMENTS_TRUNCATED, KEY_DIFF_HUNK, KEY_IS_RESOLVED,
+    KEY_KIND, KEY_LINE, KEY_PATH, KEY_RESULT, KEY_TEXT, KEY_THREADS, KEY_THREAD_ID,
 };
 use crate::models::constants::pr_fix_limits::{TAIL_LINE_SEPARATOR, TRANSCRIPT_TAIL_BYTES};
 use crate::models::constants::pr_fix_messages::{
     BAD_REPO_MESSAGE, BECAME_BUSY_MESSAGE, BUSY_MESSAGE_PREFIX, EMPTY_SELECTION_MESSAGE,
     NOT_MINE_MESSAGE, NO_OPEN_THREAD_MESSAGE, NO_PROJECT_MESSAGE, NO_SKILL_ROOT_MESSAGE,
     NO_VAULT_MESSAGE, PR_CLOSED_MESSAGE, PR_MERGED_MESSAGE, REPO_SEPARATOR, SESSION_FAILED_MESSAGE,
-    TITLE_PREFIX, UNKNOWN_AUTHOR,
+    SESSION_LIMIT_MESSAGE, TITLE_PREFIX, UNKNOWN_AUTHOR,
 };
 use crate::models::constants::pr_fix_permissions::PR_FIX_BASE_ALLOWED_TOOLS;
 use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
@@ -20,7 +20,7 @@ use crate::models::enums::pr_fix_phase::PrFixPhase;
 use crate::models::enums::pr_fix_reply_check::PrFixReplyCheck;
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::{
-    ApiStatus, Engine, OriginKind, PermissionMode, SessionEventKind, WorkspaceKind,
+    ApiStatus, Engine, OriginKind, PermissionMode, QueueReason, SessionEventKind, WorkspaceKind,
 };
 use crate::models::fix_tracking::FixTracking;
 use crate::models::fix_workspace::FixWorkspace;
@@ -41,6 +41,7 @@ use crate::models::worktree_create_response::WorktreeCreateResponse;
 use crate::models::worktree_pr_target::WorktreePrTarget;
 use crate::models::ApiError;
 use crate::pr_fix_recipe::{load_recipe, parse_summary, render};
+use crate::pr_fix_tracking::PrFixTrackings;
 use crate::pr_workspace_holder;
 use crate::prs::{ticket_key_of_branch, PrRouteError};
 use crate::sessions::{Origin, StartRequest, ALLOWED_PUSH_BRANCH_ENV};
@@ -150,9 +151,15 @@ impl PrFixHost for SessionsHost {
 
     fn start(&self, request: StartRequest) -> anyhow::Result<StartedSession> {
         let launch = self.sessions.start(request)?;
+        let queued = match &launch {
+            crate::sessions::Launch::Queued(entry) => {
+                Some(entry.reason.unwrap_or(QueueReason::WorkspaceBusy))
+            }
+            crate::sessions::Launch::Started(_) => None,
+        };
         Ok(StartedSession {
             id: launch.id().to_string(),
-            queued: matches!(launch, crate::sessions::Launch::Queued(_)),
+            queued,
         })
     }
 
@@ -322,6 +329,14 @@ fn unanswered_threads(document: &Value, tracking: &FixTracking) -> Vec<String> {
         .collect()
 }
 
+/// Whether the listing holds only the first comments of the thread, so a later reply is unseen.
+fn comments_truncated(document: &Value, id: &str) -> bool {
+    thread_nodes(document)
+        .iter()
+        .filter(|node| node.get(KEY_THREAD_ID).and_then(Value::as_str) == Some(id))
+        .any(|node| node.get(KEY_COMMENTS_TRUNCATED).and_then(Value::as_bool) == Some(true))
+}
+
 /// Re-reads the threads on GitHub and names the chosen ones that got no reply from the author.
 fn check_replies(
     github: &Arc<dyn PrFixGithub>,
@@ -329,11 +344,16 @@ fn check_replies(
 ) -> (PrFixReplyCheck, Option<Vec<String>>) {
     match github.threads(&tracking.repo, tracking.number) {
         Ok(document) => {
-            let unanswered = unanswered_threads(&document, tracking);
-            if unanswered.is_empty() {
-                (PrFixReplyCheck::AllAnswered, None)
-            } else {
+            let (unknown, unanswered): (Vec<String>, Vec<String>) =
+                unanswered_threads(&document, tracking)
+                    .into_iter()
+                    .partition(|id| comments_truncated(&document, id));
+            if !unanswered.is_empty() {
                 (PrFixReplyCheck::Unanswered, Some(unanswered))
+            } else if !unknown.is_empty() {
+                (PrFixReplyCheck::Unverified, None)
+            } else {
+                (PrFixReplyCheck::AllAnswered, None)
             }
         }
         Err(error) => {
@@ -393,8 +413,9 @@ fn start_failure(error: anyhow::Error) -> PrRouteError {
     failure(status, error.to_string())
 }
 
-/// The ticket worktree when the head is `feat|fix/<KEY>` and it exists, else the PR worktree path.
+/// The ticket worktree when the head is `feat|fix/<KEY>` and it has it checked out, else the PR's.
 fn plan_workspace_for(
+    runner: &dyn ProcessRunner,
     vault_root: &Path,
     project_path: &Path,
     number: u64,
@@ -406,12 +427,14 @@ fn plan_workspace_for(
         ticket_key.and_then(|key| worktrees::ticket_path_request(vault_root, project_path, &key))
     {
         let path = request.path.clone().map(PathBuf::from).unwrap_or_default();
-        return FixWorkspace {
-            request,
-            path,
-            kind: WorkspaceKind::Ticket,
-            owned: false,
-        };
+        if worktrees::current_branch(runner, &path).as_deref() == Some(branch) {
+            return FixWorkspace {
+                request,
+                path,
+                kind: WorkspaceKind::Ticket,
+                owned: false,
+            };
+        }
     }
     let segment = aidp_core::vault::repo_segment(project_path);
     let path = worktrees::pr_worktree_path(vault_root, &segment, number);
@@ -425,6 +448,7 @@ fn plan_workspace_for(
 
 fn plan_workspace(ports: &PrFixPorts<'_>, number: u64, branch: &str) -> FixWorkspace {
     plan_workspace_for(
+        ports.runner.as_ref(),
         ports.vault_root,
         Path::new(&ports.project.path),
         number,
@@ -476,7 +500,13 @@ pub fn create_pr_worktree(
             format!("invalid branch name: {branch}"),
         ));
     }
-    let workspace = plan_workspace_for(&app.vault_root, project_path, pr.number, branch);
+    let workspace = plan_workspace_for(
+        &*aidp_core::host_runner::current(),
+        &app.vault_root,
+        project_path,
+        pr.number,
+        branch,
+    );
     prepare_workspace(
         &*aidp_core::host_runner::current(),
         &workspace,
@@ -564,7 +594,7 @@ fn finish_fix(
                 sleeper.as_ref(),
                 &tracking.project_path,
                 &tracking.worktree,
-                tracking.number,
+                &tracking.head_branch,
                 provider_dirs,
             )
             .map_err(|error| warn!("pr worktree kept: {error}"))
@@ -613,6 +643,78 @@ fn busy_holder_of(ports: &PrFixPorts<'_>, number: u64, workspace_key: &str) -> O
         pr_workspace_holder::remove(ports.vault_root, &segment, number);
     }
     ports.host.busy_holder(workspace_key)
+}
+
+/// Handles the end of the fix session of `tracking`, then forgets it.
+fn watch_fix(
+    host: &dyn PrFixHost,
+    runner: Arc<dyn ProcessRunner>,
+    sleeper: Sleeper,
+    bus: Arc<Bus>,
+    github: Arc<dyn PrFixGithub>,
+    tracked: Arc<PrFixTrackings>,
+    tracking: FixTracking,
+) {
+    let provider_dirs = host.workspace_dirs();
+    let session_id = tracking.session_id.clone();
+    host.on_end(
+        &session_id,
+        Box::new(move |outcome| {
+            finish_fix(
+                &runner,
+                &sleeper,
+                &bus,
+                &github,
+                &tracking,
+                &provider_dirs,
+                outcome,
+            );
+            tracked.remove(&tracking.session_id);
+        }),
+    );
+}
+
+/// Watches again every fix session stored before the daemon stopped.
+pub fn resume_fixes(
+    host: &dyn PrFixHost,
+    runner: Arc<dyn ProcessRunner>,
+    sleeper: Sleeper,
+    bus: Arc<Bus>,
+    github: Arc<dyn PrFixGithub>,
+    tracked: Arc<PrFixTrackings>,
+) {
+    for tracking in tracked.all() {
+        watch_fix(
+            host,
+            runner.clone(),
+            sleeper.clone(),
+            bus.clone(),
+            github.clone(),
+            tracked.clone(),
+            tracking,
+        );
+    }
+}
+
+/// [`resume_fixes`] on the real GitHub and session manager; a deleted session is forgotten.
+pub(crate) fn resume_stored_fixes(app: &App) {
+    for tracking in app.pr_fix_trackings.all() {
+        if app.sessions.get(&tracking.session_id).is_none() {
+            warn!(session = %tracking.session_id, "pr fix session is gone, its worktree is kept");
+            app.pr_fix_trackings.remove(&tracking.session_id);
+        }
+    }
+    let host = SessionsHost {
+        sessions: app.sessions.clone(),
+    };
+    resume_fixes(
+        &host,
+        aidp_core::host_runner::current(),
+        Arc::new(std::thread::sleep),
+        app.bus.clone(),
+        Arc::new(GhFixGithub),
+        app.pr_fix_trackings.clone(),
+    );
 }
 
 /// Admits the request, prepares the workspace, starts the session and registers its end handler.
@@ -716,15 +818,20 @@ pub fn fix_pull_request(
         ..Default::default()
     };
     let started = ports.host.start(start).map_err(start_failure)?;
-    if started.queued {
+    if let Some(reason) = started.queued {
         ports.host.cancel_queued(&started.id);
-        return Err(failure(ApiStatus::Conflict, BECAME_BUSY_MESSAGE));
+        let message = match reason {
+            QueueReason::GlobalCeiling => SESSION_LIMIT_MESSAGE,
+            QueueReason::WorkspaceBusy | QueueReason::ReadOnlyCeiling => BECAME_BUSY_MESSAGE,
+        };
+        return Err(failure(ApiStatus::Conflict, message));
     }
 
     record_fix(ports, &repo, number, &started.id, &thread_ids, &points);
     let tracking = FixTracking {
         repo,
         number,
+        head_branch: pull.head_branch.clone(),
         session_id: started.id.clone(),
         threads: thread_ids.clone(),
         worktree: workspace.path.clone(),
@@ -734,26 +841,15 @@ pub fn fix_pull_request(
         comment_counts: comment_counts(&document, &thread_ids),
     };
     publish(&ports.bus, &event_for(&tracking, PrFixPhase::Started));
-    let (runner, sleeper, bus, github) = (
+    ports.tracked.add(&tracking);
+    watch_fix(
+        ports.host,
         ports.runner.clone(),
         ports.sleeper.clone(),
         ports.bus.clone(),
         ports.github.clone(),
-    );
-    let provider_dirs = ports.host.workspace_dirs();
-    ports.host.on_end(
-        &started.id,
-        Box::new(move |outcome| {
-            finish_fix(
-                &runner,
-                &sleeper,
-                &bus,
-                &github,
-                &tracking,
-                &provider_dirs,
-                outcome,
-            )
-        }),
+        ports.tracked.clone(),
+        tracking,
     );
     serde_json::to_value(PrFixResponse {
         session_id: started.id,
@@ -835,6 +931,7 @@ pub fn handle_fix(app: &App, request: PrFixRequest) -> Result<Value, PrRouteErro
         clock: &SystemClock,
         marks: &app.pr_marks,
         comment_state: &app.pr_comment_state,
+        tracked: app.pr_fix_trackings.clone(),
         vault_root: &app.vault_root,
         skill_root: &skill_root,
         project: &project,

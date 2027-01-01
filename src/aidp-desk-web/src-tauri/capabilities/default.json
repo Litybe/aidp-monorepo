@@ -10,6 +10,7 @@
     "allow-open-window",
     "allow-list-desk-windows",
     "allow-open-local-file",
+    "allow-reveal-in-explorer",
     "allow-transfer-tab",
     "allow-drop-tab-at-cursor",
     "allow-tab-drag-start",

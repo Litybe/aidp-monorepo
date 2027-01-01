@@ -18,7 +18,8 @@ Moved from `SKILL.md` step 6.
    reconciled summary carries a non-empty `scope_violations` (paths a successful stage wrote outside
    its declared `scope`, folded into the run state), relay that to the user as information — it is
    not a pause and not a failure. `aidp scope verify --run <run_id>` is the command that exits non-zero
-   on a violation; `aidp run verify --run <run_id>` replays the separate output-content checks
+   on a violation. A `warning: scope not verifiable: …` (or `vault leaks not verifiable: …`) line means git
+   failed: relay it, an empty `scope_violations` then proves nothing. `aidp run verify --run <run_id>` replays the separate output-content checks
    (`StageState.verification`); `aidp git outcomes` reports whether a stage's commits were later
    reverted or hotfixed.
 

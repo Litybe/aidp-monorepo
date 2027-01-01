@@ -23,7 +23,7 @@ const HEAD_REPLY: &str = r#"{"head":{"sha":"abc123"}}"#;
 const SUBMIT_REPLY: &str = r#"{"id":99,"state":"COMMENTED"}"#;
 const INPUT_FLAG: &str = "--input";
 const FILES_NEEDLE: &str = "/files?";
-const REVIEWS_SUFFIX: &str = "/reviews";
+const REVIEWS_SUFFIX: &str = "/reviews?per_page=100";
 const REVIEW_ID: u64 = 99;
 const MARKER_TEXT: &str = "<!-- aidp:finding id=F-1 run=run-7 pass=2 -->";
 const NOT_JSON: &str = "not json";

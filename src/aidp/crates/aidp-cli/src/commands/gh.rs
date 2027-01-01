@@ -33,7 +33,7 @@ use aidp_integrations::{
 use aidp_unity::models::{PrTestRun, PrTestsInput};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,22 +83,21 @@ fn exit_status_for(error: &anyhow::Error) -> ExitStatus {
     ExitStatus::Internal
 }
 
-/// Where marks and the repos cache live: the gateway state directory.
-fn state_dir() -> PathBuf {
-    aidp_gateway::paths::state_dir().unwrap_or_default()
-}
-
 fn upstream_failure(message: String) -> anyhow::Error {
     aidp_core::Error::Upstream(message).into()
 }
 
-fn squad_repos_output(ctx: &Ctx) -> (SquadConfig, Vec<String>, Vec<SquadDegraded>) {
+/// The state directory holds the repos cache.
+fn squad_repos_output(
+    ctx: &Ctx,
+    state_dir: &Path,
+) -> (SquadConfig, Vec<String>, Vec<SquadDegraded>) {
     let config = squad::load_config();
     let runner = SquadGhRunner(aidp_integrations::gh::injected_runner());
     let (repos, degraded) = squad::squad_repos(
         &config,
         NO_FALLBACK_REPOS,
-        &state_dir(),
+        state_dir,
         ctx.clock.as_ref(),
         &runner,
     );
@@ -106,7 +105,8 @@ fn squad_repos_output(ctx: &Ctx) -> (SquadConfig, Vec<String>, Vec<SquadDegraded
 }
 
 fn squad_repos_command(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
-    let (_, repos, degraded) = squad_repos_output(ctx);
+    let state_dir = aidp_gateway::paths::state_dir()?;
+    let (_, repos, degraded) = squad_repos_output(ctx, &state_dir);
     Ok(compact(serde_json::to_value(SquadReposEnvelope {
         repos,
         degraded,
@@ -126,13 +126,14 @@ fn squad_prs_command(
 ) -> anyhow::Result<CommandOutput> {
     let runner = SquadGhRunner(aidp_integrations::gh::injected_runner());
     let me = squad::me_login(&runner).map_err(upstream_failure)?;
-    let (config, mut repos, mut degraded) = squad_repos_output(ctx);
+    let state_dir = aidp_gateway::paths::state_dir()?;
+    let (config, mut repos, mut degraded) = squad_repos_output(ctx, &state_dir);
     if let Some(only) = &repo {
         repos.retain(|candidate| candidate.eq_ignore_ascii_case(only));
     }
     let fetched = squad::squad_prs(&repos, &me, &runner, ctx.clock.as_ref(), None);
     degraded.extend(fetched.degraded);
-    let marks = aidp_gateway::pr_marks::PrMarks::new(&state_dir()).all();
+    let marks = aidp_gateway::pr_marks::PrMarks::new(&state_dir).all();
     let prs = fetched
         .prs
         .into_iter()
@@ -192,7 +193,7 @@ fn review_threads_command(
 }
 
 fn pr_comments_command(pr: u64, repo: Option<&str>) -> anyhow::Result<CommandOutput> {
-    let comments = pr_comments::pr_comments(repo, pr, &[])
+    let comments = pr_comments::pr_comments(repo, pr, &squad::load_config().bot_authors)
         .map_err(|error| upstream_failure(error.to_string()))?;
     Ok(compact(serde_json::to_value(comments)?))
 }
@@ -544,6 +545,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             ctx.runner.as_ref(),
             &repo,
             number,
+            &squad::load_config().bot_authors,
         )?)?),
         Op::PrFiles {
             repo,

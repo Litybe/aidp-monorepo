@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-pub const URL_PREFIX: &str = "/api/local-view/";
+pub const URL_PREFIX: &str = aidp_gateway_base::models::constants::local_view::URL_PREFIX;
 pub const ROOT_EXTENSIONS: &[&str] = &["html", "htm", "svg"];
 pub const HTML_EXTENSIONS: &[&str] = &["html", "htm"];
 pub const TOKEN_TTL: Duration = Duration::from_secs(3600);

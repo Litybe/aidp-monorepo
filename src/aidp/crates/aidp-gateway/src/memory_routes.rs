@@ -457,6 +457,7 @@ fn reindex(scope: &Scope, body: &Value) -> Reply {
         Enqueued::Queued | Enqueued::Duplicate => {
             failure(STATUS_CONFLICT, "a re-index is already running")
         }
+        Enqueued::NotStarted => failure(STATUS_INTERNAL, "the re-index worker did not start"),
     }
 }
 

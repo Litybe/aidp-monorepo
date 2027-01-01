@@ -368,8 +368,7 @@ pub fn render_seq_stage(
         n = js_str(name)
     ));
     out.body.push_str(&pause_check(spec, indent));
-    out.body.push_str(&merge_findings_guard(spec, indent));
-    out.body.push_str(&harness_gap_guard(spec, indent));
+    out.body.push_str(&post_dispatch_guards(spec, indent));
     Ok(())
 }
 
@@ -470,6 +469,7 @@ fn render_fanout_stage(
         n = js_str(name)
     ));
     out.body.push_str(&pause_check(spec, indent));
+    out.body.push_str(&post_dispatch_guards(spec, indent));
     Ok(())
 }
 
@@ -483,6 +483,11 @@ fn pause_check_named(name: &str, indent: &str, soft: bool) -> String {
         "{indent}if (isPause(results[{n}], {soft})) return pauseInfo({n}, results[{n}]);\n",
         n = js_str(name),
     )
+}
+
+/// The contract guards every dispatched stage gets, whatever renders it.
+fn post_dispatch_guards(spec: &StageSpec, indent: &str) -> String {
+    merge_findings_guard(spec, indent) + &harness_gap_guard(spec, indent)
 }
 
 /// A stage declaring `merge_findings:` must have produced its own `outputs.findings`.
@@ -756,6 +761,7 @@ fn render_plan_stage(
         n = js_str(name)
     ));
     out.body.push_str(&pause_check(spec, indent));
+    out.body.push_str(&post_dispatch_guards(spec, indent));
     out.schedules.push(sched.to_state(name, &path));
     Ok(())
 }
@@ -820,6 +826,7 @@ fn render_parallel_group(
         } else {
             out.body.push_str(&pause_check(g, NESTED_INDENT));
         }
+        out.body.push_str(&post_dispatch_guards(g, NESTED_INDENT));
     }
     out.body.push_str("  }\n");
     Ok(())

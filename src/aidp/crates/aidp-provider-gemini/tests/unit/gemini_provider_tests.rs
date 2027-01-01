@@ -214,3 +214,16 @@ fn cost_is_tokens_times_the_entry_prices_and_unknown_without_one() {
     );
     assert_eq!(provider().cost_usd(Some("pro"), &usage, Some(9.0)), None);
 }
+
+#[test]
+fn a_listing_that_could_not_start_is_tried_again() {
+    let provider = provider_of(&ProviderEntry {
+        program: Some("aidp-no-such-cli".to_string()),
+        ..ProviderEntry::default()
+    });
+    provider.listing_started.store(false, Ordering::SeqCst);
+
+    provider.models();
+
+    assert!(!provider.listing_started.load(Ordering::SeqCst));
+}

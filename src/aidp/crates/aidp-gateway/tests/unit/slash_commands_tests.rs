@@ -58,6 +58,7 @@ fn merges_events_and_disk_deduplicated_and_sorted() {
         cwd: cwd.path(),
         home: Some(home.path()),
         local_app_data: Some(local.path()),
+        hermes_home: None,
         registered_servers: vec!["registered".to_string()],
     };
     let items = collect(&events, &sources);
@@ -102,6 +103,7 @@ fn a_user_config_larger_than_a_skill_file_still_lists_its_servers() {
         cwd: cwd.path(),
         home: Some(home.path()),
         local_app_data: None,
+        hermes_home: None,
         registered_servers: Vec::new(),
     };
     find(&collect(&[], &sources), SlashCommandKind::Mcp, "large");
@@ -114,6 +116,7 @@ fn missing_directories_yield_only_events() {
         cwd: cwd.path(),
         home: None,
         local_app_data: None,
+        hermes_home: None,
         registered_servers: Vec::new(),
     };
     let events = vec![json!({"kind": "system", "skills": ["only"]})];
@@ -129,6 +132,7 @@ fn collect_for_provider_gates_compact_to_supported_providers() {
         cwd: cwd.path(),
         home: None,
         local_app_data: None,
+        hermes_home: None,
         registered_servers: Vec::new(),
     };
     let claude = collect_for_provider(&[], &sources, Some("claude"));
@@ -139,4 +143,32 @@ fn collect_for_provider_gates_compact_to_supported_providers() {
     assert!(!gemini.iter().any(|i| i.name == "compact"));
     let antigravity = collect_for_provider(&[], &sources, Some("antigravity"));
     assert!(!antigravity.iter().any(|i| i.name == "compact"));
+}
+
+#[test]
+fn hermes_home_replaces_the_default_hermes_folders() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    let local = tempfile::tempdir().expect("local");
+    let hermes = tempfile::tempdir().expect("hermes");
+    std::fs::create_dir_all(local.path().join("hermes")).expect("dir");
+    std::fs::write(
+        local.path().join("hermes").join("config.yaml"),
+        "mcp_servers:\n  stale: {}\n",
+    )
+    .expect("write");
+    std::fs::write(
+        hermes.path().join("config.yaml"),
+        "mcp_servers:\n  current: {}\n",
+    )
+    .expect("write");
+    let sources = SlashCommandSources {
+        cwd: cwd.path(),
+        home: None,
+        local_app_data: Some(local.path()),
+        hermes_home: Some(hermes.path()),
+        registered_servers: Vec::new(),
+    };
+    let items = collect(&[], &sources);
+    let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names, ["current"]);
 }

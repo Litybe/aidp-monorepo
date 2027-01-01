@@ -9,7 +9,9 @@ use crate::models::enums::PrReference;
 use crate::models::gateway_http_error::GatewayHttpError;
 use crate::models::gateway_unreachable::GatewayUnreachable;
 use crate::models::model_patch_body::ModelPatchBody;
+use crate::models::project_path_body::ProjectPathBody;
 use crate::models::{AdoptRequest, StartBody, StartOrigin, WorkspaceRequest};
+use crate::projects::Project;
 use crate::routes::{
     DISPATCHER_BUDGET, DISPATCHER_PLAN, DISPATCHER_TICK, MEMORY_MODEL, PROJECTS, TICKETS,
 };
@@ -369,6 +371,12 @@ pub(crate) fn resolve_project(url: &Option<String>, id_or_name: &str) -> anyhow:
         .and_then(|p| p["id"].as_str())
         .map(|s| s.to_string())
         .ok_or_else(|| anyhow!("unknown project {id_or_name:?} (see `aidp gateway projects list`)"))
+}
+
+/// Registers a workspace with the daemon, which owns `projects.json` (`POST /api/projects`).
+pub fn register_project(url: &Option<String>, path: String) -> anyhow::Result<Project> {
+    let body = serde_json::to_value(ProjectPathBody { path })?;
+    Ok(serde_json::from_value(post(url, PROJECTS, body)?)?)
 }
 
 /// Arguments for [`start_body`] — grouped into a struct because the

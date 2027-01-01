@@ -39,3 +39,12 @@ fn symbols_in_filters_by_file_and_line_and_normalizes_slashes() {
 fn invalid_json_is_none() {
     assert!(CodeGraph::parse("nope").is_none());
 }
+
+#[test]
+fn a_method_label_is_found_by_its_bare_name() {
+    let graph = CodeGraph::parse(
+        r#"{"nodes":[{"id":"m","label":".Foo()","source_file":"a.rs","source_location":"L1"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(graph.symbols_named("foo"), [0]);
+}

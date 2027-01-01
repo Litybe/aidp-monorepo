@@ -3,8 +3,12 @@ use std::fs;
 
 const PROJECT: &str = "C:\\CODE\\alpha";
 
+fn config(home: &std::path::Path) -> std::path::PathBuf {
+    home.join(".claude")
+}
+
 fn write(home: &Path, id: &str, lines: &[Value]) {
-    let dir = slug_dir(home, PROJECT);
+    let dir = slug_dir(&config(home), PROJECT);
     fs::create_dir_all(&dir).unwrap();
     let body: Vec<String> = lines.iter().map(Value::to_string).collect();
     fs::write(dir.join(format!("{id}.jsonl")), body.join("\n")).unwrap();
@@ -27,7 +31,7 @@ fn transcript_becomes_neutral_events_with_turn_ends() {
             json!({"type":"user","message":{"content":"again"}}),
         ],
     );
-    let events = history(home.path(), PROJECT, "s1").unwrap();
+    let events = history(&config(home.path()), PROJECT, "s1").unwrap();
     let kinds: Vec<&str> = events.iter().map(|e| e["kind"].as_str().unwrap()).collect();
     assert_eq!(
         kinds,
@@ -54,9 +58,9 @@ fn history_is_capped_and_rejects_unknown_ids() {
         .map(|i| json!({"type":"assistant","message":{"content":[{"type":"text","text":format!("m{i}")}]}}))
         .collect();
     write(home.path(), "s2", &lines);
-    let events = history(home.path(), PROJECT, "s2").unwrap();
+    let events = history(&config(home.path()), PROJECT, "s2").unwrap();
     assert_eq!(events.len(), MAX_EVENTS);
     assert_eq!(events[MAX_EVENTS - 2]["text"], "m2499");
-    assert!(history(home.path(), PROJECT, "missing").is_err());
-    assert!(history(home.path(), PROJECT, "../x").is_err());
+    assert!(history(&config(home.path()), PROJECT, "missing").is_err());
+    assert!(history(&config(home.path()), PROJECT, "../x").is_err());
 }

@@ -15,7 +15,7 @@ fn bot_detection_table() {
         ("robot-lover", false),
     ];
     for (author, expected) in cases {
-        assert_eq!(is_bot(author, &cfg), expected, "{author}");
+        assert_eq!(is_bot(author, &cfg.bot_authors), expected, "{author}");
     }
 }
 
@@ -25,7 +25,7 @@ fn configured_bot_author_without_suffix_is_a_bot() {
         bot_authors: vec!["ci-helper".to_string()],
         ..SquadConfig::default()
     };
-    assert!(is_bot("CI-Helper", &cfg));
+    assert!(is_bot("CI-Helper", &cfg.bot_authors));
 }
 
 #[test]

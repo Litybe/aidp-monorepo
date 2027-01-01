@@ -5,9 +5,9 @@ use aidp_testkit::FakeGit;
 
 use crate::models::worktree_create_request::WorktreeCreateRequest;
 use crate::worktrees::{
-    create_branch_worktree, ensure, ensure_scratch, existing_for_branch, list_branches,
-    modified_count, release_branch_worktree, release_scratch, remove, remove_with_merged_oid,
-    sweep_merged_branches, RemoveError, WIP_REF_PREFIX,
+    create_branch_worktree, ensure, ensure_pr_worktree, ensure_scratch, existing_for_branch,
+    list_branches, modified_count, release_branch_worktree, release_scratch, remove,
+    remove_with_merged_oid, sweep_merged_branches, RemoveError, WIP_REF_PREFIX,
 };
 
 const KEY: &str = "LOC-1";
@@ -711,4 +711,129 @@ fn it_unlisted_leftover_dir_is_cleaned_and_registration_pruned() {
 
 fn claude_dirs() -> Vec<String> {
     vec![".claude".to_string()]
+}
+
+#[test]
+fn it_a_ticket_worktree_deleted_by_hand_is_recreated() {
+    let fx = fixture();
+    let first = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    std::fs::remove_dir_all(&first.workspace.path).unwrap();
+    assert!(existing_for_branch(&fx.git, &fx.project, &fx.vault, REPO, "feat/LOC-1").is_none());
+    let again = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    assert!(!again.reused);
+    assert!(again.workspace.path.join("a.txt").is_file());
+}
+
+#[test]
+fn it_a_ticket_worktree_on_an_unrelated_branch_is_refused() {
+    let fx = fixture();
+    let first = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    fx.run_git(&first.workspace.path, &["checkout", "-b", "wip"]);
+    assert!(existing_for_branch(&fx.git, &fx.project, &fx.vault, REPO, "feat/LOC-1").is_none());
+    let error = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap_err();
+    assert!(error.to_string().contains("another branch"), "{error}");
+}
+
+#[test]
+fn it_a_ticket_worktree_on_the_fix_branch_is_reused_and_reported_as_such() {
+    let fx = fixture();
+    let first = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    fx.run_git(&first.workspace.path, &["checkout", "-b", "fix/LOC-1"]);
+    let again = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    assert!(again.reused);
+    assert_eq!(again.workspace.branch.as_deref(), Some("fix/LOC-1"));
+}
+
+#[test]
+fn it_a_reused_worktree_gets_the_local_files_its_creation_missed() {
+    let fx = fixture();
+    let copy = vec![".aidp/*.json".to_string()];
+    let first = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    std::fs::create_dir_all(fx.project.join(".aidp")).unwrap();
+    std::fs::write(fx.project.join(".aidp/local.json"), "{}").unwrap();
+    let again = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &copy).unwrap();
+    assert!(again.reused);
+    let copied = first.workspace.path.join(".aidp/local.json");
+    assert_eq!(std::fs::read_to_string(copied).unwrap(), "{}");
+}
+
+/// Git on Windows with a held file: the first `worktree remove` drops the registration and fails,
+/// the next ones no longer know the directory.
+struct PartialRemoveRunner<'a> {
+    git: &'a FakeGit,
+    project: &'a Path,
+    worktree: &'a Path,
+    removes: std::sync::atomic::AtomicU32,
+}
+
+impl aidp_core::process_runner::ProcessRunner for PartialRemoveRunner<'_> {
+    fn output(
+        &self,
+        spec: &aidp_core::process_runner::ProcessSpec,
+    ) -> std::io::Result<std::process::Output> {
+        let is_remove = spec.args.iter().any(|arg| arg == "worktree")
+            && spec.args.iter().any(|arg| arg == "remove");
+        if !is_remove {
+            return self.git.output(spec);
+        }
+        let stderr = if self
+            .removes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            == 0
+        {
+            std::fs::remove_file(self.worktree.join(".git"))?;
+            self.git.run(self.project, &["worktree", "prune"]).unwrap();
+            "error: failed to delete: Permission denied"
+        } else {
+            "fatal: it is not a working tree"
+        };
+        Ok(std::process::Output {
+            status: failing_status(),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+        })
+    }
+
+    fn spawn(
+        &self,
+        spec: &aidp_core::process_runner::ProcessSpec,
+    ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
+        self.git.spawn(spec)
+    }
+}
+
+#[test]
+fn it_a_removal_that_lost_the_registration_still_deletes_the_directory_and_branch() {
+    let fx = fixture();
+    let path = ensure(&fx.git, &fx.project, &fx.vault, REPO, KEY, &[])
+        .unwrap()
+        .workspace
+        .path;
+    let runner = PartialRemoveRunner {
+        git: &fx.git,
+        project: &fx.project,
+        worktree: &path,
+        removes: Default::default(),
+    };
+    crate::worktrees::remove(&runner, &no_sleep, &fx.project, &path, KEY, &[]).unwrap();
+    assert!(!path.exists());
+    let branch = ["rev-parse", "--verify", "refs/heads/feat/LOC-1"];
+    assert!(fx.git.run(&fx.project, &branch).is_err());
+}
+
+#[test]
+fn it_a_scratch_worktree_add_is_retried_on_a_held_lock() {
+    let fx = fixture();
+    let runner = locked_runner(&fx.git, 1, INDEX_LOCKED);
+    let ensured = ensure_scratch(&runner, &fx.project, &fx.vault, REPO, SCRATCH).unwrap();
+    assert!(ensured.workspace.path.join("a.txt").is_file());
+}
+
+#[test]
+fn it_a_pr_worktree_add_is_retried_on_a_held_lock() {
+    let fx = fixture();
+    advance_origin(&fx, "topic", "b.txt");
+    let runner = locked_runner(&fx.git, 1, INDEX_LOCKED);
+    let ensured = ensure_pr_worktree(&runner, &fx.project, &fx.vault, REPO, 7, "topic").unwrap();
+    assert!(ensured.workspace.path.join("b.txt").is_file());
 }

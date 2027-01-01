@@ -48,5 +48,7 @@ pub const ACP_MODEL_MISMATCH_MIDDLE: &str = "` instead of the requested `";
 pub const ACP_MODEL_MISMATCH_TAIL: &str = "`: the provider or model is unknown to it";
 pub const ACP_NO_SESSION_MESSAGE: &str = "Hermes ACP opened no session";
 pub const ACP_UNKNOWN_QUESTION_MESSAGE: &str = "no pending question with this id";
+pub const UNLISTED_CHOICE_MESSAGE: &str =
+    "this Hermes question only takes one of its options, not a free answer";
 pub const ACP_MODEL_REPLACED_HEAD: &str = "Hermes replaced model ";
 pub const ACP_MODEL_REPLACED_MIDDLE: &str = " with ";

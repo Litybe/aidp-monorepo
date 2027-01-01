@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use aidp_gateway::worktrees::{ensure_pr_worktree, release_pr_worktree, EnsureError};
+use aidp_gateway::worktrees::{
+    ensure_pr_worktree, release_pr_worktree, remove_pr_worktree, EnsureError,
+};
 use aidp_testkit::{FakeGit, TempWorkspace};
 
 const BRANCH: &str = "feat/GH-7";
@@ -66,6 +68,7 @@ impl World {
             &self.vault,
             REPO,
             &[BRANCH.to_string()],
+            &|_| None,
         )
     }
 
@@ -158,4 +161,34 @@ fn releasing_leaves_every_other_holder_on_its_branch() {
     world.release().unwrap();
 
     assert_eq!(world.head_name(&lane), BRANCH);
+}
+
+#[test]
+fn a_worktree_someone_works_in_is_not_released() {
+    let world = world("pr-held");
+    let path = world.ensure().unwrap();
+
+    let error = release_pr_worktree(
+        &world.git,
+        &world.project,
+        &world.vault,
+        REPO,
+        &[BRANCH.to_string()],
+        &|_| Some("session s1".to_string()),
+    )
+    .unwrap_err();
+
+    assert!(error.contains("in use by session s1"), "{error}");
+    assert_eq!(world.head_name(&path), BRANCH);
+}
+
+#[test]
+fn a_released_worktree_with_everything_pushed_is_removed() {
+    let world = world("pr-released-removed");
+    let path = world.ensure().unwrap();
+    world.release().unwrap();
+
+    remove_pr_worktree(&world.git, &|_| {}, &world.project, &path, BRANCH, &[]).unwrap();
+
+    assert!(!path.exists());
 }

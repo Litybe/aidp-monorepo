@@ -14,8 +14,10 @@ use crate::models::memory_catch_up_report::MemoryCatchUpReport;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
 use crate::projects::{Project, Projects};
+use crate::store::{document_error_of, read_json_checked, write_text, UnreadableDocument};
 use crate::sync::lock;
 use crate::ticket_text_feed;
+use aidp_core::knowledge::is_ticket_key;
 use aidp_memory::embedding_index::{embed_projects, vector_counts};
 use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, RUN_SOURCE_PREFIX,
@@ -40,6 +42,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -57,6 +60,7 @@ const MEMORY_DIR: &str = "memory";
 const LEDGER_FILE: &str = "ingested.json";
 const SCRATCH_DIR: &str = "ingest-tmp";
 const LISTENER_THREAD: &str = "memory-listener";
+const INGEST_THREAD: &str = "memory-ingest";
 const REINDEX_THREAD: &str = "memory-reindex";
 const CATCH_UP_THREAD: &str = "memory-catch-up";
 const CATCH_UP_DAYS: i64 = 30;
@@ -69,6 +73,11 @@ const ISSUE_PREFIX: &str = "GH-";
 const KNOWLEDGE_PREFIX: &str = "Knowledge";
 /// Sources a merge refreshes: the ones a merged change can alter.
 pub const MERGE_SOURCES: [Source; 3] = [Source::Code, Source::Doc, Source::Bible];
+
+/// The unreadable-document report of the ingestion ledger under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    document_error_of::<BTreeMap<String, bool>>(state_dir, &format!("{MEMORY_DIR}/{LEDGER_FILE}"))
+}
 
 /// One re-index to run in the background.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +113,8 @@ pub enum Enqueued {
     Queued,
     /// A job for the same project and sources already waits; a full one upgrades it.
     Duplicate,
+    /// The worker thread could not be started: nothing will be re-indexed.
+    NotStarted,
 }
 
 #[derive(Default)]
@@ -425,6 +436,7 @@ impl MemoryHub {
             tracing::warn!(%error, "memory re-index worker not started");
             queue.running = false;
             queue.jobs.clear();
+            return Enqueued::NotStarted;
         }
         Enqueued::Started
     }
@@ -646,7 +658,7 @@ impl MemoryHub {
         let store = self.store()?;
         let manager = MemoryManager::new(&store);
         let mut total = IngestReport::default();
-        let mut ledger = self.read_ledger();
+        let mut ledger = self.read_ledger()?;
         let mut dirty = false;
         for file in files_named(&facts.run_dir, PROPOSALS_FILE) {
             let Ok(bytes) = std::fs::read(&file) else {
@@ -656,16 +668,19 @@ impl MemoryHub {
             if ledger.contains_key(&signature) {
                 continue;
             }
-            let report = match self.ingest_file(&manager, &project.key, &project.key, &bytes, facts)
-            {
-                Ok(report) => report,
-                Err(error) => {
-                    if dirty {
-                        self.write_ledger(&ledger);
+            let mut report =
+                match self.ingest_file(&manager, &project.key, &project.key, &bytes, facts) {
+                    Ok(report) => report,
+                    Err(error) => {
+                        if dirty {
+                            self.write_ledger(&ledger);
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
-                }
-            };
+                };
+            for rejection in &mut report.rejected {
+                rejection.file = file.display().to_string();
+            }
             if report.rejected.is_empty() {
                 ledger.insert(signature, true);
                 dirty = true;
@@ -725,7 +740,7 @@ impl MemoryHub {
             ingestor = ingestor.with_embedder(model);
         }
         let source = format!("{RUN_SOURCE_PREFIX}{}", facts.run_id);
-        let mut ledger = self.read_ledger();
+        let mut ledger = self.read_ledger()?;
         let mut dirty = false;
         for file in files {
             let Ok(bytes) = std::fs::read(&file) else {
@@ -809,25 +824,24 @@ impl MemoryHub {
         self.state_dir.join(MEMORY_DIR).join(LEDGER_FILE)
     }
 
-    fn read_ledger(&self) -> BTreeMap<String, bool> {
-        std::fs::read_to_string(self.ledger_path())
-            .ok()
-            .and_then(|content| serde_json::from_str(&content).ok())
-            .unwrap_or_default()
+    /// The signatures already ingested; an unreadable ledger is an error, never an empty one.
+    fn read_ledger(&self) -> Result<BTreeMap<String, bool>, MemoryError> {
+        let path = self.ledger_path();
+        read_json_checked(&path)
+            .map(Option::unwrap_or_default)
+            .map_err(|error| MemoryError::Invalid(format!("{}: {error}", path.display())))
     }
 
     /// Merges this pass's signatures into the ledger on disk, re-read under the lock, so
     /// concurrent passes never drop each other's entries.
     fn write_ledger(&self, ledger: &BTreeMap<String, bool>) {
         let _guard = lock(&self.ledger);
-        let mut merged = self.read_ledger();
-        merged.extend(ledger.iter().map(|(key, value)| (key.clone(), *value)));
-        let ledger = &merged;
-        let path = self.ledger_path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Err(error) = std::fs::write(&path, serde_json::to_vec(ledger).unwrap_or_default()) {
+        let saved = self.read_ledger().map_err(anyhow::Error::from);
+        let outcome = saved.and_then(|mut merged| {
+            merged.extend(ledger.iter().map(|(key, value)| (key.clone(), *value)));
+            write_text(&self.ledger_path(), &serde_json::to_string(&merged)?)
+        });
+        if let Err(error) = outcome {
             tracing::warn!(%error, "memory ingestion ledger not saved");
         }
     }
@@ -984,19 +998,41 @@ impl MemoryHub {
         *lock(&self.projects) = Some(projects.clone());
         let events = self.bus.subscribe();
         let hub = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name(LISTENER_THREAD.to_string())
-            .spawn(move || {
-                while let Ok(event) = events.recv() {
-                    crate::threads::guarded(LISTENER_THREAD, || {
-                        hub.on_event(&event, &runs, &projects)
-                    });
-                }
-            });
+        let spawned = spawn_relay(events, move |event| {
+            crate::threads::guarded(INGEST_THREAD, || hub.on_event(&event, &runs, &projects));
+        });
         if let Err(error) = spawned {
             tracing::warn!(%error, "memory listener not started");
         }
     }
+}
+
+/// Runs `handle` on its own thread for the events memory reacts to, so that slow handling
+/// never fills the bounded queue of `events`.
+fn spawn_relay(
+    events: Receiver<Value>,
+    handle: impl FnMut(Value) + Send + 'static,
+) -> std::io::Result<()> {
+    let (work, pending) = channel::<Value>();
+    std::thread::Builder::new()
+        .name(INGEST_THREAD.to_string())
+        .spawn(move || pending.into_iter().for_each(handle))?;
+    std::thread::Builder::new()
+        .name(LISTENER_THREAD.to_string())
+        .spawn(move || {
+            let wanted = events.into_iter().filter(|event| {
+                matches!(
+                    event["type"].as_str(),
+                    Some(EVENT_RUN_ENDED | EVENT_DISPATCHER_TICK | EVENT_FLOW_MERGED)
+                )
+            });
+            for event in wanted {
+                if work.send(event).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(())
 }
 
 fn reindex_payload(job: &ReindexJob, report: &IndexReport) -> Value {
@@ -1049,17 +1085,25 @@ fn walkdir_files(dir: &Path, name: &str) -> Vec<PathBuf> {
 
 /// The facts of a run, read from its record.
 fn facts_of(view: &NativeRunView) -> RunFacts {
+    let pr = crate::pr_workspace_holder::pr_number_of(&view.request.inputs);
+    let pr_as_key = pr.map(|number| format!("{ISSUE_PREFIX}{number}"));
     let issue = view
         .request
         .ticket
-        .clone()
-        .or_else(|| view.request.target.clone())
-        .map(|raw| normalize_issue(&raw));
+        .as_deref()
+        .or_else(|| {
+            view.request
+                .target
+                .as_deref()
+                .map(str::trim)
+                .filter(|target| is_ticket_key(target) && pr_as_key.as_deref() != Some(*target))
+        })
+        .map(normalize_issue);
     RunFacts {
         run_id: view.run_id.clone(),
         run_dir: view.run_dir.clone(),
         issue,
-        pr: crate::pr_workspace_holder::pr_number_of(&view.request.inputs),
+        pr,
     }
 }
 

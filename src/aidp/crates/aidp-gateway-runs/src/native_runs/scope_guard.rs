@@ -6,8 +6,7 @@ use crate::models::constants::git_lock::{
     LOCK_RETRY_DELAY, SECONDS_PER_MINUTE, STALE_LOCK_AGE,
 };
 use crate::models::constants::task_scope::{
-    COPY_MARKER, HEAD_REF, NUL_SEPARATED_FLAG, NUL_SEPARATOR, PORCELAIN_FLAG, RENAME_MARKER,
-    REV_PARSE_ARG, STATUS_ARG, STATUS_CODE_WIDTH, STATUS_PREFIX_WIDTH, UNITY_EDITOR_OWNED,
+    HEAD_REF, NUL_SEPARATED_FLAG, PORCELAIN_FLAG, REV_PARSE_ARG, STATUS_ARG, UNITY_EDITOR_OWNED,
     UNTRACKED_ALL_FLAG,
 };
 use crate::models::scope_baseline::ScopeBaseline;
@@ -20,6 +19,7 @@ use aidp_core::models::constants::scope::{MODE_CUSTOM, MODE_STAGE_DIR_ONLY};
 use aidp_core::plan::normalize_plan_path;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::scope::{classify, ScopeRules};
+use aidp_core::tool_client::{checked, ToolError};
 use aidp_util::programs::GIT_PROGRAM;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -36,6 +36,8 @@ const QUIET_FLAG: &str = "-q";
 const IGNORE_UNMATCH_FLAG: &str = "--ignore-unmatch";
 const PATH_SEPARATOR_ARG: &str = "--";
 const REVISION_PATH_SEPARATOR: char = ':';
+const NOT_A_REPOSITORY: &str = "not a git repository";
+const UNKNOWN_REVISION: &str = "unknown revision";
 const GIT_PATH_SEPARATOR: char = '/';
 const WINDOWS_PATH_SEPARATOR: char = '\\';
 
@@ -104,17 +106,21 @@ fn is_under(path: &str, prefix: &str) -> bool {
 }
 
 /// Records HEAD and the paths already dirty, before the stage runs. `exempt_prefix` is left alone.
-pub fn snapshot(workspace: &Path, git: &dyn Git, exempt_prefix: Option<&str>) -> ScopeBaseline {
+pub fn snapshot(
+    workspace: &Path,
+    git: &dyn Git,
+    exempt_prefix: Option<&str>,
+) -> Result<ScopeBaseline, ToolError> {
     let head = git.head(workspace);
-    let dirty_paths = head
-        .as_deref()
-        .map(|commit| git.changed(workspace, commit).into_iter().collect())
-        .unwrap_or_default();
-    ScopeBaseline {
+    let dirty_paths = match head.as_deref() {
+        Some(commit) => git.changed(workspace, commit)?.into_iter().collect(),
+        None => Default::default(),
+    };
+    Ok(ScopeBaseline {
         head,
         dirty_paths,
         exempt_prefix: exempt_prefix.map(str::to_string),
-    }
+    })
 }
 
 /// Restores every file the stage changed outside `stage_rules` and reports them.
@@ -130,7 +136,7 @@ pub fn verify(
         return Ok(ScopeVerdict::default());
     };
     let touched: Vec<String> = git
-        .changed(workspace, head)
+        .changed(workspace, head)?
         .into_iter()
         .filter(|path| !baseline.dirty_paths.contains(path))
         .filter(|path| !is_exempt(path, baseline.exempt_prefix.as_deref()))
@@ -158,18 +164,29 @@ pub fn capture_task_baseline(
     worktree: &Path,
     runner: &dyn ProcessRunner,
     exempt_prefix: Option<&str>,
-) -> TaskWriteBaseline {
-    let contents = dirty_contents(worktree, runner, exempt_prefix);
-    let hashes = contents
-        .iter()
-        .map(|(path, bytes)| (path.clone(), bytes.as_deref().map(hash_bytes)))
-        .collect();
-    TaskWriteBaseline {
-        head: current_head(worktree, runner),
+) -> Result<TaskWriteBaseline, ToolError> {
+    let mut hashes = BTreeMap::new();
+    let mut contents = BTreeMap::new();
+    let mut unreadable = BTreeSet::new();
+    for (path, read) in dirty_contents(worktree, runner, exempt_prefix)? {
+        hashes.insert(path.clone(), content_hash(&read));
+        match read {
+            Ok(bytes) => {
+                contents.insert(path, bytes);
+            }
+            Err(error) => {
+                tracing::warn!(%path, %error, "unreadable before the task: it will not be restored");
+                unreadable.insert(path);
+            }
+        }
+    }
+    Ok(TaskWriteBaseline {
+        head: current_head(worktree, runner)?,
         hashes,
         contents,
+        unreadable,
         exempt_prefix: exempt_prefix.map(str::to_string),
-    }
+    })
 }
 
 /// Paths whose presence or content differs from `baseline`, as git prints them.
@@ -177,11 +194,11 @@ pub fn changed_since(
     worktree: &Path,
     baseline: &TaskWriteBaseline,
     runner: &dyn ProcessRunner,
-) -> Vec<String> {
+) -> Result<Vec<String>, ToolError> {
     let current: BTreeMap<String, Option<u64>> =
-        dirty_contents(worktree, runner, baseline.exempt_prefix.as_deref())
+        dirty_contents(worktree, runner, baseline.exempt_prefix.as_deref())?
             .into_iter()
-            .map(|(path, bytes)| (path, bytes.as_deref().map(hash_bytes)))
+            .map(|(path, read)| (path, content_hash(&read)))
             .collect();
     let mut changed: BTreeSet<String> = current
         .iter()
@@ -195,7 +212,7 @@ pub fn changed_since(
             .filter(|path| !current.contains_key(*path))
             .cloned(),
     );
-    changed.into_iter().collect()
+    Ok(changed.into_iter().collect())
 }
 
 /// Flags every changed path that is a shared file or is neither a task file nor an allowed extra.
@@ -227,7 +244,9 @@ pub fn restore_task_violations(
     runner: &dyn ProcessRunner,
 ) -> anyhow::Result<()> {
     for path in violations {
-        if let Some(content) = baseline.contents.get(path) {
+        if baseline.unreadable.contains(path) {
+            tracing::warn!(%path, "not restored: its content before the task could not be read");
+        } else if let Some(content) = baseline.contents.get(path) {
             restore_content(worktree, path, content.as_deref())?;
         } else if let Some(head) = baseline.head.as_deref() {
             restore_file(worktree, head, path, runner, &std::thread::sleep)?;
@@ -250,30 +269,40 @@ fn normalized_set<'a>(paths: impl Iterator<Item = &'a String>) -> BTreeSet<Strin
     paths.map(|path| normalize_plan_path(path)).collect()
 }
 
-fn current_head(worktree: &Path, runner: &dyn ProcessRunner) -> Option<String> {
+/// `None` outside a repository or before the first commit; any other git failure is an error.
+fn current_head(worktree: &Path, runner: &dyn ProcessRunner) -> Result<Option<String>, ToolError> {
     let spec = git_spec(worktree).args([REV_PARSE_ARG, HEAD_REF]);
-    let output = runner.output(&spec).ok()?;
-    if !output.status.success() {
-        return None;
+    match checked(runner, &spec) {
+        Ok(stdout) => Ok(Some(String::from_utf8_lossy(&stdout).trim().to_string())),
+        Err(ToolError::Failed { stderr, .. })
+            if stderr.contains(NOT_A_REPOSITORY) || stderr.contains(UNKNOWN_REVISION) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Bytes of every dirty path; `None` marks a path missing from disk.
+/// Bytes of every dirty path; `None` marks a path missing from disk, an error one that cannot be read.
+#[expect(clippy::type_complexity, reason = "private map with one caller")]
 fn dirty_contents(
     worktree: &Path,
     runner: &dyn ProcessRunner,
     exempt_prefix: Option<&str>,
-) -> BTreeMap<String, Option<Vec<u8>>> {
-    dirty_paths(worktree, runner)
+) -> Result<BTreeMap<String, std::io::Result<Option<Vec<u8>>>>, ToolError> {
+    Ok(dirty_paths(worktree, runner)?
         .into_iter()
         .filter(|path| !is_exempt(path, exempt_prefix))
         .filter(|path| !is_editor_owned(worktree, path))
         .map(|path| {
-            let bytes = std::fs::read(worktree.join(&path)).ok();
-            (path, bytes)
+            let read = match std::fs::read(worktree.join(&path)) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            };
+            (path, read)
         })
-        .collect()
+        .collect())
 }
 
 /// Writes `content` back to `path`, or deletes the file when it was missing before.
@@ -288,38 +317,38 @@ fn restore_content(worktree: &Path, path: &str, content: Option<&[u8]>) -> anyho
     }
 }
 
+/// `None` for a path that is missing or cannot be read.
+fn content_hash(read: &std::io::Result<Option<Vec<u8>>>) -> Option<u64> {
+    read.as_ref().ok()?.as_deref().map(hash_bytes)
+}
+
 fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
 }
 
-/// Dirty paths from `git status --porcelain -z`, skipping the origin entry of renames and copies.
-fn dirty_paths(worktree: &Path, runner: &dyn ProcessRunner) -> Vec<String> {
+/// Dirty paths of the worktree, a rename listed under its new path only; none outside a repository.
+fn dirty_paths(worktree: &Path, runner: &dyn ProcessRunner) -> Result<Vec<String>, ToolError> {
     let spec = git_spec(worktree).args([
         STATUS_ARG,
         PORCELAIN_FLAG,
         NUL_SEPARATED_FLAG,
         UNTRACKED_ALL_FLAG,
     ]);
-    let Ok(output) = runner.output(&spec) else {
-        return Vec::new();
+    let stdout = match checked(runner, &spec) {
+        Ok(stdout) => stdout,
+        Err(ToolError::Failed { stderr, .. }) if stderr.contains(NOT_A_REPOSITORY) => {
+            return Ok(Vec::new())
+        }
+        Err(error) => return Err(error),
     };
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    let mut entries = text.split(NUL_SEPARATOR).filter(|entry| !entry.is_empty());
-    let mut paths = Vec::new();
-    while let Some(entry) = entries.next() {
-        let Some(code) = entry.get(..STATUS_CODE_WIDTH) else {
-            continue;
-        };
-        if code.contains(RENAME_MARKER) || code.contains(COPY_MARKER) {
-            entries.next();
-        }
-        if let Some(path) = entry.get(STATUS_PREFIX_WIDTH..) {
-            paths.push(path.to_string());
-        }
-    }
-    paths
+    Ok(
+        aidp_core::git::parse_porcelain_z(&String::from_utf8_lossy(&stdout))
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect(),
+    )
 }
 
 /// Puts `path` back to its baseline content, or deletes it when it did not exist then.

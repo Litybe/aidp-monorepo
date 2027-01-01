@@ -3,6 +3,7 @@
 
 use crate::models::constants::flow_sql::*;
 use crate::models::flow_split_state::FlowSplitState;
+use crate::models::flow_store_error::FlowStoreError;
 pub use crate::models::Runtime;
 pub use crate::models::{InboxItem, IndexEntry, JournalLine, WaitRecord};
 use crate::sync::lock;
@@ -179,47 +180,47 @@ impl FlowStore {
         self.flow_dir(repo, key).join(INPUTS_DIR)
     }
 
-    fn query_text(&self, sql: &str, key: &str) -> Option<String> {
-        let database = self.database().ok()?;
-        database
-            .read(|connection| {
-                Ok(connection
-                    .query_row(sql, [key], |row| row.get::<_, String>(0))
-                    .optional()?)
-            })
-            .map_err(|error| tracing::warn!(%error, key, "flow row not read"))
+    fn query_text(&self, sql: &str, key: &str) -> anyhow::Result<Option<String>> {
+        self.database()?.read(|connection| {
+            Ok(connection
+                .query_row(sql, [key], |row| row.get::<_, String>(0))
+                .optional()?)
+        })
+    }
+
+    /// The stored state of `key` with its cold part put back; `None` when it has no row.
+    fn stored_state(&self, key: &str) -> anyhow::Result<Option<Value>> {
+        let row = self.database()?.read(|connection| {
+            Ok(connection
+                .query_row(SELECT_STATE, [key], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })
+                .optional()?)
+        })?;
+        row.map(|(hot, def, ticket, flow)| {
+            join_state(&hot, def.as_deref(), ticket.as_deref(), &flow)
+        })
+        .transpose()
+    }
+
+    /// The state of run `key`; `None` only when it has none, an unreadable row being an error.
+    pub fn read_state(&self, key: &str) -> Result<Option<FlowState>, FlowStoreError> {
+        self.stored_state(key)
+            .and_then(|value| Ok(value.map(serde_json::from_value).transpose()?))
+            .map_err(|cause| FlowStoreError::new(key, &cause))
+    }
+
+    /// [`Self::read_state`] for displays: an unreadable state is logged and shown as absent.
+    pub fn load_state(&self, _repo: &str, key: &str) -> Option<FlowState> {
+        self.read_state(key)
+            .map_err(|error| tracing::warn!(%error, "flow state not shown"))
             .ok()
             .flatten()
-    }
-
-    /// The stored state of `key` with its cold part put back.
-    fn stored_state(&self, key: &str) -> Option<Value> {
-        let database = self.database().ok()?;
-        let (hot, def, ticket, flow) = database
-            .read(|connection| {
-                Ok(connection
-                    .query_row(SELECT_STATE, [key], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, Option<String>>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                            row.get::<_, String>(3)?,
-                        ))
-                    })
-                    .optional()?)
-            })
-            .map_err(|error| tracing::warn!(%error, key, "flow row not read"))
-            .ok()
-            .flatten()?;
-        join_state(&hot, def.as_deref(), ticket.as_deref(), &flow)
-            .map_err(|error| tracing::warn!(%error, key, "flow state unreadable"))
-            .ok()
-    }
-
-    pub fn load_state(&self, _repo: &str, key: &str) -> Option<FlowState> {
-        serde_json::from_value(self.stored_state(key)?)
-            .map_err(|error| tracing::warn!(%error, key, "flow state unreadable"))
-            .ok()
     }
 
     /// Upserts the flow row: state, status, current step and activity flag; the definition and
@@ -307,10 +308,23 @@ impl FlowStore {
             .unwrap_or_default()
     }
 
-    pub fn load_runtime(&self, _repo: &str, key: &str) -> Runtime {
+    /// The runtime of run `key`, empty when it has none. Read it this way before writing it back:
+    /// an unreadable row is an error.
+    pub fn read_runtime(&self, _repo: &str, key: &str) -> Result<Runtime, FlowStoreError> {
         self.query_text(SELECT_RUNTIME, key)
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .and_then(|text| match text {
+                Some(text) => Ok(serde_json::from_str(&text)?),
+                None => Ok(Runtime::default()),
+            })
+            .map_err(|cause| FlowStoreError::new(key, &cause))
+    }
+
+    /// [`Self::read_runtime`] for displays: an unreadable runtime is logged and shown as empty.
+    pub fn load_runtime(&self, repo: &str, key: &str) -> Runtime {
+        self.read_runtime(repo, key).unwrap_or_else(|error| {
+            tracing::warn!(%error, "flow runtime not shown");
+            Runtime::default()
+        })
     }
 
     pub fn save_runtime(&self, repo: &str, key: &str, runtime: &Runtime) -> anyhow::Result<()> {

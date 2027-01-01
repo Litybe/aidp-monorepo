@@ -28,6 +28,7 @@ pub struct RecordingGit {
     pub branch_value: Option<String>,
     pub log_value: Vec<Commit>,
     pub changed_value: Vec<String>,
+    pub changed_error: Option<String>,
     pub last_commit_dates: Mutex<BTreeMap<String, String>>,
     pub usable: bool,
     pub worktrees: Vec<PathBuf>,

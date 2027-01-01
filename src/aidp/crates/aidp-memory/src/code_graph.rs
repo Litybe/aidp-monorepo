@@ -186,9 +186,8 @@ fn graphify_data(raw: RawGraph) -> CodeGraphData {
         .into_iter()
         .filter_map(|node| {
             let (file_path, line) = node.location()?;
-            let name = node.label.trim_start_matches('.').trim_end_matches("()");
             Some(CodeNode {
-                name: name.to_string(),
+                name: node.name().to_string(),
                 id: node.id,
                 kind: UNKNOWN_KIND.to_string(),
                 file_path,

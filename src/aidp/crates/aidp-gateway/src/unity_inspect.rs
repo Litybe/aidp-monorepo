@@ -391,7 +391,11 @@ pub fn handle(
         })),
         "build" => json_reply(indexed().and_then(|index| {
             let report = inspect_build_with_index(root, &index)?;
-            let profiler_snapshots = load_profiler_snapshots(&profiler_file(app, &project.id));
+            let profiler_snapshots = load_profiler_snapshots(&profiler_file(app, &project.id))
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "profiler history not shown");
+                    Vec::new()
+                });
             Ok(BuildResponse {
                 report,
                 profiler_snapshots,

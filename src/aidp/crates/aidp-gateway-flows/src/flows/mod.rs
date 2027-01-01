@@ -242,7 +242,7 @@ impl FlowEngine {
         let Some(existing) = self.executor.store.index_get(key) else {
             return Ok(None);
         };
-        let runtime = self.executor.store.load_runtime(&existing.repo, key);
+        let runtime = self.executor.store.read_runtime(&existing.repo, key)?;
         if runtime.start_request.as_ref() == Some(request) {
             self.executor.refuse_purged(key)?;
             let state = self.get(key)?;
@@ -370,7 +370,10 @@ impl FlowEngine {
             };
             state.settings.extend(map);
         }
-        let mut runtime = self.executor.store.load_runtime(&project.repo, &state.key);
+        let mut runtime = self
+            .executor
+            .store
+            .read_runtime(&project.repo, &state.key)?;
         runtime.start_request = Some(request.clone());
         self.executor
             .store

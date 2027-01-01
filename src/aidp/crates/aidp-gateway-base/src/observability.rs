@@ -1,6 +1,7 @@
 //! Logging building blocks of the gateway: a query-safe request path and the file layer.
 //! The gateway never installs a subscriber; the binary composes the layers it wants.
 
+use crate::models::constants::local_view::{MASKED_TOKEN, URL_PREFIX};
 use std::path::Path;
 use tracing::Subscriber;
 use tracing_appender::non_blocking::WorkerGuard;
@@ -21,23 +22,35 @@ const LOGGABLE_QUERY_PARAMS: &[&str] = &["limit", "since", "status"];
 const LOG_DIR_NAME: &str = "logs";
 const LOG_FILE_NAME: &str = "gateway.log";
 
-/// Returns the request path for logs: the query string is dropped, except the
-/// parameters listed in [`LOGGABLE_QUERY_PARAMS`]. Any other parameter, `token` included, is never kept.
+/// The request path for logs: the local view token is masked, and of the query only
+/// [`LOGGABLE_QUERY_PARAMS`] are kept, never `token`.
 pub fn loggable_path(url: &str) -> String {
     let Some((path, query)) = url.split_once(QUERY_SEPARATOR) else {
-        return url.to_string();
+        return masked_view_token(url);
     };
+    let path = masked_view_token(path);
     let kept: Vec<&str> = query
         .split(PARAM_SEPARATOR)
         .filter(|pair| is_loggable_param(pair))
         .collect();
     if kept.is_empty() {
-        return path.to_string();
+        return path;
     }
     format!(
         "{path}{QUERY_SEPARATOR}{}",
         kept.join(&PARAM_SEPARATOR.to_string())
     )
+}
+
+/// The token of a local view URL stands for authentication.
+fn masked_view_token(path: &str) -> String {
+    let Some(rest) = path.strip_prefix(URL_PREFIX) else {
+        return path.to_string();
+    };
+    match rest.find('/') {
+        Some(end) => format!("{URL_PREFIX}{MASKED_TOKEN}{}", &rest[end..]),
+        None => format!("{URL_PREFIX}{MASKED_TOKEN}"),
+    }
 }
 
 fn is_loggable_param(pair: &str) -> bool {

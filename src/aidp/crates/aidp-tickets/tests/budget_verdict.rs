@@ -583,3 +583,35 @@ fn save_then_load_round_trips() {
 
     assert_eq!(loaded, stats, "a save followed by a load must be lossless");
 }
+
+#[test]
+fn a_reset_weekly_window_no_longer_holds_launches() {
+    let snap = mk_snapshot(
+        "ok",
+        false,
+        Some(win(0.10, now_s() + 3_600)),
+        Some(win(0.99, now_s() - 60)),
+        NOW_MS,
+    );
+
+    let decided = verdict(
+        Some(&snap),
+        0,
+        0,
+        &[],
+        &BudgetStats::default(),
+        &BudgetConfig::default(),
+        NOW_MS,
+    );
+
+    assert!(
+        matches!(
+            decided,
+            Verdict::Allow {
+                max_launches: 7,
+                ..
+            }
+        ),
+        "{decided:?}"
+    );
+}

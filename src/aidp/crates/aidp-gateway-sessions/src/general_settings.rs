@@ -3,8 +3,8 @@
 //! daemon read through [`stored`] and the typed readers below.
 
 use std::path::Path;
-use std::sync::Mutex;
 
+use aidp_agents::PermissionMode;
 use serde_json::{json, Map, Value};
 use tiny_http::Method;
 
@@ -12,10 +12,8 @@ use crate::models::constants::general_settings::*;
 use crate::models::constants::settings::SETTINGS_SEGMENT;
 use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
 use crate::provider_config_file::{
-    config_file, load_document, require_config_file, write_document,
+    config_file, load_document, lock_updates, require_config_file, write_document,
 };
-
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -141,7 +139,7 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
         Kind::Mode
             if value
                 .as_str()
-                .is_some_and(|m| PERMISSION_MODES.contains(&m)) =>
+                .is_some_and(|m| PermissionMode::parse(m).is_some()) =>
         {
             Ok(())
         }
@@ -292,9 +290,7 @@ fn replace(
     body: &Value,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(u16, Value), ProviderSettingsFailure> {
-    let _guard = WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = lock_updates();
     let before = load_document(file)?;
     let mut after = before.clone();
     if let Err(issues) = merge(&mut after, body) {

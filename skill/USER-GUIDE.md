@@ -391,7 +391,8 @@ Le verdict est `update` (≥ 0.78, avec **le fichier à éditer**), `ambiguous` 
 à relire), `create` (avec **le chemin exact à écrire**, nommé d'après la feature et jamais d'après un
 ticket), ou `supersede` — la note qui matche le mieux est elle-même périmée, son score est donc plafonné
 à `0.50` (elle reste une candidate, mais ne peut plus être une cible de mise à jour) et la cible devient
-la note nommée par son propre `superseded_by`. Tout stage `knowledge: feature` reçoit ce verdict **déjà calculé** dans son prompt, dérivé des
+la note au bout de sa chaîne `superseded_by` (un nom de fichier déjà pris reçoit un suffixe `-v2` ;
+à score égal, une note à jour l'emporte sur une note périmée). Tout stage `knowledge: feature` reçoit ce verdict **déjà calculé** dans son prompt, dérivé des
 inputs du run (`feature` et, quand le template les déclare, les clés de ticket et le sujet) — l'agent
 se voit donner le nom de fichier, il ne le
 choisit pas.

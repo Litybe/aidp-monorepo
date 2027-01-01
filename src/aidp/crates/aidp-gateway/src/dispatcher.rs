@@ -14,6 +14,7 @@ use crate::models::enums::{FlowTicketReason, PrClassification, SessionStatus};
 use crate::models::inbox_changed_event::InboxChangedEvent;
 use crate::models::launched_run::LaunchedRun;
 use crate::models::multi_budget_evaluation::MultiBudgetEvaluation;
+use crate::models::native_run_view::NativeRunView;
 use crate::models::{
     ActionBody, AdoptResponse, DispatcherPausedChangedEvent, TicketStartedEvent, TicketStatusEvent,
 };
@@ -1130,30 +1131,10 @@ impl Dispatcher {
     ) -> BuiltPlan {
         let running_records = self.sessions.live();
 
-        let running_slots: Vec<plan::RunningSlot> = running_records
-            .iter()
-            .map(|rec| plan::RunningSlot {
-                project: rec.project_name.clone(),
-                origin_kind: rec.origin.kind.clone(),
-                ticket_key: dispatcher_ticket_key(&rec.origin).map(str::to_string),
-                started_at_ms: DateTime::parse_from_rfc3339(&rec.started_at)
-                    .map(|d| d.timestamp_millis())
-                    .unwrap_or(0),
-                main_checkout: self
-                    .projects
-                    .get(&rec.project_name)
-                    .map(|p| plan::is_main_checkout(&rec.cwd, &p.path))
-                    // Unknown project: keep the old behaviour (the session occupies it).
-                    .unwrap_or(true),
-                // Without a `test_checkout` the test lane works in the main checkout.
-                test_checkout: in_test_checkout(
-                    self.projects.get(&rec.project_name).as_ref(),
-                    &rec.cwd,
-                ),
-            })
-            .collect();
+        let native_runs = self.dispatcher_native_runs();
+        let running_slots = self.running_slots(&running_records, &native_runs);
 
-        let state_running = Self::running_entries_from(&running_records);
+        let state_running = self.running_entries_from(&running_records, &native_runs);
 
         let now = now_ms();
 
@@ -1362,9 +1343,47 @@ impl Dispatcher {
         self.tick_inner(reason, false, Some(key))
     }
 
+    /// The sweeps and probes of what was already launched. Returns the in-progress list when the
+    /// native probe read it and ended no ticket.
+    fn follow_started(
+        &self,
+        store: &TicketStore,
+        run_housekeeping: bool,
+    ) -> Option<Vec<aidp_tickets::model::Ticket>> {
+        if self.first_tick.swap(false, Ordering::SeqCst) {
+            self.sweep_orphans(store);
+        }
+
+        // A test flow that ended with a failed checkout restore blocks the test lane until redone.
+        let flows_engine = lock(&self.flows).clone();
+        if let Some(engine) = flows_engine.as_ref() {
+            engine.retry_failed_restores();
+        }
+
+        if !run_housekeeping {
+            return None;
+        }
+        let due = match *lock(&self.last_sync) {
+            None => true,
+            Some(ts) => {
+                now_ms() - ts
+                    >= aidp_core::settings::current()
+                        .caches
+                        .merge_probe_interval_ms()
+            }
+        };
+        if due {
+            self.probe_reviews(store);
+            *lock(&self.last_sync) = Some(now_ms());
+        }
+        self.probe_native_runs(store)
+    }
+
     fn tick_inner(&self, reason: &str, run_housekeeping: bool, force_key: Option<&str>) -> Value {
+        // A forced start is a human's intent that no later tick would replay: it waits its turn.
         let _tick_guard = match self.tick_lock.try_lock() {
             Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) if force_key.is_some() => lock(&self.tick_lock),
             Err(TryLockError::WouldBlock) => return busy_report(reason),
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         };
@@ -1408,7 +1427,9 @@ impl Dispatcher {
             }
         }
 
+        // A budget wait only stops the launches: what already runs is still swept and probed.
         if let Some(report) = self.waiting_noop(&store, reason) {
+            self.follow_started(&store, run_housekeeping);
             return report;
         }
 
@@ -1417,36 +1438,19 @@ impl Dispatcher {
 
         // A paused dispatcher only stops claiming new tickets (the plan skips them as `paused`):
         // the sweeps, the probes and the lanes of the flows already started go on.
-        if self.first_tick.swap(false, Ordering::SeqCst) {
-            self.sweep_orphans(&store);
-        }
-
-        // A test flow that ended with a failed checkout restore blocks the test lane until redone.
-        let flows_engine = lock(&self.flows).clone();
-        if let Some(engine) = flows_engine.as_ref() {
-            engine.retry_failed_restores();
-        }
-
         let tickets_synced: Option<Value> = None;
-        let mut shared_in_progress = None;
-        if run_housekeeping {
-            let due = match *lock(&self.last_sync) {
-                None => true,
-                Some(ts) => {
-                    now_ms() - ts
-                        >= aidp_core::settings::current()
-                            .caches
-                            .merge_probe_interval_ms()
-                }
-            };
-            if due {
-                self.probe_reviews(&store);
-                *lock(&self.last_sync) = Some(now_ms());
-            }
-            shared_in_progress = self.probe_native_runs(&store);
-        }
+        let shared_in_progress = self.follow_started(&store, run_housekeeping);
 
-        let previous_mode = lock(&self.state).mode.clone();
+        // The shown mode is `paused` whenever the config pauses, so the wait is read from the
+        // budget verdict too.
+        let was_waiting = {
+            let previous = lock(&self.state);
+            previous.mode == DispatcherMode::Waiting.as_str()
+                || matches!(
+                    previous.budget.verdict.as_str(),
+                    VERDICT_WAIT | VERDICT_PAUSED
+                )
+        };
         let BuiltPlan {
             dispatch_plan,
             running: mut state_running,
@@ -1462,7 +1466,7 @@ impl Dispatcher {
             _ => None,
         };
 
-        if is_waiting && previous_mode != DispatcherMode::Waiting.as_str() {
+        if is_waiting && !was_waiting {
             let (window, utilization, limit) = match &rich_verdict {
                 budget::Verdict::Wait {
                     window,
@@ -1481,7 +1485,7 @@ impl Dispatcher {
                     FIELD_LIMIT: limit,
                 }),
             );
-        } else if !is_waiting && previous_mode == "waiting" {
+        } else if !is_waiting && was_waiting {
             self.bus.emit(
                 EVENT_DISPATCHER_RESUMED,
                 json!({ FIELD_REASON: BUDGET_RESUME_REASON }),
@@ -1819,18 +1823,31 @@ impl Dispatcher {
         reason: &str,
         key: &str,
     ) -> Option<Value> {
-        let running_records = self.sessions.live();
-        let slots_used = running_records
-            .iter()
-            .filter(|rec| rec.origin.kind == DISPATCHER_ORIGIN_KIND)
-            .count();
+        let running = self.running_slots(&self.sessions.live(), &self.dispatcher_native_runs());
+        let flows_engine = lock(&self.flows).clone();
+        let (dev_flows, bug_flows, _) = flows_engine
+            .as_ref()
+            .map(|engine| engine.lane_load_with_bugs(&|| store.bug_keys()))
+            .unwrap_or_default();
+        let lanes = plan::LaneLoad {
+            dev_flows,
+            bug_flows,
+            bug_keys: store.bug_keys(),
+            ..plan::LaneLoad::default()
+        };
+        let (dev_used, bug_used) = plan::lane_usage(&running, &lanes);
         let slots_max = cfg.slots as usize;
+        let lane_full = if lanes.bug_keys.contains(key) {
+            bug_used >= cfg.bug_slots as usize
+        } else {
+            dev_used >= slots_max
+        };
 
         let ForcedLaunch {
             outcome,
             session,
             warning,
-        } = if slots_used >= slots_max {
+        } = if lane_full {
             ForcedLaunch::without_session(skipped(NO_SLOT_REASON))
         } else {
             self.run_forced_launch(store, key, FORCED_OVER_PAUSE_REASON)
@@ -1886,28 +1903,105 @@ impl Dispatcher {
         Some(report)
     }
 
-    /// The dispatcher-owned `RunningEntry` rows for `dispatcher.json`, read fresh from running sessions.
+    /// The live native runs the dispatcher started. Their sessions carry the `run` origin, so
+    /// the run itself is what holds the slot.
+    fn dispatcher_native_runs(&self) -> Vec<NativeRunView> {
+        let Some(launcher) = &self.launcher else {
+            return Vec::new();
+        };
+        launcher
+            .native()
+            .list()
+            .into_iter()
+            .filter(|view| is_live_native(view.status))
+            .filter(|view| {
+                let origin = view.request.origin.as_ref();
+                origin.and_then(dispatcher_ticket_key).is_some()
+            })
+            .collect()
+    }
+
+    /// What occupies projects and slots: the live sessions and the dispatcher's native runs.
+    fn running_slots(
+        &self,
+        records: &[crate::sessions::SessionRecord],
+        native_runs: &[NativeRunView],
+    ) -> Vec<plan::RunningSlot> {
+        let slot = |project: &str, origin: &Origin, started_at: &str, cwd: &str| {
+            let known = self.projects.get(project);
+            plan::RunningSlot {
+                project: known
+                    .as_ref()
+                    .map_or_else(|| project.to_string(), |p| p.name.clone()),
+                origin_kind: origin.kind.clone(),
+                ticket_key: dispatcher_ticket_key(origin).map(str::to_string),
+                started_at_ms: DateTime::parse_from_rfc3339(started_at)
+                    .map(|d| d.timestamp_millis())
+                    .unwrap_or(0),
+                // Unknown project: keep the old behaviour (the session occupies it).
+                main_checkout: known
+                    .as_ref()
+                    .is_none_or(|p| plan::is_main_checkout(cwd, &p.path)),
+                // Without a `test_checkout` the test lane works in the main checkout.
+                test_checkout: in_test_checkout(known.as_ref(), cwd),
+            }
+        };
+        let sessions = records
+            .iter()
+            .map(|rec| slot(&rec.project_name, &rec.origin, &rec.started_at, &rec.cwd));
+        let runs = native_runs.iter().filter_map(|view| {
+            Some(slot(
+                &view.request.project_id,
+                view.request.origin.as_ref()?,
+                &view.started_at,
+                &view.workspace.to_string_lossy(),
+            ))
+        });
+        sessions.chain(runs).collect()
+    }
+
+    /// The dispatcher-owned `RunningEntry` rows for `dispatcher.json`, read fresh from what runs.
     /// Shared so the forced paths need not rebuild the whole plan.
     fn running_entries(&self) -> Vec<RunningEntry> {
-        Self::running_entries_from(&self.sessions.live())
+        self.running_entries_from(&self.sessions.live(), &self.dispatcher_native_runs())
     }
 
     fn running_entries_from(
+        &self,
         running_records: &[crate::sessions::SessionRecord],
+        native_runs: &[NativeRunView],
     ) -> Vec<RunningEntry> {
-        running_records
+        // A launch warning stays on its entry for as long as the launch runs.
+        let warnings: HashMap<String, Vec<String>> = lock(&self.state)
+            .running
             .iter()
-            .filter_map(|rec| {
-                let key = dispatcher_ticket_key(&rec.origin)?.to_string();
-                Some(RunningEntry {
-                    key,
-                    session_id: rec.id.clone(),
-                    project: rec.project_name.clone(),
-                    started_at: rec.started_at.clone(),
-                    warnings: Vec::new(),
-                })
+            .map(|entry| (entry.session_id.clone(), entry.warnings.clone()))
+            .collect();
+        let warnings_of = |id: &str| warnings.get(id).cloned().unwrap_or_default();
+        let sessions = running_records.iter().filter_map(|rec| {
+            let key = dispatcher_ticket_key(&rec.origin)?.to_string();
+            Some(RunningEntry {
+                key,
+                session_id: rec.id.clone(),
+                project: rec.project_name.clone(),
+                started_at: rec.started_at.clone(),
+                warnings: warnings_of(&rec.id),
             })
-            .collect()
+        });
+        let runs = native_runs.iter().filter_map(|view| {
+            let key = dispatcher_ticket_key(view.request.origin.as_ref()?)?.to_string();
+            Some(RunningEntry {
+                key,
+                session_id: view.run_id.clone(),
+                project: self
+                    .projects
+                    .get(&view.request.project_id)
+                    .map_or_else(|| view.request.project_id.clone(), |p| p.name),
+                started_at: view.started_at.clone(),
+                warnings: warnings_of(&view.run_id),
+            })
+        });
+        sessions.chain(runs).collect()
     }
 
     fn write_state(&self, store: &TicketStore, state: &DispatcherState) {
@@ -2016,6 +2110,7 @@ impl Dispatcher {
             }
             .into());
         }
+        let _config_guard = aidp_tickets::config::lock_updates();
         let _pause_guard = lock(&self.pause_lock);
         let mut cfg = aidp_tickets::config::load(&self.vault_root);
         if cfg.dispatcher.paused == paused {
@@ -2068,8 +2163,12 @@ impl Dispatcher {
                 return Some(pr);
             }
         }
-        let branch = feature_branch(key);
-        crate::changes::pr_for_branch(Path::new(cwd), &branch).map(|v| json_value_to_pr_info(&v))
+        TICKET_BRANCH_PREFIXES
+            .iter()
+            .find_map(|prefix| {
+                crate::changes::pr_for_branch(Path::new(cwd), &format!("{prefix}{key}"))
+            })
+            .map(|v| json_value_to_pr_info(&v))
     }
 
     /// One `Launch` from the plan: re-read, project resolution, queued transition, inputs file, `start()`.
@@ -2577,6 +2676,15 @@ impl Dispatcher {
             if running_ids.contains(&session_id) {
                 continue;
             }
+            // A native run that ended while the daemon was down has its own outcome: the probe
+            // applies it.
+            let native = self
+                .launcher
+                .as_ref()
+                .zip(candidate.autopilot.run_id.as_deref());
+            if native.is_some_and(|(launcher, run)| launcher.native().get(run).is_some()) {
+                continue;
+            }
             let Ok((ticket, _, _)) = store.get(&candidate.key) else {
                 continue;
             };
@@ -2967,6 +3075,16 @@ impl Dispatcher {
         let Some(ResolvedBusEvent { store, key, rec }) = self.resolve_bus_event(data) else {
             return;
         };
+        // A session the ticket no longer names (an earlier attempt, one cancelled at the gate
+        // timeout) has nothing left to say about it.
+        let named = store
+            .get(&key)
+            .ok()
+            .and_then(|(ticket, _, _)| ticket.autopilot.session_id);
+        if named.as_deref() != Some(rec.id.as_str()) {
+            self.tick(TICK_REASON_SESSION_ENDED);
+            return;
+        }
 
         let pr = self.find_pr(&rec.cwd, rec.workflow_run_id.as_deref(), &key);
         let outcome = match rec.status {
@@ -3036,12 +3154,12 @@ impl Dispatcher {
 
         if let Some(code) = rec.exit_code {
             if code != 0 {
-                let utilization_5h = snap
+                let now_s = now_ms() / 1000;
+                if snap
                     .as_ref()
                     .and_then(|s| s.five_hour.as_ref())
-                    .map(|w| w.utilization)
-                    .unwrap_or(0.0);
-                if utilization_5h >= budget_cfg.max_utilization_5h {
+                    .is_some_and(|w| w.is_saturated(budget_cfg.max_utilization_5h, now_s))
+                {
                     return true;
                 }
             }
@@ -3150,6 +3268,7 @@ impl Dispatcher {
                     if event.is_some() {
                         fresh.status = Status::Blocked;
                         fresh.autopilot.blocked_reason = Some(GATE_TIMEOUT_REASON.to_string());
+                        fresh.autopilot.session_id = None;
                     }
                     Ok(event)
                 });

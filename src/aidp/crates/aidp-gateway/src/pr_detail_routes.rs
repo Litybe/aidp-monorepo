@@ -193,7 +193,8 @@ pub fn handle_detail(
     ctx: &PrDetailContext<'_>,
     query: &PrDetailQuery,
 ) -> Result<Value, PrRouteError> {
-    let detail = pr_detail(ctx.runner, &query.repo, query.number).map_err(integration)?;
+    let detail =
+        pr_detail(ctx.runner, &query.repo, query.number, ctx.bot_authors).map_err(integration)?;
     to_value(detail)
 }
 

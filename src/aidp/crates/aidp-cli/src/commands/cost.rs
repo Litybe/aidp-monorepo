@@ -95,7 +95,7 @@ fn recost_sessions(
 }
 
 /// Locate the provider's transcripts directory, honouring its environment override.
-fn transcripts_dir(ctx: &Ctx) -> Option<PathBuf> {
+pub(super) fn transcripts_dir(ctx: &Ctx) -> Option<PathBuf> {
     let layout = provider_layout();
     if let Some(Ok(p)) = layout.transcripts_env.as_deref().map(std::env::var) {
         let pb = PathBuf::from(p);

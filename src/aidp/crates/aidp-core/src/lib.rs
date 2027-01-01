@@ -53,6 +53,7 @@ pub mod tokens;
 pub mod tool_client;
 pub mod toolset;
 pub mod usage_reader;
+pub mod user_settings;
 pub mod vault;
 pub mod vault_leak;
 pub mod verify;

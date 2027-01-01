@@ -262,6 +262,7 @@ impl Executor {
             self.store.vault_root(),
             &aidp_core::vault::repo_segment(&project.path),
             &branches,
+            &|path| self.ports.sessions.workspace_holder(path),
         )
         .err()
     }

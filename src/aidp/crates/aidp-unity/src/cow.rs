@@ -137,24 +137,27 @@ pub const fn is_robocopy_success(exit_code: i32) -> bool {
     exit_code >= 0 && exit_code <= ROBOCOPY_MAX_OK_EXIT
 }
 
-/// Parses copied file paths from robocopy `/BYTES /FP` stdout above `min_bytes`.
-pub fn parse_robocopy_copied_files(stdout: &str, min_bytes: u64, limit: usize) -> Vec<PathBuf> {
-    if limit == 0 {
-        return Vec::new();
-    }
+fn clone_sample(files: &[(u64, PathBuf)], min_bytes: u64, limit: usize) -> Vec<PathBuf> {
+    files
+        .iter()
+        .filter(|(bytes, _)| *bytes >= min_bytes)
+        .take(limit)
+        .map(|(_, path)| path.clone())
+        .collect()
+}
+
+/// Every file robocopy `/BYTES /FP` reports as copied, with its size.
+fn parse_robocopy_files(stdout: &str) -> Vec<(u64, PathBuf)> {
     let mut files = Vec::new();
     for raw_line in stdout.lines() {
-        if files.len() >= limit {
-            break;
-        }
         let line = raw_line.trim();
         if line.is_empty() || line.ends_with('/') || line.ends_with('\\') {
             continue;
         }
         let parsed = parse_robocopy_tab_line(line).or_else(|| parse_robocopy_space_line(line));
         if let Some((bytes, path)) = parsed {
-            if bytes >= min_bytes && !path.is_empty() {
-                files.push(PathBuf::from(path));
+            if !path.is_empty() {
+                files.push((bytes, PathBuf::from(path)));
             }
         }
     }
@@ -377,6 +380,43 @@ fn verify_clone_refcounts(
     Ok((files.len(), max_ref))
 }
 
+struct VerifiedClone {
+    files: Vec<(u64, PathBuf)>,
+    sampled: usize,
+    max_refcount: u64,
+}
+
+fn verify_clone(runner: &dyn ProcessRunner, stdout: &str) -> Result<VerifiedClone, UnityError> {
+    let files = parse_robocopy_files(stdout);
+    let sample = clone_sample(&files, MIN_CLONE_CHECK_BYTES, MAX_CLONE_CHECK_FILES);
+    if sample.is_empty() && !stdout.trim().is_empty() {
+        return Err(UnityError::CowUnverified {
+            detail: format!(
+                "no file of at least {MIN_CLONE_CHECK_BYTES} bytes among the {} copied",
+                files.len()
+            ),
+        });
+    }
+    let (sampled, max_refcount) = verify_clone_refcounts(runner, &sample)?;
+    Ok(VerifiedClone {
+        files,
+        sampled,
+        max_refcount,
+    })
+}
+
+fn head_commit(runner: &dyn ProcessRunner, project: &Path) -> Option<String> {
+    let spec = ProcessSpec::new(GIT_PROGRAM).args([
+        GIT_CHANGE_DIR,
+        &project.to_string_lossy(),
+        "rev-parse",
+        "HEAD",
+    ]);
+    let output = runner.output(&spec).ok()?;
+    let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !commit.is_empty()).then_some(commit)
+}
+
 /// Probes whether `dir` supports ReFS block cloning via `robocopy` and `fsutil`, then cleans up.
 pub fn cow_probe(runner: &dyn ProcessRunner, dir: &Path) -> CowProbeReport {
     let probe_dir = dir.join(format!("{PROBE_DIR_PREFIX}{}", std::process::id()));
@@ -517,13 +557,13 @@ fn swap_dir(target: &Path, staged: &Path, backup: &Path) -> Result<(), UnityErro
     Ok(())
 }
 
-fn write_index_file(index_path: &Path, copied_files: &[PathBuf]) -> Result<(), UnityError> {
+fn write_index_file(index_path: &Path, copied_files: &[(u64, PathBuf)]) -> Result<(), UnityError> {
     if let Some(parent) = index_path.parent() {
         fs::create_dir_all(parent)?;
     }
     let content = copied_files
         .iter()
-        .map(|path| path.to_string_lossy().to_string())
+        .map(|(_, path)| path.to_string_lossy().to_string())
         .collect::<Vec<_>>()
         .join("\n");
     fs::write(index_path, content)?;
@@ -610,28 +650,27 @@ pub fn seed(
     exclude_dirs.extend_from_slice(LIBRARY_DENY);
     exclude_dirs.extend_from_slice(TREE_EXCLUDE);
     let stdout = run_robocopy_clone(runner, &library, &golden_new, &exclude_dirs, &[])?;
-    let copied = parse_robocopy_copied_files(&stdout, MIN_CLONE_CHECK_BYTES, MAX_CLONE_CHECK_FILES);
-    let (sampled_files, max_refcount) = verify_clone_refcounts(runner, &copied)?;
+    let clone = verify_clone(runner, &stdout)?;
     swap_dir(&golden, &golden_new, &golden_old)?;
     let index_path = golden_index_path(git_common_dir, cache_root);
-    write_index_file(&index_path, &copied)?;
+    write_index_file(&index_path, &clone.files)?;
     let meta = CowGoldenMeta {
-        commit: None,
+        commit: head_commit(runner, project),
         unity_version: read_unity_version(project),
         source: Some(project.display().to_string()),
         created_at: Some(chrono::Utc::now().to_rfc3339()),
-        files: copied.len() as u64,
-        bytes: 0,
+        files: clone.files.len() as u64,
+        bytes: clone.files.iter().map(|(bytes, _)| bytes).sum(),
     };
     fs::write(&golden_meta_path, format_golden_meta(&meta))?;
     Ok(CowSeedReport {
         ok: true,
         project: project.to_path_buf(),
         golden_root: golden,
-        files_copied: copied.len(),
-        sampled_files,
-        max_refcount,
-        refs_headroom: refs_headroom(max_refcount),
+        files_copied: clone.files.len(),
+        sampled_files: clone.sampled,
+        max_refcount: clone.max_refcount,
+        refs_headroom: refs_headroom(clone.max_refcount),
         meta,
     })
 }
@@ -682,8 +721,8 @@ pub fn hydrate(
     fs::create_dir_all(&staged)?;
     let exclude_files = [GOLDEN_META_FILE];
     let stdout = run_robocopy_clone(runner, &golden, &staged, &[], &exclude_files)?;
-    let copied = parse_robocopy_copied_files(&stdout, MIN_CLONE_CHECK_BYTES, MAX_CLONE_CHECK_FILES);
-    let (sampled_files, max_refcount) = verify_clone_refcounts(runner, &copied)?;
+    let clone = verify_clone(runner, &stdout)?;
+    let max_refcount = clone.max_refcount;
     swap_dir(&library, &staged, &backup)?;
     let marker = worktree.join(HYDRATION_MARKER);
     let marker_content = format!(
@@ -697,8 +736,8 @@ pub fn hydrate(
         action: CowHydrateAction::Hydrated,
         worktree: worktree.to_path_buf(),
         golden_root: golden,
-        files_copied: copied.len(),
-        sampled_files,
+        files_copied: clone.files.len(),
+        sampled_files: clone.sampled,
         max_refcount,
         refs_headroom: refs_headroom(max_refcount),
         marker: Some(marker),

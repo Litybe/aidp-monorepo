@@ -308,7 +308,7 @@ pub fn ensure_knowledge_snapshot(state: &mut RunState) -> anyhow::Result<()> {
             )
         });
     if has_feature_writer {
-        snap.feature_resolution = Some(crate::prompt::feature_resolution_block(state));
+        snap.feature_resolution = Some(crate::prompt::feature_resolution_block(state, max_bytes));
     }
     update_state(state, |fresh| {
         if fresh.knowledge_snapshot.is_none() {

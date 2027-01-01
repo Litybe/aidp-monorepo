@@ -489,6 +489,26 @@ fn execute(database: &StateDb, sql: &'static str) {
 }
 
 #[test]
+fn an_unreadable_stored_run_is_reported_not_missing() {
+    let database = StateDb::open_in_memory().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    create_in(
+        &database,
+        &state(RUN_ID, root.path(), StageStatus::Pending),
+        None,
+    )
+    .unwrap();
+    execute(&database, "UPDATE runs SET data = '1'");
+    let error = load_from(&database, RUN_ID).unwrap_err().to_string();
+    assert!(
+        error.starts_with("unreadable stored run 20260101-000000-aaaa: parsing a stored run state"),
+        "{error}"
+    );
+    assert!(find_by_dir(&database, root.path()).is_err());
+    assert!(list(&database, &RunFilter::default()).unwrap().is_empty());
+}
+
+#[test]
 fn a_run_whose_row_cannot_be_written_is_counted_and_skipped_and_the_batch_commits() {
     let root = tempfile::tempdir().unwrap();
     let tree = legacy_tree(root.path(), &[RUN_ID, OTHER_RUN_ID]);

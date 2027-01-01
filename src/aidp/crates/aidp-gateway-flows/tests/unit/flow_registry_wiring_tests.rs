@@ -262,6 +262,35 @@ fn native_run_done_ends_with_outputs_from_the_run_dir() {
     assert!(!outputs.contains_key(OUTPUT_VERIFY));
 }
 
+#[test]
+fn native_outputs_read_the_file_of_the_latest_finished_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    for stage in ["a-review", "b-rereview"] {
+        std::fs::create_dir_all(dir.path().join(stage)).unwrap();
+        std::fs::write(dir.path().join(stage).join(VERIFY_FILE), "{}").unwrap();
+    }
+    let mut view = native_view(RunStatus::Done, dir.path());
+    view.stages = serde_json::from_value(json!([
+        { "name": "a-review", "status": "done", "finishedAt": "2026-10-07T00:00:01Z" },
+        { "name": "b-rereview", "status": "done", "finishedAt": "2026-10-07T00:00:02Z" },
+    ]))
+    .unwrap();
+    let SessionState::Ended { outputs, .. } = native_session_state(&view) else {
+        panic!("a done run must end");
+    };
+    let latest = dir.path().join("b-rereview").join(VERIFY_FILE);
+    assert_eq!(outputs[OUTPUT_VERIFY], json!(latest.to_string_lossy()));
+}
+
+#[test]
+fn a_run_left_running_by_a_failed_session_ends_failed() {
+    let running = RunStatus::Running.as_str().to_string();
+    assert_eq!(
+        outcome_status(running, SessionStatus::Failed),
+        PipelineRunStatus::Failed.as_str()
+    );
+}
+
 /// Failed, paused and gated native runs end as failed; a cancelled one as cancelled.
 #[test]
 fn native_run_terminal_statuses_map_to_run_statuses() {
@@ -334,5 +363,166 @@ fn pipeline_start_request_carries_the_effort() {
     assert_eq!(
         pipeline_start_request(&launch).effort.as_deref(),
         Some(RETRY_EFFORT_HIGH)
+    );
+}
+
+struct HeldStdout;
+
+impl std::io::Read for HeldStdout {
+    fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+struct HeldChild;
+
+impl aidp_core::process_runner::SpawnedChild for HeldChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        Some(Box::new(HeldStdout))
+    }
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        Some(Box::new(std::io::sink()))
+    }
+    fn id(&self) -> Option<u32> {
+        None
+    }
+    fn wait(&mut self) -> std::io::Result<i32> {
+        Ok(0)
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(None)
+    }
+    fn kill(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Spawns children that never end.
+struct HeldRunner(aidp_core::process_runner::ScriptedProcessRunner);
+
+impl aidp_core::process_runner::ProcessRunner for HeldRunner {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        self.0.output(spec)
+    }
+
+    fn spawn(
+        &self,
+        _spec: &ProcessSpec,
+    ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
+        Ok(Box::new(HeldChild))
+    }
+}
+
+/// With no usage snapshot one dispatcher session is allowed at a time, flow launches included.
+#[test]
+fn rate_limit_guard_counts_the_live_dispatcher_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let projects = Arc::new(crate::projects::Projects::load(state));
+    let project = projects.add(state.to_str().unwrap());
+    let sessions = SessionManager::load_with_runner(
+        state,
+        Arc::new(crate::bus::Bus::new()),
+        projects,
+        Arc::new(HeldRunner(Default::default())),
+    );
+    let guard = RateLimitGuard::new(
+        sessions.clone(),
+        state.join(VAULT_DIRECTORY),
+        Arc::new(SystemClock),
+    );
+    assert!(guard.allows(LAUNCH_TEMPLATE));
+
+    sessions
+        .start(StartRequest {
+            project_id: project.id,
+            engine: Some("prompt".to_string()),
+            prompt: Some("hello".to_string()),
+            origin: Some(Origin {
+                kind: "dispatcher".to_string(),
+                r#ref: None,
+                label: None,
+            }),
+            ..StartRequest::default()
+        })
+        .expect("the session starts");
+
+    assert!(!guard.allows(LAUNCH_TEMPLATE));
+}
+
+const EXECUTION_KEY: &str = "LOC-7-run-a";
+const SIBLING_KEY: &str = "LOC-7-run-b";
+const OTHER_STEP: &str = "review";
+const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
+
+/// The reconcile adopts only the live step session of its own execution, never a cancelling one.
+#[test]
+fn manager_sessions_adopt_only_the_live_step_session_of_the_execution() {
+    let _vault_off = aidp_testkit::EnvGuard::set("AIDP_VAULT", "off");
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let worktree = state
+        .join(EXECUTION_KEY)
+        .join(crate::worktrees::WORKTREE_DIR);
+    std::fs::create_dir_all(&worktree).unwrap();
+    let projects = Arc::new(crate::projects::Projects::load(state));
+    let project = projects.add(state.to_str().unwrap());
+    let sessions = SessionManager::load_with_runner(
+        state,
+        Arc::new(crate::bus::Bus::new()),
+        projects.clone(),
+        Arc::new(HeldRunner(Default::default())),
+    );
+    let native = crate::native_runs::NativeRunManager::new(crate::native_runs::NativeDeps::new(
+        sessions.clone(),
+        projects.clone(),
+        Arc::new(crate::bus::Bus::new()),
+        Arc::new(AlwaysAllow),
+        Arc::new(crate::models::LocalLock::default()),
+        state,
+        None,
+    ));
+    let launcher = Arc::new(RunLauncher::new(sessions.clone(), native));
+    let port = ManagerSessions::new(sessions.clone(), projects, launcher);
+    let record = sessions
+        .start(StartRequest {
+            project_id: project.id,
+            engine: Some("prompt".to_string()),
+            prompt: Some("hello".to_string()),
+            origin: Some(Origin {
+                kind: OriginKind::Flow.as_str().to_string(),
+                r#ref: Some(LAUNCH_KEY.to_string()),
+                label: Some(LAUNCH_STEP.to_string()),
+            }),
+            workspace: Some(crate::worktrees::path_workspace_request(&worktree)),
+            ..StartRequest::default()
+        })
+        .expect("the session starts");
+    let Launch::Started(record) = record else {
+        panic!("expected a started session");
+    };
+
+    assert_eq!(
+        port.live_run_of(EXECUTION_KEY, LAUNCH_KEY, LAUNCH_STEP),
+        Some(record.id.clone())
+    );
+    assert_eq!(
+        port.live_run_of(EXECUTION_KEY, LAUNCH_KEY, OTHER_STEP),
+        None
+    );
+    assert_eq!(port.live_run_of(SIBLING_KEY, LAUNCH_KEY, LAUNCH_STEP), None);
+
+    let (canceller, id) = (sessions.clone(), record.id.clone());
+    std::thread::spawn(move || canceller.cancel(&id));
+    let deadline = std::time::Instant::now() + CANCEL_DEADLINE;
+    while sessions.get(&record.id).expect("the record").status != SessionStatus::Cancelling {
+        assert!(std::time::Instant::now() < deadline, "never cancelling");
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        port.live_run_of(EXECUTION_KEY, LAUNCH_KEY, LAUNCH_STEP),
+        None
     );
 }

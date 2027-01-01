@@ -182,3 +182,34 @@ fn find_agent_jsonl_finds_the_workflow_layout() {
 
     std::fs::remove_dir_all(&tmp).ok();
 }
+
+#[test]
+fn an_assistant_line_with_content_blocks_is_counted() {
+    let tmp = setup_tmp("content-blocks");
+    let wf_dir = tmp
+        .join("projects")
+        .join("C--ws-demo")
+        .join("s1")
+        .join("subagents")
+        .join("workflows")
+        .join("wf_fx");
+    std::fs::create_dir_all(&wf_dir).unwrap();
+    let marker = fixture("agent-fx02.jsonl");
+    let marker = marker.lines().next().expect("first line");
+    let answer = r#"{"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":40}}}"#;
+    std::fs::write(
+        wf_dir.join("agent-fx02.jsonl"),
+        format!("{marker}\n{answer}\n"),
+    )
+    .unwrap();
+
+    let results = scan_run_agents(
+        &tmp.join("projects"),
+        &PathBuf::from("C:/ws/demo"),
+        "20260101-000000-0001",
+    );
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].usage.output_tokens, 40);
+    std::fs::remove_dir_all(&tmp).ok();
+}

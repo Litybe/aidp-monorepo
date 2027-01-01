@@ -4,7 +4,7 @@ use super::agent_job_builder::build_agent_job;
 use super::external_session::{external_attempts, ExternalSpec};
 use super::reply::{read_reply, repair_instruction, REPLY_FILE};
 use super::scope_guard;
-use super::state::{RunControl, RunStore};
+use super::state::{merge_usage, RunControl, RunStore};
 use super::NativeDeps;
 use crate::models::awaited_session::AwaitedSession;
 use crate::models::constants::agent_jobs::{
@@ -35,6 +35,7 @@ use aidp_core::prompt::build_prompt_text_with_form;
 use aidp_core::run::{ComplexityBucket, StageUsage, UsageSource};
 use aidp_core::scope;
 use aidp_core::tokens::TokenUsage;
+use aidp_core::DomainError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -208,17 +209,23 @@ pub fn priced_usage(
     }
 }
 
+/// What is left of the run cap once `spent` is paid, `None` without a cap; an error once it is used up.
+pub fn remaining_budget(cap: Option<f64>, spent: f64) -> Result<Option<f64>, DomainError> {
+    let Some(cap) = cap.filter(|cap| *cap > 0.0) else {
+        return Ok(None);
+    };
+    if spent >= cap {
+        return Err(DomainError::Conflict(format!(
+            "run budget of {cap} USD is used up ({spent:.2} USD spent)"
+        )));
+    }
+    Ok(Some(cap - spent))
+}
+
 pub fn add_usage(total: Option<StageUsage>, extra: Option<StageUsage>) -> Option<StageUsage> {
-    match (total, extra) {
-        (Some(mut sum), Some(more)) => {
-            sum.input += more.input;
-            sum.output += more.output;
-            sum.cache_creation += more.cache_creation;
-            sum.cache_read += more.cache_read;
-            sum.cost_usd = Some(sum.cost_usd.unwrap_or(0.0) + more.cost_usd.unwrap_or(0.0));
-            Some(sum)
-        }
-        (sum, more) => sum.or(more),
+    match extra {
+        Some(more) => Some(merge_usage(total, &more)),
+        None => total,
     }
 }
 
@@ -281,7 +288,8 @@ impl Dispatcher {
         );
         let baseline = job
             .guard_scope
-            .then(|| scope_guard::snapshot(&workspace, self.deps.git.as_ref(), exempt.as_deref()));
+            .then(|| scope_guard::snapshot(&workspace, self.deps.git.as_ref(), exempt.as_deref()))
+            .transpose()?;
         std::fs::create_dir_all(&job.reply_dir)?;
         let mut run = if external {
             self.run_external(job)?
@@ -443,7 +451,8 @@ impl Dispatcher {
         let requested = requested_stage_mode(request.permission_mode.as_deref(), request.headless)?;
         loop {
             let mode = self.control.permission_mode(requested);
-            let Some(id) = self.launch(job, prompt, mode, resume_from)? else {
+            let unrecorded = usage.as_ref().and_then(|used| used.cost_usd);
+            let Some(id) = self.launch(job, prompt, mode, resume_from, unrecorded)? else {
                 return Ok(None);
             };
             self.store.attach_session(&job.label, &id)?;
@@ -514,6 +523,7 @@ impl Dispatcher {
         prompt: &str,
         mode: PermissionMode,
         resume_from: Option<&str>,
+        unrecorded_cost: Option<f64>,
     ) -> anyhow::Result<Option<String>> {
         let view = self.store.view();
         let provider = self.provider_for(&job.stage, &view)?;
@@ -526,7 +536,18 @@ impl Dispatcher {
                 self.control.wait_for_wake(BUDGET_WAIT);
                 continue;
             }
-            let request = self.start_request(job, prompt, &view, &provider, mode, resume_from);
+            let mut request = self.start_request(job, prompt, &view, &provider, mode, resume_from);
+            let spent: f64 = self
+                .store
+                .view()
+                .stages
+                .iter()
+                .filter_map(|row| row.cost_usd)
+                .sum();
+            request.max_budget_usd = remaining_budget(
+                view.request.max_budget_usd,
+                spent + unrecorded_cost.unwrap_or(0.0),
+            )?;
             match self.deps.sessions.start(request)? {
                 Launch::Started(record) => return Ok(Some(record.id)),
                 Launch::Queued(queued) => {
@@ -568,6 +589,11 @@ impl Dispatcher {
             denied_shell_commands: view.request.denied_shell_commands.clone(),
             denied_mcp_tools: view.request.denied_mcp_tools.clone(),
             workflow_mcp: view.request.workflow_mcp.clone(),
+            context_from: view
+                .request
+                .context_from
+                .clone()
+                .filter(|_| resume_from.is_none()),
             rag_project: crate::rag_mcp::project_of(&self.pipe.settings, &view.request.project_id),
             provider: resume_from.is_none().then(|| provider.to_string()),
             route_role: Some(job.stage.agent.as_str().to_string()),

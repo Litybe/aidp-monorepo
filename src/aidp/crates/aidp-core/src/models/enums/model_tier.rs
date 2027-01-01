@@ -15,6 +15,14 @@ pub enum ModelTier {
 }
 
 impl ModelTier {
+    /// Whether the tier is opus or above.
+    pub const fn is_heavy(self) -> bool {
+        match self {
+            Self::High | Self::Fabulous => true,
+            Self::Medium | Self::Low => false,
+        }
+    }
+
     /// Wire value, identical to the serialized form.
     pub const fn as_str(&self) -> &'static str {
         match self {

@@ -194,6 +194,15 @@ impl Parser<'_> {
                 format!("`{left}` only takes `=` and `!=`"),
             ));
         }
+        if NUMBER_FACTS.contains(&left.as_str())
+            && !NUMBER_FACTS.contains(&right.as_str())
+            && right.parse::<f64>().is_err()
+        {
+            return Err(failure(
+                self.text,
+                format!("`{left}` compares to a number, not `{right}`"),
+            ));
+        }
         Ok(PolicyCondition::Compare {
             quantifier,
             left,

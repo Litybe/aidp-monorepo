@@ -193,3 +193,20 @@ fn a_corrupt_projects_file_is_never_overwritten_and_is_reported() {
         .collect();
     assert_eq!(files, vec![PROJECTS_FILE_NAME.to_string()]);
 }
+
+#[test]
+fn a_trailing_slash_does_not_register_a_checkout_twice() {
+    let workspace = TempWorkspace::new("projects_trailing_slash");
+    let projects = Projects::load(&workspace.child(STATE_DIR));
+    let path = repo(&workspace, ALPHA).to_string_lossy().replace('\\', "/");
+
+    let first = projects.add(&path);
+    let again = projects.add(&format!("{path}/"));
+    let mut copy = first.clone();
+    copy.id = BETA.to_string();
+    copy.path = format!("{path}/");
+
+    assert_eq!(again.id, first.id);
+    assert_eq!(projects.import(vec![copy]), 0);
+    assert_eq!(projects.list().len(), 1);
+}

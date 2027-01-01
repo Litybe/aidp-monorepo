@@ -22,6 +22,7 @@ pub mod provider_budget_input;
 pub mod provider_cooldowns;
 pub mod provider_question;
 pub mod provider_question_option;
+pub mod question_queue;
 pub mod routing_decision_record;
 pub mod routing_outcome_record;
 pub mod routing_state;

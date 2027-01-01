@@ -34,6 +34,7 @@ struct FakeGithub {
     open: Mutex<Vec<GithubIssue>>,
     closed: Mutex<Vec<GithubIssue>>,
     dependencies: Mutex<HashMap<u64, Vec<IssueDependency>>>,
+    dependencies_down: Mutex<bool>,
     edits: Mutex<Vec<LabelEdit>>,
     comments: Mutex<Vec<(u64, String)>>,
 }
@@ -87,6 +88,7 @@ impl GithubPort for FakeGithub {
     }
 
     fn blocked_by(&self, _repo: &str, number: u64) -> anyhow::Result<Vec<IssueDependency>> {
+        anyhow::ensure!(!*self.dependencies_down.lock().unwrap(), "HTTP 502");
         Ok(self
             .dependencies
             .lock()
@@ -412,6 +414,56 @@ fn blockers_come_from_the_body_and_the_native_dependencies() {
     );
 }
 
+fn blocked_port() -> FakeGithub {
+    let port = FakeGithub::with_open(vec![
+        issue(1, "Socle", "CA-1", &["dev", "aidp:ready"]),
+        issue(3, "Suite", "CA-1", &["dev", "aidp:ready"]),
+    ]);
+    port.dependencies.lock().unwrap().insert(
+        3,
+        vec![IssueDependency {
+            repo: REPO.to_string(),
+            number: 12,
+            state: IssueState::Open,
+        }],
+    );
+    port
+}
+
+fn blocker_keys(workspace: &TempWorkspace, key: &str) -> Vec<String> {
+    let github = get(workspace, key).0.github.unwrap();
+    github.blocked_by.into_iter().map(|link| link.key).collect()
+}
+
+#[test]
+fn an_unread_dependency_list_keeps_the_known_blockers() {
+    let workspace = vault("gh-deps-down");
+    let port = blocked_port();
+    run(&workspace, &port);
+    *port.dependencies_down.lock().unwrap() = true;
+
+    let report = run(&workspace, &port);
+
+    assert_eq!(blocker_keys(&workspace, "GH-3"), vec!["GH-12".to_string()]);
+    assert!(!report.errors.is_empty());
+}
+
+#[test]
+fn an_issue_beyond_the_listing_limit_still_reads_its_dependencies() {
+    let workspace = vault("gh-deps-limit");
+    let port = blocked_port();
+    run(&workspace, &port);
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let limited = SyncOptions {
+        limit: Some(1),
+        ..SyncOptions::default()
+    };
+
+    sync(&store, &port, &limited).unwrap();
+
+    assert_eq!(blocker_keys(&workspace, "GH-3"), vec!["GH-12".to_string()]);
+}
+
 #[test]
 fn milestone_and_priority_labels_are_mirrored() {
     let workspace = vault("gh-milestone");
@@ -454,6 +506,65 @@ fn an_unchanged_issue_is_counted_unchanged() {
     run(&workspace, &port);
     let report = run(&workspace, &port);
     assert_eq!((report.unchanged, report.updated), (1, 0));
+}
+
+#[test]
+fn a_mirror_cancelled_by_hand_stays_cancelled_while_its_issue_stays_open() {
+    let workspace = vault("gh-cancelled");
+    let port = FakeGithub::with_open(vec![issue(1, "Dash", "CA-1", &["dev", "aidp:ready"])]);
+    run(&workspace, &port);
+    let store = TicketStore::open(workspace.path()).unwrap();
+    store
+        .update("GH-1", |ticket, _, _| {
+            ticket.status = Status::Cancelled;
+            Ok(())
+        })
+        .unwrap();
+
+    run(&workspace, &port);
+
+    assert_eq!(get(&workspace, "GH-1").0.status, Status::Cancelled);
+}
+
+#[test]
+fn a_new_mirror_of_a_to_test_issue_enters_the_test_lane() {
+    let workspace = vault("gh-new-to-test");
+    let port = FakeGithub::with_open(vec![issue(1, "Dash", "CA-1", &["dev", "aidp:to-test"])]);
+
+    run(&workspace, &port);
+
+    assert_eq!(get(&workspace, "GH-1").0.autopilot.phase(), Phase::ToTest);
+    assert!(port.edited().is_empty(), "{:?}", port.edited());
+}
+
+#[test]
+fn labelling_a_to_test_ticket_ready_leaves_the_test_lane() {
+    let workspace = vault("gh-leave-test");
+    let port = FakeGithub::with_open(vec![issue(1, "Dash", "CA-1", &["dev", "aidp:to-test"])]);
+    run(&workspace, &port);
+    let store = TicketStore::open(workspace.path()).unwrap();
+
+    label_ticket(&store, &port, "GH-1", "ready").unwrap();
+
+    assert_eq!(get(&workspace, "GH-1").0.autopilot.phase(), Phase::Dev);
+}
+
+#[test]
+fn a_mirror_routed_by_hand_is_no_longer_held_for_routing() {
+    let workspace = vault("gh-hand-routed");
+    let port = FakeGithub::with_open(vec![issue(1, "Sans étiquette", "CA-1", &["aidp:ready"])]);
+    run(&workspace, &port);
+    TicketStore::open(workspace.path())
+        .unwrap()
+        .move_to_service("GH-1", "pixelhood-code")
+        .unwrap();
+    port.set_labels(1, &["aidp:ready"]);
+
+    run(&workspace, &port);
+
+    let ticket = get(&workspace, "GH-1").0;
+    assert_eq!(ticket.status, Status::Todo);
+    assert_eq!(reason(&ticket), None);
 }
 
 #[test]

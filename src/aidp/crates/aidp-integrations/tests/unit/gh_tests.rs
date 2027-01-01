@@ -137,3 +137,38 @@ fn gh_resolves_to_the_configured_program() {
     aidp_core::settings::install(Default::default());
     assert_eq!(program, fake.to_string_lossy());
 }
+
+const PR_VIEW_VERB: &str = "view";
+const PR_VIEW_REPLY: &str = r#"{"number":7}"#;
+const TWO_THREAD_PAGES: &str = r#"[
+{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":true,"endCursor":"c"},"nodes":[{"id":"T1"}]}}}}},
+{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"id":"T101"}]}}}}}
+]"#;
+
+/// Answers `pr view`, then the review threads as two slurped pages.
+struct PagedThreadsGh;
+
+impl ProcessRunner for PagedThreadsGh {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        let reply = if spec.args.iter().any(|arg| arg == PR_VIEW_VERB) {
+            PR_VIEW_REPLY
+        } else {
+            TWO_THREAD_PAGES
+        };
+        FixedGh(0, reply, "").output(spec)
+    }
+
+    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::Error::other("spawn is not scripted"))
+    }
+}
+
+#[test]
+fn review_threads_of_every_page_are_listed() {
+    let listed = with_runner(Arc::new(PagedThreadsGh), || {
+        pr_review_threads(Some("7"), Some("o/r"), true)
+    })
+    .unwrap();
+    assert_eq!(listed["total"], 2);
+    assert_eq!(listed["threads"][1]["thread_id"], "T101");
+}

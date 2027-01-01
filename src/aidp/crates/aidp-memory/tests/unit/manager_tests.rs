@@ -515,3 +515,19 @@ fn an_active_vector_twin_is_refused_but_a_close_one_is_flagged() {
     let outcome = manager.add_checked(close, Some(&embedder)).unwrap();
     assert_eq!(outcome.similar.as_deref(), Some("M-1"));
 }
+
+#[test]
+fn a_non_ascii_id_is_refused_not_a_crash() {
+    assert!(matches!(parse_id("aé"), Err(MemoryError::Invalid(_))));
+}
+
+#[test]
+fn gc_refuses_a_number_of_days_outside_the_calendar() {
+    let store = MemoryStore::open_in_memory().unwrap();
+
+    let error = MemoryManager::new(&store)
+        .gc_after(PROJECT, i64::MAX)
+        .unwrap_err();
+
+    assert!(matches!(error, crate::error::MemoryError::Invalid(_)));
+}

@@ -461,6 +461,10 @@
           "type": "integer",
           "minimum": 0,
           "description": "Current iteration, 1-based; 0/absent = not started."
+        },
+        "refresh_pending": {
+          "type": "boolean",
+          "description": "The iteration has not copied its producer's signals onto the source yet."
         }
       }
     },

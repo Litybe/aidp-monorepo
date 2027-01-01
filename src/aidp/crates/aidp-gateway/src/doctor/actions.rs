@@ -221,6 +221,10 @@ fn abort_dead_flow(target: &ActionTarget<'_>) -> DoctorActionResult {
             entry.status.as_wire()
         ));
     }
+    let ticket = target.incident.candidate.ticket.as_str();
+    if key != ticket && target.engine.has_active_run(ticket) {
+        return Refused(format!("`{ticket}` still has an active flow"));
+    }
     let test_lane = target.engine.executor().load(key).is_ok_and(|(_, state)| {
         state.def.workspace == Some(aidp_flows::models::enums::WorkspaceMode::Project)
     });
@@ -234,7 +238,7 @@ fn abort_dead_flow(target: &ActionTarget<'_>) -> DoctorActionResult {
     } else {
         STATE_READY
     };
-    label(target, &target.incident.candidate.ticket, lane)
+    label(target, ticket, lane)
 }
 
 /// `gh pr update-branch` by merge, the GitHub default; a rebase or force is refused.
@@ -884,6 +888,7 @@ fn open_harness_pr(target: &ActionTarget<'_>) -> DoctorActionResult {
         &["worktree", "remove", "--force", &worktree.to_string_lossy()],
     );
     let _ = std::fs::remove_dir_all(&worktree);
+    let _ = run_in(target, &clone, "git", &["branch", "-D", &branch]);
     outcome
 }
 

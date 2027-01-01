@@ -1473,6 +1473,7 @@ fn running_session_with_events(
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     let mut record = sample_record();
     record.id = id.clone();
@@ -2841,6 +2842,7 @@ fn a_tool_result_image_does_not_suppress_the_same_image_in_chat_text() {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     let mut record = sample_record();
     record.id = SESSION_ID.to_string();
@@ -2976,4 +2978,115 @@ fn the_open_ticket_filter_drops_merged_and_cancelled_tickets() {
     });
     let ids: Vec<&str> = found.iter().map(|record| record.id.as_str()).collect();
     assert_eq!(ids, ["owner/repo#4", "GH-1"]);
+}
+
+#[test]
+fn a_launch_with_a_budget_cap_of_zero_or_less_is_refused() {
+    let (_workspace, manager, project_id, _runner) = held_manager("gw-zero-budget");
+    for cap in [0.0, -1.0] {
+        let request = StartRequest {
+            max_budget_usd: Some(cap),
+            ..prompt_request(&project_id, None)
+        };
+        let refused = manager.start(request).err().expect("the launch is refused");
+        assert_eq!(refused.to_string(), "maxBudgetUsd must be greater than 0");
+    }
+    assert!(manager.live().is_empty());
+}
+
+#[test]
+fn paging_goes_past_a_page_of_unreadable_sessions() {
+    let workspace = TempWorkspace::new("gateway-unreadable-page");
+    let manager = manager_in(&workspace);
+    for index in 0..=crate::models::constants::session_sql::SESSION_PAGE_SIZE {
+        let mut record = sample_record();
+        record.id = format!("sess-{index:04}");
+        crate::session_db::save(&manager.database, &record).unwrap();
+    }
+    run_sql(
+        &manager.database,
+        "UPDATE sessions SET data = '{' WHERE id <> 'sess-0000'",
+    );
+    let read: Vec<String> = manager
+        .stream(SessionQuery::default())
+        .into_iter()
+        .map(|record| record.id)
+        .collect();
+    assert_eq!(read, ["sess-0000"]);
+}
+
+#[test]
+fn a_claude_alias_session_can_fork_its_conversation() {
+    let workspace = TempWorkspace::new("gateway-alias-fork");
+    let manager =
+        manager_in(&workspace).with_providers_config(config_with_alias(Some("claude-alias")));
+    let mut record = sample_record();
+    record.provider = Some("claude-alias".to_string());
+    record.provider_session_id = Some("conversation-1".to_string());
+    assert!(manager.can_fork(&record));
+    record.provider_session_id = None;
+    record.claude_session_id = None;
+    assert!(!manager.can_fork(&record));
+}
+
+#[test]
+fn rate_limits_received_together_do_not_undo_each_other() {
+    let workspace = TempWorkspace::new("gateway-rate-limit-race");
+    let manager = manager_in(&workspace);
+    let observed_at = crate::time::now_ms();
+    let window = |utilization| {
+        Some(RateLimitWindow {
+            utilization,
+            resets_at: observed_at / 1000 + 3600,
+        })
+    };
+    let info = |five_hour, seven_day| RateLimitInfo {
+        status: "allowed".to_string(),
+        is_using_overage: false,
+        five_hour,
+        seven_day,
+        observed_at,
+    };
+    for round in 1..=200 {
+        let utilization = f64::from(round) / 1000.0;
+        std::thread::scope(|scope| {
+            scope.spawn(|| manager.on_rate_limit(info(window(utilization), None)));
+            scope.spawn(|| manager.on_rate_limit(info(None, window(utilization))));
+        });
+        let held = manager.rate_limit().expect("a snapshot is held");
+        assert_eq!(held.five_hour, window(utilization));
+        assert_eq!(held.seven_day, window(utilization));
+    }
+}
+
+#[test]
+fn a_search_ignores_the_case_of_accented_letters_in_memory_and_in_the_database() {
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let mut record = sample_record();
+    record.title = Some("Étude des coûts".to_string());
+    assert!(crate::session_db::save(&database, &record).unwrap());
+    let query = crate::models::SessionQuery {
+        text: Some("étude".to_string()),
+        ..Default::default()
+    };
+
+    assert!(matches_q(&record, "étude"));
+    assert_eq!(crate::session_db::query(&database, &query).len(), 1);
+}
+
+#[test]
+fn deleting_a_session_drops_its_mcp_choice() {
+    let workspace = TempWorkspace::new("session-mcp-purge");
+    let manager = SessionManager::load_with_runner(
+        &workspace.child("state"),
+        Arc::new(Bus::new()),
+        Arc::new(Projects::load(&workspace.child("state"))),
+        Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
+    );
+    detail_session(&manager, "gone", SessionStatus::Done, 0, false);
+    manager.mcp_hub.mark_hub("gone").unwrap();
+
+    assert_eq!(manager.delete("gone"), Ok(true));
+
+    assert!(!manager.mcp_hub.session("gone").hub);
 }

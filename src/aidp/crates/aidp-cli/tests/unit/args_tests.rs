@@ -281,3 +281,24 @@ fn the_mcp_hub_session_is_optional_and_it_takes_no_server_list() {
     );
     assert_eq!(parse(&["--session", "session"]), Ok(()));
 }
+
+#[test]
+fn an_unknown_counterfactual_baseline_is_refused() {
+    let counterfactual = |baseline: &str| {
+        parse(&[
+            "cost",
+            "counterfactual",
+            "--run",
+            "r",
+            "--baseline",
+            baseline,
+        ])
+        .map(|_| ())
+        .map_err(|error| error.kind())
+    };
+    assert_eq!(counterfactual("all"), Ok(()));
+    assert_eq!(counterfactual("all-sonnet"), Ok(()));
+    assert_eq!(counterfactual("opus"), Ok(()));
+    assert_eq!(counterfactual("fable"), Ok(()));
+    assert_eq!(counterfactual("sonet"), Err(ErrorKind::ValueValidation));
+}

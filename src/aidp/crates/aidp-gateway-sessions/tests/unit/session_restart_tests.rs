@@ -172,6 +172,7 @@ fn live_session_exiting(
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     lock(&manager.live).insert(id, live);
 }

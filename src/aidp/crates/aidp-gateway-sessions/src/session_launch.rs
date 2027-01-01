@@ -415,7 +415,7 @@ impl SessionManager {
     }
 
     /// What the launch takes from the session it continues: its place in the chain, the documents of
-    /// its run and what is left of its budget.
+    /// its run and its budget cap.
     fn chain_to_parent(&self, id: &str, req: &StartRequest) -> anyhow::Result<ParentChain> {
         let mut chain = ParentChain {
             depth: None,
@@ -615,6 +615,7 @@ impl SessionManager {
             image_paths: Mutex::new(HashSet::new()),
             message_text: Mutex::new((None, String::new())),
             permission_requests: Mutex::new(std::collections::VecDeque::new()),
+            question_queue: Default::default(),
         }
     }
 
@@ -624,7 +625,7 @@ impl SessionManager {
             .store_launch_files(&id, req)
             .and_then(|req| self.launch(id.clone(), req, None));
         if launched.is_err() {
-            self.remove_attachments(&id);
+            self.remove_session_files(&id);
         }
         launched
     }
@@ -856,6 +857,9 @@ pub(super) fn checked_launch(req: &StartRequest) -> anyhow::Result<(String, Vec<
     }
     if let Some(m) = req.model.as_deref().filter(|m| !m.is_empty()) {
         validate_model(m)?;
+    }
+    if req.max_budget_usd.is_some_and(|cap| cap <= 0.0) {
+        bail!("maxBudgetUsd must be greater than 0");
     }
     Ok((engine, images))
 }

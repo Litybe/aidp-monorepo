@@ -26,6 +26,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 const PLAN_FOUR_TASKS: &str = include_str!("fixtures/native_plan_tasks/plan_four_tasks.json");
+const PLAN_DEPENDENT_TASKS: &str =
+    include_str!("fixtures/native_plan_tasks/plan_dependent_tasks.json");
 const PLAN_OUT_OF_SCOPE: &str = include_str!("fixtures/native_plan_tasks/plan_out_of_scope.json");
 const PLAN_SECOND_ITERATION: &str =
     include_str!("fixtures/native_plan_tasks/plan_second_iteration.json");
@@ -83,6 +85,7 @@ const FILE_B: &str = "src/b.txt";
 const FILE_C: &str = "src/c.txt";
 const FIX_ONE_FILE: &str = "src/fix_one.txt";
 const TAMPERED_CONTENT: &str = "tampered\n";
+const STRAY_SIGNAL: &str = "stray_reported";
 const OUTSIDE_CONTENT: &str = "outside\n";
 const CLAIMED_CONTENT: &str = "claimed by a task\n";
 const TAG_PARALLEL: &str = "plan-tasks-parallel";
@@ -154,6 +157,31 @@ fn init_workspace(git: &FakeGit, directory: &Path) {
     git.seed(directory, None, MAIN_BRANCH, &files);
 }
 
+fn build_manager(
+    state_dir: &Path,
+    projects: &Arc<Projects>,
+    provider: &Arc<ScriptedProvider>,
+    git: Arc<FakeGit>,
+) -> Arc<NativeRunManager> {
+    let bus = Arc::new(Bus::new());
+    let runner: Arc<dyn ProcessRunner> = Arc::new(ScriptedProcessRunner::new());
+    let sessions =
+        SessionManager::load_with_runner(state_dir, bus.clone(), projects.clone(), runner)
+            .with_provider(PROVIDER_ID, provider.clone())
+            .with_providers_config(ProvidersConfig::default());
+    let mut deps = NativeDeps::new(
+        sessions,
+        projects.clone(),
+        bus,
+        Arc::new(AlwaysAllow),
+        Arc::new(LocalLock::default()),
+        state_dir,
+        None,
+    );
+    deps.poll_interval = RUN_POLL;
+    NativeRunManager::new(deps.with_git(git.clone(), git))
+}
+
 impl Harness {
     fn new(tag: &str, provider: Arc<ScriptedProvider>) -> Harness {
         let root = TempWorkspace::new(tag);
@@ -173,27 +201,11 @@ impl Harness {
         ]);
         let projects = Arc::new(Projects::load(&state_dir));
         let project_id = projects.add(workspace.to_str().unwrap()).id;
-        let bus = Arc::new(Bus::new());
-        let runner: Arc<dyn ProcessRunner> = Arc::new(ScriptedProcessRunner::new());
-        let sessions =
-            SessionManager::load_with_runner(&state_dir, bus.clone(), projects.clone(), runner)
-                .with_provider(PROVIDER_ID, provider.clone())
-                .with_providers_config(ProvidersConfig::default());
-        let mut deps = NativeDeps::new(
-            sessions,
-            projects.clone(),
-            bus,
-            Arc::new(AlwaysAllow),
-            Arc::new(LocalLock::default()),
-            &state_dir,
-            None,
-        );
-        deps.poll_interval = RUN_POLL;
-        let deps = deps.with_git(git.clone(), git.clone());
+        let manager = build_manager(&state_dir, &projects, &provider, git.clone());
         Harness {
             git,
             provider,
-            manager: NativeRunManager::new(deps),
+            manager,
             project_id,
             state_dir,
             workspace,
@@ -201,6 +213,16 @@ impl Harness {
             _root: root,
             _env: env,
         }
+    }
+
+    fn restart(&mut self) {
+        self.manager.shutdown();
+        self.manager = build_manager(
+            &self.state_dir,
+            &self._projects,
+            &self.provider,
+            self.git.clone(),
+        );
     }
 
     fn write_template(&self, body: &str) -> PathBuf {
@@ -404,6 +426,7 @@ fn stray_writes(call: &Call, behaviour: Behaviour) -> Behaviour {
         behaviour
             .write(STRAY_FILE, OUTSIDE_CONTENT)
             .write(README, TAMPERED_CONTENT)
+            .signal(STRAY_SIGNAL, Value::Bool(true))
     } else {
         behaviour
     }
@@ -501,6 +524,11 @@ fn on_item_failure_continue_lets_the_merge_see_each_task_state() {
         let line = format!("`{}` {}", row(IMPLEMENTATION, id), wire_text(&status));
         assert!(merge_prompt.contains(&line), "missing {line}");
     }
+    let failed = view.stage(&row(IMPLEMENTATION, TASK_TWO)).unwrap();
+    assert_eq!(
+        failed.signals,
+        Some(serde_json::json!({ STRAY_SIGNAL: true }))
+    );
 }
 
 #[test]
@@ -695,4 +723,77 @@ fn the_native_run_leaves_the_files_of_the_plan_changed() {
         "{:?}",
         harness.git.unsupported()
     );
+}
+
+#[test]
+fn retrying_a_failed_task_also_runs_the_task_skipped_because_of_it() {
+    let broken = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let flag = broken.clone();
+    let harness = plan_harness(
+        "plan-tasks-retry",
+        PLAN_DEPENDENT_TASKS,
+        move |call, behaviour| {
+            if task_id(call) == Some(TASK_ONE) && flag.load(std::sync::atomic::Ordering::SeqCst) {
+                Behaviour::raw("this is not json")
+            } else {
+                behaviour
+            }
+        },
+    );
+    let (_, view, run_id) = run_plan(
+        &harness,
+        &template(SEQUENTIAL_CAP, STAGE_MAX, ItemFailurePolicy::Pause),
+    );
+    assert_eq!(view.status, RunStatus::Paused, "{}", describe(&view));
+    assert_row(
+        &view,
+        &row(IMPLEMENTATION, TASK_TWO),
+        NativeStageStatus::Skipped,
+    );
+
+    broken.store(false, std::sync::atomic::Ordering::SeqCst);
+    harness.manager.retry_failed(&run_id).unwrap();
+    let view = harness.finish(&run_id);
+
+    assert_done(&view);
+    assert_row(
+        &view,
+        &row(IMPLEMENTATION, TASK_TWO),
+        NativeStageStatus::Done,
+    );
+}
+
+#[test]
+fn a_restart_after_a_failed_task_keeps_it_failed_and_finishes_the_stage() {
+    let mut harness = plan_harness("plan-tasks-restart", PLAN_FOUR_TASKS, |call, behaviour| {
+        if task_id(call) == Some(TASK_ONE) {
+            Behaviour::raw("this is not json")
+        } else if call.label == IMPLEMENTATION && call.nth == 1 {
+            Behaviour::hang()
+        } else {
+            behaviour
+        }
+    });
+    let template_path = harness.write_template(&template(
+        SEQUENTIAL_CAP,
+        STAGE_MAX,
+        ItemFailurePolicy::Continue,
+    ));
+    let run_id = harness.start(&template_path);
+    let deadline = Instant::now() + SETTLE;
+    while harness.provider.count(IMPLEMENTATION) == 0 {
+        assert!(Instant::now() < deadline, "the merge session never started");
+        std::thread::sleep(POLL);
+    }
+
+    let failing = row(IMPLEMENTATION, TASK_ONE);
+    let attempts = harness.provider.count(&failing);
+    harness.restart();
+    assert_eq!(harness.manager.resume_all(), 1);
+    let view = harness.finish(&run_id);
+
+    assert_done(&view);
+    assert_row(&view, &failing, NativeStageStatus::Failed);
+    assert_eq!(harness.provider.count(&failing), attempts);
+    assert_eq!(harness.provider.count(IMPLEMENTATION), 2);
 }

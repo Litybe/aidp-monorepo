@@ -54,6 +54,9 @@ pub struct SceneSummary {
     pub light2d_count: usize,
     pub missing_script_count: usize,
     pub sorting_layer_usage: BTreeMap<String, usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -241,7 +244,10 @@ fn scene_summary(
     names: &BTreeMap<String, String>,
 ) -> SceneSummary {
     let asset = &index.assets[at];
-    let text = read_yaml_asset(root, &asset.path, SCENE_EXT).unwrap_or_default();
+    let (text, error) = match read_yaml_asset(root, &asset.path, SCENE_EXT) {
+        Ok(text) => (text, None),
+        Err(error) => (String::new(), Some(error.to_string())),
+    };
     let mut scene = SceneSummary {
         path: asset.path.clone(),
         guid: asset.guid.clone(),
@@ -252,6 +258,7 @@ fn scene_summary(
         light2d_count: 0,
         missing_script_count: 0,
         sorting_layer_usage: BTreeMap::new(),
+        error,
     };
     for doc in split_docs(&text).iter().filter(|d| !d.stripped) {
         match doc.class {

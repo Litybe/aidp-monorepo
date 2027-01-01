@@ -5,7 +5,7 @@ use crate::models::constants::expr::{
     UNPARSED_KIND_SUFFIX, UNPARSED_MID, UNPARSED_PREFIX, UNPARSED_SUFFIX,
 };
 use crate::models::enums::expression_kind::ExpressionKind;
-use crate::pipeline::{Pipeline, Placement, Stage};
+use crate::pipeline::{self, Pipeline, Placement, Stage};
 use crate::run::RunState;
 use serde_json::Value as Json;
 
@@ -158,12 +158,12 @@ fn eval_bool_expr(expr: &str, ctx: &EvalCtx) -> Option<bool> {
     if e.is_empty() {
         return None;
     }
-    if let Some(idx) = e.find(" or ") {
+    if let Some(idx) = find_unquoted(e, " or ") {
         let l = eval_bool_expr(&e[..idx], ctx)?;
         let r = eval_bool_expr(&e[idx + 4..], ctx)?;
         return Some(l || r);
     }
-    if let Some(idx) = e.find(" and ") {
+    if let Some(idx) = find_unquoted(e, " and ") {
         let l = eval_bool_expr(&e[..idx], ctx)?;
         let r = eval_bool_expr(&e[idx + 5..], ctx)?;
         return Some(l && r);
@@ -171,25 +171,25 @@ fn eval_bool_expr(expr: &str, ctx: &EvalCtx) -> Option<bool> {
     if let Some(rest) = e.strip_prefix("not ") {
         return Some(!eval_bool_expr(rest.trim(), ctx)?);
     }
-    if let Some(idx) = e.find(" in ") {
+    if let Some(idx) = find_unquoted(e, " in ") {
         let lhs = &e[..idx];
         let rhs = &e[idx + 4..];
         let val = eval_value(lhs, ctx);
         let list = parse_list(rhs);
         return Some(list.iter().any(|item| json_eq(&val, item)));
     }
-    if let Some(idx) = e.find("!=") {
+    if let Some(idx) = find_unquoted(e, "!=") {
         let lhs = eval_value(&e[..idx], ctx);
         let rhs = parse_literal(&e[idx + 2..]);
         return Some(!json_eq(&lhs, &rhs));
     }
-    if let Some(idx) = e.find("==") {
+    if let Some(idx) = find_unquoted(e, "==") {
         let lhs = eval_value(&e[..idx], ctx);
         let rhs = parse_literal(&e[idx + 2..]);
         return Some(json_eq(&lhs, &rhs));
     }
     for (op, len) in [(">=", 2), ("<=", 2), (">", 1), ("<", 1)] {
-        if let Some(idx) = e.find(op) {
+        if let Some(idx) = find_unquoted(e, op) {
             let l = as_f64(&eval_value(&e[..idx], ctx));
             let r = as_f64(&eval_value(&e[idx + len..], ctx));
             if let (Some(l), Some(r)) = (l, r) {
@@ -206,6 +206,35 @@ fn eval_bool_expr(expr: &str, ctx: &EvalCtx) -> Option<bool> {
     Some(truthy(&eval_value(e, ctx)))
 }
 
+/// The characters of `s` outside quoted literals. An apostrophe inside a bare word opens nothing.
+pub(crate) fn unquoted_chars(s: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let mut quote = None;
+    let mut in_word = false;
+    s.char_indices().filter(move |&(_, c)| {
+        let is_outside = match quote {
+            Some(open) => {
+                if c == open {
+                    quote = None;
+                }
+                false
+            }
+            None if (c == '\'' || c == '"') && !in_word => {
+                quote = Some(c);
+                false
+            }
+            None => true,
+        };
+        in_word = c.is_alphanumeric();
+        is_outside
+    })
+}
+
+fn find_unquoted(s: &str, pattern: &str) -> Option<usize> {
+    unquoted_chars(s)
+        .map(|(i, _)| i)
+        .find(|&i| s[i..].starts_with(pattern))
+}
+
 fn as_f64(v: &Json) -> Option<f64> {
     match v {
         Json::Number(n) => n.as_f64(),
@@ -217,7 +246,7 @@ fn as_f64(v: &Json) -> Option<f64> {
 /// Resolve one operand to a JSON value, honouring a trailing `| default(LIT)`.
 fn eval_value(s: &str, ctx: &EvalCtx) -> Json {
     let s = s.trim();
-    if let Some(pipe_idx) = s.find('|') {
+    if let Some(pipe_idx) = find_unquoted(s, "|") {
         let lhs = s[..pipe_idx].trim();
         let filter = s[pipe_idx + 1..].trim();
         let base = eval_value(lhs, ctx);
@@ -316,12 +345,12 @@ fn output_path(ctx: &EvalCtx, stage: &str, name: &str) -> std::path::PathBuf {
             }
         }
     }
-    let producer = find_stage_in_pipe(ctx.pipe, stage);
+    let producer = pipeline::find_stage(ctx.pipe, stage);
     if let Some(p) = producer.and_then(|st| existing_artifact(ctx, stage, st, name)) {
         return p;
     }
     let filename = producer
-        .and_then(|st| declared_filename(st, name))
+        .and_then(|st| st.declared_filename(name))
         .unwrap_or_else(|| name.to_string());
     let placement = producer.map(|st| st.placement()).unwrap_or(Placement::Run);
     ctx.state.stage_dir(stage, placement).join(filename)
@@ -336,7 +365,7 @@ fn existing_artifact(
     name: &str,
 ) -> Option<std::path::PathBuf> {
     let dir = ctx.state.stage_dir(dir_name, stage_def.placement());
-    if let Some(filename) = declared_filename(stage_def, name) {
+    if let Some(filename) = stage_def.declared_filename(name) {
         let p = dir.join(&filename);
         if p.exists() {
             return Some(p);
@@ -349,40 +378,8 @@ fn existing_artifact(
     None
 }
 
-/// The raw declared output string (with extension) whose stripped name == `name`.
-fn declared_filename(stage: &Stage, name: &str) -> Option<String> {
-    for o in &stage.outputs {
-        let raw = match o {
-            serde_yaml::Value::String(s) => s.clone(),
-            serde_yaml::Value::Mapping(m) => m
-                .get(serde_yaml::Value::String("name".into()))
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())?,
-            _ => continue,
-        };
-        if strip_ext(&raw) == name {
-            return Some(raw);
-        }
-    }
-    None
-}
-
 fn declares_output(stage: &Stage, name: &str) -> bool {
     stage.output_names().iter().any(|o| o == name)
-}
-
-fn find_stage_in_pipe<'a>(pipe: &'a Pipeline, name: &str) -> Option<&'a Stage> {
-    for s in &pipe.stages {
-        if s.name == name {
-            return Some(s);
-        }
-        for b in &s.body {
-            if b.name == name {
-                return Some(b);
-            }
-        }
-    }
-    None
 }
 
 fn strip_braces(s: &str) -> &str {
@@ -448,8 +445,15 @@ fn parse_list(s: &str) -> Vec<Json> {
         .strip_prefix('[')
         .and_then(|r| r.strip_suffix(']'))
         .unwrap_or(t);
-    inner
-        .split(',')
+    let mut items = Vec::new();
+    let mut start = 0;
+    for (i, _) in unquoted_chars(inner).filter(|&(_, c)| c == ',') {
+        items.push(&inner[start..i]);
+        start = i + 1;
+    }
+    items.push(&inner[start..]);
+    items
+        .into_iter()
         .map(str::trim)
         .filter(|x| !x.is_empty())
         .map(parse_literal)
@@ -487,13 +491,6 @@ pub(crate) fn truthy(v: &Json) -> bool {
 
 fn yaml_to_json(v: &serde_yaml::Value) -> Json {
     serde_json::to_value(v).unwrap_or(Json::Null)
-}
-
-fn strip_ext(s: &str) -> String {
-    match s.rsplit_once('.') {
-        Some((n, _)) => n.to_string(),
-        None => s.to_string(),
-    }
 }
 
 #[cfg(test)]

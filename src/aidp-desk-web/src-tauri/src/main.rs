@@ -689,3 +689,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/commands_tests.rs"]
+mod commands_tests;

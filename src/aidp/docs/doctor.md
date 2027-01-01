@@ -30,6 +30,8 @@ Paused, pausing, done and aborted flows are left alone.
 incident still `detected` that is no longer a live failure (run replaced, flow over, run too old, or
 recovered) closes at the next pass without investigation: `no_action` with the note `obsolete: …`
 (no new status: the front does not know one), or `fixed` when the doctor's own action cured it.
+A run outside any flow that was resumed stays open until it ends; if it pauses again after the
+incident closed as `fixed`, the same incident is opened again.
 
 **The art pipeline is not the doctor's.** The doctor never fixes sprites: no generation, retouch or
 asset edit is proposed or started, and none of its actions does one. A run of an `art-*` or
@@ -161,17 +163,19 @@ The agent proposes; the daemon decides and executes.
 4. Otherwise the action is claimed under the idempotency key `<incident id>:action:<n>` (n from 1,
    one per attempt), written before it runs. Then its precondition is checked again by the daemon;
    a failed precondition is `refused`, nothing changed.
+5. If the daemon stops during the actions of an investigation, none of them is replayed at restart:
+   the incident is `needs_human`.
 
 | Action | Does | Precondition |
 |---|---|---|
 | `retry_step` | `retry` of the step (`params.step`, else the incident's), as `doctor`; the paused run of the step is resumed where it stopped. For a run outside a flow, the paused run is resumed. | The step is the current one, not a `human` step and not a `gh.merge` step. A step still `running` is reconciled first; still running after that, the action fails. |
 | `requeue_to_test` | `aidp ticket label KEY to-test` | No active flow owns the ticket. |
 | `requeue_dev` | `aidp ticket label KEY ready` | No active flow owns the ticket. |
-| `abort_dead_flow_and_requeue` | `abort` of the flow, then `to-test` for a project-checkout (test lane) flow, else `ready` | The flow is terminal (`failed`, `escalated` or `aborted`). |
+| `abort_dead_flow_and_requeue` | `abort` of the flow, then `to-test` for a project-checkout (test lane) flow, else `ready` | The flow is terminal (`failed`, `escalated` or `aborted`), and no other flow of the ticket is active. |
 | `update_pr_branch` | `gh pr update-branch N --repo R` (merge, GitHub's default) | A PR number and repository (`params.pr`, `params.repo`, else the flow's `pr.json`); `rebase` or `force` in the params is refused. |
 | `release_unity_lock` | Frees `unity-editor:<project>` (`params.resource` to name another) | Someone holds it and the holder's flow is terminal, or is live with an editor heartbeat silent for over `doctor.stuck_minutes`. |
 | `create_bug_ticket` | Raises a bug issue under the ticket with `bug.create` (`aidp flow bug-create KEY`): same marker `<!-- aidp:bug parent=… base=… -->`, same cap of 3 bugs per parent, the parent waits while the bug is open. | The category is `product_bug` and the incident has a ticket. A parent that already holds 3 bugs: `refused`. |
-| `open_harness_pr` | Opens a pull request for a harness patch: temporary worktree from `origin/main` of `Litybe/aidp`, `Litybe/aidp-skill`, `Litybe/aidp-studio`, `Litybe/aidp-unity` or a repository of `doctor.harness_repos` (named by `params.repo`, else inferred from the paths: `crates/` `docs/` for aidp, `templates/` `agents/` `skills/` for aidp-skill; studio and unity need `params.repo`), patch applied, branch `doctor/<incident>` pushed (no force), `gh pr create`. Never a merge, never a `gamedev/*` branch. | A `proposed_patch` that names files inside the repository, a verified local clone (`doctor.harness_repos`, else `AIDP_SOURCE_ROOT` for `Litybe/aidp` and the skill root for `Litybe/aidp-skill`), and no PR already open for the incident (one per incident). A patch that does not apply: nothing is pushed, the note says so, the incident is `needs_human`. |
+| `open_harness_pr` | Opens a pull request for a harness patch: temporary worktree from `origin/main` of `Litybe/aidp`, `Litybe/aidp-skill`, `Litybe/aidp-studio`, `Litybe/aidp-unity` or a repository of `doctor.harness_repos` (named by `params.repo`, else inferred from the paths: `crates/` `docs/` for aidp, `templates/` `agents/` `skills/` for aidp-skill; studio and unity need `params.repo`), patch applied, branch `doctor/<incident>` pushed (no force), `gh pr create`. Never a merge, never a `gamedev/*` branch. | A `proposed_patch` that names files inside the repository, a verified local clone (`doctor.harness_repos`, else `AIDP_SOURCE_ROOT` for `Litybe/aidp` and the skill root for `Litybe/aidp-skill`), and no PR already open for the incident (one per incident). A patch that does not apply: nothing is pushed, the note says so, the incident is `needs_human`. The local branch is deleted with the temporary worktree. |
 | `dismiss_unity_modal` | Closes the modal window that blocks the project's Unity editor through the Unity channel, then resumes the step as `retry_step` does. | The editor of the project is already open and its heartbeat is silent past its limit. The doctor never opens Unity. The default daemon has no channel to the editor's main thread (`NoUnityModals`): the action is then `refused`. |
 | `extend_unity_wait` | Resumes the step with the compile gate waiting `3` times longer (wait and heartbeat tolerance, `aidp flow unity-refresh --wait-multiplier 3`), for that flow run only. | The current step is a `unity.refresh` step, failed or waiting. |
 | `mark_step_passed` | `mark-passed` of the step, as `doctor`. | A failed step (not rejected by a human) whose id or action contains `report` or `verdict`; never a `human` or `gh.merge` step; the ticket has a PR; `params.recheck` is `clean`; confidence 0.7. |
@@ -266,7 +270,7 @@ section of the flow page.
 ## Statuses
 
 `detected` (also while a passing fault waits between two resumptions), `investigating`, then one of `fixed` (the action succeeded, or the incident recovered after one), `action_failed`,
-`needs_human`, `refused`, `no_action` (also: obsolete incident), `investigation_failed`, `capped`. An incident carries its
+`needs_human`, `refused`, `no_action` (also: obsolete incident, such as a flow aborted or ended without the step, unless the doctor's own requeue stopped it), `investigation_failed`, `capped`. An incident carries its
 `actions` (3 at most) beside `outcome`, the latest one.
 
 ## Settings

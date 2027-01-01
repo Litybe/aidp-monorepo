@@ -49,6 +49,7 @@ pub fn compile_exec_plan(
             Flow::Stop => break,
         }
     }
+    warn_runtime_when(&out.steps, &mut out.warnings);
     Ok(ExecPlan {
         run_id: state.run_id.clone(),
         template: pipe.id.clone(),
@@ -58,6 +59,31 @@ pub fn compile_exec_plan(
         end: out.end,
         reviewed_stages: ctx.loop_reviewed,
     })
+}
+
+/// Warns about each stage `when:` read from a stage output: the Workflow script ignores it.
+fn warn_runtime_when(steps: &[Step], warnings: &mut Vec<String>) {
+    for step in steps {
+        let specs = match step {
+            Step::Stage(spec) => std::slice::from_ref(spec),
+            Step::Parallel { stages } => stages.as_slice(),
+            Step::Fanout { stage, .. } | Step::PlanTasks { stage, .. } => {
+                std::slice::from_ref(stage)
+            }
+            Step::Loop { body, .. } => {
+                warn_runtime_when(body, warnings);
+                continue;
+            }
+            Step::CompositeBoundary { .. } | Step::Skipped { .. } => continue,
+        };
+        warnings.extend(specs.iter().filter_map(|spec| {
+            let when = spec.when.as_deref()?;
+            Some(format!(
+                "stage `{}`: `when: {when}` reads a stage output and is not evaluated by the Workflow script",
+                spec.name
+            ))
+        }));
+    }
 }
 
 impl<'a> BuildCtx<'a> {

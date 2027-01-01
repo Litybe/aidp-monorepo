@@ -244,6 +244,25 @@ pub fn load_document<T: DeserializeOwned>(vault_root: &Path, key: &str) -> Optio
     }
 }
 
+/// Changes the document of `key` in one write transaction; a stored one that does not read is left
+/// untouched and returned as an error.
+pub fn update_document<T: DeserializeOwned + Serialize + Default>(
+    vault_root: &Path,
+    key: &str,
+    change: impl FnOnce(&mut T),
+) -> anyhow::Result<()> {
+    ready(vault_root)?.database.write(|transaction| {
+        let mut document = match meta_get(transaction, key)? {
+            Some(text) => serde_json::from_str::<T>(&text)
+                .with_context(|| format!("invalid state document {key}"))?,
+            None => T::default(),
+        };
+        change(&mut document);
+        let text = serde_json::to_string_pretty(&document)?;
+        Ok(meta_set(transaction, key, &text)?)
+    })
+}
+
 /// Stores `document` as JSON under `key`.
 pub fn save_document<T: Serialize>(
     vault_root: &Path,

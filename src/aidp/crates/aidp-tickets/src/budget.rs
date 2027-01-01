@@ -141,13 +141,13 @@ pub fn verdict(
     // Rule 1: unknown utilization -> branch on `unknown_policy`.
     let mut five_hour = snap.and_then(|s| s.five_hour.as_ref());
     let five_hour_fresh = matches!(five_hour, Some(w) if w.resets_at_s * 1000 > now_ms);
-    let mut seven_day = snap.and_then(|s| s.seven_day.as_ref());
+    let mut seven_day = snap
+        .and_then(|s| s.seven_day.as_ref())
+        .filter(|w| w.resets_at_s * 1000 > now_ms);
     let allow_unknown = !five_hour_fresh;
 
     if !five_hour_fresh {
-        if let Some(week) = seven_day.filter(|week| {
-            week.resets_at_s * 1000 > now_ms && week.utilization >= cfg.max_utilization_7d
-        }) {
+        if let Some(week) = seven_day.filter(|week| week.utilization >= cfg.max_utilization_7d) {
             return Verdict::Wait {
                 until_ms: week.resets_at_s * 1000 + 60_000,
                 window: WindowKind::SevenDay,

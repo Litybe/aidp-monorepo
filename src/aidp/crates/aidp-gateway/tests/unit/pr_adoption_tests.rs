@@ -1,5 +1,7 @@
 use super::*;
+use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_tickets::models::enums::pr_state::PrState;
+use std::process::Output;
 
 const OPEN_LIST: &[u8] = include_bytes!("../fixtures/ticket_adoption/gh_pr_list_open.json");
 const MERGED_LIST: &[u8] = include_bytes!("../fixtures/ticket_adoption/gh_pr_list_merged.json");
@@ -9,6 +11,37 @@ const CLOSED_VIEW: &str = include_str!("../fixtures/ticket_adoption/closed_pr_vi
 const TICKET_KEY: &str = "SVC-1";
 const FALLBACK_BRANCH: &str = "feat/SVC-1";
 const OPEN_LIST_NUMBER: u64 = 61;
+
+const FIX_BRANCH: &str = "fix/SVC-1";
+
+/// Answers `gh pr view fix/SVC-1` only.
+struct FixBranchGh;
+
+impl ProcessRunner for FixBranchGh {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
+        if !spec.args.iter().any(|arg| arg == FIX_BRANCH) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        Ok(Output {
+            status: Default::default(),
+            stdout: OPEN_VIEW.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        })
+    }
+
+    fn spawn(&self, _: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[test]
+fn a_bug_fix_branch_pull_request_is_found_for_its_ticket() {
+    let _installed = aidp_core::host_runner::install(std::sync::Arc::new(FixBranchGh));
+
+    let candidate = find_for_ticket(Path::new("."), TICKET_KEY).unwrap();
+
+    assert_eq!(candidate.adopted.branch, FIX_BRANCH);
+}
 
 /// An open pull request in a `gh pr list` payload is adoptable as open.
 #[test]

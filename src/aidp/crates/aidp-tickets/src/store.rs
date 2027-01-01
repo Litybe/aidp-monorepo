@@ -5,6 +5,7 @@
 
 use crate::config::{self, Config, Routing};
 use crate::model::{Source, Status, Ticket};
+use crate::models::constants::cli::UNROUTED_SERVICE;
 use crate::models::constants::sql::{
     MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ALL_KEYS, SELECT_ARCHIVABLE, SELECT_BUG_KEYS,
     SELECT_BY_PR, SELECT_LATEST_UPDATE, SELECT_TICKET_PURGED,
@@ -387,6 +388,7 @@ impl TicketStore {
         safe_name::check("service", service)?;
         self.update(key, |ticket, _, _| {
             ticket.service = service.to_string();
+            ticket.autopilot.routed_by_hand = service != UNROUTED_SERVICE;
             Ok(())
         })
     }

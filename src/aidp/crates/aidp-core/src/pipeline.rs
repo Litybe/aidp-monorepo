@@ -80,16 +80,9 @@ impl Stage {
     /// Extension-stripped output names, the key `{{ stages.S.outputs.NAME }}` uses.
     /// Use [`Stage::declared_outputs`] when the filename matters.
     pub fn output_names(&self) -> Vec<String> {
-        self.outputs
+        self.declared_outputs()
             .iter()
-            .filter_map(|v| match v {
-                serde_yaml::Value::String(s) => Some(strip_ext(s)),
-                serde_yaml::Value::Mapping(m) => m
-                    .get(serde_yaml::Value::String(OUTPUT_NAME_KEY.into()))
-                    .and_then(|x| x.as_str())
-                    .map(|s| s.to_string()),
-                _ => None,
-            })
+            .map(|raw| strip_ext(raw))
             .collect()
     }
 
@@ -118,7 +111,7 @@ impl Stage {
     }
 }
 
-fn strip_ext(s: &str) -> String {
+pub(crate) fn strip_ext(s: &str) -> String {
     match s.rsplit_once('.') {
         Some((n, _)) => n.to_string(),
         None => s.to_string(),

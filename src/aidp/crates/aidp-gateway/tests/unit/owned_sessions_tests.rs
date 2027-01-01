@@ -80,6 +80,31 @@ fn a_new_alias_session_gets_its_id_from_the_provider_and_is_recorded_under_the_a
 }
 
 #[test]
+fn a_resolved_terminal_drops_the_inherited_login_of_the_host() {
+    use aidp_provider_claude::claude_provider::ClaudeCodeProvider;
+    let entry = aidp_agents::ProviderEntry {
+        env: [("ANTHROPIC_BASE_URL".to_string(), "http://x".to_string())].into(),
+        ..aidp_agents::ProviderEntry::default()
+    };
+    let alias: Arc<dyn AgentProvider> = Arc::new(
+        ClaudeCodeProvider::new(Arc::new(aidp_testkit::FakeGit::new())).with_alias("free", &entry),
+    );
+    let mut request = StartTerminalRequest {
+        provider: "free".to_string(),
+        ..Default::default()
+    };
+    resolve_command(&mut request, &[alias]).unwrap();
+    assert!(request
+        .env_remove
+        .iter()
+        .any(|name| name == "CLAUDE_CODE_OAUTH_TOKEN"));
+    assert!(!request
+        .env_remove
+        .iter()
+        .any(|name| name == "ANTHROPIC_BASE_URL"));
+}
+
+#[test]
 fn an_unknown_provider_is_refused() {
     let mut request = StartTerminalRequest {
         provider: "nobody".to_string(),

@@ -502,20 +502,51 @@ fn build(parts: RunRecordParts) -> anyhow::Result<RunRecord> {
     })
 }
 
+/// The rows that decode; an unreadable one is left out of a listing and reported.
 fn select_records(
     connection: &Connection,
     clause: &str,
     arguments: &[&dyn rusqlite::ToSql],
 ) -> anyhow::Result<Vec<RunRecord>> {
+    let rows = decode_records(connection, clause, arguments)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            row.map_err(|error| tracing::warn!(%error, "a run is left out of the list"))
+                .ok()
+        })
+        .collect())
+}
+
+/// The first matching row, an error when it is there but cannot be decoded.
+fn select_one(
+    connection: &Connection,
+    clause: &str,
+    arguments: &[&dyn rusqlite::ToSql],
+) -> anyhow::Result<Option<RunRecord>> {
+    let first = decode_records(connection, clause, arguments)?
+        .into_iter()
+        .next();
+    Ok(first.transpose()?)
+}
+
+fn decode_records(
+    connection: &Connection,
+    clause: &str,
+    arguments: &[&dyn rusqlite::ToSql],
+) -> anyhow::Result<Vec<Result<RunRecord, crate::Error>>> {
     let sql = format!("SELECT {RUN_FULL_COLUMNS} FROM {RUNS_WITH_COLD} {clause}");
     let mut statement = connection.prepare_cached(&sql)?;
-    let rows = statement.query_map(arguments, record_of)?;
+    let rows = statement.query_map(arguments, |row| {
+        Ok((row.get::<_, String>(0)?, record_of(row)?))
+    })?;
     let mut records = Vec::new();
     for row in rows {
-        match build(row?) {
-            Ok(record) => records.push(record),
-            Err(error) => tracing::warn!(%error, "a stored run state is unreadable"),
-        }
+        let (run_id, parts) = row?;
+        records.push(build(parts).map_err(|error| crate::Error::UnreadableRun {
+            run_id,
+            cause: format!("{error:#}"),
+        }));
     }
     Ok(records)
 }
@@ -552,11 +583,7 @@ fn select_summaries(
 
 /// The run `run_id`, by primary key.
 pub fn find(database: &StateDb, run_id: &str) -> anyhow::Result<Option<RunRecord>> {
-    database.read(|connection| {
-        Ok(select_records(connection, "WHERE run_id = ?1", &[&run_id])?
-            .into_iter()
-            .next())
-    })
+    database.read(|connection| select_one(connection, "WHERE run_id = ?1", &[&run_id]))
 }
 
 /// The columns and daemon view of run `run_id`, without its state document.
@@ -573,11 +600,7 @@ pub fn find_summary(database: &StateDb, run_id: &str) -> anyhow::Result<Option<R
 /// The run stored for `run_dir`, if any.
 pub fn find_by_dir(database: &StateDb, run_dir: &Path) -> anyhow::Result<Option<RunRecord>> {
     let dir = path_text(run_dir);
-    database.read(|connection| {
-        Ok(select_records(connection, "WHERE run_dir = ?1", &[&dir])?
-            .into_iter()
-            .next())
-    })
+    database.read(|connection| select_one(connection, "WHERE run_dir = ?1", &[&dir]))
 }
 
 /// The run whose Workflow tool run id is `workflow_run_id`, the newest when several match.
@@ -586,13 +609,11 @@ pub fn find_by_workflow_run_id(
     workflow_run_id: &str,
 ) -> anyhow::Result<Option<RunRecord>> {
     database.read(|connection| {
-        Ok(select_records(
+        select_one(
             connection,
             "WHERE workflow_run_id = ?1 ORDER BY started_at_ms DESC LIMIT 1",
             &[&workflow_run_id],
-        )?
-        .into_iter()
-        .next())
+        )
     })
 }
 

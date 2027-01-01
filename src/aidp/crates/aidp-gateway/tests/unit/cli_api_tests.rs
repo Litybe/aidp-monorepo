@@ -35,3 +35,17 @@ fn started_session_reply_names_the_session() {
     );
     assert_eq!(reply.text(), "session s1 started (dev on proj)");
 }
+
+#[test]
+fn automations_add_reports_a_refused_update_instead_of_posting_it_again() {
+    let workspace = aidp_testkit::TempWorkspace::new("automations-add-refused");
+    std::fs::create_dir_all(workspace.path()).unwrap();
+    let file = workspace.path().join("automation.json");
+    std::fs::write(&file, r#"{"id":"a1","name":"n"}"#).unwrap();
+    let (url, server) = aidp_testkit::fake_http::serve_once(
+        aidp_testkit::fake_http::json_response("400 Bad Request", r#"{"error":"invalid trigger"}"#),
+    );
+    let error = automations_add(&Some(url), &file).unwrap_err();
+    assert_eq!(error.to_string(), "HTTP 400: invalid trigger");
+    assert!(server.join().unwrap().text().starts_with("PUT "));
+}

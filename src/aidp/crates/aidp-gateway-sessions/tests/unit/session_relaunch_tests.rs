@@ -150,6 +150,15 @@ fn a_new_effort_keeps_the_session_and_its_history() {
     assert!(relaunched.ended_at.is_none());
     assert_eq!(world.manager.list(None, None, 10).len(), 1);
     assert!(!world.manager.is_relaunching(&world.id));
+    wait_until(
+        || {
+            world.manager.bus.recent(1_000, 0).iter().any(|event| {
+                event["type"] == EVENT_SESSION_ENDED
+                    && event["data"][SESSION_RELAUNCHING_KEY] == true
+            })
+        },
+        "the end of the stopped agent marked as a relaunch",
+    );
     let launched = world.provider.launched();
     assert_eq!(launched.len(), 2);
     assert_eq!(launched[1].effort.as_deref(), Some(EFFORT_MEDIUM));

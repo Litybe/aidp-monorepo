@@ -8,19 +8,26 @@ use crate::launcher::RunLauncher;
 use crate::models::constants::automation_command::{
     exit_code_error, timeout_error, DEFAULT_TIMEOUT_SECONDS, PROGRAM_REQUIRED,
 };
-use crate::models::constants::automation_runs::{MAX_CONCURRENT_RUNS, SKIPPED_TOO_MANY_RUNS};
-use crate::models::enums::PermissionMode;
+use crate::models::constants::automation_runs::{
+    MAX_CONCURRENT_RUNS, MAX_EVENT_CHAIN_DEPTH, SKIPPED_ALREADY_RUNNING, SKIPPED_CHAIN_TOO_DEEP,
+    SKIPPED_TOO_MANY_RUNS,
+};
+use crate::models::enums::{ApiStatus, HttpMethod, PermissionMode, SessionStatus};
 use crate::models::launched_run::LaunchedRun;
+use crate::models::ApiRefusal;
 use crate::native_runs::dispatch::autonomous_env;
+use crate::native_runs::EVENT_RUN_ENDED;
 use crate::projects::Projects;
 use crate::sessions::{
     Launch, Origin, SessionManager, SessionRecord, StartRequest, EVENT_SESSION_ENDED,
+    SESSION_RELAUNCHING_KEY,
 };
 use crate::store::{append_jsonl, read_json_checked, read_jsonl, write_json, UnreadableDocument};
 use crate::sync::lock;
 use crate::template::{render, render_map};
 use crate::time::now_iso;
 use aidp_core::clock::{Clock, SystemClock};
+use aidp_core::models::enums::run_status::RunStatus;
 use anyhow::{anyhow, bail};
 use chrono::{DateTime, Duration, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -228,6 +235,9 @@ pub struct AutomationRun {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Automations whose events led to this run; absent for a run no automation led to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain_depth: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trace: Vec<TraceStep>,
 }
@@ -246,6 +256,25 @@ pub struct TraceStep {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub data: Value,
     pub at: String,
+}
+
+/// A run of `a` that starts now.
+fn new_run(a: &Automation, reason: &str) -> AutomationRun {
+    AutomationRun {
+        id: new_id(),
+        automation_id: a.id.clone(),
+        automation_name: a.name.clone(),
+        reason: reason.to_string(),
+        started_at: now_iso(),
+        ended_at: None,
+        status: RUN_STATUS_STARTED.to_string(),
+        session_id: None,
+        queue_id: None,
+        error: None,
+        note: None,
+        chain_depth: None,
+        trace: Vec::new(),
+    }
 }
 
 /// The launch of an automation: `base` stamped with its origin, ids and the autonomous switch.
@@ -386,6 +415,10 @@ fn delivery_trace(
     )
 }
 
+/// Most recent runs scanned to find the one a native run belongs to.
+const RUNS_SCANNED: usize = 10_000;
+/// Wait before an `at` automation refused admission is tried again.
+const AT_RETRY_SECONDS: i64 = 60;
 /// State file holding the persisted automations.
 const AUTOMATIONS_FILE: &str = "automations.json";
 /// Append-only file of automation runs.
@@ -396,13 +429,12 @@ const ENGINE_PROMPT: &str = "prompt";
 const TEMPLATE_LABEL_PROMPT: &str = "prompt";
 /// HTTP method used by default for a webhook action.
 const METHOD_POST: &str = "POST";
-/// HTTP PUT method, upper case.
 const URL_SCHEME_HTTP: &str = "http://";
 const URL_SCHEME_HTTPS: &str = "https://";
 const WEBHOOK_SCHEME_REFUSED: &str = "webhook url scheme must be http or https";
-const METHOD_PUT_UPPER: &str = "PUT";
-/// HTTP PUT method, lower case.
-const METHOD_PUT_LOWER: &str = "put";
+const WEBHOOK_METHOD_REFUSED: &str = "webhook method must be POST or PUT";
+const TIMEZONE_REFUSED: &str =
+    "cron timezone is not supported: the expression runs in the daemon's local time";
 /// Content-Type header name.
 const HEADER_CONTENT_TYPE: &str = "Content-Type";
 /// JSON media type.
@@ -478,8 +510,6 @@ const DRY_RUN_FILTERED: &str = "filtered";
 
 /// Bus event emitted when a due automation is not launched.
 const AUTOMATION_SKIPPED_EVENT: &str = "automation.skipped";
-/// Skip reason: the previous run of the same automation has not finished.
-const SKIPPED_ALREADY_RUNNING: &str = "already running";
 /// Trigger label of a scheduled (cron or interval) automation run.
 const TRIGGER_CRON: &str = "cron";
 /// `AutomationRun.status` while a Launch/Prompt session has started or is
@@ -510,9 +540,12 @@ impl InFlightGuard {
             run.id.clone(),
             PendingRun {
                 automation_id,
+                session_id: run.session_id.clone(),
                 queue_id: run.queue_id.clone(),
+                restored: false,
             },
         );
+        self.engine.reconcile_pending(false);
     }
 }
 
@@ -537,7 +570,10 @@ impl Drop for RunSlot {
 /// Holds no guard and no `Arc`, so it creates no reference cycle.
 struct PendingRun {
     automation_id: String,
+    session_id: Option<String>,
     queue_id: Option<String>,
+    /// Loaded from disk and not yet seen running by a scheduler pass: closing it delivers nothing.
+    restored: bool,
 }
 
 pub struct AutomationEngine {
@@ -551,6 +587,8 @@ pub struct AutomationEngine {
     next: Mutex<HashMap<String, DateTime<Utc>>>,
     in_flight: Mutex<HashSet<String>>,
     pending_runs: Mutex<HashMap<String, PendingRun>>,
+    /// Held while a run is closed, so it closes and delivers once.
+    settle_gate: Mutex<()>,
     sessions: Arc<SessionManager>,
     projects: Arc<Projects>,
     bus: Arc<Bus>,
@@ -602,6 +640,54 @@ fn head(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
+/// The automation run status of an ended native run, `None` while it is still live.
+fn ended_run_status(status: RunStatus) -> Option<&'static str> {
+    match status {
+        RunStatus::Done => Some(RUN_STATUS_DONE),
+        RunStatus::Failed => Some(RUN_STATUS_FAILED),
+        RunStatus::Cancelled => Some(RUN_STATUS_CANCELLED),
+        RunStatus::Pending | RunStatus::Running | RunStatus::WaitingGate | RunStatus::Paused => {
+            None
+        }
+    }
+}
+
+/// The rendering context of an event run, shared with its dry-run.
+fn event_context(event: &Value) -> Value {
+    json!({ "event": event, "payload": event["data"] })
+}
+
+fn parse_time(iso: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(iso)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
+}
+
+/// When `a` is due, an interval being counted from its last run and due at once when overdue.
+fn first_due(a: &Automation, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    if !matches!(a.trigger, Trigger::Every { .. }) {
+        return next_for(&a.trigger, now);
+    }
+    let since = parse_time(a.last_run_at.as_deref().unwrap_or(&a.created_at)).unwrap_or(now);
+    next_for(&a.trigger, since).map(|due| due.max(now))
+}
+
+/// Whether the date of an `at` automation passed since it was saved without any run.
+fn missed_at(a: &Automation, now: DateTime<Utc>) -> bool {
+    let Trigger::At { iso } = &a.trigger else {
+        return false;
+    };
+    let (Some(due), Some(saved)) = (parse_time(iso), parse_time(&a.updated_at)) else {
+        return false;
+    };
+    let ran = a
+        .last_run_at
+        .as_deref()
+        .and_then(parse_time)
+        .is_some_and(|run| run >= due);
+    a.enabled && saved < due && due <= now && !ran
+}
+
 /// When a trigger fires next, counted from `from`.
 fn next_for(t: &Trigger, from: DateTime<Utc>) -> Option<DateTime<Utc>> {
     match t {
@@ -638,6 +724,61 @@ impl AutomationEngine {
     /// Routes launches through the native-by-default launcher; without it they stay sessions.
     pub fn set_launcher(&self, launcher: Arc<RunLauncher>) {
         *lock(&self.launcher) = Some(launcher);
+        self.restore_native_marks();
+    }
+
+    /// The native run `run_id`, when it is one.
+    fn native_status(&self, run_id: &str) -> Option<RunStatus> {
+        let launcher = lock(&self.launcher).clone()?;
+        launcher.native().get(run_id).map(|view| view.status)
+    }
+
+    /// Takes back the native runs left `started` by a daemon stop: live ones are marked again,
+    /// ended ones are closed, as no `run.ended` will come for them.
+    fn restore_native_marks(&self) {
+        for run in self.list_runs(None, RUNS_SCANNED) {
+            if run.status != RUN_STATUS_STARTED {
+                continue;
+            }
+            let Some(native_id) = run.session_id.as_deref() else {
+                continue;
+            };
+            let Some(status) = self.native_status(native_id) else {
+                continue;
+            };
+            if ended_run_status(status).is_some() {
+                self.settle_native_run(native_id);
+                continue;
+            }
+            lock(&self.in_flight).insert(run.automation_id.clone());
+            let pending = PendingRun {
+                automation_id: run.automation_id,
+                session_id: run.session_id.clone(),
+                queue_id: None,
+                restored: false,
+            };
+            lock(&self.pending_runs).insert(run.id, pending);
+        }
+    }
+
+    /// Closes the automation run of the native run `native_id` once it ended, and frees its
+    /// automation. A native run that is still live, or not an automation's, is left alone.
+    fn settle_native_run(&self, native_id: &str) {
+        let Some(status) = self.native_status(native_id).and_then(ended_run_status) else {
+            return;
+        };
+        let Some(run) = self
+            .list_runs(None, RUNS_SCANNED)
+            .into_iter()
+            .find(|run| run.session_id.as_deref() == Some(native_id))
+        else {
+            return;
+        };
+        let run_id = run.id;
+        if run.status == RUN_STATUS_STARTED {
+            self.settle_run(&run_id, status, None, None);
+        }
+        self.release_pending(|pending_run_id, _| pending_run_id == run_id);
     }
 
     fn launch(&self, request: StartRequest, autonomous: bool) -> anyhow::Result<LaunchedRun> {
@@ -648,13 +789,12 @@ impl AutomationEngine {
         }
     }
 
-    /// True when the run holds a session or queue slot that ends with a session event.
+    /// True when the run holds a session, a queue slot or a native run whose end settles it.
     fn settles_with_session(&self, run: &AutomationRun) -> bool {
         run.queue_id.is_some()
-            || run
-                .session_id
-                .as_deref()
-                .is_some_and(|id| self.sessions.get(id).is_some())
+            || run.session_id.as_deref().is_some_and(|id| {
+                self.sessions.get(id).is_some() || self.native_status(id).is_some()
+            })
     }
 
     pub fn load(
@@ -686,20 +826,50 @@ impl AutomationEngine {
             next: Mutex::new(HashMap::new()),
             in_flight: Mutex::new(HashSet::new()),
             pending_runs: Mutex::new(HashMap::new()),
+            settle_gate: Mutex::new(()),
             sessions,
             projects,
             bus,
             launcher: Mutex::new(None),
         });
+        let now = SystemClock.now_utc();
         for a in engine.list_raw() {
             engine.reschedule(&a);
+            if missed_at(&a, now) {
+                lock(&engine.next).insert(a.id.clone(), now);
+            }
         }
+        engine.restore_pending();
         info!(
             "{} automation(s), {} scheduled",
             lock(&engine.list).len(),
             lock(&engine.next).len()
         );
         engine
+    }
+
+    /// Claims again the automations whose run was waiting on a session when the daemon stopped.
+    fn restore_pending(&self) {
+        let latest: HashMap<String, AutomationRun> = read_jsonl::<AutomationRun>(&self.runs_file)
+            .into_iter()
+            .map(|run| (run.id.clone(), run))
+            .collect();
+        for run in latest.into_values() {
+            if run.status != RUN_STATUS_STARTED || !self.settles_with_session(&run) {
+                continue;
+            }
+            lock(&self.in_flight).insert(run.automation_id.clone());
+            lock(&self.pending_runs).insert(
+                run.id.clone(),
+                PendingRun {
+                    automation_id: run.automation_id.clone(),
+                    session_id: run.session_id.clone(),
+                    queue_id: run.queue_id.clone(),
+                    restored: true,
+                },
+            );
+            lock(&self.runs).insert(run.id.clone(), run);
+        }
     }
 
     /// Scheduler tick + event hooks. Call once after `load`.
@@ -737,6 +907,7 @@ impl AutomationEngine {
 
     /// One scheduler pass: reschedules every due automation, then launches it.
     fn scheduler_pass(self: &Arc<Self>) {
+        self.reconcile_pending(true);
         let now = SystemClock.now_utc();
         let due: Vec<String> = lock(&self.next)
             .iter()
@@ -758,7 +929,11 @@ impl AutomationEngine {
                     }
                 }
             }
-            self.launch_due(a, TRIGGER_CRON, json!({}));
+            let at = matches!(a.trigger, Trigger::At { .. });
+            if !self.launch_due(a, TRIGGER_CRON, json!({})) && at {
+                let retry = now + Duration::seconds(AT_RETRY_SECONDS);
+                lock(&self.next).insert(id, retry);
+            }
         }
     }
 
@@ -792,14 +967,131 @@ impl AutomationEngine {
     /// Frees the in-flight mark of a queued run that never started, matched by queue id.
     /// Only `cancelled` and `failed` release it; `started` means the entry ran.
     fn release_pending_queue(&self, data: &Value) {
-        let reason = data["reason"].as_str().unwrap_or("");
-        if !matches!(reason, DEQUEUE_REASON_CANCELLED | DEQUEUE_REASON_FAILED) {
-            return;
-        }
+        let status = match data["reason"].as_str().unwrap_or("") {
+            DEQUEUE_REASON_CANCELLED => RUN_STATUS_CANCELLED,
+            DEQUEUE_REASON_FAILED => RUN_STATUS_FAILED,
+            _ => return,
+        };
         let Some(queue_id) = data["queueId"].as_str() else {
             return;
         };
+        let run_ids: Vec<String> = lock(&self.pending_runs)
+            .iter()
+            .filter(|(_, p)| p.queue_id.as_deref() == Some(queue_id))
+            .map(|(run_id, _)| run_id.clone())
+            .collect();
+        for run_id in run_ids {
+            let error = data["error"].as_str().map(str::to_string);
+            self.settle_run(&run_id, status, error, None);
+        }
         self.release_pending(|_, p| p.queue_id.as_deref() == Some(queue_id));
+    }
+
+    fn find_run(&self, run_id: &str) -> Option<AutomationRun> {
+        let cached = lock(&self.runs).get(run_id).cloned();
+        cached.or_else(|| {
+            self.list_runs(None, RUNS_SCANNED)
+                .into_iter()
+                .find(|r| r.id == run_id)
+        })
+    }
+
+    /// Records a still open run as ended with `status`; `None` when unknown or already closed.
+    fn close_run(
+        &self,
+        run_id: &str,
+        status: &str,
+        error: Option<String>,
+        restored: bool,
+    ) -> Option<(AutomationRun, Option<Automation>)> {
+        let _gate = lock(&self.settle_gate);
+        let mut run = self.find_run(run_id)?;
+        if run.ended_at.is_some() {
+            return None;
+        }
+        let automation = self.get(&run.automation_id);
+        run.status = status.to_string();
+        run.ended_at = Some(now_iso());
+        run.error = error.or(run.error);
+        if let Some(a) = &automation {
+            let delivery = delivery_trace(&a.delivery, &run.status, None);
+            match run.trace.iter_mut().rev().find(|s| s.step == STEP_DELIVERY) {
+                Some(step) => *step = delivery,
+                None => run.trace.push(delivery),
+            }
+        }
+        if restored {
+            self.append_run(&run);
+            let mut list = lock(&self.list);
+            let latest = list.iter_mut().find(|a| {
+                a.id == run.automation_id && a.last_run_at.as_ref() == Some(&run.started_at)
+            });
+            if let Some(a) = latest {
+                a.last_status = Some(run.status.clone());
+                self.save_list(&list);
+            }
+        } else {
+            self.record_run(&run);
+        }
+        Some((run, automation))
+    }
+
+    fn settle_run(
+        &self,
+        run_id: &str,
+        status: &str,
+        error: Option<String>,
+        session: Option<&SessionRecord>,
+    ) {
+        if let Some((run, Some(a))) = self.close_run(run_id, status, error, false) {
+            self.deliver(&a, &run, session, status);
+        }
+    }
+
+    /// Settles the pending runs whose end no event will report any more. A queued run without
+    /// a session record counts as gone only when `missing_is_gone`.
+    fn reconcile_pending(&self, missing_is_gone: bool) {
+        let pending: Vec<(String, Option<String>, Option<String>, bool)> = lock(&self.pending_runs)
+            .iter()
+            .map(|(run_id, p)| {
+                let session = p.session_id.clone();
+                (run_id.clone(), session, p.queue_id.clone(), p.restored)
+            })
+            .collect();
+        for (run_id, session_id, queue_id, restored) in pending {
+            let closed = self
+                .find_run(&run_id)
+                .is_some_and(|run| run.ended_at.is_some());
+            if !closed {
+                let Some(id) = session_id.as_deref().or(queue_id.as_deref()) else {
+                    continue;
+                };
+                let session = self.sessions.get(id);
+                let status = match session.as_ref().map(|record| record.status) {
+                    Some(SessionStatus::Done) => RUN_STATUS_DONE,
+                    Some(SessionStatus::Cancelled) => RUN_STATUS_CANCELLED,
+                    Some(SessionStatus::Failed | SessionStatus::Orphaned) => RUN_STATUS_FAILED,
+                    None if missing_is_gone && queue_id.is_some() => RUN_STATUS_CANCELLED,
+                    _ => {
+                        if missing_is_gone {
+                            if let Some(p) = lock(&self.pending_runs).get_mut(&run_id) {
+                                p.restored = false;
+                            }
+                        }
+                        continue;
+                    }
+                };
+                if self.sessions.is_relaunching(id) {
+                    continue;
+                }
+                if restored {
+                    self.close_run(&run_id, status, None, true);
+                } else {
+                    self.settle_run(&run_id, status, None, session.as_ref());
+                }
+            }
+            self.release_pending(|pending_run_id, _| pending_run_id == run_id);
+        }
     }
 
     /// Claims one of the [`MAX_CONCURRENT_RUNS`] run slots; `None` when all are taken.
@@ -824,35 +1116,77 @@ impl AutomationEngine {
         );
     }
 
-    /// Runs an automation on its own thread, or emits `automation.skipped` when its previous run
-    /// has not finished yet or [`MAX_CONCURRENT_RUNS`] runs are already executing.
-    fn launch_due(self: &Arc<Self>, a: Automation, trigger: &'static str, ctx: Value) {
-        let Some(guard) = self.try_mark_in_flight(&a.id) else {
-            self.emit_skipped(&a, trigger, SKIPPED_ALREADY_RUNNING);
-            return;
-        };
-        let Some(slot) = self.try_acquire_slot() else {
-            drop(guard);
-            self.emit_skipped(&a, trigger, SKIPPED_TOO_MANY_RUNS);
-            return;
+    /// Claims the in-flight mark and a run slot of `id`, or says why the run is skipped.
+    fn admit(self: &Arc<Self>, id: &str) -> Result<(InFlightGuard, RunSlot), &'static str> {
+        let guard = self.try_mark_in_flight(id).ok_or(SKIPPED_ALREADY_RUNNING)?;
+        let slot = self.try_acquire_slot().ok_or(SKIPPED_TOO_MANY_RUNS)?;
+        Ok((guard, slot))
+    }
+
+    /// Runs an admitted automation, keeping its in-flight mark while what it started is live.
+    fn run_admitted(
+        &self,
+        guard: InFlightGuard,
+        id: &str,
+        reason: &str,
+        ctx: Value,
+    ) -> anyhow::Result<AutomationRun> {
+        let run = self.run_automation(id, reason, ctx)?;
+        if run.status == RUN_STATUS_STARTED && self.settles_with_session(&run) {
+            guard.keep_until_settled(&run);
+            // A native run may have ended before the mark was kept.
+            if let Some(native_id) = run.session_id.as_deref() {
+                self.settle_native_run(native_id);
+            }
+        }
+        Ok(run)
+    }
+
+    /// Runs an automation on the caller's thread under the scheduler's admission rules.
+    /// A refused run is returned as `skipped` and is not recorded.
+    pub fn run_now(
+        self: &Arc<Self>,
+        id: &str,
+        reason: &str,
+        ctx: Value,
+    ) -> anyhow::Result<AutomationRun> {
+        let a = self
+            .get(id)
+            .ok_or_else(|| anyhow!("automation not found"))?;
+        match self.admit(&a.id) {
+            Ok((guard, _slot)) => self.run_admitted(guard, &a.id, reason, ctx),
+            Err(why) => {
+                self.emit_skipped(&a, reason, why);
+                let mut run = new_run(&a, reason);
+                run.status = OUTCOME_SKIPPED.to_string();
+                run.note = Some(why.to_string());
+                run.ended_at = Some(run.started_at.clone());
+                Ok(run)
+            }
+        }
+    }
+
+    /// Runs an automation on its own thread, or emits `automation.skipped` and returns `false` when
+    /// its previous run has not finished yet or [`MAX_CONCURRENT_RUNS`] runs are already executing.
+    fn launch_due(self: &Arc<Self>, a: Automation, trigger: &'static str, ctx: Value) -> bool {
+        let (guard, slot) = match self.admit(&a.id) {
+            Ok(admitted) => admitted,
+            Err(why) => {
+                self.emit_skipped(&a, trigger, why);
+                return false;
+            }
         };
         let me = self.clone();
         thread::spawn(move || {
             let _slot = slot;
-            match me.run_automation(&a.id, trigger, ctx) {
-                Ok(run) if run.status == RUN_STATUS_STARTED && me.settles_with_session(&run) => {
-                    guard.keep_until_settled(&run);
-                }
-                Ok(_) => drop(guard),
-                Err(e) => {
-                    drop(guard);
-                    me.bus.emit(
-                        EVENT_AUTOMATION_ERROR,
-                        json!({ "automationId": a.id, "name": a.name, "error": e.to_string() }),
-                    );
-                }
+            if let Err(e) = me.run_admitted(guard, &a.id, trigger, ctx) {
+                me.bus.emit(
+                    EVENT_AUTOMATION_ERROR,
+                    json!({ "automationId": a.id, "name": a.name, "error": e.to_string() }),
+                );
             }
         });
+        true
     }
 
     fn ensure_writable(&self) -> anyhow::Result<()> {
@@ -901,7 +1235,7 @@ impl AutomationEngine {
             n.remove(&a.id);
             return;
         }
-        match next_for(&a.trigger, SystemClock.now_utc()) {
+        match first_due(a, SystemClock.now_utc()) {
             Some(t) => {
                 n.insert(a.id.clone(), t);
             }
@@ -941,6 +1275,7 @@ impl AutomationEngine {
         if let Trigger::Cron { expr, .. } = &trigger {
             crate::cron::parse(expr).map_err(|e| anyhow!("invalid cron expression: {e}"))?;
         }
+        refuse_unsupported(&trigger, &action, existing.as_ref())?;
         if let Trigger::At { iso } = &trigger {
             DateTime::parse_from_rfc3339(iso).map_err(|e| anyhow!("invalid date: {e}"))?;
         }
@@ -1023,15 +1358,17 @@ impl AutomationEngine {
         runs.into_iter().cloned().collect()
     }
 
-    fn record_run(&self, run: &AutomationRun) {
+    fn append_run(&self, run: &AutomationRun) {
         lock(&self.runs).insert(run.id.clone(), run.clone());
-        {
-            let mut log = lock(&self.run_log);
-            append_jsonl(&self.runs_file, run);
-            if let Some(by_id) = log.as_mut() {
-                by_id.insert(run.id.clone(), run.clone());
-            }
+        let mut log = lock(&self.run_log);
+        append_jsonl(&self.runs_file, run);
+        if let Some(by_id) = log.as_mut() {
+            by_id.insert(run.id.clone(), run.clone());
         }
+    }
+
+    fn record_run(&self, run: &AutomationRun) {
+        self.append_run(run);
         let mut l = lock(&self.list);
         if let Some(a) = l.iter_mut().find(|a| a.id == run.automation_id) {
             a.last_run_at = Some(run.started_at.clone());
@@ -1054,7 +1391,7 @@ impl AutomationEngine {
         let max = limit.unwrap_or(default_max).clamp(0.0, 1.0);
         let rl = self.sessions.rate_limit()?;
         let w = rl.five_hour?;
-        if w.utilization < max {
+        if !w.is_saturated(max, SystemClock.now_utc().timestamp()) {
             return None;
         }
         let reset = DateTime::<Utc>::from_timestamp(w.resets_at, 0)
@@ -1076,20 +1413,7 @@ impl AutomationEngine {
         let a = self
             .get(id)
             .ok_or_else(|| anyhow!("automation not found"))?;
-        let mut run = AutomationRun {
-            id: new_id(),
-            automation_id: a.id.clone(),
-            automation_name: a.name.clone(),
-            reason: reason.to_string(),
-            started_at: now_iso(),
-            ended_at: None,
-            status: RUN_STATUS_STARTED.to_string(),
-            session_id: None,
-            queue_id: None,
-            error: None,
-            note: None,
-            trace: Vec::new(),
-        };
+        let mut run = new_run(&a, reason);
         {
             let mut l = lock(&self.list);
             if let Some(x) = l.iter_mut().find(|x| x.id == a.id) {
@@ -1099,6 +1423,9 @@ impl AutomationEngine {
         let mut rctx = if ctx.is_object() { ctx } else { json!({}) };
         rctx["automation"] = json!({ "id": a.id, "name": a.name });
         rctx["now"] = json!(run.started_at);
+        if reason == REASON_EVENT {
+            run.chain_depth = Some(self.next_chain_depth(&rctx["payload"])).filter(|d| *d > 0);
+        }
 
         run.trace.push(trace_step(
             STEP_TRIGGER,
@@ -1223,10 +1550,16 @@ impl AutomationEngine {
             .ok_or_else(|| anyhow!("automation not found"))?;
         let now = now_iso();
         let event = payload.get("event").cloned();
-        let mut rctx = json!({ "payload": payload });
-        if let Some(ev) = &event {
-            rctx["event"] = ev.clone();
-        }
+        let mut rctx = match (&a.trigger, &event) {
+            (Trigger::Event { .. }, Some(ev)) => event_context(ev),
+            _ => {
+                let mut rctx = json!({ "payload": payload });
+                if let Some(ev) = &event {
+                    rctx["event"] = ev.clone();
+                }
+                rctx
+            }
+        };
         rctx["automation"] = json!({ "id": a.id, "name": a.name });
         rctx["now"] = json!(now);
 
@@ -1420,44 +1753,31 @@ impl AutomationEngine {
         let ty = ev["type"].as_str().unwrap_or("");
         let data = &ev["data"];
 
-        if let Some(run_id) = data["automationRunId"].as_str() {
-            if ty == EVENT_SESSION_ENDED || ty == EVENT_SESSION_QUESTION {
-                let run = lock(&self.runs).get(run_id).cloned().or_else(|| {
-                    self.list_runs(None, 10_000)
-                        .into_iter()
-                        .find(|r| r.id == run_id)
-                });
-                let a = data["automationId"].as_str().and_then(|id| self.get(id));
-                let session = data["sessionId"]
-                    .as_str()
-                    .and_then(|id| self.sessions.get(id));
-                if let (Some(mut run), Some(a)) = (run, a) {
-                    if ty == EVENT_SESSION_ENDED {
-                        run.status = match data["status"].as_str().unwrap_or("") {
-                            RUN_STATUS_DONE => RUN_STATUS_DONE,
-                            RUN_STATUS_CANCELLED => RUN_STATUS_CANCELLED,
-                            _ => RUN_STATUS_FAILED,
-                        }
-                        .to_string();
-                        run.ended_at = Some(now_iso());
-                        if let Some(step) =
-                            run.trace.iter_mut().rev().find(|s| s.step == STEP_DELIVERY)
-                        {
-                            *step = delivery_trace(&a.delivery, &run.status, None);
-                        } else {
-                            run.trace
-                                .push(delivery_trace(&a.delivery, &run.status, None));
-                        }
-                        self.record_run(&run);
-                        let outcome = run.status.clone();
-                        self.deliver(&a, &run, session.as_ref(), &outcome);
-                    } else {
-                        self.deliver(&a, &run, session.as_ref(), OUTCOME_QUESTION);
-                    }
-                }
+        if ty == EVENT_RUN_ENDED {
+            if let Some(native_id) = data["runId"].as_str() {
+                self.settle_native_run(native_id);
             }
-            if ty == EVENT_SESSION_ENDED {
+        }
+
+        if let Some(run_id) = data["automationRunId"].as_str() {
+            let session = || {
+                data["sessionId"]
+                    .as_str()
+                    .and_then(|id| self.sessions.get(id))
+            };
+            if ty == EVENT_SESSION_ENDED && data[SESSION_RELAUNCHING_KEY] != true {
+                let status = match data["status"].as_str().unwrap_or("") {
+                    RUN_STATUS_DONE => RUN_STATUS_DONE,
+                    RUN_STATUS_CANCELLED => RUN_STATUS_CANCELLED,
+                    _ => RUN_STATUS_FAILED,
+                };
+                self.settle_run(run_id, status, None, session().as_ref());
                 self.release_pending(|pending_run_id, _| pending_run_id == run_id);
+            } else if ty == EVENT_SESSION_QUESTION {
+                let a = data["automationId"].as_str().and_then(|id| self.get(id));
+                if let (Some(run), Some(a)) = (self.find_run(run_id), a) {
+                    self.deliver(&a, &run, session().as_ref(), OUTCOME_QUESTION);
+                }
             }
         }
 
@@ -1480,13 +1800,39 @@ impl AutomationEngine {
             if event_trigger_matches(&a.trigger, ty, data).is_err() {
                 continue;
             }
-            let ctx = json!({ "event": ev, "payload": data });
-            self.launch_due(a, REASON_EVENT, ctx);
+            if self.next_chain_depth(data) > MAX_EVENT_CHAIN_DEPTH {
+                self.emit_skipped(&a, REASON_EVENT, SKIPPED_CHAIN_TOO_DEEP);
+                continue;
+            }
+            self.launch_due(a, REASON_EVENT, event_context(ev));
         }
     }
 
+    /// The depth of a run started by the event `data`: one more than the run it comes from, `0`
+    /// when no automation led to it.
+    fn next_chain_depth(&self, data: &Value) -> u32 {
+        let run_id = data["automationRunId"].as_str();
+        let started: Vec<&str> = [&data["sessionId"], &data["runId"], &data["origin"]["ref"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .collect();
+        if run_id.is_none() && started.is_empty() {
+            return 0;
+        }
+        self.list_runs(None, RUNS_SCANNED)
+            .iter()
+            .find(|run| {
+                run_id == Some(run.id.as_str())
+                    || run
+                        .session_id
+                        .as_deref()
+                        .is_some_and(|id| started.contains(&id))
+            })
+            .map_or(0, |run| run.chain_depth.unwrap_or(0) + 1)
+    }
+
     pub fn handle_webhook(
-        &self,
+        self: &Arc<Self>,
         automation_id: &str,
         payload: Value,
     ) -> anyhow::Result<AutomationRun> {
@@ -1501,7 +1847,7 @@ impl AutomationEngine {
             EVENT_WEBHOOK_RECEIVED,
             json!({ "automationId": a.id, "name": a.name }),
         );
-        self.run_automation(&a.id, REASON_WEBHOOK, json!({ "payload": payload }))
+        self.run_now(&a.id, REASON_WEBHOOK, json!({ "payload": payload }))
     }
 
     /// Handles a GitHub webhook delivery: emits `github.<event>` on the bus.
@@ -1668,9 +2014,10 @@ fn webhook_step(action: &Action, rctx: &Value, run: &mut AutomationRun) -> anyho
     if !lowered.starts_with(URL_SCHEME_HTTP) && !lowered.starts_with(URL_SCHEME_HTTPS) {
         bail!(WEBHOOK_SCHEME_REFUSED);
     }
-    let mut r = match method.as_deref() {
-        Some(METHOD_PUT_UPPER) | Some(METHOD_PUT_LOWER) => crate::net::agent().put(&u),
-        _ => crate::net::agent().post(&u),
+    let mut r = match HttpMethod::parse(method.as_deref()) {
+        Some(HttpMethod::Put) => crate::net::agent().put(&u),
+        Some(HttpMethod::Post) => crate::net::agent().post(&u),
+        None => bail!(WEBHOOK_METHOD_REFUSED),
     };
     r = r.set(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON);
     if let Some(h) = headers {
@@ -1697,6 +2044,38 @@ fn webhook_step(action: &Action, rctx: &Value, run: &mut AutomationRun) -> anyho
         }
     }
     run.ended_at = Some(now_iso());
+    Ok(())
+}
+
+/// Refuses a newly set field the engine cannot honour. A value already stored is kept, so that
+/// the automation can still be edited or disabled.
+fn refuse_unsupported(
+    trigger: &Trigger,
+    action: &Action,
+    existing: Option<&Automation>,
+) -> Result<(), ApiRefusal> {
+    let refused = |message: &str| ApiRefusal {
+        status: ApiStatus::BadRequest,
+        message: message.to_string(),
+    };
+    let timezone = |trigger: &Trigger| match trigger {
+        Trigger::Cron { timezone, .. } => timezone.clone().filter(|zone| !zone.is_empty()),
+        _ => None,
+    };
+    let method = |action: &Action| match action {
+        Action::Webhook { method, .. } => method.clone(),
+        _ => None,
+    };
+    let new_timezone = timezone(trigger);
+    if new_timezone.is_some() && new_timezone != existing.and_then(|a| timezone(&a.trigger)) {
+        return Err(refused(TIMEZONE_REFUSED));
+    }
+    let new_method = method(action);
+    if HttpMethod::parse(new_method.as_deref()).is_none()
+        && new_method != existing.and_then(|a| method(&a.action))
+    {
+        return Err(refused(WEBHOOK_METHOD_REFUSED));
+    }
     Ok(())
 }
 

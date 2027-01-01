@@ -209,3 +209,9 @@ fn a_cause_is_new_unless_an_earlier_bug_touched_the_file_for_the_same_reason() {
 fn a_cause_with_no_word_cannot_be_proven_different() {
     assert!(!differs_from_previous(SCENE, "ok", &[]));
 }
+
+#[test]
+fn ten_errors_is_an_error_line_and_zero_errors_is_not() {
+    assert_eq!(super::signatures("Build finished with 10 errors").len(), 1);
+    assert!(super::signatures("Build finished with 0 errors").is_empty());
+}

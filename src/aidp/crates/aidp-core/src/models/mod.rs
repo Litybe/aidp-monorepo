@@ -25,6 +25,7 @@ pub mod network_settings;
 pub mod no_usage;
 pub mod pipeline;
 pub(crate) mod plan_request;
+pub mod porcelain_entry;
 pub mod port;
 pub mod process;
 pub mod programs_settings;

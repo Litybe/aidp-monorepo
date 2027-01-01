@@ -689,6 +689,30 @@ fn set_paused_change_writes_config_refreshes_cache_and_emits_once() {
 }
 
 #[test]
+fn set_paused_waits_for_a_settings_write_of_config_yaml() {
+    let (d, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-lock", None);
+    let held = aidp_tickets::config::lock_updates();
+
+    std::thread::scope(|scope| {
+        let pause = scope.spawn(|| d.set_paused(true, TEST_PAUSE_ACTOR).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(
+            !aidp_tickets::config::load(vault_ws.path())
+                .dispatcher
+                .paused
+        );
+        drop(held);
+        pause.join().unwrap();
+    });
+
+    assert!(
+        aidp_tickets::config::load(vault_ws.path())
+            .dispatcher
+            .paused
+    );
+}
+
+#[test]
 fn set_paused_keeps_the_comments_of_config_yaml() {
     let (d, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-comments", None);
     let path = aidp_tickets::config::config_file(vault_ws.path()).unwrap();
@@ -2200,4 +2224,187 @@ fn a_failure_is_judged_on_the_quota_of_the_provider_that_ran() {
 
     assert!(limited("hermes-claude"));
     assert!(!limited("hermes-agy"));
+}
+
+/// The config pause changes the shown mode, not the fact that the budget wait already began.
+#[test]
+fn a_paused_dispatcher_announces_a_budget_wait_once() {
+    let snap = rate_limit_snapshot("ok", 0.95, 5 * 3600);
+    let (d, bus, _vault_ws, _state_ws) = dispatcher_with_snapshot("waiting-paused", Some(snap));
+    aidp_tickets::testing::write_config(&d.vault_root, "dispatcher:\n  paused: true\n");
+
+    d.tick_local("first");
+    d.tick_local("second");
+
+    let waiting = bus
+        .recent(100, 0)
+        .into_iter()
+        .filter(|e| e["type"] == json!("dispatcher.waiting"))
+        .count();
+    assert_eq!(waiting, 1);
+}
+
+#[test]
+fn a_budget_wait_still_sweeps_the_orphaned_tickets() {
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_waiting_with_template("wait-sweep");
+    write_test_ticket(
+        &d.vault_root,
+        "LOST-1",
+        "nowhere",
+        Status::InProgress,
+        false,
+    );
+    let store = TicketStore::open(&d.vault_root).unwrap();
+    let (mut ticket, body, extra) = store.get("LOST-1").unwrap();
+    ticket.autopilot.session_id = Some("gone".to_string());
+    store.save(&mut ticket, &body, &extra).unwrap();
+
+    let report = d.tick_local("timer");
+
+    assert_eq!(report["mode"], json!("waiting"));
+    assert_eq!(store.get("LOST-1").unwrap().0.status, Status::Todo);
+}
+
+#[test]
+fn a_forced_start_during_pause_does_not_count_a_bug_in_the_dev_slots() {
+    let _env = vault_off();
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_paused_with_template("pause-lanes");
+    aidp_tickets::testing::write_config(&d.vault_root, "dispatcher:\n  paused: true\n  slots: 1\n");
+    let bug_ws = TempWorkspace::new("dispatcher-force-project-pause-lanes-bug");
+    let bug_project = d.projects.add(&bug_ws.path().to_string_lossy());
+    let dev_ws = TempWorkspace::new("dispatcher-force-project-pause-lanes-dev");
+    let dev_project = d.projects.add(&dev_ws.path().to_string_lossy());
+    write_force_test_ticket(&d.vault_root, "BUG-1", &bug_project.name);
+    let store = TicketStore::open(&d.vault_root).unwrap();
+    let (mut bug, body, extra) = store.get("BUG-1").unwrap();
+    bug.r#type = aidp_tickets::model::IssueType::Bug;
+    bug.status = Status::InProgress;
+    store.save(&mut bug, &body, &extra).unwrap();
+    d.sessions
+        .start(StartRequest {
+            project_id: bug_project.id.clone(),
+            engine: Some("v7".to_string()),
+            template_id: Some("dev-force-test".to_string()),
+            origin: Some(Origin {
+                kind: "dispatcher".to_string(),
+                r#ref: Some("BUG-1".to_string()),
+                label: None,
+            }),
+            ..StartRequest::default()
+        })
+        .expect("the bug session starts");
+    write_force_test_ticket(&d.vault_root, "FORCE-DEV", &dev_project.name);
+
+    let report = d.tick_local_forced("manual-start", "FORCE-DEV");
+
+    assert_eq!(report["launched"], json!(["FORCE-DEV"]), "{report}");
+}
+
+/// No vault, so a launch stays in the checkout; the sessions' `claude` is held in memory.
+fn vault_off() -> aidp_testkit::EnvGuard {
+    aidp_testkit::EnvGuard::set("AIDP_VAULT", "off")
+}
+
+/// A ticket in progress naming `named`, beside a live dispatcher session started for it.
+fn session_of_a_tracked_ticket(d: &Dispatcher, key: &str, project_dir: &Path) -> String {
+    let project = d.projects.add(&project_dir.to_string_lossy());
+    write_test_ticket(&d.vault_root, key, &project.name, Status::InProgress, false);
+    d.sessions
+        .start(StartRequest {
+            project_id: project.id.clone(),
+            engine: Some("v7".to_string()),
+            template_id: Some("dev-force-test".to_string()),
+            origin: Some(Origin {
+                kind: "dispatcher".to_string(),
+                r#ref: Some(key.to_string()),
+                label: None,
+            }),
+            ..StartRequest::default()
+        })
+        .expect("the session starts");
+    d.sessions.live()[0].id.clone()
+}
+
+#[test]
+fn the_end_of_an_earlier_attempt_leaves_the_relaunched_ticket_alone() {
+    let _env = vault_off();
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_paused_with_template("stale-end");
+    d.first_tick.store(false, Ordering::SeqCst);
+    let project_ws = TempWorkspace::new("dispatcher-stale-end-project");
+    let session = session_of_a_tracked_ticket(&d, "STALE-1", project_ws.path());
+    let store = TicketStore::open(&d.vault_root).unwrap();
+    let (mut ticket, body, extra) = store.get("STALE-1").unwrap();
+    ticket.autopilot.session_id = Some("newer-attempt".to_string());
+    store.save(&mut ticket, &body, &extra).unwrap();
+    d.sessions.cancel(&session).unwrap();
+
+    d.on_session_ended(&json!({ "sessionId": session }));
+
+    assert_eq!(store.get("STALE-1").unwrap().0.status, Status::InProgress);
+}
+
+#[test]
+fn a_gate_timeout_keeps_its_reason_when_the_cancelled_session_ends() {
+    let _env = vault_off();
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_paused_with_template("gate-late");
+    d.first_tick.store(false, Ordering::SeqCst);
+    let project_ws = TempWorkspace::new("dispatcher-gate-late-project");
+    let session = session_of_a_tracked_ticket(&d, "GATE-1", project_ws.path());
+    let store = TicketStore::open(&d.vault_root).unwrap();
+    let (mut ticket, body, extra) = store.get("GATE-1").unwrap();
+    ticket.autopilot.session_id = Some(session.clone());
+    ticket.autopilot.started_at = Some(Utc::now() - chrono::Duration::hours(1000));
+    store.save(&mut ticket, &body, &extra).unwrap();
+
+    d.on_session_question(&json!({ "sessionId": session }));
+    d.on_session_ended(&json!({ "sessionId": session }));
+
+    let autopilot = store.get("GATE-1").unwrap().0.autopilot;
+    assert_eq!(autopilot.blocked_reason.as_deref(), Some("gate-timeout"));
+    assert_eq!(autopilot.session_id, None);
+}
+
+#[test]
+fn a_launch_warning_stays_while_its_session_runs() {
+    let _env = vault_off();
+    let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_paused_with_template("warn-kept");
+    let project_ws = TempWorkspace::new("dispatcher-warn-kept-project");
+    let session = session_of_a_tracked_ticket(&d, "WARN-1", project_ws.path());
+    lock(&d.state).running = vec![RunningEntry {
+        key: "WARN-1".to_string(),
+        session_id: session,
+        project: String::new(),
+        started_at: now_iso(),
+        warnings: vec!["over the cap".to_string()],
+    }];
+
+    let entries = d.running_entries();
+
+    assert_eq!(entries[0].warnings, vec!["over the cap".to_string()]);
+}
+
+#[test]
+fn a_forced_start_waits_for_a_running_tick_instead_of_being_dropped() {
+    let (d, _bus, _vault_ws, _state_ws) = dispatcher_with_snapshot("forced-waits", None);
+    let held = lock(&d.tick_lock);
+
+    let report = std::thread::scope(|scope| {
+        let forced = scope.spawn(|| d.tick_local_forced("manual-start", "NOPE-1"));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(held);
+        forced.join().unwrap()
+    });
+
+    assert_ne!(report["mode"], json!("busy"), "{report}");
+}
+
+#[test]
+fn a_failure_after_the_5h_reset_is_not_rate_limited() {
+    let (d, _bus, _vault_ws, _state_ws) = dispatcher_with_snapshot("past-reset", None);
+    d.sessions
+        .on_rate_limit(rate_limit_snapshot("ok", 0.95, -60));
+    let mut rec = sample_session_record("s-fail", Origin::new("dispatcher"));
+    rec.exit_code = Some(1);
+
+    assert!(!d.session_looks_rate_limited(&rec, &aidp_tickets::config::BudgetConfig::default()));
 }

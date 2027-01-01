@@ -416,7 +416,7 @@ fn project_lock(project: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
 }
 
 /// The branch checked out at `dir`, or `None` when it cannot be read or HEAD is detached.
-fn current_branch(runner: &dyn ProcessRunner, dir: &Path) -> Option<String> {
+pub fn current_branch(runner: &dyn ProcessRunner, dir: &Path) -> Option<String> {
     let output = git(runner, dir, &[GIT_REV_PARSE, FLAG_ABBREV_REF, REV_HEAD]).ok()?;
     let branch = output.stdout.trim();
     (output.success && !branch.is_empty() && branch != REV_HEAD).then(|| branch.to_string())
@@ -461,6 +461,42 @@ fn all_entries(runner: &dyn ProcessRunner, project: &Path) -> Vec<WorktreeEntry>
         .filter(|output| output.success)
         .map(|output| parse_worktree_list(&output.stdout))
         .unwrap_or_default()
+}
+
+/// Whether git still backs this registration with a directory.
+fn is_live(entry: &WorktreeEntry) -> bool {
+    !entry.prunable && entry.path.is_dir()
+}
+
+/// The registration of `path` when it is live. A dead one is pruned, so the path can be added again.
+fn live_entry(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    entries: &mut Vec<WorktreeEntry>,
+    path: &Path,
+) -> Option<WorktreeEntry> {
+    let wanted = normalize_path(path);
+    let entry = entries
+        .iter()
+        .find(|entry| normalize_path(&entry.path) == wanted)?;
+    if is_live(entry) {
+        return Some(entry.clone());
+    }
+    prune_worktrees(runner, project);
+    *entries = all_entries(runner, project);
+    None
+}
+
+/// Whether `branch` belongs to ticket `key`: its last `/` segment is the key.
+fn is_ticket_branch(branch: &str, key: &str) -> bool {
+    branch.rsplit(SLASH).next() == Some(key)
+}
+
+fn collision(path: &Path, held: &str) -> EnsureError {
+    EnsureError::Git(format!(
+        "{BRANCH_DIR_COLLISION}: {} ({held})",
+        path.display()
+    ))
 }
 
 /// The project's worktrees that live under [`worktrees_root`].
@@ -549,6 +585,19 @@ pub fn reuse_existing(
     })
 }
 
+/// Copies the missing local files and hydrates Unity: what follows `git worktree add`.
+/// Safe to run again, so a reuse finishes a preparation that was interrupted.
+pub fn complete_preparation(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    worktree: &Path,
+    copy: &[String],
+) -> Result<(), EnsureError> {
+    copy_local_files(runner, project, worktree, copy)?;
+    try_hydrate_unity_worktree(runner, project, worktree);
+    Ok(())
+}
+
 /// [`ensure`] with the pause between lock retries supplied by the caller.
 pub fn ensure_with_sleeper(
     runner: &dyn ProcessRunner,
@@ -601,14 +650,15 @@ fn ensure_locked(
 ) -> Result<Ensured, EnsureError> {
     let path = worktree_path(vault, repo, key);
     let branch = branch_for(key);
-    let entries = all_entries(runner, project);
-    let wanted = normalize_path(&path);
-    if entries
-        .iter()
-        .any(|entry| normalize_path(&entry.path) == wanted)
-    {
+    let mut entries = all_entries(runner, project);
+    if let Some(entry) = live_entry(runner, project, &mut entries, &path) {
+        let held = entry.branch.unwrap_or(branch);
+        if !is_ticket_branch(&held, key) {
+            return Err(collision(&path, &held));
+        }
+        complete_preparation(runner, project, &path, copy)?;
         return Ok(Ensured {
-            workspace: worktree_workspace(path, branch),
+            workspace: worktree_workspace(path, held),
             reused: true,
         });
     }
@@ -670,8 +720,7 @@ fn ensure_locked(
         )
     }
     .map_err(EnsureError::Git)?;
-    copy_local_files(runner, project, &path, copy)?;
-    try_hydrate_unity_worktree(runner, project, &path);
+    complete_preparation(runner, project, &path, copy)?;
     Ok(Ensured {
         workspace: worktree_workspace(path, branch),
         reused: false,
@@ -748,14 +797,14 @@ pub fn ensure_pr_worktree(
 ) -> Result<Ensured, EnsureError> {
     let path = pr_worktree_path(vault, repo, number);
     let _ = git(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]);
-    let entries = all_entries(runner, project);
-    let wanted = normalize_path(&path);
-    if let Some(entry) = entries
-        .iter()
-        .find(|entry| normalize_path(&entry.path) == wanted)
-    {
+    let lock = project_lock(project);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut entries = all_entries(runner, project);
+    if let Some(entry) = live_entry(runner, project, &mut entries, &path) {
         if modified_count(runner, &path) == 0 {
-            refresh_pr_worktree(runner, &entries, entry, branch)?;
+            refresh_pr_worktree(runner, &entries, &entry, branch)?;
+        } else if let Some(held) = entry.branch.as_deref().filter(|held| *held != branch) {
+            return Err(collision(&path, held));
         }
         return Ok(Ensured {
             workspace: pr_workspace(path, branch),
@@ -776,12 +825,18 @@ pub fn ensure_pr_worktree(
     let path_arg = path.to_string_lossy().to_string();
     let remote_branch = format!("{ORIGIN_REMOTE}/{branch}");
     if ref_exists(runner, project, &format!("{HEADS_REF_PREFIX}{branch}")) {
-        git_checked(runner, project, &[GIT_WORKTREE, GIT_ADD, &path_arg, branch])
-            .map_err(EnsureError::Git)?;
+        git_checked_retrying(
+            runner,
+            &std::thread::sleep,
+            project,
+            &[GIT_WORKTREE, GIT_ADD, &path_arg, branch],
+        )
+        .map_err(EnsureError::Git)?;
         let _ = git_in_worktree(runner, &path, &[GIT_MERGE, FLAG_FF_ONLY, &remote_branch]);
     } else {
-        git_checked(
+        git_checked_retrying(
             runner,
+            &std::thread::sleep,
             project,
             &[
                 GIT_WORKTREE,
@@ -802,13 +857,14 @@ pub fn ensure_pr_worktree(
 }
 
 /// Detaches the PR worktree holding one of `branches`, so the main checkout can take it.
-/// Refuses, touching nothing, when it has local edits or unpushed commits; other worktrees are ignored.
+/// Refuses, touching nothing, when it is held, dirty or unpushed; other worktrees are ignored.
 pub fn release_pr_worktree(
     runner: &dyn ProcessRunner,
     project: &Path,
     vault: &Path,
     repo: &str,
     branches: &[String],
+    holder: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<(), String> {
     for entry in all_entries(runner, project) {
         let Some(branch) = entry
@@ -820,6 +876,12 @@ pub fn release_pr_worktree(
         };
         if !is_pr_worktree(&entry.path, vault, repo) {
             continue;
+        }
+        if let Some(holder) = holder(&entry.path) {
+            return Err(format!(
+                "PR worktree is in use by {holder}: {}",
+                entry.path.display()
+            ));
         }
         let refused = |why: &str| {
             format!(
@@ -867,11 +929,11 @@ pub fn remove_pr_worktree(
     sleeper: &dyn Fn(Duration),
     project: &Path,
     path: &Path,
-    _number: u64,
+    pr_branch: &str,
     provider_dirs: &[String],
 ) -> Result<Removed, RemoveError> {
-    let branch = current_branch(runner, path);
-    ensure_clean_and_pushed(runner, project, path, branch.as_deref(), None)?;
+    let branch = current_branch(runner, path).unwrap_or_else(|| pr_branch.to_string());
+    ensure_clean_and_pushed(runner, project, path, Some(&branch), None)?;
     delete_worktree(runner, sleeper, project, path, None, false, provider_dirs)?;
     Ok(Removed { salvaged_ref: None })
 }
@@ -921,10 +983,12 @@ pub fn existing_for_branch(
     let key = branch.strip_prefix(BRANCH_PREFIX)?;
     safe_name::check(KEY_FIELD, key).ok()?;
     let wanted = normalize_path(&worktree_path(vault, repo, key));
-    list(runner, project, vault)
+    let entry = list(runner, project, vault)
         .into_iter()
         .find(|entry| normalize_path(&entry.path) == wanted)
-        .map(|entry| worktree_workspace(entry.path, branch.to_string()))
+        .filter(is_live)?;
+    let held = entry.branch.unwrap_or_else(|| branch.to_string());
+    is_ticket_branch(&held, key).then(|| worktree_workspace(entry.path, held))
 }
 
 /// Path of a scratch worktree: `<root>/<repo>/scratch-<name>/.worktree`.
@@ -960,14 +1024,17 @@ pub fn ensure_scratch(
 ) -> Result<Ensured, EnsureError> {
     let path = scratch_path(vault, repo, name);
     let branch = scratch_branch_for(name);
-    let wanted = normalize_path(&path);
-    let entries = all_entries(runner, project);
-    if entries
-        .iter()
-        .any(|entry| normalize_path(&entry.path) == wanted)
-    {
+    if !path.join(GIT_DIR_ENTRY).exists() {
+        git_checked(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]).map_err(EnsureError::Git)?;
+    }
+    let lock = project_lock(project);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut entries = all_entries(runner, project);
+    if let Some(entry) = live_entry(runner, project, &mut entries, &path) {
+        let mut workspace = scratch_workspace(path, name);
+        workspace.branch = entry.branch.or(workspace.branch);
         return Ok(Ensured {
-            workspace: scratch_workspace(path, name),
+            workspace,
             reused: true,
         });
     }
@@ -979,14 +1046,14 @@ pub fn ensure_scratch(
             path: holder.path.clone(),
         });
     }
-    git_checked(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]).map_err(EnsureError::Git)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let base = resolve_base(runner, project).map_err(EnsureError::Git)?;
     let path_arg = path.to_string_lossy().to_string();
-    git_checked(
+    git_checked_retrying(
         runner,
+        &std::thread::sleep,
         project,
         &[
             GIT_WORKTREE,
@@ -1317,6 +1384,11 @@ fn delete_worktree(
             &[GIT_WORKTREE, GIT_REMOVE, FLAG_FORCE, &path_arg],
         ) {
             Ok(_) => {
+                deleted = true;
+                break;
+            }
+            Err(detail) if detail.contains(NOT_A_WORKTREE) && !last_detail.is_empty() => {
+                remove_dir_with_retries(path, sleeper, &|dir| std::fs::remove_dir_all(dir))?;
                 deleted = true;
                 break;
             }
@@ -1684,12 +1756,8 @@ pub fn create_branch_worktree(
         .then(|| new_branch_start(runner, &project, branch, base));
     let lock = project_lock(&project);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let wanted = normalize_path(&path);
-    let entries = all_entries(runner, &project);
-    if let Some(entry) = entries
-        .iter()
-        .find(|entry| normalize_path(&entry.path) == wanted)
-    {
+    let mut entries = all_entries(runner, &project);
+    if let Some(entry) = live_entry(runner, &project, &mut entries, &path) {
         let existing = entry
             .branch
             .as_deref()

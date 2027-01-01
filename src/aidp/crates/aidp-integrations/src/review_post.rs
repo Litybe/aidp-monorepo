@@ -21,13 +21,17 @@ use crate::models::thread_reopen_outcome::ThreadReopenOutcome;
 use crate::models::thread_result::ThreadResult;
 use crate::pr_actions::{thread_reply, thread_resolve};
 use crate::pr_detail::pr_files;
-use crate::pr_writes::{review_submit, run_gh};
+use crate::pr_writes::{review_submit, run_gh, strings};
 use crate::IntegrationError;
 use aidp_core::models::finding_location::FindingLocation;
 use aidp_core::process_runner::ProcessRunner;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
+
+const PAGINATE_FLAG: &str = "--paginate";
+const SLURP_FLAG: &str = "--slurp";
+const REVIEWS_PER_PAGE: u32 = 100;
 
 type ThreadReader<'a> = &'a dyn Fn() -> Result<Value, IntegrationError>;
 
@@ -90,12 +94,23 @@ fn review_body_markers(
     repo: &str,
     number: u64,
 ) -> Result<Vec<FindingMarker>, IntegrationError> {
-    let reviews = read_api(runner, format!("repos/{repo}/pulls/{number}/reviews"))?;
-    let list = reviews
+    let args = [
+        GH_API,
+        PAGINATE_FLAG,
+        SLURP_FLAG,
+        &format!("repos/{repo}/pulls/{number}/reviews?per_page={REVIEWS_PER_PAGE}"),
+    ];
+    let reply = run_gh(runner, strings(&args))?;
+    let pages: Value = serde_json::from_str(&reply).map_err(upstream)?;
+    let list = pages
         .as_array()
         .ok_or_else(|| upstream(BAD_REVIEWS_REPLY))?;
     Ok(list
         .iter()
+        .flat_map(|page| {
+            page.as_array()
+                .map_or(std::slice::from_ref(page), Vec::as_slice)
+        })
         .filter_map(|review| review.get(BODY_KEY).and_then(Value::as_str))
         .flat_map(FindingMarker::parse_all)
         .collect())

@@ -13,6 +13,8 @@ pub const DEADLINE_POLL_MS: u64 = 50;
 pub const HOOK_DEADLINE_CAP: std::time::Duration = std::time::Duration::from_secs(30);
 /// Ledger of the prompt count already extracted per session, under the memory folder.
 pub const DISTILL_LEDGER_FILE: &str = "distilled.json";
+/// Extension of the file locked while the distill ledger is read and written.
+pub const LEDGER_LOCK_EXTENSION: &str = "lock";
 /// Outcome of each extraction, under the memory folder.
 pub const DISTILL_LOG_FILE: &str = "distill.log";
 /// Work folders of the extractions, under the memory folder.

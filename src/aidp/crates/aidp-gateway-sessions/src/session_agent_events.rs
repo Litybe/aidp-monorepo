@@ -104,7 +104,15 @@ impl SessionManager {
             }
             event
         };
-        if !matches!(event, AgentEvent::Text { .. }) {
+        let ends_message = matches!(
+            event,
+            AgentEvent::SessionStarted { .. }
+                | AgentEvent::Thinking { .. }
+                | AgentEvent::ToolUse { .. }
+                | AgentEvent::ToolResult { .. }
+                | AgentEvent::Question { .. }
+        ) && lock(&live.message_text).0.as_deref() == parent;
+        if ends_message || matches!(event, AgentEvent::TurnEnded { .. }) {
             lock(&live.message_text).1.clear();
             lock(&live.image_paths).clear();
         }
@@ -180,12 +188,6 @@ impl SessionManager {
                 if text.is_empty() {
                     return false;
                 }
-                let t400 = aidp_util::text::tail(&text, 400).to_string();
-                if parent.is_none() {
-                    if let Some(r) = lock(&self.index).get_mut(id) {
-                        Arc::make_mut(r).last_text = Some(t400);
-                    }
-                }
                 self.push_event(id, live, nest(json!({ "kind": SessionEventKind::Text, "text": text })));
                 let (message, reset_images) = {
                     let mut acc = lock(&live.message_text);
@@ -205,6 +207,12 @@ impl SessionManager {
                 };
                 if reset_images {
                     lock(&live.image_paths).clear();
+                }
+                if parent.is_none() {
+                    if let Some(r) = lock(&self.index).get_mut(id) {
+                        Arc::make_mut(r).last_text =
+                            Some(aidp_util::text::tail(&message, 400).to_string());
+                    }
                 }
                 self.push_images(id, live, parent, None, &[], &message);
             }
@@ -228,32 +236,13 @@ impl SessionManager {
                 id: tool_id,
                 questions,
             } => {
-                let asked = self.ask_question(
-                    id,
-                    PendingQuestion {
-                        tool_use_id: tool_id.clone(),
-                        questions: questions.clone(),
-                        permission_request_id: None,
-                        control_request_id: None,
-                    },
-                );
-                if !asked {
-                    return false;
-                }
-                self.push_event(
-                    id,
-                    live,
-                    nest(json!({ "kind": SessionEventKind::Question, "toolUseId": tool_id, "questions": questions })),
-                );
-                if let Some(rec) = self.snapshot(id) {
-                    let qs: Vec<Value> = questions
-                        .as_array()
-                        .map(|a| a.iter().map(|q| q["question"].clone()).collect())
-                        .unwrap_or_default();
-                    let mut d = Self::summary(&rec);
-                    d["questions"] = json!(qs);
-                    self.bus.emit(EVENT_QUESTION, d);
-                }
+                let question = PendingQuestion {
+                    tool_use_id: tool_id,
+                    questions,
+                    permission_request_id: None,
+                    control_request_id: None,
+                };
+                self.enqueue_question(id, live, question, parent);
             }
             AgentEvent::ToolResult {
                 id: tool_use_id,
@@ -303,6 +292,13 @@ impl SessionManager {
                     format!("{} {result}", subtype.as_deref().unwrap_or_default())
                 });
                 let holding = !lock(&live.held).is_empty();
+                {
+                    let mut queue = lock(&live.question_queue);
+                    queue.asked_this_turn = false;
+                    queue
+                        .waiting
+                        .retain(|(question, _)| question.control_request_id.is_none());
+                }
                 let provider = self.session_provider(id);
                 let (auto_close, relaunched) = self
                     .update(id, |r| {
@@ -448,6 +444,14 @@ impl SessionManager {
         let _ = std::fs::remove_dir_all(self.uploads_dir(id));
     }
 
+    /// [`Self::remove_attachments`] and the MCP choice, for a session that leaves no record.
+    pub(super) fn remove_session_files(&self, id: &str) {
+        self.remove_attachments(id);
+        if let Err(error) = self.mcp_hub.forget(id) {
+            tracing::warn!(session = %id, "cannot drop the MCP choice: {error:#}");
+        }
+    }
+
     /// Emits one `image` event per inline image and per existing image file `text` cites.
     pub(super) fn push_images(
         &self,
@@ -496,7 +500,7 @@ impl SessionManager {
         }
     }
 
-    /// Attaches a question raised as a request to an unattached pending question, else asks it.
+    /// Attaches a question raised as a request to the question still waiting for one, else asks it.
     pub(super) fn queue_question_request(
         self: &Arc<Self>,
         id: &str,
@@ -504,41 +508,97 @@ impl SessionManager {
         request_id: String,
         questions: Value,
     ) {
-        let attachable = self.snapshot(id).is_some_and(|record| {
-            record.pending_question.as_ref().is_some_and(|question| {
-                question.control_request_id.is_none() && question.permission_request_id.is_none()
-            })
-        });
+        let unattached = |question: &PendingQuestion| {
+            question.control_request_id.is_none() && question.permission_request_id.is_none()
+        };
+        let attachable = self
+            .snapshot(id)
+            .is_some_and(|record| record.pending_question.as_ref().is_some_and(unattached));
         if attachable {
             self.update(id, |record| {
-                if let Some(question) = record.pending_question.as_mut().filter(|question| {
-                    question.control_request_id.is_none()
-                        && question.permission_request_id.is_none()
-                }) {
+                if let Some(question) = record
+                    .pending_question
+                    .as_mut()
+                    .filter(|question| unattached(question))
+                {
                     question.control_request_id = Some(request_id.clone());
                 }
             });
             return;
         }
-        let asked = self.ask_question(
-            id,
-            PendingQuestion {
-                tool_use_id: request_id.clone(),
-                questions: questions.clone(),
-                permission_request_id: None,
-                control_request_id: Some(request_id.clone()),
-            },
-        );
-        if !asked {
+        if let Some((question, _)) = lock(&live.question_queue)
+            .waiting
+            .iter_mut()
+            .find(|(question, _)| unattached(question))
+        {
+            question.control_request_id = Some(request_id);
             return;
         }
-        self.push_event(
-            id,
-            live,
-            json!({ "kind": SessionEventKind::Question, "toolUseId": request_id, "questions": questions }),
-        );
+        let question = PendingQuestion {
+            tool_use_id: request_id.clone(),
+            questions,
+            permission_request_id: None,
+            control_request_id: Some(request_id),
+        };
+        self.enqueue_question(id, live, question, None);
+    }
+
+    /// Asks `question`, or keeps it until the one the user is answering is done.
+    fn enqueue_question(
+        &self,
+        id: &str,
+        live: &Live,
+        question: PendingQuestion,
+        parent: Option<&str>,
+    ) {
+        let open = self.snapshot(id).and_then(|record| record.pending_question);
+        {
+            let mut queue = lock(&live.question_queue);
+            let waits = open
+                .is_some_and(|open| open.permission_request_id.is_some() || queue.asked_this_turn);
+            if waits {
+                queue
+                    .waiting
+                    .push_back((question, parent.map(str::to_string)));
+                return;
+            }
+        }
+        self.present_question(id, live, question, parent);
+    }
+
+    /// Shows `question` to the user; a refused one is answered with no choice so the agent goes on.
+    fn present_question(
+        &self,
+        id: &str,
+        live: &Live,
+        question: PendingQuestion,
+        parent: Option<&str>,
+    ) {
+        let tool_use_id = question.tool_use_id.clone();
+        let questions = question.questions.clone();
+        let request_id = question.control_request_id.clone();
+        if !self.ask_question(id, question) {
+            if let (Some(request_id), Some(handle)) = (request_id, Self::agent(live)) {
+                if let Err(error) = handle.answer_question(&request_id, &[]) {
+                    warn!(target: SESSIONS_LOG_TARGET, session = %id, %error, "cannot skip a refused question");
+                }
+            }
+            return;
+        }
+        lock(&live.question_queue).asked_this_turn = true;
+        let mut event = json!({ "kind": SessionEventKind::Question, "toolUseId": tool_use_id, "questions": questions });
+        if let Some(parent) = parent {
+            event["parentToolUseId"] = json!(parent);
+        }
+        self.push_event(id, live, event);
         if let Some(record) = self.snapshot(id) {
-            self.bus.emit(EVENT_QUESTION, Self::summary(&record));
+            let texts: Vec<Value> = questions
+                .as_array()
+                .map(|all| all.iter().map(|q| q["question"].clone()).collect())
+                .unwrap_or_default();
+            let mut summary = Self::summary(&record);
+            summary["questions"] = json!(texts);
+            self.bus.emit(EVENT_QUESTION, summary);
         }
     }
 
@@ -582,6 +642,16 @@ impl SessionManager {
 
     pub(super) fn show_hosted_permission(&self, id: &str, live: &Arc<Live>) {
         use crate::models::HostedPermissionWording;
+        if self
+            .snapshot(id)
+            .is_some_and(|record| record.pending_question.is_none())
+        {
+            let next = lock(&live.question_queue).waiting.pop_front();
+            if let Some((question, parent)) = next {
+                self.present_question(id, live, question, parent.as_deref());
+                return;
+            }
+        }
         let wording = HostedPermissionWording::new(self.provider_label(id));
         let mut requests = lock(&live.permission_requests);
         let Some(request) = requests.front().cloned() else {

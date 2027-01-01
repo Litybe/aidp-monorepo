@@ -214,6 +214,9 @@ pub struct LoopState {
     /// Current iteration, 1-based; 0 means the loop has not started.
     #[serde(default)]
     pub iter: u32,
+    /// True from the start of an iteration until its producer's signals replace the source's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh_pending: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

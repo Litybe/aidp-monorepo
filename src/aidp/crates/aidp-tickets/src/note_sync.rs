@@ -47,7 +47,7 @@ fn compare(
     outcome: &mut NoteSync,
 ) -> anyhow::Result<()> {
     let mut claimed: BTreeMap<String, String> = BTreeMap::new();
-    for (path, archived) in legacy_notes(todo) {
+    for (path, archived) in legacy_notes(todo).0 {
         let shown = aidp_state::plain_path_str(&path.display().to_string());
         let (ticket, body, extra, text) = match read_note(&path) {
             Ok(note) => note,
@@ -146,6 +146,7 @@ fn refresh_report(transaction: &Connection, outcome: &NoteSync) -> anyhow::Resul
 /// a stable order: they are archived with the folder but are not in the database.
 pub fn unimported_files(todo: &Path) -> Vec<std::path::PathBuf> {
     let read: std::collections::BTreeSet<std::path::PathBuf> = crate::import::legacy_notes(todo)
+        .0
         .into_iter()
         .map(|(path, _)| path)
         .collect();

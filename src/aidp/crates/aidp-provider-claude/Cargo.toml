@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 aidp-util = { path = "../aidp-util" }
+aidp-api-types = { path = "../aidp-api-types" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-core = { path = "../aidp-core" }
 serde.workspace = true

@@ -236,3 +236,36 @@ fn a_file_over_the_size_cap_keeps_its_indexed_chunks_and_is_not_counted_removed(
     assert_eq!(report.removed, 0);
     assert_eq!(chunk_count(&store, "%huge.md"), before);
 }
+
+#[test]
+fn a_folder_that_cannot_be_listed_keeps_its_indexed_chunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = tempfile::tempdir().unwrap();
+    let project = fixture_project(dir.path());
+    write(
+        vault.path(),
+        "Knowledge/plan.md",
+        "# Plan\nRefaire le saut.\n",
+    );
+    let store = MemoryStore::open_in_memory().unwrap();
+    let index = |folder: PathBuf| {
+        Indexer::new(&store)
+            .index(
+                &project,
+                &IndexOptions {
+                    sources: vec![Source::Knowledge],
+                    extra_roots: vec![IndexRoot {
+                        source: Source::Knowledge,
+                        dir: folder,
+                        prefix: "Knowledge".into(),
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    };
+    index(vault.path().join("Knowledge"));
+    let report = index(vault.path().join("bad\0name"));
+    assert_eq!(report.removed, 0);
+    assert_eq!(chunk_count(&store, "Knowledge/plan.md"), 1);
+}

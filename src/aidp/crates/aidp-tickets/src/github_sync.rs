@@ -235,7 +235,15 @@ fn pull_repo(
             children: &children,
             views: &views,
         };
-        let blocked_by = lookup.resolve(issue, native.get(&issue.number));
+        let native_links = native.get(&issue.number);
+        let mut blocked_by = lookup.resolve(issue, native_links);
+        if cfg.native_dependencies && native_links.is_none() {
+            if let Ok((ticket, _, _)) = store.get(&repo.key_of(issue.number)) {
+                if let Some(meta) = &ticket.github {
+                    keep_known(&mut blocked_by, &meta.blocked_by);
+                }
+            }
+        }
         if let Err(e) = apply_issue(store, cfg, repo, issue, blocked_by, opts, now, report) {
             report
                 .errors
@@ -243,6 +251,15 @@ fn pull_repo(
         }
     }
     settle_absent(store, port, cfg, repo, &open, &children, opts, now, report);
+}
+
+/// Adds back the blockers of `known` missing from `links`: unread dependencies are not gone ones.
+fn keep_known(links: &mut Vec<BlockerLink>, known: &[BlockerLink]) {
+    for link in known {
+        if !links.iter().any(|fresh| fresh.key == link.key) {
+            links.push(link.clone());
+        }
+    }
 }
 
 /// The native `blocked_by` dependencies of every issue, read on a few threads at once.
@@ -265,10 +282,16 @@ fn native_dependencies(
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().unwrap_or_default())
-            .collect()
+        let mut read = Vec::new();
+        for handle in handles {
+            match handle.join() {
+                Ok(part) => read.extend(part),
+                Err(_) => report
+                    .errors
+                    .push(format!("{repo}: dependencies: a reader thread panicked")),
+            }
+        }
+        read
     });
     let mut out = HashMap::new();
     for (number, result) in results {
@@ -495,11 +518,16 @@ fn decide(
     gates: Gates,
     cfg: &GithubConfig,
 ) -> (Status, Option<String>) {
+    if let Some((Status::Cancelled, _)) = current {
+        if !label_changed {
+            return (Status::Cancelled, None);
+        }
+    }
     if let Some(gated) = gate_target(intent, gates) {
         return gated;
     }
     match current {
-        None | Some((Status::Cancelled, _)) => target_for(intent, cfg),
+        None => target_for(intent, cfg),
         Some(_) if label_changed => target_for(intent, cfg),
         Some((Status::Blocked, Some(reason))) if GATE_REASONS.contains(&reason) => {
             target_for(intent, cfg)
@@ -597,6 +625,25 @@ fn journal_reason(label_changed: bool, label: Option<&str>, reason: Option<&str>
     format!("{GATE_REASON_PREFIX} {}", reason.unwrap_or("ready"))
 }
 
+/// The to-test label puts the mirror in that phase; any other intent takes it out of it.
+fn apply_phase_of_intent(ticket: &mut Ticket, intent: &LabelIntent, now: DateTime<Utc>) {
+    if *intent == LabelIntent::ToTest {
+        ticket.autopilot.set_phase(Phase::ToTest, now);
+    } else {
+        leave_to_test(ticket);
+    }
+}
+
+/// Drops the to-test phase; true when the ticket was in it.
+fn leave_to_test(ticket: &mut Ticket) -> bool {
+    let was_to_test = ticket.autopilot.phase() == Phase::ToTest;
+    if was_to_test {
+        ticket.autopilot.phase = None;
+        ticket.autopilot.phase_at = None;
+    }
+    was_to_test
+}
+
 /// Creates or updates the mirror of one open issue.
 #[allow(clippy::too_many_arguments)]
 fn apply_issue(
@@ -669,6 +716,7 @@ fn apply_issue(
             },
             tags: Vec::new(),
         };
+        apply_phase_of_intent(&mut ticket, &intent, now);
         report.created += 1;
         if !gates.routed {
             report.unrouted += 1;
@@ -705,19 +753,30 @@ fn apply_issue(
         ticket.milestone = issue.milestone.clone();
         ticket.github = Some(meta);
         if is_editable(&old) {
+            let by_hand = old.autopilot.routed_by_hand;
             ticket.r#type = issue_type;
-            ticket.route = routed.as_ref().map(|r| r.route.clone());
+            if routed.is_some() || !by_hand {
+                ticket.route = routed.as_ref().map(|r| r.route.clone());
+            }
             if let Some(r) = &routed {
                 ticket.template = r.template.clone();
                 ticket.track = r.track;
                 ticket.flow = r.flow.clone();
             }
             body = merged_body(&fresh_body, &old_body);
+            let reopened = old.status == Status::Cancelled
+                && old
+                    .github
+                    .as_ref()
+                    .is_some_and(|seen| seen.state == IssueState::Closed);
             let (status, reason) = decide(
                 Some((old.status, old.autopilot.blocked_reason.as_deref())),
-                label_changed,
+                label_changed || reopened,
                 &intent,
-                gates,
+                Gates {
+                    routed: gates.routed || by_hand,
+                    ..gates
+                },
                 cfg,
             );
             let why = journal_reason(label_changed, label.as_deref(), reason.as_deref());
@@ -732,12 +791,7 @@ fn apply_issue(
             let held_by_label = is_editable(&old)
                 || (old.status == Status::InProgress && old.autopilot.session_id.is_none());
             if held_by_label {
-                if intent == LabelIntent::ToTest {
-                    ticket.autopilot.set_phase(Phase::ToTest, now);
-                } else if ticket.autopilot.phase() == Phase::ToTest {
-                    ticket.autopilot.phase = None;
-                    ticket.autopilot.phase_at = None;
-                }
+                apply_phase_of_intent(&mut ticket, &intent, now);
             }
         }
 
@@ -813,7 +867,21 @@ fn settle_absent(
                     children,
                     views: &RefCell::new(HashMap::new()),
                 };
-                let blocked_by = lookup.resolve(&issue, None);
+                let blocked_by = if cfg.native_dependencies {
+                    match port.blocked_by(&repo.repo, number) {
+                        Ok(native) => lookup.resolve(&issue, Some(&native)),
+                        Err(e) => {
+                            report
+                                .errors
+                                .push(format!("{}: dependencies: {e:#}", ticket.key));
+                            let mut links = lookup.resolve(&issue, None);
+                            keep_known(&mut links, &meta.blocked_by);
+                            links
+                        }
+                    }
+                } else {
+                    lookup.resolve(&issue, None)
+                };
                 if let Err(e) = apply_issue(store, cfg, repo, &issue, blocked_by, opts, now, report)
                 {
                     report.errors.push(format!("{}: {e:#}", ticket.key));
@@ -971,14 +1039,14 @@ pub(crate) fn github_of(store: &TicketStore, key: &str) -> anyhow::Result<(Ticke
 }
 
 /// The label `to-test` puts the ticket in the `to-test` phase, `testing` in `testing`; any other
-/// label leaves the phase alone. True when the ticket changed.
+/// label only takes it out of `to-test`. True when the ticket changed.
 fn set_phase_of_label(ticket: &mut Ticket, label: &str, cfg: &GithubConfig) -> bool {
     let phase = if label.eq_ignore_ascii_case(&StateLabel::ToTest.label(&cfg.label_prefix)) {
         Phase::ToTest
     } else if label.eq_ignore_ascii_case(&StateLabel::Testing.label(&cfg.label_prefix)) {
         Phase::Testing
     } else {
-        return false;
+        return leave_to_test(ticket);
     };
     if ticket.autopilot.phase() == phase && ticket.autopilot.phase.is_some() {
         return false;

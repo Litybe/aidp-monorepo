@@ -221,6 +221,7 @@ fn started_run(
         queue_id: queue_id.map(str::to_string),
         error: None,
         note: None,
+        chain_depth: None,
         trace: Vec::new(),
     }
 }
@@ -529,6 +530,37 @@ fn upsert_rejects_a_command_with_a_blank_program() {
     assert_eq!(error.to_string(), PROGRAM_REQUIRED);
 }
 
+#[test]
+fn upsert_refuses_a_new_timezone_or_an_unsupported_webhook_method() {
+    let (eng, _workspace) = engine("unsupported-fields");
+    let zoned = eng
+        .upsert(json!({
+            "name": "zoned",
+            "trigger": { "kind": "cron", "expr": "0 8 * * *", "timezone": "Europe/Paris" },
+            "action": { "kind": "none" },
+        }))
+        .unwrap_err();
+    assert_eq!(
+        zoned.to_string(),
+        "cron timezone is not supported: the expression runs in the daemon's local time"
+    );
+    let patched = eng
+        .upsert(json!({
+            "name": "patched",
+            "trigger": { "kind": "webhook" },
+            "action": { "kind": "webhook", "url": "http://127.0.0.1:1", "method": "PATCH" },
+        }))
+        .unwrap_err();
+    assert_eq!(patched.to_string(), "webhook method must be POST or PUT");
+}
+
+#[test]
+fn webhook_method_is_read_in_any_case() {
+    assert_eq!(HttpMethod::parse(Some("Put")), Some(HttpMethod::Put));
+    assert_eq!(HttpMethod::parse(None), Some(HttpMethod::Post));
+    assert_eq!(HttpMethod::parse(Some("DELETE")), None);
+}
+
 /// The dry-run trace shows the program and the argument count, never the arguments.
 #[test]
 fn command_trace_logs_the_argument_count_only() {
@@ -611,4 +643,285 @@ fn a_check_suite_delivery_is_mirrored_on_the_bus() {
         assert_eq!(data["title"], "GitHub Actions");
         assert_eq!(data["repo"], "acme/widgets");
     }
+}
+
+fn event_automation(name: &str, on: &str) -> Value {
+    json!({
+        "name": name,
+        "enabled": true,
+        "trigger": { "kind": "event", "on": [on] },
+        "action": { "kind": "none" },
+    })
+}
+
+#[test]
+fn a_webhook_call_is_skipped_while_the_automation_is_in_flight_or_the_slots_are_taken() {
+    let (eng, _workspace) = engine("webhook-admission");
+    let a = eng.upsert(noop_automation("guarded")).unwrap();
+
+    let guard = eng.try_mark_in_flight(&a.id).unwrap();
+    let run = eng.handle_webhook(&a.id, json!({})).unwrap();
+    assert_eq!(run.status, "skipped");
+    assert_eq!(run.note.as_deref(), Some("already running"));
+    drop(guard);
+
+    let slots: Vec<_> = (0..MAX_CONCURRENT_RUNS)
+        .map(|_| eng.try_acquire_slot().unwrap())
+        .collect();
+    let run = eng.run_now(&a.id, "ui", json!({})).unwrap();
+    assert_eq!(run.note.as_deref(), Some("too many runs"));
+    assert!(eng.list_runs(Some(&a.id), 0).is_empty());
+
+    drop(slots);
+    assert_eq!(eng.handle_webhook(&a.id, json!({})).unwrap().status, "done");
+}
+
+#[test]
+fn a_chain_of_event_automations_stops_at_the_depth_limit() {
+    let (eng, _workspace) = engine("event-chain");
+    let a = eng
+        .upsert(event_automation("second", "session.ended"))
+        .unwrap();
+    let mut source = started_run("first", Some("sess-chain"), None);
+    source.chain_depth = Some(1);
+    eng.record_run(&source);
+    let event = json!({ "sessionId": "sess-chain" });
+
+    let run = eng
+        .run_automation(&a.id, REASON_EVENT, json!({ "payload": event }))
+        .unwrap();
+    assert_eq!(run.chain_depth, Some(2));
+
+    source.chain_depth = Some(3);
+    eng.record_run(&source);
+    eng.on_bus_event(&json!({ "type": "session.ended", "data": event }));
+    let skipped: Vec<Value> = eng
+        .bus
+        .recent(1_000, 0)
+        .into_iter()
+        .filter(|e| e["type"] == AUTOMATION_SKIPPED_EVENT)
+        .collect();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0]["data"]["skipped"], "event chain too deep");
+}
+
+#[test]
+fn the_dry_run_of_an_event_trigger_exposes_the_event_data_as_payload() {
+    let (eng, _workspace) = engine("dry-run-payload");
+    let a = eng
+        .upsert(json!({
+            "name": "echo",
+            "trigger": { "kind": "event", "on": ["x.y"] },
+            "action": { "kind": "prompt", "projectId": "p", "prompt": "{{payload.word}}" },
+        }))
+        .unwrap();
+
+    let out = eng
+        .test_automation(
+            &a.id,
+            json!({ "event": { "type": "x.y", "data": { "word": "hello" } } }),
+        )
+        .unwrap();
+
+    let action = out["trace"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["step"] == STEP_ACTION)
+        .unwrap();
+    assert_eq!(action["data"]["prompt"], "hello");
+}
+
+#[test]
+fn an_interval_is_counted_from_the_last_run_and_fires_at_once_when_overdue() {
+    let (eng, _workspace) = engine("every-from-last-run");
+    let mut a = eng.upsert(noop_automation("interval")).unwrap();
+    a.trigger = Trigger::Every { minutes: 60.0 };
+    a.last_run_at = Some("2026-12-30T10:00:00Z".to_string());
+
+    let early = parse_time("2026-12-30T10:30:00Z").unwrap();
+    assert_eq!(first_due(&a, early), parse_time("2026-12-30T11:00:00Z"));
+    let late = parse_time("2026-12-30T12:00:00Z").unwrap();
+    assert_eq!(first_due(&a, late), Some(late));
+}
+
+#[test]
+fn an_at_date_that_passed_without_a_run_is_caught_up() {
+    let (eng, _workspace) = engine("at-missed");
+    let mut a = eng.upsert(noop_automation("once")).unwrap();
+    a.trigger = Trigger::At {
+        iso: "2026-12-30T11:00:00Z".to_string(),
+    };
+    a.updated_at = "2026-12-30T10:00:00Z".to_string();
+    let now = parse_time("2026-12-30T12:00:00Z").unwrap();
+
+    assert!(missed_at(&a, now));
+    a.last_run_at = Some("2026-12-30T11:00:01Z".to_string());
+    assert!(!missed_at(&a, now));
+}
+
+#[test]
+fn an_at_run_refused_admission_stays_scheduled() {
+    let (eng, _workspace) = engine("at-refused");
+    let a = eng
+        .upsert(json!({
+            "name": "once",
+            "trigger": { "kind": "at", "iso": "2026-01-01T00:00:00Z" },
+            "action": { "kind": "none" },
+        }))
+        .unwrap();
+    lock(&eng.next).insert(a.id.clone(), SystemClock.now_utc());
+    let _guard = eng.try_mark_in_flight(&a.id).unwrap();
+
+    eng.scheduler_pass();
+
+    assert!(lock(&eng.next).contains_key(&a.id));
+}
+
+/// An automation with one recorded run waiting on `session_id` or `queue_id`.
+fn pending_run(
+    eng: &Arc<AutomationEngine>,
+    session_id: Option<&str>,
+    queue_id: Option<&str>,
+) -> AutomationRun {
+    let a = eng.upsert(noop_automation("pending")).unwrap();
+    let run = started_run(&a.id, session_id, queue_id);
+    eng.record_run(&run);
+    let guard = eng.try_mark_in_flight(&a.id).unwrap();
+    guard.keep_until_settled(&run);
+    run
+}
+
+fn status_of(eng: &AutomationEngine, run: &AutomationRun) -> String {
+    eng.find_run(&run.id).unwrap().status
+}
+
+fn session_ended(run: &AutomationRun, status: &str, relaunching: bool) -> Value {
+    json!({
+        "type": "session.ended",
+        "data": {
+            "automationRunId": run.id,
+            "automationId": run.automation_id,
+            "status": status,
+            "relaunching": relaunching,
+        },
+    })
+}
+
+#[test]
+fn a_dropped_queued_launch_closes_its_run() {
+    let (eng, _workspace) = engine("queued-dropped");
+    let run = pending_run(&eng, None, Some("queue-2"));
+
+    eng.on_bus_event(&json!({
+        "type": "session.dequeued",
+        "data": { "queueId": "queue-2", "reason": "cancelled" },
+    }));
+
+    let closed = eng.find_run(&run.id).unwrap();
+    assert_eq!(closed.status, "cancelled");
+    assert!(closed.ended_at.is_some());
+}
+
+#[test]
+fn a_closed_run_keeps_its_outcome_on_a_later_session_end() {
+    let (eng, _workspace) = engine("ended-twice");
+    let run = pending_run(&eng, Some("sess-3"), None);
+
+    eng.on_bus_event(&session_ended(&run, "done", false));
+    eng.on_bus_event(&session_ended(&run, "cancelled", false));
+
+    assert_eq!(status_of(&eng, &run), "done");
+}
+
+#[test]
+fn a_relaunch_stop_leaves_the_run_open() {
+    let (eng, _workspace) = engine("relaunch-stop");
+    let run = pending_run(&eng, Some("sess-4"), None);
+
+    eng.on_bus_event(&session_ended(&run, "cancelled", true));
+
+    assert_eq!(status_of(&eng, &run), "started");
+    assert!(eng.try_mark_in_flight(&run.automation_id).is_none());
+}
+
+#[test]
+fn a_run_that_ended_before_it_was_kept_frees_the_automation() {
+    let (eng, _workspace) = engine("ended-early");
+    let mut run = started_run("auto-early", Some("sess-5"), None);
+    run.status = RUN_STATUS_DONE.to_string();
+    run.ended_at = Some(now_iso());
+    eng.record_run(&run);
+    let guard = eng.try_mark_in_flight(&run.automation_id).unwrap();
+
+    guard.keep_until_settled(&run);
+
+    assert!(eng.try_mark_in_flight(&run.automation_id).is_some());
+}
+
+#[test]
+fn the_scheduler_closes_a_queued_run_whose_launch_is_gone() {
+    let (eng, _workspace) = engine("lost-event");
+    let run = pending_run(&eng, None, Some("queue-3"));
+
+    eng.scheduler_pass();
+
+    assert_eq!(status_of(&eng, &run), "cancelled");
+    assert!(eng.try_mark_in_flight(&run.automation_id).is_some());
+}
+
+#[test]
+fn a_restart_keeps_the_waiting_run_claimed_until_it_is_checked() {
+    let (eng, workspace) = engine("restart");
+    let run = pending_run(&eng, None, Some("queue-4"));
+
+    let restarted = AutomationEngine::load(
+        workspace.path(),
+        eng.sessions.clone(),
+        eng.projects.clone(),
+        eng.bus.clone(),
+    );
+
+    assert!(restarted.try_mark_in_flight(&run.automation_id).is_none());
+    restarted.scheduler_pass();
+    assert_eq!(status_of(&restarted, &run), "cancelled");
+}
+
+#[test]
+fn a_restored_run_seen_waiting_delivers_when_it_ends() {
+    let _env = EnvGuard::with(&[("AIDP_VAULT", Some("off"))]);
+    let (eng, workspace) = engine("restart-delivery");
+    let project = eng.projects.add(&workspace.path().to_string_lossy());
+    let key = crate::paths::normalize_path(Path::new(&project.path));
+    assert!(eng.sessions.try_hold_workspace(&key));
+    let launch = eng.sessions.start(StartRequest {
+        project_id: project.id,
+        prompt: Some("wait".to_string()),
+        ..Default::default()
+    });
+    let Ok(Launch::Queued(queued)) = launch else {
+        panic!("a launch on a held workspace queues");
+    };
+    let mut automation = noop_automation("delivered");
+    automation["delivery"] = json!({ "kind": "webhook", "url": "http://127.0.0.1:9/hook" });
+    let a = eng.upsert(automation).unwrap();
+    eng.record_run(&started_run(&a.id, None, Some(&queued.id)));
+    let restarted = AutomationEngine::load(
+        workspace.path(),
+        eng.sessions.clone(),
+        eng.projects.clone(),
+        eng.bus.clone(),
+    );
+
+    restarted.scheduler_pass();
+    eng.sessions.cancel(&queued.id).unwrap();
+    restarted.scheduler_pass();
+
+    let delivery_failures = eng
+        .bus
+        .recent(100, 0)
+        .into_iter()
+        .filter(|event| event["type"] == EVENT_AUTOMATION_ERROR)
+        .count();
+    assert_eq!(delivery_failures, 1);
 }

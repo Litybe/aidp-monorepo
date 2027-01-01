@@ -1,5 +1,6 @@
 //! `POST /api/tickets/<key>/force` moves a ticket to any column, whatever its status.
 
+use aidp_gateway::flows::store::FlowStore;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Phase, Priority, Source, Status, Ticket};
@@ -157,6 +158,31 @@ fn blocked_records_the_forced_reason() {
         ticket.autopilot.blocked_reason.as_deref(),
         Some(FORCED_BLOCKED_REASON)
     );
+    served.handle.stop();
+}
+
+#[test]
+fn cancelling_a_ticket_aborts_its_active_flow() {
+    let served = serve("gw-cancel-flow", Status::InProgress, Phase::Dev);
+    let state_dir = aidp_tickets::state_access::state_dir(served.vault.path()).unwrap();
+    let flows = FlowStore::new(served.vault.path().to_path_buf(), state_dir);
+    let mut state = aidp_flows::FlowState::new(TICKET_KEY, aidp_flows::FlowDef::default());
+    state.status = aidp_flows::FlowStatus::Paused;
+    state.started_at = Some(chrono::Utc::now().to_rfc3339());
+    flows
+        .save_state(SERVICE, &state, &chrono::Utc::now().to_rfc3339())
+        .unwrap();
+
+    let url = format!(
+        "http://127.0.0.1:{}/api/tickets/{TICKET_KEY}/cancel",
+        served.port
+    );
+    let status = ureq::post(&url).send_json(json!({})).unwrap().status();
+
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(stored(served.vault.path()).status, Status::Cancelled);
+    let after = flows.load_state(SERVICE, TICKET_KEY).unwrap();
+    assert_eq!(after.status, aidp_flows::FlowStatus::Aborted);
     served.handle.stop();
 }
 

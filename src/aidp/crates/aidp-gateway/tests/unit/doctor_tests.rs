@@ -121,3 +121,14 @@ fn repo_slug_shape_is_enforced() {
     assert!(!is_repo_slug("a/b/c"));
     assert!(!is_repo_slug("acme/re po"));
 }
+
+#[test]
+fn an_action_of_the_current_investigation_is_not_replayed() {
+    let mut incident = incident();
+    let at = aidp_util::time::millis_of(AT).unwrap();
+    incident.actions = incident.outcome.clone().into_iter().collect();
+    incident.investigated_ms = Some(at - 1);
+    assert!(acted_since_investigation(&incident));
+    incident.investigated_ms = Some(at + 1);
+    assert!(!acted_since_investigation(&incident));
+}

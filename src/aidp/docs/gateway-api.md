@@ -359,6 +359,8 @@ daemon call, the answer cut to 24 000 characters; an HTTP error is a tool result
 `MAX_BODY_BYTES` (`pub const`, `8 * 1024 * 1024` = 8 MiB, aligned on `ledger::MAX_SCAN_BYTES`).
 `AIDP_MAX_BODY_BYTES` overrides it with a positive integer byte count; an unset, invalid or zero
 value falls back to 8 MiB. The daemon reads the variable once, at startup, inside `serve_on()`.
+The routes that carry base64 files (`POST /api/sessions`, `.../{id}/resume`, `.../{id}/reply`, `.../{id}/files`) take
+about 13.4 MiB, so a 10 MiB upload fits; a limit set below 8 MiB applies to them too.
 Rules, evaluated in order:
 
 1. The [auth and read-only gate](#auth-and-read-only-mode--lot-5a) runs first, before a single body
@@ -530,7 +532,7 @@ Lot; every other field predates it.
 | `permissionMode` | string | `ask` \| `accept_edits` \| `plan` \| `auto` \| `bypass` \| `deny_unlisted` (see [Permission modes](#permission-modes)). |
 | `model` | string? | Requested model, or the model the CLI reports once the session starts. |
 | `effort` | string? | Requested reasoning effort. |
-| `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. |
+| `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. Must be greater than 0, else the launch is refused. |
 | `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned` \| `idle`. `idle` is emitted while the process is alive, the agent finished its turn and no question is pending: a reply moves it back to `running`, and it counts as live everywhere (capacity, cancel, reply, restart requeue). A session relaunched after a clean daemon stop without any new prompt also comes back `idle`; a question pending at the stop is not restored because the resumed process cannot receive the answer. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. A clean daemon stop leaves a free-standing session `queued` again (see [Restart](#restart-and-automatic-resume)); a boot that finds a live record with no such stop ends it `orphaned`. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
@@ -541,7 +543,7 @@ Lot; every other field predates it.
 | `costUsd` | number? | The CLI's own cost estimate (informational on a Max subscription), summed over the agent processes of a relaunched session. |
 | `turns` | number | Completed turns. |
 | `lastText` | string? | Last 400 characters of assistant text or turn result — a cheap sidebar preview. |
-| `pendingQuestion` | object? | `{toolUseId, questions}` when an `AskUserQuestion` is awaiting a reply. |
+| `pendingQuestion` | object? | `{toolUseId, questions}` when an `AskUserQuestion` is awaiting a reply. A question asked while it is open waits and is shown once it is answered. |
 | `origin` | object | `{kind, ref?, label?}` — who/what started this session (`ui`, `api`, `automation`, `preset`, …). |
 | `automationId` / `automationRunId` | string? | Set when an automation launched this session. |
 | `eventCount` | number | Number of events recorded so far. |
@@ -825,7 +827,7 @@ The general keys of `~/.aidp/config.json`, written with the same whole-file writ
   "sessions": {
     "auto_close": null,                  // null = UI sessions stay open, others close; true/false = default when the request omits autoClose (forced closes unchanged)
     "max_parallel": 3,                   // parallel stages when a pipeline has no settings.max_parallel, 1..=16
-    "default_permission_mode": "default" // default|acceptEdits|plan|bypassPermissions; stored for the UIs only
+    "default_permission_mode": "default" // default|acceptEdits|plan|bypassPermissions or any other permission mode spelling; stored for the UIs only
   }
 }
 ```
@@ -847,7 +849,7 @@ Provider transcripts on disk for the project, as
 
 ### `GET /api/external-sessions`
 
-Every interactive provider session stored on this machine (Claude Code: `~/.claude/projects/*/*.jsonl`), across all
+Every interactive provider session stored on this machine (Claude Code: `~/.claude/projects/*/*.jsonl`, or the `CLAUDE_CONFIG_DIR` of an alias), across all
 folders, newest `modified` first, as
 `[{"id", "provider", "cwd", "gitBranch", "firstPrompt", "started", "modified", "entrypoint", "costUsd", "model"}]`.
 `/api/claude-sessions` is a kept alias answering the same body.
@@ -1016,7 +1018,7 @@ Response `SessionPr` (`aidp-api-types`): `{branch, number, url?, title?, state (
 
 Git context of the session's `cwd` for the header (`prs.rs`): branch, worktree and CI even without a PR. `404` on an unknown id. Query `refresh=1` bypasses the caches. Never waits on `gh` once the branch is known: the PR comes from the `/pr` cache, the CI of a PR-less branch from a stale-while-revalidate cache keyed by `(cwd, HEAD sha)` (`gh run list --branch <b>`, runs of the HEAD sha only, latest run per workflow).
 
-Response `SessionGit` (`aidp-api-types`): `{branch?, isWorktree, worktreeRoot?, ci?: {verdict (none|pending|passed|failed), failed: [name], pending: n, url?}, pr?: SessionPr}`. `branch` is absent outside a repository or on a detached head (then no `gh` call and no `ci`/`pr`). `isWorktree` is true when `git rev-parse --git-dir` differs from `--git-common-dir`. With a PR, `ci` repeats its checks and `url` is the PR's.
+Response `SessionGit` (`aidp-api-types`): `{branch?, isWorktree, worktreeRoot?, ci?: {verdict (none|pending|passed|failed|unknown), failed: [name], pending: n, url?}, pr?: SessionPr}`. `branch` is absent outside a repository or on a detached head (then no `gh` call and no `ci`/`pr`). `isWorktree` is true when `git rev-parse --git-dir` differs from `--git-common-dir`. With a PR, `ci` repeats its checks and `url` is the PR's. Without one, `unknown` means the workflow runs could not be read.
 
 ### `GET /api/sessions/:id/activity`
 
@@ -1167,7 +1169,7 @@ Query parameters:
 
 | Param | Meaning |
 |---|---|
-| `file` | Repo-relative path. Returns that one file's full `git diff` as `text/plain` instead of the JSON aggregate. `404` when the path is unknown or rejected (rejected: containing `..`, a NUL byte, or absolute). |
+| `file` | Repo-relative path. Returns that one file's full `git diff` as `text/plain` instead of the JSON aggregate. `404` when the path is unknown or rejected (rejected: a `..` component, a NUL byte, or an absolute path). |
 | `pr` | `pr=0` skips the `gh pr view` lookup. |
 
 JSON response shape:
@@ -1189,7 +1191,7 @@ Each `ChangedFile`:
 | Field | Type | Meaning |
 |---|---|---|
 | `path` | string | |
-| `status` | string | The two RAW `git status --porcelain` characters, leading space included and significant (` M`, `M `, `A `, `??`, `D `, `R `, or `"  "` — two spaces — below). |
+| `status` | string | The two RAW `git status --porcelain -z --untracked-files=all` characters (a new folder is listed file by file, paths are never quoted or escaped), leading space included and significant (` M`, `M `, `A `, `??`, `D `, `R `, or `"  "` — two spaces — below). |
 | `origPath` | string? | Set on a rename. Omitted otherwise. |
 | `insertions` | number? | Omitted when unavailable. |
 | `deletions` | number? | Omitted when unavailable. |
@@ -1673,13 +1675,13 @@ Gains `sessions.queued` — the total queue depth across every project — along
 |---|---|
 | `GET /api/tickets?status=&service=&source=` | Bare array of public ticket frontmatter (no body), in dequeue order. |
 | `GET /api/tickets/:key` | `{ ticket, body }`; `ticket` carries `flowSummary` as in the list. |
-| `GET /api/tickets?status=&service=&source=&limit=&include_done=` | By default the tickets with status `done` or `cancelled`, or carrying the done state label (`aidp:done`), are left out before the `limit` (default 200) is applied, and their notes are not parsed. `include_done=true` returns every ticket as before. A `status` filter naming `done` or `cancelled` also returns them. `GET /api/tickets/:key` still reads a done ticket. Bare array of public ticket frontmatter (no body), in dequeue order. Each element also carries `githubNumber` and `url` (null for a local ticket); `labels` (GitHub labels), `milestone` (`{title, number?, due_on?}`), `route` (`code`, `art`, `map`, `doc`, `audio`) and `flow` are frontmatter fields. `phase` (`dev`, `to-test`, `testing`) and `branch` come from `autopilot`. The tickets in phase `to-test` appear in the order the test lane takes them (manual promotion first, then the oldest), each in a position a `to-test` ticket already had. |
+| `GET /api/tickets?status=&service=&source=&limit=&include_done=` | By default the tickets with status `done` or `cancelled`, or carrying the done state label (`aidp:done`), are left out before the `limit` (default 200) is applied, and their notes are not parsed. `include_done=true` returns every ticket as before. A `status` filter naming `done` or `cancelled` also returns them. `GET /api/tickets/:key` still reads a done ticket. Bare array of public ticket frontmatter (no body), in dequeue order. Each element also carries `githubNumber` and `url` (null for a local ticket); `labels` (GitHub labels), `milestone` (`{title, number?, due_on?}`), `route` (`code`, `art`, `map`, `doc`, `audio`) and `flow` are frontmatter fields. `phase` (`dev`, `to-test`, `testing`) and `branch` come from `autopilot`. The tickets in phase `to-test` appear in the order the test lane takes them (manual promotion first, then bugs, then the oldest), each in a position a `to-test` ticket already had. |
 | `GET /api/tickets/:key` | `{ ticket, body }`; `ticket` has the same fields as a list element. |
 | `POST /api/tickets/sync?source=github` | Mirrors the open issues of `github.repos` now: the work of `aidp ticket sync`. Optional `repo=owner/name`, `limit=N`, `dry_run=1`. `200` the report `{source, repos, created, updated, cancelled, unrouted, triaged, unchanged, labels_pushed, errors, labels_seen, dry_run, duration_ms}`; `400` an unknown `source` or no configured repository; `503` no vault. The daemon also runs it every `github.sync_minutes` and writes the state labels back after each dispatcher tick. |
 | `POST /api/tickets` | Create a local ticket — the body of `aidp ticket new`. |
 | `PUT /api/tickets/:key/links` | `{ parent?, blockedBy? }` — replaces the local links (ticket keys; omitted or empty clears), see [tickets.md](tickets.md#links-parent-and-blocked-by). `200` the ticket view with `parent`, `blockedBy` (`[{key, status, done}]`) and `links`. `400` unknown key or self-link, `404` unknown ticket, `409` a cycle. Local only: nothing is written to GitHub. `GET /api/tickets` and `/api/tickets/:key` carry `parent` and `blockedBy` (the GitHub ones too); the detail also lists `children`. |
 | `POST /api/tickets/:key/start` | `{ force? }` — manual start: sets `manual_priority`, queues the ticket, ticks. |
-| `POST /api/tickets/:key/cancel` / `/route` | The CLI verbs of the same names, over HTTP. |
+| `POST /api/tickets/:key/cancel` / `/route` | The CLI verbs of the same names, over HTTP. `cancel` also aborts the ticket's active flow, its running session included. |
 | `POST /api/tickets/:key/status` | `{ status, phase?, reason?, force? }` — a manual transition, journaled with actor `human`. `phase` (`dev`, `to-test`, `testing`) also sets the ticket phase and, for a GitHub mirror, the label (`aidp:to-test`, `aidp:testing`): "send to test". A `status` equal to the current one with a `phase` only sets the phase. `400` an unknown `phase`. `200 {key, from, to, path, phase?}`. `409` when the transition is not allowed from the current status (the message lists the allowed targets), or when it leaves `in-progress` without `force`. |
 | `POST /api/tickets/:key/force` | `{ target, reason? }` — a forced move to any board column, whatever the current status: see [tickets.md](tickets.md#forced-move). `target` is `ready`, `review`, `to-test`, `testing`, `merge`, `blocked` or `done`. Aborts the active flow, writes status, phase and state label, then for `review`, `testing` and `merge` restarts the flow of the route that declares that entry. `200 {key, target, from, to, phase?, aborted, flow?, entry?}`. `400` an unknown target, `404` an unknown ticket, `409` no flow of the route declares the entry, `503` no flow engine. |
 | `POST /api/tickets/:key/adopt` | `{ pr }` (URL or number) — attaches an existing PR to a `todo` or `queued` ticket and moves it to `in-review` without a session. `200` with the updated ticket, `404` unknown ticket, `409` ticket in another status. |
@@ -1702,7 +1704,7 @@ Shape: `{ flowKey, status, phase, stepId, iteration, startedAt }` where `status`
 - `flow`: id of a flow of `GET /api/catalog/flows`; it replaces the flow of the routing for this ticket (persisted on the note). An unknown id answers `400 { error: "unknown flow `x`", code }` and nothing changes.
 - `template`: pipeline only. Without `flow`, the ticket's routed flow is dropped and the pipeline runs alone.
 - `track`: `quick`, `standard` or `deep`; `service`: an existing vault service.
-- `force: true`: a manual launch. A `blocked` ticket (`not-ready`, `needs-refine`, `needs-routing`, ...) is queued anyway, and the dispatcher pause and a budget wait are waived for this one ticket. The slot ceiling and the one session per project rule still apply (`409 start refused: no-slot` / `project-busy`). Without `force`, a paused dispatcher answers `423`.
+- `force: true`: a manual launch. A `blocked` ticket (`not-ready`, `needs-refine`, `needs-routing`, ...) is queued anyway, and the dispatcher pause and a budget wait are waived for this one ticket. The slot ceiling and the one session per project rule still apply (`409 start refused: no-slot` / `project-busy`). Without `force`, a paused dispatcher answers `423`: the ticket is already queued and starts when the dispatcher resumes.
 - Success: `200` with the dispatcher tick report `{ launched: [key], skipped, slotsUsed, slotsMax, ... }` plus, when they exist, `flowKey` (the flow run driving the ticket, equal to the ticket key) and `runId` (the native run of a pipeline launch). The ticket becomes `in-progress` and its GitHub state label follows through the usual sync.
 
 `POST /api/runs/start` body `{ project?, template, inputs?, track? }` starts a native run of a pipeline with no ticket, as `POST /api/runs` does, and answers `202 { runId }` (no `sessionId`: a native run owns its stage sessions). `project` is an id or a name; when omitted the only registered project is used (`400` when several are registered, `404` when it is unknown). `inputs` is an object checked against the template's declared inputs (defaults applied, required and allowed values enforced); `track` is stored as the `track` input. `400 { error, code }` for a missing or unknown `template`, a fragment, `inputs` that is not an object, an invalid `track`, or a missing required input. The usual `run.started` event is published on `/api/events`.
@@ -1926,7 +1928,7 @@ key in `target`) is skipped. A run or action with none of them records nothing.
 
 **Lifecycle.** Written when a native run starts or a flow action takes the workspace lock, rewritten
 when the run changes stage, and removed when the run ends (done, failed, paused or cancelled) or
-the action releases the lock.
+the action releases the lock. A file another run or action has written since is left in place.
 
 **Effect on the fix route.** `POST /api/prs/fix` answers `409` while a live holder exists for the
 PR. A holder whose run is dead is purged and the fix proceeds.
@@ -1945,7 +1947,9 @@ project's `repo_segment`. The path comes from `worktrees::worktree_path`, the di
 **Creation order** (`worktrees::ensure`):
 
 1. `git fetch origin`.
-2. A worktree already registered at that path is reused (`reused: true`).
+2. A worktree already registered at that path is reused (`reused: true`) when its directory is
+   there and its branch ends in `<KEY>` as the last `/` segment (`feat/<KEY>`, `fix/<KEY>`, ...)
+   or HEAD is detached; on any other branch the call fails. A registration whose directory is gone is pruned and the worktree is created again.
 3. An existing local branch `feat/<KEY>` is attached with `git worktree add <path> feat/<KEY>`.
 4. Otherwise `git worktree add -b feat/<KEY> <path> origin/<default>`. The default branch is the
    target of `refs/remotes/origin/HEAD`, then `master`, then `main`.
@@ -1954,7 +1958,7 @@ project's `repo_segment`. The path comes from `worktrees::worktree_path`, the di
 checkout, nothing is created. The start fails with the slug `branch-checked-out-elsewhere`, and
 the dispatcher skips the ticket with that reason.
 
-**Copied local files.** After a creation (not a reuse), untracked files matching
+**Copied local files.** After a creation, and again on each reuse of a registered worktree, untracked files matching
 `dispatcher.worktree_copy` are copied from the project checkout, never overwriting. Default:
 `.claude/settings.local.json` and `.aidp/*.json`. A wildcard is honoured in the last path segment
 only. Set the list in `config.yaml` of the state directory (see [tickets](tickets.md#worktrees-and-the-cap)).
@@ -1984,7 +1988,7 @@ entry saved without a workspace key waits on its project id.
 
 **Routes.**
 
-- `POST /api/worktrees/create` accepts `{path, branch, base?, pr?: {repo, number}}` and returns `{path, branch}`. Without `pr`, it creates or reuses the branch worktree under `<repo>/.aidp/worktrees/<branch>`. An existing `branch`, local or on `origin`, is taken as it is; a new one starts from `base`, else from the default branch of `origin` fetched at that moment (the local one when `origin` does not answer). With `pr` (`repo` as `owner/name`, PR `number`), it reuses the ticket worktree when one exists for a ticket branch, otherwise fetches `origin` and creates or refreshes the PR worktree on `branch` (attaching a clean detached HEAD and fast-forwarding when clean; leaving local edits untouched). Returns `409` with the holding path when the branch is checked out in another worktree.
+- `POST /api/worktrees/create` accepts `{path, branch, base?, pr?: {repo, number}}` and returns `{path, branch}`. Without `pr`, it creates or reuses the branch worktree under `<repo>/.aidp/worktrees/<branch>`. An existing `branch`, local or on `origin`, is taken as it is; a new one starts from `base`, else from the default branch of `origin` fetched at that moment (the local one when `origin` does not answer). With `pr` (`repo` as `owner/name`, PR `number`), it reuses the ticket worktree when one has the ticket branch checked out, otherwise fetches `origin` and creates or refreshes the PR worktree on `branch` (attaching a clean detached HEAD and fast-forwarding when clean; leaving local edits untouched, and refusing when they sit on another branch). Returns `409` with the holding path when the branch is checked out in another worktree.
 - `GET /api/worktrees[?project=<id>]` returns rows `{key, project, path, branch, exists, modified,
   prunable}`. `modified` counts changed or untracked, non-ignored paths. `prunable` is true when
   the owning ticket is `done`, `cancelled` or unknown.
@@ -1992,6 +1996,7 @@ entry saved without a workspace key waits on its project id.
   unknown ticket.
 - `POST /api/tickets/:key/terminal` (body ignored) ensures the ticket worktree and returns
   `{path, branch, created, opened}`; `opened` is always `false`, the desk opens the terminal.
+  A reused worktree gets its missing local files and Unity hydration, as on creation.
   `404` for an unknown ticket, `409` when the worktree cap is reached.
 - All answer `503` when no vault resolves.
 
@@ -2345,14 +2350,15 @@ next request retries it. The query and the gate verdicts live in
 }
 ```
 
-- `checks.verdict` is `none`, `pending`, `passed` or `failed`. Only the latest run per check name
+- `checks.verdict` is `none`, `pending`, `passed` or `failed`. Only the latest run per workflow and check name
   counts. `pending` wins over `failed`.
 - `review.source` is `github` when GitHub supplies `reviewDecision`, and `derived` when the daemon
   computes it from each reviewer's latest opinion.
 - `behindBy` is absent when the PR is not open.
 - `gate.reason` is an English sentence for the CLI: the sentence of the first failing item. Clients
   translate from the item ids. `gate.items[].reason` is present on every item that carries a
-  sentence; a passing item usually has none, except `approved` when no approval rule applies.
+  sentence; a passing item usually has none, except `approved` when no approval rule applies or the
+  rules could not be read.
 - The `approved` item follows this rule. A non-empty GitHub `reviewDecision` is authoritative:
   `APPROVED` passes and `REVIEW_REQUIRED` fails. `CHANGES_REQUESTED` blocks through
   `no_changes_requested`, which is always evaluated first. When GitHub returns no decision and the
@@ -2361,12 +2367,10 @@ next request retries it. The query and the gate verdicts live in
   reviewers is compared to it, and a failure reads like "this PR has 0 of 1 required approvals".
   When the rules are unreadable (403, or a repository without protection such as a private
   repository on a free account), no approval is required and the item passes with the reason
-  "no approval rule on this repository". `degraded` still lists `rules`, because the read failed.
-- The squad listing's `mergeable` signal follows the same rule, using GitHub's `reviewDecision`
-  only. The squad listing computes the gate with the required approval count unknown: it reads no
-  branch rules. A PR whose `reviewDecision` is null therefore passes the `approved` item there even
-  when the branch rules require approvals, and `aidp gh pr-merge` may then refuse (exit 4). The per-PR
-  status endpoint reads the rules and is authoritative.
+  "the approval rules of this repository could not be read". `degraded` also lists `rules`.
+- The squad `mergeable` attention signal applies the same base branch rules (thread resolution and
+  required approvals). It does not read the other reviewers: when `reviewDecision` is null and the
+  rules require approvals, the signal is not raised. The per-PR status endpoint is authoritative.
 - `gate.items[].id` is one of `open`, `not_draft`, `no_changes_requested`, `approved`, `checks`,
   `no_conflict`, `threads`. The gate returns the first blocking reason in that order.
   `no_conflict` blocks only on `CONFLICTING`; `UNKNOWN` does not block. `threads` counts
@@ -2584,7 +2588,7 @@ choices are in `docs/adr/loc-81-pr-detail-transport.md`. All routes take `repo` 
 | `GET /api/prs/files?repo=&number=&page=` | `{page, perPage, hasMore, files[], sinceLastReview[]}`. Each file carries status, additions, deletions, blob sha and `viewed` (true only while its blob equals the one marked). `sinceLastReview` lists the marked paths of the page whose blob changed since the mark. |
 | `GET /api/prs/file-diff?repo=&number=&path=` | The patch of one file, with the line numbers that accept a review comment. |
 | `GET /api/prs/diff?repo=&number=&page=` | `StructuredDiff` (`title`, `branch`, `baseBranch`, `headSha`, `state`, `insertions`, `deletions`, `files[]` with parsed `hunks[]` and `lines[]`, `alerts[]`). |
-| `GET /api/sessions/:id/diff` | `StructuredDiff` for a session worktree against `startSha` (or `HEAD`). `alerts[]` (`{path, kind}`, `kind` in `missingMeta`, `orphanMeta`, `conflictMarker`, `duplicateGuid`) flags Unity hazards under `Assets/`: asset added/removed/renamed without its `.meta` (or the reverse, skipped when `hasMore`), `<<<<<<<`/`>>>>>>>` in added lines of `.unity`/`.prefab`/`.asset`/`.meta`, same `guid:` in two added `.meta`. Same field on `/api/prs/diff`. |
+| `GET /api/sessions/:id/diff` | `StructuredDiff` for a session worktree against `startSha` (or `HEAD`). `alerts[]` (`{path, kind}`, `kind` in `missingMeta`, `orphanMeta`, `conflictMarker`, `duplicateGuid`) flags Unity hazards under `Assets/`: asset added/removed/renamed without its `.meta` (or the reverse, skipped when `hasMore`), `<<<<<<<`/`>>>>>>>` in added lines of `.unity`/`.prefab`/`.asset`/`.meta`, same `guid:` in two added `.meta`. Same field on `/api/prs/diff`. At most 300 files (`hasMore`); a file over 256 KB has `tooLarge` and no hunks. A file committed since the base has status `A`, `D`, `M` or `R`. |
 
 ### Comment routes
 
@@ -2690,11 +2694,13 @@ Refusals use the standard `{error, code}` body:
 - `403` when the PR is not yours (`not-mine`).
 - `409` when the PR is closed or merged.
 - `409` when the workspace is busy; the error names the holder session or workflow stage.
+- `409` when the launch would wait in the queue; the error says whether the workspace or the live
+  session limit held it.
 
 ### Workspace
 
 The ticket worktree is used when the head branch is `feat/<KEY>` or `fix/<KEY>` and that worktree
-exists. Otherwise the session runs in `<vault>/Pipelines/<repo>/PR-<n>/.worktree`, removed after a
+has that branch checked out. Otherwise the session runs in `<vault>/Pipelines/<repo>/PR-<n>/.worktree`, removed after a
 successful push and kept otherwise (`worktree_kept` on the event).
 
 ### Session settings
@@ -2728,6 +2734,9 @@ When a fix session starts, `pr-marks.json` records under the PR's entry:
 The selected thread and point ids are also added to the `handed` list of the PR comment state, which
 gives their verdict `addressed: indirect`.
 
+A started session is recorded in `pr-fix-tracking.json` until its end is handled, so a daemon
+restart still publishes `ended`, checks the replies and removes the worktree.
+
 ### Event `pr.fix_session`
 
 Published twice per session, with `phase` `started` then `ended`. Payload: `{repo, number,
@@ -2760,7 +2769,7 @@ The daemon executes a v7 run itself, one stage per session, with no Claude Workf
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /api/runs` | `{projectId, templateId, inputs, target?, workspace?, provider?, providerByRole?, autonomous?, autoApproveGates?, vault?, noVault?}` | `201 {runId}`. `workspace` is the absolute directory the run works in (the project checkout when absent); a relative one is `400`. `providerByRole` maps agent roles to provider ids, before falling back to `provider`. |
+| `POST /api/runs` | `{projectId, templateId, inputs, target?, workspace?, provider?, providerByRole?, autonomous?, autoApproveGates?, vault?, noVault?, maxBudgetUsd?, contextFrom?}` | `201 {runId}`. `workspace` is the absolute directory the run works in (the project checkout when absent); a relative one is `400`. `providerByRole` maps agent roles to provider ids, before falling back to `provider`. `maxBudgetUsd` caps the whole run: each stage session gets what is left, and the run fails once it is used up (sessions running in parallel each get the same remainder; host-run agents are not capped). `contextFrom` is given to every stage session. A launch with a template routed to a native run keeps both. |
 | `GET /api/runs/:id` | | The run: status, stages, current gate. A final run older than the retention period adds `detailPurged: true` and an empty `request`; `cancel`, `retry`, `skip` and `approve` on it answer `409` |
 | `GET /api/runs/:id/files` | | `200` bare array `[{ path, size, kind, stage }]` of every regular file under the run directory, recursive. `path` is relative to the run directory and `/`-separated, `kind` is `md`, `json`, `png`, `gif` or `other` (by extension), `stage` is the first directory of the path (`""` for a file at the root). Sorted by `stage` then `path`, capped at 2 000 entries; symbolic links are skipped. `404` unknown run. |
 | `GET /api/runs/:id/files/*path` | | `200` the raw file, read-only. `Content-Type` from the UI MIME table (plus `text/markdown` for `.md`, `text/plain` for `.yaml`/`.yml`), `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`. `404` for a missing file, a directory, `..`, an encoded separator, a drive mark, or a path crossing a symbolic link; `413` above 20 MiB. |
@@ -2822,7 +2831,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `session.changes` | `{sessionId, fileCount}` | **Lot 2a.** Emitted at every `turn_end`; `fileCount` is the number of entries in `git status --porcelain` for the session's `cwd`. Emitted even when `fileCount` is `0`, so a subscriber can distinguish "nothing changed" from "no event". Computed on a detached thread — it never slows the session transport. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` starts firing on it too, and will see its trigger rate rise. |
 | `session.run` | `{sessionId, runId, status, stage, stageStatus, doneCount, stageCount, currentGate}` | **Lot 3a.** Fires only for a `running` session that resolves to a vault run (`runs::resolve_run`, same workspace_root/started_at inference as `GET /api/sessions/:id/run`), and only when its stages or `currentGate` actually changed since the last poll — not on every tick. `stage`/`stageStatus` are the name/status of the first stage currently `running`, or both absent when none is. Computed on a detached thread (`runs::start_watcher`): a 5-second poll of the `revision` column of the run row (one primary-key read per running session; nothing is read while no session runs), so it never slows the session transport. |
 | `session.workflow_progress` | `{sessionId, runId, phase, agent, label, status, ts}` | **`runId` is the Workflow run id** (e.g. `wf_b0f2b915-acb`) — the same string the stored run state stores as `workflow_run_id` and that a resume passes as `resumeFromRunId`, prefix included. `agent` is the Workflow runtime's agent id; `label` and `phase` are the stage label and phase when the journal carries them, `null` otherwise — and they frequently are null: measured over 280 real runs, only 262 of 2425 `started` journal lines carry `label`/`phase`, and a hand-authored Workflow script (not an aidp run) has no aidp-shaped phase at all, so a consumer must render a null phase, not assume one. `status` is `started`, or the sub-agent reply's `status` on completion (`completed` / `needs_review` / `blocked`), or the literal string `result` when the journal's result payload carries no status string, or `failed`; the sub-agent's full reply envelope is deliberately **not** forwarded — real result lines run 800-4500 bytes. The watcher starts at the Workflow tool result, not the tool call (which returns in about 0.1s), and stops at session end; a resume that re-launches the same run id does not start a second watcher. Computed on a detached thread, a 2-second incremental read of the run's `journal.jsonl`, so it never slows the session transport — the same discipline as `session.changes` and `session.run`. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` (see `automations.rs::pattern_matches`) starts firing on it too, and will see its trigger rate rise — about 17 events per pipeline run, spread over tens of minutes, more than `session.run`, far less than a per-line firehose, and not enough to meaningfully shorten the 500-entry `Bus::recent` catch-up ring (`bus.rs`). |
-| `session.ended` | summary + `exitCode`, `costUsd`, `turns`, `lastText`, `usage` | The process exited. |
+| `session.ended` | summary + `exitCode`, `costUsd`, `turns`, `lastText`, `usage`, `relaunching?` | The process exited. `relaunching` is `true` when the session was stopped only to start again (new model or effort); its automation run stays open. |
 | `gateway.rate_limit` | `{status, fiveHour, sevenDay, isUsingOverage}` | Subscription utilization changed. |
 | `usage.quotas_updated` | `{updatedAt, providers, applied}` | Provider quotas were refreshed (background probe or `POST /api/usage/provider-quotas/refresh`) and the dispatcher budget was re-evaluated. |
 | `routing.decided` | the `decision` line of `routing-decisions.jsonl` | A launch routed by `auto` is about to start. |
@@ -2830,7 +2839,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `automation.saved` | `{automationId, name, enabled}` | An automation was created/updated. |
 | `automation.run` | `{automationId, name, runId, status, reason, sessionId?, note?}` | An automation fired. |
 | `automation.error` | `{automationId, name, error}` | An automation failed to run or deliver. |
-| `automation.skipped` | `{automationId, name, trigger, skipped}` | The scheduler found a due automation whose previous scheduled run is still in flight and did not start a second one. `trigger` is `cron`; `skipped` is `"already running"`. See [Automation endpoints](#automation-endpoints--lot-3a). |
+| `automation.skipped` | `{automationId, name, trigger, skipped}` | An automation was due and did not run. `trigger` is the run reason (`cron`, `event`, `webhook`, `ui`); `skipped` is `"already running"`, `"too many runs"` or `"event chain too deep"`. See [Automation endpoints](#automation-endpoints--lot-3a). |
 | `overflow` | `{stream, sessionId, capacity}` | An SSE client stopped reading and its stream was closed (see [Concurrency and resource bounds — LOC-29](#concurrency-and-resource-bounds--loc-29)). `stream` is `events` (`GET /api/events`, `sessionId` is `null`) or `session` (`GET /api/sessions/:id/stream`); `capacity` is the frame buffer size, `256`. Emitted once per closed stream. |
 | `webhook.received` | `{automationId, name}` | `POST /api/hooks/:id` matched an automation. |
 | `session.queued` | `{queueId, projectId, projectName, templateId, target, priority, queuedAt, origin}` | **Lot 4a.** Emitted when `POST /api/sessions` enqueues instead of starting; `queueId` is the new session's id. |
@@ -2872,11 +2881,22 @@ Session summary shape (`SessionManager::summary`): `sessionId`, `projectId`, `pr
 due while its previous scheduled run is still in flight, the scheduler starts nothing and emits
 `automation.skipped` with `skipped: "already running"` (see [Bus events](#bus-events)); the next due
 time is computed as usual. The in-flight mark is released when the run ends, even on a panic. For a
-`Launch`/`Prompt` action, "the run ends" means the session it started ends (or, for a launch queued
+`Launch`/`Prompt` action, "the run ends" means the session or the native run it started ends
+(a paused native run has not ended) (or, for a launch queued
 behind another running session on the same project, until that queued entry is cancelled or fails to
 start) — the automation stays in flight for the session's whole lifetime, not merely until it is
-launched or queued. Manual runs (`POST /api/automations/:id/run`) are not guarded: they can overlap a
-scheduled run or each other.
+launched or queued. Event runs, webhook calls and manual runs (`POST /api/automations/:id/run`) go
+through the same admission, with at most 16 runs executing at once: a refused webhook or manual run
+answers `200` with a run of status `skipped` whose `note` is `"already running"` or
+`"too many runs"`, and that run is not recorded.
+
+An event run that comes from another automation's run carries `chainDepth`; past 3 links the event
+is refused with `skipped: "event chain too deep"`. The dry-run of an event trigger exposes
+`payload` as `event.data`, like the real run.
+
+An `every` trigger is counted from the last run (from the creation before any run) and fires at once
+when overdue, after a restart or an edit too. An `at` trigger refused admission is tried again a
+minute later, and a date that passed while the daemon was stopped fires at the next start.
 
 ### Action kinds
 
@@ -2884,6 +2904,10 @@ scheduled run or each other.
 accept an optional `provider` (the agent provider that runs the session, see
 [providers.md](providers.md)) and an optional `effort` (`low | medium | high | xhigh | max`); an
 absent `provider` leaves the choice to the automatic routing.
+
+`webhook` sends `method` `POST` (default) or `PUT`, in any case; another method is refused when
+saved, and a run of a stored one fails without sending anything. A `cron` trigger runs in the
+daemon's local time: setting a `timezone` is refused (an already stored one is kept and ignored).
 
 `command` runs any program or script on the machine of the daemon:
 
@@ -2984,7 +3008,7 @@ feed the same Historique view.
 | `reason` | string | `cron` \| `webhook` \| `event` \| `ui` — what triggered this run. |
 | `startedAt` | string | |
 | `endedAt` | string? | Omitted while the run is still `started`. |
-| `status` | string | `started` \| `done` \| `failed` \| `cancelled` \| `skipped`. |
+| `status` | string | `started` \| `done` \| `failed` \| `cancelled` \| `skipped`. A queued run that is cancelled or fails to launch ends `cancelled` or `failed`. A run still `started` when the daemon stopped is checked against its session after the restart: already over at the first check, it closes without delivery; still waiting then, it delivers when it ends. |
 | `sessionId` | string? | Set once a `launch`/`prompt` action starts a session. Omitted for `webhook`/`none` actions and until the session exists. |
 | `error` | string? | Omitted when absent. |
 | `note` | string? | Omitted when absent (e.g. the utilization-guardrail message on a `skipped` run). |
@@ -3391,7 +3415,7 @@ The four routes read and write `routing.yaml` (state directory) and `config.yaml
   "errors": [ { "path": "budget.per_ticket.code", "message": "must be a token count: a number, or text such as 3M or 500k" } ] }
 ```
 
-`path` is dotted, with `[i]` for a list index (`rules[2].match.summary_regex`, `repos.pixelhood-art.route`, `models.code.report`). A file that exists but is not valid YAML answers `409 conflict` and is left alone; `GET` answers the same `409` (never the defaults) for the file it reads: `config.yaml` for `budget` and `models`, `routing.yaml` for `routing`.
+`path` is dotted, with `[i]` for a list index (`rules[2].match.summary_regex`, `repos.pixelhood-art.route`, `models.code.report`). A file that exists but is not valid YAML answers `409 conflict` and is left alone; `GET` answers the same `409` (never the defaults) for the file it reads: `config.yaml` for `budget` and `models`, `routing.yaml` for `routing`. For `routing`, a file holding an entry or a rule that does not load (mistyped `repos` entry, unknown criterion, bad `summary_regex`) answers the same `409` to `GET` and `PUT`: nothing is dropped silently.
 
 On success the answer is `200` with the same body as `GET`, plus `"reloadRequired": false` and `"changed"` (`false` when the body changed nothing: the file is then not rewritten). `reloadRequired` is `false` for every section but `system` (see below): the dispatcher rereads `config.yaml` on every tick, the model policy is frozen into each run when it starts, and the routing file is read by each sync. A change publishes the SSE event `settings.changed` with `{ "section": "routing" | "budget" | "models" | "system" }`. `PUT` is refused in read-only mode (`403`).
 
@@ -3538,7 +3562,7 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 }
 ```
 
-Keys that are unset are omitted. A rule's `match` takes `component`, `label`, `epic`, `key_prefix`, `summary_regex`, `issuetype` (texts) and `labels`, `keywords` (non-empty lists of texts); it must set at least one. A rule names its target as `service`; `route` is accepted as a synonym on `PUT` but never both, and the answer always says `service`. A `repos` entry takes `template`, `flow` (non-empty texts), `track` (`quick`, `standard`, `deep`, `bug`) and `route` (`code`, `art`, `map`, `doc`, `audio`). `defaults` takes `track`. A `PUT` section replaces the stored one as a whole: send the full `rules` list or the full `repos` map. Unlike the tolerant loader, which drops a bad rule with a warning, `PUT` refuses it.
+Keys that are unset are omitted. A rule's `match` takes `component`, `label`, `epic`, `key_prefix`, `summary_regex`, `issuetype` (texts) and `labels`, `keywords` (non-empty lists of texts); it must set at least one. A rule names its target as `service`; `route` is accepted as a synonym on `PUT` but never both, and the answer always says `service`. A `repos` entry takes `template`, `flow`, `test_flow` (non-empty texts), `track` (`quick`, `standard`, `deep`, `bug`) and `route` (`code`, `art`, `map`, `doc`, `audio`). `defaults` takes `track`. A `PUT` section replaces the stored one as a whole: send the full `rules` list or the full `repos` map. Unlike the tolerant loader, which drops a bad rule with a warning, `PUT` refuses it.
 
 ## Provider settings — `/api/settings/providers`
 
@@ -3714,10 +3738,12 @@ thread, one re-index at a time (`409` while one runs or waits); the result arriv
 
 When a native run ends (`run.ended`, any terminal status), every `memory-proposals.json` under its
 run folder (6 levels deep) is ingested as `proposed` memories through the de-duplication of the
-manager. References are completed from the run: the ticket (`issue`, `214` becomes `GH-214`), the
+manager. References are completed from the run: the ticket (`issue`, `214` becomes `GH-214`; without
+one, a target that is a ticket key other than the pull request), the
 pull request input (`pr`) and the run id (`run`). A file is ingested once: a ledger
 (`memory/ingested.json`, keyed by path and content hash) skips it afterwards, and a modified file is
-ingested again. A refused file is logged (`warn`) and never fails the run.
+ingested again. A refused file is logged (`warn`) and never fails the run. A ledger that cannot be read is left untouched and
+nothing is ingested until it is repaired or removed; it is listed with the unreadable documents.
 
 ### Knowledge proposals
 

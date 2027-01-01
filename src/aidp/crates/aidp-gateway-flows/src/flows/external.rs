@@ -117,12 +117,22 @@ fn outputs_of(result: &ExternalResult) -> anyhow::Result<BTreeMap<String, Value>
 impl Executor {
     /// True when the run's caller, not the gateway, runs action `name`.
     pub(super) fn external_action(&self, repo: &str, key: &str, name: &str) -> bool {
-        !is_internal_action(name) && is_external(&self.store.load_runtime(repo, key))
+        !is_internal_action(name)
+            && self
+                .store
+                .read_runtime(repo, key)
+                .ok()
+                .is_none_or(|runtime| is_external(&runtime))
     }
 
     /// True when the run's caller, not the gateway, polls probe `name`.
     pub(super) fn external_probe(&self, repo: &str, key: &str, name: &str) -> bool {
-        !is_internal_probe(name) && is_external(&self.store.load_runtime(repo, key))
+        !is_internal_probe(name)
+            && self
+                .store
+                .read_runtime(repo, key)
+                .ok()
+                .is_none_or(|runtime| is_external(&runtime))
     }
 
     /// Keeps a manual action for the caller, under the effect id the machine gave it.
@@ -133,7 +143,7 @@ impl Executor {
         effect: &str,
         entry: ExternalManualEntry,
     ) -> anyhow::Result<()> {
-        let mut runtime = self.store.load_runtime(repo, key);
+        let mut runtime = self.store.read_runtime(repo, key)?;
         runtime.external_manual.insert(effect.to_string(), entry);
         self.store.save_runtime(repo, key, &runtime)
     }
@@ -199,7 +209,7 @@ impl Executor {
     /// no writer manual action while a host holds an agent job.
     pub(super) fn external_jobs(&self, key: &str) -> anyhow::Result<Vec<ExternalJob>> {
         let (repo, state) = self.load(key)?;
-        let runtime = self.store.load_runtime(&repo, key);
+        let runtime = self.store.read_runtime(&repo, key)?;
         if !is_external(&runtime) || !accepts_work(&state) {
             return Ok(Vec::new());
         }
@@ -284,7 +294,7 @@ impl Executor {
         let guard = self.key_lock(key);
         let _held = lock(&guard);
         let (repo, state) = self.load(key)?;
-        let runtime = self.store.load_runtime(&repo, key);
+        let runtime = self.store.read_runtime(&repo, key)?;
         if !is_external(&runtime) {
             return Err(conflict(NOT_EXTERNAL.to_string()));
         }
@@ -342,7 +352,7 @@ impl Executor {
         if replay {
             return Ok(true);
         }
-        let mut fresh = self.store.load_runtime(&repo, key);
+        let mut fresh = self.store.read_runtime(&repo, key)?;
         if target.manual && outcome != ExternalOutcome::WaitingExternal {
             fresh.external_manual.remove(job_id);
         }
@@ -438,7 +448,7 @@ impl Executor {
         result: &ExternalResult,
         at: &str,
     ) -> anyhow::Result<bool> {
-        let mut runtime = self.store.load_runtime(repo, key);
+        let mut runtime = self.store.read_runtime(repo, key)?;
         if outcome == ExternalOutcome::Pending {
             let same = runtime
                 .waits

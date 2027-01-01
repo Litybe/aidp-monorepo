@@ -13,14 +13,10 @@
 //!     already in memory. No I/O, no `Path`, fully covered by fixture-driven
 //!     unit tests (`tests/fixtures/gitlog/log-name-only.txt`).
 //!   * **impure** — [`log`], [`head`], [`branch`] and [`changed`] delegate to
-//!     [`crate::git::GitCli`] and degrade to an empty/`None` result on any
-//!     failure instead of aborting the run.
-//!
-//! Contract end to end: nothing here ever aborts a run. A repo-less workspace,
-//! a missing `git` binary, or a base ref that no longer exists all produce
-//! empty/`None` results, which `run::init`/`run::reconcile` treat as "nothing
-//! to anchor" and "verification skipped" respectively — never as a failure.
+//!     [`crate::git::GitCli`]. `log`, `head` and `branch` degrade to empty/`None`; `changed`
+//!     returns the git error, so the scope check and reconcile report the files as unverifiable.
 
+use crate::tool_client::ToolError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -125,14 +121,13 @@ pub fn branch(workspace: &Path) -> Option<String> {
 
 /// Every path this workspace has changed relative to `base`, combining
 /// `git diff --name-only <base>` (committed changes) with
-/// `git status --porcelain --untracked-files=all` (uncommitted changes, an untracked folder listed file by file, still sitting in the working
+/// `git status --porcelain -z --untracked-files=all` (uncommitted changes, an untracked folder listed file by file, still sitting in the working
 /// tree when `reconcile` runs). The second source already honors
 /// `.gitignore`, so build artifacts never show up as noise. A rename
 /// (`git status`'s `R  old -> new`) reports only the new path — the one that
 /// actually exists for a scope check to classify. Deduplicated and sorted
-/// (`BTreeSet`); empty (never an error) when either command fails, since a
-/// caller cannot verify scope over a diff it could not compute anyway.
-pub fn changed(workspace: &Path, base: &str) -> Vec<String> {
+/// (`BTreeSet`). An error, never an empty list, when either command fails.
+pub fn changed(workspace: &Path, base: &str) -> Result<Vec<String>, ToolError> {
     use crate::git::Git;
     crate::git::GitCli.changed(workspace, base)
 }
@@ -142,49 +137,34 @@ pub fn changed(workspace: &Path, base: &str) -> Vec<String> {
 pub(crate) fn changed_with(
     workspace: &Path,
     base: &str,
-    capture: impl Fn(&Path, &[&str]) -> Option<String>,
-) -> Vec<String> {
+    capture: impl Fn(&Path, &[&str]) -> Result<String, ToolError>,
+) -> Result<Vec<String>, ToolError> {
     let mut set = BTreeSet::new();
 
     // LOC-27: `base` reaches git as an argument; refuse anything that is not a
     // plain commit id so it can never be parsed as an option (`--output=x`).
     if let Err(e) = validate_base_sha(base) {
         tracing::warn!(error = %e, "rejected base sha");
-        return Vec::new();
+        return Err(ToolError::Failed {
+            command: "git diff".to_string(),
+            stderr: e,
+        });
     }
 
-    if let Some(diff) = capture(workspace, &["diff", "--name-only", base, "--"]) {
-        for line in diff.lines() {
-            let p = line.trim();
-            if !p.is_empty() {
-                set.insert(normalize_path(p));
-            }
-        }
+    let diff = capture(workspace, &["diff", "--name-only", "-z", base, "--"])?;
+    for path in diff.split('\0').filter(|path| !path.is_empty()) {
+        set.insert(normalize_path(path));
     }
 
-    if let Some(status) = capture(
+    let status = capture(
         workspace,
-        &["status", "--porcelain", "--untracked-files=all"],
-    ) {
-        for line in status.lines() {
-            // Porcelain v1: two status chars, one space, then the path (or,
-            // for a rename/copy, `old -> new`).
-            if line.len() < 4 {
-                continue;
-            }
-            let rest = &line[3..];
-            let path = match rest.find(" -> ") {
-                Some(idx) => &rest[idx + 4..],
-                None => rest,
-            };
-            let p = path.trim().trim_matches('"');
-            if !p.is_empty() {
-                set.insert(normalize_path(p));
-            }
-        }
+        &["status", "--porcelain", "-z", "--untracked-files=all"],
+    )?;
+    for entry in crate::git::parse_porcelain_z(&status) {
+        set.insert(normalize_path(&entry.path));
     }
 
-    set.into_iter().collect()
+    Ok(set.into_iter().collect())
 }
 
 /// LOC-27: a base revision must be 7-64 ASCII hex characters (an abbreviated
@@ -292,27 +272,25 @@ mod tests {
 
     #[test]
     fn changed_refuses_option_like_base() {
-        assert!(super::changed(std::path::Path::new("."), "--output=x").is_empty());
+        assert!(super::changed(std::path::Path::new("."), "--output=x").is_err());
     }
 
     /// A wholly untracked folder is listed file by file, as the committed diff lists it once the files are committed.
     #[test]
     fn changed_lists_the_files_of_an_untracked_folder() {
-        fn capture(_: &std::path::Path, args: &[&str]) -> Option<String> {
-            match args.first() {
-                Some(&"status") if args.contains(&"--untracked-files=all") => Some(
-                    "?? feature/a.cs
-?? feature/b.cs"
-                        .to_string(),
-                ),
-                Some(&"status") => Some("?? feature/".to_string()),
-                _ => None,
-            }
+        fn capture(_: &std::path::Path, args: &[&str]) -> Result<String, super::ToolError> {
+            Ok(match args.first() {
+                Some(&"status") if args.contains(&"--untracked-files=all") => {
+                    "?? feature/a.cs\0?? feature/été.cs\0".to_string()
+                }
+                Some(&"status") => "?? feature/\0".to_string(),
+                _ => String::new(),
+            })
         }
-        let changed = super::changed_with(std::path::Path::new("."), "abcdef1", capture);
+        let changed = super::changed_with(std::path::Path::new("."), "abcdef1", capture).unwrap();
         assert_eq!(
             changed,
-            vec!["feature/a.cs".to_string(), "feature/b.cs".to_string()]
+            vec!["feature/a.cs".to_string(), "feature/été.cs".to_string()]
         );
     }
 
@@ -481,7 +459,7 @@ mod tests {
         let runner = FakeRunner::default();
         let git = GitRunner(&runner);
         assert!(git.head(ws.path()).is_none());
-        assert!(git.changed(ws.path(), "HEAD").is_empty());
+        assert!(git.changed(ws.path(), "HEAD").is_err());
     }
 
     #[test]
@@ -498,7 +476,7 @@ mod tests {
         // ...plus an uncommitted one sitting in the working tree.
         std::fs::write(dir.join("dirty.txt"), "y").unwrap();
 
-        let changed_files = git.changed(dir, &base);
+        let changed_files = git.changed(dir, &base).unwrap();
         assert!(changed_files.contains(&"committed.txt".to_string()));
         assert!(changed_files.contains(&"dirty.txt".to_string()));
     }
@@ -515,7 +493,7 @@ mod tests {
         std::fs::write(dir.join("aaa.txt"), "one-changed").unwrap();
         std::fs::write(dir.join("zzz.txt"), "two-changed").unwrap();
 
-        let changed_files = git.changed(dir, &base);
+        let changed_files = git.changed(dir, &base).unwrap();
         assert!(
             changed_files.contains(&"aaa.txt".to_string()),
             "the alphabetically-first changed file must survive whole: {changed_files:?}"

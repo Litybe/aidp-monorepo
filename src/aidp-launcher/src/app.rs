@@ -74,7 +74,10 @@ pub struct App {
 impl App {
     /// Builds the app, starts the status poller and autostarts services.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let cfg = Config::load();
+        let (cfg, config_error) = match Config::load() {
+            Ok(cfg) => (cfg, None),
+            Err(error) => (Config::default(), Some(error)),
+        };
         theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, cfg.theme);
         let logo = cc.egui_ctx.load_texture(
@@ -88,6 +91,12 @@ impl App {
         let (tx, rx) = channel();
         let tx = Tx::new(tx);
         tx.set_ctx(cc.egui_ctx.clone());
+        if let Some(error) = config_error {
+            log(
+                &tx,
+                format!("[launcher] {error} ; fichier conservé, réglages par défaut utilisés"),
+            );
+        }
         let services = Arc::new(Services::default());
         let shared = Arc::new(Mutex::new(cfg.clone()));
         let mut app = App {
@@ -277,7 +286,9 @@ impl App {
         self.draft.theme = t;
         let mut c = self.cfg.lock().unwrap_or_else(|e| e.into_inner());
         c.theme = t;
-        let _ = c.save();
+        if let Err(e) = c.save() {
+            log(&self.tx, format!("[launcher] thème non enregistré : {e}"));
+        }
         drop(c);
         theme::apply(ctx, t);
         self.titlebar_done = false;

@@ -588,3 +588,27 @@ fn read_run_state_skips_file_missing_a_required_field() {
     assert!(read_run_state(&run_dir).is_none());
     assert!(normalize(&run_dir).is_none());
 }
+
+#[test]
+fn many_large_documents_share_the_budget_without_an_open_fence() {
+    let labels = [
+        "a/study.md",
+        "b/plan.md",
+        "c/context.md",
+        "d/exploration.md",
+    ];
+    let a = ChainArtefacts {
+        documents: labels
+            .iter()
+            .map(|label| (label.to_string(), "a".repeat(CHAIN_DOC_MAX_CHARS)))
+            .collect(),
+        ..ChainArtefacts::default()
+    };
+
+    let block = build_context_block(&a);
+
+    assert!(block.chars().count() <= CHAIN_BLOCK_MAX_CHARS);
+    assert!(block.ends_with("````\n"));
+    assert_eq!(block.matches("````").count(), labels.len() * 2);
+    assert!(labels.iter().all(|label| block.contains(label)));
+}

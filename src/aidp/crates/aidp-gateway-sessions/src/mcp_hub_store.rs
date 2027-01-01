@@ -6,6 +6,7 @@ use crate::models::constants::mcp_hub::{
 };
 use crate::models::mcp_hub_document::McpHubDocument;
 use crate::models::mcp_session_choice::McpSessionChoice;
+use crate::store::{document_error_of, UnreadableDocument};
 use aidp_gateway_base::models::enums::mcp_workflow_kind::McpWorkflowKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -40,6 +41,11 @@ pub fn tool_denied(denied: &BTreeMap<String, Vec<String>>, server: &str, tool: &
 /// True when anything of the server is forbidden, one tool included.
 pub fn server_restricted(denied: &BTreeMap<String, Vec<String>>, server: &str) -> bool {
     rules(denied, server).next().is_some()
+}
+
+/// The unreadable-document report of the hub choices under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    document_error_of::<McpHubDocument>(state_dir, STORE_FILE)
 }
 
 pub struct McpHubStore {
@@ -125,6 +131,16 @@ impl McpHubStore {
         self.update(|document| {
             let choice = document.sessions.entry(session.to_string()).or_default();
             choice.enabled = Some(enabled);
+        })
+    }
+
+    /// Drops the choice of a deleted or never-launched session.
+    pub fn forget(&self, session: &str) -> anyhow::Result<()> {
+        if !self.read().sessions.contains_key(session) {
+            return Ok(());
+        }
+        self.update(|document| {
+            document.sessions.remove(session);
         })
     }
 

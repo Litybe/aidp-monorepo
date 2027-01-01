@@ -94,6 +94,7 @@ fn mk_run(
         queue_id: None,
         error: None,
         note: note.map(|s| s.to_string()),
+        chain_depth: None,
         trace: Vec::new(),
     }
 }

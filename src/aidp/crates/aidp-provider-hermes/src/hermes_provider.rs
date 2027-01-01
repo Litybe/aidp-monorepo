@@ -99,7 +99,7 @@ impl AgentProvider for HermesProvider {
             resume: true,
             cost_reporting: false,
             fork: false,
-            images: true,
+            images: HermesTransport::from_env() == HermesTransport::Acp,
         }
     }
 
@@ -266,6 +266,7 @@ impl AgentProvider for HermesProvider {
             program,
             args,
             env: self.provider_env()?,
+            env_remove: Vec::new(),
             session_id,
         })
     }

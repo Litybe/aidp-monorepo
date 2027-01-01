@@ -12,6 +12,8 @@ pub const PUMP_POLL: Duration = Duration::from_millis(100);
 pub const STDERR_TAIL_CHARS: usize = 1000;
 /// Bytes read from a CLI's stderr at a time.
 pub const STDERR_READ_BYTES: usize = 4096;
+/// Most bytes of one stderr line held in memory.
+pub const STDERR_LINE_BYTES: usize = 64 * 1024;
 /// Separates a persona from the message it precedes.
 pub const PERSONA_SEPARATOR: &str = "\n\n";
 /// Reported when a spawned CLI has no stdout pipe.

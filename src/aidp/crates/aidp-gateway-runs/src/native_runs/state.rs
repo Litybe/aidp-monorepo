@@ -25,7 +25,7 @@ use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::models::run_journal_entry::RunJournalEntry;
 use aidp_core::models::run_record::NativeColumns;
 use aidp_core::plan::{ScheduleState, TaskStatus};
-use aidp_core::run::{self, RunCost, RunState, StageStatus, StageUsage};
+use aidp_core::run::{self, GateDecisionKind, RunCost, RunState, StageStatus, StageUsage};
 use aidp_core::DomainError;
 use aidp_fsm::Machine;
 use aidp_state::StateDb;
@@ -368,6 +368,10 @@ impl RunStore {
             view.status = status;
             view.reason = reason;
             view.ended_at = status.is_terminal().then(now);
+            if status.is_terminal() {
+                view.pending_gate = None;
+                state.pending_gate = None;
+            }
             extra(state, view, journal)?;
             if status != previous {
                 journal.push(RunJournalEntry {
@@ -494,6 +498,29 @@ impl RunStore {
         usage: Option<&StageUsage>,
         duration_ms: u64,
     ) -> anyhow::Result<()> {
+        self.settle_row(name, envelope, usage, duration_ms, None)
+    }
+
+    /// [`RunStore::settle`] for a reply the run cannot accept: the row is never stored as done.
+    pub fn settle_failed(
+        &self,
+        name: &str,
+        envelope: &NativeReplyEnvelope,
+        usage: Option<&StageUsage>,
+        duration_ms: u64,
+        reason: &str,
+    ) -> anyhow::Result<()> {
+        self.settle_row(name, envelope, usage, duration_ms, Some(reason))
+    }
+
+    fn settle_row(
+        &self,
+        name: &str,
+        envelope: &NativeReplyEnvelope,
+        usage: Option<&StageUsage>,
+        duration_ms: u64,
+        failure: Option<&str>,
+    ) -> anyhow::Result<()> {
         let effects = self.try_update_journaled(|state, view, journal| {
             if Self::is_late(view, name, StageMachineEvent::Settled) {
                 tracing::warn!(
@@ -511,7 +538,7 @@ impl RunStore {
             row.finished_at = Some(now());
             row.signals = envelope.signals.clone();
             if let Some(used) = usage {
-                row.cost_usd = Some(row.cost_usd.unwrap_or(0.0) + used.cost_usd.unwrap_or(0.0));
+                add_row_cost(row, used);
             }
             if let Some(stage) = state_stage(state, name) {
                 apply_envelope(stage, envelope, usage, duration_ms);
@@ -522,6 +549,16 @@ impl RunStore {
             let escalated = reply_escalations(name, envelope);
             state.escalations.extend(escalated.iter().cloned());
             view.escalations.extend(escalated);
+            if let Some(reason) = failure {
+                Self::end_row(
+                    state,
+                    view,
+                    journal,
+                    name,
+                    StageMachineEvent::Failed,
+                    reason,
+                )?;
+            }
             Ok(effects)
         })?;
         if effects.contains(&StageMachineEffect::RecordUsage) {
@@ -566,16 +603,27 @@ impl RunStore {
                 );
                 return Ok(());
             }
-            Self::advance_row(view, journal, name, event)?;
-            let row = view.stage_or_insert(name);
-            row.reason = Some(reason.to_string());
-            row.finished_at = Some(now());
-            if let Some(stage) = state_stage(state, name) {
-                stage.status = StageStatus::Cancel;
-                stage.finished_at = Some(now());
-            }
-            Ok(())
+            Self::end_row(state, view, journal, name, event, reason)
         })
+    }
+
+    fn end_row(
+        state: &mut RunState,
+        view: &mut NativeRunView,
+        journal: &mut Vec<RunJournalEntry>,
+        name: &str,
+        event: StageMachineEvent,
+        reason: &str,
+    ) -> anyhow::Result<()> {
+        Self::advance_row(view, journal, name, event)?;
+        let row = view.stage_or_insert(name);
+        row.reason = Some(reason.to_string());
+        row.finished_at = Some(now());
+        if let Some(stage) = state_stage(state, name) {
+            stage.status = StageStatus::Cancel;
+            stage.finished_at = Some(now());
+        }
+        Ok(())
     }
 
     /// Skips a stage whose condition is false or whose dependency failed.
@@ -637,6 +685,20 @@ impl RunStore {
         })
     }
 
+    /// Like [`Self::reset_and_resume`], and forgets the gate approvals and loop counts of `stages`.
+    pub fn restart_and_resume(&self, rows: &[String], stages: &[String]) -> anyhow::Result<()> {
+        self.transition_with(RunMachineEvent::Resumed, None, |state, view, journal| {
+            Self::reset_rows(state, view, journal, rows)?;
+            state.gates.retain(|gate| {
+                gate.decision != GateDecisionKind::Approve || !stages.contains(&gate.after_stage)
+            });
+            state
+                .loops
+                .retain(|container, _| !stages.contains(container));
+            Ok(())
+        })
+    }
+
     fn reset_rows(
         state: &mut RunState,
         view: &mut NativeRunView,
@@ -666,25 +728,32 @@ impl RunStore {
             .and_then(|row| row.signals.clone())
     }
 
-    /// Replaces the signals of `target` with those of `source`, as a correction loop refreshes its source.
-    pub fn copy_signals(&self, source: &str, target: &str) -> anyhow::Result<()> {
-        self.update(|_, view| {
-            let signals = view.stage(source).and_then(|row| row.signals.clone());
-            view.stage_or_insert(target).signals = signals;
+    /// Replaces the signals of the loop's `source` with those of its body `producer`, once per
+    /// iteration and in one transaction: a resume never overwrites a `source` that ran again.
+    pub fn refresh_source_signals(
+        &self,
+        container: &str,
+        producer: &str,
+        source: &str,
+    ) -> anyhow::Result<()> {
+        self.update(|state, view| {
+            let signals = view.stage(producer).and_then(|row| row.signals.clone());
+            view.stage_or_insert(source).signals = signals;
+            state
+                .loops
+                .entry(container.to_string())
+                .or_default()
+                .refresh_pending = false;
         })
     }
 
-    /// Overwrites one signal, used when findings are merged again after the stage.
-    pub fn set_signal(&self, name: &str, key: &str, value: Value) -> anyhow::Result<()> {
-        self.update(|_, view| {
-            let row = view.stage_or_insert(name);
-            let mut signals = match row.signals.take() {
-                Some(Value::Object(map)) => map,
-                _ => serde_json::Map::new(),
-            };
-            signals.insert(key.to_string(), value);
-            row.signals = Some(Value::Object(signals));
-        })
+    /// True when the counted iteration has not refreshed its source's signals yet.
+    pub fn loop_refresh_pending(&self, container: &str) -> bool {
+        lock(&self.inner)
+            .state
+            .loops
+            .get(container)
+            .is_some_and(|state| state.refresh_pending)
     }
 
     pub fn loop_iteration(&self, container: &str) -> u32 {
@@ -696,9 +765,18 @@ impl RunStore {
             .unwrap_or(0)
     }
 
-    pub fn set_loop_iteration(&self, container: &str, iteration: u32) -> anyhow::Result<()> {
-        self.update(|state, _| {
-            state.loops.entry(container.to_string()).or_default().iter = iteration;
+    /// Counts a new iteration and puts its `rows` back to pending, in one transaction.
+    pub fn set_loop_iteration(
+        &self,
+        container: &str,
+        iteration: u32,
+        rows: &[String],
+    ) -> anyhow::Result<()> {
+        self.try_update_journaled(|state, view, journal| {
+            let counted = state.loops.entry(container.to_string()).or_default();
+            counted.iter = iteration;
+            counted.refresh_pending = true;
+            Self::reset_rows(state, view, journal, rows)
         })
     }
 
@@ -824,9 +902,16 @@ fn mark_approved(state: &mut RunState, view: &mut NativeRunView, stage: &str) {
     }
 }
 
+/// An unpriced session leaves the row cost as it was, unknown included.
+fn add_row_cost(row: &mut NativeStageView, usage: &StageUsage) {
+    if let Some(cost) = usage.cost_usd {
+        row.cost_usd = Some(row.cost_usd.unwrap_or(0.0) + cost);
+    }
+}
+
 fn add_usage_to(state: &mut RunState, view: &mut NativeRunView, stage: &str, usage: &StageUsage) {
     if let Some(row) = view.stages.iter_mut().find(|row| row.name == stage) {
-        row.cost_usd = Some(row.cost_usd.unwrap_or(0.0) + usage.cost_usd.unwrap_or(0.0));
+        add_row_cost(row, usage);
     }
     if let Some(found) = state_stage(state, stage) {
         found.usage = Some(merge_usage(found.usage.take(), usage));
@@ -863,10 +948,16 @@ fn apply_envelope(
     }
 }
 
-fn merge_usage(previous: Option<StageUsage>, added: &StageUsage) -> StageUsage {
+pub(super) fn merge_usage(previous: Option<StageUsage>, added: &StageUsage) -> StageUsage {
     let Some(mut total) = previous else {
         return added.clone();
     };
+    if total.model.is_none() {
+        total.model = added.model.clone();
+    }
+    if total.pricing_version.is_none() {
+        total.pricing_version = added.pricing_version.clone();
+    }
     total.input += added.input;
     total.output += added.output;
     total.cache_creation += added.cache_creation;

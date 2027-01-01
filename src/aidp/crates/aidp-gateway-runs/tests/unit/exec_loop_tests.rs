@@ -669,7 +669,7 @@ fn verified_peer_write(isolated: bool) -> (TaskOutcome, bool) {
         Ok(TaskOutcome::succeeded(None, Vec::new()))
     };
     drive_tasks(&slots, &tasks, &never_cancelled, false, &worker);
-    let baseline = scope_guard::capture_task_baseline(dir.path(), &git, None);
+    let baseline = scope_guard::capture_task_baseline(dir.path(), &git, None).unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/b.rs"), "peer file").unwrap();
     let mut outcome = TaskOutcome::succeeded(None, Vec::new());
@@ -813,4 +813,137 @@ fn an_error_before_any_session_settles_running_rows_as_failed() {
     let row = store.row(STAGE_PLAN).unwrap();
     assert_eq!(row.status, NativeStageStatus::Failed);
     assert_eq!(row.reason.as_deref(), Some(SESSION_FAILURE));
+}
+
+fn skipped_body(stage: &str) -> Vec<Step> {
+    vec![Step::Skipped {
+        stage: stage.to_string(),
+        reason: SkipReason::StaticWhen,
+    }]
+}
+
+fn settle_with_blocking(store: &RunStore, stage: &str, blocking: bool) {
+    let envelope = serde_json::from_value(json!({
+        "status": "completed",
+        "summary": "s",
+        "signals": { "has_blocking_findings": blocking },
+    }))
+    .unwrap();
+    store.begin(stage).unwrap();
+    store.settle(stage, &envelope, None, 0).unwrap();
+}
+
+#[test]
+fn a_counted_iteration_with_every_row_pending_is_run_not_recounted() {
+    let dir = aidp_testkit::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.set_loop_iteration("fix_loop", 1, &[]).unwrap();
+    let body = skipped_body(STAGE_PLAN);
+    exec.exec_loop("fix_loop", false, None, None, None, 1, false, &body)
+        .unwrap();
+    assert_eq!(
+        store.row_status(STAGE_PLAN),
+        Some(NativeStageStatus::Skipped)
+    );
+    assert_eq!(store.loop_iteration("fix_loop"), 1);
+}
+
+#[test]
+fn a_resumed_loop_reads_the_signals_its_body_produced() {
+    let dir = aidp_testkit::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    settle_with_blocking(&store, "review", true);
+    settle_with_blocking(&store, "fix", false);
+    store.set_loop_iteration("fix_loop", 1, &[]).unwrap();
+    let status = exec
+        .exec_loop(
+            "fix_loop",
+            true,
+            Some("review"),
+            Some("has_blocking_findings"),
+            Some("fix"),
+            1,
+            false,
+            &skipped_body("fix"),
+        )
+        .unwrap();
+    assert_eq!(status, RunStatus::Running);
+    assert_eq!(store.row_status("fix_loop"), Some(NativeStageStatus::Done));
+}
+
+#[test]
+fn a_source_run_again_after_the_refresh_keeps_its_own_signals() {
+    let dir = aidp_testkit::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    settle_with_blocking(&store, "review", true);
+    settle_with_blocking(&store, "fix", false);
+    store.set_loop_iteration("fix_loop", 1, &[]).unwrap();
+    store
+        .refresh_source_signals("fix_loop", "fix", "review")
+        .unwrap();
+    store
+        .set_loop_iteration("other_loop", 1, &["review".to_string()])
+        .unwrap();
+    settle_with_blocking(&store, "review", true);
+    exec.exec_loop(
+        "fix_loop",
+        true,
+        Some("review"),
+        Some("has_blocking_findings"),
+        Some("fix"),
+        2,
+        false,
+        &skipped_body("fix"),
+    )
+    .unwrap();
+    assert_eq!(store.loop_iteration("fix_loop"), 2);
+}
+
+#[test]
+fn a_reply_the_run_refuses_is_stored_failed_in_one_write() {
+    let dir = aidp_testkit::bound_tempdir();
+    let store = store_with_stage(dir.path(), STAGE_REVIEW);
+    let envelope = serde_json::from_value(json!({
+        "status": "completed",
+        "summary": "s",
+        "signals": { "unevaluated_checks": 1 },
+    }))
+    .unwrap();
+    store.begin(STAGE_REVIEW).unwrap();
+    store
+        .settle_failed(STAGE_REVIEW, &envelope, None, 0, "gap")
+        .unwrap();
+    let row = store.row(STAGE_REVIEW).unwrap();
+    assert_eq!(row.status, NativeStageStatus::Failed);
+    assert_eq!(row.reason.as_deref(), Some("gap"));
+    assert_eq!(row.signals, Some(json!({ "unevaluated_checks": 1 })));
+}
+
+#[test]
+fn a_cancelled_shard_still_counts_its_tokens() {
+    let dir = aidp_testkit::bound_tempdir();
+    let (exec, store) = plan_exec(dir.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.begin(STAGE_PLAN).unwrap();
+    let label = format!("{STAGE_PLAN}#shard-1");
+    store.begin(&label).unwrap();
+    let run = SessionRun {
+        outcome: SessionOutcome::Cancelled,
+        usage: Some(StageUsage {
+            input: FAILED_STAGE_TOKENS,
+            ..StageUsage::default()
+        }),
+        duration_ms: 0,
+    };
+
+    exec.settle_sub_row(STAGE_PLAN, &label, run, None).unwrap();
+
+    let usage = store.state().stages[0]
+        .usage
+        .clone()
+        .expect("usage recorded");
+    assert_eq!(usage.input, FAILED_STAGE_TOKENS);
 }

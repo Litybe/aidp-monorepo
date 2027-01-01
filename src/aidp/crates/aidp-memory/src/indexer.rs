@@ -22,6 +22,7 @@ use crate::store::MemoryStore;
 use crate::text::{identifier_tokens, short_hash};
 use rusqlite::{params, Transaction};
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
 use walkdir::WalkDir;
@@ -213,9 +214,12 @@ fn index_source(
 ) -> Result<()> {
     let mut stored = load_files(transaction, &project.key, source)?;
     let mut seen: HashSet<String> = HashSet::new();
-    let mut oversized: HashSet<String> = HashSet::new();
+    let mut kept: HashSet<String> = HashSet::new();
+    let mut complete = true;
     for target in targets {
-        for (path, relative) in list_files(target) {
+        let (files, listed) = list_files(target);
+        complete &= listed;
+        for (path, relative) in files {
             let stored_path = join_prefix(&target.prefix, &relative);
             if !seen.insert(stored_path.clone()) {
                 continue;
@@ -227,10 +231,14 @@ fn index_source(
                     metadata
                 }
                 Ok(_) => {
-                    oversized.insert(stored_path);
+                    kept.insert(stored_path);
                     continue;
                 }
-                Err(_) => continue,
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "file not indexed");
+                    kept.insert(stored_path);
+                    continue;
+                }
             };
             let mtime = metadata
                 .modified()
@@ -284,7 +292,8 @@ fn index_source(
             }
         }
     }
-    for vanished in stored.keys().filter(|path| !oversized.contains(*path)) {
+    let removable = |path: &&String| complete && !kept.contains(*path);
+    for vanished in stored.keys().filter(removable) {
         delete_chunks(transaction, &project.key, source, vanished)?;
         transaction
             .prepare_cached("DELETE FROM files WHERE project = ?1 AND source = ?2 AND path = ?3")?
@@ -319,11 +328,19 @@ fn load_files(
     Ok(files)
 }
 
-fn list_files(target: &Target) -> Vec<(PathBuf, String)> {
+/// The files of a target, and whether the whole of it could be listed.
+fn list_files(target: &Target) -> (Vec<(PathBuf, String)>, bool) {
     let mut found = Vec::new();
-    if !target.dir.is_dir() {
-        return found;
+    match std::fs::metadata(&target.dir) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return (found, true),
+        Err(error) if error.kind() == ErrorKind::NotFound => return (found, true),
+        Err(error) => {
+            tracing::warn!(%error, path = %target.dir.display(), "folder not listed");
+            return (found, false);
+        }
     }
+    let mut complete = true;
     let walker = WalkDir::new(&target.dir)
         .max_depth(if target.only_file.is_some() {
             1
@@ -337,7 +354,15 @@ fn list_files(target: &Target) -> Vec<(PathBuf, String)> {
                 || !entry.file_type().is_dir()
                 || !EXCLUDED_DIRS.contains(&entry.file_name().to_string_lossy().as_ref())
         });
-    for entry in walker.flatten() {
+    for entry in walker {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(%error, "folder not listed");
+                complete = false;
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -360,7 +385,7 @@ fn list_files(target: &Target) -> Vec<(PathBuf, String)> {
         }
     }
     found.sort_by(|left, right| left.1.cmp(&right.1));
-    found
+    (found, complete)
 }
 
 fn normalize(path: &Path) -> String {

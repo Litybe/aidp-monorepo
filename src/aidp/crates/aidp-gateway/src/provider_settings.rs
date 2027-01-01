@@ -31,19 +31,16 @@ use crate::models::routing_view::RoutingView;
 use crate::models::setting_issue::SettingIssue;
 use crate::models::settings_changed_event::SettingsChangedEvent;
 use crate::provider_config_file::{
-    config_file, load_document, require_config_file, write_document,
+    config_file, load_document, lock_updates, require_config_file, write_document,
 };
 use crate::provider_settings_input::{
     is_secret_name, prepare, redact_quoted, refuse_remote_execution, refuse_remote_secrets,
 };
 use crate::sessions::SessionManager;
-use crate::sync::lock;
 
 const UNKNOWN_PROVIDER: &str = "unknown provider";
 const INVALID_PREVIEW: &str = "invalid route preview body";
 const INVALID_CONFIG: &str = "config.json holds providers or routing the daemon refuses";
-
-static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 type Failure = ProviderSettingsFailure;
 
@@ -258,7 +255,7 @@ pub fn replace(
     refuse_remote_secrets(&request, secrets_writable)?;
     let file = require_config_file()?;
     let config = {
-        let _guard = lock(&WRITE_LOCK);
+        let _guard = lock_updates();
         let current = load_document(&file)?;
         let prepared = prepare(&request, &current)?;
         if !secrets_writable {

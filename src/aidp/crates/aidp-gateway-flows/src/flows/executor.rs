@@ -309,7 +309,7 @@ impl Executor {
     pub fn load(&self, key: &str) -> anyhow::Result<(String, FlowState)> {
         let not_found = || FlowEngineError::NotFound(format!("no flow run for `{key}`"));
         let repo = self.store.index_get(key).ok_or_else(not_found)?.repo;
-        let state = self.store.load_state(&repo, key).ok_or_else(not_found)?;
+        let state = self.store.read_state(key)?.ok_or_else(not_found)?;
         Ok((repo, state))
     }
 
@@ -371,7 +371,7 @@ impl Executor {
     ) -> anyhow::Result<FlowState> {
         self.refuse_purged(key)?;
         let (repo, state) = self.load(key)?;
-        self.raise_ceiling_on_approval(&state, &event);
+        self.raise_ceiling_on_approval(&state, &event)?;
         let (mut next, effects) = FlowMachine::advance(state, event).map_err(map_flow_error)?;
         let lines = settle_light_effects(&mut next, &effects);
         self.store
@@ -473,11 +473,12 @@ impl Executor {
             if !light && state.effects_applied.contains(&effect.id) {
                 continue;
             }
-            if let Err(error) = self.apply_effect(repo, &state, &effect) {
-                tracing::warn!(key, effect = %effect.id, %error, "flow effect failed");
-            }
-            if !light {
-                self.mark_applied(repo, key, &[effect.id])?;
+            match self.apply_effect(repo, &state, &effect) {
+                Ok(()) if !light => self.mark_applied(repo, key, &[effect.id])?,
+                Ok(()) => {}
+                Err(error) => {
+                    tracing::warn!(key, effect = %effect.id, %error, "flow effect failed");
+                }
             }
         }
         Ok(())
@@ -800,7 +801,7 @@ impl Executor {
             return guard;
         }
         let repo = job.repo.clone();
-        guard.on_release(move || pr_workspace_holder::remove(&vault, &repo, number))
+        guard.on_release(move || pr_workspace_holder::release(&vault, &repo, number, &holder))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -820,7 +821,7 @@ impl Executor {
         }
         let policy = self
             .store
-            .load_runtime(repo, key)
+            .read_runtime(repo, key)?
             .start_request
             .and_then(|request| request.policy);
         if !self.ports.budget.allows(template) {
@@ -929,7 +930,7 @@ impl Executor {
         match self.ports.sessions.start(&launch) {
             Ok(SessionStart::Started(session_id)) => {
                 lock(&self.start_waits).remove(key);
-                let mut runtime = self.store.load_runtime(repo, key);
+                let mut runtime = self.store.read_runtime(repo, key)?;
                 runtime.sessions.insert(effect.to_string(), session_id);
                 self.store.save_runtime(repo, key, &runtime)
             }
@@ -1023,7 +1024,7 @@ impl Executor {
             return Ok(false);
         }
         let previous = effect_id(step, iteration - 1, EffectName::StartPipeline.as_str());
-        let mut runtime = self.store.load_runtime(repo, key);
+        let mut runtime = self.store.read_runtime(repo, key)?;
         let Some(run_id) = runtime.sessions.get(&previous).cloned() else {
             return Ok(false);
         };
@@ -1085,7 +1086,7 @@ impl Executor {
         let launches: Vec<String> = (0..=state.steps.get(step).map_or(0, |s| s.iteration))
             .map(|iteration| effect_id(step, iteration, EffectName::StartPipeline.as_str()))
             .collect();
-        let mut runtime = self.store.load_runtime(repo, &state.key);
+        let mut runtime = self.store.read_runtime(repo, &state.key)?;
         let mut cancelled = false;
         for effect in launches {
             if let Some(session_id) = runtime.sessions.remove(&effect) {
@@ -1104,22 +1105,36 @@ impl Executor {
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
-        let Ok((repo, _)) = self.load(key) else {
-            return;
-        };
-        let mut runtime = self.store.load_runtime(&repo, key);
-        let manual: Vec<String> = runtime
-            .sessions
-            .keys()
-            .filter(|effect| effect.starts_with(MANUAL_PREFIX))
-            .cloned()
-            .collect();
-        for effect in manual {
-            if let Some(session_id) = runtime.sessions.remove(&effect) {
-                self.ports.sessions.cancel(&session_id);
+        match self.forget_manual_sessions(key) {
+            Ok(sessions) => {
+                for session_id in sessions {
+                    self.ports.sessions.cancel(&session_id);
+                }
+            }
+            Err(error) => tracing::warn!(key, %error, "manual sessions not cancelled"),
+        }
+    }
+
+    /// Removes the manual sessions from the runtime of run `key`, under its lock, and returns them.
+    fn forget_manual_sessions(&self, key: &str) -> anyhow::Result<Vec<String>> {
+        let guard = self.key_lock(key);
+        let _held = lock(&guard);
+        let (repo, _) = self.load(key)?;
+        let mut runtime = self.store.read_runtime(&repo, key)?;
+        let mut sessions = Vec::new();
+        runtime.sessions.retain(|effect, session_id| {
+            let manual = effect.starts_with(MANUAL_PREFIX);
+            if manual {
+                sessions.push(session_id.clone());
+            }
+            !manual
+        });
+        if !sessions.is_empty() {
+            if let Err(error) = self.store.save_runtime(&repo, key, &runtime) {
+                tracing::warn!(key, %error, "flow runtime not saved");
             }
         }
-        let _ = self.store.save_runtime(&repo, key, &runtime);
+        Ok(sessions)
     }
 
     /// Asks "continue?" instead of starting a pipeline step for a ticket past its token ceiling.
@@ -1156,9 +1171,9 @@ impl Executor {
     }
 
     /// An approved "continue?" lifts the ceilings of the ticket before the step starts again.
-    fn raise_ceiling_on_approval(&self, state: &FlowState, event: &Event) {
+    fn raise_ceiling_on_approval(&self, state: &FlowState, event: &Event) -> anyhow::Result<()> {
         let Event::HumanDecision { step, decision, .. } = event else {
-            return;
+            return Ok(());
         };
         let held = state.steps.get(step).is_some_and(|held| {
             held.status == StepStatus::WaitingHuman
@@ -1168,8 +1183,9 @@ impl Executor {
         if held && approved {
             self.ports
                 .budget
-                .raise_ticket_ceiling(pipeline_inputs::ticket_key(state));
+                .raise_ticket_ceiling(pipeline_inputs::ticket_key(state))?;
         }
+        Ok(())
     }
 
     fn create_inbox(
@@ -1181,7 +1197,7 @@ impl Executor {
         choices: Vec<String>,
     ) -> anyhow::Result<()> {
         let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
-        let mut runtime = self.store.load_runtime(repo, &state.key);
+        let mut runtime = self.store.read_runtime(repo, &state.key)?;
         let known = runtime
             .inbox
             .iter()
@@ -1205,7 +1221,7 @@ impl Executor {
     }
 
     fn resolve_inbox(&self, repo: &str, key: &str, step: &str) -> anyhow::Result<()> {
-        let mut runtime = self.store.load_runtime(repo, key);
+        let mut runtime = self.store.read_runtime(repo, key)?;
         let now = self.now();
         for item in runtime
             .inbox
@@ -1226,7 +1242,7 @@ impl Executor {
         probe: &str,
         with: &BTreeMap<String, Value>,
     ) -> anyhow::Result<()> {
-        let mut runtime = self.store.load_runtime(repo, &state.key);
+        let mut runtime = self.store.read_runtime(repo, &state.key)?;
         let record = WaitRecord {
             step: step.to_string(),
             probe: probe.to_string(),
@@ -1262,7 +1278,7 @@ impl Executor {
             pr_status: self.registry.pr_status_source(),
         };
         let outcome = probe.poll(&context, &record.with);
-        let mut runtime = self.store.load_runtime(repo, key);
+        let mut runtime = self.store.read_runtime(repo, key)?;
         if !outcome.satisfied {
             self.remember_probe_state(&mut runtime, repo, key, effect, outcome.state)?;
             return Ok(());
@@ -1493,6 +1509,11 @@ impl Executor {
             (StepKind::Pipeline, StepStatus::Running) => {
                 self.reconcile_pipeline(&repo, &state, &step_id, iteration, &step)
             }
+            (StepKind::Pipeline | StepKind::Action, StepStatus::WaitingExternal)
+                if state.pause_requested =>
+            {
+                Ok(())
+            }
             (StepKind::Pipeline, StepStatus::WaitingExternal)
                 if step_state.reason.as_deref() == Some(StepReason::Budget.as_str()) =>
             {
@@ -1556,10 +1577,17 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let key = state.key.as_str();
         let effect = effect_id(step_id, iteration, EffectName::StartPipeline.as_str());
-        let runtime = self.store.load_runtime(repo, key);
+        let runtime = self.store.read_runtime(repo, key)?;
         let Some(session_id) = runtime.sessions.get(&effect) else {
+            let ticket_key = pipeline_inputs::ticket_key(state);
+            if let Some(found) = self.ports.sessions.live_run_of(key, ticket_key, step_id) {
+                let mut runtime = self.store.load_runtime(repo, key);
+                runtime.sessions.insert(effect, found);
+                return self.store.save_runtime(repo, key, &runtime);
+            }
             let template = step.use_.clone().unwrap_or_default();
-            let effort = (iteration > 0)
+            let effort = state
+                .is_retry(step_id)
                 .then_some(step.retry_effort.as_deref())
                 .flatten();
             return self
@@ -1645,7 +1673,7 @@ impl Executor {
             &question.tool_use_id,
         ]
         .join(ID_SEPARATOR);
-        let mut runtime = self.store.load_runtime(repo, &state.key);
+        let mut runtime = self.store.read_runtime(repo, &state.key)?;
         if runtime.inbox.iter().any(|item| item.id == id) {
             return Ok(());
         }
@@ -1725,7 +1753,7 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let key = state.key.as_str();
         let effect = effect_id(step_id, iteration, EffectName::StartWait.as_str());
-        let runtime = self.store.load_runtime(repo, key);
+        let runtime = self.store.read_runtime(repo, key)?;
         match runtime.waits.get(&effect) {
             Some(record) => self.poll_wait(repo, key, &effect, record),
             None => {
@@ -1737,7 +1765,7 @@ impl Executor {
 
     /// Reports the end of sessions started by manual requests, then forgets them.
     fn reconcile_manual(self: &Arc<Self>, repo: &str, key: &str) -> anyhow::Result<()> {
-        let runtime: Runtime = self.store.load_runtime(repo, key);
+        let runtime: Runtime = self.store.read_runtime(repo, key)?;
         let manual: Vec<(String, String)> = runtime
             .sessions
             .iter()
@@ -1762,10 +1790,17 @@ impl Executor {
                     at: self.now(),
                 },
             );
-            if let Err(error) = outcome {
-                tracing::debug!(key, %error, "manual pipeline result dropped");
+            match outcome {
+                Ok(_) => {}
+                Err(error) if error.downcast_ref::<FlowEngineError>().is_some() => {
+                    tracing::debug!(key, %error, "manual pipeline result dropped");
+                }
+                Err(error) => {
+                    tracing::warn!(key, %error, "manual pipeline result kept for a retry");
+                    continue;
+                }
             }
-            let mut fresh = self.store.load_runtime(repo, key);
+            let mut fresh = self.store.read_runtime(repo, key)?;
             fresh.sessions.remove(&effect);
             self.store.save_runtime(repo, key, &fresh)?;
         }

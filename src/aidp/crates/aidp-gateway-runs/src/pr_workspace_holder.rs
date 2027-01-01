@@ -87,6 +87,17 @@ pub fn remove(vault: &Path, repo_segment: &str, number: u64) {
     }
 }
 
+/// Removes the holder file unless another run or action has written it since `owner` did.
+pub fn release(vault: &Path, repo_segment: &str, number: u64, owner: &PrWorkspaceHolder) {
+    let taken_over = read(vault, repo_segment, number).is_some_and(|current| match owner.run_id {
+        Some(_) => current.run_id != owner.run_id,
+        None => current != *owner,
+    });
+    if !taken_over {
+        remove(vault, repo_segment, number);
+    }
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/pr_workspace_holder_tests.rs"]
 mod tests;

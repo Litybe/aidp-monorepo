@@ -7,6 +7,7 @@ pub mod console;
 pub mod cow;
 pub mod diff;
 pub mod focus;
+pub mod heartbeat;
 pub mod nunit;
 pub mod pr_tests;
 pub mod project;

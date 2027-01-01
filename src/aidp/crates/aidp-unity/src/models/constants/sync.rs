@@ -9,7 +9,6 @@ pub const PATH_SLASH: char = '/';
 pub const META_COMMIT_MESSAGE: &str = "chore(meta): commit Unity meta files touched by the Editor";
 pub const DEFAULT_BASE_BRANCH: &str = "main";
 pub const DEFAULT_REFRESH_TIMEOUT_SECONDS: u64 = 180;
-pub const HEARTBEAT_STALE_SECONDS: i64 = 30;
 pub const REFRESH_POLL_MILLIS: u64 = 500;
 pub const REFRESH_REQUEST_PREFIX: &str = "editor-sync-";
 pub const DETACHED_HEAD: &str = "HEAD";

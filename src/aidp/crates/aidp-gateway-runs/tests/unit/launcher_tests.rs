@@ -249,6 +249,17 @@ fn native_request_carries_model_effort_target_and_worktree_ticket() {
     assert_eq!(native.ticket.as_deref(), Some(WORKTREE_TICKET));
 }
 
+/// A native launch keeps the spend cap and the context session of the request.
+#[test]
+fn native_request_carries_the_budget_cap_and_the_context_session() {
+    let mut input = request(PLACEHOLDER_PROJECT, None);
+    input.max_budget_usd = Some(2.5);
+    input.context_from = Some("parent-session".to_string());
+    let native = native_request(input, TEMPLATE_ID.to_string(), false).unwrap();
+    assert_eq!(native.max_budget_usd, Some(2.5));
+    assert_eq!(native.context_from.as_deref(), Some("parent-session"));
+}
+
 #[test]
 fn workspace_ticket_wins_over_the_worktree() {
     let mut input = request(PLACEHOLDER_PROJECT, None);

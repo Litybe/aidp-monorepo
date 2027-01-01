@@ -264,3 +264,11 @@ fn a_clean_verdict_has_no_consequence() {
         );
     }
 }
+
+/// Each stage session gets what the run has not spent yet; a spent cap starts no session.
+#[test]
+fn a_stage_session_is_capped_to_what_the_run_cap_leaves() {
+    assert_eq!(remaining_budget(None, 4.0).unwrap(), None);
+    assert_eq!(remaining_budget(Some(5.0), 1.5).unwrap(), Some(3.5));
+    assert!(remaining_budget(Some(5.0), 5.0).is_err());
+}

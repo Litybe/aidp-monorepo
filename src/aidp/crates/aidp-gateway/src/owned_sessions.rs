@@ -116,6 +116,12 @@ pub fn resolve_command(
     request.args = command.args;
     request.provider_session_id = command.session_id.clone();
     request.claude_session_id = command.session_id;
+    request.env_remove = command.env_remove;
+    for name in crate::builtin_providers::inherited_foreign_env(providers, provider.as_ref()) {
+        if !command.env.contains_key(&name) && !request.env_remove.contains(&name) {
+            request.env_remove.push(name);
+        }
+    }
     request.env.extend(command.env);
     Ok(())
 }

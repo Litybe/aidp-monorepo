@@ -446,8 +446,10 @@ fn generated_footer() -> String {
 }
 
 /// Quote a scalar only when YAML would otherwise mis-read it.
-fn yaml_str(s: &str) -> String {
+pub(crate) fn yaml_str(s: &str) -> String {
     let needs_quotes = s.is_empty()
+        || s.trim() != s
+        || s.contains(char::is_control)
         || s.chars()
             .next()
             .map(|c| !c.is_ascii_alphanumeric())
@@ -478,7 +480,7 @@ fn yaml_str(s: &str) -> String {
             "true" | "false" | "null" | "yes" | "no" | "on" | "off"
         );
     if needs_quotes {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+        serde_json::Value::String(s.to_string()).to_string()
     } else {
         s.to_string()
     }

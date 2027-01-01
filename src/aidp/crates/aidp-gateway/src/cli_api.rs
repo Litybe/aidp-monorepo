@@ -5,7 +5,9 @@ use crate::client::{
     delete, dispatcher_tick, get, post, put, render_view, resolve_project, start_body,
     with_template_engine, StartBodyArgs,
 };
+use crate::models::constants::http_status::STATUS_NOT_FOUND;
 use crate::models::enums::engine::Engine;
+use crate::models::gateway_http_error::GatewayHttpError;
 use crate::models::WorkspaceRequest;
 use crate::routes::{
     AUTOMATIONS, AUTOMATION_RUNS, DISPATCHER, DISPATCHER_PAUSE, DISPATCHER_RESUME, EVENTS_RECENT,
@@ -167,8 +169,16 @@ pub fn automations_list(url: &Option<String>) -> Result<Reply> {
 pub fn automations_add(url: &Option<String>, file: &Path) -> Result<Reply> {
     let body = read_json_file(file)?;
     let reply = match body["id"].as_str().filter(|id| !id.is_empty()) {
-        Some(id) => put(url, &format!("{AUTOMATIONS}/{id}"), body.clone())
-            .or_else(|_| post(url, AUTOMATIONS, body.clone()))?,
+        Some(id) => match put(url, &format!("{AUTOMATIONS}/{id}"), body.clone()) {
+            Err(error)
+                if error
+                    .downcast_ref::<GatewayHttpError>()
+                    .is_some_and(|http| http.status == STATUS_NOT_FOUND) =>
+            {
+                post(url, AUTOMATIONS, body.clone())?
+            }
+            updated => updated?,
+        },
         None => post(url, AUTOMATIONS, body)?,
     };
     Ok(Reply::raw(reply))

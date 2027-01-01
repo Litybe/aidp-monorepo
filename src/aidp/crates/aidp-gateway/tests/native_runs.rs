@@ -6,7 +6,7 @@ pub mod fake_provider;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,7 @@ use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
 use aidp_gateway::models::enums::{PermissionMode, RunMachineEvent, SessionStatus};
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::models::native_run_view::NativeRunView;
+use aidp_gateway::models::workspace_lock::WorkspaceLock;
 use aidp_gateway::models::LocalLock;
 use aidp_gateway::native_runs::state::RunStore;
 use aidp_gateway::native_runs::{http_routes, NativeDeps, NativeRunManager};
@@ -234,6 +235,18 @@ fn build_stack(
     provider: &Arc<SpyProvider>,
     git: Arc<FakeGit>,
 ) -> Stack {
+    let lock = Arc::new(LocalLock::default());
+    build_stack_with_lock(state_dir, bus, projects, provider, git, lock)
+}
+
+fn build_stack_with_lock(
+    state_dir: &Path,
+    bus: &Arc<Bus>,
+    projects: &Arc<Projects>,
+    provider: &Arc<SpyProvider>,
+    git: Arc<FakeGit>,
+    lock: Arc<dyn WorkspaceLock>,
+) -> Stack {
     let runner: Arc<dyn ProcessRunner> = git.clone();
     let sessions =
         SessionManager::load_with_runner(state_dir, bus.clone(), projects.clone(), runner)
@@ -244,7 +257,7 @@ fn build_stack(
         projects.clone(),
         bus.clone(),
         Arc::new(AlwaysAllow),
-        Arc::new(LocalLock::default()),
+        lock,
         state_dir,
         None,
     )
@@ -1826,7 +1839,7 @@ fn a_sibling_failing_beside_a_running_stage_pauses_the_run_without_failing_it() 
 }
 
 #[test]
-fn cancelling_a_busy_paused_run_stops_the_sibling_and_a_second_cancel_ends_the_run() {
+fn cancelling_a_busy_paused_run_stops_the_sibling_and_ends_the_run() {
     let harness = plain_harness("native-parallel-cancel", |call| match call.label.as_str() {
         LEFT_STAGE if call.nth == FIRST_LAUNCH => Behaviour::raw(FAILED_REPLY),
         RIGHT_STAGE => Behaviour::hang(),
@@ -1836,11 +1849,9 @@ fn cancelling_a_busy_paused_run_stops_the_sibling_and_a_second_cancel_ends_the_r
     harness.wait_for_status(&run_id, RunStatus::Paused);
     harness.stack.manager.cancel(&run_id).unwrap();
     let view = harness.finish(&run_id);
-    assert_eq!(view.status, RunStatus::Paused, "{}", describe(&view));
+    assert_eq!(view.status, RunStatus::Cancelled, "{}", describe(&view));
     assert_eq!(row_status(&view, RIGHT_STAGE), NativeStageStatus::Cancelled);
     assert_eq!(row_status(&view, LEFT_STAGE), NativeStageStatus::Failed);
-    harness.stack.manager.cancel(&run_id).unwrap();
-    assert_eq!(harness.view(&run_id).status, RunStatus::Cancelled);
     assert!(harness.stack.manager.cancel(&run_id).is_err());
 }
 
@@ -1887,4 +1898,130 @@ fn a_paused_run_with_a_pending_gate_is_approved_after_a_restart() {
     assert_eq!(harness.provider.count(DRAFT_STAGE), 1);
     assert_eq!(harness.provider.count(GATE_STAGE), 1);
     restarted.manager.shutdown();
+}
+
+#[test]
+fn a_run_finished_by_this_daemon_is_reported_as_newly_settled() {
+    let harness = dev_exemple_harness("native-settled-live");
+    let run_id = run_dev_exemple(&harness);
+
+    let found = harness.stack.manager.list_unsettled();
+
+    assert!(found.open.is_empty());
+    assert_eq!(found.newly_settled.len(), 1);
+    assert_eq!(found.newly_settled[0].run_id, run_id);
+}
+
+/// Holds the first release until the test lets it go.
+#[derive(Default)]
+struct HeldLock {
+    inner: LocalLock,
+    releasing: AtomicBool,
+    proceed: AtomicBool,
+}
+
+impl WorkspaceLock for HeldLock {
+    fn try_acquire(&self, workspace_key: &str) -> bool {
+        self.inner.try_acquire(workspace_key)
+    }
+
+    fn release(&self, workspace_key: &str) {
+        if !self.releasing.swap(true, Ordering::SeqCst) {
+            wait_until("the release to proceed", || {
+                self.proceed.load(Ordering::SeqCst)
+            });
+        }
+        self.inner.release(workspace_key);
+    }
+
+    fn is_busy(&self, workspace_key: &str) -> bool {
+        self.inner.is_busy(workspace_key)
+    }
+}
+
+#[test]
+fn a_cancel_received_while_the_executor_leaves_a_paused_run_still_cancels_it() {
+    let mut harness = plain_harness(LIFECYCLE_TAG, failing_draft);
+    let lock = Arc::new(HeldLock::default());
+    harness.stack = build_stack_with_lock(
+        &harness.state_dir,
+        &harness.bus,
+        &harness.projects,
+        &harness.spy,
+        harness.git.clone(),
+        lock.clone(),
+    );
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+    wait_until("the executor to release the run", || {
+        lock.releasing.load(Ordering::SeqCst)
+    });
+    assert_eq!(harness.view(&run_id).status, RunStatus::Paused);
+
+    harness.stack.manager.cancel(&run_id).unwrap();
+    lock.proceed.store(true, Ordering::SeqCst);
+
+    assert_eq!(
+        harness
+            .wait_for_status(&run_id, RunStatus::Cancelled)
+            .status,
+        RunStatus::Cancelled
+    );
+}
+
+fn stage_output_tokens(harness: &Harness, run_id: &str, stage: &str) -> u64 {
+    let state = harness.state_json(run_id);
+    state["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|found| found["name"] == stage)
+        .and_then(|found| found["usage"]["output"].as_u64())
+        .unwrap_or_else(|| panic!("no usage for {stage}"))
+}
+
+#[test]
+fn autonomy_both_sessions_of_a_relaunched_stage_are_counted() {
+    for (tag, decide) in [
+        (
+            "native-auto-usage-once",
+            blocks_once as fn(&Call) -> Behaviour,
+        ),
+        ("native-auto-usage-twice", blocks_always),
+    ] {
+        let harness = plain_harness(tag, decide);
+        let run_id = harness.start_autonomous(&autonomy_template());
+        harness.finish(&run_id);
+        assert_eq!(harness.provider.count(ASK_STAGE), 2, "{tag}");
+        let relaunched = stage_output_tokens(&harness, &run_id, ASK_STAGE);
+
+        let single = plain_harness(&format!("{tag}-single"), |_| Behaviour::ok());
+        let single_id = single.start_autonomous(&autonomy_template());
+        assert_done(&single.finish(&single_id));
+
+        assert_eq!(
+            relaunched,
+            2 * stage_output_tokens(&single, &single_id, ASK_STAGE),
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn autonomy_answers_a_blocked_plan_task_like_a_plain_stage() {
+    const BLOCKED_TASK: &str = "implementation#T1";
+    let harness = Harness::new(
+        "native-auto-task",
+        ScriptedProvider::new(Some(PLAN_JSON), |call| {
+            if call.label == BLOCKED_TASK && call.nth == 1 {
+                Behaviour::raw(BLOCKED_REPLY)
+            } else {
+                dev_exemple_behaviour(call)
+            }
+        }),
+    );
+    let run_id = harness.start_autonomous(&dev_exemple_template());
+    let view = harness.finish(&run_id);
+
+    assert_done(&view);
+    assert_eq!(harness.provider.count(BLOCKED_TASK), 2);
 }

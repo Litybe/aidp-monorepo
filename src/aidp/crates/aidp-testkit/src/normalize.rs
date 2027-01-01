@@ -8,7 +8,7 @@
 pub fn normalize(input: &str, ws: &crate::TempWorkspace) -> String {
     let mut result = String::with_capacity(input.len());
     let ws_path_str = ws.path().to_string_lossy();
-    let ws_path_forward = ws_path_str.to_string();
+    let ws_path_forward = ws_path_str.replace('\\', "/");
     let ws_path_backslash = ws_path_str.replace('/', "\\");
 
     let bytes = input.as_bytes();
@@ -119,6 +119,15 @@ mod tests {
         assert!(normalized.contains("<WS>"));
         assert!(!normalized.contains("20260917-121500-a3f1"));
         assert!(!normalized.contains("\\"));
+    }
+
+    #[test]
+    fn both_separator_spellings_of_the_workspace_are_replaced() {
+        let ws = crate::TempWorkspace::new("normalize_test_spellings");
+        let path = ws.path().to_string_lossy().to_string();
+        let input = format!("{} {}", path.replace('\\', "/"), path.replace('/', "\\"));
+
+        assert_eq!(normalize(&input, &ws), "<WS> <WS>");
     }
 
     #[test]

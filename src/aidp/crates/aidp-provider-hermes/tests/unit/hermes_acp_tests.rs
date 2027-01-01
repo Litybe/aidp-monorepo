@@ -14,6 +14,7 @@ use aidp_agents::{
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
+use aidp_util::env::HERMES_HOME_ENV;
 use serde_json::{json, Value};
 
 use crate::hermes_provider::HermesProvider;
@@ -1164,4 +1165,120 @@ fn a_direct_http_server_is_declared_and_shared_variables_stay_with_the_hub() {
              "env": [{"name": "KEY", "value": "value"}]},
         ])
     );
+}
+
+const TREE_SCHEMA: &str =
+    "CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, model TEXT, \
+    billing_provider TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, \
+    cache_write_tokens INTEGER, reasoning_tokens INTEGER, estimated_cost_usd REAL)";
+
+fn spend(database: &std::path::Path, input: u32, cost: f64) {
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO sessions VALUES (?1, NULL, 'unpriced', 'anthropic', ?2, 0, 0, 0, 0, ?3)",
+            rusqlite::params![SESSION_ID, input, cost],
+        )
+        .unwrap();
+}
+
+/// A resumed session on a state database that already holds 100 input tokens and 5 dollars.
+fn resumed_with_history(tag: &str, groups: Vec<Group>) -> (Acp, PathBuf, TempWorkspace) {
+    let home = TempWorkspace::new(&format!("{tag}_home"));
+    let database = home.child("state.db");
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute_batch(TREE_SCHEMA)
+        .unwrap();
+    spend(&database, 100, 5.0);
+    let entry = ProviderEntry {
+        env: BTreeMap::from([(
+            HERMES_HOME_ENV.to_string(),
+            home.child("").to_string_lossy().into_owned(),
+        )]),
+        ..ProviderEntry::default()
+    };
+    let mut spec = spec_with(None);
+    spec.resume_session_id = Some(SESSION_ID.to_string());
+    let acp = start_entry(tag, groups, spec, &entry, (STARTUP, STARTUP));
+    (acp, database, home)
+}
+
+fn spent_by_the_turn(events: &[AgentEvent]) -> (u64, f64) {
+    match events.last() {
+        Some(AgentEvent::TurnEnded {
+            usage: Some(usage),
+            cost_usd: Some(cost),
+            ..
+        }) => (usage.input, *cost),
+        other => panic!("a priced turn, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_resumed_session_bills_its_own_turns_and_sums_their_cost() {
+    let (mut acp, database, _home) =
+        resumed_with_history("hermes_acp_resume_cost", groups_of(RESUME));
+    let events = acp.handle().take_events();
+    until(&events, session_started);
+    spend(&database, 150, 7.0);
+    acp.handle().send_prompt(PROMPT).unwrap();
+    let first = spent_by_the_turn(&until(&events, turn_ended));
+    assert_eq!(first, (50, 2.0));
+    spend(&database, 180, 9.0);
+    acp.handle().send_prompt(PROMPT).unwrap();
+    let second = spent_by_the_turn(&until(&events, turn_ended));
+    assert_eq!(second, (30, 4.0));
+}
+
+#[test]
+fn a_turn_cut_by_the_death_of_the_process_is_still_billed() {
+    let (mut acp, database, _home) =
+        resumed_with_history("hermes_acp_cut_cost", silent_prompt(groups_of(RESUME)));
+    let events = acp.handle().take_events();
+    until(&events, session_started);
+    acp.handle().send_prompt(PROMPT).unwrap();
+    reply_wait(&acp, |acp| {
+        acp.methods().contains(&METHOD_PROMPT.to_string())
+    });
+    spend(&database, 150, 7.0);
+    let pipes = acp.runner.pipes.lock().unwrap().clone().unwrap();
+    pipes.killed.store(true, Ordering::SeqCst);
+    let seen = until(&events, turn_ended);
+    assert_eq!(spent_by_the_turn(&seen), (50, 2.0));
+}
+
+/// A session whose handshake never gets its first answer.
+fn silent_handshake(tag: &str) -> Acp {
+    let groups = vec![Group {
+        method: "initialize".to_string(),
+        frames: Vec::new(),
+    }];
+    let acp = start(tag, groups, spec_with(None), &[]);
+    reply_wait(&acp, |acp| !acp.sent().is_empty());
+    acp
+}
+
+#[test]
+fn a_process_dying_during_the_handshake_reports_the_error_before_the_exit() {
+    let mut acp = silent_handshake("hermes_acp_dead_handshake");
+    let pipes = acp.runner.pipes.lock().unwrap().clone().unwrap();
+    pipes.killed.store(true, Ordering::SeqCst);
+    handshake_failure(&mut acp);
+}
+
+#[test]
+fn an_interrupt_during_the_handshake_ends_the_waiting_turn() {
+    let mut acp = silent_handshake("hermes_acp_early_interrupt");
+    let events = acp.handle().take_events();
+    acp.handle().send_prompt(PROMPT).unwrap();
+    acp.handle().interrupt().unwrap();
+    let seen = until(&events, turn_ended);
+    assert!(matches!(
+        seen.last(),
+        Some(AgentEvent::TurnEnded {
+            is_error: false,
+            ..
+        })
+    ));
 }

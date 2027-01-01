@@ -175,6 +175,21 @@ fn a_config_file_with_a_bom_or_in_utf16_is_read() {
     }
 }
 
+#[test]
+fn default_state_labels_follow_the_configured_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join(CONFIG_FILE),
+        "github:\n  label_prefix: \"bot:\"\n",
+    )
+    .unwrap();
+
+    let github = load_dir(dir.path()).github;
+
+    assert_eq!(github.status_labels["todo"], "bot:ready");
+    assert!(github.phase_labels.contains(&"bot:review".to_string()));
+}
+
 /// An unparseable `config.yaml` or `routing.yaml` is reported with its file name; blank or absent is fine.
 #[test]
 fn an_unparseable_file_is_reported_and_a_missing_one_is_not() {

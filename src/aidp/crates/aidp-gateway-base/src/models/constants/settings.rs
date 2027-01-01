@@ -73,13 +73,14 @@ pub const KEY_ROUTE: &str = "route";
 pub const KEY_TRACK: &str = "track";
 pub const KEY_TEMPLATE: &str = "template";
 pub const KEY_FLOW: &str = "flow";
+pub const KEY_TEST_FLOW: &str = "test_flow";
 
 /// Sections of `routing.yaml` a `PUT` may carry.
 pub const ROUTING_SECTIONS: [&str; 3] = [KEY_DEFAULTS, KEY_RULES, KEY_REPOS];
 /// Keys of a `defaults` object.
 pub const DEFAULTS_KEYS: [&str; 1] = [KEY_TRACK];
 /// Keys of a `repos` entry.
-pub const REPO_KEYS: [&str; 4] = [KEY_TEMPLATE, KEY_TRACK, KEY_FLOW, KEY_ROUTE];
+pub const REPO_KEYS: [&str; 5] = [KEY_TEMPLATE, KEY_TRACK, KEY_FLOW, KEY_ROUTE, KEY_TEST_FLOW];
 /// Criteria of a rule that hold one text.
 pub const CRITERIA_TEXT_KEYS: [&str; 6] = [
     "component",

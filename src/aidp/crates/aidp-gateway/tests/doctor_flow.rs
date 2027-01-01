@@ -15,7 +15,10 @@ use aidp_core::models::enums::run_status::RunStatus;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_flows::{FlowDef, FlowState, FlowStatus};
 use aidp_gateway::bus::Bus;
-use aidp_gateway::doctor::ports::{DoctorRuns, HarnessRepos, NativeDoctorRuns, NoUnityModals};
+use aidp_gateway::doctor::actions::{execute, ActionTarget};
+use aidp_gateway::doctor::ports::{
+    DoctorRuns, HarnessRepos, NativeDoctorRuns, NoUnityModals, UnityModals,
+};
 use aidp_gateway::doctor::{Doctor, DoctorDeps};
 use aidp_gateway::flows::executor::Ports;
 use aidp_gateway::flows::lock::SessionLock;
@@ -25,11 +28,16 @@ use aidp_gateway::launcher::RunLauncher;
 use aidp_gateway::models::constants::doctor::{
     DIAGNOSIS_FILE, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
 };
-use aidp_gateway::models::enums::{DoctorAction, DoctorIncidentStatus, DoctorTrigger};
+use aidp_gateway::models::enums::{
+    DoctorAction, DoctorActionResult, DoctorIncidentStatus, DoctorTrigger,
+};
 use aidp_gateway::models::flow_execution_policy::FlowExecutionPolicy;
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::models::native_run_view::NativeRunView;
-use aidp_gateway::models::{DoctorCandidate, DoctorIncident, LocalLock, TicketFlowRequest};
+use aidp_gateway::models::{
+    DoctorActionOutcome, DoctorCandidate, DoctorDiagnosis, DoctorIncident, LocalLock,
+    TicketFlowRequest,
+};
 use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
@@ -47,6 +55,10 @@ pub(crate) const MALFORMED_REPLY: &str = "not json";
 pub(crate) const SESSIONS_OF_A_REJECTED_REPLY: usize = 2;
 pub(crate) const SETTLE: Duration = Duration::from_secs(45);
 pub(crate) const POLL: Duration = Duration::from_millis(20);
+const OUTSIDE_RUN: &str = "20261109-120000-out1";
+const OUTSIDE_TICKET: &str = "GH-77";
+const WAITING_FLOW: &str =
+    "id: waiting\nversion: 1\nsteps:\n  - id: approval\n    kind: human\n    choices: [approve]\n";
 const CAUSE: &str = "the implement reply was rejected twice by a transient provider fault";
 const MCP_TIMEOUT_REPLY: &str = "MCP server unity-mcp: connection timed out (CONNECT_TIMEOUT)";
 const HARNESS_REPO: &str = "Litybe/aidp";
@@ -815,6 +827,161 @@ fn stale_incident(key: &str) -> DoctorIncident {
     }
 }
 
+#[test]
+fn an_incident_whose_flow_was_aborted_after_an_action_is_closed() {
+    let mut seeded = stale_incident(KEY);
+    seeded.candidate.id = format!("{KEY}/implement@9");
+    seeded.candidate.step = Some("implement".to_string());
+    seeded.actions = vec![DoctorActionOutcome {
+        action: DoctorAction::RetryStep,
+        idempotency_key: format!("{KEY}/implement@9:action:1"),
+        ok: true,
+        detail: "retried `implement`".to_string(),
+        at: "2026-11-08T10:00:00Z".to_string(),
+    }];
+    let world = world_full(
+        "doctor-aborted-after-action",
+        Investigation::Broken,
+        SESSIONS_OF_A_REJECTED_REPLY,
+        MALFORMED_REPLY,
+        &[seeded],
+    );
+    world.start();
+    world.wait_flow(FlowStatus::Failed);
+    world.engine.abort(KEY, "test").unwrap();
+
+    world.doctor.tick();
+
+    let closed = world
+        .doctor
+        .incidents_for(KEY)
+        .into_iter()
+        .find(|row| row.candidate.id.ends_with("@9"))
+        .unwrap();
+    assert_eq!(closed.status, DoctorIncidentStatus::NoAction, "{closed:?}");
+}
+
+#[test]
+fn a_dead_flow_is_not_requeued_over_another_active_flow_of_its_ticket() {
+    let world = world("doctor-dead-flow-busy", Investigation::Broken);
+    world.start_def("GH-2", FLOW);
+    world.wait_flow_of("GH-2", FlowStatus::Failed);
+    world.start_def(KEY, WAITING_FLOW);
+    world.wait_flow(FlowStatus::WaitingHuman);
+    let mut incident = stale_incident("GH-2");
+    incident.candidate.ticket = KEY.to_string();
+    let runs: Arc<dyn DoctorRuns> = Arc::new(NativeDoctorRuns(world.native.clone()));
+    let harness_repos: HarnessRepos = Arc::new(|_: &str| None);
+    let unity_modals: Arc<dyn UnityModals> = Arc::new(NoUnityModals);
+    let target = ActionTarget {
+        engine: &world.engine,
+        runs: &runs,
+        incident: &incident,
+        diagnosis: &DoctorDiagnosis::default(),
+        harness_repos: &harness_repos,
+        state_dir: &world.workspace,
+        harness_ticket: None,
+        rearm_allowed: false,
+        settings: &DoctorConfig::default(),
+        unity: None,
+        unity_modals: &unity_modals,
+        budget_raises: 0,
+    };
+
+    let result = execute(&target, DoctorAction::AbortDeadFlowAndRequeue);
+
+    assert!(
+        matches!(result, DoctorActionResult::Refused(_)),
+        "{result:?}"
+    );
+    assert_eq!(world.engine.get("GH-2").unwrap().status, FlowStatus::Failed);
+}
+
+fn outside_run(world: &World, status: RunStatus) -> NativeRunView {
+    NativeRunView {
+        run_id: OUTSIDE_RUN.to_string(),
+        template_id: "dev".to_string(),
+        status,
+        reason: Some("implement: reply rejected".to_string()),
+        workspace: world.workspace.clone(),
+        run_dir: world.root.child("outside-run"),
+        request: StartNativeRun {
+            project_id: world.project_id.clone(),
+            template_id: "dev".to_string(),
+            ticket: Some(OUTSIDE_TICKET.to_string()),
+            ..StartNativeRun::default()
+        },
+        pending_gate: None,
+        started_at: chrono::Utc::now().to_rfc3339(),
+        ended_at: None,
+        plan: Vec::new(),
+        stages: Vec::new(),
+        autonomous: true,
+        assumptions: Vec::new(),
+        escalations: Vec::new(),
+        detail_purged: false,
+    }
+}
+
+/// An incident of [`OUTSIDE_RUN`] whose run was resumed once.
+fn resumed_incident(status: DoctorIncidentStatus) -> DoctorIncident {
+    let mut incident = stale_incident(OUTSIDE_TICKET);
+    incident.candidate.id = format!("{OUTSIDE_TICKET}/run:{OUTSIDE_RUN}");
+    incident.candidate.step = None;
+    incident.candidate.iteration = None;
+    incident.candidate.run_id = Some(OUTSIDE_RUN.to_string());
+    incident.status = status;
+    incident.actions = vec![DoctorActionOutcome {
+        action: DoctorAction::RetryStep,
+        idempotency_key: format!("{}:action:1", incident.candidate.id),
+        ok: true,
+        detail: "resumed".to_string(),
+        at: "2026-11-08T10:00:00Z".to_string(),
+    }];
+    incident
+}
+
+#[test]
+fn a_resumed_run_outside_any_flow_is_fixed_only_once_it_is_done() {
+    let world = world_full(
+        "doctor-outside-running",
+        Investigation::Broken,
+        0,
+        MALFORMED_REPLY,
+        &[resumed_incident(DoctorIncidentStatus::Detected)],
+    );
+    let running = outside_run(&world, RunStatus::Running);
+    world.extra_runs.lock().unwrap().push(running);
+    world.doctor.tick();
+    let waiting = world.incident_of(OUTSIDE_TICKET);
+    assert_eq!(
+        waiting.status,
+        DoctorIncidentStatus::Detected,
+        "{waiting:?}"
+    );
+
+    world.extra_runs.lock().unwrap()[0].status = RunStatus::Done;
+    world.doctor.tick();
+    let closed = world.incident_of(OUTSIDE_TICKET);
+    assert_eq!(closed.status, DoctorIncidentStatus::Fixed, "{closed:?}");
+}
+
+#[test]
+fn a_run_that_pauses_again_after_a_resumption_is_treated_again() {
+    let world = world_full(
+        "doctor-outside-again",
+        Investigation::Broken,
+        0,
+        MALFORMED_REPLY,
+        &[resumed_incident(DoctorIncidentStatus::Fixed)],
+    );
+    let paused = outside_run(&world, RunStatus::Paused);
+    world.extra_runs.lock().unwrap().push(paused);
+    world.doctor.tick();
+    let again = world.incident_of(OUTSIDE_TICKET);
+    assert_ne!(again.status, DoctorIncidentStatus::Fixed, "{again:?}");
+}
+
 fn doctor_runs(world: &World) -> usize {
     world
         .native
@@ -1037,6 +1204,9 @@ fn a_harness_patch_that_does_not_apply_is_noted_then_a_human() {
     assert!(closed.note.unwrap().contains("does not apply"));
     assert!(closed.pr_url.is_none());
     assert!(!world.branches_of(&world.harness_origin).contains("doctor/"));
+    assert!(!world
+        .branches_of(&world.root.child("harness"))
+        .contains("doctor/"));
     let commands = world.cli.commands.lock().unwrap().clone();
     assert!(
         commands.iter().all(|line| line[0] != "gh"),

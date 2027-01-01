@@ -11,6 +11,7 @@ const INVALID_BOTS_VALUE: &str = "bogus";
 const HELP_FLAG: &str = "--help";
 const USAGE_EXIT: i32 = 7;
 const SUCCESS_EXIT: i32 = 0;
+const INTERNAL_EXIT: i32 = 1;
 
 #[test]
 fn bots_flag_rejects_an_unknown_value_at_parse_time() {
@@ -37,4 +38,23 @@ fn gh_help_lists_both_squad_verbs() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains(SQUAD_REPOS_ARG), "{stdout}");
     assert!(stdout.contains(SQUAD_PRS_ARG), "{stdout}");
+}
+
+#[test]
+fn squad_repos_fails_when_no_state_directory_resolves() {
+    let ws = workspace();
+    let output = aidp(&ws)
+        .env_remove("AIDP_GATEWAY_DIR")
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .args([GH_ARG, SQUAD_REPOS_ARG])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(INTERNAL_EXIT));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("cannot resolve the gateway state directory"),
+        "{stderr}"
+    );
 }

@@ -1,0 +1,24 @@
+{
+  "schema": "aidp-plan.v1",
+  "summary": "Two tasks, the second needs the first.",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Write the first file",
+      "kind": "code",
+      "prompt": "Create src/a.txt.",
+      "instructions": ["Create the file"],
+      "needs": [],
+      "files": ["src/a.txt"]
+    },
+    {
+      "id": "T2",
+      "title": "Write the second file",
+      "kind": "code",
+      "prompt": "Create src/b.txt.",
+      "instructions": ["Create the file"],
+      "needs": ["T1"],
+      "files": ["src/b.txt"]
+    }
+  ]
+}

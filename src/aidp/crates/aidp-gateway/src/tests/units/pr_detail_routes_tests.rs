@@ -126,6 +126,7 @@ fn context<'a>(fixture: &'a Fixture, runner: &'a dyn ProcessRunner) -> PrDetailC
         viewed: &fixture.viewed,
         runner,
         workspace_root: None,
+        bot_authors: &[],
     }
 }
 

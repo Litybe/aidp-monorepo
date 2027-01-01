@@ -75,6 +75,7 @@ pub mod pr_detail_routes;
 pub mod pr_drafts;
 pub mod pr_fix;
 pub mod pr_fix_recipe;
+pub mod pr_fix_tracking;
 pub mod pr_marks;
 pub mod pr_viewed;
 pub mod presets;

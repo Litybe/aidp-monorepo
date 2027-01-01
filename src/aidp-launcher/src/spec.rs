@@ -143,14 +143,18 @@ pub fn prev_log_path(p: &Path) -> PathBuf {
 pub const CHILD_LOG_SHARE: u32 = 1;
 
 /// Moves the log of the previous run to `<name>.prev.log` (rename, no copy; an older
-/// `.prev.log` is replaced). A missing log is fine. Errors are explicit: with the child share
-/// mode a log still held by the previous process cannot be renamed.
+/// `.prev.log` is replaced); an empty log is removed instead, so it never replaces a real one.
+/// A missing log is fine. Errors are explicit: a held log cannot be renamed nor removed.
 pub fn rotate_log(p: &Path) -> Result<(), String> {
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     if !p.exists() {
         return Ok(());
+    }
+    if p.metadata().is_ok_and(|meta| meta.len() == 0) {
+        return std::fs::remove_file(p)
+            .map_err(|e| format!("cannot remove the empty log {}: {e}", p.display()));
     }
     let prev = prev_log_path(p);
     std::fs::rename(p, &prev).map_err(|e| {
@@ -460,7 +464,7 @@ const TOKEN_FILE_MODE: u32 = 0o600;
 /// written, then renamed over the target, so a failed write leaves the previous content intact.
 /// On unix the temp file is created with mode 0600. On Windows no ACL is changed: the file
 /// inherits the ACL of its directory (the per-user profile or install directory).
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -824,7 +828,22 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(d.join("a.err.prev.log")).unwrap(),
-            ""
+            "run1 err"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_empty_log_never_replaces_the_previous_one() {
+        let d = tmpdir("rotempty");
+        let log = d.join("e.err.log");
+        std::fs::write(d.join("e.err.prev.log"), "real crash").unwrap();
+        std::fs::write(&log, "").unwrap();
+        rotate_log(&log).unwrap();
+        assert!(!log.exists());
+        assert_eq!(
+            std::fs::read_to_string(d.join("e.err.prev.log")).unwrap(),
+            "real crash"
         );
         let _ = std::fs::remove_dir_all(&d);
     }

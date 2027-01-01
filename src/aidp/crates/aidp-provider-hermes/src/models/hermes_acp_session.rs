@@ -22,10 +22,12 @@ pub struct HermesAcpSession {
     pub(crate) exit: ExitSignal,
     /// Values of the provider environment, masked in everything the session reports.
     pub(crate) secrets: Vec<String>,
-    /// The Hermes state database, the prices of the provider entry and what earlier turns already reported.
+    /// The Hermes state database, the prices of the provider entry and the tokens already reported.
     pub(crate) state_db: Option<PathBuf>,
     pub(crate) prices: BTreeMap<String, ModelPrice>,
-    pub(crate) billed: Mutex<(TokenUsage, f64)>,
+    pub(crate) billed: Mutex<TokenUsage>,
+    /// What the session tree had cost when this process loaded it.
+    pub(crate) loaded_cost: Mutex<f64>,
     pub(crate) startup_timeout: Duration,
     pub(crate) inactivity_timeout: Duration,
 }

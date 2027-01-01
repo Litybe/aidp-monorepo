@@ -74,6 +74,7 @@ fn shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_retry() {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
     for (current_phase, message) in [(0, CANCEL_FAILED), (1, WAIT_FAILED)] {

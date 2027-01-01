@@ -269,6 +269,54 @@ fn checks_verdict_keeps_one_run_per_name() {
     assert_eq!(report.runs[0].conclusion, Some(CheckConclusion::Success));
 }
 
+fn of_workflow(mut node: Value, workflow: &str) -> Value {
+    node["checkSuite"] = json!({"workflowRun": {"workflow": {"name": workflow}}});
+    node
+}
+
+#[test]
+fn a_failure_is_not_hidden_by_a_same_named_job_of_another_workflow() {
+    let report = checks_verdict(&rollup(json!([
+        of_workflow(
+            check_run(
+                "build",
+                "COMPLETED",
+                Some("FAILURE"),
+                "2026-01-01T00:00:00Z"
+            ),
+            "unity"
+        ),
+        of_workflow(
+            check_run(
+                "build",
+                "COMPLETED",
+                Some("SUCCESS"),
+                "2026-01-01T01:00:00Z"
+            ),
+            "rust"
+        ),
+    ])));
+    assert_eq!(report.verdict, ChecksVerdict::Failed);
+    assert_eq!(report.runs.len(), 2);
+}
+
+#[test]
+fn a_queued_rerun_replaces_the_earlier_success_whatever_the_order() {
+    let done = check_run(
+        "build",
+        "COMPLETED",
+        Some("SUCCESS"),
+        "2026-01-01T00:00:00Z",
+    );
+    let queued = json!({"__typename": "CheckRun", "name": "build", "status": "QUEUED",
+        "conclusion": null, "detailsUrl": "u", "startedAt": null});
+    for contexts in [json!([done, queued]), json!([queued, done])] {
+        let report = checks_verdict(&rollup(contexts));
+        assert_eq!(report.verdict, ChecksVerdict::Pending);
+        assert_eq!(report.runs.len(), 1);
+    }
+}
+
 #[test]
 fn missing_contexts_key_is_degraded_but_empty_array_is_not() {
     assert!(checks_verdict(&json!({})).degraded);
@@ -687,7 +735,7 @@ fn empty_decision_with_unreadable_rules_passes_and_stays_degraded() {
     assert_eq!(status.degraded, [DegradedRead::Rules]);
     let item = approved_item(&status.gate);
     assert!(item.ok);
-    assert_eq!(item.reason.as_deref(), Some(reason::NO_APPROVAL_RULE));
+    assert_eq!(item.reason.as_deref(), Some(reason::RULES_UNREADABLE));
 }
 
 #[test]
@@ -748,7 +796,7 @@ fn serialized_gate_carries_the_approved_item_reason() {
         .iter()
         .find(|entry| entry[ID_KEY] == APPROVED_ID)
         .unwrap();
-    assert_eq!(approved[REASON_KEY], reason::NO_APPROVAL_RULE);
+    assert_eq!(approved[REASON_KEY], reason::RULES_UNREADABLE);
     assert!(value[ITEMS_KEY][0].get(REASON_KEY).is_none());
 }
 
@@ -850,4 +898,50 @@ fn a_concluded_run_is_judged_on_its_conclusion_whatever_its_status() {
         );
         assert_eq!(run_outcome(status, None), CheckOutcome::Waiting);
     }
+}
+
+const CONTEXTS_CURSOR: &str = "c1";
+
+fn contexts_data(nodes: Value, has_next: bool) -> Value {
+    json!({"repository": {"pullRequest": {"commits": {"nodes": [{"commit": {"statusCheckRollup": {
+        "contexts": {"pageInfo": {"hasNextPage": has_next, "endCursor": CONTEXTS_CURSOR}, "nodes": nodes}
+    }}}]}}}})
+}
+
+fn passing(name: &str) -> Value {
+    json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "SUCCESS"})
+}
+
+#[test]
+fn a_check_on_the_second_context_page_reaches_the_verdict() {
+    let mut data = contexts_data(json!([passing("build")]), true);
+    let truncated = checks_verdict(data.pointer(ROLLUP_POINTER).unwrap());
+    assert!(truncated.degraded);
+    let failing = json!({"__typename": "StatusContext", "context": "legacy", "state": "FAILURE"});
+    let pages = json!([
+        {"data": contexts_data(json!([passing("build")]), true)},
+        {"data": contexts_data(json!([failing]), false)},
+    ]);
+    replace_contexts(&mut data, &pages).unwrap();
+    let complete = checks_verdict(data.pointer(ROLLUP_POINTER).unwrap());
+    assert!(!complete.degraded);
+    assert_eq!(complete.verdict, ChecksVerdict::Failed);
+    assert_eq!(complete.runs.len(), 2);
+}
+
+const ROLLUP_POINTER: &str = "/repository/pullRequest/commits/nodes/0/commit/statusCheckRollup";
+
+#[test]
+fn a_thread_whose_last_comment_has_no_author_stays_actionable() {
+    let pr = json!({
+        "author": {"login": "dev"},
+        "reviewThreads": {"pageInfo": {"hasNextPage": false}, "nodes": [
+            {"id": "T1", "isResolved": false,
+             "comments": {"totalCount": 2, "nodes": [{"id": "C9", "author": null}]}}
+        ]}
+    });
+    assert_eq!(
+        actionable_threads(&pr, Some("me")),
+        Some(vec!["T1:C9".to_string()])
+    );
 }

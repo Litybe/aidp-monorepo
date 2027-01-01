@@ -16,6 +16,8 @@ use tiny_http::Method;
 
 const ROUTE: &str = "/api/art/assets";
 const DEFAULT_LIMIT: usize = 24;
+/// Between the two parts of a page cursor, `<startedAt>~<runId>`.
+const CURSOR_SEPARATOR: char = '~';
 const MAX_LIMIT: usize = 100;
 const ART_PREFIX: &str = "art";
 const PIXELART_TEMPLATE: &str = "pixelart";
@@ -277,6 +279,14 @@ fn matches_issue(run: &ArtRun, issue: &str) -> bool {
     })
 }
 
+/// Whether `run` was already listed by the pages that ended at `cursor`.
+fn listed_before(run: &NativeRunView, cursor: &str) -> bool {
+    match cursor.split_once(CURSOR_SEPARATOR) {
+        Some(last) => (run.started_at.as_str(), run.run_id.as_str()) >= last,
+        None => run.started_at.as_str() >= cursor,
+    }
+}
+
 /// The runs (newest first) matching `query`, plus the cursor of the next page.
 pub fn gallery(runs: &[NativeRunView], query: &ArtQuery) -> (Vec<ArtRun>, Option<String>) {
     let mut sorted: Vec<&NativeRunView> = runs.iter().filter(|r| is_art(r)).collect();
@@ -291,7 +301,7 @@ pub fn gallery(runs: &[NativeRunView], query: &ArtQuery) -> (Vec<ArtRun>, Option
         if query
             .before
             .as_deref()
-            .is_some_and(|b| run.started_at.as_str() >= b)
+            .is_some_and(|cursor| listed_before(run, cursor))
         {
             continue;
         }
@@ -334,7 +344,8 @@ pub fn gallery(runs: &[NativeRunView], query: &ArtQuery) -> (Vec<ArtRun>, Option
         out.push(item);
     }
     let next = if more {
-        out.last().map(|r| r.started_at.clone())
+        out.last()
+            .map(|r| format!("{}{CURSOR_SEPARATOR}{}", r.started_at, r.run_id))
     } else {
         None
     };

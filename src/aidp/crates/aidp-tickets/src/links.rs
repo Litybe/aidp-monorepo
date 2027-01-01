@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::blockers;
 use crate::model::{Status, Ticket};
 use crate::models::blocker_link::BlockerLink;
-use crate::models::constants::links::GITHUB_KEY_PREFIX;
+use crate::models::constants::github::DEFAULT_KEY_PREFIX;
 use crate::models::enums::issue_state::IssueState;
 use crate::models::enums::LinksError;
 use crate::models::ticket_child::TicketChild;
@@ -61,7 +61,10 @@ pub fn parent_of(ticket: &Ticket) -> Option<String> {
             .github
             .as_ref()
             .and_then(|github| github.parent)
-            .map(|number| format!("{GITHUB_KEY_PREFIX}{number}"))
+            .map(|number| {
+                let prefix = ticket.key.rsplit_once('-').map(|(prefix, _)| prefix);
+                format!("{}-{number}", prefix.unwrap_or(DEFAULT_KEY_PREFIX))
+            })
     })
 }
 

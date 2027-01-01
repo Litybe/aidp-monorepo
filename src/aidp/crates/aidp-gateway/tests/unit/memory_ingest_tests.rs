@@ -86,6 +86,12 @@ fn a_refused_file_is_reported_not_raised_and_retried() {
         (report.files, report.created, report.rejected.len()),
         (2, 1, 1)
     );
+    let refused = Path::new(&report.rejected[0].file);
+    assert!(
+        refused.starts_with(run.path()) && refused.is_file(),
+        "{}",
+        refused.display()
+    );
     let retry = hub.ingest_run(&project(), &facts(run.path())).unwrap();
     assert_eq!(
         (retry.files, retry.created, retry.rejected.len()),
@@ -126,6 +132,24 @@ fn a_changed_file_is_ingested_again() {
             .unwrap()
             .files,
         1
+    );
+}
+
+#[test]
+fn an_unreadable_ledger_ingests_nothing_and_is_left_untouched() {
+    let state = TempWorkspace::new("mem-state");
+    let run = TempWorkspace::new("mem-run");
+    write_proposals(&run, "a", PROPOSALS);
+    let ledger = state.path().join("memory").join("ingested.json");
+    fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    fs::write(&ledger, "{ truncated").unwrap();
+    assert!(hub(&state)
+        .ingest_memory(&project(), &facts(run.path()))
+        .is_err());
+    assert_eq!(fs::read_to_string(&ledger).unwrap(), "{ truncated");
+    assert_eq!(
+        document_error(state.path()).map(|document| document.file),
+        Some("memory/ingested.json".to_string())
     );
 }
 
@@ -734,4 +758,49 @@ fn memory_notes_are_exported_under_the_project_key_not_the_repo_name() {
     MemoryManager::new(&hub.store().unwrap()).add(new).unwrap();
     hub.sync_notes(&project);
     assert!(vault.path().join("Knowledge/demo/_memories").is_dir());
+}
+
+#[test]
+fn a_run_target_names_an_issue_only_as_a_ticket_key_other_than_its_pull_request() {
+    let issue = |target: &str| {
+        let view: NativeRunView = serde_json::from_value(json!({
+            "runId": "r1", "templateId": "dev", "status": "done", "workspace": ".", "runDir": ".",
+            "startedAt": "2026-01-01T00:00:00Z", "stages": [],
+            "request": {"projectId": "p", "templateId": "dev", "target": target, "inputs": {"pr": "214"}},
+        }))
+        .unwrap();
+        facts_of(&view).issue
+    };
+    assert_eq!(issue("214"), None);
+    assert_eq!(issue("GH-214"), None);
+    assert_eq!(issue("fix the dash"), None);
+    assert_eq!(issue("AB-9").as_deref(), Some("AB-9"));
+}
+
+#[test]
+fn a_slow_handling_never_drops_an_event_of_the_bus() {
+    let state = TempWorkspace::new("mem-state");
+    let hub = hub(&state);
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let (seen, handled) = std::sync::mpsc::channel();
+    spawn_relay(hub.bus.subscribe(), move |event| {
+        let _ = blocked.recv();
+        let _ = seen.send(event);
+    })
+    .unwrap();
+
+    let total = crate::bus::SUBSCRIBER_CAPACITY + 200;
+    for index in 0..total {
+        hub.bus.emit(EVENT_FLOW_MERGED, json!({}));
+        if index % 100 == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    drop(release);
+
+    for _ in 0..total {
+        handled
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+    }
 }

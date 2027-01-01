@@ -177,3 +177,10 @@ fn the_diff_check_of_the_reviewer_is_ordered() {
     let condition = parse_condition("gamma/diff <= same_intent").expect("parses");
     assert_eq!(scope.answer(&condition), ConditionAnswer::True);
 }
+
+#[test]
+fn a_number_fact_compared_to_a_non_number_is_refused_at_parse() {
+    assert!(parse_condition("pr/diff_lines > 5oo").is_err());
+    assert!(parse_condition("pr/diff_lines > 500").is_ok());
+    assert!(parse_condition("rule/files_changed = pr/files_changed").is_ok());
+}

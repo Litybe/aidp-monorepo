@@ -8,7 +8,7 @@ use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use super::HermesProvider;
-use crate::models::constants::hermes_acp::{TRANSPORT_ENV, TRANSPORT_STREAM_JSON};
+use crate::models::constants::hermes_acp::{TRANSPORT_ACP, TRANSPORT_ENV, TRANSPORT_STREAM_JSON};
 use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
 
 const PROVIDER_ID: &str = "hermes";
@@ -281,4 +281,12 @@ fn interactive_command_resumes_with_the_conversation_flag() {
     assert!(provider
         .interactive_command(&interactive(Some("a b;"), true))
         .is_err());
+}
+
+#[test]
+fn only_the_acp_transport_takes_images() {
+    for (transport, images) in [(TRANSPORT_STREAM_JSON, false), (TRANSPORT_ACP, true)] {
+        let _guard = EnvGuard::set(TRANSPORT_ENV, transport);
+        assert_eq!(provider().capabilities().images, images);
+    }
 }

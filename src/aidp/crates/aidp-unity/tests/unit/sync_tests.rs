@@ -296,3 +296,24 @@ fn restore_fast_forwards_despite_several_merge_heads() {
     assert!(report.passed, "{:?}", report.error);
     assert_eq!(report.head_sha, Some(remote_head));
 }
+
+#[test]
+fn an_editor_silent_for_135_seconds_is_still_asked_to_compile() {
+    let fixture = fixture();
+    let at = Utc::now() - chrono::TimeDelta::seconds(135);
+    write(
+        &fixture.work,
+        ".aidp/editor/heartbeat.json",
+        &format!(r#"{{"at":"{}","state":"reloading"}}"#, at.to_rfc3339()),
+    );
+    let editor = |_: Duration| {
+        let results = join_parts(&fixture.work, &COMPILE_RESULTS_DIR);
+        std::fs::create_dir_all(&results).unwrap();
+        for entry in std::fs::read_dir(join_parts(&fixture.work, &COMPILE_REQUESTS_DIR)).unwrap() {
+            std::fs::write(results.join(entry.unwrap().file_name()), r#"{"ok":true}"#).unwrap();
+        }
+    };
+    let request = request(&fixture, UnitySyncMode::Restore, None);
+    let report = sync_project_pausing(&fixture.git, &request, &editor).unwrap();
+    assert_eq!(report.editor_refresh.status, REFRESH_OK);
+}

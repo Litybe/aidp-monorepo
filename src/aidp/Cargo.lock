@@ -388,6 +388,7 @@ name = "aidp-provider-claude"
 version = "8.9.0"
 dependencies = [
  "aidp-agents",
+ "aidp-api-types",
  "aidp-core",
  "aidp-testkit",
  "aidp-util",
@@ -529,7 +530,6 @@ dependencies = [
 name = "aidp-util"
 version = "8.9.0"
 dependencies = [
- "aidp-workspace-hack",
  "chrono",
  "proptest",
 ]

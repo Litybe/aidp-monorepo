@@ -4,6 +4,7 @@ mod grid;
 mod keys;
 mod remote;
 
+use aidp_api_types::models::constants::host_auth::HOST_AUTH_ENV;
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -37,25 +38,15 @@ const COLOR_ENV: [(&str, &str); 3] = [
     ("COLORTERM", "truecolor"),
     ("FORCE_COLOR", "3"),
 ];
-/// Auth of a host Claude Code session the desk may have been started from: blanked, otherwise
-/// it overrides a provider's own `ANTHROPIC_*` endpoint and credentials.
-const HOST_AUTH_ENV: [&str; 8] = [
-    "CLAUDECODE",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH",
-    "CLAUDE_CODE_ACCOUNT_UUID",
-    "CLAUDE_CODE_ORGANIZATION_UUID",
-    "CLAUDE_CODE_USER_EMAIL",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "NO_COLOR",
-];
+/// Blanked with the host login variables: the nested-session marker and the colour opt-out.
+const BLANKED_EXTRA: [&str; 2] = ["CLAUDECODE", "NO_COLOR"];
 
 /// Environment of a terminal child: the given one, colour defaults, host auth blanked.
 pub fn child_env(mut env: HashMap<String, String>) -> HashMap<String, String> {
     for (name, value) in COLOR_ENV {
         env.entry(name.into()).or_insert_with(|| value.into());
     }
-    for name in HOST_AUTH_ENV {
+    for name in HOST_AUTH_ENV.into_iter().chain(BLANKED_EXTRA) {
         env.entry(name.into()).or_default();
     }
     env

@@ -323,3 +323,36 @@ fn research_output_resolves_to_ticket_root() {
         "research artifact must not resolve under the run dir: {rendered}"
     );
 }
+
+#[test]
+fn operators_inside_quoted_literals_are_not_split() {
+    let pipe = pipe_from(PIPE);
+    let st = state_with(
+        tmp("quoted"),
+        serde_json::json!({"title": "bug or feature", "other": "a == b and c | d in e"}),
+    );
+    assert_eq!(
+        cond("{{ inputs.title == 'bug or feature' }}", &st, &pipe),
+        Some(true)
+    );
+    assert_eq!(
+        cond(
+            "{{ inputs.other == \"a == b and c | d in e\" }}",
+            &st,
+            &pipe
+        ),
+        Some(true)
+    );
+    assert_eq!(
+        cond("{{ 'x, y' in ['x, y', 'z'] }}", &st, &pipe),
+        Some(true)
+    );
+    assert_eq!(
+        cond(
+            "{{ inputs.missing | default('a | b') == 'a | b' }}",
+            &st,
+            &pipe
+        ),
+        Some(true)
+    );
+}

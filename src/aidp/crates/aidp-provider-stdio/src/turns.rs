@@ -23,7 +23,7 @@ use crate::models::session_setup::SessionSetup;
 use crate::models::stdio_control::StdioControl;
 use crate::models::stdio_session::StdioSession;
 use crate::models::turn_state::TurnState;
-use crate::streams::{collect_stderr, read_lines, wait_for_child};
+use crate::streams::{collect_stderr, join_within, read_lines, wait_for_child};
 
 /// Opens a session with no process: each message, the first included, runs the CLI once.
 pub fn start_session<D: StdioDialect>(setup: SessionSetup) -> AgentHandle {
@@ -268,9 +268,7 @@ fn pump<D: StdioDialect>(
     let mut translator = D::Translator::default();
     let silence = read_turn(session, stdout, &mut translator);
     let code = wait_for_child(&session.child);
-    let stderr_tail = stderr
-        .and_then(|collector| collector.join().ok())
-        .unwrap_or_default();
+    let stderr_tail = join_within(stderr, EXIT_GRACE);
     let (cancelled, interrupted) = {
         let state = session.lock_state();
         (state.cancelled, state.interrupted)

@@ -67,11 +67,11 @@ fn timestamp_ms(line: &Value) -> Option<i64> {
 
 /// The last [`MAX_EVENTS`] events of transcript `session_id` of project `cwd`, oldest first.
 /// Side-chain (sub-agent) lines are skipped. A turn ends where the next prompt starts and at the end.
-pub fn history(home: &Path, cwd: &str, session_id: &str) -> Result<Vec<Value>, AgentError> {
+pub fn history(config_dir: &Path, cwd: &str, session_id: &str) -> Result<Vec<Value>, AgentError> {
     if !valid_id(session_id) {
         return Err(AgentError::NotFound("invalid session id".to_string()));
     }
-    let file = slug_dir(home, cwd).join(format!("{session_id}.jsonl"));
+    let file = slug_dir(config_dir, cwd).join(format!("{session_id}.jsonl"));
     let mut reader = BufReader::new(
         fs::File::open(&file)
             .map_err(|_| AgentError::NotFound("external session not found".to_string()))?,

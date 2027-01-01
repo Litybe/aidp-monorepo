@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{mpsc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aidp_agents::redact::redact_text;
 use aidp_core::bounded_process::run_bounded;
@@ -14,7 +14,7 @@ use aidp_core::sync::lock;
 use aidp_util::text;
 
 use crate::models::constants::child_process::{
-    CHILD_EXIT_POLL_INTERVAL, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
+    CHILD_EXIT_POLL_INTERVAL, PUMP_POLL, STDERR_LINE_BYTES, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
 };
 
 /// Waits for the child in `slot` to exit, holding its mutex only for each poll so a cancel can still kill it.
@@ -48,6 +48,7 @@ pub fn collect_stderr(
 }
 
 /// Like [`collect_stderr`], handing every complete line to `on_line` as it arrives.
+/// A line longer than `STDERR_LINE_BYTES` only reaches the tail.
 pub fn collect_stderr_lines(
     mut stderr: Box<dyn Read + Send>,
     secrets: Vec<String>,
@@ -55,28 +56,62 @@ pub fn collect_stderr_lines(
     mut on_line: impl FnMut(&str) + Send + 'static,
 ) -> JoinHandle<String> {
     thread::spawn(move || {
+        let longest = secrets.iter().map(|secret| secret.chars().count()).max();
+        let longest = longest.unwrap_or(0);
+        let window = STDERR_TAIL_CHARS + longest;
         let mut tail = String::new();
-        let mut pending = String::new();
+        let mut cut = false;
+        let mut pending = Vec::new();
+        let mut overlong = false;
         let mut chunk = vec![0u8; STDERR_READ_BYTES];
         loop {
             match stderr.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(count) => {
-                    let text = String::from_utf8_lossy(&chunk[..count]);
-                    tail.push_str(&text);
-                    tail = text::tail(&tail, STDERR_TAIL_CHARS).to_string();
-                    pending.push_str(&text);
-                    while let Some(end) = pending.find('\n') {
-                        let line: String = pending.drain(..=end).collect();
-                        on_line(line.trim_end());
+                    pending.extend_from_slice(&chunk[..count]);
+                    while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
+                        let line: Vec<u8> = pending.drain(..=end).collect();
+                        let line = String::from_utf8_lossy(&line);
+                        cut |= keep_end(&mut tail, &line, window);
+                        if !std::mem::take(&mut overlong) {
+                            on_line(line.trim_end());
+                        }
+                    }
+                    if pending.len() > STDERR_LINE_BYTES {
+                        let end = last_char_start(&pending);
+                        let part: Vec<u8> = pending.drain(..end).collect();
+                        cut |= keep_end(&mut tail, &String::from_utf8_lossy(&part), window);
+                        overlong = true;
                     }
                 }
             }
         }
-        let tail = redact_text(&secrets, &tail);
+        cut |= keep_end(&mut tail, &String::from_utf8_lossy(&pending), window);
+        let mut tail = redact_text(&secrets, &tail);
+        if cut {
+            tail = tail.chars().skip(longest.saturating_sub(1)).collect();
+        }
+        let tail = text::tail(&tail, STDERR_TAIL_CHARS).to_string();
         tracing::debug!(stderr = %tail, "{log_message}");
         tail
     })
+}
+
+/// Appends `text` and keeps the last `chars` characters of `tail`; true when some were dropped.
+fn keep_end(tail: &mut String, text: &str, chars: usize) -> bool {
+    tail.push_str(text);
+    let dropped = tail.len() - text::tail(tail, chars).len();
+    tail.drain(..dropped);
+    dropped > 0
+}
+
+/// Where the last character of `bytes` starts, so that a cut there splits none.
+fn last_char_start(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .rposition(|byte| byte & 0b1100_0000 != 0b1000_0000)
+        .filter(|start| *start > 0)
+        .unwrap_or(bytes.len())
 }
 
 /// Sends each stdout line, as bytes, until the stream ends; the pump decodes them.
@@ -110,6 +145,21 @@ pub fn run_listing(
         .envs(env.iter().map(|(name, value)| (name, value)));
     let output = run_bounded(&mut command, timeout).ok()?;
     (!output.timed_out()).then(|| output.stdout_text())
+}
+
+/// What the collector gathered, or nothing when a process left behind still holds the pipe after `grace`.
+pub fn join_within(collector: Option<JoinHandle<String>>, grace: Duration) -> String {
+    let Some(collector) = collector else {
+        return String::new();
+    };
+    let deadline = Instant::now() + grace;
+    while !collector.is_finished() {
+        if Instant::now() >= deadline {
+            return String::new();
+        }
+        thread::sleep(PUMP_POLL);
+    }
+    collector.join().unwrap_or_default()
 }
 
 #[cfg(test)]

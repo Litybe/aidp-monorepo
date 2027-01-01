@@ -17,11 +17,15 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
+use crate::bounded_process::finish_within;
 use crate::clock::{Clock, SystemClock};
-use crate::models::constants::kg::{CODE_ONLY_FLAG, EXCLUDE_FLAG, GRAPHIFY_NOT_FOUND, OUTPUT_FLAG};
+use crate::models::constants::kg::{
+    CODE_ONLY_FLAG, EXCLUDE_FLAG, GRAPHIFY_BUILD_TIMEOUT, GRAPHIFY_NOT_FOUND, OUTPUT_FLAG,
+};
 use crate::process_runner::{ProcessRunner, ProcessSpec};
 
 /// Cache freshness policy for the workspace knowledge graph.
@@ -204,6 +208,8 @@ pub enum KgFailureKind {
     ContainmentRefused,
     /// The graphify binary could not be found.
     BinaryMissing,
+    /// The build outlived its time limit and was stopped.
+    TimedOut,
     #[default]
     Other,
 }
@@ -388,6 +394,7 @@ pub fn ensure_with(
             &excludes,
             clock,
             runner,
+            GRAPHIFY_BUILD_TIMEOUT,
         ),
     }
 }
@@ -646,6 +653,7 @@ fn now_iso(clock: &dyn Clock) -> String {
     clock.now_utc().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+#[expect(clippy::too_many_arguments, reason = "a test shortens the limit")]
 fn run_graphify(
     bin: &Option<PathBuf>,
     workspace_root: &Path,
@@ -654,6 +662,7 @@ fn run_graphify(
     excludes: &[String],
     clock: &dyn Clock,
     runner: &dyn ProcessRunner,
+    limit: Duration,
 ) -> KnowledgeGraphState {
     let Some(bin) = bin else {
         return KnowledgeGraphState::failed_with_kind(
@@ -672,8 +681,17 @@ fn run_graphify(
     for e in excludes {
         spec = spec.arg(EXCLUDE_FLAG).arg(e);
     }
+    spec.piped_stdin = true;
+    spec.piped_stdout = true;
+    spec.piped_stderr = true;
+    spec.owned_process_group = true;
+    spec.exact_program = true;
 
-    let output = match runner.output(&spec) {
+    let run = runner.spawn(&spec).and_then(|mut child| {
+        drop(child.take_stdin());
+        finish_within(&mut *child, limit)
+    });
+    let output = match run {
         Ok(o) => o,
         Err(e) => {
             // NotFound is the common "graphifyy not installed" case; any other
@@ -693,18 +711,23 @@ fn run_graphify(
         }
     };
 
-    if !output.status.success() {
+    let Some(code) = output.code else {
+        return KnowledgeGraphState::failed_with_kind(
+            format!(
+                "graphify stopped after {} s without finishing",
+                limit.as_secs()
+            ),
+            KgFailureKind::TimedOut,
+        );
+    };
+    if code != 0 {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stderr_trim = stderr.trim();
         let reason = if stderr_trim.is_empty() {
-            format!(
-                "graphify exited with status {}",
-                output.status.code().unwrap_or(-1)
-            )
+            format!("graphify exited with status {code}")
         } else {
             format!(
-                "graphify exited with status {}: {}",
-                output.status.code().unwrap_or(-1),
+                "graphify exited with status {code}: {}",
                 truncate(stderr_trim, 400)
             )
         };

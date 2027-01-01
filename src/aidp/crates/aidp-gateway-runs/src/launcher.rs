@@ -77,6 +77,8 @@ fn native_request(
         model: request.model,
         permission_mode: request.permission_mode,
         effort: request.effort,
+        max_budget_usd: request.max_budget_usd,
+        context_from: request.context_from,
         ticket,
         agent_executor: request.agent_executor,
         workflow_mcp: request.workflow_mcp,

@@ -198,7 +198,7 @@ fn validate_structure(plan: &Plan) -> anyhow::Result<()> {
         .collect();
     let mut indeg = vec![0usize; plan.tasks.len()];
     for t in &plan.tasks {
-        indeg[idx[t.id.as_str()]] += t.needs.len();
+        indeg[idx[t.id.as_str()]] += t.needs.iter().collect::<BTreeSet<_>>().len();
     }
     let mut queue: Vec<usize> = (0..plan.tasks.len()).filter(|i| indeg[*i] == 0).collect();
     let mut placed = 0usize;
@@ -715,6 +715,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_need_listed_twice_is_not_a_cycle() {
+        let text = plan_json(&format!(
+            "{},{}",
+            task("T1", "code", &[], &["src/a.cs"]),
+            task("T2", "code", &["T1", "T1"], &["src/b.cs"])
+        ));
+        let s = schedule(&parse(&text).unwrap(), 4, &[]).unwrap();
+        assert_eq!(
+            s.waves,
+            vec![vec!["T1".to_string()], vec!["T2".to_string()]]
+        );
+    }
 
     fn plan_json(tasks: &str) -> String {
         format!(r#"{{"schema":"aidp-plan.v1","summary":"s","tasks":[{tasks}]}}"#)

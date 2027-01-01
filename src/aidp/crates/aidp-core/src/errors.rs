@@ -14,6 +14,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("not found: {0}")]
     NotFound(String),
+    #[error("unreadable stored run {run_id}: {cause}")]
+    UnreadableRun { run_id: String, cause: String },
     #[error("conflict: {0}")]
     Conflict(String),
     #[error("unauthorized: {0}")]

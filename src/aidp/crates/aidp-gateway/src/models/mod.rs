@@ -80,6 +80,7 @@ pub mod pr_comment_state_file;
 pub mod pr_flow_ref;
 pub mod pr_mark_request;
 pub mod pr_mark_response;
+pub mod project_path_body;
 pub mod provider_health;
 pub mod ready_request;
 pub mod remote_session;

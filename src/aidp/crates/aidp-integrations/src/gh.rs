@@ -30,8 +30,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
 
-const VIEWER_LOGIN_POINTER: &str = "/data/viewer/login";
-const REVIEW_THREAD_NODES_POINTER: &str = "/data/repository/pullRequest/reviewThreads/nodes";
+const VIEWER_LOGIN_POINTER: &str = "/viewer/login";
+const REVIEW_THREAD_NODES_POINTER: &str = "/repository/pullRequest/reviewThreads/nodes";
 
 thread_local! {
     /// Directory every `git`/`gh` command built in this module runs in, while
@@ -436,12 +436,13 @@ pub fn pr_checks_watch(
 
 // ----------------------------------------------------------- review threads ----
 
-const THREADS_QUERY: &str = r#"
-query($owner:String!,$name:String!,$number:Int!){
+pub(crate) const THREADS_QUERY: &str = r#"
+query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
   viewer{ login }
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
-      reviewThreads(first:100){
+      reviewThreads(first:100,after:$endCursor){
+        pageInfo{ hasNextPage endCursor }
         nodes{
           id isResolved isOutdated path line startLine
           comments(first:50){ totalCount nodes{ id databaseId author{login} body createdAt url diffHunk } }
@@ -486,6 +487,8 @@ pub fn pr_review_threads_with_handed(
         &[
             "api",
             "graphql",
+            "--paginate",
+            "--slurp",
             "-f",
             &format!("query={THREADS_QUERY}"),
             "-f",
@@ -497,7 +500,7 @@ pub fn pr_review_threads_with_handed(
         ],
         None,
     )?;
-    let v = json_of(&text);
+    let v = crate::pr::merge_graphql_pages(json_of(&text)).unwrap_or_default();
     let viewer = v
         .pointer(VIEWER_LOGIN_POINTER)
         .and_then(|login| login.as_str())

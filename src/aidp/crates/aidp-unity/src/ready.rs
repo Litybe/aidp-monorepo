@@ -12,12 +12,13 @@ use chrono::{DateTime, Utc};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// True when the heartbeat is newer than `max(staleAfterSeconds * 2, stale_seconds)` and carries a state.
+/// True when the heartbeat is newer than `max(staleAfterSeconds * 2, stale_seconds)` and carries a state
+/// other than the one a closing editor writes last.
 pub fn heartbeat_is_fresh(heartbeat: &Heartbeat, now: DateTime<Utc>, stale_seconds: i64) -> bool {
     let has_state = heartbeat
         .state
         .as_deref()
-        .is_some_and(|state| !state.is_empty());
+        .is_some_and(|state| !state.is_empty() && state != HEARTBEAT_STATE_QUITTING);
     let Some(at) = heartbeat
         .at
         .as_deref()

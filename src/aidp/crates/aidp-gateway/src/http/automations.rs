@@ -51,7 +51,7 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
             Some(_) => {
                 match app
                     .automations
-                    .run_automation(id, ORIGIN_UI, json!({ "payload": body }))
+                    .run_now(id, ORIGIN_UI, json!({ "payload": body }))
                 {
                     Ok(r) => Reply::Json(STATUS_OK, json!(r)),
                     Err(e) => api_err(e),
@@ -138,7 +138,13 @@ pub(super) fn route(request: ApiRequest<'_>) -> anyhow::Result<Reply> {
 
 /// Records attention events from the squad cache.
 pub(super) fn attention_pass(app: &App) {
-    crate::squad_prs::refresh_attention(&app.squad_prs, &app.pr_marks, &app.pr_attention, &app.bus);
+    crate::squad_prs::refresh_attention(
+        &app.squad_prs,
+        &app.pr_marks,
+        &app.pr_attention,
+        &app.bus,
+        &app.pr_status,
+    );
 }
 
 /// Runs an attention pass on its own thread; the cache fetch may take seconds.

@@ -44,7 +44,7 @@ fn table() -> Vec<Row> {
             vec![],
         ));
         for from in NativeStageStatus::ALL {
-            rows.push((at(from, resumed), E::Reset, at(Pending, resumed), vec![]));
+            rows.push((at(from, resumed), E::Reset, at(Pending, false), vec![]));
         }
     }
     rows.push((

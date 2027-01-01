@@ -19,9 +19,21 @@ fn extracts_the_claude_url_from_a_line() {
 }
 
 #[test]
+fn accepts_a_claude_subdomain() {
+    assert_eq!(
+        extract_url("https://preview.claude.ai/code/x"),
+        Some("https://preview.claude.ai/code/x".to_string())
+    );
+}
+
+#[test]
 fn ignores_lines_without_a_claude_url() {
     assert_eq!(extract_url("https://example.com/a"), None);
     assert_eq!(extract_url("claude.ai without scheme"), None);
+    assert_eq!(extract_url("https://example.com/?u=claude.ai"), None);
+    assert_eq!(extract_url("https://notclaude.ai/code/x"), None);
+    assert_eq!(extract_url("https://claude.ai.example.com/code/x"), None);
+    assert_eq!(extract_url("https://claude.ai@example.com/code/x"), None);
 }
 
 /// A program path that is absolute on this platform.

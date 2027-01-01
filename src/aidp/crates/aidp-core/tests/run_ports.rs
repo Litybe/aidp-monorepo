@@ -225,3 +225,88 @@ fn a_second_init_with_the_same_run_id_is_refused_and_keeps_the_first_run() {
     let kept = aidp_core::run::load_in(None, &workspace, FIXED_RUN_ID).unwrap();
     assert_eq!(kept.started_at, "2026-01-01T00:00:00+00:00");
 }
+
+#[test]
+fn a_finished_run_whose_git_fails_says_scope_is_not_verifiable() {
+    let workspace = workspace_dir("unverifiable");
+    let pipeline_path = workspace.join("pipe.yaml");
+    std::fs::write(&pipeline_path, MINIMAL_PIPELINE_YAML).unwrap();
+    let mut state = RunState {
+        run_id: FIXED_RUN_ID.to_string(),
+        workspace_root: workspace.clone(),
+        run_dir: workspace.join("run"),
+        pipeline_path,
+        base_sha: Some(RECORDED_HEAD.to_string()),
+        ..Default::default()
+    };
+    std::fs::create_dir_all(&state.run_dir).unwrap();
+    let clock = FixedClock::from_rfc3339(FIXED_TIMESTAMP);
+    let ids = FixedIdGen(FIXED_RUN_ID.to_string());
+    let mut git = RecordingGit::new();
+    git.changed_error = Some("index.lock".to_string());
+    let prices = PriceTable::from_json("{\"pricing_version\":\"test\",\"tiers\":{}}");
+    let ports = RunPorts {
+        clock: &clock,
+        ids: &ids,
+        git: &git,
+        prices: &prices,
+        usage: &NoUsage,
+        runner: &FakeGit::new(),
+    };
+    let result: serde_json::Value = serde_json::from_str(DONE_RESULT).unwrap();
+    aidp_core::run::save(&state).unwrap();
+
+    let anomalies = reconcile_with(&mut state, &result, &ports).unwrap();
+
+    assert!(
+        anomalies
+            .iter()
+            .any(|a| a.starts_with("scope not verifiable") && a.contains("index.lock")),
+        "{anomalies:?}"
+    );
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
+#[test]
+fn a_run_whose_pipeline_cannot_be_read_is_not_reconciled() {
+    let workspace = workspace_dir("lost-pipeline");
+    let pipeline_path = workspace.join("broken.yaml");
+    std::fs::write(&pipeline_path, "stages: [").unwrap();
+    let mut state = RunState {
+        run_id: FIXED_RUN_ID.to_string(),
+        workspace_root: workspace.clone(),
+        run_dir: workspace.join("run"),
+        pipeline_path,
+        ..Default::default()
+    };
+    std::fs::create_dir_all(&state.run_dir).unwrap();
+    aidp_core::run::save(&state).unwrap();
+    let result: serde_json::Value = serde_json::from_str(DONE_RESULT).unwrap();
+
+    let error = reconcile_with_fixed_ports(&mut state, &result).unwrap_err();
+
+    assert!(
+        format!("{error:#}").starts_with("cannot reconcile without the run's pipeline"),
+        "{error:#}"
+    );
+    let _ = std::fs::remove_dir_all(&workspace);
+}
+
+fn reconcile_with_fixed_ports(
+    state: &mut RunState,
+    result: &serde_json::Value,
+) -> anyhow::Result<Vec<String>> {
+    let clock = FixedClock::from_rfc3339(FIXED_TIMESTAMP);
+    let ids = FixedIdGen(FIXED_RUN_ID.to_string());
+    let git = RecordingGit::new();
+    let prices = PriceTable::from_json("{\"pricing_version\":\"test\",\"tiers\":{}}");
+    let ports = RunPorts {
+        clock: &clock,
+        ids: &ids,
+        git: &git,
+        prices: &prices,
+        usage: &NoUsage,
+        runner: &FakeGit::new(),
+    };
+    reconcile_with(state, result, &ports)
+}

@@ -9,10 +9,10 @@
 //! transition. Every section is modelled in full, matching
 //! [`Config::default`].
 
+use crate::model::Status;
 use crate::models::constants::github::{
     DEFAULT_KEY_PREFIX, DEFAULT_LABEL_PREFIX, DEFAULT_LIMIT, DEFAULT_SYNC_MINUTES,
     NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, REPO_SEPARATOR, SKIP_REASON,
-    STATUS_REASON_SEPARATOR,
 };
 use crate::models::constants::state_keys::{
     CONFIG_FILE, CONFIG_HASH_MAX_BYTES, ROUTING_FILE, SETTING_PATH_SEPARATOR,
@@ -23,11 +23,19 @@ use crate::models::enums::BudgetRoute;
 use crate::models::token_amount::TokenAmount;
 use crate::models::track::Track;
 pub use crate::state_access::{config_file, routing_file};
+use crate::state_labels::blocked_key;
 use crate::store::Stamp;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+static UPDATE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Held from the read to the write of every rewrite of `config.yaml` or `routing.yaml`.
+pub fn lock_updates() -> MutexGuard<'static, ()> {
+    UPDATE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Default cap on live worktrees per project.
 pub const DEFAULT_MAX_WORKTREES_PER_PROJECT: usize = 3;
@@ -542,25 +550,41 @@ impl GithubConfig {
         DEFAULT_LABEL_PREFIX.to_string()
     }
     fn default_status_labels() -> BTreeMap<String, String> {
-        let label = |state: StateLabel| state.label(DEFAULT_LABEL_PREFIX);
-        let blocked = |reason: &str| format!("blocked{STATUS_REASON_SEPARATOR}{reason}");
-        BTreeMap::from([
-            ("todo".to_string(), label(StateLabel::Ready)),
-            ("queued".to_string(), label(StateLabel::Queued)),
-            ("in-progress".to_string(), label(StateLabel::InProgress)),
-            ("in-review".to_string(), label(StateLabel::AwaitingMerge)),
-            ("done".to_string(), label(StateLabel::Done)),
-            ("blocked".to_string(), label(StateLabel::Blocked)),
-            (blocked(NEEDS_REFINE_REASON), label(StateLabel::Triage)),
-            (blocked(NEEDS_ROUTING_REASON), label(StateLabel::Triage)),
-            (blocked(SKIP_REASON), label(StateLabel::Skip)),
-        ])
+        Self::status_labels_under(DEFAULT_LABEL_PREFIX)
     }
     fn default_phase_labels() -> Vec<String> {
+        Self::phase_labels_under(DEFAULT_LABEL_PREFIX)
+    }
+    fn status_labels_under(prefix: &str) -> BTreeMap<String, String> {
+        let label = |state: StateLabel| state.label(prefix);
+        let status = |status: Status| status.as_str().to_string();
+        BTreeMap::from([
+            (status(Status::Todo), label(StateLabel::Ready)),
+            (status(Status::Queued), label(StateLabel::Queued)),
+            (status(Status::InProgress), label(StateLabel::InProgress)),
+            (status(Status::InReview), label(StateLabel::AwaitingMerge)),
+            (status(Status::Done), label(StateLabel::Done)),
+            (status(Status::Blocked), label(StateLabel::Blocked)),
+            (blocked_key(NEEDS_REFINE_REASON), label(StateLabel::Triage)),
+            (blocked_key(NEEDS_ROUTING_REASON), label(StateLabel::Triage)),
+            (blocked_key(SKIP_REASON), label(StateLabel::Skip)),
+        ])
+    }
+    fn phase_labels_under(prefix: &str) -> Vec<String> {
         StateLabel::PHASES
             .iter()
-            .map(|state| state.label(DEFAULT_LABEL_PREFIX))
+            .map(|state| state.label(prefix))
             .collect()
+    }
+
+    /// Label lists left at their defaults follow `label_prefix`.
+    fn follow_label_prefix(&mut self) {
+        if self.status_labels == Self::default_status_labels() {
+            self.status_labels = Self::status_labels_under(&self.label_prefix);
+        }
+        if self.phase_labels == Self::default_phase_labels() {
+            self.phase_labels = Self::phase_labels_under(&self.label_prefix);
+        }
     }
 
     /// The configured repository whose `repo` equals `repo`, ignoring case.
@@ -568,6 +592,14 @@ impl GithubConfig {
         self.repos
             .iter()
             .find(|candidate| candidate.repo.eq_ignore_ascii_case(repo))
+    }
+
+    /// The mirror key of issue `number` of `repo`, configured or not.
+    pub fn mirror_key(&self, repo: &str, number: u64) -> String {
+        self.repo(repo).map_or_else(
+            || format!("{DEFAULT_KEY_PREFIX}-{number}"),
+            |known| known.key_of(number),
+        )
     }
 
     /// The label a state suffix (`review`) or a full label name (`aidp:review`) designates,
@@ -881,20 +913,22 @@ fn read_decoded(file: &Path) -> Result<Option<String>, String> {
 fn parse_applied(file: &Path) -> Result<(Config, Vec<String>), String> {
     match read_decoded(file)? {
         None => Ok((Config::default(), Vec::new())),
-        Some(text) => {
-            let config = serde_yaml::from_str(&text)
-                .map_err(|error| format!("invalid {}: {error}", file.display()))?;
-            Ok((config, unknown_in_text(&text)))
-        }
+        Some(text) => Ok((config_of_text(file, &text)?, unknown_in_text(&text))),
     }
 }
 
 fn parse_config_file(file: &Path) -> Result<Config, String> {
     match read_decoded(file)? {
         None => Ok(Config::default()),
-        Some(text) => serde_yaml::from_str(&text)
-            .map_err(|error| format!("invalid {}: {error}", file.display())),
+        Some(text) => config_of_text(file, &text),
     }
+}
+
+fn config_of_text(file: &Path, text: &str) -> Result<Config, String> {
+    let mut config: Config = serde_yaml::from_str(text)
+        .map_err(|error| format!("invalid {}: {error}", file.display()))?;
+    config.github.follow_label_prefix();
+    Ok(config)
 }
 
 fn check_routing_file(file: &Path) -> Result<(), String> {

@@ -1,6 +1,11 @@
 {
   "error": null,
   "warnings": [
+    "stage `baseline`: `when: {{ stages.scope_diff.signals.scope_ok }}` reads a stage output and is not evaluated by the Workflow script",
+    "stage `scan_smells`: `when: {{ stages.baseline.signals.baseline_green }}` reads a stage output and is not evaluated by the Workflow script",
+    "stage `scan_conformity`: `when: {{ stages.baseline.signals.baseline_green }}` reads a stage output and is not evaluated by the Workflow script",
+    "stage `scan_modernization`: `when: {{ inputs.include_modernization and stages.baseline.signals.baseline_green }}` reads a stage output and is not evaluated by the Workflow script",
+    "stage `refactor`: `when: {{ stages.safety_net.signals.net_ok }}` reads a stage output and is not evaluated by the Workflow script",
     "skill dropped, no knowledge graph for this run: graphify-context removed from stage scope_diff",
     "skill dropped, no knowledge graph for this run: graphify-context removed from stage scan_smells",
     "skill dropped, no knowledge graph for this run: graphify-context removed from stage plan",

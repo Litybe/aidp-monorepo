@@ -156,6 +156,14 @@ impl SessionManager {
             .map(|provider| provider.capabilities())
     }
 
+    /// Whether rewinding `record` can rewind its conversation too, which takes a fork of it.
+    pub fn can_fork(&self, record: &SessionRecord) -> bool {
+        record.session_id_for_resume().is_some()
+            && self
+                .provider_capabilities(record.provider.as_deref())
+                .is_some_and(|capabilities| capabilities.fork)
+    }
+
     /// The directories the registered providers keep inside a repository or worktree.
     pub fn workspace_dirs(&self) -> Vec<String> {
         let mut dirs: Vec<String> = Vec::new();
@@ -209,7 +217,8 @@ impl SessionManager {
 
     /// Stores `next`, keeping the current window a window-less `next` does not carry until it resets.
     pub fn on_rate_limit(&self, mut next: RateLimitInfo) {
-        if let Some(current) = lock(&self.rate_limit).as_ref() {
+        let mut held = lock(&self.rate_limit);
+        if let Some(current) = held.as_ref() {
             let now_secs = next.observed_at / 1000;
             let keep = |window: &mut Option<RateLimitWindow>, old: &Option<RateLimitWindow>| {
                 if window.is_none() {
@@ -219,19 +228,15 @@ impl SessionManager {
             keep(&mut next.five_hour, &current.five_hour);
             keep(&mut next.seven_day, &current.seven_day);
         }
-        let changed = {
-            let cur = lock(&self.rate_limit);
-            match cur.as_ref() {
-                None => true,
-                Some(c) => {
-                    c.status != next.status
-                        || c.five_hour.as_ref().map(|w| w.utilization)
-                            != next.five_hour.as_ref().map(|w| w.utilization)
-                        || c.seven_day.as_ref().map(|w| w.utilization)
-                            != next.seven_day.as_ref().map(|w| w.utilization)
-                }
-            }
-        };
+        let changed = held.as_ref().is_none_or(|c| {
+            c.status != next.status
+                || c.five_hour.as_ref().map(|w| w.utilization)
+                    != next.five_hour.as_ref().map(|w| w.utilization)
+                || c.seven_day.as_ref().map(|w| w.utilization)
+                    != next.seven_day.as_ref().map(|w| w.utilization)
+        });
+        *held = Some(next.clone());
+        drop(held);
         if changed {
             self.bus.emit(
                 EVENT_RATE_LIMIT,
@@ -244,7 +249,6 @@ impl SessionManager {
             );
             crate::usage::append_rate_limit(&self.state_dir, &next);
         }
-        *lock(&self.rate_limit) = Some(next);
     }
 
     /// Persisted rate-limit snapshot history, newest first (see `usage.rs`).

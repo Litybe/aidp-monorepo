@@ -64,15 +64,21 @@ number title url isDraft createdAt updatedAt baseRefName headRefName headRefOid
 mergeable reviewDecision
 author { login }
 reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
-reviews(first: 20, author: $me) { nodes { state submittedAt author { login } commit { oid } } }
+reviews(last: 20, author: $me) { nodes { state submittedAt author { login } commit { oid } } }
 commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state } } } }
-reviewThreads(first: 100) { nodes { isResolved } }
+reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }
 comments { totalCount }
 labels(first: 20) { nodes { name } }
 recentComments: comments(last: 20) { nodes { id createdAt body author { login } } }
 recentThreads: reviewThreads(last: 20) { nodes { comments(last: 20) { nodes { id createdAt body author { login } } } } }
 ";
 pub const PRS_PER_REPO: u32 = 50;
+pub const MESSAGE_LIST_TRUNCATED: &str =
+    "only the 50 most recently updated open pull requests are listed";
+
+/// Every thread of one pull request, for those holding more than the inbox reads at once.
+pub const THREAD_STATES_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved}}}}}";
+pub const GH_SLURP_FLAG: &str = "--slurp";
 
 pub const PTR_DATA: &str = "/data";
 pub const PTR_PR_NODES: &str = "/pullRequests/nodes";
@@ -86,6 +92,9 @@ pub const PTR_REVIEW_COMMIT: &str = "/commit/oid";
 pub const PTR_COMMITS_TOTAL: &str = "/commits/totalCount";
 pub const PTR_ROLLUP_STATE: &str = "/commits/nodes/0/commit/statusCheckRollup/state";
 pub const PTR_THREAD_NODES: &str = "/reviewThreads/nodes";
+pub const PTR_MORE_THREADS: &str = "/reviewThreads/pageInfo/hasNextPage";
+pub const PTR_MORE_PRS: &str = "/pullRequests/pageInfo/hasNextPage";
+pub const PTR_PAGE_PULL_REQUEST: &str = "/data/repository/pullRequest";
 pub const PTR_COMMENTS_TOTAL: &str = "/comments/totalCount";
 pub const PTR_RECENT_COMMENT_NODES: &str = "/recentComments/nodes";
 pub const PTR_RECENT_THREAD_NODES: &str = "/recentThreads/nodes";

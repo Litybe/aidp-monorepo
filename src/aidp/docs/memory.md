@@ -492,7 +492,13 @@ Only `active` and `proposed` memories have a note; a memory in another status lo
 | no `id` | creates an active memory (`kind` defaults to `fact`) and receives an id |
 | unknown `id` | recreates the memory at this id: the database can be rebuilt from the notes |
 | deleted | an active or proposed memory is archived, unless the notes folder is empty or missing |
-| unreadable or invalid | reported and left untouched |
+| unreadable | reported and left untouched; nothing is archived, and a note not found is not rewritten |
+| invalid | reported and left untouched |
+| two files with one `id` | the first in path order is applied, the others are reported; no file of that id is rewritten |
+| folder that cannot be listed | reported; nothing is archived, and a note not found is not rewritten |
+
+The database is committed before the files are written, and a new note is written before the old
+one is removed: a failed write is retried by the next sync.
 
 Every writing `aidp memory` verb syncs after it and `memory context` syncs before it. The daemon
 syncs after a run's ingestion and after each change through `/api/memory`. A sync failure is logged

@@ -2,11 +2,13 @@
 
 use crate::migrations::{migrate, schema_version};
 use crate::models::constants::pragmas::*;
+use crate::models::constants::sql_functions::SQL_UNICODE_LOWER;
 use crate::paths::db_path;
 use crate::plain_migration::migrate_plain_paths;
 use crate::plain_path::plain_path;
 use crate::session_paths_migration::migrate_session_paths;
 use anyhow::Context;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -15,6 +17,19 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<StateDb>>>> = OnceLock::new();
+
+/// Adds the SQL functions of the daemon to `connection`.
+fn register_functions(connection: &Connection) -> rusqlite::Result<()> {
+    connection.create_scalar_function(
+        SQL_UNICODE_LOWER,
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let text: Option<String> = context.get(0)?;
+            Ok(text.map(|text| text.to_lowercase()))
+        },
+    )
+}
 
 /// Handle on the state database; file-backed reads use pooled read-only connections under WAL.
 pub struct StateDb {
@@ -100,6 +115,7 @@ impl StateDb {
         connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
         connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
         connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
+        register_functions(&connection)?;
         migrate(&mut connection)?;
         migrate_plain_paths(&mut connection)?;
         migrate_session_paths(&mut connection)?;
@@ -224,6 +240,7 @@ impl StateDb {
         connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
         connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
         connection.pragma_update(None, PRAGMA_QUERY_ONLY, true)?;
+        register_functions(&connection)?;
         #[cfg(feature = "statement-trace")]
         let mut connection = connection;
         #[cfg(feature = "statement-trace")]

@@ -21,6 +21,16 @@ fn with_status(status: Status, reason: Option<&str>) -> Ticket {
 }
 
 #[test]
+fn skip_wins_over_any_other_state_label() {
+    let cfg = GithubConfig::default();
+
+    assert_eq!(
+        current(&labels(&["aidp:ready", "aidp:skip"]), &cfg),
+        Some("aidp:skip".to_string())
+    );
+}
+
+#[test]
 fn every_status_maps_to_its_label_of_plan_3_1() {
     let cfg = GithubConfig::default();
     let cases = [

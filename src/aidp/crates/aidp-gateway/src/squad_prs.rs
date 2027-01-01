@@ -21,7 +21,7 @@ use crate::models::ApiError;
 use crate::pr_attention::PrAttention;
 use crate::pr_marks::PrMarks;
 use crate::projects::Projects;
-use crate::prs::PrRouteError;
+use crate::prs::{ticket_key_of_branch, PrRouteError, PrStatusCache};
 use crate::store::{ensure_dir, read_json, write_json};
 use crate::sync::lock;
 use aidp_core::clock::{Clock, SystemClock};
@@ -34,7 +34,8 @@ use aidp_integrations::models::squad_pr::SquadPr;
 use aidp_integrations::models::squad_prs::SquadPrs;
 use aidp_integrations::notifications::load_notifications_pr;
 use aidp_integrations::pr::{
-    merge_gate, ChecksVerdict, GateFacts, Mergeable, PrState, ReviewDecision, StatusContextState,
+    fetch_branch_rules, merge_gate, BranchRules, ChecksVerdict, GateFacts, Mergeable, PrState,
+    ReviewDecision, StatusContextState,
 };
 use aidp_integrations::squad::{
     classify, is_bot, load_config, mark_key, me_login, my_review_state, squad_prs, squad_repos,
@@ -69,7 +70,6 @@ const EVENT_PULL_REQUEST_REVIEW_THREAD: &str = "pull_request_review_thread";
 const EVENT_CHECK_SUITE: &str = "check_suite";
 const EVENT_ISSUE_COMMENT: &str = "issue_comment";
 const CHANGES_REQUESTED_DETAIL: &str = "reviewers";
-const BRANCH_PREFIX: &str = "feat/";
 const MESSAGE_NOT_IN_INBOX: &str = "pull request not in the squad inbox";
 
 /// Source of the unfiltered squad fetch; replaceable in tests. `previous` is the last
@@ -310,8 +310,8 @@ fn matches_text(row: &SquadPrRow, needle: &str) -> bool {
 fn accepts_bots(row: &SquadPrRow, bots: BotsFilter, config: &SquadConfig) -> bool {
     match bots {
         BotsFilter::Show => true,
-        BotsFilter::Hide => !is_bot(&row.author, config),
-        BotsFilter::Only => is_bot(&row.author, config),
+        BotsFilter::Hide => !is_bot(&row.author, &config.bot_authors),
+        BotsFilter::Only => is_bot(&row.author, &config.bot_authors),
     }
 }
 
@@ -427,9 +427,9 @@ pub fn active_phases(flows: Option<&FlowEngine>) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// The flow attached to a `feat/<KEY>` branch when that ticket has an active flow.
+/// The flow attached to a `feat/<KEY>` or `fix/<KEY>` branch when that ticket has an active flow.
 pub fn flow_ref(phases: &BTreeMap<String, String>, head_ref: &str) -> Option<PrFlowRef> {
-    let key = head_ref.strip_prefix(BRANCH_PREFIX)?;
+    let key = ticket_key_of_branch(head_ref)?;
     phases.get(key).map(|phase| PrFlowRef {
         key: key.to_string(),
         phase: phase.clone(),
@@ -458,6 +458,7 @@ pub fn handle_refresh(
     marks: &PrMarks,
     attention: &PrAttention,
     bus: &Bus,
+    pr_status: &PrStatusCache,
     flows: Option<&FlowEngine>,
 ) -> Result<Value, PrRouteError> {
     match cache.refresh_now() {
@@ -465,7 +466,7 @@ pub fn handle_refresh(
         Err(message) => tracing::warn!(%message, "squad pull requests refresh failed"),
     }
     let listed = handle_list(cache, marks, &SquadPrsQuery::default(), flows);
-    refresh_attention(cache, marks, attention, bus);
+    refresh_attention(cache, marks, attention, bus, pr_status);
     listed
 }
 
@@ -475,15 +476,19 @@ pub fn refresh_attention(
     marks: &PrMarks,
     attention: &PrAttention,
     bus: &Bus,
+    pr_status: &PrStatusCache,
 ) {
     let Ok(data) = cache.get() else {
         return;
     };
     let squad = load_config();
     let config = load_notifications_pr();
+    let rules =
+        |repo: &str, base: &str| pr_status.rules(repo, base, || fetch_branch_rules(repo, base));
     let context = AttentionContext {
         config: &config,
         bot_authors: &squad.bot_authors,
+        rules: &rules,
     };
     process_attention(&data, &marks.all(), attention, bus, &context);
 }
@@ -497,7 +502,14 @@ fn checks_verdict_of(state: Option<StatusContextState>) -> ChecksVerdict {
     }
 }
 
-fn gate_ok(pr: &SquadPr) -> bool {
+/// The squad listing does not read the other reviewers, so a required approval that GitHub has
+/// not decided counts as missing.
+fn gate_ok(pr: &SquadPr, rules: &dyn Fn(&str, &str) -> BranchRules) -> bool {
+    let rules = if pr.unresolved_threads > 0 || pr.review_decision.is_none() {
+        rules(&pr.repo, &pr.base_ref)
+    } else {
+        BranchRules::default()
+    };
     merge_gate(&GateFacts {
         state: PrState::Open,
         is_draft: pr.is_draft,
@@ -507,9 +519,9 @@ fn gate_ok(pr: &SquadPr) -> bool {
         checks_degraded: false,
         mergeable: pr.mergeable,
         unresolved_threads: pr.unresolved_threads,
-        require_thread_resolution: false,
+        require_thread_resolution: rules.require_thread_resolution,
         review_decision_from_github: pr.review_decision.is_some(),
-        required_approvals: None,
+        required_approvals: (!rules.degraded).then_some(rules.required_approving_review_count),
         approving_reviewers: 0,
     })
     .ok
@@ -551,19 +563,12 @@ fn facts_of(
             .collect(),
         review_requests: pr.review_requests.clone(),
         conflict: pr.mergeable == Mergeable::Conflicting,
-        gate_ok: gate_ok(pr),
+        gate_ok: gate_ok(pr, context.rules),
     }
 }
 
 fn concerns_viewer(pr: &SquadPr, me: &str) -> bool {
     pr.author == me || pr.review_requests.iter().any(|login| login == me)
-}
-
-fn already_evaluated(store: &PrAttention, pr: &SquadPr) -> bool {
-    store
-        .list(false)
-        .iter()
-        .any(|record| record.repo == pr.repo && record.number == pr.number)
 }
 
 fn publish_attention(bus: &Bus, record: &PrAttentionRecord) {
@@ -591,7 +596,7 @@ pub fn process_attention(
     let now = crate::time::now_iso();
     for pr in data.prs.iter().filter(|pr| concerns_viewer(pr, &data.me)) {
         let facts = facts_of(pr, &data.me, marks, context);
-        let baseline = facts.last_seen.is_none() && !already_evaluated(store, pr);
+        let baseline = facts.last_seen.is_none() && !store.was_evaluated(&pr.repo, pr.number);
         let computed = signals(&facts, context.config);
         let created = store.upsert_new(&computed, &pr.repo, pr.number, &pr.head_sha, &now);
         if baseline {

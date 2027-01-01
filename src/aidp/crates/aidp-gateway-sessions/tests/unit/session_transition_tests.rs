@@ -88,6 +88,7 @@ fn cancel_without_live_agent_ends_cancelled() {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     lock(&manager.live).insert(id.clone(), live);
     manager.cancel(&id).unwrap();
@@ -114,6 +115,7 @@ fn cancel_after_finish_keeps_done_without_new_journal_row() {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
     manager.finish(&id, &live, Some(0), false);
@@ -148,6 +150,7 @@ fn an_exit_during_shutdown_orphans_the_session() {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
     manager.shutting_down.store(true, Ordering::SeqCst);
@@ -175,6 +178,7 @@ fn a_successful_exit_during_shutdown_stays_done() {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
     manager.shutting_down.store(true, Ordering::SeqCst);
@@ -204,6 +208,7 @@ fn a_cancelled_exit_during_shutdown_orphans_even_with_code_zero() {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
     manager.shutting_down.store(true, Ordering::SeqCst);
@@ -280,6 +285,7 @@ fn idle_live() -> Arc<Live> {
         image_paths: Default::default(),
         message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        question_queue: Default::default(),
     })
 }
 

@@ -2,9 +2,9 @@
 
 use crate::models::enums::PointState;
 use crate::models::pr_comment_state_file::PrCommentStateFile;
-use crate::store::write_json;
 use crate::sync::lock;
 use aidp_core::safe_name;
+use aidp_gateway_base::json_store::JsonStore;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -101,10 +101,10 @@ impl PrCommentState {
     ) -> anyhow::Result<PrCommentStateFile> {
         let path = state_file(&self.state_dir, repo, number)?;
         let _guard = lock(&self.writer);
-        let mut file = load(&self.state_dir, repo, number);
-        change(&mut file);
-        write_json(&path, &file)?;
-        Ok(file)
+        JsonStore::<PrCommentStateFile>::new(path).update(|file| {
+            change(file);
+            file.clone()
+        })
     }
 }
 

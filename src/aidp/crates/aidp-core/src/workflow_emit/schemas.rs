@@ -1,3 +1,5 @@
+const AGENT_REPLY_SCHEMA: &str = include_str!("../../../../schema/agent-reply.v4.schema.json");
+
 /// Reviewer stages must populate `signals.has_blocking_findings` (the correction loop reads
 /// `signals`, not the artifact file).
 pub(super) fn reply_schema_reviewer_json() -> String {
@@ -46,6 +48,7 @@ pub(super) fn reply_schema_json() -> String {
 }
 
 pub(super) fn reply_schema_value() -> serde_json::Value {
+    let agent_reply: serde_json::Value = serde_json::from_str(AGENT_REPLY_SCHEMA).unwrap();
     serde_json::json!({
         "type": "object",
         "additionalProperties": false,
@@ -64,7 +67,7 @@ pub(super) fn reply_schema_value() -> serde_json::Value {
                 "type": "array",
                 "items": {
                     "type": "object",
-                    "required": ["id", "answer"],
+                    "required": ["id"],
                     "properties": {
                         "id": { "type": "string" },
                         "question": { "type": "string" },
@@ -72,6 +75,7 @@ pub(super) fn reply_schema_value() -> serde_json::Value {
                     }
                 }
             },
+            "assumptions": agent_reply["properties"]["assumptions"],
             "scope_violations": { "type": "array", "items": { "type": "string" } },
             "metrics": {
                 "type": "object",
@@ -85,3 +89,7 @@ pub(super) fn reply_schema_value() -> serde_json::Value {
         }
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/reply_schema_tests.rs"]
+mod tests;

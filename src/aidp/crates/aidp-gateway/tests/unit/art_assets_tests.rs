@@ -226,3 +226,31 @@ fn a_purged_art_run_keeps_its_ticket_and_route() {
     assert!(is_art(&purged));
     assert_eq!(ticket_of(&purged).as_deref(), Some("AB-9"));
 }
+
+#[test]
+fn a_page_boundary_between_two_runs_of_the_same_instant_keeps_both() {
+    let ws = TempWorkspace::new("art-cursor-tie");
+    put(&ws, "a/generate/a.png", b"png");
+    put(&ws, "b/generate/b.png", b"png");
+    let at = "2026-11-01T10:00:00Z";
+    let runs = vec![
+        view(&ws, "a", "art-fix", "done", at, "GH-1"),
+        view(&ws, "b", "art-fix", "done", at, "GH-2"),
+    ];
+    let page = |before| {
+        gallery(
+            &runs,
+            &ArtQuery {
+                limit: 1,
+                before,
+                ..query()
+            },
+        )
+    };
+
+    let (first, next) = page(None);
+    assert_eq!(first[0].run_id, "b");
+    let (second, _) = page(next);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].run_id, "a");
+}

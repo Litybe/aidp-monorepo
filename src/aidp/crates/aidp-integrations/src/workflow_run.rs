@@ -307,14 +307,20 @@ fn reuse_completed(
     let found = reusable_candidates(runs)
         .into_iter()
         .find(|run| has_artifact(request, run.database_id, name))?;
-    fetch_report(
+    reusable(fetch_report(
         request,
         found.database_id,
         found.url.clone(),
         found.conclusion.clone(),
         found.head_sha.clone(),
-    )
-    .ok()
+    ))
+}
+
+/// The report of a run to reuse; a failed read is logged, and the caller dispatches.
+fn reusable(report: Result<WorkflowRunReport, IntegrationError>) -> Option<WorkflowRunReport> {
+    report
+        .inspect_err(|error| tracing::warn!(%error, "workflow run not reused"))
+        .ok()
 }
 
 /// A report built from a run of the same commit that already holds the artifact, if any: a
@@ -337,14 +343,13 @@ fn reused_report(request: &WorkflowRunRequest) -> Option<WorkflowRunReport> {
     .ok()?;
     let conclusion = view.conclusion.unwrap_or_default();
     if conclusion == CONCLUSION_SUCCESS && has_artifact(request, active.database_id, name) {
-        return fetch_report(
+        return reusable(fetch_report(
             request,
             active.database_id,
             view.url,
             conclusion,
             view.head_sha,
-        )
-        .ok();
+        ));
     }
     let runs = commit_runs(request)?;
     reuse_completed(request, &runs, name)
@@ -381,7 +386,14 @@ fn fetch_report(
             dir_text.as_str(),
         ]
         .map(str::to_string);
-        gh_strings(&args, request.repo.as_deref())?;
+        if let Err(error) = gh_strings(&args, request.repo.as_deref()) {
+            if std::fs::read_dir(&dir)?.next().is_none() {
+                return Err(error);
+            }
+            std::fs::remove_dir_all(&dir)?;
+            std::fs::create_dir_all(&dir)?;
+            gh_strings(&args, request.repo.as_deref())?;
+        }
         report.artifact = merge_json_files(&dir)?;
         report.artifact_dir = Some(dir_text);
     }

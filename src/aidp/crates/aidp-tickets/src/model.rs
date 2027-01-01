@@ -519,6 +519,9 @@ pub struct Autopilot {
     /// dispatcher lot implements the jump.
     #[serde(default)]
     pub manual_priority: Option<bool>,
+    /// True once a human filed the ticket under a service: the GitHub sync then treats it as routed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routed_by_hand: bool,
     /// True when the ticket was found already delivered and moved to
     /// review or done without a run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

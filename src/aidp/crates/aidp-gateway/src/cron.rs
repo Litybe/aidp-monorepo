@@ -84,10 +84,9 @@ pub fn parse(expr: &str) -> Result<Schedule, String> {
     parse_field(fields[1], 0, 23, &mut s.hour)?;
     s.dom_star = parse_field(fields[2], 1, 31, &mut s.dom)?;
     parse_field(fields[3], 1, 12, &mut s.month)?;
-    // dow: accept 7 as Sunday
-    let dow_spec = fields[4].replace('7', "0");
     let mut dow8 = [false; 8];
-    s.dow_star = parse_field(&dow_spec, 0, 6, &mut dow8)?;
+    s.dow_star = parse_field(fields[4], 0, 7, &mut dow8)?;
+    dow8[0] |= dow8[7];
     s.dow[..7].copy_from_slice(&dow8[..7]);
     Ok(s)
 }
@@ -149,6 +148,20 @@ mod tests {
         let from = Local.with_ymd_and_hms(2026, 9, 4, 9, 20, 0).unwrap();
         let next = s.next_after(from).unwrap();
         assert_eq!((next.hour(), next.minute()), (9, 30));
+    }
+
+    #[test]
+    fn seven_is_sunday_inside_ranges_and_steps() {
+        let days = |expr: &str| parse(expr).unwrap().dow;
+        assert_eq!(days("0 8 * * 1-7"), [true; 7]);
+        assert_eq!(
+            days("0 8 * * 5-7"),
+            [true, false, false, false, false, true, true]
+        );
+        assert_eq!(
+            days("0 8 * * */7"),
+            [true, false, false, false, false, false, false]
+        );
     }
 
     #[test]

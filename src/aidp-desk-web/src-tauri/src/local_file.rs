@@ -1,41 +1,56 @@
-//! `open_local_file`: opens a regular, non-executable local file with its default application.
+//! `open_local_file`: opens a local document with its default application, else shows it in its folder.
 
 use std::path::Path;
 use tauri_plugin_opener::OpenerExt;
 
-const REFUSED_EXTENSIONS: &[&str] = &[
-    "exe", "bat", "cmd", "com", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi",
-    "msp", "scr", "lnk", "url", "hta", "cpl", "reg", "jar",
+/// Documents, images, media and sources no default application runs; everything else is only revealed.
+const OPENABLE_EXTENSIONS: &[&str] = &[
+    "txt", "md", "markdown", "log", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "xml",
+    "ini", "pdf", "html", "htm", "svg", "css", "scss", "rs", "cs", "ts", "tsx", "sql", "shader",
+    "hlsl", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", "mp3", "wav",
+    "ogg", "m4a", "flac", "opus", "aac", "mp4", "mov", "webm", "mkv",
 ];
 
-/// Why `path` must not be opened; `None` when it is an absolute, existing, regular, non-executable file.
-fn refusal(path: &str) -> Option<&'static str> {
+#[derive(Debug, PartialEq)]
+enum OpenAction {
+    Open,
+    Reveal,
+}
+
+/// Judged on the given name and the real one (a link target, `x.bat.` run as `x.bat`), both must be allowed.
+/// An error unless an absolute regular file.
+fn open_action(path: &str) -> Result<OpenAction, &'static str> {
     let path = Path::new(path);
     if !path.is_absolute() {
-        return Some("path must be absolute");
+        return Err("path must be absolute");
     }
     if !path.is_file() {
-        return Some("not an existing regular file");
+        return Err("not an existing regular file");
     }
-    let extension = path
-        .extension()
-        .map(|extension| extension.to_string_lossy().to_ascii_lowercase());
-    match extension {
-        Some(extension) if REFUSED_EXTENSIONS.contains(&extension.as_str()) => {
-            Some("executable file types are never opened")
-        }
-        _ => None,
-    }
+    let real = path
+        .canonicalize()
+        .map_err(|_| "not an existing regular file")?;
+    let openable = [path, real.as_path()].iter().all(|candidate| {
+        candidate.extension().is_some_and(|extension| {
+            OPENABLE_EXTENSIONS.contains(&extension.to_string_lossy().to_ascii_lowercase().as_str())
+        })
+    });
+    Ok(if openable {
+        OpenAction::Open
+    } else {
+        OpenAction::Reveal
+    })
 }
 
 #[tauri::command]
 pub fn open_local_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    if let Some(reason) = refusal(&path) {
-        return Err(reason.to_string());
+    match open_action(&path).map_err(str::to_string)? {
+        OpenAction::Open => app
+            .opener()
+            .open_path(path, None::<&str>)
+            .map_err(|error| error.to_string()),
+        OpenAction::Reveal => reveal_in_explorer(path).map(|_| ()),
     }
-    app.opener()
-        .open_path(path, None::<&str>)
-        .map_err(|error| error.to_string())
 }
 
 /// Selects `path` in the system file manager (its folder for a directory on Linux).
@@ -64,22 +79,5 @@ pub fn reveal_in_explorer(path: String) -> Result<bool, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::refusal;
-
-    #[test]
-    fn only_absolute_regular_non_executable_files_pass() {
-        let dir = std::env::temp_dir().join("aidp-desk-local-file-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let note = dir.join("note.TXT");
-        let script = dir.join("run.PS1");
-        std::fs::write(&note, "x").unwrap();
-        std::fs::write(&script, "x").unwrap();
-        assert_eq!(refusal(note.to_str().unwrap()), None);
-        assert!(refusal(script.to_str().unwrap()).is_some());
-        assert!(refusal(dir.to_str().unwrap()).is_some());
-        assert!(refusal("note.txt").is_some());
-        assert!(refusal(dir.join("missing.txt").to_str().unwrap()).is_some());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
+#[path = "../tests/unit/local_file_tests.rs"]
+mod tests;

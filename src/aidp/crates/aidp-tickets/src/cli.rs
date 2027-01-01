@@ -279,14 +279,13 @@ pub fn edit(
         epic,
         body: new_body,
     } = changes;
-    if let Some(new_service) = service.as_deref() {
-        route_ticket(store, key, new_service, template.as_deref())?;
-    }
-
     let body_text = match &new_body {
         Some(BodySource::Template) | None => None,
         Some(source) => Some(read_body(source, key, "")?),
     };
+    if let Some(new_service) = service.as_deref() {
+        route_ticket(store, key, new_service, template.as_deref())?;
+    }
     store.update(key, |ticket, body, _| {
         if let Some(p) = priority {
             ticket.priority = p;
@@ -443,17 +442,25 @@ fn apply_unrouted_route(
     key: &str,
     route: &routing::Route,
 ) -> anyhow::Result<()> {
+    let check = |from: Status| match from {
+        Status::Todo => Ok(()),
+        _ => model::guard(from, Status::Todo, Actor::Cli, false),
+    };
+    check(store.get(key)?.0.status)?;
     route_ticket(store, key, &route.service, route.template.as_deref())?;
 
     let from = store.update(key, |ticket, _, _| {
         let from = ticket.status;
-        model::guard(from, Status::Todo, Actor::Cli, false)?;
+        check(from)?;
         ticket.track = route.track;
         ticket.autopilot.blocked_reason = None;
         ticket.status = Status::Todo;
         Ok(from)
     })?;
 
+    if from == Status::Todo {
+        return Ok(());
+    }
     ledger::append(
         store.vault_root(),
         &Event {

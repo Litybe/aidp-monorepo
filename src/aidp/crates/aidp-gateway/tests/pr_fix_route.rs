@@ -21,6 +21,7 @@ use aidp_gateway::pr_fix::{
     fix_pull_request, PrFixGithub, PrFixHost, PrFixPorts, PrFixPull, SessionEndCallback,
     SessionOutcome, StartedSession,
 };
+use aidp_gateway::pr_fix_tracking::PrFixTrackings;
 use aidp_gateway::pr_marks::PrMarks;
 use aidp_gateway::pr_workspace_holder;
 use aidp_gateway::projects::Project;
@@ -66,6 +67,7 @@ const ORIGIN_MAIN_REF: &str = "refs/remotes/origin/main";
 const REV_LIST_ARG: &str = "rev-list";
 const ZERO_COMMITS: &str = "0";
 const SHOW_TOPLEVEL_ARG: &str = "--show-toplevel";
+const ABBREV_REF_ARG: &str = "--abbrev-ref";
 const WORKTREE_ARG: &str = "worktree";
 const REMOVE_ARG: &str = "remove";
 const EVENT_TYPE_KEY: &str = "type";
@@ -210,7 +212,7 @@ impl PrFixHost for FakeSessions {
         self.started.lock().unwrap().push(request);
         Ok(StartedSession {
             id: SESSION_ID.to_string(),
-            queued: false,
+            queued: None,
         })
     }
 
@@ -260,6 +262,13 @@ impl ProcessRunner for RecordingGit {
             spec.args[1].clone().into_bytes()
         } else if spec.args.iter().any(|arg| arg == REV_LIST_ARG) {
             ZERO_COMMITS.as_bytes().to_vec()
+        } else if spec.args.iter().any(|arg| arg == ABBREV_REF_ARG)
+            && std::path::Path::new(&spec.args[1])
+                .parent()
+                .and_then(std::path::Path::file_name)
+                == Some(std::ffi::OsStr::new(TICKET_KEY))
+        {
+            TICKET_BRANCH.as_bytes().to_vec()
         } else {
             Vec::new()
         };
@@ -282,6 +291,7 @@ struct Daemon {
     project: Project,
     marks: PrMarks,
     comment_state: PrCommentState,
+    tracked: Arc<PrFixTrackings>,
     bus: Arc<Bus>,
     git: Arc<RecordingGit>,
     clock: FixedClock,
@@ -311,6 +321,7 @@ fn daemon(tag: &str) -> Daemon {
         },
         marks: PrMarks::new(&state_dir),
         comment_state: PrCommentState::new(&state_dir),
+        tracked: Arc::new(PrFixTrackings::new(&state_dir)),
         bus: Arc::new(Bus::new()),
         git: Arc::new(RecordingGit::default()),
         clock: FixedClock::from_rfc3339(NOW),
@@ -355,6 +366,7 @@ fn post(
         clock: &daemon.clock,
         marks: &daemon.marks,
         comment_state: &daemon.comment_state,
+        tracked: daemon.tracked.clone(),
         vault_root: &daemon.vault,
         skill_root: &daemon.skill_root,
         project: &daemon.project,

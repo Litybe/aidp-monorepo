@@ -23,20 +23,28 @@ pub fn canonical_repo(name: &str, settings: &DoctorConfig) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `owner/name` of a GitHub remote URL (https or ssh form, optional `.git`), lower-cased.
+/// `owner/name` of a GitHub remote URL (URL or scp form, optional `.git`), lower-cased.
+/// The host must be exactly `github.com`.
 pub fn remote_repo(url: &str) -> Option<String> {
-    let url = url.trim();
-    let start = url.to_ascii_lowercase().find(GITHUB_HOST)? + GITHUB_HOST.len();
-    let rest = url[start..]
-        .trim_start_matches([':', '/'])
-        .trim_end_matches('/');
-    let rest = rest.strip_suffix(".git").unwrap_or(rest);
-    let mut parts = rest.split('/');
-    let (owner, name) = (parts.next()?, parts.next()?);
-    if parts.next().is_some() || owner.is_empty() || name.is_empty() {
+    let url = url.trim().trim_end_matches('/').to_ascii_lowercase();
+    let (authority, path) = match url.split_once("://") {
+        Some(("https" | "http" | "ssh" | "git", rest)) => rest.split_once('/')?,
+        Some(_) => return None,
+        None => url.split_once(':')?,
+    };
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if host != GITHUB_HOST || authority.contains(['/', '\\', '?', '#']) {
         return None;
     }
-    Some(format!("{owner}/{name}").to_ascii_lowercase())
+    let path = path.trim_start_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, name) = path.split_once('/')?;
+    if owner.is_empty() || name.is_empty() || name.contains('/') {
+        return None;
+    }
+    Some(format!("{owner}/{name}"))
 }
 
 /// The clone when it is a git repository whose `origin` names `repo`, else why not.

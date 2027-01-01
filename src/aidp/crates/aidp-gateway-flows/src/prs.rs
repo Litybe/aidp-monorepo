@@ -10,12 +10,16 @@ use crate::sync::lock;
 use aidp_api_types::{SessionCi, SessionGit, SessionPr, SessionPrChecks};
 use aidp_core::clock::Clock;
 use aidp_core::models::enums::HasErrorKind;
+use aidp_core::process_runner::ProcessRunner;
 use aidp_core::settings::current;
 use aidp_core::tool_client::ToolClient;
 use aidp_core::DomainError;
 use aidp_integrations::gh::{in_dir, pr_resolve_checked, repo_slug};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
-use aidp_integrations::pr::{fetch_branch_rules, pr_status_with_rules, BranchRules};
+use aidp_integrations::pr::{
+    conclusion_outcome, entry_outcome, fetch_branch_rules, pr_status_with_rules, BranchRules,
+    CheckConclusion, CheckOutcome,
+};
 use aidp_integrations::IntegrationError;
 use aidp_tickets::model::{Status, Ticket};
 use serde_json::{json, Value};
@@ -33,6 +37,10 @@ pub const TICKET_BRANCH_PREFIXES: [&str; 2] = [TICKET_BRANCH_PREFIX, FIX_BRANCH_
 const EVENT_PULL_REQUEST: &str = "pull_request";
 const EVENT_PULL_REQUEST_REVIEW: &str = "pull_request_review";
 const EVENT_PULL_REQUEST_REVIEW_COMMENT: &str = "pull_request_review_comment";
+const EVENT_PULL_REQUEST_REVIEW_THREAD: &str = "pull_request_review_thread";
+const EVENT_ISSUE_COMMENT: &str = "issue_comment";
+const KEY_ISSUE: &str = "issue";
+const CI_UNKNOWN: &str = "unknown";
 const EVENT_CHECK_RUN: &str = "check_run";
 const EVENT_CHECK_SUITE: &str = "check_suite";
 const KEY_REPOSITORY: &str = "repository";
@@ -204,8 +212,12 @@ impl PrStatusCache {
                 }
             }
         }
+        let generation = self.ticket_pr_generation();
         let value = fetch()?;
-        lock(&self.statuses).insert(key, (value.clone(), self.clock.now_ms()));
+        let mut statuses = lock(&self.statuses);
+        if self.ticket_pr_generation() == generation {
+            statuses.insert(key, (value.clone(), self.clock.now_ms()));
+        }
         Ok(value)
     }
 
@@ -233,8 +245,8 @@ impl PrStatusCache {
 
     /// Drops the cached status and tells subscribers the PR changed.
     pub fn invalidate(&self, bus: &Bus, repo: &str, number: u64) {
-        lock(&self.statuses).remove(&(repo.to_string(), number));
         self.no_ticket_pr_generation.fetch_add(1, Ordering::SeqCst);
+        lock(&self.statuses).remove(&(repo.to_string(), number));
         lock(&self.no_ticket_prs).clear();
         self.ticket_prs.clear();
         self.branch_prs.clear();
@@ -291,7 +303,10 @@ pub fn pr_targets_from_webhook(event: &str, body: &Value) -> Vec<(String, u64)> 
         return Vec::new();
     };
     let numbers = match event {
-        EVENT_PULL_REQUEST | EVENT_PULL_REQUEST_REVIEW | EVENT_PULL_REQUEST_REVIEW_COMMENT => body
+        EVENT_PULL_REQUEST
+        | EVENT_PULL_REQUEST_REVIEW
+        | EVENT_PULL_REQUEST_REVIEW_COMMENT
+        | EVENT_PULL_REQUEST_REVIEW_THREAD => body
             .get(EVENT_PULL_REQUEST)
             .and_then(|pull_request| pull_request.get(KEY_NUMBER))
             .and_then(Value::as_u64)
@@ -302,6 +317,13 @@ pub fn pr_targets_from_webhook(event: &str, body: &Value) -> Vec<(String, u64)> 
             .get(event)
             .map(pull_request_numbers)
             .unwrap_or_default(),
+        EVENT_ISSUE_COMMENT => body
+            .get(KEY_ISSUE)
+            .filter(|issue| issue.get(EVENT_PULL_REQUEST).is_some())
+            .and_then(|issue| issue.get(KEY_NUMBER))
+            .and_then(Value::as_u64)
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     };
     numbers
@@ -545,22 +567,6 @@ fn str_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a str> {
         .as_str()
 }
 
-fn run_failed(run: &Value) -> bool {
-    let conclusion = str_at(run, &["conclusion"]).unwrap_or_default();
-    let status = str_at(run, &["status"]).unwrap_or_default();
-    matches!(
-        conclusion,
-        "FAILURE" | "TIMED_OUT" | "CANCELLED" | "STARTUP_FAILURE" | "ACTION_REQUIRED"
-    ) || matches!(status, "FAILURE" | "ERROR")
-}
-
-fn run_pending(run: &Value) -> bool {
-    matches!(
-        str_at(run, &["status"]).unwrap_or_default(),
-        "QUEUED" | "IN_PROGRESS" | "WAITING" | "PENDING" | "REQUESTED" | "EXPECTED"
-    )
-}
-
 /// The light session-header view of a serialized `PrStatus`. A PR that is open and whose merge
 /// gate fails is `blocked`, with the gate's reason.
 pub fn session_pr_from_status(branch: &str, status: &Value) -> SessionPr {
@@ -596,10 +602,13 @@ pub fn session_pr_from_status(branch: &str, status: &Value) -> SessionPr {
             verdict: text(&["checks", "verdict"]).unwrap_or_else(|| "none".to_string()),
             failed: runs
                 .iter()
-                .filter(|run| run_failed(run))
+                .filter(|run| entry_outcome(run) == CheckOutcome::Fail)
                 .filter_map(|run| str_at(run, &["name"]).map(str::to_string))
                 .collect(),
-            pending: runs.iter().filter(|run| run_pending(run)).count() as u32,
+            pending: runs
+                .iter()
+                .filter(|run| entry_outcome(run) == CheckOutcome::Waiting)
+                .count() as u32,
         },
         mergeable: text(&["mergeable"]).unwrap_or_default(),
         merge_state_status: text(&["mergeStateStatus"]).unwrap_or_default(),
@@ -627,8 +636,9 @@ pub fn ci_from_runs(runs: &Value, sha: &str) -> SessionCi {
     let failed: Vec<String> = latest
         .iter()
         .filter(|run| {
-            finished(run)
-                && run_failed(&serde_json::json!({"conclusion": upper(run, "conclusion")}))
+            let conclusion: Option<CheckConclusion> =
+                serde_json::from_value(Value::String(upper(run, "conclusion"))).ok();
+            finished(run) && conclusion_outcome(conclusion) == CheckOutcome::Fail
         })
         .filter_map(|run| str_at(run, &["name"]).map(str::to_string))
         .collect();
@@ -655,8 +665,9 @@ pub fn ci_from_runs(runs: &Value, sha: &str) -> SessionCi {
     }
 }
 
-fn gh_runs(dir: &Path, branch: &str) -> Value {
-    ToolClient::gh(&*aidp_core::host_runner::current())
+/// The runs of `branch`; `None` when `gh` could not tell.
+fn gh_runs(runner: &dyn ProcessRunner, dir: &Path, branch: &str) -> Option<Value> {
+    ToolClient::gh(runner)
         .within(dir)
         .bytes(&[
             "run",
@@ -670,7 +681,42 @@ fn gh_runs(dir: &Path, branch: &str) -> Value {
         ])
         .ok()
         .and_then(|reply| serde_json::from_slice(&reply).ok())
-        .unwrap_or(Value::Null)
+}
+
+/// CI of the branch head from its runs; `unknown`, not cached, when they cannot be read.
+fn ci_of_head(
+    cache: &PrStatusCache,
+    runner: Arc<dyn ProcessRunner>,
+    cwd: &Path,
+    branch: String,
+    sha: String,
+    refresh: bool,
+) -> SessionCi {
+    let unknown = || SessionCi {
+        verdict: CI_UNKNOWN.to_string(),
+        ..SessionCi::default()
+    };
+    let slot = (cwd.to_path_buf(), sha.clone());
+    if refresh {
+        cache.clear_branch_failure(&slot);
+    } else if cache.branch_failed_recently(&slot) {
+        return unknown();
+    }
+    let dir = cwd.to_path_buf();
+    let compute = move || {
+        gh_runs(runner.as_ref(), &dir, &branch)
+            .map(|runs| ci_from_runs(&runs, &sha))
+            .ok_or(())
+    };
+    let found = if refresh {
+        cache.branch_ci.refresh(slot.clone(), compute)
+    } else {
+        cache.branch_ci.get(slot.clone(), compute)
+    };
+    found.unwrap_or_else(|()| {
+        cache.note_branch_failure(slot);
+        unknown()
+    })
 }
 
 /// Branch, worktree, PR and CI of `cwd` for the session header. CI comes from the PR when there
@@ -702,16 +748,14 @@ pub fn session_git(cache: &Arc<PrStatusCache>, cwd: &Path, refresh: bool) -> Ses
             pending: pr.checks.pending,
             url: pr.url.clone(),
         }),
-        (None, Some(sha)) => {
-            let (dir, name, head) = (cwd.to_path_buf(), branch, sha.clone());
-            let compute = move || Ok::<_, ()>(ci_from_runs(&gh_runs(&dir, &name), &head));
-            let slot = (cwd.to_path_buf(), sha);
-            if refresh {
-                cache.branch_ci.refresh(slot, compute).ok()
-            } else {
-                cache.branch_ci.get(slot, compute).ok()
-            }
-        }
+        (None, Some(sha)) => Some(ci_of_head(
+            cache,
+            aidp_core::host_runner::current(),
+            cwd,
+            branch,
+            sha,
+            refresh,
+        )),
         (None, None) => None,
     };
     git

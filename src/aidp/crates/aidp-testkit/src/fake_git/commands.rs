@@ -383,20 +383,30 @@ impl State {
             return lines(changed);
         }
         if call.has(FLAG_NAME_STATUS) {
-            return lines(changed.into_iter().map(|path| {
+            let nul = call.has(FLAG_NUL);
+            let rows = changed.into_iter().map(|path| {
                 let code = match (left.contains_key(&path), right.contains_key(&path)) {
                     (false, _) => STATUS_ADDED,
                     (_, false) => STATUS_DELETED,
                     _ => STATUS_MODIFIED,
                 };
-                format!("{code}\t{path}")
-            }));
+                let separator = if nul { '\0' } else { '\t' };
+                format!("{code}{separator}{path}")
+            });
+            if nul {
+                return ok(rows.map(|row| format!("{row}\0")).collect::<String>());
+            }
+            return lines(rows);
         }
         if call.has(FLAG_NUMSTAT) {
-            return lines(changed.into_iter().map(|path| {
+            let rows = changed.into_iter().map(|path| {
                 let (added, removed) = line_delta(left.get(&path), right.get(&path));
                 format!("{added}\t{removed}\t{path}")
-            }));
+            });
+            if call.has(FLAG_NUL) {
+                return ok(rows.map(|row| format!("{row}\0")).collect::<String>());
+            }
+            return lines(rows);
         }
         if call.has(FLAG_STAT) {
             return lines(changed.into_iter().map(|path| {

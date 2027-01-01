@@ -62,7 +62,7 @@ fn approving_raises_the_ceiling_of_that_ticket_only() {
     let vault = vault_with(SMALL_CODE_CEILING);
     let records = vec![session("s1", KEY, 1200), session("s2", "GH-13", 1200)];
 
-    raise(vault.path(), KEY, &records);
+    raise(vault.path(), KEY, &records).unwrap();
 
     assert_eq!(exceeded(vault.path(), KEY, &records), None);
     assert!(exceeded(vault.path(), "GH-13", &records).is_some());
@@ -71,7 +71,7 @@ fn approving_raises_the_ceiling_of_that_ticket_only() {
 #[test]
 fn a_raised_ceiling_holds_again_after_one_more_allowance() {
     let vault = vault_with(SMALL_CODE_CEILING);
-    raise(vault.path(), KEY, &[session("s1", KEY, 1200)]);
+    raise(vault.path(), KEY, &[session("s1", KEY, 1200)]).unwrap();
 
     let records = vec![session("s1", KEY, 1200), session("s2", KEY, 1100)];
 
@@ -121,7 +121,7 @@ fn the_generations_of_a_ticket_are_capped() {
 fn the_report_shows_the_limit_the_use_and_the_raise() {
     let vault = vault_with(SMALL_CODE_CEILING);
     let records = vec![session("s1", KEY, 1200)];
-    raise(vault.path(), KEY, &records);
+    raise(vault.path(), KEY, &records).unwrap();
 
     let (budget, pixellab) = report(vault.path(), KEY, &records);
 
@@ -130,4 +130,16 @@ fn the_report_shows_the_limit_the_use_and_the_raise() {
     assert_eq!(budget["raisedTo"], 2200);
     assert_eq!(budget["exceeded"], false);
     assert_eq!(pixellab["generations"], 0);
+}
+
+#[test]
+fn an_unreadable_ceilings_document_is_refused_and_kept() {
+    let vault = vault_with(SMALL_CODE_CEILING);
+    let key = aidp_tickets::models::constants::state_keys::META_TICKET_CEILINGS;
+    aidp_tickets::state_access::save_document(vault.path(), key, &"broken").unwrap();
+
+    assert!(raise(vault.path(), KEY, &[session("s1", KEY, 1200)]).is_err());
+
+    let kept: Option<String> = aidp_tickets::state_access::load_document(vault.path(), key);
+    assert_eq!(kept.as_deref(), Some("broken"));
 }

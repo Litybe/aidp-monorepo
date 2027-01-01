@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionCi {
-    /// `none`, `pending`, `passed` or `failed`.
+    /// `none`, `pending`, `passed`, `failed`, or `unknown` when the runs cannot be read.
     pub verdict: String,
     /// Names of the failing checks.
     pub failed: Vec<String>,

@@ -19,6 +19,7 @@ pub mod flow_process_runner;
 pub mod flow_pull_request;
 pub mod flow_runtime;
 pub mod flow_split_state;
+pub mod flow_store_error;
 pub mod inbox_item;
 pub mod index_entry;
 pub mod journal_line;
